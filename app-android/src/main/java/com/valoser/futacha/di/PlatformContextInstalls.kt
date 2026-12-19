@@ -21,7 +21,10 @@ import javax.inject.Singleton
  * only who hands them the context moved here. The order is the one onCreate had.
  */
 @Singleton
-class PlatformContextInstalls @Inject constructor(private val application: Application) {
+class PlatformContextInstalls @Inject constructor(
+    private val application: Application,
+    @ApplicationScope private val applicationScope: dagger.Lazy<kotlinx.coroutines.CoroutineScope>,
+) {
     fun installAll() {
         initializeAndroidPersistentLogging(application)
         initializeAndroidThreadSavePlatformProtection(application)
@@ -35,8 +38,9 @@ class PlatformContextInstalls @Inject constructor(private val application: Appli
         AndroidImageClipboard.install(application)
         // Phase 14 11-D6: a running download (voice data, analysis model) keeps the process out of the cached-app
         // freezer (a WorkManager job, no notification).
+        val work = com.valoser.futacha.BackgroundWork.of(application)
         com.valoser.futacha.shared.util.TransferKeepAlive.install { onResult ->
-            com.valoser.futacha.TransferKeepAliveWorker.enqueue(application, onResult)
+            com.valoser.futacha.TransferKeepAliveWorker.enqueue(work, applicationScope.get(), onResult)
         }
     }
 }

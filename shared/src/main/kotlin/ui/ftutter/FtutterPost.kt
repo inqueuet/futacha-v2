@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -102,101 +103,64 @@ internal fun ftutterDraftKey(target: FtutterPostTarget, boardUrl: String): Strin
  * Each draft is read on its own: one that does not read is left out and the others kept. The whole map used to be read
  * at once, so one bad entry read as no drafts, and the next save wrote that over every draft.
  */
-internal fun parseFtutterDrafts(raw: String?): Map<String, FtutterDraft> {
-    if (raw.isNullOrBlank()) return emptyMap()
-    val root = runCatching { draftJson.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return emptyMap()
-    return root.mapNotNull { (key, value) ->
-        runCatching { key to draftJson.decodeFromJsonElement(FtutterDraft.serializer(), value) }.getOrNull()
-    }.toMap()
-}
+internal fun parseFtutterDrafts(raw: String?): Map<String, FtutterDraft> = readFtutterDrafts(raw).items.toMap()
 
-/** Whether every stored draft reads (nothing stored reads whole too). */
-internal fun ftutterDraftsReadWhole(raw: String?): Boolean {
-    if (raw.isNullOrBlank()) return true
-    val root = runCatching { draftJson.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return false
-    return root.values.all { runCatching { draftJson.decodeFromJsonElement(FtutterDraft.serializer(), it) }.isSuccess }
+/** The stored drafts (key and draft) and whether every one read. */
+internal fun readFtutterDrafts(raw: String?): com.valoser.futacha.shared.classic.StoredListRead<Pair<String, FtutterDraft>> {
+    if (raw.isNullOrBlank()) return com.valoser.futacha.shared.classic.StoredListRead.Whole(emptyList())
+    val root = runCatching { draftJson.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+        ?: return com.valoser.futacha.shared.classic.StoredListRead.Unreadable
+    val decoded = root.mapNotNull { (key, value) ->
+        runCatching { key to draftJson.decodeFromJsonElement(FtutterDraft.serializer(), value) }.getOrNull()
+    }
+    return com.valoser.futacha.shared.classic.storedListRead(root.size, decoded, decoded)
 }
 
 internal fun encodeFtutterDraftsForStore(drafts: Map<String, FtutterDraft>): String =
     draftJson.encodeToString(draftsSerializer, drafts)
 
-/** 下書きを書き換える。空の下書きは消す。新しいものを前に、多すぎる時は古いものから落とす。 */
+/** 下書きを書き換える。空の下書きは消す。新しいものを前に。断られた時は今のまま（[ftutterDraftsUpdate]）。 */
 internal fun ftutterDraftsWith(drafts: Map<String, FtutterDraft>, key: String, draft: FtutterDraft?): String =
     ftutterDraftsUpdate(drafts, key, draft).encoded
 
 /**
- * 下書きの保存値は1つの設定（上限2万字）なので、件数・1件の長さ・全体の大きさを決める（ふたばー風の下書きと同じ考え。
- * 2026-10-14の監査A9：以前は件数の制限しか無く、長い下書きが数件あると以後の保存も送信後の削除も黙って失敗した）。
- * - 件数は[FTUTTER_DRAFT_LIMIT]まで。全体は[FTUTTER_DRAFT_STORE_MAX_CHARS]まで（新しいものから残し、古いものを落とす）。
- * - 本文は[FTUTTER_DRAFT_MAX_COMMENT_CHARS]字、題名・名前・メールは[FTUTTER_DRAFT_MAX_FIELD_CHARS]字まで残す。
- *   切ったり古いものを落としたりした時は[FtutterDraftsUpdate]で知らせる（画面が伝える）。
- * - 消すだけ（空の下書き）なら、結果は今の保存値より大きくならないので、送信後の削除は必ず保存できる。
+ * 下書きの保存値は1つの設定（[FTUTTER_DRAFT_STORE_MAX_CHARS]字）。下書きは送っていない言葉なので、題・本文を切らず、古い下書きを
+ * 押し出さない（以前は件数・長さ・全体の大きさに合わせて切ったり古いものを落としたりし、送信に失敗して閉じた
+ * 時はそれを知らせなかった）。全体が上限を超える保存は丸ごと断り（[refused]、[encoded]は今のまま）、画面が伝える。
+ * 消すだけ（空の下書き）なら小さくなるので、送信後の削除は必ず保存できる。
  */
-internal data class FtutterDraftsUpdate(val encoded: String, val truncated: Boolean, val dropped: Int)
+internal data class FtutterDraftsUpdate(val encoded: String, val refused: Boolean)
 
 internal fun ftutterDraftsUpdate(drafts: Map<String, FtutterDraft>, key: String, draft: FtutterDraft?): FtutterDraftsUpdate {
     val next = LinkedHashMap<String, FtutterDraft>()
-    var truncated = false
-    if (draft != null && !draft.isEmpty) {
-        val bounded = draft.boundedForStore()
-        truncated = bounded != draft
-        next[key] = bounded
-    }
+    if (draft != null && !draft.isEmpty) next[key] = draft
     drafts.forEach { (k, v) -> if (k != key) next[k] = v }
-    val result = ftutterBoundDrafts(next)
-    return FtutterDraftsUpdate(result.encoded, truncated || result.truncated, result.dropped)
+    val encoded = encodeFtutterDraftsForStore(next)
+    val before = encodeFtutterDraftsForStore(drafts)
+    if (encoded.length > FTUTTER_DRAFT_STORE_MAX_CHARS && encoded.length > before.length) return FtutterDraftsUpdate(before, refused = true)
+    return FtutterDraftsUpdate(encoded, refused = false)
 }
 
-/** [drafts]（新しい順）を件数と全体の大きさの決まりに合わせる（1件ずつの長さは保存する時に決める）。 */
-internal fun ftutterBoundDrafts(drafts: Map<String, FtutterDraft>): FtutterDraftsUpdate {
-    val entries = drafts.entries.map { it.key to it.value }.toMutableList()
-    var truncated = false
+/** 取り込んだ下書きを保存値の上限に合わせる：新しいものから丸ごと残し、入らない下書きは切らずに落として数える（取り込みが伝える）。 */
+internal data class FtutterDraftsFit(val encoded: String, val dropped: Int)
+
+internal fun ftutterBoundDrafts(drafts: Map<String, FtutterDraft>): FtutterDraftsFit {
+    val kept = LinkedHashMap<String, FtutterDraft>()
     var dropped = 0
-    while (entries.size > FTUTTER_DRAFT_LIMIT) { entries.removeAt(entries.lastIndex); dropped++ }
-    fun encode() = draftJson.encodeToString(draftsSerializer, LinkedHashMap<String, FtutterDraft>().apply { entries.forEach { put(it.first, it.second) } })
-    var encoded = encode()
-    while (encoded.length > FTUTTER_DRAFT_STORE_MAX_CHARS && entries.size > 1) {
-        entries.removeAt(entries.lastIndex)
-        dropped++
-        encoded = encode()
+    drafts.forEach { (key, draft) ->
+        val candidate = LinkedHashMap(kept).apply { put(key, draft) }
+        if (encodeFtutterDraftsForStore(candidate).length <= FTUTTER_DRAFT_STORE_MAX_CHARS) kept[key] = draft else dropped++
     }
-    // 1件だけでも収まらない（書き出すと長くなる文字ばかりの本文）：本文を半分ずつ縮める。
-    while (encoded.length > FTUTTER_DRAFT_STORE_MAX_CHARS && entries.isNotEmpty()) {
-        val (k, v) = entries[0]
-        entries[0] = k to if (v.comment.isNotEmpty()) v.copy(comment = v.comment.ftutterTakeChars(v.comment.length / 2))
-            else v.copy(sourceAttachmentPath = v.sourceAttachmentPath.ftutterTakeChars(v.sourceAttachmentPath.length / 2))
-        truncated = true
-        encoded = encode()
-    }
-    return FtutterDraftsUpdate(encoded, truncated, dropped)
+    return FtutterDraftsFit(encodeFtutterDraftsForStore(kept), dropped)
 }
 
-internal fun FtutterDraft.boundedForStore(): FtutterDraft = FtutterDraft(
-    title = title.ftutterTakeChars(FTUTTER_DRAFT_MAX_FIELD_CHARS),
-    name = name.ftutterTakeChars(FTUTTER_DRAFT_MAX_FIELD_CHARS),
-    mail = mail.ftutterTakeChars(FTUTTER_DRAFT_MAX_FIELD_CHARS),
-    comment = comment.ftutterTakeChars(FTUTTER_DRAFT_MAX_COMMENT_CHARS),
-    sourceAttachmentPath = sourceAttachmentPath.ftutterTakeChars(4096)
-)
+internal const val FTUTTER_DRAFT_STORE_MAX_CHARS = com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS
 
-/** 先頭から[limit]字（絵文字などの2つで1文字のものを半分に切らない）。 */
-private fun String.ftutterTakeChars(limit: Int): String {
-    if (limit <= 0) return ""
-    if (length <= limit) return this
-    return if (this[limit - 1].isHighSurrogate() && this[limit].isLowSurrogate()) substring(0, limit - 1) else substring(0, limit)
-}
+/** 下書きを残せなかった時の知らせ。残せた時は null。 */
+internal fun ftutterDraftsNotice(update: FtutterDraftsUpdate): String? =
+    if (update.refused) FTUTTER_DRAFT_NOT_SAVED_NOTICE else null
 
-internal const val FTUTTER_DRAFT_LIMIT = 20
-internal const val FTUTTER_DRAFT_MAX_COMMENT_CHARS = 4_000
-internal const val FTUTTER_DRAFT_MAX_FIELD_CHARS = 200
-internal const val FTUTTER_DRAFT_STORE_MAX_CHARS = 18_000
-
-/** 下書きを残す時に切った・古いものを落とした時の知らせ。何も無ければ null。 */
-internal fun ftutterDraftsNotice(update: FtutterDraftsUpdate): String? = when {
-    update.truncated -> "下書きが長いため、本文は先頭の${FTUTTER_DRAFT_MAX_COMMENT_CHARS}字だけ残しました"
-    update.dropped > 0 -> "下書きを残せる量を超えたため、古い下書きを${update.dropped}件消しました"
-    else -> null
-}
+internal const val FTUTTER_DRAFT_NOT_SAVED_NOTICE = "下書きを保存できませんでした（下書きが多すぎます）。送るか、いらない下書きを消してください"
 
 /**
  * 開いた時のコメント：下書きのコメント、（末尾が改行でなければ改行）、引用文（原作どおり）。
@@ -211,7 +175,7 @@ internal fun ftutterInitialComment(draftComment: String, quote: String?): String
 internal fun ftutterQuoteLines(lines: List<String>): String = lines.joinToString("\n") { ">$it" } + "\n"
 
 /** 削除キーは英数字だけで8文字まで（原作 DeleteKeyNotifier.set）。 */
-internal fun ftutterNormalizeDeleteKey(raw: String): String = raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }.take(8)
+internal fun ftutterNormalizeDeleteKey(raw: String): String = raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }.cutText(8)
 
 /** 初回に作る削除キー：英数字から「W」を除いた61種で8文字（原作）。 */
 internal fun ftutterGenerateDeleteKey(random: Random = Random.Default): String {
@@ -449,7 +413,7 @@ internal fun FtutterPostDialog(
         sending = true
         error = null
         // F-1/Z-1: the あいもげ 2nd and 3rd pictures go with this post as the sheet shows them now.
-        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl)
+        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl, attachment.image)
         scope.launch {
             val result = try {
                 com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
@@ -467,8 +431,9 @@ internal fun FtutterPostDialog(
                 onSaveDraft(FtutterDraft(), false)
                 onSent(posted)
             }.onFailure { failure ->
-                // 原作：シートを閉じてサーバーの本文をトーストで出す。本文は下書きに残す（H11・M18）。
-                onSaveDraft(draft(), false)
+                // 原作：シートを閉じてサーバーの本文をトーストで出す。本文は下書きに残す（H11・M18）。シートを閉じるので、
+                // 残せなかった時は手で閉じた時と同じく伝える。
+                onSaveDraft(draft(), true)
                 onFailed(ftutterPostFailureToast(failure), attachment.image)
             }
         }
@@ -553,7 +518,7 @@ internal fun FtutterPostDialog(
     }
     FtutterPostSheet(
         sending = sending,
-        onDismiss = ::close,
+        onDismiss = { close() },
         fields = { focus ->
             if (!imgB) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

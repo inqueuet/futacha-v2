@@ -53,7 +53,7 @@ class FutabaArchiveFallbackRequestsTest {
     }
 
     private fun repository(recorder: FutabaRequestRecorder) =
-        createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage))
+        createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage, com.valoser.futacha.shared.repository.NoWebViewCookies))
 
     internal fun actual(): List<String> = listOf(
         record("performThreadArchiveFallback") {
@@ -91,6 +91,12 @@ class FutabaArchiveFallbackRequestsTest {
     fun theFiveArchiveFallbacksSendTheGoldenRequests() {
         val actual = actual()
         assertEquals(FUTABA_ARCHIVE_FALLBACK_GOLDEN.size, actual.size, actual.joinToString("\n\n"))
-        FUTABA_ARCHIVE_FALLBACK_GOLDEN.zip(actual).forEach { (golden, got) -> assertEquals(golden, got) }
+        FUTABA_ARCHIVE_FALLBACK_GOLDEN.zip(actual).forEach { (golden, got) ->
+            // としあき asks its archive candidates at the same time (one deadline for all): the same requests, in any order.
+            if (golden.startsWith("## loadCompatThreadWithFallback")) assertEquals(inAnyOrder(golden), inAnyOrder(got))
+            else assertEquals(golden, got)
+        }
     }
+
+    private fun inAnyOrder(block: String): List<String> = block.lines().let { listOf(it.first()) + it.drop(1).sorted() }
 }

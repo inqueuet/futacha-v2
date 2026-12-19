@@ -36,7 +36,7 @@ class CompatPostLeaveFlushInstrumentedTest {
             storage.upsertBoard(ClassicBoard(boardKey, "L52", boardUrl, boardUrl, 0))
             storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "L52", "852", "L52 thread",
                 insertedAtEpochMillis = 852, contentUpdatedAtEpochMillis = 852, snapshotRevision = 852))
-            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 852, 852,
+            storage.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 852, 852,
                 posts = listOf(ClassicPostSnapshot(0, "852", timestamp = "", messageHtml = "L52 post"))))
         }
     }

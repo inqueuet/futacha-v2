@@ -44,7 +44,8 @@ class ImageEditorCameraTest {
 
     @Test fun changingCanvasSizeKeepsTheVisibleCenterAndDoesNotModifyAnApprovedDocument() {
         val history = ImageEditHistory()
-        history.change { it.copy(analysed = true, reviewed = true) }
+        history.change { it.copy(analysed = true) }
+        assertTrue(history.review(history.document.value.pixels))
         val approved = history.document.value
         val camera = ImageEditorCamera(4f, .4f, .6f)
         val a = camera.viewport(200, 100, 100, 100).point(50f, 50f)!!

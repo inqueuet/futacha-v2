@@ -13,7 +13,10 @@ internal const val MAX_COMPAT_TRANSIENT_PREFERENCES = 2_048
 internal const val TRANSIENT_PREFERENCE_TRIM_TO = 1_536L
 internal const val TRANSIENT_PREFERENCE_SQL =
     "(key GLOB 'compat.ownpost.*' OR key GLOB 'compat.catalog.lastFetchThreadCount.*')"
-internal const val MAX_COMPAT_TAB_READ_ROWS = 1_000
+internal const val MAX_COMPAT_TAB_READ_ROWS = com.valoser.futacha.shared.classic.CLASSIC_TAB_ROWS_MAX
+
+/** The rows the trim reads: more than are ever kept, so rows an older version left past the read are trimmed too. */
+internal const val MAX_COMPAT_TAB_TRIM_READ_ROWS = 20_000
 internal const val MAX_COMPAT_CATALOG_SNAPSHOT_ITEMS = 3_000
 internal const val MAX_COMPAT_CATALOG_SNAPSHOT_GENERATIONS = 6
 /** About 30 board/sort combinations at six generations each; a few MB for typical catalogs. */

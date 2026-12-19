@@ -61,8 +61,8 @@ abstract class SavedThreadRepositoryCases {
             }
         }
         val repo = SavedThreadRepository(fs, "saved_threads")
-        repo.addThreadToIndex(savedThread("1", "b", "gone", 1L, 10L)).getOrThrow()
-        repo.addThreadToIndex(savedThread("2", "b", "keep", 1L, 10L)).getOrThrow()
+        repo.addThreadToIndex(savedThread("1", "b", "gone", 1L, 10L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repo.addThreadToIndex(savedThread("2", "b", "keep", 1L, 10L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         files.writeString("saved_threads/gone/media", "one").getOrThrow()
         files.writeString("saved_threads/keep/media", "two").getOrThrow()
 
@@ -146,7 +146,7 @@ abstract class SavedThreadRepositoryCases {
             deleteStarted.await()
             // Leftovers are hidden at once, and saves are not held up by the deletion.
             assertTrue(restarted.loadThreadMetadata("gone2", "b").isFailure)
-            restarted.addThreadToIndex(savedThread("new", "b", "b__new", afterNowMillis(), 1L)).getOrThrow()
+            restarted.addThreadToIndex(savedThread("new", "b", "b__new", afterNowMillis(), 1L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         }
         assertTrue(files.exists("autosaved_threads/gone2/metadata.json"))
         releaseDeletes.complete(Unit)
@@ -305,12 +305,12 @@ abstract class SavedThreadRepositoryCases {
 
         cleanup.purgeIndexedThreadStorage("123", "b").getOrThrow()
 
-        assertTrue(app.addThreadToIndex(startedBeforePurge).isFailure)
+        assertTrue(app.addThreadToIndex(startedBeforePurge, startedAtMillis = Long.MAX_VALUE).isFailure)
         assertTrue(app.loadIndex().threads.isEmpty())
         assertTrue(!files.exists("autosaved_threads/b__123_s1_x"))
         // A save started afterwards is indexed as usual.
         files.writeString("autosaved_threads/b__123_s1_x/metadata.json", "{}").getOrThrow()
-        app.addThreadToIndex(startedBeforePurge.copy(savedAt = afterNowMillis())).getOrThrow()
+        app.addThreadToIndex(startedBeforePurge.copy(savedAt = afterNowMillis()), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals(listOf("123"), cleanup.loadIndex().threads.map { it.threadId })
     }
 
@@ -332,9 +332,9 @@ abstract class SavedThreadRepositoryCases {
         val repository = SavedThreadRepository(fs, "saved_threads")
         val old = savedThread("123", "b", "old_generation", 100L, 10L)
         files.writeString("saved_threads/old_generation/metadata.json", "{}").getOrThrow()
-        repository.addThreadToIndex(old).getOrThrow()
+        repository.addThreadToIndex(old, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val replacing = async {
-            repository.addThreadToIndex(old.copy(storageId = "new_generation", savedAt = 200L)).getOrThrow()
+            repository.addThreadToIndex(old.copy(storageId = "new_generation", savedAt = 200L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         }
         deleting.await()
         // Index readers are not blocked by the slow delete of the old generation.
@@ -353,7 +353,7 @@ abstract class SavedThreadRepositoryCases {
         val fresh = old.copy(storageId = "new_generation", savedAt = 200L)
         files.writeString("saved_threads/old_generation/metadata.json", "{}").getOrThrow()
         files.writeString("saved_threads/new_generation/metadata.json", "{}").getOrThrow()
-        first.addThreadToIndex(old).getOrThrow()
+        first.addThreadToIndex(old, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val acquired = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val holder = launch {
@@ -363,11 +363,11 @@ abstract class SavedThreadRepositoryCases {
             }
         }
         acquired.await()
-        val replacing = async { first.addThreadToIndex(fresh).getOrThrow() }
+        val replacing = async { first.addThreadToIndex(fresh, startedAtMillis = Long.MAX_VALUE).getOrThrow() }
         withTimeout(5_000L) {
             while (second.resolveIndexedStorageId("123", "b") != "new_generation") delay(5)
         }
-        second.addThreadToIndex(old.copy(savedAt = 300L)).getOrThrow()
+        second.addThreadToIndex(old.copy(savedAt = 300L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         release.complete(Unit)
         holder.join()
         replacing.await()
@@ -382,7 +382,7 @@ abstract class SavedThreadRepositoryCases {
         repository.replacedStorageCleanupWaitMillis = 20L
         val old = savedThread("123", "b", "old_generation", 100L, 10L)
         files.writeString("saved_threads/old_generation/metadata.json", "{}").getOrThrow()
-        repository.addThreadToIndex(old).getOrThrow()
+        repository.addThreadToIndex(old, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val acquired = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val holder = launch {
@@ -392,7 +392,7 @@ abstract class SavedThreadRepositoryCases {
             }
         }
         acquired.await()
-        repository.addThreadToIndex(old.copy(storageId = "new_generation", savedAt = 200L)).getOrThrow()
+        repository.addThreadToIndex(old.copy(storageId = "new_generation", savedAt = 200L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertTrue(files.exists("saved_threads/old_generation"))
         release.complete(Unit)
         holder.join()
@@ -440,8 +440,8 @@ abstract class SavedThreadRepositoryCases {
             savedAt = 90L,
             totalSize = 20L
         )
-        repository.addThreadToIndex(original).getOrThrow()
-        repository.addThreadToIndex(other).getOrThrow()
+        repository.addThreadToIndex(original, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(other, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         val updated = original.copy(
             title = "updated-title",
@@ -475,8 +475,8 @@ abstract class SavedThreadRepositoryCases {
             totalSize = 20L
         )
 
-        repository.addThreadToIndex(target).getOrThrow()
-        repository.addThreadToIndex(other).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(other, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         repository.removeThreadFromIndex("123", "b").getOrThrow()
 
@@ -490,7 +490,7 @@ abstract class SavedThreadRepositoryCases {
         val reader = SavedThreadRepository(fileSystem, baseDirectory = "shared_threads")
         val writer = SavedThreadRepository(fileSystem, baseDirectory = "shared_threads")
         val first = savedThread("123", "b", buildThreadStorageId("b", "123"), savedAt = 100L, totalSize = 10L)
-        writer.addThreadToIndex(first).getOrThrow()
+        writer.addThreadToIndex(first, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals(listOf(first), reader.getAllThreads())
 
         // Same length as the first title, so only the revision reveals the change.
@@ -518,8 +518,8 @@ abstract class SavedThreadRepositoryCases {
             savedAt = 90L,
             totalSize = 20L
         )
-        repository.addThreadToIndex(target).getOrThrow()
-        repository.addThreadToIndex(other).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(other, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fileSystem.writeString("saved_threads/${target.storageId}/metadata.json", "{}").getOrThrow()
         fileSystem.writeString("saved_threads/${other.storageId}/metadata.json", "{}").getOrThrow()
 
@@ -549,8 +549,8 @@ abstract class SavedThreadRepositoryCases {
             savedAt = 90L,
             totalSize = 20L
         )
-        repository.addThreadToIndex(first).getOrThrow()
-        repository.addThreadToIndex(second).getOrThrow()
+        repository.addThreadToIndex(first, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(second, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fileSystem.writeString("saved_threads/${first.storageId}/metadata.json", "{}").getOrThrow()
         fileSystem.writeString("saved_threads/${second.storageId}/metadata.json", "{}").getOrThrow()
 
@@ -624,7 +624,7 @@ abstract class SavedThreadRepositoryCases {
         repository.purgeAllStorage().getOrThrow()
         fileSystem.writeString("autosaved_threads/${stale.storageId}/metadata.json", "{}").getOrThrow()
 
-        assertTrue(repository.addThreadToIndex(stale).isFailure)
+        assertTrue(repository.addThreadToIndex(stale, startedAtMillis = Long.MAX_VALUE).isFailure)
         assertTrue(!fileSystem.exists("autosaved_threads/${stale.storageId}"))
         assertEquals(emptyList(), repository.loadIndex().threads)
     }
@@ -644,7 +644,7 @@ abstract class SavedThreadRepositoryCases {
         repository.purgeThreadStorage("123", "b").getOrThrow()
         fileSystem.writeString("autosaved_threads/${stale.storageId}/metadata.json", "{}").getOrThrow()
 
-        assertTrue(repository.addThreadToIndex(stale).isFailure)
+        assertTrue(repository.addThreadToIndex(stale, startedAtMillis = Long.MAX_VALUE).isFailure)
         assertTrue(!fileSystem.exists("autosaved_threads/${stale.storageId}"))
         assertEquals(emptyList(), repository.loadIndex().threads)
     }
@@ -758,8 +758,8 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
         val repo = SavedThreadRepository(fs, "saved_threads")
         val gone = savedThread("1", "b", "gone", 1L, 10L)
         val keep = savedThread("2", "b", "keep", 1L, 10L)
-        repo.addThreadToIndex(gone).getOrThrow()
-        repo.addThreadToIndex(keep).getOrThrow()
+        repo.addThreadToIndex(gone, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repo.addThreadToIndex(keep, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         files.writeString("saved_threads/gone/media", "one").getOrThrow()
         files.writeString("saved_threads/keep/media", "two").getOrThrow()
         files.writeString(
@@ -830,8 +830,8 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
                 else files.deleteRecursively(path)
         }
         val repo = SavedThreadRepository(fs, "saved_threads")
-        repo.addThreadToIndex(savedThread("1", "b", "gone", 1L, 10L)).getOrThrow()
-        repo.addThreadToIndex(savedThread("2", "b", "keep", 1L, 10L)).getOrThrow()
+        repo.addThreadToIndex(savedThread("1", "b", "gone", 1L, 10L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repo.addThreadToIndex(savedThread("2", "b", "keep", 1L, 10L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         files.writeString("saved_threads/gone/media", "one").getOrThrow()
         files.writeString("saved_threads/keep/media", "two").getOrThrow()
         assertTrue(repo.deleteAllThreads().isFailure)
@@ -846,7 +846,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
                 Result.failure(IllegalStateException("storage failure"))
         }
         val repo = SavedThreadRepository(fs, "autosaved_threads")
-        repo.addThreadToIndex(savedThread("1", "b", "one", 1L, 10L)).getOrThrow()
+        repo.addThreadToIndex(savedThread("1", "b", "one", 1L, 10L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertTrue(repo.purgeAllStorage().isFailure)
         files.writeString("autosaved_threads/index.json", "{broken").getOrThrow()
         assertTrue(SavedThreadRepository(fs, "autosaved_threads").getAllThreads().isEmpty())
@@ -1032,7 +1032,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
             savedAt = 300L,
             totalSize = 10L
         )
-        repository.addThreadToIndex(indexed).getOrThrow()
+        repository.addThreadToIndex(indexed, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val indexJson = fileSystem.readString("saved_threads/index.json").getOrThrow()
 
         val path = repository.getThreadHtmlPath("123", "b")
@@ -1052,7 +1052,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
             savedAt = 100L,
             totalSize = 10L
         )
-        repository.addThreadToIndex(original).getOrThrow()
+        repository.addThreadToIndex(original, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val indexWritesBefore = fileSystem.writeCount("saved_threads/index.json")
         val backupWritesBefore = fileSystem.writeCount("saved_threads/index.json.backup")
 
@@ -1073,7 +1073,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
             savedAt = 100L,
             totalSize = 10L
         )
-        repository.addThreadToIndex(target).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val indexWritesBefore = fileSystem.writeCount("saved_threads/index.json")
         val backupWritesBefore = fileSystem.writeCount("saved_threads/index.json.backup")
 
@@ -1265,7 +1265,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
             totalSize = 10L
         )
 
-        repository.addThreadToIndex(target).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         assertEquals(1, fileSystem.writeCount("saved_threads/index.json"))
         assertEquals(1, fileSystem.writeCount("saved_threads/index.json.backup"))
@@ -1278,7 +1278,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
         val fileSystem = CountingIndexWriteFileSystem()
         val repository = SavedThreadRepository(fileSystem, baseDirectory = "saved_threads")
         val first = savedThread("123", "b", buildThreadStorageId("b", "123"), savedAt = 100L, totalSize = 10L)
-        repository.addThreadToIndex(first).getOrThrow()
+        repository.addThreadToIndex(first, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val readsAfterWrite = fileSystem.readCount("saved_threads/index.json")
 
         repeat(3) { assertEquals(listOf(first), repository.getAllThreads()) }
@@ -1295,7 +1295,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
         val repository = SavedThreadRepository(fileSystem, baseDirectory = "saved_threads")
         val first = savedThread("123", "b", buildThreadStorageId("b", "123"), savedAt = 100L, totalSize = 10L)
         val other = savedThread("456", "b", buildThreadStorageId("b", "456"), savedAt = 90L, totalSize = 20L)
-        repository.addThreadToIndex(first).getOrThrow()
+        repository.addThreadToIndex(first, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         fileSystem.writeString(
             "saved_threads/index.json",
@@ -1311,8 +1311,8 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
         val repository = SavedThreadRepository(fileSystem, baseDirectory = "saved_threads")
         val first = savedThread("123", "b", buildThreadStorageId("b", "123"), savedAt = 100L, totalSize = 10L)
         val second = savedThread("456", "b", buildThreadStorageId("b", "456"), savedAt = 90L, totalSize = 20L)
-        repository.addThreadToIndex(first).getOrThrow()
-        repository.addThreadToIndex(second).getOrThrow()
+        repository.addThreadToIndex(first, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(second, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         assertEquals(2, fileSystem.writeCount("saved_threads/index.json"))
         assertEquals(1, fileSystem.writeCount("saved_threads/index.json.backup"))
@@ -1336,8 +1336,8 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
             baseDirectory = "content://tree/threads",
             baseSaveLocation = SaveLocation.TreeUri("content://tree/threads")
         )
-        repository.addThreadToIndex(savedThread("123", "b", buildThreadStorageId("b", "123"), 100L, 10L)).getOrThrow()
-        repository.addThreadToIndex(savedThread("456", "b", buildThreadStorageId("b", "456"), 90L, 20L)).getOrThrow()
+        repository.addThreadToIndex(savedThread("123", "b", buildThreadStorageId("b", "123"), 100L, 10L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(savedThread("456", "b", buildThreadStorageId("b", "456"), 90L, 20L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         assertEquals(2, fileSystem.writeCount("content://tree/threads/index.json"))
         assertEquals(2, fileSystem.writeCount("content://tree/threads/index.json.backup"))
@@ -1361,6 +1361,25 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
     }
 
     @Test
+    fun aKeptDeleteBackupNeverReplacesOneOfTheSameTime() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val repository = SavedThreadRepository(fileSystem, baseDirectory = "saved_threads")
+        fileSystem.writeString("saved_threads/index.json.5.thread_delete.backup", "earlier").getOrThrow()
+        // Two failed deletes kept in one millisecond (or a clock set back): the second used to replace the first copy.
+        val written = repository.writeNewDeleteBackup("index.json.5.thread_delete.backup", "later").getOrThrow()
+        assertEquals("index.json.5-2.thread_delete.backup", written)
+        assertEquals("earlier", fileSystem.readString("saved_threads/index.json.5.thread_delete.backup").getOrThrow())
+        assertEquals("later", fileSystem.readString("saved_threads/$written").getOrThrow())
+        // Through the step that keeps it after a failed delete, too.
+        repository.finalizeDeleteBackup("index.json.5.thread_delete.backup", "third", keepBackup = true)
+        assertEquals("earlier", fileSystem.readString("saved_threads/index.json.5.thread_delete.backup").getOrThrow())
+        assertEquals("third", fileSystem.readString("saved_threads/index.json.5-3.thread_delete.backup").getOrThrow())
+        // The clean-up still reads their time.
+        assertEquals(5L, extractSavedThreadOperationBackupTimestamp(written))
+        assertEquals(5L, extractSavedThreadOperationBackupTimestamp("index.json.5-wabc.all_delete.backup"))
+    }
+
+    @Test
     fun deleteThread_cleansUpStaleOperationBackups() = runBlocking {
         val fileSystem = InMemoryFileSystem()
         val repository = SavedThreadRepository(fileSystem, baseDirectory = "saved_threads")
@@ -1371,7 +1390,7 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
             savedAt = 100L,
             totalSize = 10L
         )
-        repository.addThreadToIndex(target).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fileSystem.writeString("saved_threads/${target.storageId}/metadata.json", "{}").getOrThrow()
         fileSystem.writeString("saved_threads/index.json.0.thread_delete.backup", "old").getOrThrow()
         fileSystem.writeString("saved_threads/index.json.1.all_delete.backup", "old").getOrThrow()
@@ -1405,8 +1424,8 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
             savedAt = 90L,
             totalSize = 20L
         )
-        repository.addThreadToIndex(target).getOrThrow()
-        repository.addThreadToIndex(other).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(other, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fileSystem.createDirectory(base, requireNotNull(target.storageId)).getOrThrow()
         fileSystem.createDirectory(base, requireNotNull(other.storageId)).getOrThrow()
 
@@ -1427,6 +1446,9 @@ internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFil
         java.util.Collections.synchronizedMap(linkedMapOf<String, ByteArray>())
     private val directories: MutableSet<String> =
         java.util.Collections.synchronizedSet(linkedSetOf<String>("/", "/virtual"))
+
+    /** Every file written so far, as stored (normalized paths). */
+    fun allFilePaths(): List<String> = synchronized(files) { files.keys.toList() }
 
     override suspend fun createDirectory(path: String): Result<Unit> = runCatching {
         ensureDirectory(normalize(path))
@@ -1469,7 +1491,8 @@ internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFil
     }
 
     override suspend fun readBytes(path: String): Result<ByteArray> = runCatching {
-        files[normalize(path)]?.copyOf() ?: error("File not found: ${normalize(path)}")
+        // As on a device, a missing file is a FileNotFoundException.
+        files[normalize(path)]?.copyOf() ?: throw java.io.FileNotFoundException(normalize(path))
     }
 
     override suspend fun readString(path: String): Result<String> = runCatching {
@@ -1659,10 +1682,14 @@ internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFil
         }
     }
 
+    /** As a real file system reads it: `.` is the folder itself and `..` its parent (`autosave/.` is `autosave`). */
     private fun normalize(path: String): String {
         val trimmed = path.trim().replace('\\', '/')
         if (trimmed.isBlank()) return "/"
-        val parts = trimmed.split('/').filter { it.isNotBlank() }
+        val parts = ArrayDeque<String>()
+        trimmed.split('/').filter { it.isNotBlank() && it != "." }.forEach { part ->
+            if (part == "..") parts.removeLastOrNull() else parts.addLast(part)
+        }
         return "/" + parts.joinToString("/")
     }
 }

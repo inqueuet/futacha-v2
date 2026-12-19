@@ -60,7 +60,7 @@ class ThreadFeedbackInstrumentedTest {
         var shared = 0
         rule.setContent { MaterialTheme {
             Column { Button(onClick = { continued++ }) { Text("閲覧を続ける") } }
-            MediaSaveNotice("saved.jpg", onDismiss = {}, onShare = { shared++ })
+            MediaSaveNotice("saved.jpg", show = 1, onDismiss = {}, onShare = { shared++ })
         } }
         waitTag("media-save-notice")
         // Popup coordinates are window-relative; verify its screen placement in the captured image.

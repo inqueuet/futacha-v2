@@ -122,7 +122,7 @@ internal class FtutterThreadMemory {
         if (refreshOnOpen) refresh += url else refresh -= url
         if (startAtTop) atTop += url else atTop -= url
         openings.remove(url)
-        openings[url] = com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit().apply { initialize(postCount, lastPostId) }
+        openings[url] = com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit().apply { initialize(postCount) { lastPostId } }
         while (openings.size > 12) openings.remove(openings.keys.first())
     }
     fun opening(url: String): com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit =

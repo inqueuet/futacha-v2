@@ -18,6 +18,7 @@ import com.valoser.futacha.shared.media.analysis.AiFeatureInstallState
 import com.valoser.futacha.shared.media.analysis.AiFeatureInstaller
 import com.valoser.futacha.shared.media.analysis.CpuInferenceBackends
 import com.valoser.futacha.shared.util.Logger
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,12 @@ internal class PlayAiFeatureInstaller(
     private val nowElapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
     /** Whether the runtime is there; replaced only by tests (a debug build has it in the base). */
     private val runtimePresent: () -> Boolean = { CpuInferenceBackends.current() != null },
+    /**
+     * Where [install] and [prefetch] do their checks and requests: one at a time, never on the caller's thread
+     * (re-audit: the button ran Play's module list, SplitCompat, the runtime's class loading and the listener's
+     * registration on the main thread). Tests that follow every step in order pass a direct one.
+     */
+    private val work: java.util.concurrent.Executor = aiFeatureInstallWork,
 ) : AiFeatureInstaller, Application.ActivityLifecycleCallbacks {
     private val stateValue = MutableStateFlow<AiFeatureInstallState>(AiFeatureInstallState.Missing)
     override val state: StateFlow<AiFeatureInstallState> = stateValue.asStateFlow()
@@ -43,13 +50,39 @@ internal class PlayAiFeatureInstaller(
     @Volatile private var listening = false
     /** When Play last told anything about the request (or it was made); a wait without news is not kept for ever. */
     @Volatile private var lastNewsAtMillis = 0L
+    private val newsValue = MutableStateFlow(0L)
+    override val news: StateFlow<Long> = newsValue.asStateFlow()
+
+    /** Every news (a progress news with the same values too) and every request: the wait for 再試行 starts again here. */
+    private fun heardNews() {
+        lastNewsAtMillis = nowElapsedMillis()
+        newsValue.value = newsValue.value + 1
+    }
+
+    override fun millisUntilRequestAllowed(): Long =
+        if (shouldRequestInstall(stateValue.value, nowElapsedMillis() - lastNewsAtMillis)) 0L
+        else STALE_WAIT_MILLIS - (nowElapsedMillis() - lastNewsAtMillis)
     /**
      * P12-25: the session this process asked for; news of another (an older request's late failure) is not followed.
      * Gemini 12-07 M-03: nor an older request's late answer, nor a final news before the answer names the session.
      */
     private val sessions = AiInstallSessionTracker<SplitInstallSessionState>()
 
-    private fun present() = runtimePresent()
+    /**
+     * Set while a step runs on [work]. What may be slow (Play's module list, SplitCompat, the runtime's classes) checks
+     * it, so a path that reaches them from the caller's thread (a resume, a Play listener on its default main thread)
+     * fails every test that takes it.
+     */
+    private val onWorker = ThreadLocal<Boolean>()
+    private fun checkOnWorker() = check(onWorker.get() == true) { "AI feature work outside the installer's worker" }
+
+    /** Play's listeners are handed here: each answer runs as a step of [work], in the order Play gave them. */
+    private val worker = java.util.concurrent.Executor { answer -> onWork { answer.run() } }
+
+    private fun present(): Boolean {
+        checkOnWorker()
+        return runtimePresent()
+    }
 
     /**
      * Play has the module installed but the running app does not see it: a deferred install finished (Play gives no
@@ -57,59 +90,102 @@ internal class PlayAiFeatureInstaller(
      * again. `installedModules` is only this hint; whether the runtime is there is still [present].
      */
     private fun adoptInstalledModule(): Boolean {
+        checkOnWorker()
         if (present()) return true
         if (MODULE !in runCatching { manager.installedModules }.getOrDefault(emptySet())) return false
-        val _ = runCatching {
-            SplitCompat.install(context)
-            resumed?.get()?.let { SplitCompat.installActivity(it) }
-        }
-        CpuInferenceBackends.retry()
+        addModuleToTheRunningApp()
         return present()
     }
 
-    @Synchronized private fun listen() {
-        if (listening) return
-        listening = true
-        manager.registerListener(::onSessionState)
+    /**
+     * SplitCompat for the app (code read from disk) here, on [work]; the shown screen's part on the main thread, and only
+     * while that screen is still the resumed one (a screen gone meanwhile gets nothing).
+     */
+    private fun addModuleToTheRunningApp() {
+        checkOnWorker()
+        // A failure only means the runtime is not seen yet: present() answers that, and the next resume tries again.
+        val _ = runCatching { SplitCompat.install(context) }
+        resumed?.get()?.let { activity ->
+            activity.runOnUiThread {
+                if (resumed?.get() === activity) {
+                    val _ = runCatching { SplitCompat.installActivity(activity) }
+                }
+            }
+        }
+        CpuInferenceBackends.retry()
     }
 
-    override fun install() {
+    /**
+     * Registers for Play's news once. Marked only after the registration went through: a registration that throws is
+     * tried again by the next request (before, the mark came first and the news never came). Runs on [work] only, so
+     * no lock is held across the call to Play.
+     */
+    private fun listen() {
+        if (listening) return
+        manager.registerListener(sessionListener)
+        listening = true
+    }
+
+    /** Play calls this on the main thread; what it does (SplitCompat, the runtime's classes) runs on [work], in order. */
+    private val sessionListener = com.google.android.play.core.splitinstall.SplitInstallStateUpdatedListener { session ->
+        onWork { onSessionState(session) }
+    }
+
+    override fun install() = onWork(::installNow)
+
+    private fun installNow() {
+        // Play's list of modules (a binder call) and SplitCompat (code read from disk) run before the lock: a caller on
+        // the main thread waited for a worker doing them under it. Adding the module twice is harmless.
+        if (adoptInstalledModule()) { stateValue.value = AiFeatureInstallState.Installed; return }
+        // Whether the runtime is there is looked up before the lock too: its first look loads the module's entry class
+        // (code read from disk) under the registry's own monitor. A runtime that arrives between the look and the lock
+        // makes one request Play answers at once (nothing to fetch, session 0).
+        if (present()) { stateValue.value = AiFeatureInstallState.Installed; return }
         // P12-25: called from the main thread (the prefetch, the button) and from workers (the detector, the
         // segmenter) at once; the check and the request are one step, so only one request starts.
+        if (!shouldRequestInstall(stateValue.value, nowElapsedMillis() - lastNewsAtMillis)) return
+        // Before any change of state: a registration that throws leaves the state as it was (the step's failure is logged).
+        listen()
         val generation = synchronized(this) {
-            if (adoptInstalledModule()) { stateValue.value = AiFeatureInstallState.Installed; return }
             if (!shouldRequestInstall(stateValue.value, nowElapsedMillis() - lastNewsAtMillis)) return
-            listen()
             confirmation = null
             stateValue.value = AiFeatureInstallState.Pending
-            lastNewsAtMillis = nowElapsedMillis()
+            heardNews()
             sessions.newRequest()
         }
         val request = SplitInstallRequest.newBuilder().addModule(MODULE).build()
-        manager.startInstall(request)
-            .addOnSuccessListener { sessionId ->
+        // A start that throws before it returns a task reaches no failure listener: the same failure handling takes it.
+        val started = try {
+            manager.startInstall(request)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
+            startFailed(generation, failure)
+            return
+        }
+        // The answers run on [work] too (Play's default is the main thread): SplitCompat and the runtime's look are slow.
+        started
+            .addOnSuccessListener(worker) { sessionId ->
                 val answer = sessions.started(generation, sessionId)
                 if (answer !is AiInstallSessionTracker.Answer.Started) return@addOnSuccessListener
                 // 0: Play says there is nothing to fetch, the module is installed already. No session news follows,
                 // so without this the state stayed "preparing" and every later request returned early.
                 if (sessionId == 0) stateValue.value = installedOrRestart()
-                answer.heldNews?.let(::onSessionState)
+                // Taken by the tracker already: applied as it is (through onSessionState its ended session was dropped).
+                answer.heldNews?.let { applySessionState(it) }
             }
-            .addOnFailureListener { failure ->
-                if (!sessions.failed(generation)) return@addOnFailureListener
-                val code = (failure as? SplitInstallException)?.errorCode ?: SplitInstallErrorCode.INTERNAL_ERROR
-                Logger.w(TAG, "startInstall failed: $code")
-                if (!present()) stateValue.value = AiFeatureInstallState.Failed(failureOf(code))
-            }
+            .addOnFailureListener(worker) { failure -> startFailed(generation, failure) }
+    }
+
+    /** The request [generation] could not start: thrown at once or answered later, the same handling. */
+    private fun startFailed(generation: Int, failure: Exception) {
+        if (!sessions.failed(generation)) return
+        val code = (failure as? SplitInstallException)?.errorCode ?: SplitInstallErrorCode.INTERNAL_ERROR
+        Logger.w(TAG, "startInstall failed: $code")
+        if (!present()) stateValue.value = AiFeatureInstallState.Failed(failureOf(code))
     }
 
     /** After Play reports the module installed: usable now, or only after the app is opened again. */
     private fun installedOrRestart(): AiFeatureInstallState {
-        val _ = runCatching {
-            SplitCompat.install(context)
-            resumed?.get()?.let { SplitCompat.installActivity(it) }
-        }
-        CpuInferenceBackends.retry()
+        addModuleToTheRunningApp()
         return if (present()) AiFeatureInstallState.Installed else AiFeatureInstallState.Failed(AiFeatureFailure.RESTART_NEEDED)
     }
 
@@ -127,7 +203,23 @@ internal class PlayAiFeatureInstaller(
         }
     }
 
-    override fun prefetch(modelsInstalled: Boolean) {
+    override fun prefetch(modelsInstalled: Boolean) = onWork { prefetchNow(modelsInstalled) }
+
+    /** Runs [step] on [work]; what it throws is logged there (on a worker thread it would end the app). */
+    private fun onWork(step: () -> Unit) = work.execute {
+        // A direct executor (tests) may run one step inside another: the outer step's mark comes back after.
+        val outer = onWorker.get()
+        onWorker.set(true)
+        try {
+            step()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
+            Logger.e(TAG, "AI feature install step failed: ${failure::class.simpleName}")
+        } finally {
+            onWorker.set(outer)
+        }
+    }
+
+    private fun prefetchNow(modelsInstalled: Boolean) {
         if (present()) return
         // Play fetches it when the network and power suit.
         manager.deferredInstall(listOf(MODULE))
@@ -135,7 +227,7 @@ internal class PlayAiFeatureInstaller(
         // Someone coming from a build that had it, with models: fetch it now, but never over metered data (about 14 MB).
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         if (modelsInstalled && connectivity != null && !connectivity.isActiveNetworkMetered && connectivity.activeNetwork != null) {
-            install()
+            installNow()
         }
     }
 
@@ -143,11 +235,15 @@ internal class PlayAiFeatureInstaller(
         if (MODULE !in session.moduleNames()) return
         // P12-25: another session's news (an older request's late FAILED or CANCELED) does not undo this one, and a
         // failure after the runtime is there does not hide it.
+        if (!sessions.accepts(session.sessionId(), isFinalSessionStatus(session.status()), session)) return
+        applySessionState(session)
+    }
+
+    /** Shows [session]'s news, one the tracker took. */
+    private fun applySessionState(session: SplitInstallSessionState) {
         val status = session.status()
-        val final = status == SplitInstallSessionStatus.FAILED || status == SplitInstallSessionStatus.CANCELED
-        if (!sessions.accepts(session.sessionId(), final, session)) return
         if (present() && (status == SplitInstallSessionStatus.FAILED || status == SplitInstallSessionStatus.CANCELED)) return
-        lastNewsAtMillis = nowElapsedMillis()
+        heardNews()
         if (status != SplitInstallSessionStatus.REQUIRES_USER_CONFIRMATION) confirmation = null
         stateValue.value = when (status) {
             SplitInstallSessionStatus.PENDING -> AiFeatureInstallState.Pending
@@ -168,11 +264,14 @@ internal class PlayAiFeatureInstaller(
 
     override fun onActivityResumed(activity: Activity) {
         resumed = WeakReference(activity)
-        // A deferred install Play finished while the app was away: taken in when the app comes back.
+        // A deferred install Play finished while the app was away: taken in when the app comes back, on [work] (Play's
+        // module list, SplitCompat and the runtime's classes ran on the main thread at every resume before).
         // P12-25: after a failure too (a request that failed for the network while the deferred one went on).
-        val waiting = stateValue.value == AiFeatureInstallState.Missing || stateValue.value is AiFeatureInstallState.Failed
-        if (waiting && !present() && adoptInstalledModule()) {
-            stateValue.value = AiFeatureInstallState.Installed
+        onWork {
+            val waiting = stateValue.value == AiFeatureInstallState.Missing || stateValue.value is AiFeatureInstallState.Failed
+            if (waiting && !present() && adoptInstalledModule()) {
+                stateValue.value = AiFeatureInstallState.Installed
+            }
         }
     }
     override fun onActivityPaused(activity: Activity) { if (resumed?.get() === activity) resumed = null }
@@ -208,6 +307,12 @@ internal class PlayAiFeatureInstaller(
         internal fun confirmationFailure(started: Result<Boolean>): AiFeatureInstallState? =
             if (started.getOrNull() == true) null else AiFeatureInstallState.Failed(AiFeatureFailure.OTHER)
 
+        /** A session's end: nothing of the session follows it (an older DOWNLOADING delivered late is dropped). */
+        internal fun isFinalSessionStatus(status: Int): Boolean = when (status) {
+            SplitInstallSessionStatus.FAILED, SplitInstallSessionStatus.CANCELED, SplitInstallSessionStatus.INSTALLED -> true
+            else -> false
+        }
+
         fun failureOf(code: Int): AiFeatureFailure = when (code) {
             SplitInstallErrorCode.NETWORK_ERROR -> AiFeatureFailure.NETWORK
             SplitInstallErrorCode.INSUFFICIENT_STORAGE -> AiFeatureFailure.STORAGE
@@ -219,3 +324,7 @@ internal class PlayAiFeatureInstaller(
         }
     }
 }
+
+/** The installer's own worker: one at a time, on the IO threads. */
+private val aiFeatureInstallWork: java.util.concurrent.Executor =
+    kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1, "ai-feature-install").asExecutor()

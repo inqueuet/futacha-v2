@@ -795,6 +795,8 @@ class ThreadScreenSaveActionLogicTest {
                 title = "title",
                 expiresAtLabel = "12:34",
                 posts = emptyList(),
+                isTruncated = false,
+                truncationReason = null,
                 previousTimestampMillis = 10L,
                 attemptStartedAtMillis = 20L,
                 completionTimestampMillis = 30L
@@ -837,7 +839,7 @@ class ThreadScreenSaveActionLogicTest {
             fileSystem = InMemoryFileSystem()
         )
 
-        val runtime = buildThreadSaveRuntime(saveService)
+        val runtime = buildThreadSaveRuntime(saveService, resolveIndexedAutoSave = { _, _ -> null })
 
         assertSame(saveService, runtime.saveService)
         assertNotNull(runtime.manualCallbacks)

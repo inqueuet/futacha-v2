@@ -30,7 +30,7 @@ class VoiceAssetInstallReadAdmissionTest {
             assertEquals(listOf("取り付け中の本文"), f.systemSpoken.value)
             assertTrue(installation?.isActive == true, "The utterance must finish while the explicit transfer is still blocked")
             assertTrue(f.assets.state.value.busy)
-            assertTrue(f.runtime.notice.value.orEmpty().contains("端末の音声"))
+            assertTrue(f.runtime.notice.value?.text.orEmpty().contains("端末の音声"))
             installation?.cancelAndJoin()
             assertEquals(VoiceAssetStage.PAUSED, f.assets.state.value.stage)
             withTimeout(1_000) { f.assets.delete() } // A refused reader must not leak a lease.

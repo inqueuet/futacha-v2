@@ -44,7 +44,7 @@ internal class VoiceAssetFailureFixture(downloader: () -> AssetDownloader = { er
         override val available = true
         override val unavailableReason = ""
         override fun directory() = root
-        override fun availableBytes() = Long.MAX_VALUE
+        override fun availableBytes(required: Long) = Long.MAX_VALUE
         override fun createNative(pack: VoicePack): VoiceNativeSession = error("Corrupt bytes must never enter native code")
         override fun createPlayer() = object : VoicePcmPlayer {
             override suspend fun prepare(onStop: () -> Unit) { beforeVoiceAcquire() }

@@ -139,7 +139,7 @@ internal fun AppLockDeviceCredentialScreen(
                     AppLockDeviceCredentialStep.Ask -> {
                         Text(APP_LOCK_DEVICE_CREDENTIAL_EXPLANATION, style = MaterialTheme.typography.bodyMedium)
                         message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                        Button(onClick = ::ask, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("app-lock-device-credential")) {
+                        Button(onClick = { ask() }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("app-lock-device-credential")) {
                             Text("本体の画面ロックで確認")
                         }
                     }
@@ -162,7 +162,7 @@ internal fun AppLockDeviceCredentialScreen(
                                     }
                                 }
                             },
-                            onLater = ::openWithoutLock
+                            onLater = { openWithoutLock() }
                         )
                         // Only after a failed save (audit 2026-12-08 G25).
                         message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -170,7 +170,7 @@ internal fun AppLockDeviceCredentialScreen(
                     AppLockDeviceCredentialStep.NoScreenLock -> {
                         Text(APP_LOCK_NO_SCREEN_LOCK_EXPLANATION, style = MaterialTheme.typography.bodyMedium)
                         message?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                        Button(onClick = ::openWithoutLock, enabled = !busy && store != null, modifier = Modifier.fillMaxWidth().testTag("app-lock-no-screen-lock-ok")) {
+                        Button(onClick = { openWithoutLock() }, enabled = !busy && store != null, modifier = Modifier.fillMaxWidth().testTag("app-lock-no-screen-lock-ok")) {
                             Text("OK")
                         }
                     }
@@ -186,29 +186,33 @@ internal fun AppLockDeviceCredentialScreen(
 
 @Composable
 private fun NewAppLockPasswordForm(busy: Boolean, onSet: (String) -> Unit, onLater: () -> Unit) {
-    var password by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf("") }
-    val valid = isValidAppLockPassword(password)
-    val matches = password == confirm
+    // A refused paste is told under its field, and the password is not set until it is entered again (MaskedInput).
+    val password = remember { MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
+    val confirm = remember { MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
+    val valid = isValidAppLockPassword(password.text)
+    val matches = password.text == confirm.text
     Text("確認しました。新しいアプリロックのパスワードを設定してください。", style = MaterialTheme.typography.bodyMedium)
     OutlinedTextField(
-        value = password,
-        onValueChange = { password = it.take(APP_LOCK_PASSWORD_MAX_LENGTH) },
+        value = password.shown,
+        onValueChange = password::edit,
         label = { Text("新しいパスワード（${APP_LOCK_PASSWORD_MIN_LENGTH}文字以上）") },
         singleLine = true,
         enabled = !busy,
+        isError = password.refused,
+        supportingText = password.refusal?.let { refusal -> { Text(refusal) } },
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         modifier = Modifier.fillMaxWidth().testTag("app-lock-new-password")
     )
     OutlinedTextField(
-        value = confirm,
-        onValueChange = { confirm = it.take(APP_LOCK_PASSWORD_MAX_LENGTH) },
+        value = confirm.shown,
+        onValueChange = confirm::edit,
         label = { Text("もう一度入力") },
         singleLine = true,
         enabled = !busy,
-        isError = confirm.isNotEmpty() && !matches,
-        supportingText = if (confirm.isNotEmpty() && !matches) { { Text("パスワードが一致しません。") } } else null,
+        isError = confirm.refused || (confirm.text.isNotEmpty() && !matches),
+        supportingText = confirm.refusal?.let { refusal -> { Text(refusal) } }
+            ?: if (confirm.text.isNotEmpty() && !matches) { { Text("パスワードが一致しません。") } } else null,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         modifier = Modifier.fillMaxWidth().testTag("app-lock-new-password-confirm")
@@ -217,7 +221,7 @@ private fun NewAppLockPasswordForm(busy: Boolean, onSet: (String) -> Unit, onLat
         TextButton(onClick = onLater, enabled = !busy, modifier = Modifier.testTag("app-lock-new-password-later")) {
             Text("あとで（ロックを解除）")
         }
-        Button(onClick = { onSet(password) }, enabled = !busy && valid && matches, modifier = Modifier.testTag("app-lock-new-password-set")) {
+        Button(onClick = { onSet(password.text) }, enabled = !busy && valid && matches && !password.refused && !confirm.refused, modifier = Modifier.testTag("app-lock-new-password-set")) {
             Text("設定する")
         }
     }

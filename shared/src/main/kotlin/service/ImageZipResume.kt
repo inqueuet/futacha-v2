@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.decodeStored
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.readStringWithin
@@ -146,9 +148,9 @@ internal class ZipResumeSession private constructor(
             storageLow: () -> Boolean = AutoSaveStoragePolicy::isStorageLow
         ): ZipResumeSession {
             val directory = "$ZIP_RESUME_DIRECTORY/$key"
-            val manifest = runCatching {
+            val manifest = runSuspendCatchingPreservingCancellation {
                 fileSystem.readStringWithin("$directory/$ZIP_RESUME_MANIFEST", ZIP_RESUME_MANIFEST_MAX_BYTES).getOrNull()
-                    ?.let { zipResumeJson.decodeFromString(ZipResumeManifest.serializer(), it) }
+                    ?.let { zipResumeJson.decodeStored(ZipResumeManifest.serializer(), it) }
             }.getOrNull()
             val usable = manifest?.takeIf { it.version == ZIP_RESUME_VERSION && it.listHash == listHash }
                 ?.items.orEmpty()
@@ -193,9 +195,9 @@ internal suspend fun sweepStaleZipResumeFolders(fileSystem: FileSystem, nowMilli
                 val directory = "$ZIP_RESUME_DIRECTORY/$key"
                 // A folder in use (Busy) is left for the next sweep.
                 val _ = ZipResumeLocks.tryWithLock(key) {
-                    val updated = runCatching {
+                    val updated = runSuspendCatchingPreservingCancellation {
                         fileSystem.readStringWithin("$directory/$ZIP_RESUME_MANIFEST", ZIP_RESUME_MANIFEST_MAX_BYTES).getOrNull()
-                            ?.let { zipResumeJson.decodeFromString(ZipResumeManifest.serializer(), it).updatedAtMillis }
+                            ?.let { zipResumeJson.decodeStored(ZipResumeManifest.serializer(), it).updatedAtMillis }
                     }.getOrNull()
                     if (updated == null || nowMillis - updated > ZIP_RESUME_MAX_AGE_MILLIS) {
                         fileSystem.deleteRecursively(directory)

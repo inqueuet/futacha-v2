@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.network.cookie.webViewSetCookies
+import com.valoser.futacha.shared.network.cookie.webViewCookiesToStore
+import com.valoser.futacha.shared.network.cookie.webViewCookiePairs
+import com.valoser.futacha.shared.network.cookie.WebViewCookieOut
+import com.valoser.futacha.shared.network.cookie.WebViewCookieImport
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.network.StoredCookie
 import com.valoser.futacha.shared.network.cookie.Cookie
@@ -7,10 +12,35 @@ import com.valoser.futacha.shared.network.cookie.CookieEncoding
 import com.valoser.futacha.shared.network.url.Url
 import com.valoser.futacha.shared.network.cookie.GMTDate
 
+/**
+ * The WebView's own cookie store (process-wide, kept on disk by the WebView): the image search's pages carry what it
+ * holds, the copies this app put there and the search sites' own. A delete of the jar deletes there too, or a cookie
+ * the person deleted went on being sent from the WebView. Given at every [CookieRepository], no default: Android's
+ * ([com.valoser.futacha.shared.ui.web.AndroidWebViewCookies]) in the app, a test's elsewhere.
+ */
+interface WebViewCookies {
+    /** Removes every cookie of the WebView's store; returns once the store says it is done. Throws when it cannot. */
+    suspend fun removeAll()
+
+    /** Removes the cookie [name] of [domain] and [path] from the WebView's store, whether it was set for the host only or the domain. */
+    suspend fun remove(domain: String, path: String, name: String)
+}
+
+/**
+ * The app's cookie jar and every change of it. A delete or a clear goes to the WebView's store first, then to the jar
+ * (CookieRepositoryTest): when the WebView's part fails nothing of the jar went, the failure is told and the person
+ * can try again (futacha's clear-all button is always shown, see CookieClearAll). Nothing else clears the jar
+ * (AndroidApiPlacesArchitectureTest).
+ */
 class CookieRepository(
-    private val storage: PersistentCookieStorage
+    private val storage: PersistentCookieStorage,
+    private val webViewCookies: WebViewCookies,
 ) {
+    /** Every cookie, for the person to see; fails while the cookie file cannot be read (see [requestCookies]). */
     suspend fun listCookies(): List<StoredCookie> = storage.listCookies()
+
+    /** The cookies requests carry now, for code that picks or sets one; never fails for a file not read yet. */
+    suspend fun requestCookies(): List<StoredCookie> = storage.requestCookies()
 
     /** Cookies that the shared HTTP client would attach to [requestUrl]. */
     suspend fun getCookiesFor(requestUrl: String): List<Cookie> {
@@ -18,31 +48,24 @@ class CookieRepository(
         return storage.get(parsedUrl)
     }
 
+    /** The Set-Cookie values that put the jar's cookies for [pageUrl] into a WebView, attributes kept (see [webViewSetCookies]). */
+    suspend fun webViewCookiesFor(pageUrl: String): List<WebViewCookieOut> =
+        webViewSetCookies(storage.cookiesFor(pageUrl), kotlin.time.Clock.System.now().toEpochMilliseconds())
+
     /**
-     * Imports the `name=value; ...` header exposed by a platform WebView into
-     * the same persistent jar used by the shared HTTP client. WebView cookie
-     * APIs do not expose path/expiry through this header, matching the
-     * reference app's conservative host-only `/` fallback.
+     * Stores what a WebView's `name=value` [header] for [pageUrl] says, never widening a cookie (see
+     * [webViewCookiesToStore]); the number stored.
      */
-    suspend fun importCookieHeader(requestUrl: String, header: String?): Int {
-        val parsedUrl = runCatching { Url(requestUrl) }.getOrElse { return 0 }
+    suspend fun importWebViewCookies(pageUrl: String, header: String?): Int {
+        val parsedUrl = runCatching { Url(pageUrl) }.getOrElse { return 0 }
         if (parsedUrl.protocol.name !in setOf("http", "https")) return 0
-        val cookies = parseWebViewCookieHeader(header)
-        storage.commitEvenOnFailure {
-            cookies.forEach { (name, value) ->
-                storage.addCookie(
-                    parsedUrl,
-                    Cookie(
-                        name = name,
-                        value = value,
-                        encoding = CookieEncoding.RAW,
-                        path = "/",
-                        secure = parsedUrl.protocol.name == "https"
-                    )
-                )
-            }
+        // The decision and the change are one locked step of the jar: a delete or a clear before it leaves nothing to
+        // change, and one after it wins (earlier the jar was read, then changed in a transaction of its own, whose
+        // commit brought a cleared cookie back).
+        return storage.updateHeldValues(parsedUrl) { held ->
+            webViewCookiesToStore(pageUrl, header, held).mapNotNull { (it as? WebViewCookieImport.Store)?.let { store -> store.held to store.value } }
+                .toMap()
         }
-        return cookies.size
     }
 
     /**
@@ -74,11 +97,24 @@ class CookieRepository(
         )
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteCookie(domain: String, path: String, name: String) {
+        webViewCookies.remove(domain, path, name)
         storage.removeCookie(domain, path, name)
     }
 
+    /**
+     * Takes a cookie out of the jar only, for a value set right after it (the board's catalog layout): not a delete the
+     * person asked for, so the WebView's store is not touched (it gets the new value with the next cookies it is given,
+     * and a board load never waits for the WebView).
+     */
+    suspend fun removeBeforeReplacing(domain: String, path: String, name: String) {
+        storage.removeCookie(domain, path, name)
+    }
+
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearAll() {
+        webViewCookies.removeAll()
         storage.clearAll()
     }
 
@@ -101,25 +137,5 @@ class CookieRepository(
     }
 }
 
-internal fun parseWebViewCookieHeader(header: String?): Map<String, String> {
-    if (header.isNullOrBlank() || header.length > 64 * 1024) return emptyMap()
-    return header.split(';')
-        .asSequence()
-        .map(String::trim)
-        .mapNotNull { pair ->
-            val separator = pair.indexOf('=')
-            if (separator <= 0) return@mapNotNull null
-            val name = pair.substring(0, separator).trim()
-            val value = pair.substring(separator + 1).trim()
-            if (name.isBlank() || name.length > 128 || value.length > 2_048 ||
-                name.any { it <= ' ' || it == ';' || it == '=' } ||
-                value.any { it == '\u0000' || it == '\r' || it == '\n' }
-            ) {
-                null
-            } else {
-                name to value
-            }
-        }
-        .take(128)
-        .toMap()
-}
+/** The `name=value` pairs of a Cookie header, the last of a repeated name kept (an old settings backup's cookies). */
+internal fun parseWebViewCookieHeader(header: String?): Map<String, String> = webViewCookiePairs(header).toMap()

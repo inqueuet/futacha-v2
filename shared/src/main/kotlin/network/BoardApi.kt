@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.util.FUTABA_IMAGE_EXTENSIONS
@@ -110,12 +111,19 @@ interface BoardApi {
         validators: HttpConditionalValidators?
     ): ConditionalTextFetchResult = ConditionalTextFetchResult.Modified(fetchThread(board, threadId), null)
     suspend fun fetchThreadByUrl(threadUrl: String): String
-    suspend fun probeThreadExists(threadUrl: String): Boolean {
+    /**
+     * Whether the thread at [threadUrl] is there: [ThreadPresence.GONE] only when the server says so; any failure is
+     * [ThreadPresence.UNKNOWN]. Without a lighter probe, the page is read.
+     */
+    @Suppress("TooGenericExceptionCaught") // a failed read tells nothing about the thread; a cancellation is rethrown
+    suspend fun probeThread(threadUrl: String): ThreadPresence = try {
         fetchThreadByUrl(threadUrl)
-        return true
+        ThreadPresence.ALIVE
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        ThreadPresence.UNKNOWN
     }
-    /** Lightweight HEAD probe which is true only for an explicit 404/410. */
-    suspend fun probeThreadGone(threadUrl: String): Boolean = false
     suspend fun voteSaidane(board: String, threadId: String, postId: String)
     /**
      * Same vote as [voteSaidane], returning the trimmed response body (the server's count). The
@@ -126,6 +134,7 @@ interface BoardApi {
         return ""
     }
     suspend fun requestDeletion(board: String, threadId: String, postId: String, reasonCode: String)
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteByUser(
         board: String,
         threadId: String,

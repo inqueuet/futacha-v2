@@ -5,7 +5,6 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.valoser.futacha.shared.util.AndroidFileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -79,18 +78,14 @@ class StorageMaintenanceWorker @dagger.assisted.AssistedInject constructor(
             // No storage-not-low: this cleanup frees space, so a full device is when it is needed most.
             .build()
 
-        fun enqueuePeriodic(workManager: WorkManager) {
+        suspend fun enqueuePeriodic(work: BackgroundWork): WorkRequestOutcome {
             val request = PeriodicWorkRequestBuilder<StorageMaintenanceWorker>(
                 REPEAT_INTERVAL_HOURS,
                 TimeUnit.HOURS
             )
                 .setConstraints(buildConstraints())
                 .build()
-            workManager.enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
-                request
-            )
+            return work.enqueueUniquePeriodic(UNIQUE_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
         }
     }
 }

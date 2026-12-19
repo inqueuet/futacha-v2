@@ -13,19 +13,26 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import com.valoser.futacha.shared.model.SaveProgress
+import com.valoser.futacha.shared.notification.AppNotifications
+import com.valoser.futacha.shared.notification.NotificationPost
+import com.valoser.futacha.shared.notification.NotificationSeen
+import com.valoser.futacha.shared.notification.notificationRetryDelayMillis
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class AndroidThreadSaveForegroundService : Service() {
@@ -38,21 +45,19 @@ class AndroidThreadSaveForegroundService : Service() {
     /** Gemini 12-07 §3-1: replaceable so a test can refuse it as Android 15 does (P12-21). */
     internal var enterForeground: (Int, Notification) -> Unit = { id, notification -> startForeground(id, notification) }
 
-    /** Posts the progress notification; replaceable so a test can make the system refuse it. */
-    internal var postNotification: (Int, Notification) -> Unit = { id, notification -> notificationManager().notify(id, notification) }
+    /** The app's notifications; replaceable so a test can make the system refuse a post. */
+    internal var notifications: AppNotifications<Notification>? = null
+    private fun notifications(): AppNotifications<Notification> = notifications ?: AppNotifications.of(this).also { notifications = it }
 
     /**
-     * The progress and next-save notifications: one the system refuses is logged and skipped. Thrown, it ended the
-     * progress updates, or (switching to the next save) left the locks held, and with no handler it crashed the app.
+     * The progress and next-save notifications. A refused one is logged and its answer returned: thrown, it ended the
+     * progress updates, or (switching to the next save) left the locks held; swallowed, the collector took a title the
+     * app lock asked to hide as gone while the system still showed it.
      */
-    @Suppress("TooGenericExceptionCaught") // whatever the system throws for a notification, the save goes on
-    private fun postNotificationSafely(notification: Notification) {
-        try {
-            postNotification(NOTIFICATION_ID, notification)
-        } catch (refused: RuntimeException) {
-            Logger.w(TAG, "The save notification could not be posted: ${refused::class.simpleName}")
+    private fun postProgress(notification: Notification): NotificationPost =
+        notifications().post(NOTIFICATION_ID, notification).also { answer ->
+            if (answer is NotificationPost.Refused) Logger.w(TAG, "The save notification could not be posted: ${answer.kind}")
         }
-    }
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var lastNotificationAt = 0L
@@ -62,7 +67,8 @@ class AndroidThreadSaveForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
         lastStartId = startId
-        val sessionId = intent?.getStringExtra(EXTRA_SESSION_ID).orEmpty()
+        // An extra that does not unparcel reads as no session (the same as a start without one), not a crash.
+        val sessionId = runCatching { intent?.getStringExtra(EXTRA_SESSION_ID) }.getOrNull().orEmpty()
         when (intent?.action) {
             ACTION_CANCEL -> {
                 // Cancel requests come from the notification through startService,
@@ -85,20 +91,23 @@ class AndroidThreadSaveForegroundService : Service() {
         val save = AndroidProtectedThreadSaveRegistry.get(sessionId)
         val currentId = activeSessionId
         val current = currentId?.let(AndroidProtectedThreadSaveRegistry::get)
-        try {
-            enterForeground(
-                NOTIFICATION_ID,
-                when {
-                    save != null -> buildProgressNotification(sessionId, save.title, save.progress.value)
-                    current != null -> buildProgressNotification(currentId, current.title, current.progress.value)
-                    else -> buildFinishingNotification()
-                }
-            )
-        } catch (e: RuntimeException) {
+        // What the foreground notification asks, read once: the collector starts from it, not from a later value. It
+        // goes through the notification part (marked), so the collector can see whether the system shows it.
+        val hiddenAtStart = detailsHidden
+        val entered = notifications().postVia(
+            NOTIFICATION_ID,
+            when {
+                save != null -> buildProgressNotification(sessionId, save.title, save.progress.value, hiddenAtStart)
+                current != null -> buildProgressNotification(currentId, current.title, current.progress.value, hiddenAtStart)
+                else -> buildFinishingNotification()
+            },
+            enterForeground
+        )
+        if (entered is NotificationPost.Refused) {
             // Android 15+ refuses a new dataSync foreground service once the
             // daily time limit is used up (ForegroundServiceStartNotAllowedException).
             // The save keeps running unprotected; do not crash the app over it.
-            Logger.w(TAG, "Thread save foreground protection unavailable: ${e::class.simpleName}")
+            Logger.w(TAG, "Thread save foreground protection unavailable: ${entered.kind}")
             // P12-21: stopIfIdle() picked up this very save (still registered) and took the locks and the
             // notification without being in the foreground, and never stopped. Not in the foreground already for an
             // earlier save, the service just stops.
@@ -109,7 +118,7 @@ class AndroidThreadSaveForegroundService : Service() {
             return START_NOT_STICKY
         }
         when {
-            save != null -> activate(sessionId, save)
+            save != null -> activate(sessionId, save, SaveNotificationAsked(hiddenAtStart, entered as? NotificationPost.Accepted))
             current != null -> Unit
             else -> stopIfIdle()
         }
@@ -134,7 +143,7 @@ class AndroidThreadSaveForegroundService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         if (interrupted > 0) {
-            val _ = runCatching { notifySaveInterrupted(this) }
+            notifySaveInterrupted()
         }
     }
 
@@ -146,24 +155,36 @@ class AndroidThreadSaveForegroundService : Service() {
         super.onDestroy()
     }
 
-    private fun activate(sessionId: String, save: AndroidProtectedThreadSave) {
+    /** [start]: what the notification on screen was last asked to show, and the post that asked it. */
+    private fun activate(sessionId: String, save: AndroidProtectedThreadSave, start: SaveNotificationAsked) {
         activeSessionId = sessionId
         acquireLocks()
         progressJob?.cancel()
         progressJob = scope.launch {
             collectSaveProgressNotifications(
                 progress = save.progress,
-                hidden = detailsHiddenState,
+                hidden = TitlesOutsideTheApp.hidden,
+                start = start,
                 nowMillis = SystemClock::elapsedRealtime,
                 lastPostedAt = { lastNotificationAt },
-                markPosted = { lastNotificationAt = it }
+                markPosted = { lastNotificationAt = it },
+                seen = { post -> notifications().seen(NOTIFICATION_ID, post) }
             ) { progress, hidden ->
-                postNotificationSafely(buildProgressNotification(sessionId, save.title, progress, hidden))
+                postProgress(buildProgressNotification(sessionId, save.title, progress, hidden))
             }
         }
         sessionWatchJob?.cancel()
         sessionWatchJob = scope.launch {
+            // The wake lock's time limit (a guard against a lock left behind) is started again while this save runs:
+            // a save past the first 3 hours went on without it, the CPU free to sleep under the download.
+            val renewing = launch {
+                while (true) {
+                    delay(WAKE_LOCK_RENEW_MS)
+                    acquireLocks()
+                }
+            }
             AndroidProtectedThreadSaveRegistry.sessions.first { sessionId !in it }
+            renewing.cancel()
             if (activeSessionId == sessionId) activeSessionId = null
             stopIfIdle()
         }
@@ -180,8 +201,9 @@ class AndroidThreadSaveForegroundService : Service() {
         val nextId = AndroidProtectedThreadSaveRegistry.sessions.value.keys.firstOrNull()
         val next = nextId?.let(AndroidProtectedThreadSaveRegistry::get)
         if (next != null) {
-            postNotificationSafely(buildProgressNotification(nextId, next.title, next.progress.value))
-            activate(nextId, next)
+            val hidden = detailsHidden
+            val shown = postProgress(buildProgressNotification(nextId, next.title, next.progress.value, hidden))
+            activate(nextId, next, SaveNotificationAsked(hidden, shown as? NotificationPost.Accepted))
             return
         }
         activeSessionId = null
@@ -206,16 +228,14 @@ class AndroidThreadSaveForegroundService : Service() {
         sessionId: String,
         title: String,
         progress: SaveProgress?,
-        detailsHidden: Boolean = AndroidThreadSaveForegroundService.detailsHidden
+        // No default: each post says whether the title is left out (the app lock), and remembers what it posted.
+        detailsHidden: Boolean,
     ): Notification {
         val percent = progress?.getOverallProgressPercentage()?.coerceIn(0, 100) ?: 0
         val cancelIntent = PendingIntent.getService(
             this,
             sessionId.hashCode(),
-            Intent(this, AndroidThreadSaveForegroundService::class.java).apply {
-                action = ACTION_CANCEL
-                putExtra(EXTRA_SESSION_ID, sessionId)
-            },
+            threadSaveCancelIntent(this, sessionId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL_ID)
@@ -246,12 +266,12 @@ class AndroidThreadSaveForegroundService : Service() {
 
     private fun acquireLocks() {
         val _ = runCatching {
-            if (wakeLock?.isHeld != true) wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
-                .apply {
-                    setReferenceCounted(false)
-                    acquire(WAKE_LOCK_TIMEOUT_MS)
-                }
+                .apply { setReferenceCounted(false) }
+            wakeLock = lock
+            // Not counted: taking it again (the next save, a renewal) starts its time limit again, as one hold.
+            lock.acquire(WAKE_LOCK_TIMEOUT_MS)
         }
         // Phase 14 11-D5: WIFI_MODE_FULL_HIGH_PERF does nothing from Android 14 (API 34, deprecated as
         // "non-functional"), and the low-latency mode is for a screen-on foreground app, not a download; so the
@@ -281,6 +301,20 @@ class AndroidThreadSaveForegroundService : Service() {
     private fun notificationManager(): NotificationManager =
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+    private fun notifySaveInterrupted() {
+        val answer = notifications().post(
+            NOTIFICATION_ID_DONE,
+            Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_error)
+                .setContentTitle("スレ保存を中断しました")
+                .setContentText(THREAD_SAVE_TIMEOUT_REASON)
+                .setAutoCancel(true)
+                .build()
+        )
+        // Nothing else to tell: the save is already cancelled with its reason.
+        if (answer is NotificationPost.Refused) Logger.w(TAG, "The interrupted notification could not be posted: ${answer.kind}")
+    }
+
     companion object {
         const val ACTION_START = "com.valoser.futacha.action.THREAD_SAVE_START"
         const val ACTION_CANCEL = "com.valoser.futacha.action.THREAD_SAVE_CANCEL"
@@ -292,36 +326,23 @@ class AndroidThreadSaveForegroundService : Service() {
          * P12-14: set by the app while its lock is set; the progress notification then leaves out the title. Gemini
          * 12-07 M-10: hidden until the app has read whether the lock is set (a save started first showed the title).
          */
-        var detailsHidden: Boolean
-            get() = detailsHiddenState.value
-            set(value) { detailsHiddenState.value = value }
+        val detailsHidden: Boolean
+            get() = TitlesOutsideTheApp.hidden.value
 
         /**
          * [detailsHidden] as a flow: the shown progress notification is posted again when it changes (audit 2026-12-08
-         * G27: setting the lock mid-save left the title there while the progress stood still).
+         * G27: setting the lock mid-save left the title there while the progress stood still). True until read.
          */
-        private val detailsHiddenState = MutableStateFlow(true)
-        internal val detailsHiddenFlow: StateFlow<Boolean> = detailsHiddenState.asStateFlow()
+        internal val detailsHiddenFlow: StateFlow<Boolean> = TitlesOutsideTheApp.hidden
         private const val CHANNEL_ID = "thread_save"
         private const val NOTIFICATION_ID = 4101
         private const val NOTIFICATION_ID_DONE = 4102
         private const val WAKE_LOCK_TIMEOUT_MS = 10_800_000L
+        /** Well inside [WAKE_LOCK_TIMEOUT_MS], so a late renewal (a busy main thread) still finds the lock held. */
+        private const val WAKE_LOCK_RENEW_MS = 3_600_000L
         private const val WAKE_LOCK_TAG = "futacha:threadsave"
         private const val TAG = "ThreadSaveService"
         private const val THREAD_SAVE_TIMEOUT_REASON = "スレ保存が端末の実行時間制限に達したため中断しました"
-
-        private fun notifySaveInterrupted(context: Context) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(
-                NOTIFICATION_ID_DONE,
-                Notification.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_notify_error)
-                    .setContentTitle("スレ保存を中断しました")
-                    .setContentText(THREAD_SAVE_TIMEOUT_REASON)
-                    .setAutoCancel(true)
-                    .build()
-            )
-        }
 
         fun notifySaveDone(context: Context) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -330,7 +351,7 @@ class AndroidThreadSaveForegroundService : Service() {
                     description = THREAD_SAVE_NOTIFICATION_CHANNEL_DESCRIPTION
                 }
             )
-            manager.notify(
+            val answer = AppNotifications.of(context).post(
                 NOTIFICATION_ID_DONE,
                 Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -339,6 +360,8 @@ class AndroidThreadSaveForegroundService : Service() {
                     .setAutoCancel(true)
                     .build()
             )
+            // A completion note the system refuses has nothing left to tell: the save itself is done.
+            if (answer is NotificationPost.Refused) Logger.w(TAG, "The done notification could not be posted: ${answer.kind}")
         }
     }
 }
@@ -346,30 +369,102 @@ class AndroidThreadSaveForegroundService : Service() {
 const val THREAD_SAVE_NOTIFICATION_CHANNEL_DESCRIPTION =
     "スレッドをzipに保存している間だけ表示されます"
 
+/** What the save notification was last asked to show ([hidden]: the title left out), and the post that asked it, if taken. */
+internal data class SaveNotificationAsked(val hidden: Boolean, val post: NotificationPost.Accepted?)
+
 /**
  * Posts the save's progress notification from [progress] and [hidden] (the app lock's "leave the title out"): progress
- * at most once per [intervalMillis] as before, and at once when [hidden] changes, so a lock set mid-save takes the
- * title off even while the progress stands still (audit 2026-12-08 G27).
+ * at most once per [intervalMillis] as before, and at once when what the notification is seen to show differs from what
+ * [hidden] asks, so a lock set mid-save takes the title off even while the progress stands still (audit 2026-12-08 G27).
+ *
+ * What is shown is only what the system is seen to show: a post that changes [hidden] is checked [settleMillis] after the
+ * system took it ([seen]), because Android drops an update of an app that updates too fast without an error, and applies
+ * a post a little later. A post not seen ([NotificationSeen.OTHER], [NotificationSeen.UNKNOWN]), or refused, is made
+ * again after [retryDelayMillis], whether or not progress comes, until it is seen or [hidden] changes again. A
+ * notification seen gone (the person removed it) shows no title either, and is not brought back for it. [start] is the
+ * foreground notification's post, checked the same way before anything is posted again. A progress tick that keeps
+ * [hidden] as seen is posted once, as before. Once the system took a post that changes [hidden], what it shows is not
+ * known until that post is seen: a change back meanwhile is posted at once, never held to the progress interval.
+ * Seeing and posting again go on whatever the progress does: only a change of [hidden] restarts them (each tick
+ * restarted them before, so progress moving faster than [settleMillis] kept a dropped hide from ever being made again).
  */
 internal suspend fun <P : Any> collectSaveProgressNotifications(
     progress: Flow<P?>,
     hidden: Flow<Boolean>,
+    start: SaveNotificationAsked,
     nowMillis: () -> Long,
     lastPostedAt: () -> Long,
     markPosted: (Long) -> Unit,
     intervalMillis: Long = SAVE_PROGRESS_NOTIFICATION_INTERVAL_MS,
-    post: (P?, Boolean) -> Unit
+    settleMillis: Long = SAVE_NOTIFICATION_SETTLE_MS,
+    retryDelayMillis: (attempt: Int) -> Long = ::notificationRetryDelayMillis,
+    seen: (NotificationPost.Accepted) -> NotificationSeen,
+    post: (P?, Boolean) -> NotificationPost
 ) {
-    var postedHidden: Boolean? = null
-    combine(progress, hidden) { p, h -> p to h }.collectLatest { (current, hiddenNow) ->
-        val now = nowMillis()
-        val hiddenChanged = postedHidden != null && hiddenNow != postedHidden
-        if (postedHidden == null) postedHidden = hiddenNow
-        if (!hiddenChanged && (current == null || now - lastPostedAt() < intervalMillis)) return@collectLatest
-        markPosted(now)
-        postedHidden = hiddenNow
-        post(current, hiddenNow)
+    // What the system was seen to show (null: not seen yet), and the newest taken post not yet seen.
+    var seenHidden: Boolean? = null
+    var unseen: SaveNotificationAsked? = start.takeIf { it.post != null }
+    // After [settleMillis], whether the system shows [asked]'s post (or nothing): then that is what is shown.
+    suspend fun settled(asked: SaveNotificationAsked): Boolean {
+        delay(settleMillis)
+        return when (seen(asked.post ?: return false)) {
+            NotificationSeen.SHOWN, NotificationSeen.GONE -> {
+                seenHidden = asked.hidden
+                unseen = null
+                true
+            }
+            NotificationSeen.OTHER, NotificationSeen.UNKNOWN -> false
+        }
+    }
+    coroutineScope {
+        // The newest progress, read when a post is made. Progress moves many times a second (each post converted, each
+        // file fetched): as a key of the loop below, every tick cancelled the settle wait and the retries, so the start
+        // was never seen (the progress stood still) and a hide the system dropped was never made again.
+        val latest = progress.stateIn(this)
+        // Only a change of [hidden] restarts the work: a change back meanwhile is posted at once.
+        hidden.distinctUntilChanged().collectLatest { hiddenNow ->
+            if (seenHidden != hiddenNow) {
+                // A post of this very state may be on its way: see it before posting again.
+                val alreadySeen = unseen?.takeIf { it.hidden == hiddenNow }?.let { settled(it) } == true
+                var attempt = 0
+                while (!alreadySeen) {
+                    markPosted(nowMillis())
+                    val answer = post(latest.value, hiddenNow)
+                    if (answer is NotificationPost.Accepted) {
+                        val asked = SaveNotificationAsked(hiddenNow, answer)
+                        unseen = asked
+                        // The system took a post of the other state: it may show it already, or later. What was seen is
+                        // no longer known until this post is seen (a lock set again before then waited for the progress
+                        // interval, and a progress standing still left the title shown).
+                        seenHidden = null
+                        if (settled(asked)) break
+                    }
+                    delay(retryDelayMillis(attempt++))
+                }
+            }
+            // Shown as asked: each progress tick is posted, no more often than [intervalMillis].
+            latest.collect { current ->
+                if (current == null || nowMillis() - lastPostedAt() < intervalMillis) return@collect
+                markPosted(nowMillis())
+                val _ = post(current, hiddenNow) // a tick of what is shown already; a lost one is replaced by the next
+            }
+        }
     }
 }
 
+/** How long the system is given to apply a post before it is looked for among what it shows. */
+internal const val SAVE_NOTIFICATION_SETTLE_MS = 1_000L
+
 internal const val SAVE_PROGRESS_NOTIFICATION_INTERVAL_MS = 700L
+
+/**
+ * The cancel button's intent for one save. The save's id is its data, so two saves are two pending intents whatever their
+ * request codes: the code is the id's hash, and two ids with the same hash shared one intent, whose extras the later
+ * save replaced (FLAG_UPDATE_CURRENT), so the first save's button cancelled the second.
+ */
+internal fun threadSaveCancelIntent(context: android.content.Context, sessionId: String): Intent =
+    Intent(context, AndroidThreadSaveForegroundService::class.java).apply {
+        action = AndroidThreadSaveForegroundService.ACTION_CANCEL
+        data = android.net.Uri.Builder().scheme("futacha-save").opaquePart(sessionId).build()
+        putExtra(AndroidThreadSaveForegroundService.EXTRA_SESSION_ID, sessionId)
+    }

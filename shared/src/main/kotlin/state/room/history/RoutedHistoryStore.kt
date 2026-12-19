@@ -3,9 +3,11 @@ package com.valoser.futacha.shared.state.room.history
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.state.AppStateHistoryStore
 import com.valoser.futacha.shared.state.AppStateHistoryTombstonePersistence
+import com.valoser.futacha.shared.state.PersistedOtherModeOpens
 import com.valoser.futacha.shared.state.PersistedHistoryTombstones
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -48,6 +50,8 @@ internal class RoutedHistoryStore(
     override fun tombstonePersistence(): AppStateHistoryTombstonePersistence = object : AppStateHistoryTombstonePersistence {
         override suspend fun read(): PersistedHistoryTombstones = tombstones().read()
         override suspend fun write(tombstones: PersistedHistoryTombstones) = tombstones().write(tombstones)
+        override suspend fun readOtherModeOpens() = tombstones().readOtherModeOpens()
+        override suspend fun writeOtherModeOpens(opens: PersistedOtherModeOpens) = tombstones().writeOtherModeOpens(opens)
     }
 
     private suspend fun tombstones(): AppStateHistoryTombstonePersistence {
@@ -61,8 +65,14 @@ internal class RoutedHistoryStore(
     ): List<ThreadHistoryEntry> = store().readHistorySnapshot(clearLegacyHistoryJson, readLegacyHistoryJson)
 
     override suspend fun persistHistorySnapshot(history: List<ThreadHistoryEntry>) {
-        store().persistHistorySnapshot(history)
-        _changes.value = _changes.value + 1L
+        try {
+            store().persistHistorySnapshot(history)
+        } finally {
+            // Every write tells the readers, whatever happened to its caller: a write done while the caller was
+            // cancelled (its answer dropped) or one that failed part way may have changed the history, and a read too
+            // many costs little. Moved in one step: two writers never count one.
+            _changes.update { it + 1L }
+        }
     }
 }
 

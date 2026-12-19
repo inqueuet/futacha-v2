@@ -8,6 +8,8 @@ import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateHistoryScrollUpdateRequest
 import com.valoser.futacha.shared.state.AppStateStore
+import com.valoser.futacha.shared.state.HistoryOpenOutcome
+import com.valoser.futacha.shared.state.HistoryOpenRequest
 import com.valoser.futacha.shared.state.launchFinalHistoryScrollPersistence
 import com.valoser.futacha.shared.state.launchHistoryScrollPersistence
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -187,6 +189,8 @@ internal suspend fun recordFutachaVisitedThread(
     board: BoardSummary,
     context: FutachaThreadHistoryContext,
     currentTimeMillis: Long,
+    /** Asked when the thread's screen appeared ([AppStateStore.askHistoryOpen]); a deletion made since then wins. */
+    request: HistoryOpenRequest,
     minimumIntervalMillis: Long = 0L
 ): Boolean {
     // A saved thread played without its board: such a row can be neither opened nor refreshed (L29).
@@ -207,16 +211,17 @@ internal suspend fun recordFutachaVisitedThread(
     ) {
         return false
     }
-    stateStore.prependOrReplaceHistoryEntry(
+    val outcome = stateStore.prependOrReplaceHistoryEntry(
         buildFutachaVisitedHistoryEntry(
             threadId = threadId,
             board = board,
             context = context,
             currentTimeMillis = currentTimeMillis,
             existingEntry = existingEntry
-        )
+        ),
+        request
     )
-    return true
+    return outcome == HistoryOpenOutcome.Saved
 }
 
 internal suspend fun persistFutachaThreadScrollPosition(
@@ -389,6 +394,7 @@ internal suspend fun dismissHistoryEntries(
 
 private const val DISMISS_HISTORY_PURGE_CHUNK_SIZE = 200
 
+@com.valoser.futacha.shared.util.OutcomeOfARequest
 internal suspend fun clearHistory(
     stateStore: AppStateStore,
     autoSavedThreadRepository: SavedThreadRepository?,

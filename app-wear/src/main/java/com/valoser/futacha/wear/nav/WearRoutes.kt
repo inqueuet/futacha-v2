@@ -13,6 +13,7 @@ internal object WearRoutes {
     const val ARG_THREAD_ID = "threadId"
     const val BOARD = "board/{$ARG_BOARD_ID}"
     const val THREAD = "thread/{$ARG_BOARD_URL}/{$ARG_THREAD_ID}"
+    const val WATCH_LIST = "watch_list"
 
     fun board(boardId: String): String = "board/${Uri.encode(boardId)}"
 

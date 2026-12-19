@@ -11,10 +11,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * worker is still reported the next time the app is opened.
  */
 object SettingsRecoveryNotices {
-    /** The notice currently shown: [title] and [message]. */
-    data class Notice(val title: String, val message: String)
+    /** The notice currently shown: [title] and [message], under a [number] of its own (a notice posted again gets a new one). */
+    data class Notice(val title: String, val message: String, val number: Long = 0L)
 
     private class Pending(val key: String, val notice: Notice, val onAcknowledged: () -> Unit)
+
+    private val numbers = java.util.concurrent.atomic.AtomicLong()
 
     // Notices from different sources (settings file, toshiaki saved data) are
     // queued instead of replacing each other; one source keeps one notice.
@@ -31,21 +33,34 @@ object SettingsRecoveryNotices {
         key: String = SETTINGS_RECOVERY_NOTICE_KEY,
         onAcknowledged: () -> Unit
     ) {
-        val pending = Pending(key, Notice(title, message), onAcknowledged)
-        val current = pendingState.value
-        val index = current.indexOfFirst { it.key == key }
-        update(if (index >= 0) current.toMutableList().also { it[index] = pending } else current + pending)
+        val pending = Pending(key, Notice(title, message, numbers.incrementAndGet()), onAcknowledged)
+        synchronized(this) {
+            val current = pendingState.value
+            val index = current.indexOfFirst { it.key == key }
+            publish(if (index >= 0) current.toMutableList().also { it[index] = pending } else current + pending)
+        }
     }
 
-    /** Acknowledges the notice on screen; the next queued one (if any) follows. */
-    fun acknowledge() {
-        val current = pendingState.value
-        val pending = current.firstOrNull() ?: return
-        update(current.drop(1))
-        val _ = runCatching(pending.onAcknowledged)
+    /**
+     * Acknowledges [shown], the notice the dialog showed, and only it; the next queued one (if any) follows. A notice
+     * posted since (also one that replaced it under the same key) stays, and its own acknowledgement is not run: the
+     * close used to drop whatever was first.
+     */
+    fun acknowledge(shown: Notice) {
+        val acknowledged = synchronized(this) {
+            val current = pendingState.value
+            current.firstOrNull()?.takeIf { it.notice == shown }?.also { publish(current.drop(1)) }
+        }
+        // Run outside the lock: it writes the acknowledgement to disk.
+        acknowledged?.let { val _ = runCatching(it.onAcknowledged) }
     }
 
-    private fun update(pending: List<Pending>) {
+    /**
+     * The list, and what is shown of it, change together; called under the object's lock only (posts come from more
+     * than one thread, and a read and a write apart let one undo the other).
+     */
+    private fun publish(pending: List<Pending>) {
+        check(Thread.holdsLock(this))
         pendingState.value = pending
         noticeState.value = pending.firstOrNull()?.notice
         messageState.value = pending.firstOrNull()?.notice?.message

@@ -17,6 +17,7 @@ import kotlin.time.TimeSource
 import com.valoser.futacha.shared.util.StateRef
 import kotlinx.coroutines.CoroutineScope
 import com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpState
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 @Composable
 internal fun FutachaThreadDeepLinkEffect(
@@ -165,12 +166,8 @@ internal fun FutachaPlatformAiCommandEffect(
         if (shouldLaunchAiCommandFromBridge(command)) {
             if (shouldStartAiBridgeCommand(command, isAiHistoryRefreshCommandRunning)) {
                 isAiHistoryRefreshCommandRunning = true
-                coroutineScope.launch {
-                    try {
-                        currentHandleAiCommand(command, arrivedAt, null)
-                    } finally {
-                        isAiHistoryRefreshCommandRunning = false
-                    }
+                coroutineScope.launchAlwaysCleaning(cleanUp = { isAiHistoryRefreshCommandRunning = false }) {
+                    currentHandleAiCommand(command, arrivedAt, null)
                 }
             }
         } else {
@@ -203,12 +200,8 @@ internal fun FutachaAiCommandBridgeEffect(
                         continue
                     }
                     isAiHistoryRefreshCommandRunning = true
-                    launch {
-                        try {
-                            currentHandleAiCommand(command, queued.enqueuedAt, queued.maxAgeMillis)
-                        } finally {
-                            isAiHistoryRefreshCommandRunning = false
-                        }
+                    launchAlwaysCleaning(cleanUp = { isAiHistoryRefreshCommandRunning = false }) {
+                        currentHandleAiCommand(command, queued.enqueuedAt, queued.maxAgeMillis)
                     }
                 } else {
                     currentHandleAiCommand(command, queued.enqueuedAt, queued.maxAgeMillis)

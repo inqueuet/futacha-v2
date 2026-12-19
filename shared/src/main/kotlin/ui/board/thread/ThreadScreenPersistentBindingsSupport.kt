@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.SecretSavedText
+import com.valoser.futacha.shared.util.BoundedSavedTextList
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,7 +37,7 @@ internal fun rememberThreadScreenPersistentBindings(
     threadId: String
 ): ThreadScreenPersistentBindings {
     val lastUsedDeleteKeyState = stateStore?.observedLastUsedDeleteKey?.collectPreferenceAsState(initial = "")
-    var fallbackDeleteKey by rememberSaveable { mutableStateOf("") }
+    var fallbackDeleteKey by rememberSaveable(stateSaver = SecretSavedText) { mutableStateOf("") }
     val lastUsedDeleteKey = lastUsedDeleteKeyState?.value ?: fallbackDeleteKey
     val updateLastUsedDeleteKey: (String) -> Unit = remember(stateStore, coroutineScope) {
         { value: String ->
@@ -69,10 +71,10 @@ internal fun rememberThreadScreenPersistentBindings(
         { post: Post -> isThreadSelfPost(selfPostIdentifierSet, post.id) }
     }
 
-    val fallbackNgHeadersState = rememberSaveable(boardId, threadId) {
+    val fallbackNgHeadersState = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedTextList) {
         mutableStateOf<List<String>>(emptyList())
     }
-    val fallbackNgWordsState = rememberSaveable(boardId, threadId) {
+    val fallbackNgWordsState = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedTextList) {
         mutableStateOf<List<String>>(emptyList())
     }
     val ngHeadersState = stateStore?.observedNgHeaders?.collectPreferenceAsState(initial = fallbackNgHeadersState.value)

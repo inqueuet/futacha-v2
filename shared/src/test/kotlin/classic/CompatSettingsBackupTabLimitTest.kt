@@ -14,12 +14,14 @@ import kotlin.test.assertTrue
 /** P4-3 / P4-4 of the 2026-10-02 round-4 audit. */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class CompatSettingsBackupTabLimitTest {
+    /** A tab's key is its thread's, as every tab the app writes has it. */
+    private fun tabKeyOf(no: Int) = com.valoser.futacha.shared.site.compatTabKey("https://may.2chan.net/b/res/$no.htm")
     private val board = ClassicBoard("may-b", "虹裏", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
 
     private fun tab(no: Int, favorite: Boolean = false, insertedAt: Long = no.toLong()): ClassicTab {
         val url = "https://may.2chan.net/b/res/$no.htm"
         return ClassicTab(
-            key = "tab-$no",
+            key = tabKeyOf(no),
             canonicalUrl = url,
             originalUrl = url,
             boardKey = board.key,
@@ -86,17 +88,14 @@ class CompatSettingsBackupTabLimitTest {
             boards = listOf(board),
             tabs = (1_001..1_010).map { tab(it, favorite = it == 1_001, insertedAt = it.toLong()) }
         )
-        val report = store.importSettingsBackup(
-            encodeCompatSettingsBackup(backup),
-            restoreUserSettings = true,
-            restoreNgRules = false
-        )
+        // With the restored ten, tabs would close at once: the restore is refused whole (it trimmed nine of its own and
+        // counted the one left).
+        assertFailsWith<ClassicRestoreRefusedException> {
+            store.importSettingsBackup(encodeCompatSettingsBackup(backup), restoreUserSettings = true, restoreNgRules = false)
+        }
         val keys = store.tabs.first().map(ClassicTab::key).toSet()
-        val keptRestored = backup.tabs.count { it.key in keys }
-        // Only the favourite survives: the 109 trimmed tabs include the nine other restored ones (the oldest).
-        assertEquals(1, keptRestored)
-        assertTrue("tab-1001" in keys)
-        assertEquals(keptRestored, report.tabsImported)
+        assertEquals(0, backup.tabs.count { it.key in keys })
+        assertEquals(990, keys.size, "the device's own tabs stay")
     }
 
     @Test

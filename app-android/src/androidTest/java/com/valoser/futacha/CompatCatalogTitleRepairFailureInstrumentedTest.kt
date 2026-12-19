@@ -1,6 +1,7 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.classic.TabUpdate
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +59,7 @@ class CompatCatalogTitleRepairFailureInstrumentedTest {
 
     @Test fun aFailedTitleRepairLeavesTheOpenedThreadAndItsTab() {
         val failing = object : ClassicStore by storage {
-            override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean =
+            override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): TabUpdate =
                 throw IOException("L45 test: disk full")
         }
         rule.setContent { MaterialTheme { ToshiakiApp(failing, repository = repo, onExitApplication = {}) } }

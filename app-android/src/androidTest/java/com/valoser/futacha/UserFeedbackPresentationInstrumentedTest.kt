@@ -116,7 +116,7 @@ class UserFeedbackPresentationInstrumentedTest {
         prepareThread("black", true)
         runBlocking {
             val snapshot = store.loadThreadSnapshot(tabKey)!!
-            assertTrue(store.saveThreadSnapshot(snapshot.copy(revision = snapshot.revision + 1, posts = snapshot.posts.take(1).map {
+            assertTrue(store.saveThreadSnapshotCountingPosts(snapshot.copy(revision = snapshot.revision + 1, posts = snapshot.posts.take(1).map {
                 it.copy(imageUrl = "https://example.invalid/feedback.jpg", thumbnailUrl = "https://example.invalid/feedback.jpg")
             })))
         }
@@ -181,7 +181,7 @@ class UserFeedbackPresentationInstrumentedTest {
         store.openTab(ClassicTab(key = tabKey, canonicalUrl = url, originalUrl = url, boardKey = boardKey,
             boardName = "検証", threadNo = "100", title = "スレ本文", replyCount = if (includeDeleted) 4 else 0,
             insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1))
-        store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
+        store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
             deletedNotice = "削除された記事が${serverCount}件あります.見る",
             posts = listOf(ClassicPostSnapshot(0, "100", timestamp = "", messageHtml = "スレ本文")) +
                 PostDeletionKind.entries.take(if (includeDeleted) 4 else 0).mapIndexed { index, kind ->

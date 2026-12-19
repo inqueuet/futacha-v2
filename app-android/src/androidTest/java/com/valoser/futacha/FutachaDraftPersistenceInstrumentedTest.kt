@@ -196,6 +196,9 @@ class FutachaDraftPersistenceInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithText("DRAFT-POST-1", substring = true).fetchSemanticsNodes().isEmpty() }
     }
 
+    private fun sendInFlightMarked(): Boolean =
+        runBlocking { store.loadSharedData() }.keys.any { it.endsWith("futacha.sending.reply.$tabKey") }
+
     private fun tabExists(): Boolean = runBlocking { store.tabs.first() }.any { it.key == tabKey }
 
     @Test fun withTheSwitchOnTheTextAndThePictureComeBackAndGoAwayAfterTheReplyIsSent() {
@@ -239,10 +242,11 @@ class FutachaDraftPersistenceInstrumentedTest {
     }
 
     /**
-     * Audit M19: leaving the screen while the reply is being sent (a mode switch, the app ending) does not keep the sent text
-     * as a draft. It used to be written when the screen went and came back on the next opening, inviting a second post.
+     * Leaving the screen while the reply is being sent (a mode switch, the app ending) keeps the text, marked as being
+     * sent: the post is not known to have gone, so the text is not lost, and the next opening says it may have been posted
+     * (before, the draft went when the send began, and a send that then failed lost the text).
      */
-    @Test fun leavingWhileTheReplyIsSentDoesNotKeepTheSentTextAsADraft() {
+    @Test fun leavingWhileTheReplyIsSentKeepsTheTextMarkedAsBeingSent() {
         host(mapOf(FUTACHA_DRAFT_PERSIST_STORAGE_KEY to "ON"))
         waitForThread()
         rule.waitUntil(10_000) { tabExists() }
@@ -256,11 +260,13 @@ class FutachaDraftPersistenceInstrumentedTest {
             waitForTheKeyboardToSettle("送信する")
             rule.onAllNodesWithContentDescription("送信する").onFirst().performClick()
             rule.waitUntil(15_000) { replies.get() == 1 }
-            // Sending: the stored draft is gone, and leaving the screen now does not write it again.
-            rule.waitUntil(10_000) { runBlocking { store.loadDraft(tabKey) } == null }
+            // Sending: the stored draft stays, with the mark of the send in flight.
+            rule.waitUntil(10_000) { sendInFlightMarked() }
+            assertEquals("送る本文", runBlocking { store.loadDraft(tabKey) }?.comment)
             leaveAndReturn()
             Thread.sleep(2_000)
-            assertNull(runBlocking { store.loadDraft(tabKey) })
+            assertEquals("送る本文", runBlocking { store.loadDraft(tabKey) }?.comment)
+            assertTrue(sendInFlightMarked())
         } finally {
             gate.complete(Unit)
             replyGate = null

@@ -31,9 +31,21 @@ internal fun futaberMhtDetail(entry: FutaberMhtEntry): String =
 
 /**
  * The thumbnail kept in the file's header, as an address the image loader can show. The address is built once per thumbnail
- * (see [FutaberMhtThumbnailUriCache]) so that a recomposition or a scroll does not encode every row's picture again.
+ * (see [FutaberMhtThumbnailUriCache]) so that a recomposition or a scroll does not encode every row's picture again. A suspend
+ * function on a background thread: the hash, the comparison and the encoding never run while a screen is drawn (they ran on
+ * the main thread at every recomposition of a row).
  */
-internal fun futaberMhtThumbnailUri(entry: FutaberMhtEntry): String = futaberMhtThumbnailUriCache.uriOf(entry) ?: ""
+internal suspend fun futaberMhtThumbnailUri(
+    entry: FutaberMhtEntry,
+    cache: FutaberMhtThumbnailUriCache = futaberMhtThumbnailUriCache,
+): String = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { cache.uriOf(entry) ?: "" }
+
+/** [futaberMhtThumbnailUri] for a row: null until it is made, off the main thread; made again when the entry changes. */
+@androidx.compose.runtime.Composable
+internal fun rememberFutaberMhtThumbnailUri(entry: FutaberMhtEntry): String? =
+    androidx.compose.runtime.produceState<String?>(null, entry.fileName, entry.savedAtMillis, entry.thumbnail) {
+        value = futaberMhtThumbnailUri(entry).ifBlank { null }
+    }.value
 
 internal const val FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE = 100
 
@@ -47,8 +59,10 @@ internal fun futaberMhtEncodeThumbnailUri(bytes: ByteArray): String {
 /**
  * A least-recently-used memory cache of the data addresses made from the thumbnails. A key is the file name, the time it was
  * saved and the thumbnail's size and content hash, so a file saved again or deleted and replaced never gets an old picture, while
- * the same thumbnail always gets the same text (the image loader uses the whole address as its key). Safe to call from any thread:
- * the map is only touched under a short spin lock, and the encoding is done outside it.
+ * the same thumbnail always gets the same text (the image loader uses the whole address as its key). A key is only a guess: two
+ * thumbnails of the same size can share a 32-bit hash, so a hit is used only when its bytes are the same (they answered with the
+ * other picture). The bytes kept are the entry's own (no copy), up to [capacity] thumbnails. Safe to call from any thread: the
+ * map is only touched under a short spin lock, and the comparison and the encoding are done outside it.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class FutaberMhtThumbnailUriCache(
@@ -58,7 +72,9 @@ internal class FutaberMhtThumbnailUriCache(
     private data class Key(val fileName: String, val savedAtMillis: Long, val size: Int, val contentHash: Int)
 
     private val lock = AtomicInt(0)
-    private val map = LinkedHashMap<Key, String>()
+    private class Made(val bytes: ByteArray, val uri: String)
+
+    private val map = LinkedHashMap<Key, Made>()
 
     private inline fun <T> locked(block: () -> T): T {
         while (!lock.compareAndSet(0, 1)) { /* spin: the guarded work is a few map operations */ }
@@ -73,17 +89,12 @@ internal class FutaberMhtThumbnailUriCache(
     fun uriOf(entry: FutaberMhtEntry): String? {
         val bytes = entry.thumbnail ?: return null
         val key = Key(entry.fileName, entry.savedAtMillis, bytes.size, bytes.contentHashCode())
-        locked {
-            val hit = map.remove(key)
-            if (hit != null) {
-                map[key] = hit // most recently used goes last
-                return hit
-            }
-        }
+        val hit = locked { map.remove(key)?.also { map[key] = it } } // most recently used goes last
+        if (hit != null && hit.bytes.contentEquals(bytes)) return hit.uri
         val uri = encode(bytes)
         locked {
             map.remove(key)
-            map[key] = uri
+            map[key] = Made(bytes, uri)
             while (map.size > capacity) {
                 val eldest = map.keys.iterator().next()
                 map.remove(eldest)

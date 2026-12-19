@@ -111,6 +111,22 @@ class TransferKeepAliveTest {
         assertEquals(2, later.size)
     }
 
+    /** The registration again (a call into WorkManager) runs outside the lock that records a result (2026-12-15). */
+    @Test fun theRegistrationAgainRunsOutsideTheResultLock() {
+        val resultLock = runCatching {
+            TransferKeepAlive::class.java.getDeclaredField("resultLock").apply { isAccessible = true }.get(TransferKeepAlive)
+        }.getOrNull()
+        val heldAtCall = mutableListOf<Boolean>()
+        TransferKeepAlive.install { onResult ->
+            heldAtCall += Thread.holdsLock(TransferKeepAlive) || (resultLock != null && Thread.holdsLock(resultLock))
+            if (heldAtCall.size == 1) onResult(IllegalStateException("database full"))
+        }
+        val download = Job()
+        TransferKeepAlive.started(download)
+        download.complete()
+        assertEquals(listOf(false, false), heldAtCall, "registered, then registered again, each with no lock held")
+    }
+
     @Test fun aRegistrationThatWorksClearsTheLastFailure() {
         TransferKeepAlive.install { error("not ready") }
         val first = Job()

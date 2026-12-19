@@ -31,7 +31,7 @@ internal fun shouldReplacePendingAiConfirmation(
     return current == null && outcome is FutachaAiCommandOutcome.NeedsConfirmation
 }
 
-private val AI_COMMAND_THREAD_URL_ID_REGEX = Regex("""/res/(\d+)\.html?""", RegexOption.IGNORE_CASE)
+private val AI_COMMAND_THREAD_URL_ID_REGEX = Regex("""/res/(\p{Nd}+)\.html?""", RegexOption.IGNORE_CASE)
 
 /**
  * Whether a screen command may run on the thread [threadId] of [boardId]. A

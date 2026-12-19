@@ -148,7 +148,7 @@ class AimogeNewsPreviewTest {
         assertNull(saved.localThumbnailPath)
         val metadata = SavedThreadMetadata(id, "aimoge-news", "ニュー速", "https://nijiurachan.net/b/news/",
             title = "記事", savedAt = 0, expiresAtLabel = null, posts = listOf(saved), totalSize = 42)
-        val reopened = metadata.toThreadPage(InMemoryFileSystem()).posts.single()
+        val reopened = kotlinx.coroutines.runBlocking { metadata.toThreadPage(InMemoryFileSystem()) }.posts.single()
         assertTrue(reopened.imageUrl.orEmpty().endsWith("/$localFile"))
         assertEquals(reopened.imageUrl, reopened.thumbnailUrl)
     }

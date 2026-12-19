@@ -106,7 +106,8 @@ class FutachaDatabaseSchemaTest {
         val statements = when (frozenAt) {
             15 -> CompatSchema15.migration14To15
             16 -> CompatSchema15.migration14To16
-            else -> CompatSchema15.migration14To17
+            17 -> CompatSchema15.migration14To17
+            else -> CompatSchema15.migration14To18
         }
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
             db.beginTransaction()
@@ -126,7 +127,7 @@ class FutachaDatabaseSchemaTest {
     private fun openWithRoom(name: String, calls: Calls): FutachaDatabase = offMain {
         Room.databaseBuilder(context, FutachaDatabase::class.java, name)
             .setJournalMode(RoomDatabase.JournalMode.TRUNCATE)
-            .addMigrations(CompatDatabaseOpener.MIGRATION_15_16, CompatDatabaseOpener.MIGRATION_16_17)
+            .addMigrations(CompatDatabaseOpener.MIGRATION_15_16, CompatDatabaseOpener.MIGRATION_16_17, CompatDatabaseOpener.MIGRATION_17_18)
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onCreate(db: SupportSQLiteDatabase) { calls.created++ }
                 override fun onOpen(db: SupportSQLiteDatabase) { calls.opened++ }
@@ -151,7 +152,8 @@ class FutachaDatabaseSchemaTest {
             val columns = db.rawQuery("PRAGMA table_info(compat_board)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
             assertEquals(through >= 16, "app_position" in columns, "$label: the board columns come with 16")
             val history = db.rawQuery("PRAGMA table_info(history_entry)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
-            assertTrue(HISTORY_COMPAT_COLUMNS.none { it in history }, "$label: $through has no 12-S7 history columns")
+            if (through <= 16) assertTrue(HISTORY_COMPAT_COLUMNS.none { it in history }, "$label: $through has no 12-S7 history columns")
+            assertTrue("thread_url" !in tombstoneColumns(db), "$label: $through has no thread URL on the deletions")
         }
         val calls = Calls()
         val room = try {
@@ -206,6 +208,7 @@ class FutachaDatabaseSchemaTest {
             // 12-S7: the history columns come empty (the rows come from the import, design 5).
             val history = db.rawQuery("PRAGMA table_info(history_entry)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
             assertTrue(history.containsAll(HISTORY_COMPAT_COLUMNS), "$label: the 12-S7 history columns")
+            assertTrue("thread_url" in tombstoneColumns(db), "$label: version 18's thread URL on the deletions")
         }
         SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             val notDefault = db.rawQuery(
@@ -254,6 +257,50 @@ class FutachaDatabaseSchemaTest {
         val file = seeded(name, 14)
         upgradeTo14(name)
         println("FutachaDatabaseSchemaTest " + checkRoomOpens("moved-by-16", name, file, through = 16))
+    }
+
+    /** A file a build at 17 left reaches 18 through Room's migration 17 -> 18, every row as it was. */
+    @Test fun aFileABuildAt17MovedReaches18WithItsRowsAsTheyWere() {
+        val name = "room15-moved-by-17.db"
+        val file = seeded(name, 14)
+        upgradeTo14(name)
+        println("FutachaDatabaseSchemaTest " + checkRoomOpens("moved-by-17", name, file, through = 17))
+    }
+
+    /** A deletion kept at 17 is still there at 18, with no thread URL (none is guessed): it matches by its key alone. */
+    @Test fun aDeletionKeptAt17StaysAt18WithoutAThreadUrl() {
+        val name = "room17-deletion.db"
+        val file = seeded(name, 14)
+        upgradeTo14(name)
+        applySchema15(file, frozenAt = 17)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("INSERT INTO history_tombstone (side, identity, deleted_at, last_visited_at) VALUES ('app', 'b::123', 50, 40)")
+        }
+        openWithRoom(name, Calls()).let { room ->
+            try { offMain { room.openHelper.writableDatabase.query("SELECT 1").use { it.moveToFirst() } } } finally { room.close() }
+        }
+        read(file) { db ->
+            db.rawQuery("SELECT side, identity, deleted_at, last_visited_at, thread_url FROM history_tombstone", null).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(listOf("app", "b::123", "50", "40"), (0..3).map(c::getString))
+                assertTrue(c.isNull(4), "no thread URL is guessed for a deletion kept before")
+                assertTrue(!c.moveToNext())
+            }
+        }
+    }
+
+    private fun tombstoneColumns(db: SQLiteDatabase): Set<String> =
+        db.rawQuery("PRAGMA table_info(history_tombstone)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
+
+    /** Version 17 as quality/identifiers/schema.txt records it (18 adds the deletions' thread URL; 17 is never changed). */
+    @Test fun version17sExportedSchemaIsFrozen() {
+        val json = File(root, "shared/schemas/${FutachaDatabase::class.java.name}/17.json")
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(json.readBytes()).joinToString("") { "%02x".format(it) }
+        assertEquals("96f46bef10dd1ef2e6eba7fce797ad5609eebbfd95953a612a22c8e12f3d8618", digest)
+        assertEquals(17, JSONObject(json.readText()).getJSONObject("database").getInt("version"))
+        assertTrue(FutachaDatabase.VERSION > 17)
+        assertEquals(CompatSchema15.migration14To17 + CompatSchema15.migration17To18, CompatSchema15.migration14To18)
+        assertTrue(CompatSchema15.migration14To17.none { "`thread_url`" in it }, "14 -> 17 is as it was")
     }
 
     /** Version 15 as quality/identifiers/schema.txt records it; a change to 15.json is a new version, never 15 again. */

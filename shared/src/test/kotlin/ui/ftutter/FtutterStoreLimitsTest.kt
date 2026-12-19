@@ -156,36 +156,38 @@ class FtutterStoreLimitsTest {
     // ---- A9：下書き ----
 
     @Test
-    fun draftsAreBoundedSoEverySaveAndTheRemovalAfterSendingFit() {
-        // 監査A9：件数の制限しか無く、長い下書きが数件あると以後の保存も送信後の削除も失敗した。
+    fun draftsAreKeptWholeAFullStoreRefusesAndTheRemovalAfterSendingAlwaysFits() {
+        // 以前は古い下書きを落とし、本文を4,000字で切った。今は丸ごと残し、入らない保存は断る。
         var stored: String? = null
-        repeat(40) { n ->
+        val refusedAt = mutableListOf<Int>()
+        repeat(10) { n ->
             val update = ftutterDraftsUpdate(parseFtutterDrafts(stored), "res:k$n", FtutterDraft(comment = "あ".repeat(3_000) + n))
             assertTrue(update.encoded.length <= FTUTTER_DRAFT_STORE_MAX_CHARS, "length ${update.encoded.length}")
-            stored = update.encoded
+            if (update.refused) refusedAt += n else stored = update.encoded
+            assertNotNull(if (update.refused) ftutterDraftsNotice(update) else "kept")
         }
         val drafts = parseFtutterDrafts(stored)
-        assertTrue(drafts.size in 1..FTUTTER_DRAFT_LIMIT)
-        // 一番新しいものは必ず残る。
-        assertEquals("あ".repeat(3_000) + 39, drafts["res:k39"]?.comment)
+        assertEquals((0 until drafts.size).map { "あ".repeat(3_000) + it }.toSet(), drafts.values.map { it.comment }.toSet(), "every kept draft whole, none pushed out")
+        assertEquals((drafts.size until 10).toList(), refusedAt, "once full, each new one is refused")
         // 送信後の削除：消した結果は必ず上限に収まり、その下書きは残らない。
-        val removed = ftutterDraftsUpdate(drafts, "res:k39", FtutterDraft())
+        val removed = ftutterDraftsUpdate(drafts, "res:k0", FtutterDraft())
+        assertFalse(removed.refused)
         assertTrue(isValidCompatPreference(FtutterKeys.DRAFTS, removed.encoded))
-        assertNull(parseFtutterDrafts(removed.encoded)["res:k39"])
-        assertEquals(0, removed.dropped)
-        assertFalse(removed.truncated)
+        assertNull(parseFtutterDrafts(removed.encoded)["res:k0"])
     }
 
     @Test
-    fun anOverlongDraftIsCutAndTheCutIsReported() {
-        val long = "い".repeat(FTUTTER_DRAFT_MAX_COMMENT_CHARS + 500)
-        val update = ftutterDraftsUpdate(emptyMap(), "res:a", FtutterDraft(title = "題", comment = long))
-        assertTrue(update.truncated)
-        assertEquals(long.take(FTUTTER_DRAFT_MAX_COMMENT_CHARS), parseFtutterDrafts(update.encoded)["res:a"]?.comment)
-        // 改行・引用符の多い本文（書き出すと長くなる）でも収まる。
-        val escaped = ftutterDraftsUpdate(emptyMap(), "res:b", FtutterDraft(comment = "\u0001".repeat(FTUTTER_DRAFT_MAX_COMMENT_CHARS)))
-        assertTrue(escaped.encoded.length <= FTUTTER_DRAFT_STORE_MAX_CHARS)
-        assertNotNull(parseFtutterDrafts(escaped.encoded)["res:b"])
+    fun aLongDraftIsKeptWholeAndOnePastTheStoreIsRefusedWithoutTouchingTheOthers() {
+        val long = "い".repeat(4_500) + "末尾"
+        val update = ftutterDraftsUpdate(emptyMap(), "res:a", FtutterDraft(title = "題".repeat(300), comment = long))
+        assertFalse(update.refused)
+        assertEquals(long, parseFtutterDrafts(update.encoded)["res:a"]?.comment)
+        assertEquals("題".repeat(300), parseFtutterDrafts(update.encoded)["res:a"]?.title)
+        val before = parseFtutterDrafts(update.encoded)
+        val tooLong = ftutterDraftsUpdate(before, "res:b", FtutterDraft(comment = "\u0001".repeat(FTUTTER_DRAFT_STORE_MAX_CHARS)))
+        assertTrue(tooLong.refused)
+        assertEquals(FTUTTER_DRAFT_NOT_SAVED_NOTICE, ftutterDraftsNotice(tooLong))
+        assertEquals(before, parseFtutterDrafts(tooLong.encoded), "the drafts as they were")
     }
 
     // ---- A9：.ftt の取り込み ----

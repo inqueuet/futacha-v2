@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.classic.ftutter
 
 import com.valoser.futacha.shared.classic.CLASSIC_SHARED_TAB_LIMIT_KEY
+import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.classic.CLASSIC_TAB_VIEW_SHOWN_ONLY
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.classic.classicRaisedTabLimit
@@ -94,7 +95,11 @@ internal suspend fun ftutterAddLegacyTabs(
     var unstarred = 0
     toStar.forEach { tab ->
         if (stars >= cap) unstarred++
-        else if (store.updateTabIfPresent(tab.key) { it.takeIf { !it.favorite }?.copy(favorite = true) }) stars++
+        else when (store.updateTabIfPresent(tab.key) { it.takeIf { !it.favorite }?.copy(favorite = true) }) {
+            TabUpdate.Written -> stars++
+            // Starred already (counted in stars), or closed meanwhile.
+            TabUpdate.Unchanged, TabUpdate.Gone -> Unit
+        }
     }
     val present = store.tabs.first().mapTo(HashSet()) { it.key }
     val views = store.loadTabViews(FTUTTER_TAB_PROFILE).sortedBy { it.ordinal }

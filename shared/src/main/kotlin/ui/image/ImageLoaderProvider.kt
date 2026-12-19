@@ -570,7 +570,7 @@ internal fun buildFutachaImageLoader(
  * so this interceptor retries likely alternatives.
  */
 private class FutabaExtensionFallbackInterceptor : Interceptor {
-    private val sourceExtensionRegex = Regex("(?i)\\.([a-z0-9]{3,4})(?=([?#].*)?$)")
+    private val sourceExtensionRegex = Regex("(?iu)\\.([a-z0-9]{3,4})(?=([?#].*)?$)")
     private val exhaustedUrlsMutex = Mutex()
     private val exhaustedUrls = LinkedHashMap<ExhaustedFallbackKey, ExhaustedFallbackEntry>()
     private val exhaustedUrlMaxEntries = 2_048

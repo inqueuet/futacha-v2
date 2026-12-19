@@ -22,6 +22,7 @@ import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.ui.board.FolderUse
 
 // The thread pane of the ftutter app: loads the thread, owns its dialogs and hands the screen its callbacks. Split out of FtutterApp.kt.
 
@@ -46,7 +47,7 @@ internal fun FtutterThreadHost(
     store: com.valoser.futacha.shared.classic.ClassicStore?,
     onArchiveReportEnqueued: ((Int) -> Unit)?,
     savePreference: (String, String) -> Unit,
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     onOpenThreadUrl: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onBack: () -> Unit,
@@ -97,7 +98,8 @@ internal fun FtutterThreadHost(
             com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                 target.savePreference(destinationKey, with(com.valoser.futacha.shared.model.SaveLocation.Companion) { location.toRawString() })
             }.onFailure { onNotice("保存先を記録できませんでした") }
-        }
+        },
+        use = FolderUse.SETTING,
     )
     val saveService = remember(mediaServices) {
         val client = mediaServices?.httpClient
@@ -262,9 +264,10 @@ internal fun FtutterThreadHost(
     val storedRead = remember(board.id, ref.threadId) {
         parseFtutterReadCounts(preferences[FtutterKeys.READ_COUNTS])[threadUrl]?.let(::ftutterPostsReadFromStored)
     }
-    openingVisit.initialize(storedRead,
+    openingVisit.initialize(storedRead) {
         ftutterReadBoundaryId(preferences[FTUTTER_READ_BOUNDARIES_KEY], threadUrl, storedRead)
-            ?: openedEntry?.lastViewedSnapshot?.lastPostId?.takeIf { openedEntry.lastViewedSnapshot.postCount == storedRead })
+            ?: openedEntry?.lastViewedSnapshot?.lastPostId?.takeIf { openedEntry.lastViewedSnapshot.postCount == storedRead }
+    }
     val selfIds = remember(selfPostMap, board.id, ref.threadId) {
         com.valoser.futacha.shared.ui.board.thread.buildSelfPostIdentifierSet(
             com.valoser.futacha.shared.ui.board.thread.buildPersistedSelfPostIdentifiers(
@@ -314,6 +317,7 @@ internal fun FtutterThreadHost(
         onReadBoundary = { count, postId ->
             editPreference(FTUTTER_READ_BOUNDARIES_KEY) { stored ->
                 ftutterReadBoundariesAfter(stored, threadUrl, count, postId, ftutterReadRecordsToKeep(preferences))
+                    ?.let { com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(it, com.valoser.futacha.shared.classic.FTUTTER_READ_COUNTS_DISPOSABLE) }
             }
         },
         savePreference = savePreference,
@@ -325,7 +329,10 @@ internal fun FtutterThreadHost(
                 if (counts[threadUrl] == next) null else {
                     // 新しい記録を先頭に置き、保存値に入らない分は今のタブ・保護したスレ以外の古いものから落とす（L129）。
                     val updated = linkedMapOf(threadUrl to next).apply { counts.forEach { (k, v) -> if (k != threadUrl) put(k, v) } }
-                    encodeFtutterReadCounts(ftutterTrimReadCounts(updated, ftutterReadRecordsToKeep(preferences) + threadUrl))
+                    com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(
+                        encodeFtutterReadCounts(ftutterTrimReadCounts(updated, ftutterReadRecordsToKeep(preferences) + threadUrl)),
+                        com.valoser.futacha.shared.classic.FTUTTER_READ_COUNTS_DISPOSABLE,
+                    )
                 }
             }
         },
@@ -344,7 +351,7 @@ internal fun FtutterThreadHost(
             }
             // 閲覧スレの外部アーカイブ通知（他の3モードと同じ共有キー・既定OFF）。
             launchStore("note the viewed thread") {
-                com.valoser.futacha.shared.ui.futaber.futaberNoteViewedThread(store, currentPreferences, board, ref.threadId, onArchiveReportEnqueued)
+                com.valoser.futacha.shared.ui.futaber.futaberNoteViewedThread(store, board, ref.threadId, onArchiveReportEnqueued)
             }
         },
         onSavePosition = { index, offset, postId, total ->

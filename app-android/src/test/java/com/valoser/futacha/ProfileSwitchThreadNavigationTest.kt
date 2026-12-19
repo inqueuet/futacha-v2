@@ -1,103 +1,143 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.compat.PendingThreadNavigation
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.mode.ModeSwitchRecoveryException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class ProfileSwitchThreadNavigationTest {
-    /** Same single slot as AndroidExperienceProfileStore's pending thread navigation. */
+    /** Same single slot as AndroidExperienceProfileStore's pending thread navigation, numbered as it numbers asks. */
     private class FakeSlot {
-        var url: String? = null
-        var profile: ExperienceProfile? = null
+        var kept: PendingThreadNavigation? = null
+        var sequence = 0L
 
-        fun read(target: ExperienceProfile): String? = url.takeIf { profile == target }
+        /** The save keeps the ask in memory and then fails (as a SharedPreferences commit that could not write). */
+        var saveFailsAfterKeeping = false
 
-        val navigation = ProfileSwitchThreadNavigation(
-            save = { url, target ->
-                this.url = url
-                profile = target
+        fun read(target: ExperienceProfile): String? = kept?.takeIf { it.target == target }?.url
+
+        /** One per switch, as MainActivity makes one per switch. */
+        fun navigation() = ProfileSwitchThreadNavigation(
+            ask = { url, target -> PendingThreadNavigation(++sequence, url, target) },
+            save = { request ->
+                kept = request
+                if (saveFailsAfterKeeping) throw IOException("commit failed")
             },
-            clear = { expectedUrl ->
-                if (expectedUrl == null || url == expectedUrl) {
-                    url = null
-                    profile = null
-                }
-            }
+            clear = { request -> if (request == null || kept == request) kept = null },
         )
     }
 
     private val link = "https://may.2chan.net/b/res/100.htm"
 
     @Test
-    fun failedSwitchDoesNotLeaveItsLinkForALaterSwitch() {
+    fun failedSwitchDoesNotLeaveItsLinkForALaterSwitch() = kotlinx.coroutines.runBlocking {
         val slot = FakeSlot()
-        slot.navigation.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
+        val failed = slot.navigation()
+        failed.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
         assertEquals(link, slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
 
-        slot.navigation.afterFailedSwitch(link)
+        failed.afterFailedSwitch()
 
         // A later switch without a link must not open (and preapprove) the old one.
-        slot.navigation.beforeSwitch(null, ExperienceProfile.TOSHIAKI_COMPAT)
+        slot.navigation().beforeSwitch(null, ExperienceProfile.TOSHIAKI_COMPAT)
         assertNull(slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
     }
 
     @Test
-    fun switchWithoutLinkRemovesALinkLeftByAnEarlierFailure() {
-        // Left behind by a failed switch before this fix (or a lost cleanup).
-        val slot = FakeSlot().apply {
-            url = link
-            profile = ExperienceProfile.TOSHIAKI_COMPAT
-        }
-        slot.navigation.beforeSwitch(null, ExperienceProfile.TOSHIAKI_COMPAT)
+    fun switchWithoutLinkRemovesALinkLeftByAnEarlierFailure() = kotlinx.coroutines.runBlocking {
+        // Left behind by a failed switch before this fix (or a lost cleanup), kept before asks were numbered.
+        val slot = FakeSlot().apply { kept = PendingThreadNavigation(0L, link, ExperienceProfile.TOSHIAKI_COMPAT) }
+        slot.navigation().beforeSwitch(null, ExperienceProfile.TOSHIAKI_COMPAT)
         assertNull(slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
     }
 
     @Test
-    fun switchWithLinkStoresItForTheTarget() {
+    fun switchWithLinkStoresItForTheTarget() = kotlinx.coroutines.runBlocking {
         val slot = FakeSlot()
-        slot.navigation.beforeSwitch(link, ExperienceProfile.FUTACHA)
+        slot.navigation().beforeSwitch(link, ExperienceProfile.FUTACHA)
         assertEquals(link, slot.read(ExperienceProfile.FUTACHA))
         assertNull(slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
     }
 
     @Test
-    fun failureCleanupKeepsANewerLink() {
+    fun failureCleanupKeepsANewerLink() = kotlinx.coroutines.runBlocking {
         val slot = FakeSlot()
-        slot.navigation.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
+        val older = slot.navigation()
+        older.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
         val newer = "https://may.2chan.net/b/res/200.htm"
-        slot.navigation.beforeSwitch(newer, ExperienceProfile.TOSHIAKI_COMPAT)
+        slot.navigation().beforeSwitch(newer, ExperienceProfile.TOSHIAKI_COMPAT)
 
-        slot.navigation.afterFailedSwitch(link)
+        older.afterFailedSwitch()
         assertEquals(newer, slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
 
         // Nothing was stored for a switch without a link, so nothing is removed.
-        slot.navigation.afterFailedSwitch(null)
+        val noLink = slot.navigation()
+        noLink.afterFailedSwitch()
         assertEquals(newer, slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
     }
 
+    /** The same thread asked again (or for the other mode): the earlier switch's clean-up leaves the later ask. */
     @Test
-    fun linkIsKeptWhenTheRollbackFailedBecauseTheNextLaunchCompletesTheSwitch() {
+    fun failureCleanupKeepsALaterAskOfTheSameThread() = kotlinx.coroutines.runBlocking {
+        for (laterTarget in listOf(ExperienceProfile.TOSHIAKI_COMPAT, ExperienceProfile.FUTACHA)) {
+            val slot = FakeSlot()
+            val older = slot.navigation()
+            older.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
+            slot.navigation().beforeSwitch(link, laterTarget)
+
+            older.afterFailedSwitch(IllegalStateException("alias"))
+            assertEquals("$laterTarget", link, slot.read(laterTarget))
+        }
+    }
+
+    /** A save that failed part way (kept in memory, not on disk) is still taken back by its number. */
+    @Test
+    fun aSaveThatFailedPartWayIsTakenBack() = kotlinx.coroutines.runBlocking {
+        val slot = FakeSlot().apply { saveFailsAfterKeeping = true }
+        val switch = slot.navigation()
+        val thrown = runCatching { switch.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT) }.exceptionOrNull()
+        assertTrue(thrown is IOException)
+        switch.afterFailedSwitch(thrown)
+        assertNull(slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
+    }
+
+    @Test
+    fun linkIsKeptWhenTheRollbackFailedBecauseTheNextLaunchCompletesTheSwitch() = kotlinx.coroutines.runBlocking {
         val slot = FakeSlot()
-        slot.navigation.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
+        val switch = slot.navigation()
+        switch.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
         val failure = IllegalStateException("alias").apply { addSuppressed(IllegalStateException("rollback")) }
 
-        slot.navigation.afterFailedSwitch(link, failure)
+        switch.afterFailedSwitch(failure)
         assertEquals(link, slot.read(ExperienceProfile.TOSHIAKI_COMPAT))
     }
 
     @Test
-    fun linkIsRemovedWhenTheSwitchWasRolledBackOrNeverStarted() {
+    fun linkIsRemovedWhenTheSwitchWasRolledBackOrNeverStarted() = kotlinx.coroutines.runBlocking {
         val rolledBack = FakeSlot()
-        rolledBack.navigation.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
-        rolledBack.navigation.afterFailedSwitch(link, IllegalStateException("alias"))
+        val switch = rolledBack.navigation()
+        switch.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
+        switch.afterFailedSwitch(IllegalStateException("alias"))
         assertNull(rolledBack.read(ExperienceProfile.TOSHIAKI_COMPAT))
 
         // An earlier journal could not be finished: this switch never began (M4-1).
         val notStarted = FakeSlot()
-        notStarted.navigation.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
-        notStarted.navigation.afterFailedSwitch(link, ModeSwitchRecoveryException(IllegalStateException("io")))
+        val other = notStarted.navigation()
+        other.beforeSwitch(link, ExperienceProfile.TOSHIAKI_COMPAT)
+        other.afterFailedSwitch(ModeSwitchRecoveryException(IllegalStateException("io")))
         assertNull(notStarted.read(ExperienceProfile.TOSHIAKI_COMPAT))
+    }
+
+    @Test
+    fun anAskIsOpenedOnlyByItsOwnLinkAsTheScreenWasGivenIt() {
+        val request = PendingThreadNavigation(3L, link, ExperienceProfile.TOSHIAKI_COMPAT)
+        assertTrue(threadRequestOpenedBy(request, link))
+        assertFalse(threadRequestOpenedBy(request, "https://may.2chan.net/b/res/200.htm"))
+        assertFalse(threadRequestOpenedBy(request.copy(url = "x".repeat(100_000)), "x".repeat(100_000)))
     }
 }

@@ -29,8 +29,11 @@ class ModelStoreTest {
         } }, models = listOf(spec()))
         try {
             val permit = gate.permit(MediaFeature.IMAGE_EDITOR)!!
+            assertFalse(store.interrupted(id, permit), "nothing started")
             assertFailsWith<IOException> { store.download(id, permit) }
+            assertTrue(store.interrupted(id, permit), "told as cut off, with bytes to continue from")
             val installed = store.download(id, permit)
+            assertFalse(store.interrupted(id, permit), "finished")
             assertEquals(listOf(0L, 3L), offsets)
             assertContentEquals(payload, FileSystem.SYSTEM.read(installed.path) { readByteArray() })
             assertEquals(listOf(installed.path), FileSystem.SYSTEM.list(directory))

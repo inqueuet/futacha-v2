@@ -38,11 +38,9 @@ class MainActivityExternalTaskInstrumentedTest {
     private val deliveredIntents = CopyOnWriteArrayList<String>()
     private var attachment: Uri? = null
     private val documents = mutableListOf<Uri>()
-    private val htmlChildren = CopyOnWriteArrayList<SavedHtmlViewerActivity>()
     private val lifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, state: Bundle?) {
             if (activity is MainActivity) { created += activity; log("created", activity) }
-            if (activity is SavedHtmlViewerActivity) htmlChildren += activity
         }
         override fun onActivityResumed(activity: Activity) {
             if (activity is MainActivity) { resumed.set(activity); log("resumed", activity) }
@@ -68,10 +66,9 @@ class MainActivityExternalTaskInstrumentedTest {
                 scenarioActivity?.takeUnless { it.isDestroyed }?.let { activity ->
                     scenarioLaunchIntent?.let { activity.intent = Intent(it) }
                 }
-                htmlChildren.filterNot { it.isDestroyed }.forEach { it.finish() }
                 created.filterNot { it.isDestroyed }.forEach { it.finish() }
             }
-            await("Every Main/native child created by this test must finish") { created.all { it.isDestroyed } && htmlChildren.all { it.isDestroyed } }
+            await("Every Main/native child created by this test must finish") { created.all { it.isDestroyed } }
             await("Scenario must observe the original Activity's actual destruction") {
                 scenario?.state?.let { it == Lifecycle.State.DESTROYED } ?: true
             }
@@ -178,11 +175,13 @@ class MainActivityExternalTaskInstrumentedTest {
             original.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "text/html")
                 .setClass(original, SavedHtmlViewerActivity::class.java).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }
-        await("The real saved HTML child must stay open") { htmlChildren.any { !it.isFinishing && !it.isDestroyed } }
-        val child = htmlChildren.last()
-        assertEquals("Native child must be above Main in its own task", original.taskId, child.taskId)
+        // The viewer runs in a process of its own (:saved_html): its place is read from the task, not its object.
+        val tasks = target.getSystemService(android.app.ActivityManager::class.java)
+        fun topOfTheTask(): String? = tasks.appTasks.firstOrNull { runCatching { it.taskInfo?.taskId }.getOrNull() == original.taskId }
+            ?.let { runCatching { it.taskInfo?.topActivity?.className }.getOrNull() }
+        await("The real saved HTML child must stay open above Main in its task") { topOfTheTask() == SavedHtmlViewerActivity::class.java.name }
         target.startActivity(buildWatchAlertContentIntent(target))
-        await("Returning to the root must clear its native child") { child.isDestroyed && resumed.get() != null }
+        await("Returning to the root must clear its native child") { topOfTheTask() == MainActivity::class.java.name && resumed.get() != null }
         val actual = captureResumedActivity()
         assertSame(original, actual)
         assertEquals(original.taskId, actual.taskId)

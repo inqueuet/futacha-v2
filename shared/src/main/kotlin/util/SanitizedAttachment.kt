@@ -72,8 +72,9 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
 
     internal companion object {
         /** The location-only strip (としあき(仮), futacha's restored draft and its あいもげ pictures, handwriting). */
-        suspend fun locationOnly(image: ImageData): Result<SanitizedAttachment> =
-            compatStripHeadroomFailure(image.bytes)?.let { Result.failure(it) } ?: checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatLocationOnly(image) }, AttachmentPolicy.LOCATION_ONLY)
+        suspend fun locationOnly(image: ImageData): Result<SanitizedAttachment> = resultCatching {
+            compatStripHeadroomFailure(image.bytes)?.let { Result.failure(it) } ?: checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatLocationOnly(image) }, AttachmentPolicy.LOCATION_ONLY, image)
+        }
 
         /** A picked picture or video (futacha, ふたばー風, ふたったー風: the 2nd and 3rd pictures and あぷ小). */
         suspend fun picked(image: ImageData, forceJpeg: Boolean = false): Result<SanitizedAttachment> {
@@ -82,12 +83,13 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
                 image.fileName.isVideoAttachmentName() -> AttachmentPolicy.VIDEO_LOCATION
                 else -> AttachmentPolicy.METADATA_DROPPED
             }
-            return stripCompatPickedPicture(image, forceJpeg).fold({ checked(it, policy) }, { Result.failure(it) })
+            return stripCompatPickedPicture(image, forceJpeg).fold({ checked(it, policy, image) }, { Result.failure(it) })
         }
 
         /** A video's location boxes (a picture named like a video loses its GPS in place). */
-        suspend fun video(image: ImageData): Result<SanitizedAttachment> =
-            compatStripHeadroomFailure(image.bytes)?.let { Result.failure(it) } ?: checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatVideoLocation(image) }, AttachmentPolicy.VIDEO_LOCATION)
+        suspend fun video(image: ImageData): Result<SanitizedAttachment> = resultCatching {
+            compatStripHeadroomFailure(image.bytes)?.let { Result.failure(it) } ?: checked(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatVideoLocation(image) }, AttachmentPolicy.VIDEO_LOCATION, image)
+        }
 
         /**
          * [compressCompatPostImage]'s output (a redraw, or a PNG/WebP/GIF that fits with its extra chunks dropped). It
@@ -100,14 +102,30 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
             stripGifMetadata: Boolean = true,
         ): Result<SanitizedAttachment> =
             compressCompatPostImage(image, maxBytes, forceJpeg = forceJpeg, stripGifMetadata = stripGifMetadata)
-                .fold({ checked(it, AttachmentPolicy.METADATA_DROPPED) }, { Result.failure(it) })
+                .fold({ checked(it, AttachmentPolicy.METADATA_DROPPED, image) }, { Result.failure(it) })
 
         /** Tests only: no strip, no check. Konsist fails a call from src/main (design 6). */
-        fun forTest(image: ImageData): SanitizedAttachment = SanitizedAttachment(image, AttachmentPolicy.TEST_ONLY)
+        fun forTest(image: ImageData, madeFrom: ImageData? = null): SanitizedAttachment =
+            SanitizedAttachment(image, AttachmentPolicy.TEST_ONLY).also { if (madeFrom != null) rememberMadeFrom(image, madeFrom) }
 
-        private suspend fun checked(image: ImageData, policy: AttachmentPolicy): Result<SanitizedAttachment> =
+        private suspend fun checked(image: ImageData, policy: AttachmentPolicy, from: ImageData): Result<SanitizedAttachment> =
             ensureNoCompatLocationReporting(image).map { (clean, redrawn) ->
-                SanitizedAttachment(clean, if (redrawn) AttachmentPolicy.REDRAWN_FOR_LOCATION else policy)
+                SanitizedAttachment(clean, if (redrawn) AttachmentPolicy.REDRAWN_FOR_LOCATION else policy).also { rememberMadeFrom(clean, from) }
             }
+
+        private fun rememberMadeFrom(made: ImageData, from: ImageData) {
+            if (made !== from) pictureMadeFrom[made] = originOfPicture(from)
+        }
     }
 }
+
+/**
+ * Which picture each one the factories made came from, first in its line of copies: a stripped, compressed or converted
+ * copy of a picked picture has new bytes and often the same name, and only this tells it from another picture of the
+ * same name (あいもげ's 2nd and 3rd pictures go only with a copy of the first one they were picked with). Weak keys: an
+ * entry goes with the picture it describes.
+ */
+private val pictureMadeFrom: MutableMap<ImageData, ImageData> = java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+
+/** The picture [image] was made from by [SanitizedAttachment]'s factories (through any number of copies), or [image]. */
+internal fun originOfPicture(image: ImageData): ImageData = pictureMadeFrom[image] ?: image

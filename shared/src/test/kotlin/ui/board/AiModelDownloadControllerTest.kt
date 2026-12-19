@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import com.valoser.futacha.shared.ui.board.settings.rememberAiSettingsAvailability
 
 /**
@@ -174,14 +175,22 @@ class AiModelDownloadControllerTest {
     @Test fun theSettingsRowChecksAgainWheneverADownloadEnds() {
         var checks = 0
         var answer = downloadable
+        var state by mutableStateOf<AiModelDownloadState>(AiModelDownloadState.Offered)
+        // The state each check ran in. The start of the download checks too, on the I/O thread, which waitForIdle does
+        // not wait for: counted by number, that check landing late looked like a second check at the end (the test
+        // failed now and then on a busy machine).
+        val checkedIn = java.util.concurrent.CopyOnWriteArrayList<AiModelDownloadState>()
         val service = object : com.valoser.futacha.shared.ai.OnDeviceAiService {
-            override suspend fun getAvailability(): AiAvailability { checks++; return answer }
+            override suspend fun getAvailability(): AiAvailability {
+                checks++
+                checkedIn += state
+                return answer
+            }
             override suspend fun summarizeThread(input: com.valoser.futacha.shared.ai.ThreadSummaryInput) =
                 Result.success(com.valoser.futacha.shared.ai.ThreadSummary("", emptyList(), ""))
             override suspend fun classifyPosts(input: com.valoser.futacha.shared.ai.PostModerationInput) =
                 Result.success(emptyList<com.valoser.futacha.shared.ai.PostModerationResult>())
         }
-        var state by mutableStateOf<AiModelDownloadState>(AiModelDownloadState.Offered)
         var shown: AiAvailability? = null
         compose.setContent { shown = rememberAiSettingsAvailability(service, ready, state) }
         compose.waitUntil(5_000) { shown == downloadable }
@@ -193,7 +202,8 @@ class AiModelDownloadControllerTest {
         compose.runOnIdle { state = AiModelDownloadState.Idle } // the wait ended, AICore goes on
         compose.waitForIdle()
         compose.waitUntil(5_000) { compose.waitForIdle(); shown == answer }
-        assertEquals(beforeEnd + 1, checks, "the end of the download checked again")
+        assertTrue(checks > beforeEnd, "the end of the download checked again")
+        assertTrue(checkedIn.any { it == AiModelDownloadState.Idle }, "no check ran after the download ended: $checkedIn")
         assertEquals(true, checks > opened)
     }
 

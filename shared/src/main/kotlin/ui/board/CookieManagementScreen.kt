@@ -51,11 +51,13 @@ import kotlin.time.ExperimentalTime
 @OptIn(ExperimentalMaterial3Api::class)
 fun CookieManagementScreen(
     onBack: () -> Unit,
-    repository: CookieRepository
+    repository: CookieRepository,
+    clearAll: CookieClearAll,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var cookies by remember { mutableStateOf<List<StoredCookie>>(emptyList()) }
+    // Null: the list could not be read.
+    var cookies by remember { mutableStateOf<List<StoredCookie>?>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var reloadGeneration by remember { mutableLongStateOf(0L) }
 
@@ -69,7 +71,10 @@ fun CookieManagementScreen(
                 withContext(AppDispatchers.io) {
                     repository.listCookies()
                 }
-            }.getOrElse { emptyList() }
+            }.getOrElse { error ->
+                com.valoser.futacha.shared.util.Logger.w("CookieManagementScreen", "The cookie list could not be read: ${error::class.simpleName}")
+                null
+            }
             val reloadResult = applyCookieReloadResult(
                 currentGeneration = reloadGeneration,
                 requestGeneration = requestGeneration,
@@ -101,7 +106,7 @@ fun CookieManagementScreen(
                     }
                 },
                 actions = {
-                    if (shouldShowCookieClearAllAction(cookies)) {
+                    if (shouldShowCookieClearAllAction(clearAll, cookies)) {
                         IconButton(onClick = {
                             scope.launch {
                                 val result = runSuspendCatchingPreservingCancellation {
@@ -136,6 +141,16 @@ fun CookieManagementScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text("読み込み中...")
+                }
+            }
+            CookieManagementContentState.Unreadable -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Cookie の一覧を読み込めませんでした")
                 }
             }
             CookieManagementContentState.Empty -> {

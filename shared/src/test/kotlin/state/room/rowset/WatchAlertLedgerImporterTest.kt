@@ -40,7 +40,9 @@ class WatchAlertLedgerImporterTest {
     }
 
     private val source = MemoryStore()
-    private val mover = HistorySourceMover { number -> moved += number }
+    private val mover = object : HistorySourceMover {
+        override suspend fun moveAside(creationNumber: String) { moved += creationNumber }
+    }
 
     @AfterTest fun close() = database.close()
 
@@ -53,7 +55,7 @@ class WatchAlertLedgerImporterTest {
             checkpoint = checkpoint,
         )
 
-    private fun run(importer: WatchAlertLedgerImporter) = offMain { importer.run() }
+    private fun run(importer: WatchAlertLedgerImporter) = offMain { kotlinx.coroutines.runBlocking { importer.run() } }
     private fun rows() = offMain { tables.dao.ledger() }
     private fun mark() = offMain { tables.importMark(RowSetTables.SOURCE_WATCH_ALERT_LEDGER) }
     private fun failures() = offMain { tables.dao.importFailures(RowSetTables.SOURCE_WATCH_ALERT_LEDGER) }

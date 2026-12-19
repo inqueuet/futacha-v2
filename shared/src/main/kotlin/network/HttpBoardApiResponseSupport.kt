@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.withinTimeFromTheCall
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.TextEncoding
@@ -66,6 +68,28 @@ private class ViewBodyReader(private val response: HttpResponseView) : BoundedBo
 internal fun HttpResponseView.boundedReader(): BoundedBodyReader = ViewBodyReader(this)
 
 /**
+ * Which answers' bodies a read of a [HttpResponseView] takes. No default: every read says it (a 503's short body passed
+ * the network-information check as a host name, as no one looked at the status before reading).
+ */
+internal sealed interface BodyStatuses {
+    /** The body of a 2xx answer only: any other status is [HttpStatusException] before a byte is read. */
+    data object SuccessOnly : BodyStatuses
+
+    /** Any status: the caller reads a failure's body on purpose and looks at the status itself ([reason] says why). */
+    class AnyStatus(val reason: String) : BodyStatuses
+}
+
+/** An answer whose status the read did not take ([BodyStatuses.SuccessOnly]). An [IOException], like a failed read. */
+class HttpStatusException(val status: Int) : IOException("HTTP $status")
+
+private fun HttpResponseView.takenBy(statuses: BodyStatuses) {
+    when (statuses) {
+        BodyStatuses.SuccessOnly -> if (status !in 200..299) throw HttpStatusException(status)
+        is BodyStatuses.AnyStatus -> Unit
+    }
+}
+
+/**
  * Shared bounded body reader for non-BoardApi HTTP features.
  *
  * Checking Content-Length alone is insufficient because the header is optional
@@ -75,9 +99,13 @@ internal fun HttpResponseView.boundedReader(): BoundedBodyReader = ViewBodyReade
  */
 internal suspend fun readBoundedHttpResponseBytes(
     response: HttpResponseView,
+    statuses: BodyStatuses,
     maxBytes: Int,
     totalTimeoutMillis: Long = BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS
-): ByteArray = readBoundedHttpResponseBytes(response.boundedReader(), maxBytes, totalTimeoutMillis)
+): ByteArray {
+    response.takenBy(statuses)
+    return readBoundedHttpResponseBytes(response.boundedReader(), maxBytes, totalTimeoutMillis)
+}
 
 internal suspend fun readBoundedHttpResponseBytes(
     response: BoundedBodyReader,
@@ -92,11 +120,41 @@ internal suspend fun readBoundedHttpResponseBytes(
     responseTotalTimeoutMillis = totalTimeoutMillis
 )
 
-internal suspend fun readBoundedHttpResponseText(
+/**
+ * The first [maxBytes] of a body (fewer when it ends earlier), and the rest is not received: for a read that needs only
+ * the start of a file (an image's header) and asks for it with `Range: bytes=0-…`. A server that ignores the Range and
+ * answers 200 with the whole file gives the same start as a 206, never a refusal for its size. What is taken from the
+ * network is at most [maxBytes] plus one read buffer, and the connection is closed after it
+ * (`HeadOnlyRangeReadArchitectureTest` keeps every ranged head read on this reader).
+ */
+internal suspend fun readHttpResponsePrefixBytes(
     response: HttpResponseView,
+    statuses: BodyStatuses,
     maxBytes: Int,
     totalTimeoutMillis: Long = BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS
-): String = readBoundedHttpResponseText(response.boundedReader(), maxBytes, totalTimeoutMillis)
+): ByteArray {
+    response.takenBy(statuses)
+    return readHttpBoardApiResponseHeadBytesWithLimit(
+        response = response.boundedReader(),
+        maxLines = 0,
+        maxBytes = maxBytes,
+        responseReadBufferBytes = minOf(BOUNDED_HTTP_RESPONSE_READ_BUFFER_BYTES, maxBytes.coerceAtLeast(1)),
+        maxZeroReadRetries = BOUNDED_HTTP_RESPONSE_MAX_ZERO_READ_RETRIES,
+        zeroReadBackoffMillis = BOUNDED_HTTP_RESPONSE_ZERO_READ_BACKOFF_MILLIS,
+        responseTotalTimeoutMillis = totalTimeoutMillis,
+        truncateAtMaxBytes = true
+    )
+}
+
+internal suspend fun readBoundedHttpResponseText(
+    response: HttpResponseView,
+    statuses: BodyStatuses,
+    maxBytes: Int,
+    totalTimeoutMillis: Long = BOUNDED_HTTP_RESPONSE_TOTAL_TIMEOUT_MILLIS
+): String {
+    response.takenBy(statuses)
+    return readBoundedHttpResponseText(response.boundedReader(), maxBytes, totalTimeoutMillis)
+}
 
 internal suspend fun readBoundedHttpResponseText(
     response: BoundedBodyReader,
@@ -188,77 +246,76 @@ internal suspend fun readHttpBoardApiResponseBytesWithLimit(
     if (contentLength != null && contentLength > maxBytes) {
         throw NetworkException("Response size exceeds maximum allowed ($maxBytes bytes)")
     }
-    return withContext(AppDispatchers.io) {
-        // withTimeoutOrNull returns null only for its own deadline. A plain
-        // withTimeout reported this internal budget as TimeoutCancellationException,
-        // which callers rethrow as a cancellation of their own work (spinners
-        // that never stop, a search that silently ends).
-        withTimeoutOrNull(responseTotalTimeoutMillis) {
-            val buffer = ByteArray(responseReadBufferBytes)
-            var output = ByteArray(
-                initialHttpBoardApiResponseBodyBufferSize(
-                    contentLength = contentLength,
-                    maxBytes = maxBytes,
-                    fallbackBufferBytes = responseReadBufferBytes
-                )
+    // withTimeoutOrNull returns null only for its own deadline. A plain
+    // withTimeout reported this internal budget as TimeoutCancellationException,
+    // which callers rethrow as a cancellation of their own work (spinners
+    // that never stop, a search that silently ends). The time counts from the call and runs on the IO threads' clock
+    // (withinTimeFromTheCall).
+    return withinTimeFromTheCall(AppDispatchers.io, responseTotalTimeoutMillis) {
+        val buffer = ByteArray(responseReadBufferBytes)
+        var output = ByteArray(
+            initialHttpBoardApiResponseBodyBufferSize(
+                contentLength = contentLength,
+                maxBytes = maxBytes,
+                fallbackBufferBytes = responseReadBufferBytes
             )
-            var totalBytes = 0
-            var zeroReadCount = 0
-            var readLoopCount = 0L
-            var fullyConsumed = false
-            try {
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val read = response.read(buffer, httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)) ?: throw httpBoardApiResponseReadStalled("body")
-                    if (read == -1) {
-                        fullyConsumed = true
-                        break
+        )
+        var totalBytes = 0
+        var zeroReadCount = 0
+        var readLoopCount = 0L
+        var fullyConsumed = false
+        try {
+            while (true) {
+                coroutineContext.ensureActive()
+                val read = response.read(buffer, httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)) ?: throw httpBoardApiResponseReadStalled("body")
+                if (read == -1) {
+                    fullyConsumed = true
+                    break
+                }
+                if (read == 0) {
+                    zeroReadCount += 1
+                    if (zeroReadCount >= maxZeroReadRetries) {
+                        throw httpBoardApiResponseReadStalled("body")
                     }
-                    if (read == 0) {
-                        zeroReadCount += 1
-                        if (zeroReadCount >= maxZeroReadRetries) {
-                            throw httpBoardApiResponseReadStalled("body")
-                        }
-                        delay(zeroReadBackoffMillis)
-                        continue
-                    }
+                    delay(zeroReadBackoffMillis)
+                    continue
+                }
 
-                    zeroReadCount = 0
-                    if (read > maxBytes - totalBytes) {
-                        throw NetworkException("Response size exceeds maximum allowed ($maxBytes bytes)")
-                    }
-                    val requiredSize = totalBytes + read
-                    if (requiredSize > output.size) {
-                        val newSize = nextHttpBoardApiResponseBufferSize(
-                            currentSize = output.size,
-                            requiredSize = requiredSize,
-                            maxBytes = maxBytes,
-                            minimumGrowthSize = responseReadBufferBytes
-                        )
-                        if (newSize < requiredSize) {
-                            throw NetworkException("Failed to expand response buffer safely")
-                        }
-                        output = output.copyOf(newSize)
-                    }
-                    buffer.copyInto(output, destinationOffset = totalBytes, startIndex = 0, endIndex = read)
-                    totalBytes = requiredSize
-                    readLoopCount += 1
-                    if (readLoopCount % 32L == 0L) {
-                        yield()
-                    }
+                zeroReadCount = 0
+                if (read > maxBytes - totalBytes) {
+                    throw NetworkException("Response size exceeds maximum allowed ($maxBytes bytes)")
                 }
-                if (totalBytes == output.size) {
-                    output
-                } else {
-                    output.copyOf(totalBytes)
+                val requiredSize = totalBytes + read
+                if (requiredSize > output.size) {
+                    val newSize = nextHttpBoardApiResponseBufferSize(
+                        currentSize = output.size,
+                        requiredSize = requiredSize,
+                        maxBytes = maxBytes,
+                        minimumGrowthSize = responseReadBufferBytes
+                    )
+                    if (newSize < requiredSize) {
+                        throw NetworkException("Failed to expand response buffer safely")
+                    }
+                    output = output.copyOf(newSize)
                 }
-            } finally {
-                if (!fullyConsumed) {
-                    response.cancel()
+                buffer.copyInto(output, destinationOffset = totalBytes, startIndex = 0, endIndex = read)
+                totalBytes = requiredSize
+                readLoopCount += 1
+                if (readLoopCount % 32L == 0L) {
+                    yield()
                 }
             }
-        } ?: throw httpBoardApiResponseReadTimeout("body", responseTotalTimeoutMillis)
-    }
+            if (totalBytes == output.size) {
+                output
+            } else {
+                output.copyOf(totalBytes)
+            }
+        } finally {
+            if (!fullyConsumed) {
+                response.cancel()
+            }
+        }
+    } ?: throw httpBoardApiResponseReadTimeout("body", responseTotalTimeoutMillis)
 }
 
 /**
@@ -301,84 +358,83 @@ internal suspend fun readHttpBoardApiResponseHeadBytesWithLimit(
         )
     }
     val effectiveMaxLines = if (maxLines <= 0) Int.MAX_VALUE else maxLines
-    return withContext(AppDispatchers.io) {
-        withTimeoutOrNull(responseTotalTimeoutMillis) {
-            val buffer = ByteArray(responseReadBufferBytes)
-            var output = ByteArray(minOf(responseReadBufferBytes, maxBytes))
-            var totalBytes = 0
-            var lineCount = 0
-            var zeroReadCount = 0
-            var readLoopCount = 0L
-            var fullyConsumed = false
-            try {
-                reading@ while (true) {
-                    coroutineContext.ensureActive()
-                    val read = response.read(buffer, httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)) ?: throw httpBoardApiResponseReadStalled("head")
-                    if (read == -1) {
-                        fullyConsumed = true
-                        break
+    // The time counts from the call and runs on the IO threads' clock (withinTimeFromTheCall).
+    return withinTimeFromTheCall(AppDispatchers.io, responseTotalTimeoutMillis) {
+        val buffer = ByteArray(responseReadBufferBytes)
+        var output = ByteArray(minOf(responseReadBufferBytes, maxBytes))
+        var totalBytes = 0
+        var lineCount = 0
+        var zeroReadCount = 0
+        var readLoopCount = 0L
+        var fullyConsumed = false
+        try {
+            reading@ while (true) {
+                coroutineContext.ensureActive()
+                val read = response.read(buffer, httpBoardApiResponseReadIdleTimeout(responseTotalTimeoutMillis)) ?: throw httpBoardApiResponseReadStalled("head")
+                if (read == -1) {
+                    fullyConsumed = true
+                    break
+                }
+                if (read == 0) {
+                    zeroReadCount += 1
+                    if (zeroReadCount >= maxZeroReadRetries) {
+                        throw httpBoardApiResponseReadStalled("head")
                     }
-                    if (read == 0) {
-                        zeroReadCount += 1
-                        if (zeroReadCount >= maxZeroReadRetries) {
-                            throw httpBoardApiResponseReadStalled("head")
-                        }
-                        delay(zeroReadBackoffMillis)
-                        continue
-                    }
+                    delay(zeroReadBackoffMillis)
+                    continue
+                }
 
-                    zeroReadCount = 0
-                    var writeCount = read
-                    for (i in 0 until read) {
-                        if (buffer[i] == '\n'.code.toByte()) {
-                            lineCount += 1
-                            if (lineCount >= effectiveMaxLines) {
-                                writeCount = i + 1
-                                break
-                            }
+                zeroReadCount = 0
+                var writeCount = read
+                for (i in 0 until read) {
+                    if (buffer[i] == '\n'.code.toByte()) {
+                        lineCount += 1
+                        if (lineCount >= effectiveMaxLines) {
+                            writeCount = i + 1
+                            break
                         }
-                    }
-                    var reachedByteLimit = false
-                    if (writeCount > maxBytes - totalBytes) {
-                        if (!truncateAtMaxBytes) {
-                            throw NetworkException("Response size exceeds maximum allowed ($maxBytes bytes)")
-                        }
-                        writeCount = maxBytes - totalBytes
-                        reachedByteLimit = true
-                    }
-                    val requiredSize = totalBytes + writeCount
-                    if (requiredSize > output.size) {
-                        val newSize = nextHttpBoardApiResponseBufferSize(
-                            currentSize = output.size,
-                            requiredSize = requiredSize,
-                            maxBytes = maxBytes,
-                            minimumGrowthSize = responseReadBufferBytes
-                        )
-                        if (newSize < requiredSize) {
-                            throw NetworkException("Failed to expand response head buffer safely")
-                        }
-                        output = output.copyOf(newSize)
-                    }
-                    buffer.copyInto(output, destinationOffset = totalBytes, startIndex = 0, endIndex = writeCount)
-                    totalBytes = requiredSize
-                    if (lineCount >= effectiveMaxLines || reachedByteLimit) break@reading
-                    readLoopCount += 1
-                    if (readLoopCount % 32L == 0L) {
-                        yield()
                     }
                 }
-                if (totalBytes == output.size) {
-                    output
-                } else {
-                    output.copyOf(totalBytes)
+                var reachedByteLimit = false
+                if (writeCount > maxBytes - totalBytes) {
+                    if (!truncateAtMaxBytes) {
+                        throw NetworkException("Response size exceeds maximum allowed ($maxBytes bytes)")
+                    }
+                    writeCount = maxBytes - totalBytes
+                    reachedByteLimit = true
                 }
-            } finally {
-                if (!fullyConsumed) {
-                    response.cancel()
+                val requiredSize = totalBytes + writeCount
+                if (requiredSize > output.size) {
+                    val newSize = nextHttpBoardApiResponseBufferSize(
+                        currentSize = output.size,
+                        requiredSize = requiredSize,
+                        maxBytes = maxBytes,
+                        minimumGrowthSize = responseReadBufferBytes
+                    )
+                    if (newSize < requiredSize) {
+                        throw NetworkException("Failed to expand response head buffer safely")
+                    }
+                    output = output.copyOf(newSize)
+                }
+                buffer.copyInto(output, destinationOffset = totalBytes, startIndex = 0, endIndex = writeCount)
+                totalBytes = requiredSize
+                if (lineCount >= effectiveMaxLines || reachedByteLimit) break@reading
+                readLoopCount += 1
+                if (readLoopCount % 32L == 0L) {
+                    yield()
                 }
             }
-        } ?: throw httpBoardApiResponseReadTimeout("head", responseTotalTimeoutMillis)
-    }
+            if (totalBytes == output.size) {
+                output
+            } else {
+                output.copyOf(totalBytes)
+            }
+        } finally {
+            if (!fullyConsumed) {
+                response.cancel()
+            }
+        }
+    } ?: throw httpBoardApiResponseReadTimeout("head", responseTotalTimeoutMillis)
 }
 
 internal fun initialHttpBoardApiResponseBodyBufferSize(
@@ -457,7 +513,7 @@ internal fun summarizeSmallHttpBoardApiResponseBody(decoded: String): String? =
         .trim()
         .lineSequence()
         .firstOrNull { it.isNotBlank() }
-        ?.take(160)
+        ?.cutText(160)
 
 /** The decoded body of a small response (at most 64 KiB), or null when it cannot be read. */
 internal suspend fun readSmallHttpBoardApiResponseBody(

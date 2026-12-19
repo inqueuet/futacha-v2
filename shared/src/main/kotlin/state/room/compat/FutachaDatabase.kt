@@ -76,6 +76,6 @@ abstract class FutachaDatabase : RoomDatabase() {
     abstract fun rowSetDao(): RowSetDao
 
     companion object {
-        const val VERSION = 17
+        const val VERSION = 18
     }
 }

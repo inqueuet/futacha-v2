@@ -36,7 +36,7 @@ class FutachaAppViewModelTest {
 
     private class Checker : VersionChecker {
         var checks = 0
-        override fun getCurrentVersion() = "1.0"
+        override val currentVersion = "1.0"
         override suspend fun checkForUpdate(): UpdateInfo {
             checks++
             return UpdateInfo("1.0", "2.$checks", "new")

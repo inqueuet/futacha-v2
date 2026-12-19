@@ -14,6 +14,12 @@ const val CLASSIC_SHARED_TAB_LIMIT_MIN = 20
 /** Stays below Android's 1,000-row read and the backup's 1,000-tab check, with room for the exempt tabs. */
 const val CLASSIC_SHARED_TAB_LIMIT_MAX = 990
 
+/**
+ * The tab rows the store reads back (the newest first). The trim keeps every row within it, ★ and exempt tabs counted:
+ * a row past it was neither listed, backed up nor trimmed (an old ★ fell out of sight).
+ */
+const val CLASSIC_TAB_ROWS_MAX = 1_000
+
 /** The limit saved in [CLASSIC_SHARED_TAB_LIMIT_KEY], or the default; out-of-range values are brought into range. */
 fun classicSharedTabLimit(preferences: Map<String, String>): Int =
     preferences[CLASSIC_SHARED_TAB_LIMIT_KEY]?.trim()?.trim('"')?.toIntOrNull()
@@ -54,12 +60,15 @@ fun planSharedTabTrim(
 ): Set<String> {
     val (exempt, eligible) = tabs.distinctBy(ClassicTab::key).partition { tab -> tab.favorite || tab.key in exemptKeys }
     val budget = maxOf(limit - exempt.size, limit / 2)
-    if (eligible.size <= budget) return emptySet()
-    val keep = budget * 9 / 10
+    val byLimit = if (eligible.size <= budget) 0 else eligible.size - budget * 9 / 10
+    // Every row stays within the rows the store reads back, the exempt ones counted.
+    val byRows = (exempt.size + eligible.size - CLASSIC_TAB_ROWS_MAX).coerceAtLeast(0)
+    val count = maxOf(byLimit, byRows).coerceAtMost(eligible.size)
+    if (count == 0) return emptySet()
     val rank = classicTabTrimRanks(tabViews)
     return eligible
         .sortedWith(compareBy<ClassicTab> { rank[it.key] ?: 1 }.thenBy { it.insertedAtEpochMillis }.thenByDescending { it.key })
-        .take(eligible.size - keep)
+        .take(count)
         .mapTo(LinkedHashSet(), ClassicTab::key)
 }
 

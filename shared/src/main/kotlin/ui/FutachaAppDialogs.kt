@@ -126,7 +126,7 @@ internal fun FutachaAiConfirmationHost(
             aiResultMessage = "AI操作をキャンセルしました"
         }
         AlertDialog(
-            onDismissRequest = ::dismissAiConfirmation,
+            onDismissRequest = { dismissAiConfirmation() },
             title = { Text(request.title) },
             text = { Text(request.message) },
             confirmButton = {
@@ -184,7 +184,7 @@ internal fun FutachaAiConfirmationHost(
                 }
             },
             dismissButton = {
-                TextButton(onClick = ::dismissAiConfirmation) {
+                TextButton(onClick = { dismissAiConfirmation() }) {
                     Text(request.dismissLabel)
                 }
             }

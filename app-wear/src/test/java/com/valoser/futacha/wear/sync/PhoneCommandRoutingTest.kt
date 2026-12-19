@@ -16,10 +16,13 @@ class PhoneCommandRoutingTest {
 
     @Test
     fun everyRequestIsAMessageToAV2PhoneAndFailsAtOnceWithoutOne() {
-        val source = listOf(
-            java.io.File("src/main/java/com/valoser/futacha/wear/sync/PhoneCommandClient.kt"),
-            java.io.File("app-wear/src/main/java/com/valoser/futacha/wear/sync/PhoneCommandClient.kt")
-        ).first { it.exists() }.readText()
+        // The client and the part that finds the phone and sends (CommandSend) together.
+        val source = listOf("PhoneCommandClient.kt", "CommandSend.kt").joinToString("\n") { name ->
+            listOf(
+                java.io.File("src/main/java/com/valoser/futacha/wear/sync/$name"),
+                java.io.File("app-wear/src/main/java/com/valoser/futacha/wear/sync/$name")
+            ).first { it.exists() }.readText()
+        }
         // Nothing is queued as a DataItem any more, Refresh and the snapshot request included.
         listOf("putDataItem", "PutDataMapRequest", "WATCH_MESSAGE_FALLBACK_TIMEOUT_MILLIS").forEach {
             assertEquals(it, false, source.contains(it))

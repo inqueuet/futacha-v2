@@ -60,7 +60,7 @@ class SavedThreadIndexChoiceTest {
         context.deleteDatabase(name)
         names += name
         CompatDatabases.openerForTest = { ctx, n, force, onSetAside ->
-            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { Long.MAX_VALUE }, forceHelperForTest = force || atFourteen, onSetAside = onSetAside)
+            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { _, _ -> Long.MAX_VALUE }, forceHelperForTest = force || atFourteen, onSetAside = onSetAside)
         }
         return name
     }
@@ -78,7 +78,7 @@ class SavedThreadIndexChoiceTest {
 
     private suspend fun seed(files: InMemoryFileSystem, vararg threads: SavedThread) {
         val repository = SavedThreadRepository(files, AUTO_SAVE_DIRECTORY)
-        threads.forEach { repository.addThreadToIndex(it).getOrThrow() }
+        threads.forEach { repository.addThreadToIndex(it, startedAtMillis = Long.MAX_VALUE).getOrThrow() }
     }
 
     private suspend fun indexJson(files: InMemoryFileSystem) =
@@ -92,7 +92,7 @@ class SavedThreadIndexChoiceTest {
         val repository = SavedThreadRepository(files, AUTO_SAVE_DIRECTORY)
         assertNull(SavedThreadIndexChoice.choose(context, repository, name))
         val routed = routedRepository(name, files)
-        routed.addThreadToIndex(thread(2)).getOrThrow()
+        routed.addThreadToIndex(thread(2), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals(listOf("2", "1"), indexJson(files))
     }
 
@@ -102,7 +102,7 @@ class SavedThreadIndexChoiceTest {
         seed(files, thread(1), thread(2))
         val first = routedRepository(name, files)
         assertEquals(listOf("2", "1"), first.getAllThreads().map { it.threadId })
-        first.addThreadToIndex(thread(3)).getOrThrow()
+        first.addThreadToIndex(thread(3), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         // index.json is still there (the in-memory files are not moved), but every repository now reads the tables.
         assertEquals(listOf("2", "1"), indexJson(files))
         assertEquals(listOf("3", "2", "1"), routedRepository(name, files).getAllThreads().map { it.threadId })
@@ -135,7 +135,7 @@ class SavedThreadIndexChoiceTest {
         val files = InMemoryFileSystem()
         assertFailsWith<IllegalStateException> { SavedThreadIndexChoice.choose(context, SavedThreadRepository(files, AUTO_SAVE_DIRECTORY), name) }
         val routed = routedRepository(name, files)
-        assertTrue(routed.addThreadToIndex(thread(1)).isFailure, "the add fails while the database is stopped")
+        assertTrue(routed.addThreadToIndex(thread(1), startedAtMillis = Long.MAX_VALUE).isFailure, "the add fails while the database is stopped")
         assertTrue(!files.exists(index), "and nothing goes to index.json instead")
     }
 
@@ -148,6 +148,7 @@ class SavedThreadIndexChoiceTest {
         file.writeText(json.encodeToString(SavedThreadIndex.serializer(), SavedThreadIndex(listOf(thread(1), thread(2)), 20L, 5L)))
         CompatDatabases.start(context, name)
         assertTrue(CompatDatabases.awaitOpen(context, name, timeoutMillis = 30_000))
+        CompatDatabases.allowPreRoomCleanupAgainForTest() // once per process: another test class may have run it
         CompatDatabases.cleanUpPreRoomIfDue(context)
         val rows = SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             db.rawQuery("SELECT rows FROM room_import WHERE source=?", arrayOf(SavedThreadTables.SOURCE)).use { if (it.moveToFirst()) it.getInt(0) else null }

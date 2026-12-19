@@ -151,29 +151,44 @@ class ChosenDocumentReplaceTest {
         val keep = object : ChosenDocumentKeep {
             override fun keep(id: String, part: String, from: InputStream): Long {
                 op("keep $part")
+                if ("$id.$part" in kept) throw KeptNameTakenException("$id.$part") // as the real one: made only where none is
+                // As the real file: made at once, and a copy cut off part way leaves what came before the failure.
+                kept["$id.$part"] = ByteArray(0)
                 val out = ByteArrayOutputStream()
-                from.copyTo(out)
-                kept["$id.$part"] = out.toByteArray()
+                val buffer = ByteArray(8 * 1024)
+                while (true) {
+                    val n = from.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    kept["$id.$part"] = out.toByteArray()
+                }
                 return out.size().toLong()
             }
             override fun openKept(id: String, part: String): InputStream { op("openKept"); return ByteArrayInputStream(kept.getValue("$id.$part")) }
-            override fun record(id: String, documentKey: String, displayName: String) {
+            override fun record(id: String, documentKey: String, displayName: String, addedGrant: Int) {
                 op("record")
                 records[id] = documentKey
                 everRecorded = true
             }
-            override fun records(): List<ChosenDocumentRecord> {
+            override fun records(): ChosenDocumentRecords {
                 op("records")
-                return records.map { ChosenDocumentRecord(it.key, it.value, "picture.png", recordAge) }
+                return ChosenDocumentRecords(records.map { ChosenDocumentRecord(it.key, it.value, "picture.png", recordAge, addedGrant = 3) }, emptyList())
             }
             override fun rescue(id: String) {
                 op("rescue")
                 rescued += kept.getValue("$id.$EARLIER")
             }
             override fun drop(id: String) { op("drop"); records.remove(id); kept.keys.removeAll { it.startsWith("$id.") } }
-            override fun dropUnrecorded(writing: Set<String>) {
+            override fun dropUnrecorded(claim: (String) -> Boolean, release: (String) -> Unit) {
                 op("dropUnrecorded")
-                kept.keys.retainAll { it.substringBefore('.') in records.keys || it.substringBefore('.') in writing }
+                for (id in kept.keys.map { it.substringBefore('.') }.toSet()) {
+                    if (!claim(id)) continue
+                    try {
+                        if (id !in records.keys) kept.keys.removeAll { it.substringBefore('.') == id }
+                    } finally {
+                        release(id)
+                    }
+                }
             }
         }
 
@@ -187,6 +202,23 @@ class ChosenDocumentReplaceTest {
         }
     }
 
+    /** An id already holding another write's copies is left whole; the write takes a new one. */
+    @Test fun aTakenIdIsNeverWrittenOverNorDroppedAndTheWriteTakesANewOne() = runBlocking {
+        val world = World(Kind("the person's 3-byte file", byteArrayOf(1, 2, 3)))
+        // Another document's write, recorded under the id this write's clock gives first.
+        world.kept["kept-1.$EARLIER"] = byteArrayOf(7)
+        world.kept["kept-1.$NEW"] = byteArrayOf(8)
+        world.records["kept-1"] = "content://other"
+        val ids = ArrayDeque(listOf("kept-1", "kept-1", "kept-2"))
+        replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(byteArrayOf(4, 5)) }, addedGrant = 3,
+            newId = { ids.removeFirst() })
+        assertEquals(listOf(4, 5), world.bytes!!.map(Byte::toInt))
+        assertEquals(listOf(7), world.kept.getValue("kept-1.$EARLIER").map(Byte::toInt), "the other write's earlier copy is as it was")
+        assertEquals(listOf(8), world.kept.getValue("kept-1.$NEW").map(Byte::toInt))
+        assertEquals("content://other", world.records["kept-1"], "and its record stays")
+        assertTrue(ids.isEmpty(), "the write took a third id after two taken ones")
+    }
+
     private fun run(world: World, from: ByteArray): Result<Unit> = runBlocking {
         // A supervisor: the write's own failure comes back through await, not by failing this test's scope.
         kotlinx.coroutines.supervisorScope { runIn(this, world, from) }
@@ -194,7 +226,7 @@ class ChosenDocumentReplaceTest {
 
     private suspend fun runIn(scope: kotlinx.coroutines.CoroutineScope, world: World, from: ByteArray): Result<Unit> {
         val task = scope.async(start = CoroutineStart.LAZY) {
-            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(from) })
+            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(from) }, addedGrant = 3)
         }
         world.job = task
         return try {
@@ -389,7 +421,12 @@ class ChosenDocumentReplaceTest {
         for (fault in listOf("fail", "die")) for (m in 1..counting.operations) {
             val world = died.copy(kind).apply { operations = 0; faultAt = m; this.fault = fault }
             val before = world.bytes?.copyOf()
-            try { world.recover() } catch (_: Died) { }
+            try {
+                world.recover()
+            } catch (_: Died) {
+            } catch (_: IOException) {
+                // The list of records did not read: the start fails (it is never "no records") and the next one tries again.
+            }
             world.restart()
             world.recover()
             val here = "$where, then the next start with $fault at its operation $m, then another"
@@ -426,7 +463,7 @@ class ChosenDocumentReplaceTest {
     fun aSourceThatCannotBeReadTouchesNothing() = runBlocking<Unit> {
         val world = World(kinds.first())
         val result = runCatching {
-            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { throw IOException("no such file") })
+            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { throw IOException("no such file") }, addedGrant = 3)
         }
         assertTrue(result.isFailure)
         assertEquals(0, world.operations)
@@ -492,7 +529,7 @@ class ChosenDocumentReplaceTest {
         val go = java.util.concurrent.CountDownLatch(1)
         world.onOperation = { name -> if (name == pauseAt && !reached.isCompleted) { reached.complete(Unit); go.await() } }
         val writing = async(Dispatchers.IO) {
-            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.last()) })
+            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.last()) }, addedGrant = 3)
         }
         try {
             reached.await()
@@ -503,7 +540,7 @@ class ChosenDocumentReplaceTest {
             assertContentEquals(before, world.bytes, "paused at $pauseAt: the check left the document to the write under way")
             assertEquals(keptBefore, world.kept.keys.toSet(), "paused at $pauseAt: and the copies it is making")
             assertFailsWith<ChosenDocumentBusyException> {
-                replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.first()) })
+                replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.first()) }, addedGrant = 3)
             }
         } finally {
             // Always let the write go on: a failed check must fail the test, not leave it waiting for ever.

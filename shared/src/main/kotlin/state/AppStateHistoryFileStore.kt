@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.decodeStored
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.FilePresence
@@ -623,7 +625,7 @@ internal class AppStateHistoryFileStore(
     private suspend fun decodeManifest(path: String, raw: String): AppStateHistoryFileManifest? {
         return withContext(AppDispatchers.io) {
             runCatching {
-                json.decodeFromString(AppStateHistoryFileManifest.serializer(), raw)
+                json.decodeStored(AppStateHistoryFileManifest.serializer(), raw)
             }
         }.onFailure { error ->
             Logger.e(tag, "Failed to decode split history manifest '$path'", error)
@@ -686,7 +688,7 @@ private fun historyFileKey(identity: String): String {
         }
         .joinToString("")
         .trim('_')
-        .take(HISTORY_FILE_KEY_PREFIX_MAX_LENGTH)
+        .cutText(HISTORY_FILE_KEY_PREFIX_MAX_LENGTH)
         .ifBlank { "entry" }
     return "$prefix-${fnv1a64Hex(identity)}"
 }

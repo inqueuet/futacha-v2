@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.parser.messageHtmlToLines
 import com.valoser.futacha.shared.ui.board.boards.incrementSaidaneLabel
@@ -37,7 +39,7 @@ internal fun buildQuoteSelectionItems(post: Post): List<QuoteSelectionItem> {
             content = ">$fileName"
         )
     }
-    val bodyLines = messageHtmlToLines(post.messageHtml)
+    val bodyLines = messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
         .map { it.trim() }
         .filter { it.isNotBlank() }
     bodyLines.forEachIndexed { index, line ->

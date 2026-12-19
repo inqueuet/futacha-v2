@@ -22,6 +22,7 @@ class FtutterPostSheetInstrumentedTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private val initial = FtutterDraft(title = "題名", name = "名前", mail = "sage", comment = "本文")
     private val savedDrafts = mutableListOf<FtutterDraft>()
+    private val announced = mutableListOf<Boolean>()
     private var failed: FtutterPostToast? = null
     private var dismisses = 0
     private var answer = CompletableDeferred<Result<String?>>()
@@ -35,7 +36,7 @@ class FtutterPostSheetInstrumentedTest {
                     initial, null, "TEST1234", false, BoardPostingCapabilities(1_000_000, setOf("png")),
                     AttachmentPickerPreference.ALWAYS_ASK, null, { "ふたちゃ ver1.0/Android/検証機/15" }, null,
                     onDeleteKeyChange = {},
-                    onSaveDraft = { draft, _ -> savedDrafts.add(draft) },
+                    onSaveDraft = { draft, announce -> savedDrafts.add(draft); announced.add(announce) },
                     onSend = { answer.await() },
                     onSent = { visible = false },
                     onDismiss = { dismisses++; visible = false },
@@ -128,6 +129,8 @@ class FtutterPostSheetInstrumentedTest {
         rule.runOnIdle {
             assertEquals(FtutterPostToast(body, FTUTTER_IP_REFUSAL_FOLLOW_UP), failed)
             assertEquals(initial, savedDrafts.last())
+            // The sheet closes, so a draft that cannot be kept is told as on a close by hand.
+            assertEquals(true, announced.last())
             assertEquals(0, dismisses)
         }
     }

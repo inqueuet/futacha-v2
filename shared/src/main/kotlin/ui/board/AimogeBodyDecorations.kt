@@ -1,5 +1,11 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.TakenRanges
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_DICE_CLASS
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_SPOILER_CLASS
 import com.valoser.futacha.shared.parser.messageHtmlToLines
@@ -19,10 +25,10 @@ private const val DICE_OPEN = ''
 private const val DICE_CLOSE = ''
 private const val SPOILER_OPEN = ''
 private const val SPOILER_CLOSE = ''
-private val decorationTagRegex = Regex("<(/?)(b|span|font)(\\s[^>]*)?>", RegexOption.IGNORE_CASE)
+private val decorationTagRegex = Regex("<(/?)(b|span|font)(\\p{IsWhite_Space}[^>]*)?>", RegexOption.IGNORE_CASE)
 
 /** Futaba's dice result: `dice2d100=<font color="#ff0000">73 75 (148)</font>` (the font right after `diceNdM=`). */
-private val futabaDiceBeforeFont = Regex("""dice\d+d\d+=\s*$""", RegexOption.IGNORE_CASE)
+private val futabaDiceBeforeFont = Regex("""dice\p{Nd}+d\p{Nd}+=\p{IsWhite_Space}*$""", RegexOption.IGNORE_CASE)
 
 /**
  * The dice and hidden-text ranges of each line of [messageHtmlToLines]`(html)`, or null when [html] has none (every
@@ -99,7 +105,7 @@ fun aimogeTextDecorations(
         val length = lineLength(index, line)
         perLine.getOrNull(index)?.forEach { d ->
             val end = minOf(d.end, length)
-            if (end > d.start) result += AimogeDecoration(base + d.start, base + end, d.kind, d.text?.take(end - d.start))
+            if (end > d.start) result += AimogeDecoration(base + d.start, base + end, d.kind, d.text?.cutText(end - d.start))
         }
         base += length + 1
     }
@@ -109,6 +115,13 @@ fun aimogeTextDecorations(
 /**
  * [this] with dice results in bold and hidden text covered until its index is in [revealed]. [decorations] are
  * absolute ranges in [this] ([aimogeTextDecorations]). A Futaba body (no decorations) is returned as it is.
+ *
+ * Hidden text is not in the answer at all: each of its characters is replaced by a mask character of the same kind
+ * (line breaks and spaces kept), so every offset stays where it was, and nothing that reads the text (a search
+ * highlight or a deletion notice styled over the cover, TalkBack, a copy) can show it. It was only covered with a
+ * colour, and a highlight's background drawn later showed it. Give this the last style of the text. No URL, quote or
+ * link annotation that touches hidden text is kept either (a long press read the address of a hidden URL into its
+ * menu); only the hidden run's own mark stays, so a tap still reveals it.
  */
 fun androidx.compose.ui.text.AnnotatedString.withAimogeDecorations(
     decorations: List<AimogeDecoration>,
@@ -144,7 +157,101 @@ fun androidx.compose.ui.text.AnnotatedString.withAimogeDecorations(
             }
         }
     }
-    return builder.toAnnotatedString()
+    val decorated = builder.toAnnotatedString()
+    val hidden = decorated.aimogeHiddenRanges(revealed)
+    if (hidden.isEmpty()) return decorated
+    val masked = StringBuilder(decorated.text)
+    hidden.forEach { range -> for (i in range) masked.setCharAt(i, aimogeMaskOf(masked[i])) }
+    return decorated.withSameLengthText(masked.toString(), hidden)
+}
+
+/** The ranges of hidden text in [this] (as [withAimogeDecorations] marked them) whose index is not in [revealed]. */
+fun androidx.compose.ui.text.AnnotatedString.aimogeHiddenRanges(revealed: Set<Int>): List<IntRange> =
+    getStringAnnotations(AIMOGE_SPOILER_TAG, 0, length)
+        .filter { it.item.toIntOrNull()?.let { index -> index !in revealed } ?: true }
+        .map { it.start until it.end }
+
+/**
+ * What a screen reader says for [this]: each run of hidden text (not in [revealed]) as 「隠し文字」, the rest as shown.
+ * Null when nothing is hidden (the text itself is read then).
+ */
+fun androidx.compose.ui.text.AnnotatedString.aimogeSpokenText(revealed: Set<Int>): String? {
+    val hidden = aimogeHiddenRanges(revealed).sortedBy { it.first }
+    if (hidden.isEmpty()) return null
+    val spoken = StringBuilder()
+    var at = 0
+    hidden.forEach { range ->
+        if (range.first > at) spoken.append(text, at, range.first)
+        if (range.first >= at) spoken.append(AIMOGE_HIDDEN_SPOKEN)
+        at = maxOf(at, range.last + 1)
+    }
+    if (at < length) spoken.append(text, at, length)
+    return spoken.toString()
+}
+
+internal const val AIMOGE_HIDDEN_SPOKEN = com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_MARK
+
+/**
+ * What a screen reader is given for a body [shown] by [withAimogeDecorations]: each run of hidden text is read as
+ * 「隠し文字」, and an action of the text reveals every run ([onReveal] gets the new revealed set). Every Text that shows
+ * such a body uses this (a structural test): the text alone reads the mask characters, and there was no way to reveal
+ * without a finger on the run.
+ */
+fun androidx.compose.ui.Modifier.aimogeHiddenTextSemantics(
+    shown: androidx.compose.ui.text.AnnotatedString,
+    revealed: Set<Int>,
+    onReveal: (Set<Int>) -> Unit,
+): androidx.compose.ui.Modifier {
+    val spoken = shown.aimogeSpokenText(revealed) ?: return this
+    val hidden = shown.getStringAnnotations(AIMOGE_SPOILER_TAG, 0, shown.length).mapNotNull { it.item.toIntOrNull() }
+        .filter { it !in revealed }
+    return this.then(androidx.compose.ui.Modifier.semantics {
+        contentDescription = spoken
+        customActions = listOf(
+            CustomAccessibilityAction(if (hidden.size > 1) "隠し文字をすべて表示" else "隠し文字を表示") {
+                onReveal(revealed + hidden)
+                true
+            }
+        )
+    })
+}
+
+/** A mask of the same kind as [c]: a line break or space stays (lines keep their breaks), a wide one is wide. */
+private fun aimogeMaskOf(c: Char): Char = when {
+    c == '\n' || c == '\r' || c.isWhitespace() -> c
+    c.code < 0x1100 -> '*'
+    else -> '＊'
+}
+
+/**
+ * [this] with its text replaced by [text] of the same length, keeping every style where it was, and every annotation and
+ * link that does not touch a [hidden] range (the hidden runs' own marks are kept).
+ */
+private fun androidx.compose.ui.text.AnnotatedString.withSameLengthText(
+    text: String,
+    hidden: List<IntRange>,
+): androidx.compose.ui.text.AnnotatedString {
+    require(text.length == length)
+    val source = this
+    val hiddenSet = TakenRanges.covering(hidden, Unit)
+    fun touchesHidden(start: Int, end: Int) = hiddenSet.touches(start, end)
+    return androidx.compose.ui.text.AnnotatedString.Builder(text).apply {
+        source.spanStyles.forEach { addStyle(it.item, it.start, it.end) }
+        source.paragraphStyles.forEach { addStyle(it.item, it.start, it.end) }
+        source.getStringAnnotations(0, source.length).forEach {
+            if (it.tag == AIMOGE_SPOILER_TAG || !touchesHidden(it.start, it.end)) addStringAnnotation(it.tag, it.item, it.start, it.end)
+        }
+        source.getLinkAnnotations(0, source.length).forEach { link ->
+            if (touchesHidden(link.start, link.end)) return@forEach
+            when (val item = link.item) {
+                is androidx.compose.ui.text.LinkAnnotation.Url -> addLink(item, link.start, link.end)
+                is androidx.compose.ui.text.LinkAnnotation.Clickable -> addLink(item, link.start, link.end)
+            }
+        }
+        source.getTtsAnnotations(0, source.length).forEach {
+            if (!touchesHidden(it.start, it.end)) addTtsAnnotation(it.item, it.start, it.end)
+        }
+    }.toAnnotatedString()
 }
 
 /**
@@ -188,8 +295,3 @@ fun aimogeFirstSpoilerIndexes(perLine: List<List<AimogeDecoration>>): List<Int> 
     return perLine.map { line -> count.also { count += line.count { it.kind == AimogeDecorationKind.SPOILER } } }
 }
 
-private val spoilerSpanRegex = Regex("<span class=\"${AIMOGE_SPOILER_CLASS}\">[^<]*</span>")
-
-/** [html] without its hidden text, for read-aloud (hidden text is never spoken; a Futaba body is unchanged). */
-fun aimogeHtmlForSpeech(html: String): String =
-    if (!html.contains(AIMOGE_SPOILER_CLASS)) html else html.replace(spoilerSpanRegex, "")

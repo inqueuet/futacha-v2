@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.media
 
+import com.valoser.futacha.shared.ui.awaitShown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -20,7 +21,6 @@ import com.valoser.futacha.shared.ui.image.LocalMediaFeatureGate
 import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
-import com.valoser.futacha.shared.ui.picker.ModelImportRequest
 import com.valoser.futacha.shared.ui.picker.rememberModelImportPicker
 
 internal val LocalAnalysisModelStore = staticCompositionLocalOf<ModelStore?> { null }
@@ -42,6 +42,8 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
     // Right size on disk; the content is verified when a session uses it. Opening
     // the dialog used to hash every installed model (about 69 MB in total).
     var present by remember(store, permit) { mutableStateOf<Set<AnalysisModel>>(emptySet()) }
+    // A download cut off (also by the process ending) whose bytes the next download continues from.
+    var interrupted by remember(store, permit) { mutableStateOf<Set<AnalysisModel>>(emptySet()) }
     var checking by remember(store, permit) { mutableStateOf(true) }
     var running by remember { mutableStateOf<AnalysisModel?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -49,14 +51,17 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
     var cancelling by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val openUrl = rememberUrlLauncher()
-    val picker = rememberModelImportPicker(onBusy = { value ->
+    val picker = rememberModelImportPicker(store, gate, onBusy = { value ->
         importing = value
         if (!value) { running = null; cancelling = false }
     }, onImported = { model -> installed = installed + model }, onError = { error = it })
     val busy = running != null || importing || checking
     LaunchedEffect(store, permit) {
         try {
-            for (spec in AnalysisModels.all) if (store.present(spec.id, permit)) present = present + spec.id
+            for (spec in AnalysisModels.all) {
+                if (store.present(spec.id, permit)) present = present + spec.id
+                else if (store.interrupted(spec.id, permit)) interrupted = interrupted + spec.id
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: "導入済みモデルを確認できませんでした" }
         finally { checking = false }
@@ -80,6 +85,7 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
                                 checking -> "確認中…"
                                 spec.id in installed -> "導入済み（検証済み）"
                                 spec.id in present -> "導入済み（使用時に内容を検証）"
+                                spec.id in interrupted && running != spec.id -> "ダウンロードを中断しました。続きから再開できます"
                                 else -> "未導入"
                             },
                             modifier = Modifier.testTag("analysis-model-state-${spec.id.name}")
@@ -111,7 +117,7 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
                             }) { Text("ダウンロードして導入") }
                             TextButton(enabled = !busy, modifier = Modifier.testTag("analysis-model-import-${spec.id.name}"), onClick = {
                                 running = spec.id; error = null; cancelling = false
-                                picker.launch(ModelImportRequest(spec.id, store, gate, permit))
+                                picker.launch(spec.id, permit)
                             }) { Text("端末から取込") }
                         }
                     }
@@ -159,12 +165,6 @@ private fun AnalysisCheckbox(label: String, selected: Boolean, onChange: (Boolea
     }
 }
 
-/**
- * How long a fetch may stay at 準備中 / ダウンロード中 / インストール中 without news before 再試行 is offered
- * (audit 2026-12-08 G32). The same as the Play installer's STALE_WAIT_MILLIS: counted here from when this state was
- * shown, which is never before the installer's last news, so the installer takes the request by then.
- */
-internal const val AI_FEATURE_INSTALL_STALE_WAIT_MILLIS = 60_000L
 
 /**
  * 11-8: where the AI editors' runtime stands when the app has to fetch it from Play (shown only then): progress like a
@@ -177,16 +177,29 @@ internal fun AiFeatureInstallSection(
 ) {
     if (installer == null) return
     val state by installer.state.collectAsState()
-    val present = remember(state) { runtimePresent() }
-    if (present) return
+    // Looked up off the main thread: its first look loads the runtime's classes from disk. Nothing is shown until known.
+    val present by produceState<Boolean?>(initialValue = null, state) {
+        value = withContext(com.valoser.futacha.shared.util.AppDispatchers.io) { runtimePresent() }
+    }
+    if (present != false) return
     val text = aiFeatureInstallText(state) ?: return
     val inProgress = state == AiFeatureInstallState.Pending || state == AiFeatureInstallState.Installing ||
         state is AiFeatureInstallState.Downloading
-    // G32: each new state (a download's progress too) is news and starts the wait again.
-    var stalled by remember(state) { mutableStateOf(false) }
-    LaunchedEffect(state) {
+    // G32: each news (a download's progress too, even with the same values) starts the wait again. How long is the
+    // installer's to say (its own clock): a screen made again does not count a fresh minute, and 再試行 shows exactly
+    // when pressing it makes a request.
+    val news by installer.news.collectAsState()
+    var stalled by remember(state, news) { mutableStateOf(false) }
+    val shown = com.valoser.futacha.shared.ui.rememberScreenShown()
+    LaunchedEffect(state, news) {
         if (inProgress) {
-            delay(AI_FEATURE_INSTALL_STALE_WAIT_MILLIS)
+            while (true) {
+                // Asked again only while the screen is shown (the wait is the installer's, so nothing is lost meanwhile).
+                shown.awaitShown()
+                val wait = installer.millisUntilRequestAllowed()
+                if (wait <= 0L) break
+                delay(wait)
+            }
             stalled = true
         }
     }

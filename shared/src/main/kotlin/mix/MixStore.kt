@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.mix
 
+import com.valoser.futacha.shared.util.decodeStored
+import com.valoser.futacha.shared.util.cutTextEnd
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.classic.isValidCompatPreference
 import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
@@ -12,8 +14,12 @@ import kotlinx.serialization.json.Json
 private val mixStoreMutex = Mutex()
 private val mixJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+/**
+ * Both fields are required: every build wrote them (defaults are encoded), so a file without its list ("mixse" for
+ * "mixes") is damaged, not an empty list a create would then write over.
+ */
 @Serializable
-private data class MixFile(val version: Int = MIX_FORMAT_VERSION, val mixes: List<MixDefinition> = emptyList())
+private data class MixFile(val version: Int, val mixes: List<MixDefinition>)
 
 sealed interface MixLoadResult {
     data class Ok(val mixes: List<MixDefinition>) : MixLoadResult
@@ -23,6 +29,16 @@ sealed interface MixLoadResult {
 sealed interface MixWriteResult {
     data object Ok : MixWriteResult
     data class Refused(val message: String) : MixWriteResult
+}
+
+/**
+ * The answer to [MixStore.create]: the id of the definition this call wrote, so a caller opens that one and never looks
+ * it up again by its place in the list (a create waiting for its confirmation, another create or a move in between
+ * opened another MIX; a read that failed after the write opened nothing).
+ */
+sealed interface MixCreateResult {
+    data class Created(val id: String) : MixCreateResult
+    data class Refused(val message: String) : MixCreateResult
 }
 
 internal const val MIX_READ_ONLY_MESSAGE = "保存の形が新しいため、ここでは変えられません"
@@ -38,7 +54,7 @@ fun decodeMixDefinitions(raw: String?): MixLoadResult {
     if (!isValidCompatPreference(MIX_DEFINITIONS_KEY, raw))
         return MixLoadResult.ReadOnly(emptyList(), "保存データが大きすぎます")
     val file = try {
-        mixJson.decodeFromString(MixFile.serializer(), raw)
+        mixJson.decodeStored(MixFile.serializer(), raw)
     } catch (_: Throwable) {
         return MixLoadResult.ReadOnly(emptyList(), "壊れています")
     }
@@ -68,13 +84,20 @@ class MixStore(private val store: ClassicStore) {
         MixLoadResult.ReadOnly(emptyList(), "保存データを読み込めませんでした")
     }
 
-    suspend fun create(name: String, members: List<String>, order: MixOrderKind, nowMillis: Long): MixWriteResult =
-        mutate { list ->
+    suspend fun create(name: String, members: List<String>, order: MixOrderKind, nowMillis: Long): MixCreateResult {
+        var written: String? = null
+        val result = mutate { list ->
             if (list.size >= MAX_MIX_COUNT) return@mutate "まとめカタログは${MAX_MIX_COUNT}個までです"
             val id = "__mix__" + newMixIdSuffix(nowMillis, list)
             validateMixDefinition(MixDefinition(id, cleanName(name), members, order, nowMillis))?.let { return@mutate it }
+            written = id
             list + MixDefinition(id, cleanName(name), members, order, nowMillis)
         }
+        return when (result) {
+            MixWriteResult.Ok -> MixCreateResult.Created(checkNotNull(written) { "a write with no definition" })
+            is MixWriteResult.Refused -> MixCreateResult.Refused(result.message)
+        }
+    }
 
     suspend fun update(id: String, transform: (MixDefinition) -> MixDefinition): MixWriteResult = mutate { list ->
         val old = list.firstOrNull { it.id == id } ?: return@mutate "まとめカタログが見つかりません"
@@ -92,6 +115,7 @@ class MixStore(private val store: ClassicStore) {
         mutable
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun delete(id: String): MixWriteResult = mutate { list ->
         if (list.none { it.id == id }) return@mutate "まとめカタログが見つかりません"
         list.filterNot { it.id == id }
@@ -126,6 +150,8 @@ private fun validateMixDefinition(def: MixDefinition): String? = when {
     def.name.isBlank() || def.name.any(Char::isISOControl) -> "まとめカタログの名前が不正です"
     def.name.length > MAX_MIX_NAME_CHARS -> "名前は${MAX_MIX_NAME_CHARS}字までです"
     def.members.isEmpty() -> "板を1つ以上選んでください"
+    // A blank member can never be fetched: the definition would count as having boards and show none.
+    def.members.any { it.isBlank() } -> "板のURLが空です"
     def.members.size > MAX_MIX_MEMBERS -> "板は${MAX_MIX_MEMBERS}個までです"
     else -> null
 }
@@ -133,7 +159,7 @@ private fun validateMixDefinition(def: MixDefinition): String? = when {
 private fun newMixIdSuffix(nowMillis: Long, existing: List<MixDefinition>): String {
     var seed = nowMillis * 2654435761L + existing.size
     while (true) {
-        val s = seed.toULong().toString(16).padStart(16, '0').takeLast(16)
+        val s = seed.toULong().toString(16).padStart(16, '0').cutTextEnd(16)
         if (existing.none { it.id.endsWith(s) }) return s
         seed += 1
     }

@@ -58,10 +58,10 @@ class CompatWatchRuleLimitsTest {
         val restored = decodeCompatWatchNgBackup(exported)
 
         assertEquals(store.preferences.value[CLASSIC_WATCH_RULES_KEY], restored.preferences[CLASSIC_WATCH_RULES_KEY])
-        assertEquals(rules, classicWatchRules(restored.preferences))
+        assertEquals(rules, watchRulesToShow(restored.preferences))
         val target = Store()
-        ClassicWatcherRepository(target.store).saveRules(classicWatchRules(restored.preferences))
-        assertEquals(rules, classicWatchRules(target.preferences.value))
+        ClassicWatcherRepository(target.store).saveRules(watchRulesToShow(restored.preferences))
+        assertEquals(rules, watchRulesToShow(target.preferences.value))
     }
 
     @Test
@@ -84,7 +84,7 @@ class CompatWatchRuleLimitsTest {
         val legacy = decodeCompatWatchNgBackup(
             """{"schemaVersion":1,"exportedAtEpochMillis":1,"watchWords":[${words.joinToString(",") { "\"$it\"" }}]}"""
         )
-        val rules = classicWatchRules(legacy.preferences)
+        val rules = watchRulesToShow(legacy.preferences)
         assertEquals(MAX_COMPAT_WATCH_RULES, rules.size)
         assertEquals("w0", rules.first().word)
         assertTrue(rules.all { it.word.length <= MAX_COMPAT_WATCH_RULE_WORD_CHARS })
@@ -93,15 +93,15 @@ class CompatWatchRuleLimitsTest {
         store.preferences.value = legacy.preferences
         // Deleting, reordering and adding (within the count) all save.
         ClassicWatcherRepository(store.store).saveRules(rules.drop(1))
-        assertEquals(rules.drop(1), classicWatchRules(store.preferences.value))
+        assertEquals(rules.drop(1), watchRulesToShow(store.preferences.value))
         ClassicWatcherRepository(store.store).saveRules(rules.drop(1).reversed() + ClassicWatchRule("犬", "may-b"))
-        assertEquals("犬", classicWatchRules(store.preferences.value).last().word)
+        assertEquals("犬", watchRulesToShow(store.preferences.value).last().word)
     }
 
     @Test
     fun legacyConversionStopsAtTheStoredSizeLimit() {
         val words = (0 until 400).map { "longwatchword-".repeat(5) + it }
-        val rules = classicWatchRules(mapOf(CLASSIC_WATCH_WORDS_PREFERENCE_KEY to words.joinToString("\n")))
+        val rules = watchRulesToShow(mapOf(CLASSIC_WATCH_WORDS_PREFERENCE_KEY to words.joinToString("\n")))
         assertTrue(rules.size < words.size)
         assertEquals(words.take(rules.size), rules.map { it.word })
         assertTrue(encodedLength(rules) <= MAX_COMPAT_PREFERENCE_VALUE_CHARS)

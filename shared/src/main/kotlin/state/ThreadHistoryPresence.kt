@@ -4,8 +4,7 @@ import com.valoser.futacha.shared.classic.ClassicHistoryEntry
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl
-import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
-import com.valoser.futacha.shared.site.siteThreadUrlOnBoard
+import com.valoser.futacha.shared.model.historyThreadUrl
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -78,12 +77,13 @@ class ThreadHistoryPresence(private val modes: Map<ExperienceProfile, Flow<Set<S
 /** The key the histories are compared by: the canonical thread URL (Futaba or あいもげ), or null for anything else. */
 fun threadHistoryKey(threadUrl: String): String? = canonicalizeSiteThreadUrl(threadUrl)?.canonicalUrl
 
+/**
+ * The rows' threads by the one identity the deletions match by ([historyThreadUrl]): a row whose board field holds the
+ * thread's own URL (as the visit record writes it, and older versions did) is the same thread. Before, this read the
+ * board field as a board only, so such rows were in no history here and their deletion was never seen.
+ */
 internal fun appStateHistoryThreadUrls(entries: List<ThreadHistoryEntry>): Set<String> =
-    entries.mapNotNullTo(HashSet()) { entry ->
-        if (entry.threadId.isBlank()) return@mapNotNullTo null
-        val board = siteCanonicalBoardUrlOf(entry.boardUrl) ?: return@mapNotNullTo null
-        threadHistoryKey(siteThreadUrlOnBoard(board, entry.threadId))
-    }
+    entries.mapNotNullTo(HashSet()) { entry -> entry.historyThreadUrl()?.let(::threadHistoryKey) }
 
 internal fun compatHistoryThreadUrls(entries: List<ClassicHistoryEntry>): Set<String> =
     entries.mapNotNullTo(HashSet()) { entry ->

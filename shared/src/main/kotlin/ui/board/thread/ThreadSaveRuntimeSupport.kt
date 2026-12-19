@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.repository.IndexedAutoSave
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.model.SavedThread
@@ -27,12 +28,12 @@ internal data class ThreadSaveRuntime(
 
 internal fun buildThreadSaveRuntime(
     saveService: ThreadSaveService,
-    resolveIndexedAutoSaveStorageId: suspend (threadId: String, boardId: String) -> String? = { _, _ -> null }
+    resolveIndexedAutoSave: suspend (threadId: String, boardId: String) -> IndexedAutoSave?
 ): ThreadSaveRuntime {
     return ThreadSaveRuntime(
         saveService = saveService,
         manualCallbacks = buildThreadManualSaveRunnerCallbacks(saveService),
-        autoCallbacks = buildThreadAutoSaveRunnerCallbacks(saveService, resolveIndexedAutoSaveStorageId)
+        autoCallbacks = buildThreadAutoSaveRunnerCallbacks(saveService, resolveIndexedAutoSave)
     )
 }
 
@@ -47,7 +48,7 @@ internal fun buildThreadSaveRuntime(
             httpClient = httpClient,
             fileSystem = fileSystem
         ),
-        resolveIndexedAutoSaveStorageId = autoSaveIndex::resolveIndexedStorageId
+        resolveIndexedAutoSave = { threadId, boardId -> autoSaveIndex.resolveIndexedAutoSave(threadId, boardId) }
     )
 }
 
@@ -75,7 +76,8 @@ internal suspend fun indexSavedThreadOrLog(
     if (repository == null || savedThread == null || failureMessage == null) {
         return null
     }
-    return repository.addThreadToIndex(savedThread)
+    // A save of the thread shown begins when it is asked (or due), with nothing slow before it.
+    return repository.addThreadToIndex(savedThread, startedAtMillis = savedThread.savedAt)
         .onFailure { Logger.e(logTag, failureMessage, it) }
 }
 

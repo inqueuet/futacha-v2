@@ -59,8 +59,11 @@ object AimogePendingExtras {
     }
     private val held = MutableStateFlow<Held?>(null)
 
-    /** F-5: the forms still preparing (removing the location of) their 2nd and 3rd pictures, with the board's slug. */
-    private val preparing = MutableStateFlow<Map<Any, Pair<String, Int>>>(emptyMap())
+    /** A form preparing (removing the location of) its 2nd and 3rd pictures: the board's slug, how many picks, their first. */
+    private class Preparing(val slug: String, val count: Int, val first: ImageData)
+
+    /** F-5: the forms still preparing their 2nd and 3rd pictures. */
+    private val preparing = MutableStateFlow<Map<Any, Preparing>>(emptyMap())
 
     /** Changes whenever the slot does (a form then looks at its attachment again). */
     val changes: StateFlow<Any?> get() = held
@@ -91,22 +94,38 @@ object AimogePendingExtras {
 
     /**
      * F-1: what goes with the post being sent now, taken when it is sent (the form's submit, while the form is still
-     * on screen) and handed to the repository with [withAimogeExtras]. F-5: a form still preparing its pictures is
-     * waited for there.
+     * on screen) and handed to the repository with [withAimogeExtras]: only the pictures held with [first], the first
+     * picture this post sends (the form showing it, or a copy made from it). F-5: a form preparing pictures for that
+     * same first is waited for there, and no other form on the board. Before, the capture took and waited for the
+     * board's pictures whatever their first was.
      */
-    fun captureForPost(boardUrl: String): AimogeExtrasCapture {
+    fun captureForPost(boardUrl: String, first: SanitizedAttachment?): AimogeExtrasCapture {
         val slug = slugOf(boardUrl) ?: return AimogeExtrasCapture.NONE
-        val now = held.value?.takeIf { it.slug == slug && it.sendable() }
-        val waiting = preparing.value.filterValues { it.first == slug }.keys
-        return AimogeExtrasCapture(slug, now?.pictures.orEmpty(), waiting, now?.owner)
+        if (first == null) return AimogeExtrasCapture(slug, emptyList(), emptySet())
+        val now = held.value?.takeIf { it.slug == slug && it.sendable() && it.goesWith(first) }
+        val waiting = preparing.value.filterValues { it.slug == slug && isMadeFrom(first.image, it.first) }.keys
+        return AimogeExtrasCapture(slug, now?.pictures.orEmpty(), waiting, now?.owner, first)
     }
 
+    /** Whether these pictures go with [sent]: the form shows it, or (no form: a test's or an old caller's) none is named. */
+    private fun Held.goesWith(sent: SanitizedAttachment): Boolean =
+        owner == null || shown === sent || shown?.let { samePicture(it.image, sent.image) } == true
+
+    /**
+     * The pictures to send with [capture]: those it took, or once the forms it waits for are done, theirs while they still
+     * go with its first picture. A wait past [PREPARE_WAIT_MILLIS] refuses the post ([AimogeExtrasNotReady]): it does not
+     * go out with fewer pictures than the person chose.
+     */
     internal suspend fun picturesOf(capture: AimogeExtrasCapture): List<SanitizedAttachment> {
         if (capture.waitingFor.isEmpty()) return capture.pictures
         withTimeoutOrNull(PREPARE_WAIT_MILLIS) { preparing.first { map -> capture.waitingFor.none { it in map } } }
+            ?: throw AimogeExtrasNotReady()
         val now = held.value
-        val ofWaitedForm = now != null && now.slug == capture.slug &&
-            (capture.waitingFor.any { it === now.owner } || capture.waitingFor.any { it === now.formerOwner })
+        val first = capture.first
+        val ofWaitedForm = now != null && now.slug == capture.slug && first != null &&
+            (capture.waitingFor.any { it === now.owner } || capture.waitingFor.any { it === now.formerOwner }) &&
+            (now.shown === first || now.shown?.let { samePicture(it.image, first.image) } == true ||
+                now.first?.let { isMadeFrom(first.image, it) } == true)
         if (ofWaitedForm) return now.pictures
         // Gemini 12-07 r2 R2-H2: pictures taken while their own form was still removing their place may still hold
         // it; when that form's hold is gone (every one failed, or the form closed mid-way), none of them goes.
@@ -115,15 +134,15 @@ object AimogePendingExtras {
     }
 
     /** F-5: [owner]'s form is preparing pictures for [boardUrl] until [endPreparing]. */
-    fun beginPreparing(owner: Any, boardUrl: String) {
+    fun beginPreparing(owner: Any, boardUrl: String, first: ImageData) {
         val slug = slugOf(boardUrl) ?: return
-        preparing.update { map -> map + (owner to (slug to ((map[owner]?.second ?: 0) + 1))) }
+        preparing.update { map -> map + (owner to Preparing(slug, (map[owner]?.count ?: 0) + 1, first)) }
     }
 
     fun endPreparing(owner: Any) {
         preparing.update { map ->
-            val (slug, count) = map[owner] ?: return@update map
-            if (count <= 1) map - owner else map + (owner to (slug to count - 1))
+            val now = map[owner] ?: return@update map
+            if (now.count <= 1) map - owner else map + (owner to Preparing(now.slug, now.count - 1, now.first))
         }
     }
 
@@ -160,11 +179,20 @@ object AimogePendingExtras {
         }
     }
 
-    private fun isCopyOf(attachment: ImageData, first: ImageData?): Boolean {
-        if (first == null || attachment.isHandwriting || first.isHandwriting) return false
-        fun stem(name: String) = name.substringBeforeLast('.', name)
-        return stem(attachment.fileName) == stem(first.fileName)
-    }
+    /**
+     * Whether [attachment] is [first] or a copy made from it (stripped, compressed, converted: [com.valoser.futacha.shared.util.originOfPicture]).
+     * Before, a picture whose name had the same stem counted as a copy: another picture of the same name (two pickers
+     * name theirs alike) took the pictures picked with the first.
+     */
+    private fun isCopyOf(attachment: ImageData, first: ImageData?): Boolean =
+        first != null && isMadeFrom(attachment, first)
+
+    private fun isMadeFrom(picture: ImageData, first: ImageData): Boolean =
+        picture === first || com.valoser.futacha.shared.util.originOfPicture(picture) === com.valoser.futacha.shared.util.originOfPicture(first)
+
+    /** The same picture by what it is: its bytes, name and handwriting flag. */
+    private fun samePicture(a: ImageData, b: ImageData): Boolean =
+        a === b || (a.fileName == b.fileName && a.isHandwriting == b.isHandwriting && a.bytes.contentEquals(b.bytes))
 
     private fun forget(expected: Held) { held.compareAndSet(expected, null) }
 
@@ -203,9 +231,16 @@ object AimogePendingExtras {
         if (now.pictures === pictures) forget(now)
     }
 
-    fun clear() { held.value = null }
+    /**
+     * Forgets the pictures [owner]'s form holds, and only those: a form that took a picture with no あいもげ pictures
+     * beside it used to forget whatever was held, another form's pictures too.
+     */
+    fun clearFor(owner: Any?) { held.update { now -> if (now != null && now.owner == owner) null else now } }
+
+    /** A test's start: nothing is held or prepared. */
+    @androidx.annotation.VisibleForTesting
     fun clearAll() {
-        clear()
+        held.value = null
         preparing.value = emptyMap()
     }
 
@@ -218,7 +253,9 @@ class AimogeExtrasCapture internal constructor(
     internal val pictures: List<SanitizedAttachment>,
     internal val waitingFor: Set<Any>,
     /** The form whose pictures [pictures] are. */
-    internal val owner: Any? = null
+    internal val owner: Any? = null,
+    /** The first picture the post sends; the pictures waited for must go with it. */
+    internal val first: SanitizedAttachment? = null
 ) {
     companion object {
         /** Not an あいもげ board: nothing to pass. */
@@ -235,6 +272,11 @@ suspend fun <T> withAimogeExtras(capture: AimogeExtrasCapture, block: suspend ()
     val pictures = AimogePendingExtras.picturesOf(capture)
     return withContext(AimogeExtraPictures(pictures)) { block() }
 }
+
+/** The post was refused: the 2nd and 3rd pictures were still being prepared after the wait. */
+class AimogeExtrasNotReady : IllegalStateException(
+    "2枚目からの画像の準備が終わらなかったため、送りませんでした。少し待ってからもう一度送ってください"
+)
 
 /** The 2nd and 3rd pictures: あいもげ takes 3 in one post. */
 const val AIMOGE_EXTRA_PICTURES_MAX = 2

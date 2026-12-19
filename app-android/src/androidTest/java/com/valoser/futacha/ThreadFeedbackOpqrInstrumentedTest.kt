@@ -190,7 +190,7 @@ class ThreadFeedbackOpqrInstrumentedTest {
         // The tab thumbnails read the image loaders; without them the list did not compose.
         rule.setContent { Images { ToshiakiProfileTheme("mono") {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                ToshiakiTabSelector(listOf(tab), tab.key, true, {}, {})
+                ToshiakiTabSelector(listOf(tab), tab.key, true, {}, {}, scale = com.valoser.futacha.shared.ui.TabStripScale.Standard)
                 ToshiakiThreadMetadataRow(tab, {}, {})
             }
         } } }

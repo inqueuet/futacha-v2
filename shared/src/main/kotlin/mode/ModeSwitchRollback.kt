@@ -11,6 +11,14 @@ interface ModeSwitchRollbackStore {
     suspend fun clearJournal(journal: ModeSwitchJournal)
 }
 
+/** How a rollback ended: [RolledBack] to the origin with a new generation, or [Pending] (the next start finishes it). */
+sealed interface ModeSwitchRollback {
+    data class RolledBack(val generation: Long) : ModeSwitchRollback
+
+    /** A step failed ([cause]): the rollback's journal is left (or may be), and the next launch completes it. */
+    data class Pending(val cause: Throwable) : ModeSwitchRollback
+}
+
 /**
  * Returns the app to [origin] after a switch failed in this process (M-2).
  *
@@ -21,19 +29,30 @@ interface ModeSwitchRollbackStore {
  * [origin] gets a new generation: work quiesced or captured for the abandoned
  * switch is invalidated, and the schedulers keyed on the generation restart.
  *
- * Returns the new generation, or null when no journal was written.
+ * It always writes [origin] back, never deciding from what the store reads: after a write that did not reach the disk,
+ * Android's memory may show the journal gone (or the profile changed) while the disk holds the switch. A rollback that
+ * read "no journal" did nothing, and the person was told they stayed in [origin] while the disk held the new mode.
+ * What it reads only raises the new generation past every one begun (a generation too high is always safe): the
+ * generation stored, and the journal's (a caller cancelled while its first write went on never learnt the generation
+ * that write began, and the store's reads come after that write).
+ * [failedTarget] is the mode the switch was going to; [failedGeneration] the generation it began, when it got that far. Only [ModeSwitchRollback.RolledBack]
+ * says the app is back in [origin]; never thrown (but a cancellation, which the caller does not make: it runs it
+ * NonCancellable).
  */
 suspend fun rollBackFailedModeSwitch(
     store: ModeSwitchRollbackStore,
     origin: ExperienceProfile,
+    failedTarget: ExperienceProfile,
+    failedGeneration: Long?,
     reconcileOrigin: suspend () -> Unit
-): Long? {
-    val failed = store.readJournal() ?: return null
+): ModeSwitchRollback = try {
     val rollback = ModeSwitchJournal(
-        from = failed.to,
+        from = failedTarget,
         to = origin,
         phase = ModeSwitchPhase.OLD_PROFILE_QUIESCED,
-        generation = nextExperienceProfileGeneration(maxOf(failed.generation, store.readGeneration()))
+        generation = nextExperienceProfileGeneration(
+            maxOf(failedGeneration ?: 0L, store.readGeneration(), store.readJournal()?.generation ?: 0L)
+        )
     )
     store.writeJournal(rollback)
     store.persistProfile(rollback)
@@ -47,7 +66,11 @@ suspend fun rollBackFailedModeSwitch(
         Logger.w("ModeSwitchRollback", "Icon reconcile failed during rollback: ${failure.message}")
     }
     store.clearJournal(rollback.copy(phase = ModeSwitchPhase.ROOT_REBUILT))
-    return rollback.generation
+    ModeSwitchRollback.RolledBack(rollback.generation)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Throwable) {
+    ModeSwitchRollback.Pending(failure)
 }
 
 /**

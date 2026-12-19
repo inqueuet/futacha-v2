@@ -53,6 +53,7 @@ import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 import com.valoser.futacha.shared.classic.futaber.futaberCanonicalBoardUrl
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 /*
  * The second half of the B1 batch of the mode parity work (docs/mode-feature-parity-plan-2026-10-12.md §5.3). Each is
@@ -348,9 +349,12 @@ internal class FutaberMediaSaver {
     internal var scope: CoroutineScope? = null
     internal var saver: SingleMediaSaveService? = null
     internal var fileSystem: FileSystem? = null
-    internal var share: (String, String, String?) -> Unit = { _, _, _ -> }
-    /** C27・F15: hands the saved file to the system's document picker (a storage provider): the file's path, its name, and the end ([success]). */
-    internal var export: (String, String, (Boolean) -> Unit) -> Unit = { _, _, done -> done(false) }
+    /**
+     * What only the screen that asked can do (the share sheet, the document creator): there while the screen is, null
+     * once it has gone, so a save that ends later cannot start them (re-audit: the document creator was started after
+     * the viewer closed, and its failure was told as a failed save).
+     */
+    internal var screenSteps: FutaberScreenSteps? = null
     internal var withSaveDestination: ((SaveLocation?) -> Unit) -> Unit = {}
     internal var choosePhotoSaveDestination: (String, () -> Unit) -> Unit = { _, next -> next() }
     /** "画像をコピー" (still images); null without a client. */
@@ -361,6 +365,12 @@ internal class FutaberMediaSaver {
     /** Where a result goes once the screen that asked for it has gone (the app's notice); null drops it. */
     internal var afterScreenGone: ((String) -> Unit)? = null
     internal var screenGone = false
+        private set
+    /** The screen is shown ([steps]) or has gone (null): its steps are taken away with it. */
+    internal fun screen(steps: FutaberScreenSteps?) {
+        screenSteps = steps
+        screenGone = steps == null
+    }
     internal val onMessage: (String) -> Unit = { message ->
         if (screenGone) afterScreenGone?.invoke(message) else screenOnMessage(message)
     }
@@ -385,13 +395,13 @@ internal class FutaberMediaSaver {
         isSaving = true
         sharingInProgress = shareAfterSave
         if (announceStart) onMessage(futaberMediaSaveStartedNotice(shareAfterSave))
-        launchScope.launch {
+        launchScope.launchAlwaysCleaning(cleanUp = { isSaving = false }) {
             try {
                 val service = saver
                 val fs = fileSystem
                 if (service == null || fs == null) {
                     onMessage(if (shareAfterSave) "画像共有を初期化できませんでした" else "保存機能を初期化できませんでした")
-                    return@launch
+                    return@launchAlwaysCleaning
                 }
                 service.saveMedia(
                     mediaUrl, boardKey, threadKey,
@@ -401,15 +411,19 @@ internal class FutaberMediaSaver {
                     // M48: what is shared keeps the picture's own file name (the share sheet's title), not a name with a number added.
                     outputFileNameOverride = if (shareAfterSave) futaberViewerFileName(mediaUrl) else null
                 ).onSuccess { saved ->
-                    if (export) {
+                    // Taken once the save has ended: null when the viewer that asked has closed (its sheet and its
+                    // document creator went with it); the saved file is kept and told.
+                    val steps = screenSteps
+                    if (export && steps == null) {
+                        onMessage(FUTABER_SAVED_NOT_EXPORTED_SCREEN_GONE)
+                    } else if (export && steps != null) {
                         val path = fs.resolveSavedFile(location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), saved.relativePath).getOrThrow()
-                        this@FutaberMediaSaver.export(path, saved.fileName) { ok -> onMessage(futaberExportResultMessage(ok)) }
-                    } else if (shareAfterSave && screenGone) {
-                        // The viewer that asked has closed: its share sheet is gone with it, the file is kept.
-                        onMessage("画像を保存しました（画面を閉じたため共有はしていません）")
-                    } else if (shareAfterSave) {
+                        steps.export(path, saved.fileName) { ok -> onMessage(futaberExportResultMessage(ok)) }
+                    } else if (shareAfterSave && steps == null) {
+                        onMessage(FUTABER_SAVED_NOT_SHARED_SCREEN_GONE)
+                    } else if (shareAfterSave && steps != null) {
                         val mime = if (saved.mediaType.name == "VIDEO") "video/*" else "image/*"
-                        share(
+                        steps.share(
                             mediaUrl, mime,
                             fs.resolveSavedFile(location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), saved.relativePath).getOrThrow()
                         )
@@ -424,12 +438,20 @@ internal class FutaberMediaSaver {
             } catch (error: Throwable) {
                 // The share step after a successful save (finding the saved file) can fail too; it is told, not left to crash.
                 onMessage(error.toCompatUserMessage(if (shareAfterSave) "画像を共有できませんでした" else "画像を保存できませんでした"))
-            } finally {
-                isSaving = false
             }
         }
     }
 }
+
+/** What only the screen that asked can start: the share sheet ([share]) and the document creator ([export]). */
+internal class FutaberScreenSteps(
+    val share: (String, String, String?) -> Unit,
+    /** C27・F15: hands the saved file to the system's document picker (a storage provider): the file's path, its name, and the end. */
+    val export: (String, String, (Boolean) -> Unit) -> Unit,
+)
+
+internal const val FUTABER_SAVED_NOT_SHARED_SCREEN_GONE = "画像を保存しました（画面を閉じたため共有はしていません）"
+internal const val FUTABER_SAVED_NOT_EXPORTED_SCREEN_GONE = "画像を保存しました（画面を閉じたため、保存先には書き出していません）"
 
 /**
  * Work of this mode that must outlive the screen that started it (re-audit M19): the history band's "一括更新" and the
@@ -466,13 +488,15 @@ internal fun rememberFutaberMediaSaver(
     val appTasks = LocalFutaberAppTasks.current
     // The app's scope when there is one, so closing the viewer does not stop a save (re-audit M19).
     val scope = appTasks?.scope ?: rememberCoroutineScope()
-    androidx.compose.runtime.DisposableEffect(holder) {
-        holder.screenGone = false
-        onDispose { holder.screenGone = true }
-    }
     val share = rememberCompatShareLauncher()
     // A15: a copy the picker returns to after the activity was made again reports through the saver, as a first one does.
     val exportFile = rememberFutaberFileExporter { ok -> holder.onMessage(futaberExportResultMessage(ok)) }
+    val steps = remember(share, exportFile) { FutaberScreenSteps(share, exportFile) }
+    // Given while the screen is in the composition and taken away when it leaves.
+    androidx.compose.runtime.DisposableEffect(holder, steps) {
+        holder.screen(steps)
+        onDispose { holder.screen(null) }
+    }
     val saver = remember(httpClient, fileSystem) {
         if (httpClient != null && fileSystem != null) SingleMediaSaveService(httpClient, fileSystem) else null
     }
@@ -485,8 +509,6 @@ internal fun rememberFutaberMediaSaver(
     holder.scope = scope
     holder.saver = saver
     holder.fileSystem = fileSystem
-    holder.share = share
-    holder.export = exportFile
     holder.withSaveDestination = withSaveDestination
     holder.choosePhotoSaveDestination = choosePhotoSaveDestination
     holder.copyImage = copyImage

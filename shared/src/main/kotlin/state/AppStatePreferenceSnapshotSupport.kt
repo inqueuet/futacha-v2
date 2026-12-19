@@ -30,20 +30,14 @@ internal class AppStatePreferenceSnapshotCoordinator(
         onWriteFailure: (Throwable) -> Unit,
         transform: (Map<String, CatalogMode>) -> Map<String, CatalogMode>
     ) {
-        val loadedSnapshot = runCatching {
-            readCatalogModeSnapshot()
-        }.getOrElse { error ->
-            rethrowIfCancellation(error)
-            onReadFailure(error)
-            return
-        }
         mutateAppStateCachedSnapshot(
             mutex = catalogModeMutex,
-            loadedSnapshot = loadedSnapshot,
             currentCachedValue = { cachedCatalogModeMap },
+            readForChange = ::readStoredCatalogModeMap,
             setCachedValue = { cachedCatalogModeMap = it },
             transform = transform,
             persistUpdatedValue = ::persistCatalogModeMap,
+            onReadFailure = onReadFailure,
             onWriteFailure = onWriteFailure,
             rethrowIfCancellation = rethrowIfCancellation
         )
@@ -52,14 +46,17 @@ internal class AppStatePreferenceSnapshotCoordinator(
     suspend fun mutateSelfPostIdentifierMap(
         transform: (Map<String, List<String>>) -> Map<String, List<String>>
     ) {
-        val loadedSnapshot = readSelfPostIdentifierMapSnapshot()
         mutateAppStateCachedSnapshot(
             mutex = selfPostIdentifiersMutex,
-            loadedSnapshot = loadedSnapshot,
             currentCachedValue = { cachedSelfPostIdentifierMap },
+            readForChange = ::readStoredSelfPostIdentifierMap,
             setCachedValue = { cachedSelfPostIdentifierMap = it },
             transform = transform,
             persistUpdatedValue = ::persistSelfPostIdentifierMap,
+            onReadFailure = { error ->
+                Logger.e(tag, "Failed to read self post identifier map", error)
+                throw error
+            },
             onWriteFailure = { error -> throw error },
             rethrowIfCancellation = rethrowIfCancellation
         )
@@ -74,14 +71,19 @@ internal class AppStatePreferenceSnapshotCoordinator(
     suspend fun mutateBoardWatchWordMap(
         transform: (Map<String, List<String>>) -> Map<String, List<String>>
     ) {
-        val loadedSnapshot = readBoardWatchWordMapSnapshot()
         mutateAppStateCachedSnapshot(
             mutex = boardWatchWordsMutex,
-            loadedSnapshot = loadedSnapshot,
             currentCachedValue = { cachedBoardWatchWordMap },
+            // Strict: an unreadable map is never edited as an empty one (before 2026-12-15 it was, and the edit wrote
+            // over every stored board's words). The screens show it as empty.
+            readForChange = ::readStoredBoardWatchWordMap,
             setCachedValue = { cachedBoardWatchWordMap = it },
             transform = transform,
             persistUpdatedValue = ::persistBoardWatchWordMap,
+            onReadFailure = { error ->
+                Logger.e(tag, "Failed to read board watch word map", error)
+                throw error
+            },
             onWriteFailure = { error -> throw error },
             rethrowIfCancellation = rethrowIfCancellation
         )
@@ -92,49 +94,11 @@ internal class AppStatePreferenceSnapshotCoordinator(
         boardWatchWordsMutex.withLock { cachedBoardWatchWordMap = null }
     }
 
-    private suspend fun readSelfPostIdentifierMapSnapshot(): Map<String, List<String>> {
-        return readAppStateCachedSnapshot(
-            mutex = selfPostIdentifiersMutex,
-            currentCachedValue = { cachedSelfPostIdentifierMap },
-            readStorageSnapshot = {
-                val raw = storage.selfPostIdentifiersJson.first()
-                withContext(AppDispatchers.parsing) {
-                    decodeSelfPostIdentifierMapValue(raw, json, selfPostIdentifierMapSerializer)
-                }
-            },
-            setCachedValue = { cachedSelfPostIdentifierMap = it },
-            onReadFailure = { error ->
-                Logger.e(tag, "Failed to read self post identifier map", error)
-                throw error
-            },
-            rethrowIfCancellation = rethrowIfCancellation
-        )
-    }
-
     private suspend fun persistSelfPostIdentifierMap(map: Map<String, List<String>>) {
         persistAppStateSelfPostIdentifierMap(
             map = map,
             json = json,
             update = storage::updateSelfPostIdentifiersJson
-        )
-    }
-
-    private suspend fun readBoardWatchWordMapSnapshot(): Map<String, List<String>> {
-        return readAppStateCachedSnapshot(
-            mutex = boardWatchWordsMutex,
-            currentCachedValue = { cachedBoardWatchWordMap },
-            readStorageSnapshot = {
-                val raw = storage.boardWatchWordsJson.first()
-                withContext(AppDispatchers.parsing) {
-                    decodeStringListMapValue(raw, json, stringListMapSerializer)
-                }
-            },
-            setCachedValue = { cachedBoardWatchWordMap = it },
-            onReadFailure = { error ->
-                Logger.e(tag, "Failed to read board watch word map", error)
-                emptyMap()
-            },
-            rethrowIfCancellation = rethrowIfCancellation
         )
     }
 
@@ -145,22 +109,19 @@ internal class AppStatePreferenceSnapshotCoordinator(
         storage.updateBoardWatchWordsJson(encoded)
     }
 
-    private suspend fun readCatalogModeSnapshot(): Map<String, CatalogMode> {
-        return readAppStateCachedSnapshot(
-            mutex = catalogModeMutex,
-            currentCachedValue = { cachedCatalogModeMap },
-            readStorageSnapshot = {
-                val raw = storage.catalogModeMapJson.first()
-                withContext(AppDispatchers.parsing) {
-                    decodeCatalogModeMapValue(raw)
-                }
-            },
-            setCachedValue = { cachedCatalogModeMap = it },
-            onReadFailure = { error ->
-                throw error
-            },
-            rethrowIfCancellation = rethrowIfCancellation
-        )
+    private suspend fun readStoredSelfPostIdentifierMap(): Map<String, List<String>> {
+        val raw = storage.selfPostIdentifiersJson.first()
+        return withContext(AppDispatchers.parsing) { decodeSelfPostIdentifierMapValue(raw, json, selfPostIdentifierMapSerializer) }
+    }
+
+    private suspend fun readStoredBoardWatchWordMap(): Map<String, List<String>> {
+        val raw = storage.boardWatchWordsJson.first()
+        return withContext(AppDispatchers.parsing) { readStoredStringListMapValue(raw, json, stringListMapSerializer).getOrThrow() }
+    }
+
+    private suspend fun readStoredCatalogModeMap(): Map<String, CatalogMode> {
+        val raw = storage.catalogModeMapJson.first()
+        return withContext(AppDispatchers.parsing) { readStoredCatalogModeMapValue(raw).getOrThrow() }
     }
 
     private suspend fun persistCatalogModeMap(map: Map<String, CatalogMode>) {

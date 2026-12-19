@@ -24,16 +24,6 @@ class FileManagerPickerSupportTest {
     }
 
     @Test
-    fun distinctFileManagerPackagesKeepsFirstNonBlankPackage() {
-        val values = listOf(" files ", "files", "", "docs", "docs", "media")
-
-        assertEquals(
-            listOf(" files ", "docs", "media"),
-            distinctFileManagerPackages(values) { it }
-        )
-    }
-
-    @Test
     fun trimFileManagerIconCacheKeysReturnsOldestOverflowKeys() {
         assertEquals(
             listOf("a", "b"),

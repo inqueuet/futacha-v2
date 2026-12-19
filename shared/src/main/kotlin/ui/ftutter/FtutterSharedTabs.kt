@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.classic.CLASSIC_CLOSED_BATCH_MAX
 import com.valoser.futacha.shared.classic.CLASSIC_TAB_VIEW_SHOWN_ONLY
 import com.valoser.futacha.shared.classic.CLASSIC_UNTITLED_TAB_TITLE
@@ -167,7 +168,10 @@ internal class FtutterStoreTabWriter(
     private suspend fun fillFromPage(store: ClassicStore, url: String, page: FtutterTabSeed) {
         // The key as [open] makes it: the screen's address and the tab's canonical one can be written differently.
         val key = ftutterSharedTabsPlan(listOf(url), boards(), history(), now()).tabs.firstOrNull()?.key ?: return
-        store.updateTabIfPresent(key) { current -> current.withFtutterSeed(page).takeIf { it != current } }
+        when (store.updateTabIfPresent(key) { current -> current.withFtutterSeed(page).takeIf { it != current } }) {
+            // Filled, filled already, or closed meanwhile (a page never opens a tab again).
+            TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
+        }
     }
 
     override suspend fun pageRead(url: String, page: FtutterTabSeed) {
@@ -244,7 +248,10 @@ internal class FtutterStoreTabWriter(
                 return false
             }
         }
-        store.updateTabIfPresent(tab.key) { current -> current.takeIf { it.favorite != on }?.copy(favorite = on) }
+        when (store.updateTabIfPresent(tab.key) { current -> current.takeIf { it.favorite != on }?.copy(favorite = on) }) {
+            // Closed meanwhile: the protection below is the old row's, kept in step either way.
+            TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
+        }
         // A protection not taken in yet is in the old row too.
         if (!on) editRow(FtutterKeys.PROTECTED) { it - url }
         return true

@@ -28,7 +28,7 @@ class ReadAloudOngoingActivityRobolectricTest {
     fun theReadAloudNotificationCarriesAnOngoingActivity() {
         shadowOf(ApplicationProvider.getApplicationContext<android.app.Application>())
             .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        ReadAloudLiveUpdateNotifier.update(context, snapshot(WatchClockOffsetStore.phoneNowMillis(context)))
+        offMain { ReadAloudLiveUpdateNotifier.update(context, snapshot(WatchClockOffsetStore.phoneNowMillis(context))) }
 
         val manager = context.getSystemService(NotificationManager::class.java)
         val posted = shadowOf(manager).allNotifications
@@ -46,7 +46,7 @@ class ReadAloudOngoingActivityRobolectricTest {
         assertNull(public.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
         assertEquals("スレ", notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString())
 
-        ReadAloudLiveUpdateNotifier.update(context, null)
+        offMain { ReadAloudLiveUpdateNotifier.update(context, null) }
         assertEquals(0, shadowOf(manager).allNotifications.size)
         assertNull(OngoingActivity.recoverOngoingActivity(context))
     }
@@ -71,4 +71,7 @@ class ReadAloudOngoingActivityRobolectricTest {
         unreadTotal = 0,
         watchMatchTotal = 0
     )
+
+    /** As the app calls it: from the store's queue, off the main thread (WatchPreferences refuses the main thread). */
+    private fun offMain(block: () -> Unit) = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) { block() }
 }

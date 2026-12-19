@@ -70,7 +70,7 @@ class ThreadDrawerBackGestureInstrumentedTest {
                     boardKey = boardKey, boardName = "Gesture test", threadNo = number,
                     title = title, replyCount = 40, insertedAtEpochMillis = number.toLong(),
                     contentUpdatedAtEpochMillis = 1, snapshotRevision = 1))
-                store.saveThreadSnapshot(ClassicThreadSnapshot(key, 1, 1,
+                store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(key, 1, 1,
                     posts = (0..40).map { index -> ClassicPostSnapshot(position = index,
                         postNo = "$number$index", timestamp = "09/07 12:00",
                         messageHtml = "$title-$index 本文の上から履歴を開く確認") }))

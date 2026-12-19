@@ -3,6 +3,9 @@
 package com.valoser.futacha.shared.ai
 
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.Post
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -20,7 +23,6 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.RemoteException
-import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.google.mlkit.genai.common.DownloadCallback
 import com.google.mlkit.genai.common.DownloadStatus
@@ -36,6 +38,7 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +51,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
+import com.valoser.futacha.shared.util.ServiceCalls
+import com.valoser.futacha.shared.util.ServiceNotAnsweredInTimeException
+import com.valoser.futacha.shared.util.ServiceNotAnsweringException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
@@ -317,7 +323,7 @@ private class AndroidOnDeviceAiService(
         }
     }
 
-    override suspend fun classifyPosts(input: PostModerationInput): Result<List<PostModerationResult>> = withContext(AppDispatchers.io) {
+    override suspend fun classifyPosts(input: PostModerationInput): Result<List<PostModerationResult>> = withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.resultCatching {
         val appContext = context?.applicationContext
         if (appContext != null) {
             // A worker timeout/disconnect is a failure, not "no decisions": callers retry
@@ -326,7 +332,7 @@ private class AndroidOnDeviceAiService(
                 ?: Result.failure(IllegalStateException("Gemini Nano の荒らし判定がタイムアウトしました。"))
         }
         Result.success(emptyList())
-    }
+    }}
 
     override fun cancelActiveRequests() {
         // Only this service's own request: other screens share the worker session.
@@ -839,7 +845,7 @@ private fun Bundle.putPosts(
         ArrayList(
             posts.map { post ->
                 val limit = minOf(maxMessageChars, remainingChars)
-                val message = post.messageHtml.take(limit)
+                val message = postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).cutText(limit)
                 remainingChars = (remainingChars - message.length).coerceAtLeast(0)
                 message
             }
@@ -996,7 +1002,7 @@ private suspend fun performAvailabilityCheck(
                 providerLabel = "Gemini Nano"
             )
         } finally {
-            summarizer.close()
+            closeOnAiThreads(summarizer::close)
         }
     }
 }
@@ -1016,13 +1022,14 @@ private suspend fun performLocalThreadSummary(
                 return@withContext Result.success(buildFallbackThreadSummary(input, providerLabel = "Gemini Nano"))
             }
             try {
-                val status = summarizer.checkFeatureStatus().awaitOrNull(AI_STATUS_TIMEOUT_MILLIS)
+                val status = aiCalls.call(AI_STATUS_TIMEOUT_MILLIS) { summarizer.checkFeatureStatus().await() }.getOrNull()
                 if (status != FeatureStatus.AVAILABLE) {
                     return@withContext Result.success(buildFallbackThreadSummary(input, providerLabel = "Gemini Nano"))
                 }
                 val request = SummarizationRequest.builder(sourceText).build()
-                val result = summarizer.runInference(request)
-                    .awaitOrNull(AI_SUMMARY_INFERENCE_TIMEOUT_MILLIS)
+                // Not in time, refused, or failed: the fallback summary, as a failure was before.
+                val result = aiCalls.call(AI_SUMMARY_INFERENCE_TIMEOUT_MILLIS) { summarizer.runInference(request).await() }
+                    .getOrNull()
                     ?: return@withContext Result.success(
                         buildFallbackThreadSummary(input, providerLabel = "Gemini Nano")
                     )
@@ -1038,7 +1045,7 @@ private suspend fun performLocalThreadSummary(
                 if (error is CancellationException) throw error
                 Result.success(buildFallbackThreadSummary(input, providerLabel = "Gemini Nano"))
             } finally {
-                summarizer.close()
+                closeOnAiThreads(summarizer::close)
             }
         }
 }
@@ -1048,27 +1055,39 @@ private suspend fun performLocalPostModeration(sourceText: String): Result<List<
     return withContext(AppDispatchers.io) {
         val promptModel = runCatching { Generation.getClient() }.getOrElse { return@withContext Result.failure(it) }
         try {
-            check(withTimeoutOrNull(AI_STATUS_TIMEOUT_MILLIS) { promptModel.checkStatus() } == FeatureStatus.AVAILABLE) {
+            check(aiCalls.call(AI_STATUS_TIMEOUT_MILLIS) { promptModel.checkStatus() }.getOrNull() == FeatureStatus.AVAILABLE) {
                 "端末AIの準備ができていません。"
             }
-            val response = withTimeoutOrNull(AI_POST_MODERATION_TIMEOUT_MILLIS) {
+            val response = aiCalls.call(AI_POST_MODERATION_TIMEOUT_MILLIS) {
                 promptModel.generateContent(localPostModerationInstructions() + "\n" + sourceText)
-            } ?: error("端末AIの判定がタイムアウトしました。")
+            }.getOrElse { failure -> if (failure.isNoAnswer()) error("端末AIの判定がタイムアウトしました。") else throw failure }
             Result.success(parsePostModerationBatchResponse(response.candidates.firstOrNull()?.text.orEmpty(), sourceText))
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             Result.failure(error)
-        } finally { promptModel.close() }
+        } finally { closeOnAiThreads(promptModel::close) }
     }
 }
 
 /**
- * kotlinx-coroutines-guava's await (Phase 14 stage 4, 11-S2): null when [timeoutMillis] passes first, the future then
- * cancelled; a failed future throws, as before.
+ * Every call to ML Kit and AICore (a service in another process that may answer late or never) goes through here: the
+ * caller waits at most its deadline, the call's own work (and a client's close) runs on these threads, and at most
+ * [AI_MAX_UNANSWERED] such works stay not ended; past that a call fails at once (GeminiNanoDeadlineArchitectureTest).
  */
-private suspend fun <T> ListenableFuture<T>.awaitOrNull(timeoutMillis: Long): T? {
-    return withTimeoutOrNull(timeoutMillis) { await() }
+private val aiCalls = ServiceCalls("gemini-nano", AI_MAX_UNANSWERED)
+
+/** A download, a status check and a summary or a judgement at once, with room for one that does not end. */
+private const val AI_MAX_UNANSWERED = 4
+
+/** Closes a client ([close]) on the AI threads, within the status deadline; the caller does not wait for it. */
+private fun closeOnAiThreads(close: () -> Unit) {
+    val _ = aiCloses.launch {
+        // A close that fails or does not end changes nothing for the caller, who has gone on.
+        val _ = aiCalls.call(AI_STATUS_TIMEOUT_MILLIS) { close() }
+    }
 }
+
+private val aiCloses = CoroutineScope(SupervisorJob() + CoroutineName("gemini-nano-close") + Dispatchers.Default)
 
 private fun Int?.toGeminiNanoFeatureStatus(): GeminiNanoFeatureStatus? = when (this) {
     FeatureStatus.AVAILABLE -> GeminiNanoFeatureStatus.AVAILABLE
@@ -1078,10 +1097,13 @@ private fun Int?.toGeminiNanoFeatureStatus(): GeminiNanoFeatureStatus? = when (t
     else -> null
 }
 
+/** A deadline or a refusal of [aiCalls] ("did not finish in time"), apart from the service's own failure. */
+private fun Throwable.isNoAnswer() = this is ServiceNotAnsweredInTimeException || this is ServiceNotAnsweringException
+
 /** ML Kit behind [GeminiNanoModelClient]; runs in the `:ai` worker only. */
 private class MlKitGeminiNanoModelClient(private val summarizer: Summarizer) : GeminiNanoModelClient {
     override suspend fun summaryStatus() =
-        summarizer.checkFeatureStatus().awaitOrNull(AI_STATUS_TIMEOUT_MILLIS).toGeminiNanoFeatureStatus()
+        aiCalls.call(AI_STATUS_TIMEOUT_MILLIS) { summarizer.checkFeatureStatus().await() }.getOrNull().toGeminiNanoFeatureStatus()
 
     override suspend fun downloadSummary(onEvent: (GeminiNanoDownloadEvent) -> Unit): Boolean {
         val callback = object : DownloadCallback {
@@ -1090,10 +1112,13 @@ private class MlKitGeminiNanoModelClient(private val summarizer: Summarizer) : G
             override fun onDownloadCompleted() = onEvent(GeminiNanoDownloadEvent.Completed)
             override fun onDownloadFailed(error: GenAiException) = onEvent(GeminiNanoDownloadEvent.Failed(error.message))
         }
-        return summarizer.downloadFeature(callback).awaitOrNull(AI_REMOTE_DOWNLOAD_TIMEOUT_MILLIS) != null
+        // The future's value is a Void (null): a finished download is a success, not a value (the null was read as
+        // "not finished in time" whatever happened).
+        return aiCalls.call(AI_REMOTE_DOWNLOAD_TIMEOUT_MILLIS) { summarizer.downloadFeature(callback).await() }
+            .fold({ true }, { failure -> if (failure.isNoAnswer()) false else throw failure })
     }
 
-    override suspend fun promptStatus(): GeminiNanoFeatureStatus? = runSuspendCatchingPreservingCancellation {
+    override suspend fun promptStatus(): GeminiNanoFeatureStatus? = aiCalls.call(AI_STATUS_TIMEOUT_MILLIS) {
         val promptModel = Generation.getClient()
         try {
             promptModel.checkStatus()
@@ -1103,18 +1128,24 @@ private class MlKitGeminiNanoModelClient(private val summarizer: Summarizer) : G
     }.getOrNull().toGeminiNanoFeatureStatus()
 
     override suspend fun downloadPrompt(onEvent: (GeminiNanoDownloadEvent) -> Unit) {
-        val promptModel = Generation.getClient()
-        try {
-            promptModel.download().collect { status ->
-                when (status) {
-                    is DownloadStatus.DownloadStarted -> onEvent(GeminiNanoDownloadEvent.Started(status.bytesToDownload))
-                    is DownloadStatus.DownloadProgress -> onEvent(GeminiNanoDownloadEvent.Progress(status.totalBytesDownloaded))
-                    DownloadStatus.DownloadCompleted -> onEvent(GeminiNanoDownloadEvent.Completed)
-                    is DownloadStatus.DownloadFailed -> onEvent(GeminiNanoDownloadEvent.Failed(status.e.message))
+        aiCalls.call(AI_REMOTE_DOWNLOAD_TIMEOUT_MILLIS) {
+            val promptModel = Generation.getClient()
+            try {
+                promptModel.download().collect { status ->
+                    when (status) {
+                        is DownloadStatus.DownloadStarted -> onEvent(GeminiNanoDownloadEvent.Started(status.bytesToDownload))
+                        is DownloadStatus.DownloadProgress -> onEvent(GeminiNanoDownloadEvent.Progress(status.totalBytesDownloaded))
+                        DownloadStatus.DownloadCompleted -> onEvent(GeminiNanoDownloadEvent.Completed)
+                        is DownloadStatus.DownloadFailed -> onEvent(GeminiNanoDownloadEvent.Failed(status.e.message))
+                    }
                 }
+            } finally {
+                promptModel.close()
             }
-        } finally {
-            promptModel.close()
+        }.onFailure { failure ->
+            // Not finished in time: the status read next tells where it stands. The service's own failure goes on, as
+            // before.
+            if (!failure.isNoAnswer()) throw failure
         }
     }
 }

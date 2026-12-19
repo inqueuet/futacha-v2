@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.util.CuttableSavedText
 import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,23 +53,19 @@ import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpHeaders
 import com.valoser.futacha.shared.network.url.Url
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlin.coroutines.cancellation.CancellationException
+import com.valoser.futacha.shared.util.searchWordEdit
 
 private const val LEGACY_COMPAT_CATALOG_CACHE_SEARCH_URL =
     "https://futabaapp.xsrv.jp/api/search/"
@@ -77,8 +76,8 @@ internal const val TOSHIAKI_CACHE_SEARCH_HISTORY_KEY =
 private const val TOSHIAKI_CACHE_SEARCH_HISTORY_MAX_STORED = 50
 private const val TOSHIAKI_CACHE_SEARCH_HISTORY_MAX_SUGGESTIONS = 10
 private const val TOSHIAKI_CACHE_SEARCH_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
-private val toshiakiCatalogCacheThreadIdRegex = Regex("/res/(\\d+)\\.html?")
-private val toshiakiCatalogCacheWhitespaceRegex = Regex("\\s+")
+private val toshiakiCatalogCacheThreadIdRegex = Regex("/res/(\\p{Nd}+)\\.html?")
+private val toshiakiCatalogCacheWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
 
 internal enum class ToshiakiCatalogCacheSearchMode { OR, AND }
 
@@ -101,36 +100,29 @@ internal fun ToshiakiCatalogCacheSearchDialog(
     onOpenThread: (CatalogItem) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable(stateSaver = CuttableSavedText) { mutableStateOf("") }
     var mode by rememberSaveable { mutableStateOf(ToshiakiCatalogCacheSearchMode.OR) }
-    var baseResults by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
-    // Which search terms each locally cached thread body contains. Bodies themselves are never
-    // retained (hundreds of decoded threads were ~60MB); a mode switch only needs these flags.
-    var bodyTermMatches by remember { mutableStateOf<ToshiakiCacheBodyTermMatches>(emptyMap()) }
-    var searchedTerms by remember { mutableStateOf<List<ToshiakiCacheSearchTerm>>(emptyList()) }
-    var modeFilterJob by remember { mutableStateOf<Job?>(null) }
-    var results by remember { mutableStateOf<List<CatalogItem>>(emptyList()) }
-    var searchedQuery by remember { mutableStateOf("") }
+    // The last finished search as one value (its word, terms, items, matches and failure change at once): a search that
+    // failed after an earlier one succeeded used to clear only the list, and a mode switch brought the earlier items back.
+    var done by remember { mutableStateOf<ToshiakiCacheSearchDone?>(null) }
+    // The list shown, with the search and the mode it was filtered for: only shown while both are still current.
+    var shown by remember { mutableStateOf<ToshiakiCacheSearchShown?>(null) }
     var searchHistory by remember(initialSearchHistory) {
         mutableStateOf(normalizeCompatCacheSearchHistory(initialSearchHistory.joinToString("\n")))
     }
     var loading by remember { mutableStateOf(false) }
+    // The word typed is not usable (blank); a search's own failure is in [done].
     var error by remember { mutableStateOf<String?>(null) }
-
-    var searchFailure by remember { mutableStateOf<String?>(null) }
 
     fun applyMode(nextMode: ToshiakiCatalogCacheSearchMode) {
         mode = nextMode
-        val base = baseResults
-        val terms = searchedTerms
-        val matches = bodyTermMatches
-        modeFilterJob?.cancel()
-        modeFilterJob = scope.launch {
-            results = withContext(AppDispatchers.parsing) {
-                filterLegacyCompatCatalogCacheByTermMatches(base, terms, nextMode, matches)
-            }
-            error = searchFailure
-        }
+    }
+
+    LaunchedEffect(done, mode) {
+        val finished = done ?: return@LaunchedEffect
+        val filterMode = mode
+        val items = withContext(AppDispatchers.parsing) { finished.cacheSearchRows(filterMode) }
+        shown = ToshiakiCacheSearchShown(finished, filterMode, items)
     }
 
     fun runSearch(keyword: String = query) {
@@ -141,13 +133,12 @@ internal fun ToshiakiCatalogCacheSearchDialog(
             return
         }
         loading = true
-        modeFilterJob?.cancel()
         error = null
-        searchFailure = null
         scope.launch {
+            val terms = toshiakiCacheSearchTerms(normalized)
             try {
-                val terms = toshiakiCacheSearchTerms(normalized)
-                val localMatches = loadCompatCacheSearchBodyTermMatches(store, localHistory, boardKey, terms)
+                val local = loadCompatCacheSearchBodyTermMatches(store, localHistory, boardKey, terms)
+                val localMatches = local.matches
                 val remoteMatches = mutableMapOf<String, MutableSet<Int>>()
                 var remoteFailure: Throwable? = null
                 val remoteResult = httpClient?.let {
@@ -160,54 +151,35 @@ internal fun ToshiakiCatalogCacheSearchDialog(
                 val allMatches = localMatches.toMutableMap()
                 remoteMatches.forEach { (id, indices) -> allMatches[id] = allMatches[id].orEmpty() + indices }
                 val fetched = remoteResult?.getOrDefault(emptyList()).orEmpty()
-                val searchMode = mode
-                val (merged, filtered) = withContext(AppDispatchers.parsing) {
-                    val mergedResults = mergeCompatCacheSearchResultsByTermMatches(
+                val merged = withContext(AppDispatchers.parsing) {
+                    mergeCompatCacheSearchResultsByTermMatches(
                         remoteResults = fetched,
                         localHistory = localHistory,
                         boardKey = boardKey,
                         terms = terms,
                         bodyTermMatches = allMatches
                     )
-                    mergedResults to filterLegacyCompatCatalogCacheByTermMatches(
-                        mergedResults,
-                        terms,
-                        searchMode,
-                        allMatches
-                    )
                 }
-                modeFilterJob?.cancel()
-                bodyTermMatches = allMatches
-                searchedTerms = terms
-                baseResults = merged
-                results = if (mode == searchMode) {
-                    filtered
-                } else {
-                    withContext(AppDispatchers.parsing) {
-                        filterLegacyCompatCatalogCacheByTermMatches(merged, terms, mode, allMatches)
-                    }
-                }
-                searchedQuery = normalized
+                done = ToshiakiCacheSearchDone(normalized, terms, merged, allMatches, toshiakiCacheSearchFailure(
+                    remotePartFailed = remoteFailure != null,
+                    remoteFailed = remoteResult?.isFailure == true,
+                    remoteMessage = remoteResult?.exceptionOrNull()?.message,
+                    noClient = httpClient == null,
+                    localUnread = local.unread,
+                ))
                 searchHistory = rememberCompatCacheSearchKeyword(searchHistory, normalized)
                 onSearchHistoryChanged(searchHistory)
-                searchFailure = when {
-                    remoteFailure != null -> "一部の検索に失敗しました。結果をすべて確認できませんでした"
-                    remoteResult?.isFailure == true -> remoteResult.exceptionOrNull()?.message ?: "過去スレ検索に失敗しました"
-                    httpClient == null -> "通信機能を初期化できませんでした"
-                    else -> null
-                }
-                error = searchFailure
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                results = emptyList()
-                searchFailure = failure.message ?: "過去スレ検索に失敗しました"
-                error = searchFailure
+                // The whole search failed: nothing of an earlier search stays to come back at a mode switch.
+                done = ToshiakiCacheSearchDone(normalized, terms, emptyList(), emptyMap(), failure.message ?: "過去スレ検索に失敗しました")
             } finally {
                 loading = false
             }
         }
     }
+    val current = shown?.takeIf { it.done === done && it.mode == mode }
 
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = onDismiss,
@@ -217,7 +189,7 @@ internal fun ToshiakiCatalogCacheSearchDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextField(
                         value = query,
-                        onValueChange = { query = it.take(200) },
+                        onValueChange = { query = searchWordEdit(it, 200) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         label = { Text("スレッド名・キーワード") },
@@ -282,13 +254,20 @@ internal fun ToshiakiCatalogCacheSearchDialog(
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
                 error?.let { Text(it) }
-                if (!loading && error == null && searchedQuery.isNotBlank() && results.isEmpty()) {
+                // While a newer search runs, the rows of the earlier one are not offered (they answer another word).
+                val rows = if (loading) null else current
+                rows?.done?.failure?.let { if (error == null) Text(it) }
+                if (rows != null && error == null && rows.done.failure == null && rows.items.isEmpty()) {
                     Text("一致する過去スレが見つかりません")
+                }
+                // The word the rows answer, once the field says something else.
+                if (rows != null && rows.items.isNotEmpty() && cleanCompatCacheSearchKeyword(query) != rows.done.query) {
+                    Text("「${rows.done.query}」の検索結果", maxLines = 1)
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
                 ) {
-                    itemsIndexed(results, key = { index, item -> "${item.threadUrl}:$index" }) { _, item ->
+                    itemsIndexed(rows?.items.orEmpty(), key = { index, item -> "${item.threadUrl}:$index" }) { _, item ->
                         TextButton(
                             onClick = { onDismiss(); onOpenThread(item) },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
@@ -567,7 +546,7 @@ internal suspend fun searchLegacyCompatCatalogCache(
             ),
             listOf(HttpHeaders.UserAgent to LEGACY_COMPAT_CACHE_USER_AGENT),
         ) { response ->
-            val text = readBoundedHttpResponseText(response, TOSHIAKI_CACHE_SEARCH_RESPONSE_MAX_BYTES)
+            val text = readBoundedHttpResponseText(response, BodyStatuses.AnyStatus("its status is checked after the read"), TOSHIAKI_CACHE_SEARCH_RESPONSE_MAX_BYTES)
             check(response.isSuccess) { "HTTP ${response.status}" }
             text
         }
@@ -642,43 +621,89 @@ internal fun toshiakiCacheSearchBodyText(snapshot: ClassicThreadSnapshot): Strin
         listOfNotNull(post.subject, post.author, post.messageHtml).joinToString(" ")
     }
 
+/** What the scan of the cached bodies found, and how many of them could not be read (not the same as "none there"). */
+internal data class ToshiakiLocalBodyScan(val matches: ToshiakiCacheBodyTermMatches, val unread: Int)
+
+/** At most this many cached bodies are read and scanned at once (each decoded one is a whole thread in memory). */
+internal const val TOSHIAKI_BODY_SCAN_WORKERS = 2
+
 /**
- * Scans the locally cached threads of [boardKey] for [terms], one thread at a time per worker.
- * Only the term flags are kept: a decoded snapshot is dropped as soon as it has been scanned, so
- * memory stays at a couple of threads instead of every history body, and each store read lets
- * other store users in between. Cancelling the search stops after the thread being scanned.
+ * Scans the locally cached threads of [boardKey] for [terms], on [TOSHIAKI_BODY_SCAN_WORKERS] workers that take the
+ * threads one after another: only the workers are alive, whatever the length of the history (one waiting job per thread
+ * used to be made at once). Only the term flags are kept: a decoded snapshot is dropped as soon as it has been scanned.
+ * A body that could not be read is counted in [ToshiakiLocalBodyScan.unread], not taken as absent. Cancelling the search
+ * stops after the thread being scanned.
  */
 private suspend fun loadCompatCacheSearchBodyTermMatches(
     store: ClassicStore,
     localHistory: List<ClassicHistoryEntry>,
     boardKey: String,
     terms: List<ToshiakiCacheSearchTerm>
-): ToshiakiCacheBodyTermMatches = coroutineScope {
-    if (terms.isEmpty()) return@coroutineScope emptyMap()
-    val semaphore = Semaphore(2)
-    localHistory.asSequence()
-        .filter { it.boardKey == boardKey }
-        .distinctBy(ClassicHistoryEntry::canonicalUrl)
-        .map { entry ->
-            async {
-                // The permit covers the scan too, so at most two decoded snapshots are alive.
-                val matched = semaphore.withPermit {
-                    val snapshot = runSuspendCatchingPreservingCancellation {
-                        store.loadThreadSnapshotByCanonicalUrl(entry.canonicalUrl)
-                    }.getOrNull()
-                    val scanned = snapshot?.let {
-                        withContext(AppDispatchers.parsing) { toshiakiCacheSearchTermMatchIndices(it, terms) }
-                    }
+): ToshiakiLocalBodyScan = scanToshiakiCachedBodies(
+    localHistory.filter { it.boardKey == boardKey }.distinctBy(ClassicHistoryEntry::canonicalUrl)
+        .map { it.threadNo to it.canonicalUrl },
+    terms,
+) { url -> store.loadThreadSnapshotByCanonicalUrl(url) }
+
+/** [loadCompatCacheSearchBodyTermMatches] for (thread number, address) pairs and any [load] (null: no body kept). */
+internal suspend fun scanToshiakiCachedBodies(
+    threads: List<Pair<String, String>>,
+    terms: List<ToshiakiCacheSearchTerm>,
+    load: suspend (String) -> ClassicThreadSnapshot?,
+): ToshiakiLocalBodyScan {
+    if (terms.isEmpty()) return ToshiakiLocalBodyScan(emptyMap(), 0)
+    val next = java.util.concurrent.atomic.AtomicInteger()
+    val unread = java.util.concurrent.atomic.AtomicInteger()
+    val found = java.util.concurrent.ConcurrentHashMap<String, Set<Int>>()
+    coroutineScope {
+        repeat(minOf(TOSHIAKI_BODY_SCAN_WORKERS, threads.size)) {
+            launch {
+                while (true) {
+                    val (threadNo, url) = threads.getOrNull(next.getAndIncrement()) ?: break
+                    val snapshot = runSuspendCatchingPreservingCancellation { load(url) }
+                        .onFailure { unread.incrementAndGet() }
+                        .getOrNull()
+                    val matched = snapshot?.let { withContext(AppDispatchers.parsing) { toshiakiCacheSearchTermMatchIndices(it, terms) } }
+                    if (!matched.isNullOrEmpty()) found[threadNo] = matched
                     yield()
-                    scanned
                 }
-                entry.threadNo to matched
             }
         }
-        .toList()
-        .awaitAll()
-        .mapNotNull { (threadNo, matched) -> matched?.takeIf { it.isNotEmpty() }?.let { threadNo to it } }
-        .toMap()
+    }
+    return ToshiakiLocalBodyScan(found.toMap(), unread.get())
+}
+
+/** One finished search: what was asked, what was found, and why not all of it (null when all was searched). */
+internal class ToshiakiCacheSearchDone(
+    val query: String,
+    val terms: List<ToshiakiCacheSearchTerm>,
+    val found: List<CatalogItem>,
+    val matches: ToshiakiCacheBodyTermMatches,
+    val failure: String?,
+) {
+    fun cacheSearchRows(mode: ToshiakiCatalogCacheSearchMode): List<CatalogItem> =
+        filterLegacyCompatCatalogCacheByTermMatches(found, terms, mode, matches)
+}
+
+/** The list shown: [items] of [done] filtered for [mode]. */
+internal class ToshiakiCacheSearchShown(val done: ToshiakiCacheSearchDone, val mode: ToshiakiCatalogCacheSearchMode, val items: List<CatalogItem>)
+
+/**
+ * Why a search could not look at everything, or null. Cached bodies that could not be read are a failure of their own:
+ * a search that matched nothing then says it could not check all, not that nothing matched.
+ */
+internal fun toshiakiCacheSearchFailure(
+    remotePartFailed: Boolean,
+    remoteFailed: Boolean,
+    remoteMessage: String?,
+    noClient: Boolean,
+    localUnread: Int,
+): String? = when {
+    remotePartFailed -> "一部の検索に失敗しました。結果をすべて確認できませんでした"
+    remoteFailed -> remoteMessage ?: "過去スレ検索に失敗しました"
+    noClient -> "通信機能を初期化できませんでした"
+    localUnread > 0 -> "端末に保存したスレの一部（${localUnread}件）を読めませんでした。結果をすべて確認できませんでした"
+    else -> null
 }
 
 private fun JsonObject.stringValue(key: String): String? =

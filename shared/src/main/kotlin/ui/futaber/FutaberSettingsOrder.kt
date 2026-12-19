@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.audio.SPEECH_PITCH_KEY
 import com.valoser.futacha.shared.audio.SPEECH_RATE_KEY
 import kotlin.math.roundToInt
@@ -21,6 +22,8 @@ internal enum class FutaberSettingsRow(val id: String, val label: String) {
     // L-B12 (C05): the fifth of futaber's 全般.
     UrlScheme("url-scheme", "URLスキーム"),
     FontSize("font-size", "フォントサイズ"),
+    // This app's own (a person's request: the tabs were small); right after the font size it goes with.
+    TabScale("tab-scale", "タブの大きさ"),
     Posting("posting", "書き込み設定"),
     Gesture("gesture", "ジェスチャー"),
     Ng("ng", "NG"),
@@ -89,7 +92,7 @@ internal fun futaberSettingsTopGroups(available: FutaberSettingsAvailability): L
                 FutaberSettingsRow.Theme, FutaberSettingsRow.Catalog, FutaberSettingsRow.Thread,
                 FutaberSettingsRow.Viewer.takeIf { available.services },
                 FutaberSettingsRow.UrlScheme,
-                FutaberSettingsRow.FontSize, FutaberSettingsRow.Posting, FutaberSettingsRow.Gesture, FutaberSettingsRow.Ng
+                FutaberSettingsRow.FontSize, FutaberSettingsRow.TabScale, FutaberSettingsRow.Posting, FutaberSettingsRow.Gesture, FutaberSettingsRow.Ng
             )
         )
     )
@@ -372,7 +375,7 @@ private val FUTABER_IP_LIKE = Regex("^[0-9*]+(\\.[0-9*]+)+.*$")
 internal fun futaberNgIdIpEntry(input: String): String {
     val value = input.trim()
     if (value.isEmpty()) return value
-    if (futaberNgHeaderIsIdIp(value)) return value.substring(0, 3).uppercase() + value.substring(3).trim()
+    if (futaberNgHeaderIsIdIp(value)) return value.cutText(3).uppercase() + value.substring(3).trim() // "ID:" or "IP:", checked above
     return if (FUTABER_IP_LIKE.matches(value)) "IP:$value" else "ID:$value"
 }
 
@@ -460,7 +463,7 @@ internal fun futaberWatchAdd(
     boardKey: String?,
     word: String
 ): List<com.valoser.futacha.shared.classic.ClassicWatchRule> {
-    val value = word.trim().take(com.valoser.futacha.shared.classic.MAX_COMPAT_WATCH_RULE_WORD_CHARS)
+    val value = word.trim().cutText(com.valoser.futacha.shared.classic.MAX_COMPAT_WATCH_RULE_WORD_CHARS)
     if (value.isEmpty() || rules.any { it.boardKey == boardKey && it.word == value }) return rules
     return rules + com.valoser.futacha.shared.classic.ClassicWatchRule(value, boardKey)
 }

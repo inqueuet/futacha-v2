@@ -85,7 +85,8 @@ android {
         // 100_000_040 with versionName 15.0 (audit 2026-12-08 S16-05).
         // 100_000_041: Phase 14 changes the watch's code (stage 4, 11-S2), so its versionCode goes up (design 11-2, 6).
         // 100_000_042: the owner had both bundles rebuilt with the versionCodes one up (2026-12-13).
-        versionCode = 100_000_042
+        // 100_000_043: both bundles one up again (2026-12-18); 100_000_044 on 2026-12-19.
+        versionCode = 100_000_044
         versionName = "15.0"
     }
 
@@ -165,7 +166,10 @@ dependencies {
     annotationProcessor(libs.kotlin.metadata.jvm)
 
     testImplementation(libs.junit)
+    // The fakes of core-wearable (a SharedPreferences that keeps memory and disk apart, the notification system).
+    testImplementation(testFixtures(project(":core-wearable")))
     testImplementation(libs.robolectric)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.kotlinxCoroutines.get()}")
     testImplementation(libs.androidx.test.core)
     // Phase 14 stage 1 (design 3-1): the watch's screens as pictures, as in shared.
     testImplementation(libs.roborazzi)
@@ -206,8 +210,20 @@ configurations.matching { it.name.startsWith("ksp") && it.name.endsWith("KotlinP
         }
     )
 }
+// This run's release outputs, for verifyReleaseKeptResources: set from the variant API below, so the check gets what
+// the packaging tasks made in this build (and depends on them), never a file an earlier build left in the folder.
+val releaseApkFolder = objects.directoryProperty()
+val releaseBundleFile = objects.fileProperty()
+
 androidComponents {
     onVariants(selector().all()) { variant ->
+        if (variant.name == "release") {
+            releaseApkFolder.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.reference app))
+            // The AAB only when it can be signed (an unsigned release AAB is refused).
+            if (hasReleaseSigningConfig || hasInjectedSigningConfig) {
+                releaseBundleFile.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.BUNDLE))
+            }
+        }
         (listOf(variant) + variant.nestedComponents).forEach { component ->
             val taskName = "ksp${component.name.replaceFirstChar(Char::uppercase)}Kotlin"
             // Phase 14 11-B3: the static (hand-written) source folders, as in :shared (`all` holds KSP's own output).
@@ -227,5 +243,32 @@ tasks.withType<Test>().configureEach {
         outputs.file(fieldsOut)
         inputs.file(rootProject.file("quality/identifiers/serializers-wear.txt"))
         systemProperty("futacha.serialFieldsOut", fieldsOut.get().asFile.absolutePath)
+    }
+}
+
+// The release APK and AAB keep every resource this module keeps for use by name (res/raw/keep.xml): resource shrinking
+// cannot see those uses, and the 15.0 release dropped the Data Layer capability, so the watch never found the phone.
+// Only a release build shows it; the nightly gate runs this (tools/dev/release-kept-resources.py), and so does a build
+// of the AABs for the store (with signing, it builds and checks the AAB as well).
+val verifyReleaseKeptResources by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Checks the release APK and AAB still have every resource kept for use by name."
+    val canSign = hasReleaseSigningConfig || hasInjectedSigningConfig
+    val aapt2 = androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${android.buildToolsVersion}/aapt2") }
+    val moduleDir = layout.projectDirectory
+    val script = rootProject.file("tools/dev/release-kept-resources.py")
+    val apkFolder = releaseApkFolder
+    val bundleFile = releaseBundleFile
+    inputs.file(script)
+    // The providers carry their tasks: packageRelease, and with signing the AAB's.
+    inputs.dir(apkFolder)
+    if (canSign) inputs.file(bundleFile)
+    doFirst {
+        // The reference app come from the packaging task's own list (output-metadata.json); a form not built is said, not skipped.
+        val forms = if (canSign) listOf(bundleFile.get().asFile.absolutePath)
+            else listOf("--unchecked", "AAB: no release signing, so no AAB was built")
+        commandLine(listOf("python3", "-I", script.absolutePath, "--aapt2", aapt2.get().asFile.absolutePath,
+            "--module", moduleDir.asFile.absolutePath, "--variant", "release",
+            "--apk-dir", apkFolder.get().asFile.absolutePath) + forms)
     }
 }

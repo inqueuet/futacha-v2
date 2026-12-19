@@ -35,7 +35,7 @@ object CompatUserDataBackup {
     const val INTERVAL_MILLIS = 24L * 60 * 60 * 1000
     private const val ALIAS = "futacha_backup"
     private const val PARTIAL_SUFFIX = ".partial"
-    private val NAME = Regex("""\d{8}-\d{6}(-\d+)?\.db""")
+    private val NAME = Regex("""\p{Nd}{8}-\p{Nd}{6}(-\p{Nd}+)?\.db""")
     private const val TAG = "CompatUserDataBackup"
 
     /** Tests: called at each point; throwing there stops the copy as a killed process would (its temporary file stays). */

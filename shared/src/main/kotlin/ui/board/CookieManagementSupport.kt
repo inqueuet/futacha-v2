@@ -17,8 +17,23 @@ internal data class CookieReloadState(
     val isLoading: Boolean
 )
 
+/**
+ * When the Cookie screen offers clearing every cookie. Each screen that shows it decides; there is no default.
+ */
+enum class CookieClearAll {
+    /**
+     * Always, whatever the list shows: the WebView's store may hold cookies the app's list never shows (an image search
+     * site's own, or what is left after the last listed one was deleted), and a list that could not be read says nothing.
+     */
+    Always,
+
+    /** Only while the app's list shows cookies: the look the frozen modes had, kept until their owner decides. */
+    WhileListed,
+}
+
 internal data class CookieReloadResult(
-    val cookies: List<StoredCookie>,
+    /** Null when the list could not be read. */
+    val cookies: List<StoredCookie>?,
     val isLoading: Boolean,
     val shouldApply: Boolean
 )
@@ -26,6 +41,9 @@ internal data class CookieReloadResult(
 internal sealed interface CookieManagementContentState {
     data object Loading : CookieManagementContentState
     data object Empty : CookieManagementContentState
+
+    /** The list could not be read: not the same as no cookies. */
+    data object Unreadable : CookieManagementContentState
     data class Data(val sections: List<CookieDomainSection>) : CookieManagementContentState
 }
 
@@ -49,7 +67,7 @@ internal fun beginCookieReload(
 internal fun applyCookieReloadResult(
     currentGeneration: Long,
     requestGeneration: Long,
-    cookies: List<StoredCookie>,
+    cookies: List<StoredCookie>?,
     isLoading: Boolean
 ): CookieReloadResult {
     val shouldApply = currentGeneration == requestGeneration
@@ -60,20 +78,25 @@ internal fun applyCookieReloadResult(
     )
 }
 
+/** [cookies] null: the list could not be read. */
 internal fun resolveCookieManagementContentState(
     isLoading: Boolean,
-    cookies: List<StoredCookie>
+    cookies: List<StoredCookie>?
 ): CookieManagementContentState {
     return when {
         isLoading -> CookieManagementContentState.Loading
+        cookies == null -> CookieManagementContentState.Unreadable
         cookies.isEmpty() -> CookieManagementContentState.Empty
         else -> CookieManagementContentState.Data(buildCookieDomainSections(cookies))
     }
 }
 
-internal fun shouldShowCookieClearAllAction(cookies: List<StoredCookie>): Boolean {
-    return cookies.isNotEmpty()
-}
+/** [cookies] null: the list could not be read. */
+internal fun shouldShowCookieClearAllAction(clearAll: CookieClearAll, cookies: List<StoredCookie>?): Boolean =
+    when (clearAll) {
+        CookieClearAll.Always -> true
+        CookieClearAll.WhileListed -> !cookies.isNullOrEmpty()
+    }
 
 internal fun buildCookieDeleteMessage(name: String): String {
     return "削除しました: $name"

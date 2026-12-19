@@ -6,6 +6,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.runtime.mutableStateListOf
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
@@ -50,7 +52,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -133,7 +135,7 @@ import com.valoser.futacha.shared.util.StateRef
 
 /** The post's words as the media info dialog shows them. */
 internal fun toshiakiViewerInfoComment(messageHtml: String): String =
-    com.valoser.futacha.shared.parser.messageHtmlToPlainText(messageHtml).trim()
+    com.valoser.futacha.shared.parser.messageHtmlToPlainText(postBodyHtmlFor(messageHtml, PostTextUse.LEAVES_THE_SCREEN)).trim()
 
 @Composable
 internal fun ToshiakiViewerScreen(
@@ -185,7 +187,7 @@ internal fun ToshiakiViewerScreen(
     var imageSearchSelectorOpen by remember { mutableStateOf(false) }
     var ascii2dRegistrationOpen by remember { mutableStateOf(false) }
     var ascii2dRegistrationUrl by remember { mutableStateOf("") }
-    var reverseSearchResult by remember { mutableStateOf<ToshiakiImageSearchResult?>(null) }
+    val imageSearches = remember { ToshiakiImageSearches() }
     var topOverflowOpen by remember { mutableStateOf(false) }
     var toolbarOverflowOpen by remember { mutableStateOf(false) }
     val messageState = remember { ToshiakiResultMessageState() }
@@ -199,7 +201,7 @@ internal fun ToshiakiViewerScreen(
     // Per image: reading one image's information no longer keeps the next one's from being read (L56).
     var infoLoadingUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
     var remoteMediaInfo by remember { mutableStateOf<Map<String, ToshiakiRemoteMediaInfo>>(emptyMap()) }
-    var remoteExifInfo by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var remoteExifInfo by remember { mutableStateOf<Map<String, ToshiakiExifInfo>>(emptyMap()) }
     // Dimensions are only metadata for the optional information dialog. They
     // are not rendering state, so keeping them as a plain screen-local cache
     // prevents a Pager child from invalidating/recomposing the parent while
@@ -256,13 +258,6 @@ internal fun ToshiakiViewerScreen(
     ) == "ON"
     val viewerBehaviour = toshiakiViewerBehaviour(preferences, reference = followsFutabaViewer)
     val platformContext = LocalPlatformContext.current
-    fun openSearchResult(url: String, title: String) {
-        if (isCompatReverseSearchBrowserUrl(url)) {
-            reverseSearchResult = ToshiakiImageSearchResult.RemoteUrl(title, url)
-        } else {
-            message = "画像検索結果のURLが不正です"
-        }
-    }
     val imageNgPhashThreshold = preferences.classicPreferenceValue(
         "thread", "threadImageNgPhashThreshold", "画像NG類似度閾値"
     )?.filter(Char::isDigit)?.toIntOrNull()
@@ -361,7 +356,7 @@ internal fun ToshiakiViewerScreen(
         BackHandler(onBack = onBack)
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding()) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "戻る", tint = Color.White)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る", tint = Color.White)
             }
             if (loadedPosts == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
@@ -456,6 +451,7 @@ internal fun ToshiakiViewerScreen(
     }
     fun searchAscii2dCurrent() {
         val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+        imageSearches.stop()
         if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl, allowGif = false)) {
             message = "GIF・WebM・MP4は検索できません"
             return
@@ -472,62 +468,22 @@ internal fun ToshiakiViewerScreen(
             ascii2dRegistrationOpen = true
             return
         }
-        val endpoint = toshiakiAscii2dEndpoint(preferences)
-        message = "二次元画像検索中…"
-        launchScreenAction {
-            searchCompatAscii2d(client, endpoint, mediaUrl)
-                .onSuccess { resultUrl ->
-                    message = null
-                    openSearchResult(resultUrl, "二次元画像類似検索")
-                }
-                .onFailure { failure ->
-                    message = toshiakiAscii2dFailureMessage(failure.toCompatUserMessage("二次元画像検索に失敗しました"), endpoint)
-                }
-        }
+        searchToshiakiAscii2dImage(toshiakiAscii2dEndpoint(preferences), mediaUrl, client, imageSearches, scope) { message = it }
     }
     fun searchGoogleCurrent(
         mode: ToshiakiGoogleImageSearchMode = ToshiakiGoogleImageSearchMode.LEGACY
     ) {
-        searchToshiakiViewerGoogle(
-            mode = mode,
-            httpClient = httpClient,
-            launchScreenAction = ::launchScreenAction,
-            messageRef = StateRef({ message }, { message = it }),
-            openSearchResult = ::openSearchResult,
-            pagerState = pagerState,
-            posts = posts,
-        )
+        val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+        searchToshiakiGoogleImage(mode, mediaUrl, httpClient, imageSearches, scope) { message = it }
     }
     val imageSearchTargets = toshiakiImageSearchActionTargets(preferences[TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY])
     fun searchUrlTargetCurrent(target: ToshiakiImageSearchTarget) {
         val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
-        if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl)) {
-            message = "WebM・MP4は検索できません"
-            return
-        }
-        val resultUrl = buildCompatImageSearchTargetUrl(target, mediaUrl)
-        if (resultUrl == null) message = "検索する画像がありません"
-        else openSearchResult(resultUrl, target.label)
+        searchToshiakiUrlTargetImage(target, mediaUrl, imageSearches) { message = it }
     }
     fun searchFileTargetCurrent(target: ToshiakiImageSearchTarget) {
         val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
-        if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl)) {
-            message = "WebM・MP4は検索できません"
-            return
-        }
-        val client = httpClient
-        if (client == null) {
-            message = "画像検索の通信機能を初期化できませんでした"
-            return
-        }
-        message = "${target.label}に画像を送信中…"
-        launchScreenAction {
-            searchCompatImageFileTarget(client, target, mediaUrl)
-                .onSuccess { result -> message = null; reverseSearchResult = result }
-                .onFailure { failure ->
-                    message = failure.toCompatUserMessage("${target.label}に失敗しました")
-                }
-        }
+        searchToshiakiFileTargetImage(target, mediaUrl, httpClient, imageSearches, scope) { message = it }
     }
     fun searchConfiguredTargetCurrent(target: ToshiakiImageSearchTarget) {
         when (target) {
@@ -557,18 +513,22 @@ internal fun ToshiakiViewerScreen(
     fun readCurrentInfo() {
         val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl) ?: return
         val client = httpClient ?: return
-        if (mediaUrl in remoteMediaInfo && mediaUrl in remoteExifInfo || mediaUrl in infoLoadingUrls) return
+        // Only what is not read yet: a failed Exif read is asked again, a read one is not.
+        val ask = toshiakiViewerInfoToAsk(mediaUrl in remoteMediaInfo, remoteExifInfo[mediaUrl])
+        if (!ask.any || mediaUrl in infoLoadingUrls) return
         infoLoadingUrls = infoLoadingUrls + mediaUrl
         launchScreenAction {
             try {
-                fetchCompatRemoteMediaInfo(client, mediaUrl)
-                    .onSuccess { info -> remoteMediaInfo = remoteMediaInfo + (mediaUrl to info) }
-                if (!isCompatVideoMediaUrl(mediaUrl)) {
-                    fetchCompatExifSummary(client, mediaUrl)
-                        .onSuccess { info -> remoteExifInfo = remoteExifInfo + (mediaUrl to info) }
-                        .onFailure { remoteExifInfo = remoteExifInfo + (mediaUrl to "取得できません") }
-                } else {
-                    remoteExifInfo = remoteExifInfo + (mediaUrl to "動画のため対象外")
+                if (ask.media) {
+                    fetchCompatRemoteMediaInfo(client, mediaUrl)
+                        .onSuccess { info -> remoteMediaInfo = remoteMediaInfo + (mediaUrl to info) }
+                        // Not shown, as before: the info row stays as it was; the next page shown asks again.
+                        .onFailure { Logger.w("CompatViewer", "media info not read: ${it::class.simpleName}") }
+                }
+                if (ask.exif) {
+                    val exif = if (isCompatVideoMediaUrl(mediaUrl)) ToshiakiExifInfo.NotApplicable
+                    else fetchCompatExifSummary(client, mediaUrl).fold({ ToshiakiExifInfo.Read(it) }, { ToshiakiExifInfo.Unavailable })
+                    remoteExifInfo = remoteExifInfo + (mediaUrl to exif)
                 }
             } finally {
                 infoLoadingUrls = infoLoadingUrls - mediaUrl
@@ -590,22 +550,17 @@ internal fun ToshiakiViewerScreen(
             testTag = "compat-viewer-image-search-menu",
             onChoice = { label ->
                 imageSearchTargets.firstOrNull { it.label == label }
-                    ?.let(::searchConfiguredTargetCurrent)
+                    ?.let { searchConfiguredTargetCurrent(it) }
             }
         )
     }
     if (ascii2dRegistrationOpen) {
-        ToshiakiAscii2dRegistrationDialog(
+        ToshiakiAscii2dRegisterDialog(
+            store = store,
             initialEndpoint = ascii2dRegistrationUrl,
             onDismiss = { ascii2dRegistrationOpen = false },
-            onRegister = { endpoint ->
-                launchScreenAction {
-                    store.savePreference(TOSHIAKI_ASCII2D_ENDPOINT_KEY, endpoint)
-                    store.savePreference(TOSHIAKI_ASCII2D_ENABLED_KEY, "ON")
-                }
-                ascii2dRegistrationOpen = false
-                message = "登録しました"
-            },
+            onRegistered = { ascii2dRegistrationOpen = false; message = "登録しました" },
+            onFailed = { failure -> message = failure.toCompatUserMessage("画像検索設定の保存に失敗しました") },
             onInvalid = { message = "アドレスが間違っています" }
         )
     }
@@ -673,7 +628,7 @@ internal fun ToshiakiViewerScreen(
         isZoomedRef = StateRef({ isZoomed }, { isZoomed = it }),
         latestOnBackRef = StateRef({ latestOnBack }),
         latestPageCountRef = StateRef({ latestPageCount }),
-        launchScreenAction = ::launchScreenAction,
+        launchScreenAction = { launchScreenAction(it) },
         mediaDimensions = mediaDimensions,
         onBack = onBack,
         onOpenCommonSettings = onOpenCommonSettings,
@@ -741,7 +696,7 @@ internal fun ToshiakiViewerScreen(
         val current = posts.getOrNull(pagerState.currentPage)
         val mediaUrl = current?.let(::resolveCompatViewerMediaUrl)
         val mediaInfo = mediaUrl?.let(remoteMediaInfo::get)
-        val exifInfo = mediaUrl?.let(remoteExifInfo::get)
+        val exifInfo = mediaUrl?.let(remoteExifInfo::get)?.text
         val dimensions = mediaUrl?.let(mediaDimensions::get)
         val videoInfo = mediaUrl?.let(videoMediaInfo::get)
         val isVideo = mediaUrl?.let(::isCompatVideoMediaUrl) == true
@@ -784,7 +739,7 @@ internal fun ToshiakiViewerScreen(
     message?.let { current ->
         val savedAction = messageState.action as? ToshiakiSaveResultAction.Share
         if (savedAction != null) {
-            com.valoser.futacha.shared.ui.board.MediaSaveNotice(current, onDismiss = { message = null }, onShare = {
+            com.valoser.futacha.shared.ui.board.MediaSaveNotice(current, messageState.shows, onDismiss = { message = null }, onShare = {
                 launchScreenAction {
                     val path = requireNotNull(fileSystem).resolveSavedFile(savedAction.location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), savedAction.file.relativePath).getOrThrow()
                     share("", if (savedAction.file.mediaType == com.valoser.futacha.shared.service.SavedMediaType.VIDEO) "video/*" else "image/*", path)
@@ -806,11 +761,11 @@ internal fun ToshiakiViewerScreen(
             }
         ) }
     }
-    reverseSearchResult?.let { result ->
+    imageSearches.shown?.let { result ->
         ToshiakiReverseImageSearchScreen(
             result = result,
             cookieRepository = cookieRepository,
-            onClose = { reverseSearchResult = null },
+            onClose = { imageSearches.close() },
             onOpenExternal = openUrl
         )
     }

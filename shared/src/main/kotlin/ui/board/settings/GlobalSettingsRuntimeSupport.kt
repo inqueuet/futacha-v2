@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.settings
 
+import com.valoser.futacha.shared.util.withinTimeFromTheCall
+import com.valoser.futacha.shared.util.BoundedSavedText
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.ui.image.clearFutachaImageCaches
 
@@ -61,7 +63,7 @@ internal fun rememberGlobalSettingsMutableStateBundle(
         isFileManagerPickerVisible = rememberSaveable { mutableStateOf(false) },
         autoSavedCount = remember { mutableStateOf(null) },
         autoSavedSize = remember { mutableStateOf(null) },
-        manualSaveInput = rememberSaveable(manualSaveDirectory) {
+        manualSaveInput = rememberSaveable(manualSaveDirectory, stateSaver = BoundedSavedText) {
             mutableStateOf(manualSaveDirectory)
         },
         localThreadMenuEntries = remember(threadMenuEntries) {
@@ -295,10 +297,8 @@ internal suspend fun loadGlobalSettingsAutoSavedStatsUpdate(
         )
     }
     val stats = runSuspendCatchingPreservingCancellation {
-        withTimeoutOrNull(GLOBAL_SETTINGS_AUTO_SAVE_STATS_FETCH_TIMEOUT_MS) {
-            withContext(AppDispatchers.io) {
-                repository.getStats()
-            }
+        withinTimeFromTheCall(AppDispatchers.io, GLOBAL_SETTINGS_AUTO_SAVE_STATS_FETCH_TIMEOUT_MS) {
+            repository.getStats()
         }
     }.getOrNull()
     return resolveGlobalSettingsAutoSavedStatsUpdate(

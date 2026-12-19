@@ -82,7 +82,7 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
                 insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1))
             store.savePreference("compat.storage.dummyDownloadDir", folder.absolutePath)
             store.savePreference("compat.catalog.catalogThreadOpenWithReload", "OFF")
-            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 1, 1, posts = listOf(
+            store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 1, 1, posts = listOf(
                 ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "local post",
                     imageUrl = "${boardUrl}src/1.jpg", thumbnailUrl = "${boardUrl}thumb/1s.jpg"))))
         }
@@ -110,7 +110,7 @@ class CompatSingleMediaSaveLifecycleInstrumentedTest {
     /** L74: a media-only folder save of a thread without media says so, not 「成功0件 / 失敗0件」. */
     @Test fun aFolderSaveOfAThreadWithoutMediaSaysThereIsNone() {
         runBlocking {
-            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 2, 2, posts = listOf(
+            store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 2, 2, posts = listOf(
                 ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "text only post"))))
         }
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader,

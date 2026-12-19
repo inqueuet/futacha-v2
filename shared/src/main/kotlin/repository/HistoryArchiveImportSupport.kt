@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.decodeStored
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.model.HistoryArchiveEntry
 import com.valoser.futacha.shared.model.HistoryArchiveFile
@@ -279,7 +281,7 @@ private suspend fun restoreHistoryArchiveEntryPayload(
     }
     val sourceMetadata = runCatching {
         requireSavedThreadMetadataWithinLimits(
-            json.decodeFromString(SavedThreadMetadata.serializer(), metadataBytes.decodeToString())
+            json.decodeStored(SavedThreadMetadata.serializer(), metadataBytes.decodeToString())
         )
     }.getOrNull() ?: return DAMAGED_HISTORY_ARCHIVE_PAYLOAD
 
@@ -497,7 +499,7 @@ internal fun buildImportedHistoryStorageId(archiveId: String, snapshotId: String
     val archiveSegment = sanitizeImportedHistoryPathSegment(archiveId)
     val snapshotSegment = sanitizeImportedHistoryPathSegment(snapshotId)
     // At most 8 + 80 + 2 + 80 = 170: the cut never reaches a segment's hash.
-    return "archive_${archiveSegment}__${snapshotSegment}".take(180)
+    return "archive_${archiveSegment}__${snapshotSegment}".cutText(180)
 }
 
 /**
@@ -510,8 +512,8 @@ internal fun buildLegacyImportedHistoryStorageId(archiveId: String, snapshotId: 
         .replace(Regex("""[^A-Za-z0-9._-]"""), "_")
         .trim('_')
         .ifBlank { "snapshot" }
-        .take(IMPORTED_HISTORY_SEGMENT_MAX_LENGTH)
-    return "archive_${legacySegment(archiveId)}__${legacySegment(snapshotId)}".take(180)
+        .cutText(IMPORTED_HISTORY_SEGMENT_MAX_LENGTH)
+    return "archive_${legacySegment(archiveId)}__${legacySegment(snapshotId)}".cutText(180)
 }
 
 private fun sanitizeImportedHistoryPathSegment(value: String): String {
@@ -524,7 +526,7 @@ private fun sanitizeImportedHistoryPathSegment(value: String): String {
     // P12-06: as the export side (ADD-06): the end tells snapshots apart, so a hash of the whole value replaces it
     // instead of a plain cut that made long board IDs collide and refused the archive.
     val hash = historyArchiveSegmentHash(value.trim())
-    return normalized.take(IMPORTED_HISTORY_SEGMENT_MAX_LENGTH - hash.length - 1).trimEnd('_') + "_" + hash
+    return normalized.cutText(IMPORTED_HISTORY_SEGMENT_MAX_LENGTH - hash.length - 1).trimEnd('_') + "_" + hash
 }
 
 private const val IMPORTED_HISTORY_SEGMENT_MAX_LENGTH = 80

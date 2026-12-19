@@ -1,10 +1,11 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.ai.PostModerationResult
 import com.valoser.futacha.shared.model.Post
 
 private const val AI_HIDDEN_REASON_MAX_CHARS = 80
-private val AI_HIDDEN_REASON_WHITESPACE_REGEX = Regex("\\s+")
+private val AI_HIDDEN_REASON_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}+")
 
 internal data class AiHiddenPostState(
     val postIds: Set<String> = emptySet(),
@@ -131,7 +132,7 @@ private fun String.normalizeAiHiddenReason(): String {
             if (normalized.length <= AI_HIDDEN_REASON_MAX_CHARS) {
                 normalized
             } else {
-                normalized.take(AI_HIDDEN_REASON_MAX_CHARS - 1).trimEnd() + "…"
+                normalized.cutText(AI_HIDDEN_REASON_MAX_CHARS - 1).trimEnd() + "…"
             }
         }
 }

@@ -16,7 +16,7 @@ import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.classic.classicCatalogExtraModePreferenceKey
 import com.valoser.futacha.shared.classic.synchronizeModernBoardsFromCompatibility
 import com.valoser.futacha.shared.ui.board.boards.mockBoardSummaries
-import com.valoser.futacha.shared.classic.classicWatchRules
+import com.valoser.futacha.shared.classic.watchRulesToShow
 import com.valoser.futacha.shared.classic.encodeValidCompatWatchRules
 import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -90,7 +90,7 @@ class CompatibilityStoreRepairInstrumentedTest {
         // The newer of the two drafts survives under the corrected key.
         assertEquals(200L, store.loadBuildDraft(boardKey)?.updatedAtEpochMillis)
         val preferences = store.preferences.first()
-        assertEquals(listOf(ClassicWatchRule("猫", boardKey = boardKey)), classicWatchRules(preferences))
+        assertEquals(listOf(ClassicWatchRule("猫", boardKey = boardKey)), watchRulesToShow(preferences))
         assertEquals("としあき", preferences[classicBoardDefaultNamePreferenceKey(boardKey)])
         assertEquals(null, preferences[classicBoardDefaultNamePreferenceKey(legacyKey)])
         store.closeForTest()

@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.compositeOver
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
@@ -93,7 +94,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -642,7 +642,7 @@ internal fun ToshiakiCatalogGridItem(
             }
         }
         Text(
-            item.title.orEmpty().take(titleLength),
+            item.title.orEmpty().cutText(titleLength),
             maxLines = 1,
             fontSize = fontSize.sp,
             lineHeight = 18.sp,
@@ -796,7 +796,7 @@ internal fun ToshiakiCatalogListItem(
                 )
             }
             Text(
-                item.title.orEmpty().take(titleLength),
+                item.title.orEmpty().cutText(titleLength),
                 maxLines = 2,
                 fontSize = fontSize.sp,
                 color = palette.text

@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** Audit 2026-11-08 A4・A7: the bubble's pointer and the wallpaper's bytes. */
 class FutaberBubbleAndWallpaperTest {
@@ -59,7 +60,7 @@ class FutaberBubbleAndWallpaperTest {
         val saved = mutableListOf<String>()
         val result = futaberSaveWallpaper(
             store { k, v -> saved += "$k=$v" }, files, FutaberWallpaperSlot.Catalog, "broken.png", byteArrayOf(9, 9, 9),
-            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { false }
+            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.AlwaysLatestCommit, decodes = { false }
         )
         assertEquals(FUTABER_WALLPAPER_UNREADABLE_MESSAGE, result.exceptionOrNull()?.message)
         assertEquals(listOf("catalog-1.png"), folder.names(), "the old picture stays and nothing new is written")
@@ -73,7 +74,7 @@ class FutaberBubbleAndWallpaperTest {
         saving = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch {
             futaberSaveWallpaper(
                 store { _, v -> stored = v; saving.cancel() }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
-                current = { null }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { true }
+                current = { null }, commit = com.valoser.futacha.shared.util.AlwaysLatestCommit, decodes = { true }
             )
         }
         saving.join()
@@ -87,13 +88,40 @@ class FutaberBubbleAndWallpaperTest {
         futaberWallpaperBytesCache.put("catalog-1.png", byteArrayOf(1, 2, 3))
         val result = futaberSaveWallpaper(
             store { _, _ -> error("database full") }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
-            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { true }
+            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.AlwaysLatestCommit, decodes = { true }
         )
         assertEquals("database full", result.exceptionOrNull()?.message)
         // Before: the new file stayed in the folder with nothing pointing at it.
         assertEquals(listOf("catalog-1.png"), folder.names())
         kotlin.test.assertNotNull(futaberWallpaperBytesCache.get("catalog-1.png"), "the old picture is still the one shown")
         futaberWallpaperBytesCache.remove("catalog-1.png")
+    }
+
+    /** The clock back or fixed: the new name is the stored one's. Its bytes stay, whatever the store answers. */
+    @Test fun aNewPictureUnderTheStoredNamesTimeNeverTouchesTheStoredFile() = withFolder { files, folder ->
+        folder.mkdirs()
+        val old = byteArrayOf(1, 2, 3)
+        java.io.File(folder, "catalog-1000.png").writeBytes(old)
+        val refused = futaberSaveWallpaper(
+            store { _, _ -> error("database full") }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
+            current = { "catalog-1000.png" }, commit = com.valoser.futacha.shared.util.AlwaysLatestCommit, decodes = { true },
+            nowMillis = { 1000L },
+        )
+        assertEquals("database full", refused.exceptionOrNull()?.message)
+        // Before: the stored name's file was written over, then removed as the unstored new one.
+        assertEquals(listOf("catalog-1000.png"), folder.names())
+        assertTrue(old.contentEquals(java.io.File(folder, "catalog-1000.png").readBytes()), "the stored picture's bytes are as they were")
+        var stored: String? = null
+        val saved = futaberSaveWallpaper(
+            store { _, v -> stored = v }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
+            current = { "catalog-1000.png" }, commit = com.valoser.futacha.shared.util.AlwaysLatestCommit, decodes = { true },
+            nowMillis = { 1000L },
+        )
+        val name = saved.getOrThrow()
+        assertEquals(name, stored)
+        assertTrue(name != "catalog-1000.png" && futaberWallpaperFileNameIsValid(name), name)
+        assertEquals(listOf(name), folder.names(), "the replaced one goes once the new name is stored")
+        assertTrue(byteArrayOf(4, 5, 6).contentEquals(java.io.File(folder, name).readBytes()))
     }
 
     @Test fun aReplacedPictureGoesFromTheFolderAndTheCache() = withFolder { files, folder ->
@@ -103,7 +131,7 @@ class FutaberBubbleAndWallpaperTest {
         val saved = mutableListOf<String>()
         val name = futaberSaveWallpaper(
             store { k, v -> saved += "$k=$v" }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
-            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always, decodes = { true }
+            current = { "catalog-1.png" }, commit = com.valoser.futacha.shared.util.AlwaysLatestCommit, decodes = { true }
         ).getOrThrow()
         assertEquals(listOf(name), folder.names())
         assertEquals(listOf("${FutaberWallpaperSlot.Catalog.fileKey}=$name"), saved)
@@ -111,7 +139,7 @@ class FutaberBubbleAndWallpaperTest {
         // Taken away (「選択なし」): the file and its bytes go.
         futaberWallpaperBytesCache.put(name, byteArrayOf(4, 5, 6))
         futaberClearWallpaper(store { k, v -> saved += "$k=$v" }, files, FutaberWallpaperSlot.Catalog, { name },
-            com.valoser.futacha.shared.util.ChangeCommit.Always).getOrThrow()
+            com.valoser.futacha.shared.util.AlwaysLatestCommit).getOrThrow()
         assertEquals(emptyList<String>(), folder.names())
         assertNull(futaberWallpaperBytesCache.get(name))
     }
@@ -132,7 +160,7 @@ class FutaberBubbleAndWallpaperTest {
     @Test fun aDecoderThatThrowsRefusesThePictureAsAFailure() = withFolder { files, folder ->
         val result = futaberSaveWallpaper(
             store { _, _ -> error("not stored") }, files, FutaberWallpaperSlot.Catalog, "new.png", byteArrayOf(4, 5, 6),
-            current = { null }, commit = com.valoser.futacha.shared.util.ChangeCommit.Always,
+            current = { null }, commit = com.valoser.futacha.shared.util.AlwaysLatestCommit,
             decodes = { throw IllegalArgumentException("decoder") }
         )
         assertEquals(FUTABER_WALLPAPER_UNREADABLE_MESSAGE, result.exceptionOrNull()?.message)
@@ -184,8 +212,12 @@ class FutaberBubbleAndWallpaperTest {
                 }
             } as com.valoser.futacha.shared.classic.ClassicStore
             val gated = object : com.valoser.futacha.shared.util.FileSystem by files {
-                override suspend fun writeBytes(path: String, bytes: ByteArray): Result<Unit> {
-                    gate.at(Stage.Writing); return files.writeBytes(path, bytes)
+                override suspend fun writeByteStream(
+                    base: com.valoser.futacha.shared.model.SaveLocation,
+                    relativePath: String,
+                    block: suspend (com.valoser.futacha.shared.util.FileWriteSink) -> Unit,
+                ): Result<Unit> {
+                    gate.at(Stage.Writing); return files.writeByteStream(base, relativePath, block)
                 }
                 override suspend fun delete(path: String): Result<Unit> {
                     gate.at(Stage.Cleanup); return files.delete(path)
@@ -199,7 +231,7 @@ class FutaberBubbleAndWallpaperTest {
             val a = changes.ask(slot) // the picker opens
             fun saveA() = changes.start(screen, a) { commit ->
                 val _ = futaberSaveWallpaper(store, gated, slot, "a.png", byteArrayOf(10), current, commit,
-                    decodes = { gate.blockAt(Stage.Decoding); true }, afterStored = { gate.at(Stage.AfterStored) })
+                    decodes = { gate.blockAt(Stage.Decoding); true }, afterStored = { gate.at(Stage.AfterStored) }, nowMillis = { 1L })
             }
             var aJob: kotlinx.coroutines.Job? = null
             if (stage != Stage.Reading) {
@@ -211,8 +243,10 @@ class FutaberBubbleAndWallpaperTest {
             }
             val bJob = when (later) {
                 Later.Picture -> changes.start(afterwards, changes.ask(slot)) { commit ->
+                    // In A's millisecond too: the names were made apart by a sleep here before, which hid one picture
+                    // writing over the other.
                     val _ = futaberSaveWallpaper(store, gated, slot, "b.png", byteArrayOf(20), current, commit,
-                        decodes = { Thread.sleep(5); true }) // not in A's millisecond: the names differ
+                        decodes = { true }, nowMillis = { 1L })
                 }
                 Later.Clear -> clear()
                 Later.ScreenGone -> { screen.cancel(); null }

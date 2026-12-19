@@ -15,7 +15,10 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.valoser.futacha.shared.classic.FoundPatrolResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 
 /**
@@ -35,20 +38,46 @@ internal data class ToshiakiExternalWatcherEntry(
     val boardName: String? = null,
     val boardUrl: String? = null,
     val updatedAtEpochMillis: Long = 0L,
-    val insertedAtEpochMillis: Long = 0L
+    val insertedAtEpochMillis: Long = 0L,
+    /** What a delete of this row names, from where it was read; null when it cannot be named (no にじろぐ key). */
+    val shown: ShownPatrolResult? = null
 )
+
+/**
+ * A patrol result as a list showed it, and the only thing a delete takes: the source it was read from, and its identity
+ * there. A delete goes to that source, whatever is chosen since, and removes that row and no other.
+ */
+internal sealed interface ShownPatrolResult {
+    /** The app's own result: its address and when it was found (a result found again since is another one). */
+    data class InApp(val found: FoundPatrolResult) : ShownPatrolResult
+    /** にじろぐ's row, by its key as the provider gave it (not trimmed, never made from the address). */
+    data class InNijilog(val providerKey: String) : ShownPatrolResult
+}
+
+/** What a delete did: [NothingDeleted] when the source had no row left to remove (gone already, or never there). */
+internal enum class PatrolDeleteOutcome { Deleted, NothingDeleted }
 
 internal data class ToshiakiExternalWatcherSnapshot(
     val installed: Boolean = false,
     val available: Boolean = false,
     val message: String? = null,
-    val entries: List<ToshiakiExternalWatcherEntry> = emptyList()
+    val entries: List<ToshiakiExternalWatcherEntry> = emptyList(),
+    /** The list is にじろぐ's (another app's rows), not the app's own patrol. */
+    val fromNijilog: Boolean = false
 )
 
+/**
+ * A source of patrol results. There is no delete by address and no "delete everything": a delete names rows a list
+ * showed, so it removes what the person saw, from where it was read.
+ */
 internal interface ToshiakiExternalWatcher {
-    suspend fun load(): Result<ToshiakiExternalWatcherSnapshot>
-    suspend fun delete(key: String): Result<Unit>
-    suspend fun deleteAll(): Result<Unit>
+    /** The list to show: again on each change of the app's own results, once per collection for にじろぐ. */
+    fun observe(): Flow<Result<ToshiakiExternalWatcherSnapshot>>
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun delete(shown: ShownPatrolResult): Result<PatrolDeleteOutcome>
+    /** "すべて削除" of a shown list: [shown] (the rows it showed that can be named), no more. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun deleteShown(shown: List<ShownPatrolResult>): Result<PatrolDeleteOutcome>
     fun openManager(): Result<Unit>
 }
 
@@ -67,11 +96,14 @@ private class AndroidCompatExternalWatcher(
         context.packageManager.getApplicationInfo(WATCHER_PACKAGE, PackageManager.GET_META_DATA)
     }.isSuccess
 
-    override suspend fun load(): Result<ToshiakiExternalWatcherSnapshot> = withContext(Dispatchers.IO) {
-        runCatching {
+    override fun observe(): Flow<Result<ToshiakiExternalWatcherSnapshot>> = flow { emit(load()) }
+
+    private suspend fun load(): Result<ToshiakiExternalWatcherSnapshot> = withContext(Dispatchers.IO) {
+        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
             if (!isInstalled()) {
-                return@runCatching ToshiakiExternalWatcherSnapshot(
-                    message = "にじろぐ(仮) 未インストール"
+                return@runSuspendCatchingPreservingCancellation ToshiakiExternalWatcherSnapshot(
+                    message = "にじろぐ(仮) 未インストール",
+                    fromNijilog = true
                 )
             }
             // On a worker of its own: cancelling stops the other app's query instead of waiting on it
@@ -91,35 +123,53 @@ private class AndroidCompatExternalWatcher(
                     ToshiakiExternalWatcherSnapshot(
                         installed = true,
                         available = true,
-                        entries = entries
+                        entries = entries,
+                        fromNijilog = true
                     )
                 }
                 } }.getOrThrow() ?: ToshiakiExternalWatcherSnapshot(
                     installed = true,
-                    message = "にじろぐ(仮) バージョンが古い？"
+                    message = "にじろぐ(仮) バージョンが古い？",
+                    fromNijilog = true
                 )
             } catch (_: SQLiteException) {
                 ToshiakiExternalWatcherSnapshot(
                     installed = true,
-                    message = "にじろぐ(仮) 初期化されていない"
+                    message = "にじろぐ(仮) 初期化されていない",
+                    fromNijilog = true
                 )
             }
         }
     }
 
-    override suspend fun delete(key: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            check(isInstalled()) { "にじろぐ(仮) がインストールされていません" }
-            context.contentResolver.delete(providerUri, " strKey = ?", arrayOf(key))
-            Unit
-        }
-    }
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    override suspend fun delete(shown: ShownPatrolResult): Result<PatrolDeleteOutcome> = deleteShown(listOf(shown))
 
-    override suspend fun deleteAll(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+    /**
+     * Removes the rows of [shown] by their keys, and no others. Before, "すべて削除" asked にじろぐ to remove every row with a
+     * key (`strKey != ''`), rows past the 100 shown and rows found after the list was read included, under a
+     * confirmation that spoke of the app's own results.
+     *
+     * On a worker of its own, like the query: cancelling stops the other app's delete instead of waiting on it, and an
+     * app that does not answer holds only one of the capped places (OutsideDocuments).
+     */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    override suspend fun deleteShown(shown: List<ShownPatrolResult>): Result<PatrolDeleteOutcome> = withContext(Dispatchers.IO) {
+        com.valoser.futacha.shared.util.resultCatching {
+            val keys = shown.map { row ->
+                require(row is ShownPatrolResult.InNijilog) { "アプリ内巡回の結果は、にじろぐ(仮) から削除できません" }
+                row.providerKey
+            }.distinct()
+            if (keys.isEmpty()) return@resultCatching Result.success(PatrolDeleteOutcome.NothingDeleted)
             check(isInstalled()) { "にじろぐ(仮) がインストールされていません" }
-            context.contentResolver.delete(providerUri, " strKey != ?", arrayOf(""))
-            Unit
+            val removed = keys.chunked(MAX_WATCHER_ROWS).sumOf { chunk ->
+                com.valoser.futacha.shared.util.outsideCall {
+                    kotlinx.coroutines.runInterruptible {
+                        context.contentResolver.delete(providerUri, nijilogKeySelection(chunk.size), chunk.toTypedArray())
+                    }
+                }.getOrThrow()
+            }
+            Result.success(if (removed > 0) PatrolDeleteOutcome.Deleted else PatrolDeleteOutcome.NothingDeleted)
         }
     }
 
@@ -146,6 +196,9 @@ private class AndroidCompatExternalWatcher(
         fun int(name: String): Int = string(name)?.toIntOrNull() ?: 0
         fun epochMillis(name: String): Long = (string(name)?.toLongOrNull() ?: 0L) * 1_000L
 
+        // The key as にじろぐ gave it: a delete names the row by it, so it is neither trimmed nor made from the address.
+        val providerKey = cursor.getColumnIndex("strKey").takeIf { it >= 0 && !cursor.isNull(it) }
+            ?.let(cursor::getString)?.takeIf(String::isNotEmpty)
         return ToshiakiExternalWatcherEntry(
             key = string("strKey").orEmpty().ifBlank { string("strThreadUrl").orEmpty() },
             active = int("intThreadActive") == 1,
@@ -166,9 +219,16 @@ private class AndroidCompatExternalWatcher(
             boardName = string("strBoardName"),
             boardUrl = string("strBoardUrl"),
             updatedAtEpochMillis = epochMillis("datUpdate"),
-            insertedAtEpochMillis = epochMillis("datInsert")
+            insertedAtEpochMillis = epochMillis("datInsert"),
+            shown = providerKey?.let(ShownPatrolResult::InNijilog)
         )
     }
+}
+
+/** The rows of [count] keys, by equality only: a delete sent to にじろぐ names each row it removes. */
+internal fun nijilogKeySelection(count: Int): String {
+    require(count in 1..MAX_WATCHER_ROWS) { "keys: $count" }
+    return "strKey IN (" + List(count) { "?" }.joinToString(",") + ")"
 }
 
 /**

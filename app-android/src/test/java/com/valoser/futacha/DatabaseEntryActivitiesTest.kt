@@ -83,9 +83,10 @@ class DatabaseEntryActivitiesTest {
         assertTrue(press.contains("checkNotNull(lockStore) { \"no app state store\" }.appLockPasswordHash.first()"))
         assertTrue(press.contains("catch (cancelled: kotlinx.coroutines.CancellationException) {\n                                throw cancelled"))
         assertTrue(press.contains("if (!restoreChecking && !databaseRetrying) {\n                        restoreChecking = true"))
-        assertTrue(press.contains("} finally {\n                                restoreChecking = false"))
+        // Cleared however the check ends, also when it is cancelled before it starts (launchAlwaysCleaning).
+        assertTrue(press.contains("lifecycleScope.launchAlwaysCleaning(cleanUp = { restoreChecking = false }) {"))
         assertTrue(press.contains("restoreAwaitingUnlock = source to hash else runRestore(source)"))
-        assertTrue("a failed read returns before restoring", press.indexOf("return@launch") in 0 until press.indexOf("runRestore(source)"))
+        assertTrue("a failed read returns before restoring", press.indexOf("return@launchAlwaysCleaning") in 0 until press.indexOf("runRestore(source)"))
         assertFalse("the press itself never restores directly", press.contains("CompatDatabases.restore("))
         // Gemini 12-07 r2 R2-M11: 再試行 waits too while 控えから戻す reads the lock.
         val retry = main.substring(main.indexOf("onRetry = {", main.indexOf("var restoreChecking")), main.indexOf("restoreSource = restoreSource,"))

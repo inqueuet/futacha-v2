@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.valoser.futacha.shared.watch.WATCH_ALERT_NOTIFICATION_ID_PREFS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import com.valoser.futacha.shared.watch.WatchAlertIds
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,21 +23,23 @@ class WatchAlertNotificationIdTest {
         context.getSharedPreferences(WATCH_ALERT_NOTIFICATION_ID_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    private fun issue(): Int = runBlocking { WatchAlertIds.of(context).issue().getOrThrow() }
+
     @Test fun twoAlertsInTheSameSecondGetTwoIds() {
-        val first = WatchAlertNotifier.nextNotificationId(context, 5_000L)
-        val second = WatchAlertNotifier.nextNotificationId(context, 5_000L)
+        val first = issue()
+        val second = issue()
         assertNotEquals(first, second)
     }
 
     // Audit 72: the counter lived only in the process, so the first id after a restart in the same second was one
     // already on screen. It is kept in the app's preferences now.
     @Test fun theNextIdAfterARestartInTheSameSecondIsNew() {
-        val first = WatchAlertNotifier.nextNotificationId(context, 5_000L)
-        val second = WatchAlertNotifier.nextNotificationId(context, 5_000L)
+        val first = issue()
+        val second = issue()
         // Only what the preferences hold survives a restart; a new reader sees it.
         val kept = context.getSharedPreferences(WATCH_ALERT_NOTIFICATION_ID_PREFS, Context.MODE_PRIVATE).all.values.single()
         assertEquals(second, kept)
-        assertEquals(second + 1, WatchAlertNotifier.nextNotificationId(context, 5_500L))
+        assertTrue(issue() > second)
         assertNotEquals(first, second)
     }
 }

@@ -26,7 +26,9 @@ internal fun validateTrackingFrame(frame: AnalysisFrame) {
 
 /** JNI entry points are kept by the Android release rules. */
 internal object TrackingNative {
-    init { System.loadLibrary("futacha_tracking_bridge") }
+    private val library = com.valoser.futacha.shared.util.NativeOnce { System.loadLibrary("futacha_tracking_bridge") }
+    /** Before the first tracker: every other entry point takes a tracker [create] made. */
+    fun ensureLoaded() = library.get()
     external fun create(): Long
     external fun destroy(tracker: Long)
     external fun seed(tracker: Long, gray: ByteArray, width: Int, height: Int,
@@ -37,7 +39,7 @@ internal object TrackingNative {
 
 // A missing bridge is an UnsatisfiedLinkError (later NoClassDefFoundError), which the editors'
 // `catch (Exception)` never saw; report it as an ordinary failure (B-13).
-private fun createNativeTracker(): Long = try { TrackingNative.create() }
+private fun createNativeTracker(): Long = try { TrackingNative.ensureLoaded(); TrackingNative.create() }
     catch (failure: LinkageError) { throw IllegalStateException("追尾ライブラリを読み込めません", failure) }
 
 /** The same sparse LK tracker, thresholds and cumulative polygon as iOS/desktop. */

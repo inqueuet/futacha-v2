@@ -55,7 +55,8 @@ class PlayAiFeatureInstallerInstrumentedTest {
     }
 
     private fun installer(play: FakePlay) =
-        PlayAiFeatureInstaller(context, play.manager, nowElapsedMillis = SystemClock::elapsedRealtime, runtimePresent = { false })
+        PlayAiFeatureInstaller(context, play.manager, nowElapsedMillis = SystemClock::elapsedRealtime, runtimePresent = { false },
+            work = Runnable::run)
 
     @Test fun anOlderSessionsConfirmationBeforeTheAnswerIsNotShownAndThisSessionsNewsIsShownOnceNamed() {
         val play = FakePlay()

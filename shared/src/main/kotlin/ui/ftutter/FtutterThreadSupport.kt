@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import com.valoser.futacha.shared.classic.ClassicHeaderExtractionKind
@@ -224,7 +226,7 @@ internal fun ftutterPosterIdentities(post: Post): List<ClassicPosterIdentity> =
 internal fun ftutterPosterIdentity(post: Post): ClassicPosterIdentity? =
     parseCompatPosterIdentity(post.posterId) ?: ftutterPosterIdentities(post).firstOrNull()
 
-private val ftutterHeaderIdentityPattern = Regex("(?:ID|IP):[^\\s<]+", RegexOption.IGNORE_CASE)
+private val ftutterHeaderIdentityPattern = Regex("(?:ID|IP):[^\\p{IsWhite_Space}<]+", RegexOption.IGNORE_CASE)
 
 /** Render the chosen identity separately, preserving other date/header text. */
 internal fun ftutterTimestampWithoutIdentity(post: Post): String {
@@ -369,7 +371,7 @@ internal fun ftutterHiddenDeleted(posts: List<Post>, settings: FtutterThreadSett
 
 /** スレ内検索の文字列（本文。全角半角・かなの種類は同一視：カタログの検索と同じ、原作との意図した違い）。 */
 internal fun ftutterPostSearchText(post: Post): String =
-    canonicalThreadSearchText(messageHtmlToPlainText(post.messageHtml).lowercase())
+    canonicalThreadSearchText(messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)).lowercase())
 
 internal fun ftutterMatchesQuery(post: Post, query: String): Boolean {
     val wanted = ftutterSearchNeedle(query)
@@ -590,7 +592,7 @@ internal class FtutterThreadWork {
 
 /** 「単純な引用を省略」：ツリーの子のレスで、引用の塊が1つだけ解決できている時、引用行を「>....」1行にする。 */
 internal fun ftutterBodyLines(post: Post, shorten: Boolean): List<String> {
-    val lines = messageHtmlToLines(post.messageHtml)
+    val lines = messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN))
     if (!shorten) return lines
     val resolved = post.quoteReferences.filter { it.targetPostIds.isNotEmpty() }
     if (resolved.size != 1 || post.quoteReferences.size != 1) return lines

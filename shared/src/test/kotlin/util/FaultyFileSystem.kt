@@ -223,7 +223,10 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
 
     override suspend fun exists(path: String): Boolean {
         val p = normalize(path)
-        if (step("exists $path") || blindLookups) return false
+        // A lookup that fails throws (FileSystem.exists): answered "not there", a failure read as the truth and a file
+        // that was there was taken for gone. [blindLookups] is the lying provider, for the tests that need one.
+        if (step("exists $path")) throw injected("exists $path")
+        if (blindLookups) return false
         val there = synchronized(this) { p in files || p in directories }
         // Found free, then made by another app right after the look.
         if (!there) anotherAppTakes(p)
@@ -460,6 +463,11 @@ internal suspend fun sweepFileFaults(
     setup: suspend (FaultyFileSystem) -> Unit,
     action: suspend (FaultyFileSystem) -> Unit,
     check: suspend (fs: FaultyFileSystem, before: Map<String, List<Byte>>, good: Map<String, List<Byte>>, failed: String?) -> Unit,
+    /**
+     * Files a save that said it failed may have changed because nothing reads them unless the save's last step names
+     * them (a store's entries its manifest lists). Each use says why.
+     */
+    readOnlyOnceNamed: (String) -> Boolean = { false },
 ) {
     val reference = FaultyFileSystem()
     setup(reference)
@@ -487,16 +495,21 @@ internal suspend fun sweepFileFaults(
         val steps = fs.log.toList()
         fs.resetCounting()
         fs.blindLookups = false
+        // A replace past its commit whose naming failed is said as a failure and finished by the next start (the
+        // shared replace on a storage that cannot swap a file): an in-between state the answer does not tell yet
+        // (recorded as a candidate for a typed answer). Only then may a save that said it failed have changed a file.
+        val finishedLater = fs.writeJournalEntries().any { it.entry.state != WriteState.Writing }
         // As the next start does: what the write record says is unfinished is finished or removed.
         fs.finishInterruptedWrites()
         check(fs, before, good, failed)
         // A save that told of success keeps what it saved, also when a step after it (the record's removal) failed.
-        if (reported) {
-            try {
-                assertWhatWasSavedStays(fs.snapshot(), before, good, failed)
-            } catch (failure: AssertionError) {
-                throw AssertionError("${failure.message}; the save's steps: $steps", failure)
-            }
+        // One that told of a failure changed nothing: a step after its commit (a cache removed, a last progress) can
+        // no longer fail it.
+        try {
+            if (reported) assertWhatWasSavedStays(fs.snapshot(), before, good, failed)
+            else if (!finishedLater) assertAFailedSaveChangedNothing(fs.snapshot(), before, good, failed, readOnlyOnceNamed)
+        } catch (failure: AssertionError) {
+            throw AssertionError("${failure.message}; the save's steps: $steps", failure)
         }
     }
     // The process killed at each step: what the next start finds must pass the same check.
@@ -511,6 +524,23 @@ internal suspend fun sweepFileFaults(
         fs.finishInterruptedWrites()
         check(fs, before, good, died)
     }
+}
+
+/**
+ * A save that said it failed left what was there as it was and published nothing under a name of its own: each file
+ * there before has its bytes, and no name the good run made is there. A temporary file it could not remove may stay.
+ */
+internal fun assertAFailedSaveChangedNothing(
+    after: Map<String, List<Byte>>,
+    before: Map<String, List<Byte>>,
+    good: Map<String, List<Byte>>,
+    failed: String?,
+    readOnlyOnceNamed: (String) -> Boolean = { false },
+) {
+    val changed = before.keys.filter { after[it] != before[it] && !readOnlyOnceNamed(it) }.map { "changed $it" }
+    val made = (good.keys - before.keys).filter { after[it] != null && !readOnlyOnceNamed(it) }.map { "made $it" }
+    val problems = changed + made
+    if (problems.isNotEmpty()) throw AssertionError("the save said it failed with ${failed ?: "every lookup answering no"}: $problems")
 }
 
 /**

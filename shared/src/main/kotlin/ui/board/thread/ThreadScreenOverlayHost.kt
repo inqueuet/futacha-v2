@@ -280,7 +280,8 @@ internal fun ThreadScreenOverlayHost(
         MaterialTheme(colorScheme = bindings.appColorScheme) {
             CookieManagementScreen(
                 onBack = bindings.uiBindings.cookieManagementCallbacks.onBack,
-                repository = bindings.cookieRepository
+                repository = bindings.cookieRepository,
+                clearAll = com.valoser.futacha.shared.ui.board.CookieClearAll.Always,
             )
         }
     }

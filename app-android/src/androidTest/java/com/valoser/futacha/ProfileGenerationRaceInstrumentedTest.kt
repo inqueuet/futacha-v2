@@ -43,22 +43,19 @@ class ProfileGenerationRaceInstrumentedTest {
     }
 
     @Test
-    fun pendingThreadNavigationSurvivesStoreRecreationUntilAcknowledged() {
+    fun pendingThreadNavigationSurvivesStoreRecreationUntilAcknowledged() = runBlocking {
         val preferencesName = newPreferencesName("pending_navigation")
         val threadUrl = "https://may.2chan.net/b/res/1431342021.htm"
-        AndroidExperienceProfileStore(context, preferencesName).savePendingThreadNavigation(
-            url = threadUrl,
-            target = ExperienceProfile.TOSHIAKI_COMPAT
-        )
+        AndroidExperienceProfileStore(context, preferencesName).let { store ->
+            store.savePendingThreadNavigation(store.askPendingThreadNavigation(threadUrl, ExperienceProfile.TOSHIAKI_COMPAT))
+        }
 
         val restored = AndroidExperienceProfileStore(context, preferencesName)
         assertNull(restored.readPendingThreadNavigation(ExperienceProfile.FUTACHA))
-        assertEquals(
-            threadUrl,
-            restored.readPendingThreadNavigation(ExperienceProfile.TOSHIAKI_COMPAT)
-        )
+        val kept = restored.readPendingThreadNavigation(ExperienceProfile.TOSHIAKI_COMPAT)
+        assertEquals(threadUrl, kept?.url)
 
-        restored.clearPendingThreadNavigation()
+        restored.clearPendingThreadNavigation(checkNotNull(kept))
         assertNull(restored.readPendingThreadNavigation(ExperienceProfile.TOSHIAKI_COMPAT))
     }
 

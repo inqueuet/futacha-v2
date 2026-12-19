@@ -38,7 +38,7 @@ class AimogeWritePromptsInstrumentedTest {
         scope.cancel()
         rule.runOnUiThread { shown = false }
         AimogeAvailability.sitesEnabled = false
-        AimogeNotices.clear()
+        AimogeNotices.closeAll()
         rule.activity.deleteDatabase(db)
     }
 
@@ -77,7 +77,7 @@ class AimogeWritePromptsInstrumentedTest {
         val limits = AimogeThreadLimits(daysInput = false, durationHours = 6.0, minimumMinutes = 30, allowR18ThreadCreation = false)
         val choices = aimogeDurationChoices(limits)
         val picked = asking {
-            AimogePrompts.askChoice(AimogeChoiceRequest("aimoge-duration", "スレの保持時間", "", choices.map { it.label }, "スレを立てる"), whenNoHost = 0)
+            AimogePrompts.askChoice(AimogeChoiceRequest("aimoge-duration", "スレの保持時間", "", choices.map { it.label }, "スレを立てる"))
         }
         waitFor("aimoge-duration-1")
         rule.onNodeWithText("3時間").assertIsDisplayed()
@@ -86,7 +86,7 @@ class AimogeWritePromptsInstrumentedTest {
         assertEquals(1, runBlocking { picked.await() })
 
         val cancelled = asking {
-            AimogePrompts.askChoice(AimogeChoiceRequest("aimoge-op-delete", "スレの1レス目", "", listOf("スレを閉じる", "1レス目を削除する"), "実行"), whenNoHost = 1)
+            AimogePrompts.askChoice(AimogeChoiceRequest("aimoge-op-delete", "スレの1レス目", "", listOf("スレを閉じる", "1レス目を削除する"), "実行"))
         }
         waitFor("aimoge-op-delete-cancel")
         rule.onNodeWithTag("aimoge-op-delete-cancel").performClick()

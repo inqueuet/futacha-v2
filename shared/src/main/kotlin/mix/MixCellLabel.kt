@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.mix
 
+import com.valoser.futacha.shared.util.cutText
+
 /** 経過時間の短い表示：「12分」「3時間」「2日」。時刻が無い行は null（出さない）。推定の時刻には「約」を付ける。 */
 fun mixElapsedLabel(createdAtMillis: Long?, estimated: Boolean, nowMillis: Long): String? {
     val created = createdAtMillis ?: return null
@@ -15,7 +17,7 @@ fun mixElapsedLabel(createdAtMillis: Long?, estimated: Boolean, nowMillis: Long)
 /** セルの札：短い板名と経過時間。 */
 fun mixCellLabel(entry: MixEntry, nowMillis: Long): String {
     val elapsed = mixElapsedLabel(entry.createdAtMillis, entry.createdAtEstimated, nowMillis)
-    val name = entry.board.name.trim().take(6)
+    val name = entry.board.name.trim().cutText(6)
     return if (elapsed == null) name else "$name $elapsed"
 }
 

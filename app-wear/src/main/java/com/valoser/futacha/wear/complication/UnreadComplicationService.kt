@@ -1,5 +1,9 @@
 package com.valoser.futacha.wear.complication
 
+import com.valoser.futacha.shared.util.withinTimeFromTheCall
+import com.valoser.futacha.wear.sync.watchUnreadSummaryOfUnknownFreshness
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -25,10 +29,17 @@ class UnreadComplicationService : SuspendingComplicationDataSourceService() {
 
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationData? {
         if (request.complicationType != ComplicationType.SHORT_TEXT) return NoDataComplicationData()
-        val snapshot = withTimeoutOrNull(SNAPSHOT_LOAD_TIMEOUT_MILLIS) {
-            WatchSnapshotStore.getSnapshot(applicationContext)
-        } ?: WatchSnapshotStore.observe().value
-        val summary = watchUnreadSummary(snapshot, WatchClockOffsetStore.phoneNowMillis(this))
+        // Everything it reads, the snapshot and the clock offset, off the main thread and inside the one time limit
+        // (2026-12-15: the offset's file was read on the main thread, after the limit). Not read in time: the count in
+        // memory, said possibly old (its freshness is not known).
+        val read = withinTimeFromTheCall(Dispatchers.IO, SNAPSHOT_LOAD_TIMEOUT_MILLIS) {
+            WatchSnapshotStore.getSnapshot(applicationContext) to WatchClockOffsetStore.phoneNowMillis(applicationContext)
+        }
+        val summary = if (read != null) {
+            watchUnreadSummary(read.first ?: WatchSnapshotStore.observe().value, read.second)
+        } else {
+            watchUnreadSummaryOfUnknownFreshness(WatchSnapshotStore.observe().value)
+        }
         return buildUnreadComplication(this, summary, openAppIntent(this))
     }
 
@@ -42,11 +53,20 @@ class UnreadComplicationService : SuspendingComplicationDataSourceService() {
     }
 }
 
-/** "N" (or "N?" when the snapshot is old) with the unread icon; no data without a snapshot. */
+/**
+ * "N" (or "N?" when the snapshot is old) with the unread icon; no data without a snapshot. A count past
+ * [UNREAD_COMPLICATION_MAX_SHOWN] is "999+": the face's short text has room for a few characters only (the description
+ * read aloud says the whole number).
+ */
 internal fun unreadComplicationText(summary: WatchUnreadSummary): String? = when (summary) {
     WatchUnreadSummary.NoData -> null
-    is WatchUnreadSummary.Count -> if (summary.stale) "${summary.count}?" else "${summary.count}"
+    is WatchUnreadSummary.Count -> {
+        val count = if (summary.count > UNREAD_COMPLICATION_MAX_SHOWN) "$UNREAD_COMPLICATION_MAX_SHOWN+" else "${summary.count}"
+        if (summary.stale) "$count?" else count
+    }
 }
+
+internal const val UNREAD_COMPLICATION_MAX_SHOWN = 999
 
 /**
  * What TalkBack reads: the count in words, and a stale count said as possibly old instead of "12?" (audit D21).

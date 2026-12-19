@@ -95,7 +95,7 @@ class ToshiakiMhtInstrumentedTest {
                     insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L, snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey, revision = 1L, fetchedAtEpochMillis = 1L,
                     posts = listOf(

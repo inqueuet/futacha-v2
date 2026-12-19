@@ -9,6 +9,8 @@ import com.valoser.futacha.shared.repo.ConditionalThreadFetchResult
 import com.valoser.futacha.shared.network.HttpConditionalValidators
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repository.isSameSavedThreadIdentity
+import com.valoser.futacha.shared.repository.readRecoverableSavedThreadMetadata
+import com.valoser.futacha.shared.classic.isFallenSitePage
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.model.resolveHistoryReplyCount
@@ -155,18 +157,25 @@ internal fun resolveHistoryRefreshEntry(
  * refresh can ask for the page only if it changed. Process-local and bounded:
  * losing it only means one full fetch.
  */
+/**
+ * A page whose work is done: its validators (a later 304 means this same page) and the reply count it had. Kept only
+ * once nothing more is owed for the page (its save indexed, or none needed), so a 304 never skips a save still owed;
+ * the count lets a 304 put it back on a history row whose write was lost.
+ */
+internal data class HistoryDonePage(val validators: HttpConditionalValidators, val replyCount: Int)
+
 internal class HistoryThreadValidatorCache(private val maxEntries: Int = 1_024) {
     private val mutex = Mutex()
-    private val entries = LinkedHashMap<HistoryRefreshKey, HttpConditionalValidators>()
+    private val entries = LinkedHashMap<HistoryRefreshKey, HistoryDonePage>()
 
-    suspend fun get(key: HistoryRefreshKey): HttpConditionalValidators? = mutex.withLock {
+    suspend fun get(key: HistoryRefreshKey): HistoryDonePage? = mutex.withLock {
         entries.remove(key)?.also { entries[key] = it }
     }
 
-    suspend fun put(key: HistoryRefreshKey, validators: HttpConditionalValidators?) = mutex.withLock {
+    suspend fun put(key: HistoryRefreshKey, page: HistoryDonePage?) = mutex.withLock {
         entries.remove(key)
-        if (validators != null && !validators.isEmpty) {
-            entries[key] = validators
+        if (page != null && !page.validators.isEmpty) {
+            entries[key] = page
             while (entries.size > maxEntries) {
                 entries.remove(entries.keys.first())
             }
@@ -188,6 +197,8 @@ internal class HistoryRefreshRunProcessor(
     private val autoSaveCommitGate: suspend (commit: suspend () -> Unit) -> Boolean,
     private val skipThreadIds: MutableStateFlow<Map<HistoryRefreshKey, Long>>,
     private val refreshStartedAt: Long,
+    /** When the run read which history rows exist (see [HistoryRefreshAutoSaveLauncher.historyKnownSince]). */
+    private val historyKnownSince: Long,
     private val skipThreadTtlMillis: Long,
     private val fetchTimeoutMillis: Long,
     private val autoSaveThreadTimeoutMillis: Long,
@@ -216,11 +227,13 @@ internal class HistoryRefreshRunProcessor(
         autoSavedThreadRepository = autoSavedThreadRepository,
         fileSystem = autoSaveFileSystem,
         commitGate = autoSaveCommitGate,
+        historyKnownSince = historyKnownSince,
         autoSaveThreadTimeoutMillis = autoSaveThreadTimeoutMillis,
         autoSaveDeadline = autoSaveDeadline,
         maxAutoSavesPerRefresh = maxAutoSavesPerRefresh,
         stats = stats,
-        tag = tag
+        tag = tag,
+        rememberDonePage = threadValidators::put
     )
     private val missingEntryDependencies = HistoryRefreshMissingEntryDependencies(
         httpClient = httpClient,
@@ -305,11 +318,12 @@ internal class HistoryRefreshRunProcessor(
             stats.markAttempt()
             // Conditional only when an unchanged page needs nothing else: without an
             // auto-save, or to continue a partial one, the full page is needed.
-            val validators = if (entry.hasAutoSave && continuedIncompleteMediaCount == null) {
+            val donePage = if (entry.hasAutoSave && continuedIncompleteMediaCount == null) {
                 threadValidators.get(key)
             } else {
                 null
             }
+            val validators = donePage?.validators
             val fetched = withTimeoutOrNull(fetchTimeoutMillis) {
                 repository.getThreadIfModified(baseUrl, entry.threadId, validators)
             } ?: throw NetworkException("Thread fetch timed out for ${entry.threadId}")
@@ -321,6 +335,8 @@ internal class HistoryRefreshRunProcessor(
                     updates.put(
                         key,
                         entry.copy(
+                            // The page is the one whose work was done: its count, also where that row's write was lost.
+                            replyCount = maxOf(entry.replyCount, donePage?.replyCount ?: entry.replyCount),
                             lastConfirmedAliveEpochMillis = Clock.System.now().toEpochMilliseconds(),
                             isAutoRefreshDisabled = false,
                             threadStatus = entry.threadStatus?.copy(isDead = false)
@@ -328,11 +344,12 @@ internal class HistoryRefreshRunProcessor(
                     )
                     return
                 }
-                is ConditionalThreadFetchResult.Modified -> fetched.page.also { modifiedPage ->
-                    // Never answer a later refresh with 304 for a page that parsed empty.
-                    threadValidators.put(key, fetched.validators.takeIf { modifiedPage.posts.isNotEmpty() })
-                }
+                // The validators wait until the page's work is done (below): a 304 must not skip a save still owed.
+                is ConditionalThreadFetchResult.Modified -> fetched.page.also { threadValidators.put(key, null) }
             }
+            // あいもげ answers a fallen thread with its posts: the row takes them, but the thread is not alive (the
+            // screen's fetch already treats it so) and its refresh stops, as for a thread gone from the board.
+            val fallen = page.isFallenSitePage()
             val opPost = page.posts.firstOrNull()
             val resolvedTitle = resolveThreadTitle(opPost, entry.title)
             stats.markSuccess()
@@ -341,11 +358,11 @@ internal class HistoryRefreshRunProcessor(
                 titleImageUrl = opPost?.thumbnailUrl ?: entry.titleImageUrl,
                 boardName = page.boardTitle ?: entry.boardName.ifBlank { board?.name.orEmpty() },
                 replyCount = page.resolveHistoryReplyCount(entry.replyCount),
-                lastConfirmedAliveEpochMillis = Clock.System.now().toEpochMilliseconds(),
+                lastConfirmedAliveEpochMillis = if (fallen) entry.lastConfirmedAliveEpochMillis else Clock.System.now().toEpochMilliseconds(),
                 hasAutoSave = entry.hasAutoSave,
-                isAutoRefreshDisabled = false,
+                isAutoRefreshDisabled = fallen,
                 threadStatus = com.valoser.futacha.shared.classic.parseCompatThreadStatusFlags(page.deletedNotice).let { flags ->
-                    com.valoser.futacha.shared.model.ThreadStatus(false, flags.isIsolated, flags.isDeleted, flags.isAdminDeleted)
+                    com.valoser.futacha.shared.model.ThreadStatus(fallen, flags.isIsolated, flags.isDeleted, flags.isAdminDeleted)
                 }
             )
             updates.put(key, updatedEntry)
@@ -354,7 +371,9 @@ internal class HistoryRefreshRunProcessor(
             // refresh) nor replace a fuller save with an incomplete one.
             val replacesFullerSave = page.replacesFullerAutoSave(indexedAutoSave?.generation)
             val savesNewContent = !replacesFullerSave &&
-                shouldAutoSaveRefreshedEntry(entry, updatedEntry.replyCount)
+                autoSaveOwesThisPage(entry, page, indexedAutoSave, continuing = continuedIncompleteMediaCount != null)
+            val done = fetched.validators.takeIf { page.posts.isNotEmpty() && !fallen }
+                ?.let { HistoryDonePage(it, updatedEntry.replyCount) }
             if (!replacesFullerSave && (savesNewContent || continuedIncompleteMediaCount != null)) {
                 autoSaveLauncher.launch(
                     HistoryRefreshAutoSavePlan(
@@ -367,9 +386,12 @@ internal class HistoryRefreshRunProcessor(
                         isTruncated = page.isTruncated,
                         truncationReason = page.truncationReason,
                         continuedIncompleteMediaCount = continuedIncompleteMediaCount.takeUnless { savesNewContent },
-                        previousGeneration = indexedAutoSave?.generation
+                        previousGeneration = indexedAutoSave?.generation,
+                        donePageOnceIndexed = done
                     )
                 )
+            } else {
+                threadValidators.put(key, done)
             }
         } catch (e: CancellationException) {
             throw e
@@ -423,11 +445,28 @@ internal class HistoryRefreshRunProcessor(
         }.getOrDefault(IndexedAutoSave(null))
     }
 
-    private fun shouldAutoSaveRefreshedEntry(
+    /**
+     * Whether the saved generation is not this page: compared with the generation itself, never with the history row
+     * (whose count goes ahead even when the save found no slot, and stays the same through a deletion). The same count
+     * reads the generation's fingerprint from its metadata; one it cannot read, or one from before the fingerprint was
+     * kept, saves once more, unless the generation is being continued (the continuation saves the page as it is now).
+     */
+    private suspend fun autoSaveOwesThisPage(
         entry: ThreadHistoryEntry,
-        replyCount: Int
+        page: ThreadPage,
+        indexed: IndexedAutoSave?,
+        continuing: Boolean
     ): Boolean {
-        return !entry.hasAutoSave || replyCount != entry.replyCount
+        if (!entry.hasAutoSave || indexed == null) return true
+        // An unreadable index counts as a complete save, as before: only a new reply count saves.
+        val generation = indexed.generation ?: return page.resolveHistoryReplyCount(entry.replyCount) != entry.replyCount
+        if (page.posts.size != generation.postCount) return true
+        val storageId = generation.storageId ?: return true
+        val saved = autoSavedThreadRepository?.let { repository ->
+            runSuspendCatchingPreservingCancellation { repository.readRecoverableSavedThreadMetadata(storageId)?.contentFingerprint }
+                .getOrNull()
+        }
+        return if (saved == null) !continuing else saved != threadContentFingerprint(page.posts)
     }
 }
 
@@ -477,7 +516,7 @@ internal suspend fun bestEffortHistoryRefreshFlushOnAbort(
     tag: String
 ) {
     if (flush == null) return
-    val flushed = runCatching {
+    val flushed = runSuspendCatchingPreservingCancellation {
         withContext(NonCancellable) {
             withTimeout(abortFlushTimeoutMillis) {
                 flush(true)

@@ -27,15 +27,15 @@ internal class FtutterPreferenceWriter(
         run(key) { store(key, value) }
     }
 
-    fun edit(key: String, transform: (String?) -> String?) {
+    fun edit(key: String, transform: com.valoser.futacha.shared.classic.StoredEdit) {
         run(key) {
             val stored = load(key)
-            transform(stored)?.let { value ->
-                // A stored list that did not read whole (a draft that does not decode) is kept aside before it is
-                // written over: what did read goes on, the rest can be recovered. Each different such value has its
-                // own slot; with every slot taken the change is refused (and told through onFailure).
-                ftutterUnreadableAsideSlot(key, stored)?.let { slot -> store(slot, stored!!) }
-                store(key, value)
+            transform(stored)?.let { rewrite ->
+                // A stored list that did not read whole, as its own read says, is kept aside before it is written
+                // over: what did read goes on, the rest can be recovered. Each different such value has its own slot;
+                // with every slot taken the change is refused (and told through onFailure).
+                unreadableAsideSlot(key, stored, rewrite)?.let { slot -> store(slot, stored!!) }
+                store(key, rewrite.value)
             }
         }
     }
@@ -45,15 +45,15 @@ internal class FtutterPreferenceWriter(
      * at that moment and written together by [storeAll]. Returns once written; a failure is thrown to the caller (re-audit
      * L28: the import wrote beside this queue and could undo a read count written meanwhile).
      */
-    suspend fun editAllNow(edits: Map<String, (String?) -> String?>, storeAll: suspend (Map<String, String>) -> Unit) {
+    suspend fun editAllNow(edits: Map<String, com.valoser.futacha.shared.classic.StoredEdit>, storeAll: suspend (Map<String, String>) -> Unit) {
         withContext(NonCancellable) {
             mutex.withLock {
                 val asides = LinkedHashMap<String, String>()
                 val values = edits.mapNotNull { (key, transform) ->
                     val stored = load(key)
-                    transform(stored)?.let { value ->
-                        ftutterUnreadableAsideSlot(key, stored)?.let { slot -> asides[slot] = stored!! }
-                        key to value
+                    transform(stored)?.let { rewrite ->
+                        unreadableAsideSlot(key, stored, rewrite)?.let { slot -> asides[slot] = stored!! }
+                        key to rewrite.value
                     }
                 }.toMap()
                 // Written in the same go, so the value read whole or not is never lost between the two.
@@ -78,11 +78,8 @@ internal class FtutterPreferenceWriter(
         }
     }
 
-    /** Where [stored] is kept before it is written over, or null when it reads, is kept already or is not kept this way. */
-    private suspend fun ftutterUnreadableAsideSlot(key: String, stored: String?): String? =
-        if (stored == null || key != com.valoser.futacha.shared.classic.ftutter.FtutterKeys.DRAFTS || ftutterDraftsReadWhole(stored)) {
-            null
-        } else {
-            com.valoser.futacha.shared.classic.classicUnreadableAsideSlot(key, stored, load)
-        }
+    /** Where [stored] is kept before [rewrite] writes over it, or null when it read whole or is kept already. */
+    private suspend fun unreadableAsideSlot(key: String, stored: String?, rewrite: com.valoser.futacha.shared.classic.StoredRewrite): String? =
+        if (stored == null || !rewrite.keepsOldAside) null
+        else com.valoser.futacha.shared.classic.classicUnreadableAsideSlot(key, stored, load)
 }

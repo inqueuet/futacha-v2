@@ -33,9 +33,6 @@ import kotlinx.coroutines.launch
  * The one switch is the shared key [ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY]: only an explicit "ON" enables it,
  * the same in every mode.
  */
-internal fun viewedThreadArchiveReportDue(enabledPreference: String?, liveFetch: Boolean): Boolean =
-    enabledPreference == "ON" && liveFetch
-
 /**
  * Whether the page ふたちゃ accepted was read from the board just now: not the device's copy shown while it loads
  * ([isCachedPage]), not an archive's copy ([isArchived]), not a read-only file (an opened MHT, [staticView]) and not the
@@ -45,37 +42,33 @@ internal fun futachaArchiveReportLive(isCachedPage: Boolean, isArchived: Boolean
     !isCachedPage && !isArchived && !staticView && !restoring
 
 /**
- * Notes [threadUrl] in the outbox when [viewedThreadArchiveReportDue] says so; [onEnqueued] gets the number waiting to be
- * sent (the host schedules its sender). A store failure is only logged: reading the thread must not fail for this.
+ * Notes [threadUrl] in the outbox when it was read from the board just now ([liveFetch]) and the shared switch is on:
+ * the store takes the switch's ticket and checks it again in the transaction that notes, so a view the switch was turned
+ * off during (or off and on, or the reports erased) notes nothing. [onEnqueued] gets the number waiting to be sent (the
+ * host schedules its sender). A store failure is only logged: reading the thread must not fail for this.
  */
 internal suspend fun enqueueViewedThreadArchiveReport(
     store: ClassicStore,
     threadUrl: String,
-    enabledPreference: String?,
     liveFetch: Boolean,
     nowEpochMillis: Long,
     onEnqueued: ((Int) -> Unit)?
 ): Boolean {
-    if (!viewedThreadArchiveReportDue(enabledPreference, liveFetch)) return false
+    if (!liveFetch) return false
     var noted = false
-    runSuspendCatchingPreservingCancellation { store.enqueueArchiveReport(threadUrl, nowEpochMillis) }
+    runSuspendCatchingPreservingCancellation {
+        // Waits for the store's first load: before it, the switch is not known (and is not taken as on).
+        store.isLoaded.first { it }
+        val ticket = store.archiveReportTicket() ?: return@runSuspendCatchingPreservingCancellation null
+        store.enqueueArchiveReport(threadUrl, nowEpochMillis, ticket)
+    }
         .onSuccess { queued ->
+            if (queued == null) return@onSuccess
             noted = queued.inserted
             if (queued.inserted || queued.sendableCount > 0) onEnqueued?.invoke(queued.dueCount)
         }
         .onFailure { Logger.e("FutachaArchiveReport", "Failed to note a viewed thread", it) }
     return noted
-}
-
-/** The stored switch once the store has loaded ("OFF" = off); a failed read counts as off, so nothing is sent by mistake. */
-internal suspend fun storedArchiveReportSwitch(store: ClassicStore): String? = try {
-    store.isLoaded.first { it }
-    store.loadPreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY)
-} catch (cancelled: kotlinx.coroutines.CancellationException) {
-    throw cancelled
-} catch (error: Throwable) {
-    Logger.e("FutachaArchiveReport", "Failed to read the archive report switch", error)
-    "OFF"
 }
 
 /** The host's sender of the notes, handed down to ふたちゃ's thread screens through [FutachaSharedFeatures]. */
@@ -97,9 +90,8 @@ internal suspend fun FutachaSharedFeatures.noteViewedThreadForArchive(
 ): Boolean = enqueueViewedThreadArchiveReport(
     store = store,
     threadUrl = sourceUrl,
-    // Read from the store, not from the screen's copy of the settings: that copy is empty until loaded, and empty reads as
-    // "on", so a thread opened before the settings arrived was noted although the switch was off (audit L27).
-    enabledPreference = storedArchiveReportSwitch(store),
+    // The switch is read by the store, not from the screen's copy of the settings: that copy is empty until loaded, and
+    // empty read as "on", so a thread opened before the settings arrived was noted although the switch was off (audit L27).
     liveFetch = futachaArchiveReportLive(isCachedPage, isArchived, staticView, restoring),
     nowEpochMillis = nowEpochMillis,
     onEnqueued = archiveReport.onEnqueued

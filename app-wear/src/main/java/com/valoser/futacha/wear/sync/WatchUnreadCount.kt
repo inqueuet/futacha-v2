@@ -19,6 +19,10 @@ internal sealed interface WatchUnreadSummary {
     data class Count(val count: Int, val stale: Boolean) : WatchUnreadSummary
 }
 
+/** The count when the time could not be read in time: said possibly old, as its freshness is not known. */
+internal fun watchUnreadSummaryOfUnknownFreshness(snapshot: WatchSnapshot?): WatchUnreadSummary =
+    snapshot?.let { WatchUnreadSummary.Count(count = watchUnreadCount(it), stale = true) } ?: WatchUnreadSummary.NoData
+
 internal fun watchUnreadSummary(snapshot: WatchSnapshot?, nowMillis: Long): WatchUnreadSummary {
     snapshot ?: return WatchUnreadSummary.NoData
     val freshness = classifyWatchSnapshotFreshness(snapshot.generatedAtMillis, nowMillis)

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
 import com.valoser.futacha.shared.model.CatalogMode
@@ -127,7 +128,7 @@ internal fun buildAppStatePreferenceFlows(
             .map { raw -> sanitizeAppLockPasswordHash(raw) }
             .distinctUntilChanged(),
         lastUsedDeleteKey = storage.lastUsedDeleteKey
-            .map { raw -> raw?.take(8).orEmpty() }
+            .map { raw -> raw?.cutText(8).orEmpty() }
             .distinctUntilChanged(),
         catalogModes = storage.catalogModeMapJson
             .distinctUntilChanged()

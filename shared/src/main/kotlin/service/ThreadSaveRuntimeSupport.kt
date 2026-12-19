@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.lruMap
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 
@@ -71,11 +72,11 @@ internal fun resolveThreadSaveFileName(
         .takeIf { it.isNotBlank() }
     val safePostId = postId
         .sanitizeThreadSaveFileNameCandidate()
-        .take(48)
+        .cutText(48)
         .ifBlank { "post" }
     val safeExtension = extension
         .sanitizeThreadSaveFileNameCandidate()
-        .take(12)
+        .cutText(12)
         .ifBlank { "bin" }
     val fileName = candidate ?: "${safePostId}_${timestampMillis}.$safeExtension"
     val hasExtension = fileName.substringAfterLast('.', "").isNotBlank()
@@ -89,7 +90,7 @@ internal fun resolveThreadSaveFileName(
 private fun String.sanitizeThreadSaveFileNameCandidate(): String {
     return replace(THREAD_SAVE_INVALID_FILENAME_SEGMENT_REGEX, "_")
         .trim('.', '_', '-')
-        .take(THREAD_SAVE_MAX_FILENAME_LENGTH)
+        .cutText(THREAD_SAVE_MAX_FILENAME_LENGTH)
 }
 
 private const val THREAD_SAVE_MAX_FILENAME_LENGTH = 96

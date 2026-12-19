@@ -8,6 +8,9 @@ import com.valoser.futacha.shared.network.extractHttpBoardApiPostingWaitSeconds
 import com.valoser.futacha.shared.network.formatHttpBoardApiPostingWaitLabel
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.Waited
+import com.valoser.futacha.shared.util.withLockWithin
+import com.valoser.futacha.shared.util.withPermitWithin
 import com.valoser.futacha.shared.util.isWithinEpochInterval
 import com.valoser.futacha.shared.util.safeEpochElapsedMillis
 import com.valoser.futacha.shared.network.url.Url
@@ -95,18 +98,11 @@ internal suspend fun initializeDefaultBoardRepositoryCookies(
     try {
         val mutex = boardInitializationLock.mutex
         if (layoutIndependent && !forceSetup) {
-            var locked = false
-            val acquired = withTimeoutOrNull(maxSetupWaitMillis.coerceAtLeast(1L)) {
-                mutex.lock()
-                locked = true
-            } != null
-            if (!acquired) {
-                // The lock can be granted just as the timeout fires.
-                if (locked) mutex.unlock()
+            // Only waits for a setup in flight to end: the lock is given back at once.
+            if (mutex.withLockWithin(maxSetupWaitMillis) {} == Waited.GaveUp) {
                 Logger.w(logTag, "Cookie setup for board $board is still running; continuing without waiting")
                 return
             }
-            mutex.unlock()
             // The in-flight setup normally made the board usable meanwhile.
             if (!resolveDefaultBoardRepositoryCookieInitializationState(
                     initializedBoards = initializedBoards,
@@ -320,7 +316,7 @@ private suspend fun resolveDefaultBoardRepositoryPosttimeMillis(
 ): Long? {
     if (cookieRepository == null) return null
     val boardUrl = runCatching { Url(board) }.getOrNull()
-    return cookieRepository.listCookies()
+    return cookieRepository.requestCookies()
         .asSequence()
         .filter { it.name == "posttime" }
         .filter { boardUrl == null || it.matchesDefaultBoardRepositoryCookieScope(boardUrl) }
@@ -367,22 +363,7 @@ internal suspend fun <T> runDefaultBoardRepositoryHelperWithPermit(
     // missing network attempt and causes unstable retry/cache behavior. Keep
     // the caller's timeout semantics while allowing a small scheduling window.
     val effectiveFetchTimeoutMillis = fetchTimeoutMillis.coerceAtLeast(25L)
-    // The timeout can fire after acquire() has returned but before the block completes;
-    // track the permit separately so it is released instead of shrinking the semaphore.
-    var permitHeld = false
-    val acquired = withTimeoutOrNull(semaphoreTimeoutMillis.coerceAtLeast(1L)) {
-        semaphore.acquire()
-        permitHeld = true
-        true
-    } == true
-    if (!acquired) {
-        if (permitHeld) {
-            semaphore.release()
-        }
-        return DefaultBoardRepositoryHelperFetchResult(value = null, timedOut = true)
-    }
-
-    return try {
+    val waited = semaphore.withPermitWithin(semaphoreTimeoutMillis) {
         var completed = false
         val value = withTimeoutOrNull(effectiveFetchTimeoutMillis) {
             val fetched = fetch()
@@ -393,8 +374,10 @@ internal suspend fun <T> runDefaultBoardRepositoryHelperWithPermit(
             value = value,
             timedOut = !completed
         )
-    } finally {
-        semaphore.release()
+    }
+    return when (waited) {
+        is Waited.Ran -> waited.value
+        Waited.GaveUp -> DefaultBoardRepositoryHelperFetchResult(value = null, timedOut = true)
     }
 }
 

@@ -16,7 +16,7 @@ class TextSpeakerFallbackNoticeTest {
                 f.speaker.configure(f.voiceSettings)
                 f.speaker.prepare()
                 assertNotNull(f.runtime.notice.value)
-                f.runtime.clearNotice() // The notice host expires the first notice.
+                f.runtime.notice.value?.let(f.runtime::clearNotice) // The notice host expires the first notice.
                 repeat(3) { f.speaker.speak("本文$it") }
                 assertEquals(3, f.backend.spoken)
                 assertNull(f.runtime.notice.value)
@@ -30,7 +30,7 @@ class TextSpeakerFallbackNoticeTest {
             f.speaker.configure(f.voiceSettings)
             f.speaker.speak("最初")
             assertNotNull(f.runtime.notice.value)
-            f.runtime.clearNotice()
+            f.runtime.notice.value?.let(f.runtime::clearNotice)
             f.speaker.stop()
             f.speaker.speak("次の読み上げ")
             assertNull(f.runtime.notice.value)
@@ -43,7 +43,7 @@ class TextSpeakerFallbackNoticeTest {
         try {
             f.speaker.configure(f.voiceSettings)
             f.speaker.speak("最初")
-            f.runtime.clearNotice()
+            f.runtime.notice.value?.let(f.runtime::clearNotice)
             f.speaker.interrupt()
             f.speaker.configure(f.voiceSettings.copy(rate = 1.5f))
             f.speaker.speak("移動後")
@@ -60,7 +60,7 @@ class TextSpeakerFallbackNoticeTest {
             f.speaker.configure(f.voiceSettings)
             f.speaker.speak("ずんだもんの代替")
             assertNotNull(f.runtime.notice.value)
-            f.runtime.clearNotice()
+            f.runtime.notice.value?.let(f.runtime::clearNotice)
             f.speaker.configure(SpeechSettings())
             f.speaker.speak("端末の音声")
             assertNull(f.runtime.notice.value)
@@ -87,7 +87,7 @@ class TextSpeakerFallbackNoticeTest {
             override val available = available
             override val unavailableReason = "test unsupported"
             override fun directory(): Path = root
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack): VoiceNativeSession = error("must not load native voice")
             override fun createPlayer(): VoicePcmPlayer = error("must not play audio")
         }

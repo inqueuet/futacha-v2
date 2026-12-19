@@ -30,11 +30,14 @@ class OpenAiAnalysisCacheTest {
 
     @AfterTest fun close() = database.close()
 
-    private class Storage(var legacy: String?, val failDelete: Boolean = false) : AiConnectionStorage {
+    private class Storage(var legacy: String?, val failDelete: Boolean = false, var failReads: Int = 0) : AiConnectionStorage {
         var deletes = 0
         override fun read(): String? = null
         override fun write(value: String) = Unit
-        override fun readLegacyCache(): String? = legacy
+        override fun readLegacyCache(): String? {
+            if (failReads > 0) { failReads--; error("the old file could not be read") }
+            return legacy
+        }
         override fun deleteLegacyCache() {
             deletes++
             if (failDelete) error("killed before the delete") else legacy = null
@@ -52,42 +55,51 @@ class OpenAiAnalysisCacheTest {
             "stale" to AiCachedResult(now - 90_000_000, JsonPrimitive("too old")),
         ))
         val cache = cache(storage)
-        assertEquals(JsonPrimitive("kept"), cache.get("fresh"))
-        assertNull(cache.get("stale"))
+        assertEquals(JsonPrimitive("kept"), cache.read("fresh") { it })
+        assertNull(cache.read("stale") { it })
         assertNull(storage.legacy)
         assertNull(room.get("stale"), "a result over a day old is not taken in")
         // A new cache over the same table reads it without the file.
-        assertEquals(JsonPrimitive("kept"), cache(Storage(null)).get("fresh"))
+        assertEquals(JsonPrimitive("kept"), cache(Storage(null)).read("fresh") { it })
     }
 
     @Test fun anImportCutOffBeforeTheDeleteChangesNothingWhenRunAgain() = runBlocking {
         val legacy = legacyJson("a" to AiCachedResult(now - 1_000, JsonPrimitive("old value")))
         val cut = Storage(legacy, failDelete = true)
         val first = cache(cut)
-        assertEquals(JsonPrimitive("old value"), first.get("a"))
+        assertEquals(JsonPrimitive("old value"), first.read("a") { it })
         first.put("a", JsonPrimitive("new value"))       // a newer result after the import, before the crash
         // The next start finds the file still there and takes it in again: the newer value stays.
         val again = Storage(legacy)
-        assertEquals(JsonPrimitive("new value"), cache(again).get("a"))
+        assertEquals(JsonPrimitive("new value"), cache(again).read("a") { it })
         assertNull(again.legacy)
+    }
+
+    /** A read of the old file that fails leaves it to the next use, not to the next start (2026-12-15). */
+    @Test fun anOldFileThatCouldNotBeReadIsTakenInByTheNextUse() = runBlocking {
+        val storage = Storage(legacyJson("a" to AiCachedResult(now - 1_000, JsonPrimitive("old value"))), failReads = 1)
+        val cache = cache(storage)
+        assertNull(cache.read("a") { it }, "the use whose read failed finds nothing")
+        assertEquals(JsonPrimitive("old value"), cache.read("a") { it }, "the next use takes the old file in")
+        assertNull(storage.legacy)
     }
 
     @Test fun aDamagedOldFileIsDroppedAndTheCacheWorks() = runBlocking {
         val storage = Storage("{not json")
         val cache = cache(storage)
-        assertNull(cache.get("x"))
+        assertNull(cache.read("x") { it })
         assertNull(storage.legacy)
         cache.put("x", JsonPrimitive(1))
-        assertEquals(JsonPrimitive(1), cache.get("x"))
+        assertEquals(JsonPrimitive(1), cache.read("x") { it })
     }
 
     @Test fun aResultLivesADay() = runBlocking {
         val cache = cache(Storage(null))
         cache.put("k", JsonPrimitive("v"))
         now += 86_400_000L
-        assertEquals(JsonPrimitive("v"), cache.get("k"))
+        assertEquals(JsonPrimitive("v"), cache.read("k") { it })
         now += 1
-        assertNull(cache.get("k"))
+        assertNull(cache.read("k") { it })
         assertNull(room.get("k"), "an expired result is removed")
     }
 
@@ -107,7 +119,7 @@ class OpenAiAnalysisCacheTest {
         val storage = Storage(null)
         val cache = OpenAiAnalysisCache(storage, { null }, { now })
         cache.put("k", JsonPrimitive("v"))
-        assertEquals(JsonPrimitive("v"), cache.get("k"))
+        assertEquals(JsonPrimitive("v"), cache.read("k") { it })
         assertFalse(storage.deletes == 0, "the old file is still looked for")
     }
 }

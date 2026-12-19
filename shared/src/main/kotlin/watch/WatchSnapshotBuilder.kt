@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.watch
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -17,7 +20,7 @@ private const val DEFAULT_MAX_WATCH_WORD_LENGTH = 40
 private const val DEFAULT_MAX_PREVIEW_POSTS = WATCH_SNAPSHOT_MAX_PREVIEW_POSTS_PER_THREAD
 private const val DEFAULT_MAX_PREVIEW_TEXT_LENGTH = 140
 
-private val WATCH_WHITESPACE_REGEX = Regex("\\s+")
+private val WATCH_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}+")
 
 class WatchSnapshotBuilder(
     private val maxThreads: Int = DEFAULT_MAX_THREADS,
@@ -61,7 +64,10 @@ class WatchSnapshotBuilder(
                 val board = boardById[entry.boardId]
                 val key = entry.toWatchThreadKey()
                 val replyCount = entry.replyCount.coerceAtLeast(0)
-                val previousReplyCount = previousReplyCounts[key]?.coerceAtLeast(0)
+                // What the phone read since counts as read too: the watch takes this count as its new baseline when the
+                // thread was opened on the phone, and the count it last took (the watch's acknowledgement) was older.
+                val readOnPhone = entry.lastViewedSnapshot?.postCount?.coerceIn(0, replyCount)
+                val previousReplyCount = previousReplyCounts[key]?.coerceAtLeast(0)?.let { acked -> maxOf(acked, readOnPhone ?: 0) }
                 val newReplyCount = previousReplyCount
                     ?.let {
                         (replyCount.toLong() - it.toLong())
@@ -120,8 +126,9 @@ internal fun List<Post>.toWatchPreviewPosts(
     if (maxPosts <= 0) return emptyList()
     val previews = ArrayList<WatchPostPreview>(maxPosts)
     for (post in asReversed()) {
-        if (post.isDeleted) continue
-        val text = post.messageHtml.toWatchPlainText(maxTextLength)
+        // A deleted or isolated post is not previewed (the screens hide or mark them); hidden text is marked.
+        if (post.isDeleted || post.isIsolated) continue
+        val text = postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toWatchPlainText(maxTextLength)
         if (text.isBlank()) continue
         previews += WatchPostPreview(
             postId = post.id,
@@ -142,7 +149,7 @@ internal fun String.toWatchPlainText(maxLength: Int): String {
         .toInt()
     val normalized = stripHtmlTagsLinear(
         replaceHtmlBreakTags(
-            take(maxSourceChars),
+            cutText(maxSourceChars),
             lineBreakReplacement = " ",
             paragraphReplacement = " "
         )
@@ -151,7 +158,7 @@ internal fun String.toWatchPlainText(maxLength: Int): String {
         .replace(WATCH_WHITESPACE_REGEX, " ")
         .trim()
     if (normalized.length <= maxLength) return normalized
-    return normalized.take(maxLength).trimEnd() + "..."
+    return normalized.cutText(maxLength).trimEnd() + "..."
 }
 
 private const val WATCH_PLAIN_TEXT_MIN_SOURCE_CHARS = 4 * 1024
@@ -169,9 +176,9 @@ private fun normalizeWatchWords(
     return watchWords
         .asSequence()
         .mapNotNull { word ->
-            word.take(maxWordSourceChars)
+            word.cutText(maxWordSourceChars)
                 .trim()
-                .take(maxWordLength)
+                .cutText(maxWordLength)
                 .takeIf { it.isNotBlank() }
                 ?.lowercase()
         }
@@ -186,15 +193,8 @@ private fun String.matchesAnyWatchWord(normalizedWatchWords: List<String>): Bool
     return normalizedWatchWords.any { target.contains(it) }
 }
 
-private fun String.decodeWatchHtmlEntities(): String {
-    return replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-        .replace("&#12288;", " ")
-}
+/** Decoded once by the shared decoder (see [com.valoser.futacha.shared.parser.HtmlEntityDecoder]): "&amp;lt;" stays "&lt;". */
+private fun String.decodeWatchHtmlEntities(): String = com.valoser.futacha.shared.parser.HtmlEntityDecoder.decode(this)
 
 @OptIn(ExperimentalTime::class)
 private fun currentEpochMillis(): Long = Clock.System.now().toEpochMilliseconds()

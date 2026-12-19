@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutTextEnd
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
@@ -11,13 +15,20 @@ private const val POST_MODERATION_MAX_BODY_CHARS = 800
 private const val POST_MODERATION_MAX_REASON_CHARS = 80
 private const val POST_MODERATION_MAX_SOURCE_CHARS = 3_000
 private const val TARGET_MARKER = "判定対象（投稿番号\t本人の本文）:"
-private val moderationWhitespaceRegex = Regex("\\s+")
-private val moderationUrlRegex = Regex("""https?://\S+|www\.\S+""", RegexOption.IGNORE_CASE)
-private val moderationResponseRegex = Regex("""^(\d+)\s+(HIDE|KEEP|UNCERTAIN)(?:\s+(.+))?$""", RegexOption.IGNORE_CASE)
+private val moderationWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
+private val moderationUrlRegex = Regex("""https?://\P{IsWhite_Space}+|www\.\P{IsWhite_Space}+""", RegexOption.IGNORE_CASE)
+private val moderationResponseRegex = Regex("""^(\p{Nd}+)\p{IsWhite_Space}+(HIDE|KEEP|UNCERTAIN)(?:\p{IsWhite_Space}+(.+))?$""", RegexOption.IGNORE_CASE)
 
-/** Quotes are removed before inference, including escaped and full-width quote prefixes. */
-internal fun buildPostModerationBody(messageHtml: String): String = stripHtmlTagsLinear(
-    replaceHtmlBreakTags(messageHtml.take(24_000), lineBreakReplacement = "\n", paragraphReplacement = "\n")
+/**
+ * Quotes are removed before inference, including escaped and full-width quote prefixes. The body may go to an outside AI,
+ * so its hidden text is marked here, for every caller.
+ */
+internal fun buildPostModerationBody(body: String): String = stripHtmlTagsLinear(
+    replaceHtmlBreakTags(
+        postBodyHtmlFor(body, PostTextUse.LEAVES_THE_SCREEN).cutText(24_000),
+        lineBreakReplacement = "\n",
+        paragraphReplacement = "\n"
+    )
 ).decodeBasicHtmlEntities().lineSequence().map { it.trim() }
     .filterNot { it.startsWith('>') || it.startsWith('＞') }
     .map { it.replace(moderationUrlRegex, " ").replace(moderationWhitespaceRegex, " ").trim() }
@@ -26,13 +37,19 @@ internal fun buildPostModerationBody(messageHtml: String): String = stripHtmlTag
 private fun String.boundedModerationText(limit: Int): String {
     if (length <= limit) return this
     val marker = "［中略］"
-    if (limit <= marker.length) return take(limit)
+    if (limit <= marker.length) return cutText(limit)
     val head = (limit - marker.length) * 2 / 3
-    return take(head) + marker + takeLast(limit - marker.length - head)
+    return cutText(head) + marker + cutTextEnd(limit - marker.length - head)
 }
 
-private fun sourceLines(posts: List<Post>): List<String> = posts.filterNot { it.isDeleted }
+/**
+ * The posts a moderation judges: not deleted, with a post number. The model's judge and the local copy-paste check read
+ * this one set, so a deleted post (its body still there) never makes a later visible one a repeat of it.
+ */
+internal fun moderationTargetPosts(posts: List<Post>): List<Post> = posts.filterNot { it.isDeleted }
     .filter { it.id.isNotEmpty() && it.id.all(Char::isDigit) }
+
+private fun sourceLines(posts: List<Post>): List<String> = moderationTargetPosts(posts)
     .mapNotNull { post -> buildPostModerationBody(post.messageHtml).takeIf { it.isNotBlank() }?.let { "${post.id}\t$it" } }
 
 fun buildPostModerationSourceText(input: PostModerationInput): String = sourceLines(input.posts).joinToString("\n")
@@ -43,7 +60,7 @@ internal fun buildPostModerationSourceChunks(
     maxChunkChars: Int = POST_MODERATION_MAX_SOURCE_CHARS
 ): List<String> {
     val limit = maxChunkChars.coerceAtLeast(64)
-    val prefix = input.contextText.take((limit / 3 - 48).coerceIn(0, 950)).takeIf { it.isNotBlank() }
+    val prefix = input.contextText.cutText((limit / 3 - 48).coerceIn(0, 950)).takeIf { it.isNotBlank() }
         ?.let { "参考情報（判定しない）:\n$it\n$TARGET_MARKER\n" }.orEmpty()
     val chunks = mutableListOf<String>()
     val rows = mutableListOf<String>()
@@ -76,7 +93,7 @@ fun parsePostModerationResponse(response: String): Map<String, PostModerationRes
         val hide = decision.equals("HIDE", true)
         if (decision.equals("UNCERTAIN", true) || (hide && rawReason.isBlank())) return@forEach
         val reason = rawReason.replace(moderationWhitespaceRegex, " ").trim().let {
-            if (it.length <= POST_MODERATION_MAX_REASON_CHARS) it else it.take(POST_MODERATION_MAX_REASON_CHARS - 1).trimEnd() + "…"
+            if (it.length <= POST_MODERATION_MAX_REASON_CHARS) it else it.cutText(POST_MODERATION_MAX_REASON_CHARS - 1).trimEnd() + "…"
         }
         results[id] = PostModerationResult(id, hide, if (hide) reason else null)
     }
@@ -98,12 +115,12 @@ internal class LocalModerationContext(private val title: String?, private val po
             posts.subList((index - 2).coerceAtLeast(0), index)
         }
         return buildList {
-            title?.replace(moderationWhitespaceRegex, " ")?.take(120)?.let { add("スレ題: $it") }
+            title?.replace(moderationWhitespaceRegex, " ")?.cutText(120)?.let { add("スレ題: $it") }
             (posts.take(1) + preceding).distinctBy { it.id }.filterNot { it.id in targetIds || it.isDeleted }.forEach {
                 val body = buildPostModerationBody(it.messageHtml).boundedModerationText(160)
                 if (body.isNotBlank()) add("参考 No.${it.id}: $body")
             }
-        }.joinToString("\n").take(1_000)
+        }.joinToString("\n").cutText(1_000)
     }
     fun batches(threadId: String, targets: List<Post>): List<PostModerationInput> {
         // Reserve space for context; short replies share one request, long replies use smaller batches.

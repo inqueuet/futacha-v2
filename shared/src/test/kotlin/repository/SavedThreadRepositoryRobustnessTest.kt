@@ -109,7 +109,7 @@ abstract class SavedThreadRepositoryRobustnessCases {
         val files = InMemoryFileSystem()
         val repository = SavedThreadRepository(files, baseDirectory = "saved_threads")
         listOf("1", "2", "3").forEach { id ->
-            repository.addThreadToIndex(savedThread(id)).getOrThrow()
+            repository.addThreadToIndex(savedThread(id), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             files.writeString(
                 "saved_threads/${buildThreadStorageId("b", id)}/metadata.json",
                 json.encodeToString(metadata(id))
@@ -137,7 +137,7 @@ abstract class SavedThreadRepositoryRobustnessCases {
         repository.purgeIndexedThreadsStorage(identities).getOrThrow()
         // A save of thread 1 that started before the deletion (savedAt 100) finishes now.
         // The save is turned down (a failure the saver reports), and its copy is not indexed.
-        assertTrue(repository.addThreadToIndex(savedThread("1")).isFailure)
+        assertTrue(repository.addThreadToIndex(savedThread("1"), startedAtMillis = Long.MAX_VALUE).isFailure)
         assertEquals(emptyList(), repository.getAllThreads().map { it.threadId })
     }
 }
@@ -164,15 +164,15 @@ class SavedThreadRepositoryRobustnessTest : SavedThreadRepositoryRobustnessCases
     fun indexIsNotReplacedByAnEmptyOneWhenTheDocumentTreeCannotAnswerRightNow() = runBlocking {
         val files = FlakyTreeFileSystem(InMemoryFileSystem())
         val writer = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
-        writer.addThreadToIndex(savedThread("1")).getOrThrow()
-        writer.addThreadToIndex(savedThread("2")).getOrThrow()
+        writer.addThreadToIndex(savedThread("1"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        writer.addThreadToIndex(savedThread("2"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val before = files.readString(tree, "index.json").getOrThrow()
 
         // A fresh instance has no cached index; the provider reports index.json as absent.
         files.hideIndexFromExists = true
         val reader = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
         assertFailsWith<IllegalStateException> { reader.loadIndex() }
-        assertTrue(reader.addThreadToIndex(savedThread("3")).isFailure)
+        assertTrue(reader.addThreadToIndex(savedThread("3"), startedAtMillis = Long.MAX_VALUE).isFailure)
 
         files.hideIndexFromExists = false
         assertEquals(before, files.readString(tree, "index.json").getOrThrow())
@@ -185,10 +185,10 @@ class SavedThreadRepositoryRobustnessTest : SavedThreadRepositoryRobustnessCases
         files.failListing = true
         val repository = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = tree)
         assertFailsWith<IllegalStateException> { repository.loadIndex() }
-        assertTrue(repository.addThreadToIndex(savedThread("1")).isFailure)
+        assertTrue(repository.addThreadToIndex(savedThread("1"), startedAtMillis = Long.MAX_VALUE).isFailure)
 
         files.failListing = false
-        repository.addThreadToIndex(savedThread("1")).getOrThrow()
+        repository.addThreadToIndex(savedThread("1"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals(listOf("1"), repository.getAllThreads().map { it.threadId })
     }
 
@@ -204,7 +204,7 @@ class SavedThreadRepositoryRobustnessTest : SavedThreadRepositoryRobustnessCases
         files.writeString(other, "unrelated.txt", "x").getOrThrow()
         val withFolders = SavedThreadRepository(files, baseDirectory = "ignored", baseSaveLocation = other)
         assertTrue(withFolders.loadIndex().threads.isEmpty())
-        withFolders.addThreadToIndex(savedThread("1")).getOrThrow()
+        withFolders.addThreadToIndex(savedThread("1"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals(listOf("1"), withFolders.getAllThreads().map { it.threadId })
     }
 

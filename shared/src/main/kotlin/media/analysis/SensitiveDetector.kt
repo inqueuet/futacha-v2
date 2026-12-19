@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.media.analysis
 
+import com.valoser.futacha.shared.util.keepOpened
+import com.valoser.futacha.shared.util.closeEach
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.*
@@ -72,16 +74,16 @@ internal class SensitiveDetector internal constructor(
         if (!closed.compareAndSet(false, true)) return
         active.value?.cancel()
         // CPU runtime pins in-flight tensors; destruction is deferred until its run exits.
-        runtime.close(); output.close(); input.close()
+        closeEach({ runtime.close() }, { output.close() }, { input.close() })
     }
 
     companion object {
         /** Missing models stay missing. Only the explicit model-install UI may download them. */
         suspend fun open(model: DetectorModel, store: ModelStore, gate: MediaFeatureGate, permit: MediaFeaturePermit,
             backend: () -> CpuInferenceBackend? = CpuInferenceBackends::current): SensitiveDetector {
-            var undelivered: SensitiveDetector? = null
-            try {
-                return withContext(AppDispatchers.io) {
+            // Kept the moment it exists: a cancel as the wait returns, or a check after it, closes it once.
+            return checkNotNull(keepOpened<SensitiveDetector>(close = { it.close() }) {
+                withContext(AppDispatchers.io) {
                     require(permit.feature == MediaFeature.IMAGE_EDITOR || permit.feature == MediaFeature.VIDEO_EDITOR)
                     if (!gate.isCurrent(permit)) throw CancellationException("編集機能は無効になりました")
                     val runtimes = requireCpuInferenceBackend(backend())
@@ -95,16 +97,15 @@ internal class SensitiveDetector internal constructor(
                         check(runtime.inputNames == setOf("images") && runtime.outputNames == setOf("output0")) { "検出モデルの入出力が一致しません" }
                         input = runtimes.createTensor(listOf(1, 3, model.edge.toLong(), model.edge.toLong()))
                         output = runtimes.createTensor(listOf(1, (4 + model.classes).toLong(), model.candidates.toLong()))
-                        SensitiveDetector(model, gate, permit, runtime, input, output).also { undelivered = it }
+                        keep(SensitiveDetector(model, gate, permit, runtime, input, output))
                     } catch (failure: Throwable) {
                         output?.close(); input?.close(); runtime.close(); throw failure
                     }
                 }.also {
                     currentCoroutineContext().ensureActive()
                     it.checkAllowed()
-                    undelivered = null
                 }
-            } finally { undelivered?.close() }
+            })
         }
     }
 }

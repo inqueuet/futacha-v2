@@ -12,10 +12,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -24,8 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.ai.ThreadSummary
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 
 internal sealed interface ThreadSummaryUiState {
     data object Loading : ThreadSummaryUiState
@@ -59,13 +55,7 @@ internal fun ThreadSummaryCard(
                         "要約を整形中"
                     )
                 }
-                var statusIndex by remember { mutableIntStateOf(0) }
-                LaunchedEffect(Unit) {
-                    while (isActive) {
-                        delay(1_200L)
-                        statusIndex = (statusIndex + 1) % statusMessages.size
-                    }
-                }
+                val statusIndex = com.valoser.futacha.shared.ui.rememberTicksWhileShown(1_200L) % statusMessages.size
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

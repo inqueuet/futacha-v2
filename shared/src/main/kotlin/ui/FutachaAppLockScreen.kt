@@ -212,7 +212,7 @@ internal fun FutachaAppLockScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
-                    onClick = ::submit,
+                    onClick = { submit() },
                     enabled = input.isNotBlank() && !isTemporarilyLocked && !isChecking,
                     modifier = Modifier.fillMaxWidth()
                 ) {

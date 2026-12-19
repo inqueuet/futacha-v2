@@ -18,7 +18,7 @@ class FtutterBackupDraftMergeTest {
         // the real candidate also needs the non-empty comment field's syntax.
         val unitCandidate = encodeFtutterDraftsForStore(current + (key to FtutterDraft(comment = "x")))
         val remaining = FTUTTER_DRAFT_STORE_MAX_CHARS - unitCandidate.length + 1
-        assertTrue(remaining in 1 until FTUTTER_DRAFT_MAX_COMMENT_CHARS)
+        assertTrue(remaining in 1 until 4_000)
         val fitting = mapOf(key to FtutterDraft(comment = "x".repeat(remaining)))
         assertEquals(FTUTTER_DRAFT_STORE_MAX_CHARS, encodeFtutterDraftsForStore(current + fitting).length,
             "fixture must occupy the exact encoded budget")
@@ -59,7 +59,7 @@ class FtutterBackupDraftMergeTest {
         writer.save(FtutterKeys.DRAFTS, encodeFtutterDraftsForStore(latest))
         var actual: FtutterDraftImport? = null
         writer.editAllNow(mapOf(FtutterKeys.DRAFTS to { raw: String? ->
-            ftutterMergeImportedDrafts(raw, imported).also { actual = it }.encoded
+            com.valoser.futacha.shared.classic.StoredRewrite.from(readFtutterDrafts(raw), ftutterMergeImportedDrafts(raw, imported).also { actual = it }.encoded)
         })) { values -> stored = values.getValue(FtutterKeys.DRAFTS) }
         assertEquals(latest + ("res:new" to FtutterDraft(comment = "import")), parseFtutterDrafts(stored))
         assertEquals(1, actual?.rejected)

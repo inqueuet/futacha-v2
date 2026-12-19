@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.picker
 
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES
 import com.valoser.futacha.shared.util.detectCompatPostImageFormat
@@ -85,8 +87,12 @@ internal suspend fun readClipboardImage(context: Context): ImageData {
     }
     if (uris.isEmpty()) error("コピーされた画像がありません。画像そのものをコピーしてから貼り付けてください")
     return withContext(Dispatchers.IO) {
-        // Every item with an address is a candidate, pictures first (audit 62); the first that reads as one wins.
-        val types = uris.map { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull() }
+        // Every item with an address is a candidate, pictures first; the first that reads as one wins. The types are asked
+        // all at once, each on a worker of its own within one limit: an app that does not answer for one item no longer
+        // holds the others, and its item counts as of no known type.
+        val types = kotlinx.coroutines.coroutineScope {
+            uris.map { uri -> async { com.valoser.futacha.shared.util.outsideType(context.contentResolver, uri) } }.awaitAll()
+        }
         var firstFailure: Exception? = null
         for (index in clipboardImageCandidateOrder(types)) {
             try {

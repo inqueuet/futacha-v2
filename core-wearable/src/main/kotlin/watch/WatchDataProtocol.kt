@@ -9,6 +9,22 @@ const val WATCH_COMMAND_PATH = "/futacha/command"
 const val WATCH_READ_ALOUD_STATUS_PATH = "/futacha/read_aloud_status"
 const val WATCH_ALERT_PATH = "/futacha/watch_alert"
 /**
+ * Watch to phone message: the watch shows its own alert for [WatchAlert.alertId] (the payload, UTF-8). Sent only once
+ * the system shows the alert, not when it took the post: the phone keeps its own alert off the watch only while every
+ * watch it sent to says so. An older watch app never sends it, and the phone's alert is bridged to it as well.
+ */
+const val WATCH_ALERT_SHOWN_PATH = "/futacha/watch_alert_shown"
+/**
+ * Phone to watch message: the app lock is set, so the watch's alerts detected up to the phone clock in the payload
+ * (decimal milliseconds, UTF-8) show no boards or titles: those shown become count-only, and one arriving later is
+ * posted count-only. A newer alert (detected after it) means the lock was taken off since.
+ */
+const val WATCH_TITLES_HIDDEN_PATH = "/futacha/titles_hidden"
+const val WATCH_TITLES_HIDDEN_MAX_BYTES = 32
+
+/** An alert id is a UUID (36 bytes); anything longer is not one. */
+const val WATCH_ALERT_ID_MAX_BYTES = 64
+/**
  * Phone to watch message. Answers a snapshot request with the phone clock (so the watch can
  * estimate its own clock offset) and tells the watch when the phone cannot serve it.
  */
@@ -152,7 +168,8 @@ fun WatchSnapshot.hasValidTransportShape(): Boolean {
         return false
     }
     return unreadTotal == watchUnreadTotal(threads) &&
-        watchMatchTotal == threads.count { it.isWatchWordMatch }
+        watchMatchTotal == threads.count { it.isWatchWordMatch } &&
+        watchList?.hasValidShape() != false
 }
 
 /** Sent by the phone as the [WATCH_PHONE_STATUS_PATH] message. New fields must stay optional. */
@@ -214,17 +231,33 @@ fun estimateWatchClockOffsetMillis(
 }
 
 /**
- * The offset to add to the watch clock, or null when none was learned or it is too old to trust
- * (the learned time is ahead of the watch clock, or older than [WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS]).
+ * A reading of the watch's clocks at one moment: the wall clock (UTC milliseconds, so a time zone change does not move
+ * it), the time since boot (elapsedRealtime, which no setting moves), and which boot it is (Settings.Global.BOOT_COUNT;
+ * null when it cannot be read).
+ */
+data class WatchClockReading(val wallMillis: Long, val elapsedMillis: Long, val bootCount: Int?)
+
+/** How far the wall clock may move apart from the time since boot (small corrections) before an offset is relearned. */
+const val WATCH_CLOCK_JUMP_TOLERANCE_MILLIS = 10_000L
+
+/**
+ * The offset to add to the watch clock, or null when none was learned or it is no longer to be trusted: learned on
+ * another boot, older than [WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS] by the time since boot, or the wall clock moved apart
+ * from the time since boot since then (2026-12-15: a watch 5 minutes slow learned +5 minutes; when its own clock was
+ * then set right, the age still looked valid and the 5 minutes were added twice until the next sample). A record
+ * without the time since boot ([learnedAt] null, written before this check) is not trusted.
  */
 fun resolveWatchClockOffsetMillis(
     learnedOffsetMillis: Long?,
-    learnedAtWatchMillis: Long,
-    watchNowMillis: Long
+    learnedAt: WatchClockReading?,
+    now: WatchClockReading
 ): Long? {
-    if (learnedOffsetMillis == null || learnedAtWatchMillis <= 0L) return null
-    val ageMillis = watchNowMillis - learnedAtWatchMillis
-    if (ageMillis !in 0L..WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS) return null
+    if (learnedOffsetMillis == null || learnedAt == null || learnedAt.wallMillis <= 0L) return null
+    if (learnedAt.bootCount != null && now.bootCount != null && learnedAt.bootCount != now.bootCount) return null
+    val elapsedAge = now.elapsedMillis - learnedAt.elapsedMillis
+    if (elapsedAge !in 0L..WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS) return null
+    val wallAge = now.wallMillis - learnedAt.wallMillis
+    if (kotlin.math.abs(wallAge - elapsedAge) > WATCH_CLOCK_JUMP_TOLERANCE_MILLIS) return null
     return learnedOffsetMillis
 }
 

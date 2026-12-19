@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.ui.util.ScrollableToolbarRow
 
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -192,11 +195,12 @@ internal fun FtutterGalleryScreen(
     var confirm by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var saveJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val messageState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var message by messageState
     BackHandler(enabled = true) {
         if (selecting) { selecting = false; selected.clear() } else onClose()
     }
-    LaunchedEffect(message) { if (message != null) { kotlinx.coroutines.delay(3000); message = null } }
+    with(messageState) { EndsAfter { 3_000L } }
     // 背面のスレッドへタップを通さない（監査L4）。
     Box(Modifier.fillMaxSize().background(colors.background).pointerInput(Unit) {}.testTag("ftutter-gallery")) {
         Column(Modifier.fillMaxSize()) {
@@ -570,7 +574,7 @@ private fun FtutterViewerConversationPopup(
                 val post = posts.getOrNull(position) ?: return@itemsIndexed
                 Column(Modifier.fillMaxWidth().padding(start = (8 + ftutterIndentDp(depth)).dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
                     Text("$position  No.${post.id}", color = colors.headerText, fontSize = 13.sp)
-                    val plain = remember(post.messageHtml) { messageHtmlToPlainText(post.messageHtml) }
+                    val plain = remember(post.messageHtml) { messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN)) }
                     Text(plain, color = colors.text, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
                     val target = media.indexOfFirst { it.position == position }
                     if (target >= 0) {

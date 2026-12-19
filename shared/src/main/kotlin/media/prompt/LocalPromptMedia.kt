@@ -46,8 +46,9 @@ internal suspend fun readLocalGenerationMetadata(url: String, platformContext: C
     val resolver = requireNotNull(platformContext).contentResolver
     // On a worker of its own: cancelling stops the other app's open instead of waiting on it (OutsideDocuments).
     return com.valoser.futacha.shared.util.outsideCall {
-        val descriptor = runInterruptible { openAsset(resolver, url.toUri()) }
-            ?: error("保存済みの原本を開けません")
+        val descriptor = com.valoser.futacha.shared.util.keepOpened<android.content.res.AssetFileDescriptor>(
+            close = { opened -> runInterruptible { opened.close() } }
+        ) { runInterruptible { openAsset(resolver, url.toUri())?.let(::keep) } } ?: error("保存済みの原本を開けません")
         descriptor.use { asset ->
             asset.createInputStream().use { input ->
                 val channel = input.channel

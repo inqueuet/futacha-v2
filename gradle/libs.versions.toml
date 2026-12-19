@@ -4,7 +4,7 @@
 [versions]
 biometric = "1.4.0"
 # Phase 14 stage 2 (12-D1): back on stable with the stable Compose BOM.
-coreKtx = "1.19.1"
+coreKtx = "1.20.0"
 coreSplashscreen = "1.2.0"
 junit = "4.13.2"
 # Phase 14 stage 6 (12-D1): the test-only libraries back on their stable releases (junit ext, espresso, test core, monitor).
@@ -17,7 +17,7 @@ composeBom = "2026.12.00"
 # ComposeSelectionGuardFactory.VERIFIED_FOUNDATION_ANDROID_VERSION before changing this pin.
 composeFoundationGuard = { strictly = "1.13.1" }
 asm = "9.11.1"
-activityCompose = "1.13.0"
+activityCompose = "1.13.1"
 # 1.2.0-alpha01+ ignores late predictive-back events after input removal (b/515890298).
 navigationEvent = "1.2.0"
 # 11-4 (b): the futacha mode's NavDisplay. Stable 1.2.2; its navigationevent-compose 1.1.1 resolves to 1.2.0 above.
@@ -50,7 +50,11 @@ detekt = "2.0.0-alpha.7"
 licensee = "1.14.1"
 # Test-only: architecture checks on the source syntax tree (replaces string searches of source files).
 konsist = "0.18.1"
+# Property tests: inputs made from a fixed seed, shrunk to the smallest failing one (2026-12-15, owner: a stable release).
+kotest = "6.3.0"
 agp = "9.5.3"
+# Android Lint for the project's own checks (:lint-rules): always AGP's version plus 23.0.0, the Lint that AGP runs.
+lint = "32.5.3"
 firebaseCrashlyticsGradle = "3.0.8"
 workManager = "2.12.0"
 documentfile = "1.1.0"
@@ -232,6 +236,10 @@ androidx-compose-animation = { module = "androidx.compose.animation:animation" }
 androidx-compose-animation-core = { module = "androidx.compose.animation:animation-core" }
 kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
 konsist = { module = "com.lemonappdev:konsist", version.ref = "konsist" }
+kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest" }
+lint-api = { module = "com.android.tools.lint:lint-api", version.ref = "lint" }
+lint-checks = { module = "com.android.tools.lint:lint-checks", version.ref = "lint" }
+lint-tests = { module = "com.android.tools.lint:lint-tests", version.ref = "lint" }
 
 [plugins]
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
@@ -247,3 +255,4 @@ google-services = { id = "com.google.gms.google-services", version.ref = "gms" }
 firebase-crashlytics = { id = "com.google.firebase.crashlytics", version.ref = "firebaseCrashlyticsGradle" }
 detekt = { id = "dev.detekt", version.ref = "detekt" }
 licensee = { id = "app.cash.licensee", version.ref = "licensee" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

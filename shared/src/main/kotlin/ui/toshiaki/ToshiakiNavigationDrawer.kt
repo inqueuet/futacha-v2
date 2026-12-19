@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -208,7 +209,8 @@ internal fun ToshiakiNavigationDrawer(
         } else null
     }
     var contextExternalWatcher by remember { mutableStateOf<ToshiakiExternalWatcherEntry?>(null) }
-    var transientMessage by remember { mutableStateOf<String?>(null) }
+    val transientMessageState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var transientMessage by transientMessageState
     var checkingDeadTabs by remember { mutableStateOf(false) }
     val deadTabCheckScope = rememberCoroutineScope()
     val uniqueTabs = remember(tabs) { distinctCompatTabs(tabs) }
@@ -402,12 +404,7 @@ internal fun ToshiakiNavigationDrawer(
                         color = Color.White,
                         fontSize = 12.sp
                     )
-                    LaunchedEffect(message, checkingDeadTabs) {
-                        if (!checkingDeadTabs) {
-                            delay(2_000)
-                            transientMessage = null
-                        }
-                    }
+                    with(transientMessageState) { EndsAfter(running = !checkingDeadTabs) { 2_000 } }
                 }
             }
         }

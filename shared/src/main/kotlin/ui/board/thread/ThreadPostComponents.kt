@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
@@ -335,7 +337,7 @@ internal fun ThreadPostCard(
         if (shouldCollapseDeletedBody) {
             DeletedPostBodyPlaceholder(
                 notice = remember(post.messageHtml, post.isDeleted, post.isIsolated) {
-                    postDeletionKind(messageHtmlToPlainText(post.messageHtml), post.isDeleted, post.isIsolated)
+                    postDeletionKind(messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)), post.isDeleted, post.isIsolated)
                         ?.notice ?: PostDeletionKind.UNKNOWN.notice
                 },
                 hasBody = post.messageHtml.isNotBlank(),

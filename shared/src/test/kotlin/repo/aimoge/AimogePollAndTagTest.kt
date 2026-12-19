@@ -10,6 +10,7 @@ import com.valoser.futacha.shared.network.aimoge.toPost
 import com.valoser.futacha.shared.network.aimoge.aimogePollHtml
 import com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks
 import com.valoser.futacha.shared.network.aimoge.AimogePollState
+import com.valoser.futacha.shared.network.aimoge.AimogePollResults
 import com.valoser.futacha.shared.network.aimoge.AimogePollStateDto
 import com.valoser.futacha.shared.network.aimoge.aimogeMergePollState
 import com.valoser.futacha.shared.network.aimoge.toDto
@@ -46,7 +47,8 @@ class AimogePollAndTagTest {
     @Test fun anAnsweredPollShowsTheResultsLikeTheWebVersion() {
         val options = listOf(AimogePollOptionDto("a", "犬"), AimogePollOptionDto("b", "鳥"))
         val now = kotlin.time.Instant.parse("2026-11-12T00:00:00Z")
-        val mine = AimogePollState(isClosed = false, selectedOptionId = "b", totalVotes = 3, counts = mapOf("a" to 1, "b" to 2)).toDto()
+        val mine = AimogePollState(isClosed = false, selectedOptionId = "b",
+            results = AimogePollResults.of(3, listOf("a" to 1L, "b" to 2L))).toDto()
         // The public /state of an open poll has neither the answer nor the results.
         val dto = aimogeMergePollState(AimogePollStateDto(), mine)
         val html = aimogePollHtml(AimogePollDto(closesAt = "2026-11-12T00:30:00Z", options = options), postId = "p", state = dto, now = now)

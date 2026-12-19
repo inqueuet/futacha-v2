@@ -252,6 +252,8 @@ internal fun ToshiakiBidirectionalPullRefresh(
         gestureDy += dy
         gestureAxis = toshiakiPullGestureAxis(gestureDx, gestureDy, touchSlopPx)
     }
+    // A gesture outlives a composition: it calls the newest recordGestureDelta, not the one of its first composition.
+    val latestRecordGestureDelta by androidx.compose.runtime.rememberUpdatedState { dx: Float, dy: Float -> recordGestureDelta(dx, dy) }
 
     fun finishGesture() {
         // A nested-scroll child can consume the final delta before the
@@ -299,6 +301,8 @@ internal fun ToshiakiBidirectionalPullRefresh(
             resetPullState()
         }
     }
+    // A gesture outlives a composition: it calls the newest finishGesture, not the one of its first composition.
+    val latestFinishGesture by androidx.compose.runtime.rememberUpdatedState { finishGesture() }
 
     LaunchedEffect(refreshing) {
         if (!refreshing) {
@@ -390,10 +394,11 @@ internal fun ToshiakiBidirectionalPullRefresh(
             .clipToBounds()
             .testTag(testTag)
             .nestedScroll(connection)
-            // Keyed on Unit: the block reads latestEnabled/latestRefreshing. A restart on a
+            // Not keyed on the refreshing state: the block reads latestEnabled/latestRefreshing. A restart on a
             // refreshing flip lost the finger's gesture, so a pull made after a load ended
-            // never reached finishGesture and did not refresh (A3, owner 2026-12-09).
-            .pointerInput(Unit) {
+            // never reached finishGesture and did not refresh (A3, owner 2026-12-09). Keyed on the pull's
+            // largest offset, which changes only with the density: the block kept the first one otherwise.
+            .pointerInput(maximumDisplayOffsetPx) {
                 awaitEachGesture {
                     var gestureFinished = false
                     try {
@@ -408,7 +413,7 @@ internal fun ToshiakiBidirectionalPullRefresh(
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
-                            recordGestureDelta(
+                            latestRecordGestureDelta(
                                 change.position.x - change.previousPosition.x,
                                 change.position.y - change.previousPosition.y
                             )
@@ -441,7 +446,7 @@ internal fun ToshiakiBidirectionalPullRefresh(
                         if (totalRawDrag == 0f && fallbackRawDrag != 0f) {
                             totalRawDrag = fallbackRawDrag
                         }
-                        finishGesture()
+                        latestFinishGesture()
                         gestureFinished = true
                     } finally {
                         pointerGestureActive = false
@@ -672,6 +677,8 @@ internal fun BoxScope.ToshiakiFastScrollbar(
         scrollJob?.cancel()
         scrollJob = scope.launch { latestOnScrollToItem(target) }
     }
+    // A gesture outlives a composition: it calls the newest scrollForDrag, not the one of its first composition.
+    val latestScrollForDrag by androidx.compose.runtime.rememberUpdatedState { startIndex: Int, startTotal: Int, startVisibleCount: Int, startHeight: Int, dragDeltaY: Float -> scrollForDrag(startIndex, startTotal, startVisibleCount, startHeight, dragDeltaY) }
 
     val thumbFraction = (visibleItemCount.toFloat() / totalItems).coerceIn(0.06f, 1f)
     val travelFraction = if (totalItems <= visibleItemCount) 0f else {
@@ -705,7 +712,7 @@ internal fun BoxScope.ToshiakiFastScrollbar(
                     }
                     if (isDragging) {
                         change.consume()
-                        scrollForDrag(startIndex, startTotal, startVisibleCount, startHeight, distance)
+                        latestScrollForDrag(startIndex, startTotal, startVisibleCount, startHeight, distance)
                     }
                 }
                 if (!change.pressed) {
@@ -788,6 +795,9 @@ private fun BoxScope.ToshiakiScrollIndicatorDrag(
     val targets = androidx.compose.runtime.remember { kotlinx.coroutines.channels.Channel<Int>(kotlinx.coroutines.channels.Channel.CONFLATED) }
     val latestScrollTo by androidx.compose.runtime.rememberUpdatedState(scrollTo)
     val latestIsScrolling by androidx.compose.runtime.rememberUpdatedState(isScrolling)
+    // The drag below outlives a composition: it reads the newest list size and stops the newest list.
+    val latestTotalItems by androidx.compose.runtime.rememberUpdatedState(totalItems)
+    val latestStopScroll by androidx.compose.runtime.rememberUpdatedState(stopScroll)
     LaunchedEffect(targets) { targets.receiveAsFlow().collectLatest { latestScrollTo(it) } }
     var recentlyScrolled by remember { mutableStateOf(false) }
     var grabbing by remember { mutableStateOf(false) }
@@ -809,19 +819,19 @@ private fun BoxScope.ToshiakiScrollIndicatorDrag(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
-                    val stoppingFling = isScrolling()
+                    val stoppingFling = latestIsScrolling()
                     down.consume()
                     grabbing = true
                     try {
-                        if (stoppingFling) scope.launch { stopScroll() }
-                        else targets.trySend(toshiakiScrollIndicatorTarget(down.position.y, size.height.toFloat(), totalItems()))
+                        if (stoppingFling) scope.launch { latestStopScroll() }
+                        else targets.trySend(toshiakiScrollIndicatorTarget(down.position.y, size.height.toFloat(), latestTotalItems()))
                         // A touch that stopped a fling only stops it; a fresh touch can jump and drag.
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             change.consume()
                             if (!change.pressed) break
-                            if (!stoppingFling) targets.trySend(toshiakiScrollIndicatorTarget(change.position.y, size.height.toFloat(), totalItems()))
+                            if (!stoppingFling) targets.trySend(toshiakiScrollIndicatorTarget(change.position.y, size.height.toFloat(), latestTotalItems()))
                         }
                     } finally {
                         grabbing = false

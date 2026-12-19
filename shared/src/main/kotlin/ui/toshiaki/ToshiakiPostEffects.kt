@@ -82,11 +82,10 @@ internal fun ToshiakiPostWorkRestoreEffect(
             val restoredAttachment = draft.attachmentUri?.let { locator ->
                 fileSystem?.let { restoreCompatDraftAttachment(it, locator, draft.attachmentIsHandwriting) }
             }
-            val effectiveDraft = if (draft.attachmentUri != null && restoredAttachment == null) {
-                draft.copy(attachmentUri = null)
-            } else {
-                draft
-            }
+            // A picture that cannot be read now (a read that failed for a moment, a step that could not run) stays in the
+            // draft: the form names it, so the draft saved 300 ms later keeps it and the next opening tries again. Before,
+            // the draft was saved without it and it could not come back.
+            val effectiveDraft = draft
             val draftWithStoredDeleteKey = effectiveDraft.copy(
                 deleteKey = effectiveDraft.deleteKey.ifBlank { storedDeleteKey }
             )
@@ -107,7 +106,7 @@ internal fun ToshiakiPostWorkRestoreEffect(
             initialAttachment = restoredAttachment
             initialAttachmentLocator = effectiveDraft.attachmentUri
             if (draft.attachmentUri != null && restoredAttachment == null) {
-                message = "添付ファイルが\nリセットされました"
+                message = TOSHIAKI_DRAFT_ATTACHMENT_UNREAD_NOTICE
             }
             draftLoaded = true
             // Wait until the form is attached before requesting focus. This matches

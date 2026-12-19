@@ -154,10 +154,9 @@ internal fun HistoryDrawerContent(
     val coroutineScope = rememberCoroutineScope()
     var archiveActionDialog by remember { mutableStateOf<HistoryArchiveAction?>(null) }
     var isExportSelectionVisible by remember { mutableStateOf(false) }
-    var importSelectionState by remember {
-        mutableStateOf<HistoryImportSelectionState>(HistoryImportSelectionState.Hidden)
-    }
-    val importPreviewLoad = remember { LatestOnlyLoad() }
+    // The import selection and the preview it waits for, owned together (see [DialogWithLoad]); nothing shown is Hidden.
+    val importSelection = remember { DialogWithLoad<HistoryImportSelectionState>() }
+    val importSelectionState = importSelection.shown ?: HistoryImportSelectionState.Hidden
     val sharedViewSettingsBinding = LocalHistoryViewSettingsBinding.current
     var localViewSettings by rememberSaveable(stateSaver = HistoryViewSettings.Saver) {
         mutableStateOf(HistoryViewSettings.Default)
@@ -288,11 +287,11 @@ internal fun HistoryDrawerContent(
                 if (action == HistoryArchiveAction.Export) {
                     isExportSelectionVisible = true
                 } else {
-                    importSelectionState = HistoryImportSelectionState.Loading
-                    importPreviewLoad.start(
+                    importSelection.showAfter(
                         scope = coroutineScope,
+                        waiting = HistoryImportSelectionState.Loading,
                         load = { loadHistoryImportSelectionState(onLoadImportPreview) },
-                        onResult = { importSelectionState = it }
+                        result = { it }
                     )
                 }
             }
@@ -315,23 +314,22 @@ internal fun HistoryDrawerContent(
             HistoryImportLoadingDialog(onDismiss = {
                 // Closing the loading dialog abandons the load, so a late
                 // preview or error never reopens a dialog the user closed.
-                importPreviewLoad.cancel()
-                importSelectionState = HistoryImportSelectionState.Hidden
+                importSelection.dismiss()
             })
         }
         is HistoryImportSelectionState.Error -> {
             HistoryImportErrorDialog(
                 message = state.message,
-                onDismiss = { importSelectionState = HistoryImportSelectionState.Hidden }
+                onDismiss = { importSelection.dismiss() }
             )
         }
         is HistoryImportSelectionState.Ready -> {
             HistoryImportSelectionDialog(
                 preview = state.preview,
                 standardRows = true,
-                onDismiss = { importSelectionState = HistoryImportSelectionState.Hidden },
+                onDismiss = { importSelection.dismiss() },
                 onImport = { selectedSnapshotIds ->
-                    importSelectionState = HistoryImportSelectionState.Hidden
+                    importSelection.dismiss()
                     onImportSelectedClick(selectedSnapshotIds)
                 }
             )
@@ -837,6 +835,13 @@ internal fun HistoryImportErrorDialog(
     ) }
 }
 
+/**
+ * The selection with [id] turned on or off: one copy of the set, in the order the rows were chosen (2026-12-15: each
+ * tap copied the whole set twice, toMutableSet and then toCollection). The set given is never changed.
+ */
+internal fun toggledSelection(selected: Set<String>, id: String, checked: Boolean): Set<String> =
+    if (checked) selected + id else selected - id
+
 @Composable
 internal fun HistoryImportSelectionDialog(
     preview: FutachaHistoryArchivePreview,
@@ -846,7 +851,7 @@ internal fun HistoryImportSelectionDialog(
     standardRows: Boolean = false
 ) {
     var selectedSnapshotIds by remember(preview) {
-        mutableStateOf(preview.entries.mapTo(linkedSetOf()) { it.snapshotId })
+        mutableStateOf<Set<String>>(preview.entries.mapTo(linkedSetOf()) { it.snapshotId })
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = {
@@ -867,7 +872,7 @@ internal fun HistoryImportSelectionDialog(
                         Text("全選択")
                     }
                     TextButton(onClick = {
-                        selectedSnapshotIds = linkedSetOf()
+                        selectedSnapshotIds = emptySet()
                     }) {
                         Text("解除")
                     }
@@ -884,9 +889,7 @@ internal fun HistoryImportSelectionDialog(
                             entry = entry,
                             checked = entry.snapshotId in selectedSnapshotIds,
                             onCheckedChange = { checked ->
-                                selectedSnapshotIds = selectedSnapshotIds.toMutableSet().also { ids ->
-                                    if (checked) ids.add(entry.snapshotId) else ids.remove(entry.snapshotId)
-                                }.toCollection(linkedSetOf())
+                                selectedSnapshotIds = toggledSelection(selectedSnapshotIds, entry.snapshotId, checked)
                             },
                             standardRow = standardRows
                         )

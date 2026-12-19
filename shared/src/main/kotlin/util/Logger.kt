@@ -14,7 +14,14 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+/** The in-memory state of the persistent log only: never held over the disk (the main thread takes it at start). */
 private val persistentLogLock = Any()
+
+/**
+ * Takes turns among this process's writers of the log (the log thread and a crash's handler): the file lock below is
+ * per process, and a second lock of it in the same process would throw. Taken only on those writing paths.
+ */
+private val persistentLogWriteLock = Any()
 @Volatile private var persistentLogContext: Context? = null
 @Volatile private var persistentLogDebuggable = false
 @Volatile private var persistentLogFile: File? = null
@@ -50,6 +57,16 @@ fun initializeAndroidPersistentLogging(context: Context) {
 
 @Volatile private var crashRecorderInstalled = false
 
+/** Tests: the persistent log off again, and the crash recorder taken back off the default handler it wrapped. */
+internal fun stopPersistentLoggingForTest(handlerBefore: Thread.UncaughtExceptionHandler?) {
+    synchronized(persistentLogLock) {
+        persistentLogContext = null
+        persistentLogFile = null
+        crashRecorderInstalled = false
+    }
+    Thread.setDefaultUncaughtExceptionHandler(handlerBefore)
+}
+
 /**
  * Writes an uncaught exception to the persistent log before the previous handler (Crashlytics, then the system's,
  * which ends the process) runs. The write is synchronous: the process does not outlive the handler.
@@ -82,7 +99,7 @@ private fun installCrashRecorder() {
 private fun resolvePersistentLogFile(): File? {
     persistentLogFile?.let { return it }
     val context = persistentLogContext ?: return null
-    return synchronized(persistentLogLock) {
+    return synchronized(persistentLogWriteLock) {
         persistentLogFile ?: runCatching {
             val debuggable = persistentLogDebuggable
             val directory = if (debuggable) {
@@ -93,11 +110,10 @@ private fun resolvePersistentLogFile(): File? {
             if (!debuggable) {
                 context.getExternalFilesDir(null)
                     ?.let { File(it, PERSISTENT_ERROR_LOG_FILE_NAME) }
-                    ?.takeIf { it.exists() }
-                    ?.delete()
+                    ?.delete() // false when there is none: nothing to look up first
             }
             File(directory, PERSISTENT_ERROR_LOG_FILE_NAME).also { file ->
-                if (shouldResetPersistentLog(file.length())) file.delete()
+                withSharedLogFileLock(file) { if (shouldResetPersistentLog(file.length())) file.delete() }
                 persistentLogFile = file
                 if (!persistentLogcatStarted) {
                     persistentLogcatStarted = true
@@ -303,6 +319,13 @@ private fun appendPersistentLog(level: String, tag: String, message: String, thr
     persistentLogExecutor.execute { appendPersistentLogNow(level, tag, message, throwable) }
 }
 
+/** The record [appendPersistentLogNow] appends: the line(s), then the stack trace; what parsers quote of their input cut. */
+internal fun persistentLogText(level: String, tag: String, message: String, throwable: Throwable?, lineByLine: Boolean = false): String =
+    censorQuotedInput(
+        (if (lineByLine) formatPersistentLogLines(level, tag, message) else formatPersistentLogLine(level, tag, message)) +
+            (throwable?.stackTraceToString()?.plus("\n") ?: "")
+    )
+
 private fun appendPersistentLogNow(
     level: String,
     tag: String,
@@ -312,16 +335,33 @@ private fun appendPersistentLogNow(
     lineByLine: Boolean = false
 ): Boolean {
     val file = resolvePersistentLogFile() ?: return false
-    val text = (if (lineByLine) formatPersistentLogLines(level, tag, message) else formatPersistentLogLine(level, tag, message)) +
-        (throwable?.stackTraceToString()?.plus("\n") ?: "")
-    return synchronized(persistentLogLock) {
-        runCatching {
-            if (shouldResetPersistentLog(file.length())) file.delete()
-            file.parentFile?.mkdirs()
-            file.appendText(if (persistentLogDebuggable) text else redactLogUrls(text))
-        }.isSuccess
+    val text = persistentLogText(level, tag, message, throwable, lineByLine)
+    return synchronized(persistentLogWriteLock) {
+        runCatching { appendRotatingLog(file, if (persistentLogDebuggable) text else redactLogUrls(text)) }.isSuccess
     }
 }
+
+/**
+ * Appends [text] to [file], first starting it again when it is over its size, all under the file lock the app's
+ * processes share (the main one and `:ai` write the same log). With only a lock of its own process, both could find the
+ * log too big and delete it, the second deleting the first one's fresh lines, or append to a log the other had just
+ * deleted. Called with [persistentLogWriteLock] held.
+ */
+internal fun appendRotatingLog(file: File, text: String, maxBytes: Long = PERSISTENT_ERROR_LOG_MAX_BYTES) {
+    file.parentFile?.mkdirs()
+    withSharedLogFileLock(file) {
+        if (file.length() > maxBytes) file.delete()
+        file.appendText(text)
+    }
+}
+
+/** Runs [block] holding the lock every process of the app takes on [file]'s lock file (blocking until it is free). */
+internal fun <T> withSharedLogFileLock(file: File, block: () -> T): T =
+    file.parentFile.also { it?.mkdirs() }.let { RandomAccessFile(File(file.parentFile, file.name + PERSISTENT_LOG_LOCK_SUFFIX), "rw").use { lockFile ->
+        lockFile.channel.lock().use { block() }
+    } }
+
+internal const val PERSISTENT_LOG_LOCK_SUFFIX = ".lock"
 
 /**
  * Cross-platform logging utility
@@ -361,16 +401,19 @@ private fun appendPersistentLogNow(
  */
 object Logger {
     fun d(tag: String, message: String) {
-        androidLogcatMessage("DEBUG", message, persistentLogDebuggable)?.let { Log.d(tag, it) }
-        appendPersistentLog("DEBUG", tag, message)
+        val said = censorQuotedInput(message)
+        androidLogcatMessage("DEBUG", said, persistentLogDebuggable)?.let { Log.d(tag, it) }
+        appendPersistentLog("DEBUG", tag, said)
     }
 
     fun e(tag: String, message: String, throwable: Throwable? = null) {
-        val printed = androidLogcatMessage("ERROR", message, persistentLogDebuggable) ?: message
+        val said = censorQuotedInput(message)
+        val printed = androidLogcatMessage("ERROR", said, persistentLogDebuggable) ?: said
         // Same text Log.e(tag, message, throwable) prints, with the stack trace's URLs cut in release.
         val text = androidLogcatErrorText(
             printed,
-            throwable?.let { Log.getStackTraceString(it) },
+            // Null where android.util.Log is the stub that answers defaults (plain JVM tests).
+            throwable?.let { failure -> Log.getStackTraceString(failure)?.let(::censorQuotedInput) },
             persistentLogDebuggable
         )
         // One logcat entry each, below logd's size limit, so a long trace is not cut (Log.e with a throwable splits too).
@@ -382,16 +425,28 @@ object Logger {
             }
             Log.e(tag, entry)
         }
-        appendPersistentLog("ERROR", tag, message, throwable)
+        appendPersistentLog("ERROR", tag, said, throwable)
     }
 
     fun w(tag: String, message: String) {
-        androidLogcatMessage("WARN", message, persistentLogDebuggable)?.let { Log.w(tag, it) }
-        appendPersistentLog("WARN", tag, message)
+        val said = censorQuotedInput(message)
+        androidLogcatMessage("WARN", said, persistentLogDebuggable)?.let { Log.w(tag, it) }
+        appendPersistentLog("WARN", tag, said)
     }
 
     fun i(tag: String, message: String) {
-        androidLogcatMessage("INFO", message, persistentLogDebuggable)?.let { Log.i(tag, it) }
-        appendPersistentLog("INFO", tag, message)
+        val said = censorQuotedInput(message)
+        androidLogcatMessage("INFO", said, persistentLogDebuggable)?.let { Log.i(tag, it) }
+        appendPersistentLog("INFO", tag, said)
+    }
+
+    /**
+     * A failure on a path that holds secrets (cookies, keys, the app lock): only [operation], a fixed name, and the kind
+     * of [failure] are logged, never its message, its causes or its stack, which may quote what was being read
+     * (SecretLogArchitectureTest keeps those paths to this).
+     */
+    fun secretFailure(tag: String, operation: String, failure: Throwable, warning: Boolean = false) {
+        val said = "$operation failed (${failure::class.simpleName ?: "unknown"})"
+        if (warning) w(tag, said) else e(tag, said)
     }
 }

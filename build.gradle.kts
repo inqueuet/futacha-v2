@@ -13,6 +13,7 @@ plugins {
     alias(libs.plugins.hilt) apply false
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.licensee) apply false
+    alias(libs.plugins.kotlin.jvm) apply false
     id("futacha.quality")
 }
 
@@ -44,6 +45,24 @@ val verifyIdentifiers by tasks.registering(Exec::class) {
     commandLine("python3", rootProject.file("tools/verify-identifiers.py"))
 }
 
+// 2026-12-19: ART stops the process in a method past 65,535 code units, and a coroutine's body grows with each
+// suspension (toshiaki's thread load reached 66,930 in the debug build and every device test opening a thread crashed).
+// Every method of the built debug apps and their device tests stays well below (tools/check-dex-method-sizes.py).
+val checkDexMethodSizes by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Fails when a method of the built reference app comes near the size ART can run."
+    dependsOn(":app-android:assembleDebug", ":app-android:assembleDebugAndroidTest", ":app-wear:assembleDebug")
+    val script = file("tools/check-dex-method-sizes.py")
+    val apks = listOf(
+        "app-android/build/outputs/apk/debug/app-android-debug.apk",
+        "app-android/build/outputs/apk/androidTest/debug/app-android-debug-androidTest.apk",
+        "app-wear/build/outputs/apk/debug/app-wear-debug.apk",
+    ).map { file(it) }
+    inputs.file(script)
+    inputs.files(apks)
+    commandLine(listOf("python3", "-I", script.absolutePath) + apks.map { it.absolutePath })
+}
+
 // Owner 2026-12-10: every written library version is the newest official stable release (or has none yet). Reads the
 // Maven repositories' metadata; -PskipLatestVersionCheck=true skips it without a network (the gate then does not count).
 val checkLatestVersions by tasks.registering(Exec::class) {
@@ -62,12 +81,27 @@ val checkLatestVersions by tasks.registering(Exec::class) {
 // guarded Foundation. Phase 14 11-B3: the rewriter moved from buildSrc (run as a nested build) into build-logic.
 val buildLogicTest = gradle.includedBuild("build-logic").task(":convention:test")
 
+// Lint in every Android module, the list taken from the build itself (each module with a lintDebug task: a new module is
+// in without a line here), and then each module's report told: its findings, or that it has no report (2026-12-15: the
+// checks of each push ran Lint on the two apps only; :shared's findings were in no report anyone read).
+val lintEveryModule by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Runs lintDebug in every Android module and says each module's findings, failing for a missing report."
+    val linted = provider { subprojects.filter { "lintDebug" in it.tasks.names }.sortedBy { it.path } }
+    dependsOn(linted.map { modules -> modules.map { "${it.path}:lintDebug" } })
+    val script = file("tools/dev/lint-reports.py")
+    val moduleDirs = linted.map { modules -> modules.map { it.projectDir.absolutePath } }
+    inputs.file(script)
+    doFirst { commandLine(listOf("python3", "-I", script.absolutePath) + moduleDirs.get()) }
+}
+
 tasks.register("qualityGate") {
     group = "verification"
     description = "Runs contract validation, deterministic tests, Android lint, and the debug build."
     dependsOn(
         validateQualityContracts,
         verifyIdentifiers,
+        checkDexMethodSizes,
         ":shared:check",
         ":app-android:testDebugUnitTest",
         ":app-android:lintDebug",
@@ -82,7 +116,10 @@ tasks.register("qualityGate") {
         ":core-wearable:check",
         buildLogicTest,
         // Phase 14 11-B5: allowed licences (licensee) and every packaged library in the in-app notices.
-        "verifyLicenseNotices"
+        "verifyLicenseNotices",
+        // The project's own Lint checks find what they are meant to (every Android module's lintDebug runs them).
+        ":lint-rules:test",
+        lintEveryModule
     )
 }
 // Transitive runtime/test libraries raised above what their dependents ask for, across Android and Wear.

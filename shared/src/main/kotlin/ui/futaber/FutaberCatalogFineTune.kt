@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -97,9 +98,8 @@ internal fun futaberGridTitle(title: String, fine: FutaberCatalogFineTune): Stri
     val limit = fine.gridTitleChars ?: return title
     if (limit <= 0) return null
     if (title.length <= limit) return title
-    // A surrogate pair (an emoji) is not cut in half.
-    val end = if (title[limit - 1].isHighSurrogate()) limit - 1 else limit
-    return title.substring(0, end)
+    // A character (an emoji, a letter with its mark) is not cut in half.
+    return title.cutText(limit)
 }
 
 /**

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.url.encodeURLPathPart
@@ -114,7 +115,7 @@ internal fun parseAimogePostSearchRows(body: String, slug: String): List<AimogeP
     aimogeSearchJson.decodeFromString(AimogeSearchDto.serializer(), body).posts.mapNotNull { post ->
         if (post.status != null && post.status != "public") return@mapNotNull null
         val id = post.threadId?.trim()?.lowercase()?.takeIf { it.matches(AIMOGE_UUID_REGEX) } ?: return@mapNotNull null
-        AimogePostSearchRow(id, "https://nijiurachan.net/b/$slug/thread/$id", post.seq, post.body.orEmpty().take(4000),
+        AimogePostSearchRow(id, "https://nijiurachan.net/b/$slug/thread/$id", post.seq, post.body.orEmpty().cutText(4000),
             post.previewUrl(slug))
     }
 

@@ -1,8 +1,15 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.classic.SharedThreadSnapshotSave
+import com.valoser.futacha.shared.classic.TabReplyCount
+import com.valoser.futacha.shared.classic.ThreadSnapshotSave
 import com.valoser.futacha.shared.classic.ClassicTab
 import com.valoser.futacha.shared.classic.ClassicThreadStatusFlags
 import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.TabUpdate
 import kotlinx.coroutines.flow.first
 
 /*
@@ -15,7 +22,7 @@ import kotlinx.coroutines.flow.first
  * ([ClassicStore.updateTab]) brought a tab closed meanwhile back and rolled back the counts a background refresh
  * wrote meanwhile (D-B0, docs/futaber-evolution-data-2026-10-31.md §2.4). A tab that is gone stays gone.
  */
-internal suspend fun toggleFutachaTabFavorite(store: ClassicStore, tabKey: String): Boolean =
+internal suspend fun toggleFutachaTabFavorite(store: ClassicStore, tabKey: String): TabUpdate =
     store.updateTabIfPresent(tabKey) { it.copy(favorite = !it.favorite) }
 
 /**
@@ -32,13 +39,52 @@ internal data class FutachaThreadTabWrite(
     /** Replies without the opening post ([com.valoser.futacha.shared.classic.classicReplyCount]). */
     val replyCount: Int,
     val thumbnailUrl: String?,
-    val snapshotChanged: Boolean,
-    val snapshotRevision: Long,
-    val storedSnapshotRevision: Long?,
+    val body: FutachaTabBody,
     val confirmedGone: Boolean,
     val confirmedStatus: ClassicThreadStatusFlags?,
     val nowEpochMillis: Long
 )
+
+/**
+ * The body a thread's tab points to: only one the store keeps, as its save answered. Before 2026-12-15 a save refused as
+ * older was taken as written, and the tab got a revision no stored body had.
+ */
+internal sealed interface FutachaTabBody {
+    /** This page's body was saved now, at [revision]. */
+    data class Written(val revision: Long) : FutachaTabBody
+
+    /** The store keeps the body at [revision] (this page's text was the same, or the stored one is newer). */
+    data class Stored(val revision: Long) : FutachaTabBody
+
+    /** No body is stored for the thread. */
+    data object None : FutachaTabBody
+}
+
+/**
+ * Saves an accepted page's body ([snapshot]) into the shared cache when its text changed ([changed]; [stored] is the body
+ * the store had), the thread's open tab given [replies]. Answers the body the tab is to point to: the one the store keeps,
+ * as its save answered.
+ */
+internal suspend fun saveFutachaThreadBody(
+    store: ClassicStore,
+    sourceUrl: String,
+    boardName: String,
+    title: String,
+    thumbnailUrl: String?,
+    snapshot: ClassicThreadSnapshot,
+    stored: ClassicThreadSnapshot?,
+    changed: Boolean,
+    replies: Int,
+): FutachaTabBody {
+    val kept = stored?.let { FutachaTabBody.Stored(it.revision) } ?: FutachaTabBody.None
+    if (!changed) return kept
+    return when (val saved = store.saveSharedThreadSnapshot(sourceUrl, sourceUrl, boardName, title, thumbnailUrl, snapshot,
+        TabReplyCount.Counted(replies))) {
+        is ThreadSnapshotSave.Saved -> FutachaTabBody.Written(saved.revision)
+        is ThreadSnapshotSave.Stale -> FutachaTabBody.Stored(saved.storedRevision)
+        SharedThreadSnapshotSave.Unusable -> kept
+    }
+}
 
 /** [tab] with the page of [write]; the counts read are the counts loaded (the page was shown). */
 internal fun ClassicTab.withFutachaThreadPage(write: FutachaThreadTabWrite, existing: ClassicTab?): ClassicTab {
@@ -46,8 +92,15 @@ internal fun ClassicTab.withFutachaThreadPage(write: FutachaThreadTabWrite, exis
         title = write.title,
         replyCount = write.replyCount,
         checkedReplyCount = write.replyCount,
-        snapshotRevision = if (write.snapshotChanged) write.snapshotRevision else write.storedSnapshotRevision ?: write.snapshotRevision,
-        contentUpdatedAtEpochMillis = if (write.snapshotChanged) write.nowEpochMillis else existing?.contentUpdatedAtEpochMillis ?: write.nowEpochMillis,
+        snapshotRevision = when (val body = write.body) {
+            is FutachaTabBody.Written -> body.revision
+            is FutachaTabBody.Stored -> body.revision
+            FutachaTabBody.None -> existing?.snapshotRevision ?: snapshotRevision
+        },
+        contentUpdatedAtEpochMillis = when (write.body) {
+            is FutachaTabBody.Written -> write.nowEpochMillis
+            is FutachaTabBody.Stored, FutachaTabBody.None -> existing?.contentUpdatedAtEpochMillis ?: write.nowEpochMillis
+        },
         thumbnailUrl = write.thumbnailUrl
     )
     val status = write.confirmedStatus ?: return updated
@@ -65,28 +118,50 @@ internal fun newFutachaThreadTab(write: FutachaThreadTabWrite): ClassicTab = Cla
     write.threadId, write.title, insertedAtEpochMillis = write.nowEpochMillis, contentUpdatedAtEpochMillis = write.nowEpochMillis
 )
 
+/** What [writeFutachaThreadTab] did. */
+internal enum class FutachaThreadTabOutcome {
+    /** The list had no tab of the thread: one was opened with the page. */
+    OPENED,
+
+    /** The page was written into the tab. */
+    WRITTEN,
+
+    /** The tab already held the page. */
+    UNCHANGED,
+
+    /** The tab was closed while the screen showed it (before the write or during it): nothing was written or opened. */
+    CLOSED,
+}
+
 /**
  * Writes the accepted page into the thread's tab, opening the tab when the list has none. An existing tab is changed on
  * its stored value inside the store's lock (D-B0): the copy read before the write brought the tab back when it was closed
  * meanwhile, and rolled back a ★ or a scroll position written meanwhile. With [closedMemory], a tab closed while the
- * screen showed it is not opened again (Q9); returns false then.
+ * screen showed it is not opened again (Q9), also when it is closed between the look at the list and the write
+ * (2026-12-15: that was told as written).
  */
 internal suspend fun writeFutachaThreadTab(
     store: ClassicStore,
     write: FutachaThreadTabWrite,
     closedMemory: FutachaClosedTabMemory? = null
-): Boolean {
+): FutachaThreadTabOutcome {
     val existing = store.tabs.first().firstOrNull { it.key == write.tabKey }
     closedMemory?.observe(existing != null)
     if (existing == null) {
         // Q9: the tab was closed while this screen showed its thread; the next page does not open it again.
-        if (closedMemory?.closedWhileShown == true) return false
+        if (closedMemory?.closedWhileShown == true) return FutachaThreadTabOutcome.CLOSED
         store.openTab(newFutachaThreadTab(write).withFutachaThreadPage(write, existing = null))
         closedMemory?.observe(true)
-    } else {
-        store.updateTabIfPresent(write.tabKey) { current -> current.withFutachaThreadPage(write, current).takeIf { it != current } }
+        return FutachaThreadTabOutcome.OPENED
     }
-    return true
+    return when (store.updateTabIfPresent(write.tabKey) { current -> current.withFutachaThreadPage(write, current).takeIf { it != current } }) {
+        TabUpdate.Written -> FutachaThreadTabOutcome.WRITTEN
+        TabUpdate.Unchanged -> FutachaThreadTabOutcome.UNCHANGED
+        TabUpdate.Gone -> {
+            closedMemory?.observe(false)
+            FutachaThreadTabOutcome.CLOSED
+        }
+    }
 }
 
 /**

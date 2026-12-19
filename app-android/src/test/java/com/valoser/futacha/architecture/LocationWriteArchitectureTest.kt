@@ -1,6 +1,5 @@
 package com.valoser.futacha.architecture
 
-import com.lemonappdev.konsist.api.Konsist
 import com.valoser.futacha.architecture.AttachmentSanitizationArchitectureTest.Companion.blankCommentsAndStrings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -15,8 +14,7 @@ import org.junit.Test
  */
 class LocationWriteArchitectureTest {
     private val files by lazy {
-        Konsist.scopeFromProduction(moduleName = "shared", sourceSetName = "main").files +
-            Konsist.scopeFromProduction(moduleName = "app-android", sourceSetName = "main").files
+        ProductionCode.files
     }
 
     /** The file systems themselves and the shared writers that make a write whole. */

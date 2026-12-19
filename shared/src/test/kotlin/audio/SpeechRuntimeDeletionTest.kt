@@ -15,7 +15,7 @@ class SpeechRuntimeDeletionTest {
         override val available = true
         override val unavailableReason = ""
         override fun directory() = root
-        override fun availableBytes() = Long.MAX_VALUE
+        override fun availableBytes(required: Long) = Long.MAX_VALUE
         override fun createNative(pack: VoicePack): VoiceNativeSession = error("No synthesis in the deletion test")
         override fun createPlayer(): VoicePcmPlayer = error("No playback in the deletion test")
     }

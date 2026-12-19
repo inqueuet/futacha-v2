@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.valoser.futacha.shared.watch.WatchThreadSummary
+import com.valoser.futacha.wear.sync.WatchSnapshotStore
 import com.valoser.futacha.wear.sync.OnWatchCommandNotSent
 import com.valoser.futacha.wear.sync.WatchCommandNotSent
 import com.valoser.futacha.wear.sync.WatchPhoneCommands
@@ -38,6 +39,9 @@ class WearViewModelRobolectricTest {
         override fun stopReadAloudOnPhone(thread: WatchThreadSummary, onNotSent: OnWatchCommandNotSent) { sent += "stop"; onNotSent(reason) }
         override fun nextReadAloudOnPhone(thread: WatchThreadSummary, onNotSent: OnWatchCommandNotSent) { sent += "next"; onNotSent(reason) }
         override fun previousReadAloudOnPhone(thread: WatchThreadSummary, onNotSent: OnWatchCommandNotSent) { sent += "previous"; onNotSent(reason) }
+        override fun removeFromWatchList(kind: com.valoser.futacha.shared.watch.WatchListKind, key: String, foundAtMillis: Long, onNotSent: OnWatchCommandNotSent): String {
+            sent += "remove"; onNotSent(reason); return "c-remove"
+        }
     }
 
     private fun newViewModel(phone: WatchPhoneCommands) = WearViewModel(
@@ -125,5 +129,50 @@ class WearViewModelRobolectricTest {
             viewModel.peerState(viewModel.peer.value, viewModel.phoneProtocolVersion.value)
         )
         store.clear()
+    }
+
+    /**
+     * 2026-12-15: a snapshot that came between the tap and the store's mark kept its newer replies new only on paper:
+     * the mark took the store's count, so they were read unseen. The mark takes the count on the list that was tapped.
+     */
+    @Test
+    fun openingAThreadMarksReadOnlyTheRepliesThatWereShown() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        fun thread(replies: Int, new: Int) = WatchThreadSummary(
+            threadId = "shown-only", boardId = "b", boardName = "B", boardUrl = "https://may.2chan.net/b/", title = "スレ",
+            thumbnailUrl = null, replyCount = replies, previousReplyCount = replies - new, newReplyCount = new,
+            lastVisitedEpochMillis = 0L, isWatchWordMatch = false, previewPosts = emptyList(),
+        )
+        fun snapshot(at: Long, thread: WatchThreadSummary) = com.valoser.futacha.shared.watch.WatchSnapshot(
+            generatedAtMillis = at, boards = emptyList(), threads = listOf(thread), watchWords = emptyList(),
+            unreadTotal = thread.newReplyCount, watchMatchTotal = 0,
+        )
+        fun stored() = WatchSnapshotStore.observe().value!!.threads.single { it.threadId == "shown-only" }
+        val start = System.currentTimeMillis()
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            assertEquals(true, WatchSnapshotStore.save(context, snapshot(start, thread(13, 3))))
+        }
+        val shown = stored()
+        assertEquals(3, shown.newReplyCount)
+        // Seven more come in after the list was drawn, before the mark runs.
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            assertEquals(true, WatchSnapshotStore.save(context, snapshot(start + 1, thread(20, 10))))
+        }
+        val store = ViewModelStore()
+        try {
+            val viewModel = ViewModelProvider(store, object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = newViewModel(UnreachablePhone()) as T
+            })[WearViewModel::class.java]
+            viewModel.markThreadRead(shown)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            // The store's queue runs in order: once this ends, the mark has ended.
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                WatchSnapshotStore.markThreadRead(context, "https://none.invalid/", "0", 0)
+            }
+            assertEquals("the 7 that came after the tap are still new", 7, stored().newReplyCount)
+        } finally {
+            store.clear()
+        }
     }
 }

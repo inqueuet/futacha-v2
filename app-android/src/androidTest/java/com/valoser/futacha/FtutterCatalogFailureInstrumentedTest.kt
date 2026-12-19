@@ -65,7 +65,7 @@ class FtutterCatalogFailureInstrumentedTest {
                             FtutterCatalogScreen(board = board, boards = listOf(board), repository = repository,
                                 history = emptyList(), preferences = preferences, holder = holder,
                                 savePreference = { k, v -> preferences = preferences + (k to v) },
-                                editPreference = { k, edit -> edit(preferences[k])?.let { preferences = preferences + (k to it) } },
+                                editPreference = { k, edit -> edit(preferences[k])?.let { preferences = preferences + (k to it.value) } },
                                 onBack = {}, onSwitchBoard = {}, onOpenSettings = {}, onOpenThread = {},
                                 onOpenHiddenAndNg = {}, onOpenUrl = {}, onDeleteHistory = {},
                                 onNotice = { notices += it; notice = it }, columnsOverride = 3)

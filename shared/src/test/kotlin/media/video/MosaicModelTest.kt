@@ -51,4 +51,14 @@ class MosaicModelTest {
         assertEquals(region,region.withoutKeyframe(0))
         assertEquals(1,region.withBounds(500,MosaicBounds.DEFAULT).withoutKeyframe(0).keyframes.size)
     }
+
+    @Test fun aReviewIsConfirmedOnlyWithTheRegionsDrawnOnTheShownFrame() {
+        val review = MosaicReview(0, 1000, 25, "解析", emptyList())
+        val drawn = MosaicDocument(listOf(MosaicRegion("a", endUs = 1000)), review)
+        // A mask edit at the same time: the frame on screen still has the earlier masks.
+        val edited = drawn.moveRegionBounds("a", 0, .1f, 0f)
+        assertNull(edited.reviewConfirmed(drawn.regions))
+        assertEquals(true, edited.reviewConfirmed(edited.regions)?.review?.confirmed)
+        assertNull(MosaicDocument(drawn.regions).reviewConfirmed(drawn.regions))
+    }
 }

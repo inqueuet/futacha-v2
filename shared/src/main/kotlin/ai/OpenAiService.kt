@@ -2,6 +2,11 @@
 
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.network.http.retryAfterMillis
+import com.valoser.futacha.shared.util.characterEnd
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpBodySpec
 import com.valoser.futacha.shared.network.http.HttpMethodName
@@ -14,13 +19,12 @@ import com.valoser.futacha.shared.util.stripHtmlTagsLinear
 import com.valoser.futacha.shared.network.http.ResponseHeaders
 import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import kotlinx.serialization.Serializable
 
 
 internal fun openAiPostText(post: Post): String = stripHtmlTagsLinear(
-    replaceHtmlBreakTags(post.messageHtml, lineBreakReplacement = "\n", paragraphReplacement = "\n")
+    replaceHtmlBreakTags(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN), lineBreakReplacement = "\n", paragraphReplacement = "\n")
 ).decodeBasicHtmlEntities().trim()
 
 internal fun openAiSummaryText(input: ThreadSummaryInput): String = buildString {
@@ -50,7 +54,7 @@ internal class OpenAiService(
     override val configurationKey = "openai:${connection.summaryModel}:${connection.revision}"
     private val label = "OpenAI / ${connection.summaryModel}"
     private val json = Json { ignoreUnknownKeys = true }
-    private var closed = false
+    @Volatile private var closed = false
 
     override suspend fun getAvailability() = AiAvailability(
         isAvailable = connection.loaded && connection.hasApiKey && store.isCurrent(connection.revision),
@@ -60,7 +64,7 @@ internal class OpenAiService(
 
     override suspend fun summarizeThread(input: ThreadSummaryInput): Result<ThreadSummary> = safeResult {
         if (input.isTruncated) throw OpenAiFailure("本文の取得が途中のため、全文要約は実行できません。スレを再読み込みしてください。")
-        store.analysisMutex.withLock {
+        inTurn {
             val text = openAiSummaryText(input)
             if (text.length > 8_000_000) throw OpenAiFailure("本文が大きすぎます。全文を保持したまま要約できませんでした。")
             try { summarize(text, input.sourceKey, RequestBudget(), 0) }
@@ -71,7 +75,8 @@ internal class OpenAiService(
     private suspend fun summarize(text: String, source: String, budget: RequestBudget, depth: Int): ThreadSummary {
         ensureCurrent()
         val cacheKey = aiDigest("summary-v1|${connection.summaryModel}|$source|$text")
-        store.cache.get(cacheKey)?.let { return json.decodeFromJsonElement<ThreadSummary>(it) }
+        store.cache.read(cacheKey) { cached -> (cached as? JsonObject)?.let { summaryOf(it, (it["providerLabel"].textOrNull() ?: label)) } }
+            ?.let { return it }
         val summary = try {
             budget.use()
             val response = request("responses", buildJsonObject {
@@ -112,7 +117,7 @@ internal class OpenAiService(
 
     override suspend fun classifyPosts(input: PostModerationInput): Result<List<PostModerationResult>> = safeResult {
         require(input.posts.map { it.id }.distinct().size == input.posts.size) { "重複したレス番号は判定できません。" }
-        store.analysisMutex.withLock {
+        inTurn {
             try {
                 val parts = input.posts.map { ModerationPart(it.id, openAiPostText(it).lineSequence().filterNot { line ->
                     line.trimStart().startsWith('>') || line.trimStart().startsWith('＞')
@@ -131,10 +136,10 @@ internal class OpenAiService(
         ensureCurrent()
         val cached = mutableListOf<PostModerationResult>()
         val pending = parts.filter { part ->
-            val value = store.cache.get(part.cacheKey)
+            val value = store.cache.read(part.cacheKey, ::moderationScoresOf)
             when {
                 part.text.isBlank() -> { cached += PostModerationResult(part.id, false); false }
-                value != null -> { cached += json.decodeFromJsonElement<OpenAiModerationScores>(value).classify(part.id, connection.moderationThreshold, connection.moderationCategories); false }
+                value != null -> { cached += value.classify(part.id, connection.moderationThreshold, connection.moderationCategories); false }
                 else -> true
             }
         }
@@ -199,7 +204,7 @@ internal class OpenAiService(
     }
 
     suspend fun listSummaryModels(): List<String> = safeResult {
-        val root = request("models", null)
+        val root = inTurn { request("models", null) }
         root["data"]!!.jsonArray.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.content }
             .filter { id -> (id.startsWith("gpt-") || id.matches(Regex("o[134].*"))) &&
                 listOf("audio", "realtime", "image", "transcribe", "tts", "codex", "search", "instruct").none { it in id } }
@@ -256,7 +261,7 @@ internal class OpenAiService(
             }
             throw OpenAiFailure(message, tooLarge,
                 retryableRateLimit = status == 429 && !permanentQuota,
-                retryAfterMillis = openAiRetryAfterMillis(headers[HttpHeaders.RetryAfter]), status = status)
+                retryAfterMillis = retryAfterMillis(headers[HttpHeaders.RetryAfter], kotlin.time.Clock.System.now().toEpochMilliseconds(), OPENAI_RETRY_AFTER_CAP_MILLIS), status = status)
         }
         ensureCurrent()
         root ?: throw OpenAiFailure("OpenAIの応答を読み取れませんでした。")
@@ -267,6 +272,10 @@ internal class OpenAiService(
         if (closed || !store.isCurrent(connection.revision)) throw CancellationException("AI connection changed")
     }
     override fun close() { closed = true }
+
+    /** Runs [work] in its turn among the analyses; its failure (a cancel of its own included) comes back thrown. */
+    private suspend fun <T> inTurn(work: suspend () -> T): T =
+        store.analysisQueue.run(com.valoser.futacha.shared.util.WorkQueue.CallerCancel.FreeAtOnce) { work() }.getOrThrow()
     private suspend fun <T> safeResult(block: suspend () -> T): Result<T> = try { Result.success(block()) }
     catch (e: CancellationException) { throw e }
     catch (e: OpenAiFailure) { Result.failure(e) }
@@ -291,13 +300,32 @@ internal fun balancedModerationSplit(lengths: List<Int>): Int {
     return lengths.lastIndex
 }
 
+/**
+ * Two parts of [text], both strictly shorter than it, split at a character's edge (never inside an emoji or a letter with
+ * its mark) as near the middle as one is, after a newline in the second quarter when there is one. Fails only for a
+ * single character, which no split makes shorter. Before, the split looked only before the middle: a text whose middle
+ * fell in its first character failed although later edges existed, and "a" with a newline split into itself and nothing,
+ * sending the same request again.
+ */
 internal fun splitAiText(text: String): Pair<String, String> {
-    var split = text.length / 2
-    val newline = text.lastIndexOf('\n', split)
-    if (newline > split / 2) split = newline + 1
-    if (split > 0 && text[split - 1].isHighSurrogate() && text[split].isLowSurrogate()) split--
-    if (split == 0) throw OpenAiFailure("1文字の入力もAPIの容量を超えています。")
-    return text.substring(0, split) to text.substring(split)
+    var preferred = text.length / 2
+    val newline = text.lastIndexOf('\n', preferred)
+    if (newline > preferred / 2 && newline + 1 < text.length) preferred = newline + 1
+    // One walk over the character edges keeps only the nearest: no list of every edge (before, a boxed number per
+    // character ran a small heap out on a long text). The walk stops at the first edge past the preferred point, after
+    // which every edge is further; on a tie the earlier edge wins, as before.
+    var split = -1
+    var at = 0
+    while (at < text.length) {
+        at = characterEnd(text, at)
+        if (at >= text.length) break
+        if (split < 0 || kotlin.math.abs(at - preferred) < kotlin.math.abs(split - preferred)) split = at
+        if (at > preferred) break
+    }
+    if (split < 0) throw OpenAiFailure("1文字の入力もAPIの容量を超えています。")
+    // At a character's edge, so the shared cut keeps exactly [split] units.
+    val head = text.cutText(split)
+    return head to text.substring(head.length)
 }
 
 internal fun parseOpenAiSummary(root: JsonObject, label: String): ThreadSummary {
@@ -306,10 +334,22 @@ internal fun parseOpenAiSummary(root: JsonObject, label: String): ThreadSummary 
     if (content.any { it.jsonObject["type"]?.jsonPrimitive?.content == "refusal" }) throw OpenAiFailure("OpenAIがこの本文の要約を返しませんでした。")
     val text = content.filter { it.jsonObject["type"]?.jsonPrimitive?.content == "output_text" }
         .joinToString("") { it.jsonObject["text"]!!.jsonPrimitive.content }
-    val summary = Json.parseToJsonElement(text).jsonObject
-    val headline = summary["headline"]!!.jsonPrimitive.content.trim()
-    val bullets = summary["bullets"]!!.jsonArray.map { it.jsonPrimitive.content.trim() }
-    require(headline.isNotEmpty() && headline.length <= 500 && bullets.size in 1..12 && bullets.all { it.isNotEmpty() && it.length <= 2000 })
+    return requireNotNull(summaryOf(Json.parseToJsonElement(text), label)) { "the summary's shape" }
+}
+
+/** A JSON string's text; null for anything else (null, a number, true and false are not text, though `content` reads them). */
+private fun JsonElement?.textOrNull(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/**
+ * The summary in [element], checked as the answer and the cache are: a headline and 1 to 12 bullets, every one a JSON
+ * string, none empty or too long. Null when any part is not. Before, a null headline and a false bullet came back as the
+ * text "null" and "false".
+ */
+internal fun summaryOf(element: JsonElement, label: String): ThreadSummary? {
+    val summary = element as? JsonObject ?: return null
+    val headline = summary["headline"].textOrNull()?.trim() ?: return null
+    val bullets = (summary["bullets"] as? JsonArray)?.map { it.textOrNull()?.trim() ?: return null } ?: return null
+    if (headline.isEmpty() || headline.length > 500 || bullets.size !in 1..12 || bullets.any { it.isEmpty() || it.length > 2000 }) return null
     return ThreadSummary(headline, bullets, label)
 }
 
@@ -322,6 +362,18 @@ internal data class OpenAiModerationScores(val scores: Map<String, Float>) {
             detected.takeIf { it.isNotEmpty() }?.joinToString("、")?.let { "OpenAI: $it" },
             confidence = scores.filterKeys { it in selectedCategories }.values.maxOrNull() ?: 0f)
     }
+}
+
+/**
+ * Stored scores, checked as an answer's are: every category there, each a finite number from 0 to 1. Null when not
+ * (before, a stored row missing a category was read as 0 for it, and one of another shape failed every later judge).
+ */
+internal fun moderationScoresOf(element: JsonElement): OpenAiModerationScores? {
+    val scores = (element as? JsonObject)?.get("scores") as? JsonObject ?: return null
+    if (scores.keys != OPENAI_MODERATION_CATEGORIES.keys) return null
+    return OpenAiModerationScores(scores.mapValues { (_, value) ->
+        (value as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..1f } ?: return null
+    })
 }
 
 internal fun parseOpenAiModerationScores(root: JsonObject, expectedCount: Int): List<OpenAiModerationScores> {

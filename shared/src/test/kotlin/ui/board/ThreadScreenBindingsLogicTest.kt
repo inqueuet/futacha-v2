@@ -1178,7 +1178,7 @@ class ThreadScreenBindingsLogicTest {
                 effectiveBoardUrl = "https://example.com/test",
                 currentTimeMillis = { nowMillis },
                 buildSaveRuntime = { _, _ ->
-                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem))
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
                 },
                 performAutoSave = { config, _, onInitialSavedThread ->
                     autoSaveRunCount += 1
@@ -1512,7 +1512,7 @@ class ThreadScreenBindingsLogicTest {
                 requiresManualLocationSelection = false,
                 shouldRequireManualSaveDirectoryChange = false,
                 buildSaveRuntime = { _, _ ->
-                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem))
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
                 },
                 performManualSave = { config, _ ->
                     assertEquals("123", config.threadId)
@@ -1613,7 +1613,7 @@ class ThreadScreenBindingsLogicTest {
                 requiresManualLocationSelection = false,
                 shouldRequireManualSaveDirectoryChange = false,
                 buildSaveRuntime = { _, _ ->
-                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem))
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
                 },
                 performManualSave = { _, _ ->
                     ThreadManualSaveRunResult.Success(savedThread)

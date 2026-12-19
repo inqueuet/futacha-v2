@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.ai.FutachaAiAction
+import com.valoser.futacha.shared.ai.FutachaAiCommandId
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandOutcome
 import com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest
@@ -95,7 +96,6 @@ import kotlin.time.TimeSource
 import com.valoser.futacha.shared.util.StateRef
 
 private const val TAG = "FutachaApp"
-private const val AI_COMMAND_ID_MAX_BYTES = 128
 private const val AI_HANDLED_COMMAND_ID_MAX_COUNT = 128
 private const val LIGHTWEIGHT_SHARED_IMAGE_CACHE_BYTES = 128L * 1024 * 1024
 
@@ -340,7 +340,7 @@ fun FutachaApp(
             com.valoser.futacha.shared.ui.board.LocalThreadSearchJumpState provides
                 remember(experienceProfile) { com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpState() },
             com.valoser.futacha.shared.ui.board.LocalFutachaAppVersion provides
-                remember(versionChecker) { versionChecker?.getCurrentVersion().orEmpty() }
+                versionChecker?.currentVersion.orEmpty()
         ) {
         FutachaAppContent(
             appViewModel = appViewModel,
@@ -733,7 +733,7 @@ private fun FutachaAppContent(
                 fileSystem = fileSystem, cookieRepository = cookieRepository,
                 appStateStore = stateStore,
                 catalogImageLoader = catalogImageLoader,
-                appVersion = remember(versionChecker) { versionChecker?.getCurrentVersion() ?: "1.0" },
+                appVersion = versionChecker?.currentVersion ?: "1.0",
                 onArchiveReportEnqueued = onArchiveReportEnqueued,
                 onArchiveReportEnabledChanged = onArchiveReportEnabledChanged
             ) {
@@ -1140,7 +1140,7 @@ private fun FutachaAppContent(
                 FutachaAiDeepLinkEffect(
                     aiResultMessageRef = aiResultMessageRef,
                     appLock = appLock,
-                    awaitAiCommandInputsLoaded = ::awaitAiCommandInputsLoaded,
+                    awaitAiCommandInputsLoaded = { awaitAiCommandInputsLoaded() },
                     coroutineScope = coroutineScope,
                     currentAiRouterInputsRef = currentAiRouterInputsRef,
                     currentHandleAiCommandRef = currentHandleAiCommandRef,
@@ -1278,8 +1278,8 @@ private fun FutachaAppContent(
                     cookieRepository = cookieRepository,
                     coroutineScope = coroutineScope,
                     effectiveAutoSavedThreadRepository = effectiveAutoSavedThreadRepository,
-                    enqueueAiScreenCommand = ::enqueueAiScreenCommand,
-                    handleAiOutcomeFn = ::handleAiOutcome,
+                    enqueueAiScreenCommand = { enqueueAiScreenCommand(it) },
+                    handleAiOutcomeFn = { outcome, suppressResultDialog -> handleAiOutcome(outcome, suppressResultDialog) },
                     historyRefresher = historyRefresher,
                     isAppUnlocked = isAppUnlocked,
                     navigationStateRef = navigationStateRef,
@@ -1395,10 +1395,13 @@ internal fun buildAiCommandUnexpectedFailureMessage(error: Throwable): String {
     }
 }
 
+/** True when the command must not run: it came before, or its id cannot be remembered. */
 private fun LinkedHashSet<String>.isDuplicateAiCommand(command: FutachaAiCommand): Boolean {
-    val commandId = command.parameters["commandId"]
-        ?.takeIf { it.isNotBlank() && it.encodeToByteArray().size <= AI_COMMAND_ID_MAX_BYTES }
-        ?: return false
+    val commandId = when (val id = command.id()) {
+        FutachaAiCommandId.None -> return false
+        FutachaAiCommandId.Unusable -> return true
+        is FutachaAiCommandId.Id -> id.value
+    }
     if (!add(commandId)) {
         return true
     }

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import androidx.compose.ui.test.onNodeWithText

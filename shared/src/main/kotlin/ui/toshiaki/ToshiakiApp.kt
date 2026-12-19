@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.classic.noticeDeadlineEpochMillis
@@ -24,6 +26,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.DontMemoize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -364,7 +367,7 @@ private fun ToshiakiAppContent(
     val pendingPostRefreshTabs = remember { mutableSetOf<String>() }
     var pendingUnregisteredDeepLink by appDialogs.pendingUnregisteredDeepLinkState
     var deepLinkError by appDialogs.deepLinkErrorState
-    var mixOverlayId by rememberSaveable { mutableStateOf<String?>(null) }
+    var mixOverlayId by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     LaunchedEffect(com.valoser.futacha.shared.site.MixAvailability.enabled) {
         if (!com.valoser.futacha.shared.site.MixAvailability.enabled) mixOverlayId = null
     }
@@ -412,11 +415,7 @@ private fun ToshiakiAppContent(
     val toolbarLoadingStyle = preferences.classicPreferenceValue(
         "design", "designLoading", "ローディング"
     ) ?: "デフォルト"
-    LaunchedEffect(boardUpdateNotice) {
-        val notice = boardUpdateNotice ?: return@LaunchedEffect
-        delay(2_000)
-        if (boardUpdateNotice == notice) boardUpdateNotice = null
-    }
+    with(appDialogs.boardUpdateNoticeState) { EndsAfter { 2_000 } }
     // ViewPager keeps each fragment instance alive while another tab is selected.
     // SaveableStateHolder gives the Compose implementation the same per-tab lifetime
     // for LazyList/search/dialog state instead of reusing the active tab's state.
@@ -445,7 +444,7 @@ private fun ToshiakiAppContent(
     // A reference Activity starts the status AsyncTask from onCreate and does
     // not cancel it merely because the user opens Settings. Keep the probe in
     // the root composition scope rather than tying its lifetime to one host.
-    val cacheStatusProbeJob = remember { arrayOfNulls<Job>(1) }
+    val cacheStatusProbeJob = remember { ToshiakiCacheHealthRun() }
     val platformAiHistoryRefresh = remember { ToshiakiJobSlot() }
     val referenceTimerHostActive = when (state.host) {
         ClassicHost.Main, is ClassicHost.Catalog, is ClassicHost.ThreadWorkspace -> true
@@ -458,8 +457,7 @@ private fun ToshiakiAppContent(
         tabs = state.tabs,
         pendingClose = state.pendingClose,
         histories = histories,
-        boards = boards,
-        preferences = preferences
+        boards = boards
     )
 
     /**
@@ -589,9 +587,9 @@ private fun ToshiakiAppContent(
             appNavigation = appNavigation,
             catalogSelectorOpenRef = StateRef({ catalogSelectorOpen }, { catalogSelectorOpen = it }),
             appDialogs = appDialogs,
-            deleteCompatHistoryRows = ::deleteCompatHistoryRows,
+            deleteCompatHistoryRows = { deleteCompatHistoryRows(it) },
             latestThreadScrollAnchors = latestThreadScrollAnchors,
-            launchStoreSafelyFn = ::launchStoreSafely,
+            launchStoreSafelyFn = { operation, userMessage, block -> launchStoreSafely(operation, userMessage, block) },
             mixOverlayIdRef = StateRef({ mixOverlayId }, { mixOverlayId = it }),
             onExitApplication = onExitApplication,
             preferencesRef = StateRef({ preferences }, { preferences = it }),
@@ -695,7 +693,7 @@ private fun ToshiakiAppContent(
         httpClient = httpClient,
         appNavigation = appNavigation,
         latestCompatPreferencesRef = latestCompatPreferencesRef,
-        persistStoreSafely = ::persistStoreSafely,
+        persistStoreSafely = { operation, block -> persistStoreSafely(operation, block) },
         preferencesLoadedRef = preferencesLoadedRef,
         referenceTimerHostActive = referenceTimerHostActive,
         scope = scope,
@@ -799,6 +797,9 @@ private fun ToshiakiAppContent(
             dispatch(ClassicEvent.CloseDrawer)
         }
     }
+    // A closed tab's undo notice ends at its own deadline, also in the background (the batch and its attachment are
+    // discarded then); it wakes at most once a second, only until that deadline.
+    @Suppress("ScreenLoopWhileStopped")
     LaunchedEffect(state.pendingClose?.id) {
         val batch = state.pendingClose ?: return@LaunchedEffect
         while (true) {
@@ -882,11 +883,11 @@ private fun ToshiakiAppContent(
     fun openHistory(entry: ClassicHistoryEntry) {
         openToshiakiHistory(
             entry = entry,
-            closeDrawerForNavigation = ::closeDrawerForNavigation,
+            closeDrawerForNavigation = { closeDrawerForNavigation() },
             appDialogs = appDialogs,
-            dispatchFn = ::dispatch,
+            dispatchFn = { requested, keepMixReturn -> dispatch(requested, keepMixReturn) },
             optimisticOpenTabs = optimisticOpenTabs,
-            restoreOptimisticTab = ::restoreOptimisticTab,
+            restoreOptimisticTab = { tabKey, previousTabs -> restoreOptimisticTab(tabKey, previousTabs) },
             scope = scope,
             stateRef = StateRef({ state }, { state = it }),
             store = store,
@@ -918,17 +919,15 @@ private fun ToshiakiAppContent(
         )
     }
 
-    fun refreshExternalWatcher() {
-        scope.launch {
-            externalWatcherSnapshot = externalWatcher.load().getOrElse { failure ->
-                ToshiakiExternalWatcherSnapshot(message = failure.message ?: "巡回結果を取得できませんでした")
-            }
-        }
+    // One reader of the list while the drawer shows it: a reload drops an older read's answer, and the app's own results
+    // follow the store (before, each refresh was a launch of its own and the last to end won).
+    val patrolResults = rememberPatrolResults(externalWatcher, active = state.drawerPage == ClassicDrawerPage.WATCHER)
+    fun refreshExternalWatcher() = patrolResults.reload()
+    LaunchedEffect(patrolResults) {
+        snapshotFlow { patrolResults.snapshot }.collect { externalWatcherSnapshot = it ?: ToshiakiExternalWatcherSnapshot() }
     }
-
-    LaunchedEffect(state.drawerPage, externalWatcher) {
-        if (state.drawerPage == ClassicDrawerPage.WATCHER) refreshExternalWatcher()
-    }
+    // What a delete said when it did not delete, as the store's other failures are told.
+    LaunchedEffect(patrolResults.notice) { patrolResults.notice?.let { saveNotices.offerTimed(it) } }
 
     historyTools?.let { ToshiakiHistoryToolsHost(it, histories) }
     commonNg?.let { ToshiakiCommonNgSheetHost(it) }
@@ -944,7 +943,7 @@ private fun ToshiakiAppContent(
         ToshiakiWatcherManager(
             store = store, repository = repository,
             onDismiss = { watcherManagerOpen = false; refreshExternalWatcher() },
-            onResultsChanged = ::refreshExternalWatcher,
+            onResultsChanged = { refreshExternalWatcher() },
             onOpenExternal = { externalWatcher.openManager() },
             onOpenHelp = {
                 watcherManagerOpen = false
@@ -996,8 +995,8 @@ private fun ToshiakiAppContent(
             keepMixReturn = keepMixReturn,
             onOpened = onOpened,
             appDialogs = appDialogs,
-            dispatchFn = ::dispatch,
-            restoreOptimisticTab = ::restoreOptimisticTab,
+            dispatchFn = { requested, keepMixReturn -> dispatch(requested, keepMixReturn) },
+            restoreOptimisticTab = { tabKey, previousTabs -> restoreOptimisticTab(tabKey, previousTabs) },
             scope = scope,
             stateRef = StateRef({ state }, { state = it }),
             store = store,
@@ -1065,16 +1064,16 @@ private fun ToshiakiAppContent(
             boardsRef = StateRef({ boards }, { boards = it }),
             catalogAiSlot = catalogAiSlot,
             compatibilityHistoryRefresh = compatibilityHistoryRefresh,
-            currentPlatformAiTab = ::currentPlatformAiTab,
+            currentPlatformAiTab = { currentPlatformAiTab() },
             appDialogs = appDialogs,
-            deliverPlatformAiThreadCommand = ::deliverPlatformAiThreadCommand,
-            dispatchFn = ::dispatch,
+            deliverPlatformAiThreadCommand = { command, action -> deliverPlatformAiThreadCommand(command, action) },
+            dispatchFn = { requested, keepMixReturn -> dispatch(requested, keepMixReturn) },
             historiesRef = StateRef({ histories }, { histories = it }),
             historyAutoSavedThreadRepository = historyAutoSavedThreadRepository,
             importedHistoryRepository = importedHistoryRepository,
-            launchStoreSafelyFn = ::launchStoreSafely,
+            launchStoreSafelyFn = { operation, userMessage, block -> launchStoreSafely(operation, userMessage, block) },
             mixOverlayIdRef = StateRef({ mixOverlayId }, { mixOverlayId = it }),
-            openCanonicalThreadFn = ::openCanonicalThread,
+            openCanonicalThreadFn = { parsed, board, origin, title, keepMixReturn, onOpened -> openCanonicalThread(parsed, board, origin, title, keepMixReturn, onOpened) },
             platformAiHistoryRefresh = platformAiHistoryRefresh,
             preferencesRef = StateRef({ preferences }, { preferences = it }),
             savedThreadRepository = savedThreadRepository,
@@ -1134,7 +1133,7 @@ private fun ToshiakiAppContent(
             saved = saved,
             boardsRef = StateRef({ boards }, { boards = it }),
             appDialogs = appDialogs,
-            dispatchFn = ::dispatch,
+            dispatchFn = { requested, keepMixReturn -> dispatch(requested, keepMixReturn) },
             fileSystem = fileSystem,
             savedThreadRepository = savedThreadRepository,
             scope = scope,
@@ -1152,7 +1151,7 @@ private fun ToshiakiAppContent(
             opened = opened,
             boardsRef = StateRef({ boards }, { boards = it }),
             appDialogs = appDialogs,
-            dispatchFn = ::dispatch,
+            dispatchFn = { requested, keepMixReturn -> dispatch(requested, keepMixReturn) },
             scope = scope,
             stateRef = StateRef({ state }, { state = it }),
             store = store,
@@ -1166,7 +1165,7 @@ private fun ToshiakiAppContent(
         initialThreadDeepLink = initialThreadDeepLink,
         initialThreadDeepLinkPreapprovedBoardRegistration = initialThreadDeepLinkPreapprovedBoardRegistration,
         onThreadDeepLinkConsumed = onThreadDeepLinkConsumed,
-        openCanonicalThreadFn = ::openCanonicalThread,
+        openCanonicalThreadFn = { parsed, board, origin, title, keepMixReturn, onOpened -> openCanonicalThread(parsed, board, origin, title, keepMixReturn, onOpened) },
         postingInFlight = postingInFlight,
     )
 
@@ -1251,7 +1250,9 @@ private fun ToshiakiAppContent(
             drawerPreviewAnimationJob = null
         }
     }
-    val edgeDrawerModifier = remember(drawerEdgeWidthPx, drawerOpeningGesturesEnabled, appNavigation, drawerPreviewWidthPx, drawerState, drawerSwipeTriggerPx, drawerTouchSlopPx, ::settleDrawerPreview) {
+    // The drawer's gesture outlives a composition: it settles through the newest function.
+    val latestSettleDrawerPreview by androidx.compose.runtime.rememberUpdatedState { targetPx: Float, openAfter: Boolean -> settleDrawerPreview(targetPx, openAfter) }
+    val edgeDrawerModifier = remember(drawerEdgeWidthPx, drawerOpeningGesturesEnabled, appNavigation, drawerPreviewWidthPx, drawerState, drawerSwipeTriggerPx, drawerTouchSlopPx) {
         toshiakiEdgeDrawerModifier(
             drawerEdgeWidthPx = drawerEdgeWidthPx,
             drawerOpeningGesturesEnabled = drawerOpeningGesturesEnabled,
@@ -1260,7 +1261,7 @@ private fun ToshiakiAppContent(
             drawerState = drawerState,
             drawerSwipeTriggerPx = drawerSwipeTriggerPx,
             drawerTouchSlopPx = drawerTouchSlopPx,
-            settleDrawerPreviewFn = ::settleDrawerPreview,
+            latestSettleDrawerPreview = { targetPx, openAfter -> latestSettleDrawerPreview(targetPx, openAfter) },
         )
     }
 
@@ -1287,22 +1288,22 @@ private fun ToshiakiAppContent(
     fun renderCompatibilityDrawer(pageOverride: ClassicDrawerPage? = null) {
         ToshiakiAppDrawer(
             pageOverride = pageOverride,
-            checkAllTabsFn = ::checkAllTabs,
-            closeDrawerForNavigation = ::closeDrawerForNavigation,
-            deleteCompatHistoryRows = ::deleteCompatHistoryRows,
-            dispatchFn = ::dispatch,
-            externalWatcher = externalWatcher,
+            checkAllTabsFn = { checkAllTabs(it) },
+            closeDrawerForNavigation = { closeDrawerForNavigation() },
+            deleteCompatHistoryRows = { deleteCompatHistoryRows(it) },
+            dispatchFn = { requested, keepMixReturn -> dispatch(requested, keepMixReturn) },
+            patrolResults = patrolResults,
             appDialogs = appDialogs,
             historiesRef = StateRef({ histories }, { histories = it }),
             historyAutoSavedThreadRepository = historyAutoSavedThreadRepository,
             historyTools = historyTools,
             importedHistoryRepository = importedHistoryRepository,
-            launchStoreSafelyFn = ::launchStoreSafely,
-            openExternalWatcherEntryFn = ::openExternalWatcherEntry,
-            openHistoryFn = ::openHistory,
+            launchStoreSafelyFn = { operation, userMessage, block -> launchStoreSafely(operation, userMessage, block) },
+            openExternalWatcherEntryFn = { openExternalWatcherEntry(it) },
+            openHistoryFn = { openHistory(it) },
             preferencesRef = StateRef({ preferences }, { preferences = it }),
-            preferredDrawerPage = ::preferredDrawerPage,
-            refreshExternalWatcherFn = ::refreshExternalWatcher,
+            preferredDrawerPage = { preferredDrawerPage() },
+            refreshExternalWatcherFn = { refreshExternalWatcher() },
             repository = repository,
             scope = scope,
             stateRef = StateRef({ state }, { state = it }),
@@ -1329,13 +1330,13 @@ private fun ToshiakiAppContent(
         catalogImageLoader = catalogImageLoader,
         catalogSelectorOpenRef = StateRef({ catalogSelectorOpen }, { catalogSelectorOpen = it }),
         catalogStateHolder = catalogStateHolder,
-        checkAllTabsFn = ::checkAllTabs,
-        closeDrawerForNavigation = ::closeDrawerForNavigation,
+        checkAllTabsFn = { checkAllTabs(it) },
+        closeDrawerForNavigation = { closeDrawerForNavigation() },
         commonNg = commonNg,
         confirmMixMembers = confirmMixMembers,
         cookieRepository = cookieRepository,
         customFontFamily = customFontFamily,
-        dispatchFn = ::dispatch,
+        dispatchFn = { requested, keepMixReturn -> dispatch(requested, keepMixReturn) },
         drawerEdgeWidthDp = drawerEdgeWidthDp,
         drawerGesturesEnabled = drawerGesturesEnabled,
         drawerOpeningGesturesEnabled = drawerOpeningGesturesEnabled,
@@ -1348,7 +1349,7 @@ private fun ToshiakiAppContent(
         httpClient = httpClient,
         isAppUnlocked = isAppUnlocked,
         latestThreadScrollAnchors = latestThreadScrollAnchors,
-        launchStoreSafelyFn = ::launchStoreSafely,
+        launchStoreSafelyFn = { operation, userMessage, block -> launchStoreSafely(operation, userMessage, block) },
         mediaReturnState = mediaReturnState,
         mixOverlayIdRef = StateRef({ mixOverlayId }, { mixOverlayId = it }),
         mixStateHolder = mixStateHolder,
@@ -1356,25 +1357,25 @@ private fun ToshiakiAppContent(
         onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
         onArchiveReportEnqueued = onArchiveReportEnqueued,
         onThreadDeepLinkConsumed = onThreadDeepLinkConsumed,
-        openCanonicalThreadFn = ::openCanonicalThread,
-        openMhtThreadFn = ::openMhtThread,
-        openPreferredDrawerFn = ::openPreferredDrawer,
-        openSavedThreadFn = ::openSavedThread,
+        openCanonicalThreadFn = { parsed, board, origin, title, keepMixReturn, onOpened -> openCanonicalThread(parsed, board, origin, title, keepMixReturn, onOpened) },
+        openMhtThreadFn = { openMhtThread(it) },
+        openPreferredDrawerFn = { openPreferredDrawer() },
+        openSavedThreadFn = { openSavedThread(it) },
         pageSaves = pageSaves,
         pendingPostRefreshTabs = pendingPostRefreshTabs,
-        persistStoreSafely = ::persistStoreSafely,
+        persistStoreSafely = { operation, block -> persistStoreSafely(operation, block) },
         preferencesRef = StateRef({ preferences }, { preferences = it }),
         // Not memoized: it calls a local composable function, and a remembered lambda would keep calling the first
         // composition's one with the values it captured then (12-12: FtutterModeInstrumentedTest lost the window focus).
         renderCompatibilityDrawerFn = @DontMemoize { pageOverride -> renderCompatibilityDrawer(pageOverride) },
         repository = repository,
-        restoreOptimisticTab = ::restoreOptimisticTab,
-        runPlatformAiCommandFn = ::runPlatformAiCommand,
+        restoreOptimisticTab = { tabKey, previousTabs -> restoreOptimisticTab(tabKey, previousTabs) },
+        runPlatformAiCommandFn = { command, confirmed -> runPlatformAiCommand(command, confirmed) },
         saveNotices = saveNotices,
         savedThreadRepository = savedThreadRepository,
         scope = scope,
         settingsRootScrollPosition = settingsRootScrollPosition,
-        settleDrawerPreviewFn = ::settleDrawerPreview,
+        settleDrawerPreviewFn = { targetPx, openAfter -> settleDrawerPreview(targetPx, openAfter) },
         stateRef = StateRef({ state }, { state = it }),
         stateStore = stateStore,
         store = store,
@@ -1413,4 +1414,7 @@ private fun remainingCompatDeadlineMillis(deadlineMillis: Long, nowMillis: Long)
 internal class ToshiakiSeenReferences {
     var tabKeys: Set<String> = emptySet()
     var boardKeys: Set<String> = emptySet()
+    /** References seen to go whose marks are not removed yet: kept until the store answers, tried again after a failure. */
+    var droppedTabKeys: Set<String> = emptySet()
+    var droppedBoardKeys: Set<String> = emptySet()
 }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.aimoge
 
+import com.valoser.futacha.shared.util.currentThreadName
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
@@ -20,7 +21,7 @@ class AimogeAddBoardsClientThreadTest {
             var builtOn: String? = null
             val fake = FakeHttp(HttpStack.OkHttp) { respond("""{"boards":[]}""", 200) }
             val repository = AimogeBoardRepository.owningClient({
-                builtOn = Thread.currentThread().name
+                builtOn = currentThreadName()
                 fake.http
             }, onClose = fake::close)
             withContext(ui.asCoroutineDispatcher()) { runCatching { loadAimogeBoardsOffMain(repository) } }

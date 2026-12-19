@@ -44,7 +44,7 @@ import com.valoser.futacha.shared.ui.toshiaki.ToshiakiReverseImageSearchWebView
 
 internal const val FUTABER_PLAYER_HOME_URL = "https://m.youtube.com/"
 private val FUTABER_PLAYER_HOSTS = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be")
-private val FUTABER_PLAYER_URL = Regex("""https?://[A-Za-z0-9.\-]+(?::\d+)?/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%\-]*""")
+private val FUTABER_PLAYER_URL = Regex("""https?://[A-Za-z0-9.\-]+(?::\p{Nd}+)?/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%\-]*""")
 
 /** Whether [url] is an https address on a YouTube host (the only pages the player takes). */
 internal fun futaberPlayerUrlIsAllowed(url: String): Boolean {

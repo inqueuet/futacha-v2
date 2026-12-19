@@ -31,7 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -81,7 +81,6 @@ import com.valoser.futacha.shared.util.StateRef
 internal fun ToshiakiPostBody(
     acceptAttachment: (ImageData) -> Unit,
     postDraft: ToshiakiPostDraftState,
-    attachmentCommandFn: (Boolean) -> Unit,
     postSending: ToshiakiPostSendState,
     attachmentWork: ToshiakiAttachmentWork,
     clipboardPaste: ClipboardImagePasteState,
@@ -91,22 +90,19 @@ internal fun ToshiakiPostBody(
     focusRequester: FocusRequester,
     formScrollState: ScrollState,
     isBuild: Boolean,
-    launchMultiplePicker: (() -> Unit)?,
     launchVideoPreview: (ImageData) -> Unit,
     leaveFn: () -> Unit,
     onToolbarEdit: () -> Unit,
     openHelpFn: () -> Unit,
     overflowOpenRef: StateRef<Boolean>,
     palette: ToshiakiPalette,
-    pasteImage: () -> Unit,
     postTextFieldColors: TextFieldColors,
     postingCapabilitiesRef: StateRef<BoardPostingCapabilities>,
     preferences: Map<String, String>,
-    resolvedPostActions: Map<String, () -> Unit>,
+    commands: ToshiakiPostCommands,
     tab: ClassicTab,
     toolbarItemsRef: StateRef<List<ClassicToolbarItem>>,
     toolbarOverflowOpenRef: StateRef<Boolean>,
-    upsUploadCommandFn: (Boolean) -> Unit,
 ) {
     var attachment by postDraft.attachmentState
     var attachmentPreviewOpen by postSending.attachmentPreviewOpenState
@@ -125,10 +121,8 @@ internal fun ToshiakiPostBody(
     var toolbarItems by toolbarItemsRef
     var toolbarOverflowOpen by toolbarOverflowOpenRef
     var upsUploadInProgress by postSending.upsUploadInProgressState
-    fun attachmentCommand(explicitChooser: Boolean = false) = attachmentCommandFn(explicitChooser)
     fun leave() = leaveFn()
     fun openHelp() = openHelpFn()
-    fun upsUploadCommand(explicitChooser: Boolean = false) = upsUploadCommandFn(explicitChooser)
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = SecondaryBackground,
@@ -140,7 +134,7 @@ internal fun ToshiakiPostBody(
                             ?.toIntOrNull()?.coerceIn(12, 20) ?: 20).sp,
                         maxLines = 1, modifier = Modifier.padding(start = 16.dp).testTag("compat-post-thread-title")) },
                     navigationIcon = {
-                        IconButton(onClick = ::leave) { Icon(Icons.Filled.ArrowBack, contentDescription = "戻る") }
+                        IconButton(onClick = { leave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
                     },
                     actions = {
                         Box {
@@ -155,16 +149,15 @@ internal fun ToshiakiPostBody(
                                 tonalElevation = 0.dp,
                                 shadowElevation = 8.dp
                             ) {
-                                DropdownMenuItem(text = { Text("画像を貼り付け") }, enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy, colors = toshiakiMenuItemColors(), onClick = { overflowOpen = false; pasteImage() })
-                                launchMultiplePicker?.let { launch ->
-                                    DropdownMenuItem(text = { Text(TOSHIAKI_MULTI_PICK_LABEL) }, enabled = !sending && !attachmentWork.busy && !upsUploadInProgress,
-                                        colors = toshiakiMenuItemColors(), onClick = { overflowOpen = false; launch() })
+                                DropdownMenuItem(text = { Text("画像を貼り付け") }, enabled = commands.enabled("paste"), colors = toshiakiMenuItemColors(), onClick = { overflowOpen = false; commands.run("paste") })
+                                if (commands.has("multi_pick")) {
+                                    DropdownMenuItem(text = { Text(TOSHIAKI_MULTI_PICK_LABEL) }, enabled = commands.enabled("multi_pick"),
+                                        colors = toshiakiMenuItemColors(), onClick = { overflowOpen = false; commands.run("multi_pick") })
                                 }
                                 DropdownMenuItem(text = { Text("ツールバー編集") }, colors = toshiakiMenuItemColors(), onClick = { overflowOpen = false; onToolbarEdit() })
                                 DropdownMenuItem(text = { Text("ヘルプ") },
-                                    enabled = (draftLoaded || draftLoadFailed) && !sending && !attachmentWork.busy && !upsUploadInProgress &&
-                                        !clipboardPaste.busy && pendingCompression == null && !openingHelp,
-                                    colors = toshiakiMenuItemColors(), onClick = ::openHelp)
+                                    enabled = (draftLoaded || draftLoadFailed) && commands.idle && pendingCompression == null,
+                                    colors = toshiakiMenuItemColors(), onClick = { openHelp() })
                             }
                         }
                     },
@@ -300,10 +293,15 @@ internal fun ToshiakiPostBody(
             )
             Spacer(Modifier.height(10.dp))
             TextField(
-                value = deleteKey,
+                value = postDraft.deleteKeyShown,
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, autoCorrectEnabled = false),
-                onValueChange = { editedDraftFields.add(ToshiakiPostDraftField.DELETE_KEY); deleteKey = it.take(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH) },
+                onValueChange = {
+                    editedDraftFields.add(ToshiakiPostDraftField.DELETE_KEY)
+                    postDraft.editDeleteKey(it)
+                },
+                isError = postDraft.deleteKeyRefusal != null,
+                supportingText = postDraft.deleteKeyRefusal?.let { refusal -> { Text(refusal) } },
                 label = { Text("削除キー", modifier = Modifier.offset(x = (-12).dp)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("compat-post-delete-key"),
@@ -326,9 +324,9 @@ internal fun ToshiakiPostBody(
                         if (item.key == "attach") {
                             Box(
                                 modifier = Modifier.fillMaxSize().combinedClickable(
-                                    enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy,
-                                    onClick = { attachmentCommand() },
-                                    onLongClick = { attachmentCommand(explicitChooser = true) }
+                                    enabled = commands.enabled("attach"),
+                                    onClick = { commands.run("attach") },
+                                    onLongClick = { commands.run("attach_chooser") }
                                 ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -346,9 +344,9 @@ internal fun ToshiakiPostBody(
                         } else if (item.key == "sio") {
                             Box(
                                 modifier = Modifier.fillMaxSize().combinedClickable(
-                                    enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy,
-                                    onClick = { upsUploadCommand() },
-                                    onLongClick = { upsUploadCommand(explicitChooser = true) }
+                                    enabled = commands.enabled("sio"),
+                                    onClick = { commands.run("sio") },
+                                    onLongClick = { commands.run("sio_chooser") }
                                 ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -362,8 +360,8 @@ internal fun ToshiakiPostBody(
                             }
                         } else {
                             IconButton(
-                                onClick = { resolvedPostActions[item.key]?.invoke() },
-                                enabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy
+                                onClick = { commands.run(item.key) },
+                                enabled = commands.enabled(item.key)
                             ) {
                                 if (item.key == "send" && sending) {
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)

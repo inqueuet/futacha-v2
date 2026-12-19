@@ -302,7 +302,7 @@ internal fun FtutterCatalogScreen(
     holder: FtutterCatalogHolder,
     savePreference: (String, String) -> Unit,
     /** 保存されている値に変更を当てる（監査M2）。 */
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     onBack: () -> Unit,
     onSwitchBoard: (BoardSummary) -> Unit,
     onOpenSettings: () -> Unit,
@@ -406,14 +406,23 @@ internal fun FtutterCatalogScreen(
                     history.filter { it.boardId == board.id }.maxByOrNull { it.lastVisitedEpochMillis }?.threadId
                 else current?.takeIf { it.key == key }?.viewedFirstId)
             holder.manualRefreshKey = null
-            // 落ちたスレの非表示の記録を消す。取得を始めた時の一覧でなく保存されている一覧から除く（監査M4：取得中に「非表示」に
-            // したスレが、古い一覧で上書きされて戻っていた）。
-            editPreference(FtutterKeys.HIDDEN_THREADS) { stored -> ftutterPrunedHiddenValue(stored, board.url, items) }
             if (refreshFromBottom) {
                 // 原作：下に引っ張った更新の後は先頭へ戻る。
                 holder.forgetScroll()
                 holder.scrollShownTo(settings.sameHeight, 0)
                 refreshFromBottom = false
+            }
+            // 落ちたスレの非表示の記録を消す。消すのはサーバーが「無い」と答えたスレだけ（カタログに無いだけでは、読めなかった
+            // セルや件数の外のスレも消えていた）。カタログはもう出ているので、問い合わせは表示を待たせない。保存されている一覧から
+            // 除く（監査M4：取得中に「非表示」にしたスレが、古い一覧で上書きされて戻っていた）。
+            val goneCandidates = ftutterHiddenGoneCandidates(
+                parseFtutterHiddenThreads(preferences[FtutterKeys.HIDDEN_THREADS]), board.url, page, order.mode, settings.maxThreadCount, items
+            )
+            if (goneCandidates.isNotEmpty()) {
+                val gone = com.valoser.futacha.shared.classic.ConfirmedGoneThreads.probe(
+                    goneCandidates, FTUTTER_HIDDEN_PROBE_MAX, FTUTTER_HIDDEN_PROBE_TIMEOUT_MILLIS, key = { it }
+                ) { repository.probeThread(it) }
+                if (gone.keys.isNotEmpty()) editPreference(FtutterKeys.HIDDEN_THREADS) { stored -> ftutterPrunedHiddenValue(stored, gone) }
             }
         } catch (cancelled: CancellationException) {
             holder.load = ftutterCatalogLoadAfterCancel(holder.load, started, retained)
@@ -570,7 +579,7 @@ internal fun FtutterCatalogScreen(
         FtutterGestureLayer(
             settings = gesture,
             enabled = zoomed == null && archiveQuery == null,
-            onAction = ::handleGesture,
+            onAction = { handleGesture(it) },
             onSwipe = onSwipeBoard,
             modifier = Modifier.weight(1f).fillMaxWidth().background(colors.background)
         ) {
@@ -682,9 +691,10 @@ internal fun FtutterCatalogScreen(
                         // 保存値の上限に入らなければ、古い記録から消して知らせる（監査A9）。保存されている一覧に足す（監査M2）。
                         val url = ftutterCanonicalThreadUrl(item.threadUrl)
                         editPreference(FtutterKeys.HIDDEN_THREADS) { stored ->
-                            val (next, dropped) = ftutterHiddenThreadsWith(parseFtutterHiddenThreads(stored), url)
+                            val read = readFtutterHiddenThreads(stored)
+                            val (next, dropped) = ftutterHiddenThreadsWith(read.items, url)
                             onNotice(ftutterHiddenNotice(dropped))
-                            encodeFtutterList(next)
+                            com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(next))
                         }
                     }
                     // 原作：確認の後、タブを閉じて履歴から削除する。
@@ -1255,7 +1265,7 @@ private fun FtutterOpenUrlDialog(onDismiss: () -> Unit, onOpen: (String) -> Unit
 @Composable
 internal fun FtutterHiddenAndNgScreen(
     preferences: Map<String, String>,
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     onBack: () -> Unit,
     /** 今の板のカタログでNGタイトルに当たったスレ。 */
     ngRemoved: List<CatalogItem> = emptyList(),
@@ -1284,8 +1294,8 @@ internal fun FtutterHiddenAndNgScreen(
                         TextButton(onClick = {
                             // 保存されている一覧から外す（監査M2：続けて解除すると1件目が戻っていた）。
                             editPreference(FtutterKeys.HIDDEN_THREADS) { stored ->
-                                val before = parseFtutterHiddenThreads(stored)
-                                if (url in before) encodeFtutterList(before - url) else null
+                                val read = readFtutterHiddenThreads(stored)
+                                if (url in read.items) com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(read.items - url)) else null
                             }
                         }, modifier = Modifier.testTag("ftutter-hidden-remove")) { Text("解除") }
                     }

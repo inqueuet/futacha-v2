@@ -24,8 +24,8 @@ internal fun ftutterMergeImportedDrafts(stored: String?, imported: Map<String, F
             if (existing != draft) rejected++
             return@forEach
         }
-        // Check individual field bounds without accepting the editing path's truncation.
-        if (draft.boundedForStore() != draft || merged.size >= FTUTTER_DRAFT_LIMIT) {
+        // A candidate past the import's bounds is left out whole (never cut), and the import says how many.
+        if (!draft.fitsImportBounds() || merged.size >= FTUTTER_DRAFT_IMPORT_LIMIT) {
             rejected++
             return@forEach
         }
@@ -35,3 +35,14 @@ internal fun ftutterMergeImportedDrafts(stored: String?, imported: Map<String, F
     }
     return FtutterDraftImport(encodeFtutterDraftsForStore(merged), added, rejected)
 }
+
+/** The most drafts an import adds to, and the longest fields it takes; past them a candidate is left out whole. */
+internal const val FTUTTER_DRAFT_IMPORT_LIMIT = 20
+private const val FTUTTER_DRAFT_IMPORT_MAX_COMMENT_CHARS = 4_000
+private const val FTUTTER_DRAFT_IMPORT_MAX_FIELD_CHARS = 200
+private const val FTUTTER_DRAFT_IMPORT_MAX_PATH_CHARS = 4_096
+
+private fun FtutterDraft.fitsImportBounds(): Boolean =
+    listOf(title, name, mail).all { it.length <= FTUTTER_DRAFT_IMPORT_MAX_FIELD_CHARS } &&
+        comment.length <= FTUTTER_DRAFT_IMPORT_MAX_COMMENT_CHARS &&
+        sourceAttachmentPath.length <= FTUTTER_DRAFT_IMPORT_MAX_PATH_CHARS

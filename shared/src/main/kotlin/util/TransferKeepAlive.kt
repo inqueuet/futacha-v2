@@ -13,6 +13,11 @@ import java.util.concurrent.ConcurrentHashMap
  * The app installs [enqueue] (a WorkManager job, no notification). [started] hands it each running transfer; the job
  * waits until none is left ([awaitAll]), and while a job runs the process is not cached, so it is not frozen. Nothing
  * the user sees changes: a transfer starts at once and its progress, cancel and failure stay its owner's.
+ *
+ * Only while the process lives: the transfers are jobs of this process, so when the system ends it the job WorkManager
+ * runs again finds none and ends. The owners keep what was downloaded and tell it at the next start (the voice data:
+ * 「ダウンロードを中断しました。再開できます」; a model: 「ダウンロードを中断しました。続きから再開できます」), and their next
+ * download continues from it. Nothing is downloaded again on its own (2026-12-15).
  */
 object TransferKeepAlive {
     private val running = ConcurrentHashMap.newKeySet<Job>()
@@ -63,14 +68,22 @@ object TransferKeepAlive {
         }
     }
 
-    @Synchronized
+    private val resultLock = Any()
+
+    /**
+     * Records a registration's result under [resultLock], and registers again outside it (2026-12-15: the registration
+     * again, a call into WorkManager, and the log ran under the lock).
+     */
     private fun registrationEnded(number: Long, failure: Throwable?, retry: Boolean) {
-        // An older registration ending after a newer one was made says nothing about the job now.
-        if (number != registrations.get()) return
-        lastRegistrationFailure = failure
+        val again = synchronized(resultLock) {
+            // An older registration ending after a newer one was made says nothing about the job now.
+            if (number != registrations.get()) return
+            lastRegistrationFailure = failure
+            failure != null && retry && isRunning()
+        }
         if (failure == null) return
         Logger.w("TransferKeepAlive", "The job that keeps a download running could not be registered: ${failure::class.simpleName}")
-        if (retry && isRunning()) register(retryOnFailure = false)
+        if (again) register(retryOnFailure = false)
     }
 
     /** Waits until no registered transfer is running; returns at once when there is none. */

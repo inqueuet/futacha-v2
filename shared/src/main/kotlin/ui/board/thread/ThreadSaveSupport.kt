@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SavedThread
@@ -22,7 +23,7 @@ import com.valoser.futacha.shared.model.*
 import kotlinx.coroutines.*
 
 internal fun isThreadSaveLocationPermissionIssue(error: Throwable): Boolean {
-    val message = error.message?.take(8 * 1024)?.lowercase().orEmpty()
+    val message = error.message?.cutText(8 * 1024)?.lowercase().orEmpty()
     return message.contains("cannot resolve tree uri") ||
         message.contains("write permission lost for tree uri") ||
         message.contains("please select the folder again") ||
@@ -145,17 +146,24 @@ internal fun resolveThreadAutoSaveCompletionState(
     )
 }
 
-internal fun buildThreadAutoSavePostsFingerprint(posts: List<Post>): String {
-    var result = posts.size
-    posts.forEach { post ->
-        result = 31 * result + post.id.hashCode()
-        result = 31 * result + (post.imageUrl?.hashCode() ?: 0)
-        result = 31 * result + (post.thumbnailUrl?.hashCode() ?: 0)
-        result = 31 * result + post.messageHtml.length
-        result = 31 * result + post.messageHtml.hashCode()
-    }
-    return result.toString()
+/** The history refresh's fingerprint: every file of a post (the 2nd and 3rd too) and the 削除 and 隔離 marks. */
+internal fun buildThreadAutoSavePostsFingerprint(posts: List<Post>): String =
+    com.valoser.futacha.shared.service.threadContentFingerprint(posts)
+
+/**
+ * What the screen remembers of its last auto-save of [fingerprint]: the fingerprint alone when nothing more is owed
+ * (every file saved, or a second try got no further), or it with the files still missing, so a page refreshed after the
+ * network came back saves once more and fills them in.
+ */
+internal fun threadAutoSaveMemory(previous: String?, fingerprint: String, savedIncompleteMediaCount: Int): String {
+    if (savedIncompleteMediaCount <= 0) return fingerprint
+    val earlier = previous?.takeIf { it.startsWith("$fingerprint$THREAD_AUTO_SAVE_PARTIAL") }
+        ?.substringAfter(THREAD_AUTO_SAVE_PARTIAL)?.toIntOrNull()
+    return if (earlier != null && savedIncompleteMediaCount >= earlier) fingerprint
+    else "$fingerprint$THREAD_AUTO_SAVE_PARTIAL$savedIncompleteMediaCount"
 }
+
+private const val THREAD_AUTO_SAVE_PARTIAL = "#missing:"
 
 internal fun buildThreadSaveBusyMessage(): String = "保存処理を実行中です…"
 

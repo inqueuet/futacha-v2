@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.util.cutTextEnd
 import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.util.fnv1a64OfUtf16Units
 import com.valoser.futacha.shared.model.SaveLocation
@@ -80,7 +82,11 @@ fun buildCompatManualImageFolderName(
         .ifBlank { "thread" }
 }
 
-/** The first [count] code points; an emoji or rare kanji is never cut in half. */
+/**
+ * The first [count] code points; an emoji or rare kanji is never cut in half. Kept as it is, not the shared cut: the
+ * manual save folder's name is made again to find the folder saved before, so it counts as those names were counted.
+ */
+@Suppress("RawTextCut")
 internal fun String.takeCodePoints(count: Int): String {
     var index = 0
     var taken = 0
@@ -91,7 +97,11 @@ internal fun String.takeCodePoints(count: Int): String {
     return substring(0, index)
 }
 
-/** At most [maxChars] UTF-16 units, dropping a high surrogate left alone at the cut. */
+/**
+ * At most [maxChars] UTF-16 units, dropping a high surrogate left alone at the cut. Kept as it is, not the shared cut:
+ * the manual save folder's name is made again to find the folder saved before (takeCodePoints).
+ */
+@Suppress("RawTextCut")
 internal fun String.takeWithoutSplittingSurrogates(maxChars: Int): String {
     if (length <= maxChars) return this
     val cut = if (maxChars > 0 && this[maxChars - 1].isHighSurrogate() && this[maxChars].isLowSurrogate()) {
@@ -135,7 +145,7 @@ private fun sanitizeStorageSegment(value: String): String {
 
     // Keep backward-compatible readable prefix but add stable hash to avoid collisions.
     val baseMaxLength = (STORAGE_SEGMENT_MAX_LENGTH - STORAGE_HASH_SUFFIX_LENGTH - 1).coerceAtLeast(1)
-    val base = normalized.take(baseMaxLength).trimEnd('_').ifBlank { "segment" }
+    val base = normalized.cutText(baseMaxLength).trimEnd('_').ifBlank { "segment" }
     val hash = shortStableHash(normalized)
     return "${base}_$hash"
 }
@@ -143,7 +153,7 @@ private fun sanitizeStorageSegment(value: String): String {
 internal fun shortStableHash(value: String): String {
     // FNV-1a 64-bit over the UTF-16 units, truncated to 8 hex chars for path-length safety.
     val hex = fnv1a64OfUtf16Units(value).toString(16)
-    return hex.takeLast(STORAGE_HASH_SUFFIX_LENGTH).padStart(STORAGE_HASH_SUFFIX_LENGTH, '0')
+    return hex.cutTextEnd(STORAGE_HASH_SUFFIX_LENGTH).padStart(STORAGE_HASH_SUFFIX_LENGTH, '0')
 }
 
 private fun sanitizeLegacyStorageSegment(value: String): String {
@@ -151,5 +161,5 @@ private fun sanitizeLegacyStorageSegment(value: String): String {
         .trim()
         .replace(INVALID_STORAGE_SEGMENT_REGEX, "_")
         .trim('_')
-        .take(STORAGE_SEGMENT_MAX_LENGTH)
+        .cutText(STORAGE_SEGMENT_MAX_LENGTH)
 }

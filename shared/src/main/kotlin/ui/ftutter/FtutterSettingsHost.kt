@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.ui.unit.dp
@@ -56,7 +57,7 @@ private sealed interface FtutterSettingsRoute {
 internal fun FtutterSettingsHost(
     preferences: Map<String, String>,
     save: (String, String) -> Unit,
-    edit: (String, (String?) -> String?) -> Unit,
+    edit: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     appVersion: String,
     boards: List<BoardSummary>,
     ngRules: List<FtutterNgRule>,
@@ -196,7 +197,7 @@ internal fun FtutterSettingsHost(
                 onReacquireCookies = services?.cookieRepository?.let { repo ->
                     {
                         (appScope ?: fallbackScope).launch {
-                            val removed = runCatching { ftutterReacquireCookies(repo) }.getOrNull()
+                            val removed = runSuspendCatchingPreservingCancellation { ftutterReacquireCookies(repo) }.getOrNull()
                             onNotice(if (removed == null) "クッキーを再取得できませんでした" else FTUTTER_COOKIE_REACQUIRED)
                         }
                     }
@@ -233,7 +234,7 @@ internal fun FtutterSettingsHost(
         FtutterSettingsRoute.Watcher -> {
             val store = services?.store
             if (store != null && repository != null) {
-                FtutterWatcherScreen(store, repository, boards, onOpen = onOpenThread, onBack = back)
+                FtutterWatcherScreen(store, repository, boards, onOpen = onOpenThread, onNotice = onNotice, onBack = back)
             } else {
                 androidx.compose.runtime.LaunchedEffect(Unit) { back() }
             }
@@ -280,7 +281,7 @@ private fun FtutterSharedSettingsHost(
                         onOpenHelp = { paths = paths + "help" }, onBack = back
                     )
                     "license" -> ToshiakiLicenseScreen(onBack = back)
-                    "cookies" -> services.cookieRepository?.let { CookieManagementScreen(onBack = back, repository = it) }
+                    "cookies" -> services.cookieRepository?.let { CookieManagementScreen(onBack = back, repository = it, clearAll = com.valoser.futacha.shared.ui.board.CookieClearAll.WhileListed) }
                         ?: ToshiakiHelpScreen(appVersion = appVersion, onBack = back)
                     "aimoge" -> com.valoser.futacha.shared.ui.aimoge.AimogeSettingsDialog(services.store, onDismiss = back)
                     else -> ToshiakiSettingsScreen(

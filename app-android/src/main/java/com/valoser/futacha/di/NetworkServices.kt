@@ -1,6 +1,7 @@
 package com.valoser.futacha.di
 
 import android.content.Context
+import com.valoser.futacha.WatchListSources
 import com.valoser.futacha.WatchSyncManager
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
@@ -235,7 +236,8 @@ class NetworkServices @Inject constructor(
                             commit
                         )
                     },
-                    startedMainActivities = startedMainActivities
+                    startedMainActivities = startedMainActivities,
+                    watchList = WatchListSources(store = { compatibilityStore.also { it.ensureInitialized() } }),
                 )
                 imageTransport = images
                 futabaHttp = futaba.http

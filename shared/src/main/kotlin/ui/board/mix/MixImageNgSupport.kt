@@ -8,16 +8,23 @@ import com.valoser.futacha.shared.site.aimogeBoardShapeOf
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 
-/** Spend the shared budget on eligible pictures, round-robin in definition board order. */
+/**
+ * Spend the shared budget on eligible pictures, round-robin in definition board order. Runs on the parsing threads
+ * (`MixImageNgPlanTest`): the rules are read once into the boards they apply to, and each board is decided once. Before,
+ * it ran on the main thread and read every rule again for every row.
+ */
 internal fun planMixImageNgCandidates(
-    entries: List<MixEntry>, rules: List<ClassicNgRule>, boardOrder: List<String>, limit: Int = 256
+    entries: List<MixEntry>, rules: List<ClassicNgRule>, boardOrder: List<String>, limit: Int = Int.MAX_VALUE
 ): List<Pair<String, String>> {
+    val scopes = HashSet<String>()
+    for (rule in rules) if (rule.kind == ClassicNgKind.CATALOG_IMAGE_PHASH) scopes += rule.scopeKey
+    val everyBoard = "*" in scopes
+    val eligible = HashMap<String, Boolean>()
     val queues = linkedMapOf<String, ArrayDeque<Pair<String, String>>>()
     boardOrder.forEach { val _ = queues.getOrPut(storeCanonicalBoardUrlOf(it) ?: it) { ArrayDeque() } }
     entries.forEach { entry ->
         val board = entry.key.boardUrl
-        val scope = compatBoardKey(board)
-        if (rules.none { it.kind == ClassicNgKind.CATALOG_IMAGE_PHASH && (it.scopeKey == "*" || it.scopeKey == scope) }) return@forEach
+        if (!eligible.getOrPut(board) { everyBoard || compatBoardKey(board) in scopes }) return@forEach
         val url = toshiakiCatalogPhashRequestUrl(entry.item) ?: return@forEach
         queues.getOrPut(board) { ArrayDeque() }.addLast(entry.key.asString() to url)
     }

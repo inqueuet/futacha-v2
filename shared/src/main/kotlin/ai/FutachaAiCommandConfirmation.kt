@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.cutText
+
 private const val CONFIRMATION_VALUE_MAX_CHARS = 200
 
 /**
@@ -60,7 +62,7 @@ fun FutachaAiCommand.confirmationDetailLines(): List<String> = buildList {
 internal fun String.toConfirmationValue(): String {
     val singleLine = replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
     val shown = if (singleLine.length > CONFIRMATION_VALUE_MAX_CHARS) {
-        singleLine.take(CONFIRMATION_VALUE_MAX_CHARS) + "…"
+        singleLine.cutText(CONFIRMATION_VALUE_MAX_CHARS) + "…"
     } else {
         singleLine
     }

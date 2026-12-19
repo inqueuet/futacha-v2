@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.repository.buildLegacyThreadStorageId
@@ -119,8 +120,8 @@ internal fun fitSavedThreadIndexText(thread: SavedThread): SavedThread =
         thread
     } else {
         thread.copy(
-            title = thread.title.take(MAX_SAVED_THREAD_INDEX_TEXT_CHARS),
-            boardName = thread.boardName.take(MAX_SAVED_THREAD_INDEX_TEXT_CHARS)
+            title = thread.title.cutText(MAX_SAVED_THREAD_INDEX_TEXT_CHARS),
+            boardName = thread.boardName.cutText(MAX_SAVED_THREAD_INDEX_TEXT_CHARS)
         )
     }
 
@@ -142,6 +143,27 @@ internal fun isValidSavedThreadIndexEntry(thread: SavedThread): Boolean {
         explicitStorageId != "." && explicitStorageId != ".." &&
         '/' !in explicitStorageId && '\\' !in explicitStorageId && '\u0000' !in explicitStorageId
 }
+
+/**
+ * A folder of the save root named by an index entry that passed [isValidSavedThreadIndexEntry]: one plain segment, never
+ * empty, `.`, `..` or a path. Only such a name may be handed to a deletion that comes from an index (an entry not checked
+ * named `.` once meant the whole auto-save folder, index included).
+ */
+@JvmInline
+internal value class SavedThreadFolder private constructor(val storageId: String) {
+    companion object {
+        /** [thread]'s folder, or null when [thread] did not pass the index's check. */
+        fun of(thread: SavedThread): SavedThreadFolder? =
+            resolveSavedThreadStorageId(thread)
+                .takeIf { isValidSavedThreadIndexEntry(thread) && isPlainStorageSegment(it) }
+                ?.let(::SavedThreadFolder)
+    }
+}
+
+/** One plain name under the save root: not empty, not `.` or `..`, no separator, NUL, or space at either end. */
+internal fun isPlainStorageSegment(name: String): Boolean =
+    name.isNotBlank() && name == name.trim() && name.length <= MAX_SAVED_THREAD_STORAGE_ID_CHARS &&
+        name != "." && name != ".." && '/' !in name && '\\' !in name && '\u0000' !in name
 
 internal fun sanitizeSavedThreadIndex(
     index: SavedThreadIndex,

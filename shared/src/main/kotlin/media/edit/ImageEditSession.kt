@@ -26,8 +26,10 @@ internal class ImageEditSession private constructor(
     private val closed = kotlinx.coroutines.flow.MutableStateFlow(false)
     val hasPartialMetadata: Boolean get() = metadata.partial
     fun checkActive() { check(!closed.value && gate.isCurrent(permit)) { "画像編集は無効になりました" } }
-    suspend fun export(document: ImageEditDocument): ImageData = withContext(Dispatchers.Default) {
+    /** Encodes [document]; refused unless [shown], the pixels of the image the person saw, are the document's. */
+    suspend fun export(document: ImageEditDocument, shown: ImageEditPixels): ImageData = withContext(Dispatchers.Default) {
         checkActive()
+        check(document.pixels == shown) { "表示中の画像と違う編集は保存しません。表示が更新されてから保存してください" }
         document.validated().requireExportReady()
         val rendered = renderImageEdit(original, document)
         checkActive()

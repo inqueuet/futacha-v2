@@ -36,7 +36,7 @@ internal fun ftutterApuMedia(html: String, skipQuotes: Boolean = false): List<St
 internal fun ftutterApuPreviewUrl(url: String): String = url
 
 // Built once, not for each call and line (A21).
-private val FTUTTER_BR_TAG = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+private val FTUTTER_BR_TAG = Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE)
 private val FTUTTER_ANY_TAG = Regex("<[^>]*>")
 
 /** M9：原作は引用行（`>fu1234567.jpg`）のあぷ小にはサムネイルを出さない。引用の行を除いた本文。 */

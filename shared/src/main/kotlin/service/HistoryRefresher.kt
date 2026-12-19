@@ -184,12 +184,30 @@ class HistoryRefresher(
         var rewindCursorOnAbort: (suspend () -> Unit)? = null
         var autoSaveParentJob: Job? = null
         try {
+            // When this run learned which rows exist: before the history is read. An auto-save is indexed only when no
+            // deletion of its row (or clear) came after this, so a row deleted while its thread was fetched or saved
+            // never comes back (the deletion records its time after the row is gone).
+            val historyKnownSince = Clock.System.now().toEpochMilliseconds()
             val boards = boardsSnapshot ?: withTimeoutOrNull(STATE_SNAPSHOT_READ_TIMEOUT_MILLIS) {
                 stateStore.boards.first()
             } ?: throw IllegalStateException("Timed out while reading board snapshot")
-            val storedHistory = historySnapshot ?: withTimeoutOrNull(STATE_SNAPSHOT_READ_TIMEOUT_MILLIS) {
-                stateStore.readHistory()
-            } ?: throw IllegalStateException("Timed out while reading history snapshot")
+            val readHistory: suspend () -> List<ThreadHistoryEntry> = {
+                withTimeoutOrNull(STATE_SNAPSHOT_READ_TIMEOUT_MILLIS) { stateStore.readHistory() }
+                    ?: throw IllegalStateException("Timed out while reading history snapshot")
+            }
+            val autoSavesAsked = autoSavedThreadRepository != null && autoSaveBudgetMillis != 0L &&
+                (maxAutoSavesPerRun ?: maxAutoSavesPerRefresh) > 0
+            val storedHistory = when {
+                historySnapshot == null -> readHistory()
+                // A list read earlier by the caller may hold rows deleted before this run: only those still there.
+                autoSavesAsked -> historyRowsStillPresent(
+                    requested = historySnapshot,
+                    current = readHistory(),
+                    boardById = boards.associateBy { it.id },
+                    boardByBaseUrl = boards.mapNotNull { board -> normalizeBoardKey(board.url)?.let { it to board } }.toMap(),
+                )
+                else -> historySnapshot
+            }
             val refreshStartedAt = Clock.System.now().toEpochMilliseconds()
             val autoSaveDeadline = autoSaveBudgetMillis?.let { refreshStartedAt + it }
             val effectiveMaxAutoSavesPerRefresh =
@@ -335,6 +353,7 @@ class HistoryRefresher(
                 autoSaveCommitGate = autoSaveCommitGate,
                 skipThreadIds = skipThreadIds,
                 refreshStartedAt = refreshStartedAt,
+                historyKnownSince = historyKnownSince,
                 skipThreadTtlMillis = SKIP_THREAD_TTL_MILLIS,
                 fetchTimeoutMillis = runThreadFetchTimeoutMillis,
                 autoSaveThreadTimeoutMillis = AUTO_SAVE_THREAD_TIMEOUT_MILLIS,
@@ -690,4 +709,15 @@ class HistoryRefresher(
     private fun normalizeBoardKey(url: String?): String? {
         return normalizeHistoryBoardKey(url)
     }
+}
+
+/** The rows of [requested] that [current] still holds (same board and thread), in the order asked. */
+internal fun historyRowsStillPresent(
+    requested: List<ThreadHistoryEntry>,
+    current: List<ThreadHistoryEntry>,
+    boardById: Map<String, BoardSummary>,
+    boardByBaseUrl: Map<String, BoardSummary>,
+): List<ThreadHistoryEntry> {
+    val present = current.mapTo(HashSet()) { buildHistoryRefreshKey(it, boardById, boardByBaseUrl) }
+    return requested.filter { buildHistoryRefreshKey(it, boardById, boardByBaseUrl) in present }
 }

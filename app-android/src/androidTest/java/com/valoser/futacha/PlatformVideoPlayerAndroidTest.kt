@@ -46,7 +46,8 @@ class PlatformVideoPlayerAndroidTest {
             PlatformVideoPlayer(
                 videoUrl = videoUrl,
                 modifier = Modifier.size(100.dp),
-                onStateChanged = {}
+                onStateChanged = {},
+                onPlaybackError = ignoredInAControlsTest,
             )
         }
 
@@ -72,7 +73,7 @@ class PlatformVideoPlayerAndroidTest {
         rule.setContent {
             androidx.compose.runtime.CompositionLocalProvider(
                 com.valoser.futacha.shared.ui.board.LocalVideoPlaybackOptions provides options.value
-            ) { PlatformVideoPlayer(videoUrl, Modifier.size(100.dp)) }
+            ) { PlatformVideoPlayer(videoUrl, Modifier.size(100.dp), onPlaybackError = ignoredInAControlsTest) }
         }
         rule.waitUntil(5_000) {
             rule.activity.findViewById<ViewGroup>(android.R.id.content).findMedia3PlayerView()?.let(::media3PlayerFromView) != null
@@ -120,7 +121,8 @@ class PlatformVideoPlayerAndroidTest {
             PlatformVideoPlayer(
                 videoUrl = videoUrl,
                 modifier = Modifier.size(100.dp),
-                onStateChanged = {}
+                onStateChanged = {},
+                onPlaybackError = ignoredInAControlsTest,
             )
         }
         rule.waitUntil(5_000) {
@@ -170,7 +172,8 @@ class PlatformVideoPlayerAndroidTest {
                     modifier = Modifier.size(1.dp),
                     onStateChanged = { playbackState = it },
                     volume = volume,
-                    isMuted = isMuted
+                    isMuted = isMuted,
+                    onPlaybackError = ignoredInAControlsTest,
                 )
             }
         }
@@ -200,3 +203,6 @@ internal fun View.findMedia3PlayerView(): View? {
 internal fun media3PlayerFromView(view: View): Any? = runCatching {
     view.javaClass.getMethod("getPlayer").invoke(view)
 }.getOrNull()
+
+/** These tests check the player's controls and states (a source that never ends loading, a missing file): not its failures. */
+private val ignoredInAControlsTest: (com.valoser.futacha.shared.ui.board.VideoPlaybackError) -> Unit = { _ -> }

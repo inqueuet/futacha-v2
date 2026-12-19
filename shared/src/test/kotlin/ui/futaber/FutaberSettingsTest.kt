@@ -18,9 +18,10 @@ class FutaberSettingsTest {
     fun theTopHasFutabersGroupsInItsOrderAndEveryOtherRowAfterTheEula() {
         val top = futaberSettingsTopGroups(everything)
         assertEquals(listOf("全般", "通知", null), top.map { it.title })
-        // futaber's 全般 (its 「URLスキーム」 is L-B12's) and 通知; the EULA is the last of futaber's rows.
+        // futaber's 全般 (its 「URLスキーム」 is L-B12's, 「タブの大きさ」 this app's own from a person's request) and 通知; the EULA
+        // is the last of futaber's rows.
         assertEquals(
-            listOf("theme", "catalog", "thread", "viewer", "url-scheme", "font-size", "posting", "gesture", "ng"),
+            listOf("theme", "catalog", "thread", "viewer", "url-scheme", "font-size", "tab-scale", "posting", "gesture", "ng"),
             top[0].rows.map { it.id }
         )
         assertEquals(listOf("patrol-enabled", "new-thread-notify"), top[1].rows.map { it.id })
@@ -32,7 +33,7 @@ class FutaberSettingsTest {
         assertEquals(listOf("データ・通信", "機能", "動作", "このアプリ", "閲覧スレ通知", "情報・サポート"), extras.map { it.title })
         // Every row the settings had before L-B9 is still there (none became unreachable).
         val before = listOf(
-            "theme", "catalog", "thread", "viewer", "url-scheme", "font-size", "posting", "gesture", "ng", "patrol-enabled", "notifications",
+            "theme", "catalog", "thread", "viewer", "url-scheme", "font-size", "tab-scale", "posting", "gesture", "ng", "patrol-enabled", "notifications",
             "storage", "network", "background", "backup", "cookies", "image-search", "media", "privacy", "ai",
             "update-check", "background-refresh", "watch-alert", "watch-words", "lightweight", "app-lock",
             "extras", "app-icon", "mode", "preferred-file-manager", "archive-report", "help", "changelog", "license", "version"

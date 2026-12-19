@@ -2,6 +2,11 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.util.withinTimeFromTheCall
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.imageSignatureOf
 import com.valoser.futacha.shared.util.ImageSignature
 import com.valoser.futacha.shared.network.http.HttpMethodName
@@ -27,6 +32,7 @@ import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.readBoundedHttpResponseBytes
+import com.valoser.futacha.shared.network.readHttpResponsePrefixBytes
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.CoroutineScope
@@ -101,7 +107,7 @@ internal fun toshiakiMediaFileIdentity(url: String?): String? = url
 /** Return all visible あぷ小 links, including bare `fu123.jpg` filenames. */
 internal fun toshiakiInlineApuSmallMediaUrls(messageHtml: String): List<String> =
     buildList {
-        val plainMessage = messageHtml.toCompatPlainTextCached()
+        val plainMessage = postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached()
         classicInlineLinksCached(messageHtml)
             .asSequence()
             // A quoted `>fu123.jpg` is part of the referenced post, not an
@@ -228,7 +234,7 @@ internal fun uniqueCompatMediaOutputName(rawName: String, usedNames: MutableSet<
     var suffix = ""
     var count = 0
     while (true) {
-        val candidate = (stem.take(96 - suffix.length - extension.length) + suffix + extension).trim('_')
+        val candidate = (stem.cutText(96 - suffix.length - extension.length) + suffix + extension).trim('_')
             .takeUnless { it.isBlank() || it == "." || it == ".." } ?: "media$suffix"
         if (usedNames.add(candidate.lowercase())) return candidate
         suffix = "(${++count})"
@@ -461,8 +467,9 @@ internal suspend fun toshiakiImagePhashHiddenPostNos(
     if (rules.isEmpty()) return emptySet()
     val idsByUrl = toshiakiImagePhashIdsByUrl(posts, keyByMediaUrl = false)
     val candidates = idsByUrl.map { (url, ids) -> ids.first() to url }
-    val stored = loadStoredCompatThreadImagePhashes(store, candidates)
-    val missing = candidates.filterNot { it.first in stored }
+    val lookups = lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatMedia"))
+    val stored = lookups.known
+    val missing = lookups.toFetch
     val computed = linkedMapOf<String, String>()
     if (missing.isNotEmpty()) {
         try {
@@ -510,24 +517,14 @@ internal suspend fun collectCompatImagePhashHiddenPostNos(
             rules.any { rule -> ClassicImagePhash.isSimilar(phash, rule.normalizedValue, threshold) }
         } == true
     }.flatten().toSet()
-    val memoryHashes = toshiakiPhashCacheMutex.withLock {
-        candidates.mapNotNull { (postNo, url) -> toshiakiPhashCache[url]?.let { postNo to it } }.toMap()
+    val inMemory = toshiakiPhashCacheMutex.withLock {
+        candidates.mapNotNull { (_, url) -> toshiakiPhashCache[url]?.let { url to it } }.toMap()
     }
-    val storedHashes = if (store == null) emptyMap() else {
-        val remaining = candidates.filterNot { it.first in memoryHashes }
-        val stored = runSuspendCatchingPreservingCancellation {
-            store.loadImagePhashes(remaining.map { classicImagePhashCachePreferenceKey(it.second) })
-        }.onFailure { Logger.e("CompatMedia", "Failed to load image hashes", it) }
-            .getOrDefault(emptyMap())
-        remaining.mapNotNull { (postNo, url) ->
-            stored[classicImagePhashCachePreferenceKey(url)]
-                ?.takeIf(::isValidCompatImagePhash)
-                ?.let { postNo to it }
-        }.toMap()
-    }
-    val known = memoryHashes + storedHashes
+    // Known hashes for every picture (memory first, then the store); the 256 fetches are only for the unknown ones.
+    val lookups = lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatMedia"), memory = inMemory::get)
+    val known = lookups.known
     onUpdate(hiddenBy(known))
-    val missing = candidates.filterNot { it.first in known }
+    val missing = lookups.toFetch
     if (missing.isEmpty()) return
     val computed = linkedMapOf<String, String>()
     try {
@@ -552,7 +549,7 @@ private suspend fun toshiakiImagePhashIdsByUrl(
 ): Map<String, List<String>> = withContext(AppDispatchers.parsing) {
     posts.asSequence().map(::normalizeCompatPostMedia).mapNotNull { post ->
         (post.imageUrl ?: post.thumbnailUrl)?.let { url -> url to if (keyByMediaUrl) url else post.postNo }
-    }.groupBy({ it.first }, { it.second }).entries.take(256).associate { it.toPair() }
+    }.groupBy({ it.first }, { it.second })
 }
 
 /** Persists [computed] (id -> pHash) best-effort; safe to call from a cancelled coroutine. */
@@ -916,6 +913,8 @@ internal data class ToshiakiRemoteMediaInfo(
 private const val TOSHIAKI_EXIF_HEADER_LIMIT_BYTES = 1_048_576
 
 private const val TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS = 8_000L
+/** A media read not done within [TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS]: a failure of its own, never a cancel of the caller. */
+private const val TOSHIAKI_MEDIA_INFO_TIMED_OUT = "画像の情報を時間内に読めませんでした"
 
 private const val TOSHIAKI_APNG_SCAN_LIMIT_BYTES = 1_048_576
 
@@ -1026,49 +1025,40 @@ internal suspend fun fetchCompatApngMarker(
     url: String
 ): Result<Boolean> = runSuspendCatchingPreservingCancellation {
     toshiakiApngScanSemaphore.withPermit {
-        val bytes = withTimeout(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
-            withContext(AppDispatchers.io) {
-                // Streamed: a server that ignores Range must not make us buffer the whole image.
-                httpClient.get(url, listOf(HttpHeaders.Range to "bytes=0-${TOSHIAKI_APNG_SCAN_LIMIT_BYTES - 1}")) { response ->
-                    check(response.isSuccess) { "HTTP ${response.status}" }
-                    readBoundedHttpResponseBytes(
-                        response = response,
-                        maxBytes = TOSHIAKI_APNG_SCAN_LIMIT_BYTES,
-                        totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
-                    )
-                }
+        val bytes = withinTimeFromTheCall(AppDispatchers.io, TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
+            // Streamed: a server that ignores Range gives the same start, and the rest is not received.
+            httpClient.get(url, listOf(HttpHeaders.Range to "bytes=0-${TOSHIAKI_APNG_SCAN_LIMIT_BYTES - 1}")) { response ->
+                check(response.isSuccess) { "HTTP ${response.status}" }
+                readHttpResponsePrefixBytes(
+                    response = response, statuses = BodyStatuses.SuccessOnly,
+                    maxBytes = TOSHIAKI_APNG_SCAN_LIMIT_BYTES,
+                    totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
+                )
             }
-        }
+        } ?: error(TOSHIAKI_MEDIA_INFO_TIMED_OUT)
         withContext(AppDispatchers.parsing) { isCompatApngHeader(bytes) }
     }
 }
 
 /**
- * Read the small JPEG header needed by the viewer's information dialog.
- * Servers which support Range return only the first megabyte; servers which
- * ignore it are still bounded before the body is parsed.
+ * Read the small JPEG header needed by the viewer's information dialog: the first megabyte, whether the server sends
+ * only that (206) or ignores the Range and sends the whole image (200). The rest is not received. Before, a 200 whose
+ * length passed the megabyte was refused, so a large image of such a server never showed its Exif.
  */
 internal suspend fun fetchCompatExifSummary(
     httpClient: FutachaHttp,
     url: String
 ): Result<String> = runSuspendCatchingPreservingCancellation {
-    val responseBytes = withTimeout(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
-        withContext(AppDispatchers.io) {
-            httpClient.get(url, listOf(HttpHeaders.Range to "bytes=0-${TOSHIAKI_EXIF_HEADER_LIMIT_BYTES - 1}")) { response ->
-                check(response.isSuccess) { "HTTP ${response.status}" }
-                val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                require(contentLength == null || contentLength <= TOSHIAKI_EXIF_HEADER_LIMIT_BYTES) {
-                    "画像ヘッダーが大きすぎます"
-                }
-                readBoundedHttpResponseBytes(
-                    response = response,
-                    maxBytes = TOSHIAKI_EXIF_HEADER_LIMIT_BYTES,
-                    totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
-                )
-            }
+    val responseBytes = withinTimeFromTheCall(AppDispatchers.io, TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
+        httpClient.get(url, listOf(HttpHeaders.Range to "bytes=0-${TOSHIAKI_EXIF_HEADER_LIMIT_BYTES - 1}")) { response ->
+            check(response.isSuccess) { "HTTP ${response.status}" }
+            readHttpResponsePrefixBytes(
+                response = response, statuses = BodyStatuses.SuccessOnly,
+                maxBytes = TOSHIAKI_EXIF_HEADER_LIMIT_BYTES,
+                totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
+            )
         }
-    }
-    require(responseBytes.size <= TOSHIAKI_EXIF_HEADER_LIMIT_BYTES) { "画像ヘッダーが大きすぎます" }
+    } ?: error(TOSHIAKI_MEDIA_INFO_TIMED_OUT)
     withContext(AppDispatchers.parsing) { parseCompatExifSummary(responseBytes) }
 }
 
@@ -1111,7 +1101,7 @@ private fun parseCompatExifTiff(bytes: ByteArray, start: Int, end: Int): String 
     if (readShort(bytes, start + 2, littleEndian) != 42) return "なし"
     val firstIfd = readInt(bytes, start + 4, littleEndian).toLong()
     if (firstIfd !in 8L until (end - start).toLong()) return "なし"
-    val values = linkedMapOf<Int, String>()
+    val values = linkedMapOf<Int, ExifValue>()
     val visitedIfds = mutableSetOf<Int>()
     parseCompatExifIfd(
         bytes = bytes,
@@ -1124,7 +1114,7 @@ private fun parseCompatExifTiff(bytes: ByteArray, start: Int, end: Int): String 
     )
     // Camera fields such as FNumber and ExposureTime normally live in the
     // Exif sub-IFD, referenced by tag 0x8769 from the primary IFD.
-    values[0x8769]?.toIntOrNull()?.let { exifIfdOffset ->
+    (values[0x8769] as? ExifValue.Whole)?.value?.takeIf { it <= Int.MAX_VALUE }?.toInt()?.let { exifIfdOffset ->
         parseCompatExifIfd(
             bytes = bytes,
             start = start,
@@ -1150,10 +1140,10 @@ private fun parseCompatExifTiff(bytes: ByteArray, start: Int, end: Int): String 
         .mapNotNull { (tag, label) ->
             values[tag]?.let { value ->
                 when (tag) {
-                    0x829D -> "絞り値: f/${formatCompatExifDecimal(value)}"
+                    0x829D -> "絞り値: f/${value.decimalText(EXIF_DECIMAL_PLACES)}"
                     0x829A -> "露出時間: ${formatCompatExifExposure(value)} 秒"
-                    0x920A -> "焦点距離: ${value.toDoubleOrNull()?.toInt() ?: value} mm"
-                    else -> "$label: $value"
+                    0x920A -> "焦点距離: ${value.decimalText(EXIF_DECIMAL_PLACES)} mm"
+                    else -> "$label: ${value.decimalText(EXIF_DECIMAL_PLACES)}"
                 }
             }
         }
@@ -1169,7 +1159,7 @@ private fun parseCompatExifIfd(
     end: Int,
     relativeOffset: Int,
     littleEndian: Boolean,
-    values: MutableMap<Int, String>,
+    values: MutableMap<Int, ExifValue>,
     visitedIfds: MutableSet<Int>
 ) {
     if (relativeOffset < 0 || relativeOffset >= end - start || !visitedIfds.add(relativeOffset)) return
@@ -1194,38 +1184,83 @@ private fun parseCompatExifIfd(
             byteCount > (end - valueOffset).toLong()
         ) return@repeat
         val valueEnd = valueOffset + byteCount.toInt()
-        val value = when (type) {
+        // Each type by its own sign (TIFF 6.0): SHORT, LONG and RATIONAL are unsigned, SLONG and SRATIONAL signed.
+        // A rational is kept as its two numbers; a zero denominator is no value.
+        val value: ExifValue? = when (type) {
             2 -> bytes.copyOfRange(valueOffset, valueEnd)
                 .decodeToString()
                 .trimEnd('\u0000', ' ', '\n', '\r')
                 .takeIf(String::isNotBlank)
-            3 -> readShort(bytes, valueOffset, littleEndian).toString()
-            4 -> readInt(bytes, valueOffset, littleEndian).toString()
-            5 -> {
-                val numerator = readInt(bytes, valueOffset, littleEndian).toLong()
-                val denominator = readInt(bytes, valueOffset + 4, littleEndian).toLong()
-                if (denominator != 0L) "${numerator.toDouble() / denominator.toDouble()}" else null
-            }
+                ?.let(ExifValue::Text)
+            3 -> ExifValue.Whole(readShort(bytes, valueOffset, littleEndian).toLong())
+            4 -> ExifValue.Whole(readInt(bytes, valueOffset, littleEndian).toLong() and UNSIGNED_INT_MASK)
+            9 -> ExifValue.Whole(readInt(bytes, valueOffset, littleEndian).toLong())
+            5 -> ExifValue.ratioOrNull(
+                readInt(bytes, valueOffset, littleEndian).toLong() and UNSIGNED_INT_MASK,
+                readInt(bytes, valueOffset + 4, littleEndian).toLong() and UNSIGNED_INT_MASK
+            )
+            10 -> ExifValue.ratioOrNull(
+                readInt(bytes, valueOffset, littleEndian).toLong(),
+                readInt(bytes, valueOffset + 4, littleEndian).toLong()
+            )
             else -> null
         }
         if (value != null) values[tag] = value
     }
 }
 
-private fun formatCompatExifDecimal(raw: String): String =
-    raw.toDoubleOrNull()?.let { value ->
-        if (value % 1.0 == 0.0) value.toInt().toString()
-        else value.toString().trimEnd('0').trimEnd('.')
-    } ?: raw
+private const val UNSIGNED_INT_MASK = 0xFFFF_FFFFL
+private const val EXIF_DECIMAL_PLACES = 2
+private const val EXIF_SHORT_EXPOSURE_DECIMAL_PLACES = 6
 
-private fun formatCompatExifExposure(raw: String): String =
-    raw.toDoubleOrNull()?.let { value ->
-        when {
-            value >= 1.0 -> value.toInt().toString()
-            value > 0.0 -> "1/${(1.0 / value).toInt()}"
-            else -> raw
+/**
+ * An Exif value as it was written: text, a whole number, or a rational kept as its two numbers (never a double, which
+ * cut 1.5 s to 1 s and 4.3 mm to 4 mm when it was made an integer). Shown with [decimalText].
+ */
+internal sealed interface ExifValue {
+    fun decimalText(places: Int): String
+
+    data class Text(val text: String) : ExifValue {
+        override fun decimalText(places: Int) = text
+    }
+
+    data class Whole(val value: Long) : ExifValue {
+        override fun decimalText(places: Int) = value.toString()
+    }
+
+    /** [numerator] / [denominator], reduced, the denominator positive. */
+    data class Ratio(val numerator: Long, val denominator: Long) : ExifValue {
+        override fun decimalText(places: Int): String =
+            java.math.BigDecimal.valueOf(numerator)
+                .divide(java.math.BigDecimal.valueOf(denominator), places, java.math.RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .toPlainString()
+    }
+
+    companion object {
+        fun ratioOrNull(numerator: Long, denominator: Long): ExifValue? {
+            if (denominator == 0L) return null
+            val sign = if (denominator < 0) -1 else 1
+            val divisor = gcd(kotlin.math.abs(numerator), kotlin.math.abs(denominator)).coerceAtLeast(1)
+            return Ratio(sign * numerator / divisor, sign * denominator / divisor)
         }
-    } ?: raw
+
+        private tailrec fun gcd(a: Long, b: Long): Long = if (b == 0L) a else gcd(b, a % b)
+    }
+}
+
+/**
+ * An exposure time: a unit fraction (1/125) only when the value is exactly one, otherwise a decimal (0.8, 1.5). Before,
+ * 1.5 s was 1 s and 0.8 s was 1/1 s.
+ */
+internal fun formatCompatExifExposure(value: ExifValue): String = when (value) {
+    is ExifValue.Ratio -> when {
+        value.numerator == 1L && value.denominator > 1L -> "1/${value.denominator}"
+        value.numerator in 1 until value.denominator -> value.decimalText(EXIF_SHORT_EXPOSURE_DECIMAL_PLACES)
+        else -> value.decimalText(EXIF_DECIMAL_PLACES)
+    }
+    else -> value.decimalText(EXIF_DECIMAL_PLACES)
+}
 
 private fun exifTypeSize(type: Int): Long? = when (type) {
     1, 2, 7 -> 1L
@@ -1335,23 +1370,21 @@ internal suspend fun fetchCompatImagePhash(
                             ?.let { computeCompatImagePhashFromBytes(it) }
                     }
                     if (cachedHash != null) return@hash cachedHash
-                    val bytes = withTimeout(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
-                        withContext(AppDispatchers.io) {
-                            // Streamed so the 16 MB limit applies while receiving.
-                            httpClient.get(url) { response ->
-                                if (!response.isSuccess) throw ToshiakiPhashHttpException(response.status)
-                                val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                                require(contentLength == null || contentLength <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) {
-                                    "画像が大きすぎます"
-                                }
-                                readBoundedHttpResponseBytes(
-                                    response = response,
-                                    maxBytes = TOSHIAKI_PHASH_MAX_IMAGE_BYTES.toInt(),
-                                    totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
-                                )
+                    val bytes = withinTimeFromTheCall(AppDispatchers.io, TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
+                        // Streamed so the 16 MB limit applies while receiving.
+                        httpClient.get(url) { response ->
+                            if (!response.isSuccess) throw ToshiakiPhashHttpException(response.status)
+                            val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                            require(contentLength == null || contentLength <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) {
+                                "画像が大きすぎます"
                             }
+                            readBoundedHttpResponseBytes(
+                                response = response, statuses = BodyStatuses.SuccessOnly,
+                                maxBytes = TOSHIAKI_PHASH_MAX_IMAGE_BYTES.toInt(),
+                                totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
+                            )
                         }
-                    }
+                    } ?: error(TOSHIAKI_MEDIA_INFO_TIMED_OUT)
                     require(bytes.size.toLong() <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) { "画像が大きすぎます" }
                     requireNotNull(computeCompatImagePhashFromBytes(bytes)) { "画像をデコードできませんでした" }
                 }

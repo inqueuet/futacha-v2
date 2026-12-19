@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.parser.messageHtmlToPlainText
@@ -49,7 +50,7 @@ internal suspend fun searchFutabaPosts(client: FutachaHttp, boardUrl: String, qu
         headers = listOf(HttpHeaders.Referrer to requireNotNull(futabaServerSearchBase(boardUrl)) + "/futaba.htm"),
     )) { response ->
         check(response.status in 200..299) { "検索できませんでした（HTTP ${response.status}）" }
-        val html = readBoundedHttpResponseText(response, 2 * 1024 * 1024)
+        val html = readBoundedHttpResponseText(response, BodyStatuses.SuccessOnly, 2 * 1024 * 1024)
         withContext(AppDispatchers.parsing) { parseFutabaServerSearch(html, boardUrl) }
     }
 }
@@ -57,7 +58,7 @@ internal suspend fun searchFutabaPosts(client: FutachaHttp, boardUrl: String, qu
 /** Extract only JSON, never execute the page's scripts or follow response-provided links. */
 internal fun parseFutabaServerSearch(html: String, boardUrl: String): List<FutabaServerSearchResult> {
     val base = requireNotNull(futabaServerSearchBase(boardUrl))
-    val assignment = Regex("""\bvar\s+ret\s*=\s*""").find(html) ?: error("検索結果を読み取れませんでした")
+    val assignment = Regex("""(?<![A-Za-z0-9_])var\p{IsWhite_Space}+ret\p{IsWhite_Space}*=\p{IsWhite_Space}*""").find(html) ?: error("検索結果を読み取れませんでした")
     val start = assignment.range.last + 1
     check(html.getOrNull(start) == '{') { "検索結果を読み取れませんでした" }
     var depth = 0
@@ -85,11 +86,11 @@ internal fun parseFutabaServerSearch(html: String, boardUrl: String): List<Futab
     return rows.entries.asSequence().filter { it.key.toLongOrNull()?.let { n -> n > 0 } == true }.take(500).mapNotNull { (no, value) ->
         val row = value as? JsonObject ?: return@mapNotNull null
         val threadId = (row["resto"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }?.toString() ?: no
-        val text = messageHtmlToPlainText((row["com"] as? JsonPrimitive)?.contentOrNull.orEmpty()).take(4000)
+        val text = messageHtmlToPlainText((row["com"] as? JsonPrimitive)?.contentOrNull.orEmpty()).cutText(4000)
         FutabaServerSearchResult(
-            CatalogItem(id = threadId, title = text.take(100), threadUrl = "$base/res/$threadId.htm", thumbnailUrl = null,
+            CatalogItem(id = threadId, title = text.cutText(100), threadUrl = "$base/res/$threadId.htm", thumbnailUrl = null,
                 fullImageUrl = null, replyCount = 0),
-            no, text, messageHtmlToPlainText((row["now"] as? JsonPrimitive)?.contentOrNull.orEmpty()).take(100)
+            no, text, messageHtmlToPlainText((row["now"] as? JsonPrimitive)?.contentOrNull.orEmpty()).cutText(100)
         )
     }.toList()
 }

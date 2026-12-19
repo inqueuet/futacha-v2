@@ -40,11 +40,18 @@ class QualityConventionPlugin : Plugin<Project> {
             releaseEvidenceFile.set(target.providers.gradleProperty("releaseEvidenceFile"))
             repositoryRootDirectory.set(root)
         }
-        // Phase 14 11-B5: every library the phone and watch release builds package has its in-app notice.
+        // Phase 14 11-B5: every library a release build packages has its in-app notice. The modules come from the
+        // build itself: every app and Play feature module (the ONNX Runtime ships in :feature_ai, which a written list of
+        // the two apps left out). A shipped module without licensee fails here (its report task does not exist).
+        val shipped = target.subprojects.filter { module ->
+            val script = module.file("build.gradle.kts")
+            script.isFile && Regex("""plugins\.android\.(application|dynamic\.feature)\b""").containsMatchIn(script.readText())
+        }.map { it.name }.sorted()
+        check(shipped.containsAll(listOf("app-android", "app-wear", "feature_ai"))) { "shipped modules not found: $shipped" }
         target.tasks.register("verifyLicenseNotices", VerifyLicenseNoticesTask::class.java) {
             group = "verification"
             description = "Fails when a packaged library is not accounted for in the in-app licence notices."
-            listOf("app-android", "app-wear").forEach { app ->
+            shipped.forEach { app ->
                 dependsOn(":$app:licenseeAndroidRelease")
                 artifactReports.from(root.file("$app/build/reports/licensee/androidRelease/artifacts.json"))
             }

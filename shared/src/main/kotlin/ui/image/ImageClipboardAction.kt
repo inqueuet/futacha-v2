@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
 
+import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.media.source.OriginalMediaNotCached
 import com.valoser.futacha.shared.media.source.OriginalMediaRequest
 import com.valoser.futacha.shared.media.source.originalMediaSourceOrNull
@@ -57,7 +58,7 @@ private suspend fun fetchAndWriteImage(client: FutachaHttp, url: String, writeIm
     }
     val bytes = cached ?: client.execute(HttpRequestSpec(HttpMethodName.GET, url)) { response ->
         check(response.status in 200..299) { "画像を取得できませんでした" }
-        readBoundedHttpResponseBytes(response, maximum)
+        readBoundedHttpResponseBytes(response, BodyStatuses.SuccessOnly, maximum)
     }
     writeImage(bytes)
 }

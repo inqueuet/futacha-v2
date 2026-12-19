@@ -28,7 +28,7 @@ class CompatBoardKeyPreferenceRemapTest {
                 ClassicWatchRule("鳥", boardKey = "other", enabled = false),
                 ClassicWatchRule("魚", boardKey = "new")
             ),
-            classicWatchRules(mapOf(CLASSIC_WATCH_RULES_KEY to moved))
+            watchRulesToShow(mapOf(CLASSIC_WATCH_RULES_KEY to moved))
         )
         assertEquals(listOf("猫", "犬", "魚"), classicWatchWordsForBoard(mapOf(CLASSIC_WATCH_RULES_KEY to moved), "new"))
     }
@@ -38,7 +38,7 @@ class CompatBoardKeyPreferenceRemapTest {
         val encoded = encode(listOf(ClassicWatchRule("猫", boardKey = "old"), ClassicWatchRule("猫", boardKey = "new")))
         assertEquals(
             listOf(ClassicWatchRule("猫", boardKey = "new")),
-            classicWatchRules(mapOf(CLASSIC_WATCH_RULES_KEY to assertNotNullRemap(encoded)))
+            watchRulesToShow(mapOf(CLASSIC_WATCH_RULES_KEY to assertNotNullRemap(encoded)))
         )
     }
 

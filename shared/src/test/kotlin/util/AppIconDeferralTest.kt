@@ -43,13 +43,31 @@ class AppIconDeferralTest {
     @Test
     fun aHeldChangeWaitsForEveryAwaitedResult() {
         assertFalse(shouldApplyDeferredIconOnStop(isChangingConfigurations = false, anyAppTaskVisible = false, resultsAwaited = 1))
-        val before = activityResultsAwaited()
-        noteActivityResultAwaited()
-        noteActivityResultAwaited()
-        noteActivityResultReturned()
-        kotlin.test.assertEquals(before + 1, activityResultsAwaited())
-        noteActivityResultReturned()
-        noteActivityResultReturned() // a result for a request not counted never goes below none
-        kotlin.test.assertEquals(maxOf(0, before - 1), activityResultsAwaited())
+        forgetActivityResultsAwaited()
+        assertTrue(noteActivityResultAwaited(101))
+        assertTrue(noteActivityResultAwaited(102))
+        noteActivityResultReturned(101)
+        kotlin.test.assertEquals(1, activityResultsAwaited())
+        noteActivityResultReturned(102)
+        noteActivityResultReturned(103) // a result for a request not counted never goes below none
+        kotlin.test.assertEquals(0, activityResultsAwaited())
+    }
+
+    // 2026-12-15: an Activity made again while the picker shows (a rotation, or after the process ended) waits for the
+    // same result. Before, each Activity counted its own and dropped the count at every destroy.
+    @Test
+    fun aResultIsStillWaitedForByTheActivityMadeAgain() {
+        forgetActivityResultsAwaited()
+        assertTrue(noteActivityResultAwaited(7))
+        // The Activity is made again in the same process: its saved codes are noted again, once.
+        val saved = activityResultsAwaitedCodes()
+        saved.forEach { assertFalse(noteActivityResultAwaited(it)) }
+        kotlin.test.assertEquals(1, activityResultsAwaited())
+        // The process ended: the new one starts with none and takes the saved codes back.
+        forgetActivityResultsAwaited()
+        saved.forEach { assertTrue(noteActivityResultAwaited(it)) }
+        kotlin.test.assertEquals(1, activityResultsAwaited())
+        noteActivityResultReturned(7)
+        kotlin.test.assertEquals(0, activityResultsAwaited())
     }
 }

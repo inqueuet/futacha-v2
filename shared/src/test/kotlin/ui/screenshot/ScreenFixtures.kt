@@ -140,4 +140,25 @@ internal fun ComposeContentTestRule.shootWindow(mode: String, name: String) {
 internal fun ComposeContentTestRule.shoot(mode: String, name: String) {
     waitForIdle()
     onRoot().captureRoboImage("src/test/screenshots/$mode/$name.png")
+    letGoOfTheKeyboard()
+}
+
+/**
+ * After a picture, every window lets go of its focus and the keyboard, as leaving the screen does. A test that ended
+ * with a text field focused left a dialog of the next test one pixel taller (state kept across tests in one JVM).
+ */
+internal fun ComposeContentTestRule.letGoOfTheKeyboard() {
+    runOnUiThread {
+        val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+        val field = global.javaClass.getDeclaredField("mViews").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val views = (field.get(global) as List<android.view.View>).toList()
+        val keyboard = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        views.forEach { view ->
+            view.findFocus()?.clearFocus()
+            keyboard.hideSoftInputFromWindow(view.windowToken, 0)
+        }
+    }
+    waitForIdle()
 }

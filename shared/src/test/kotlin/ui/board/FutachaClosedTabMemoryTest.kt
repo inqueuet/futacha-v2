@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.board.FutachaThreadTabOutcome
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
@@ -38,25 +39,25 @@ class FutachaClosedTabMemoryTest {
 
     private fun pageWrite(replyCount: Int) = FutachaThreadTabWrite(
         tabKey = tabKey, sourceUrl = url, boardKey = boardKey, boardName = "may", threadId = "100", title = "title",
-        replyCount = replyCount, thumbnailUrl = null, snapshotChanged = true, snapshotRevision = 1, storedSnapshotRevision = 0,
+        replyCount = replyCount, thumbnailUrl = null, body = FutachaTabBody.Written(1),
         confirmedGone = false, confirmedStatus = ClassicThreadStatusFlags(), nowEpochMillis = 50
     )
 
     @Test fun aTabClosedWhileTheScreenShowsItIsNotOpenedAgainByTheNextPage() = withStore { store ->
         val memory = FutachaClosedTabMemory()
-        assertTrue(writeFutachaThreadTab(store, pageWrite(5), memory), "the first page opens the tab")
+        assertEquals(FutachaThreadTabOutcome.OPENED, writeFutachaThreadTab(store, pageWrite(5), memory), "the first page opens the tab")
         store.closeTabs(setOf(tabKey), 60, closedBy = "futaber")
         memory.observe(store.tabs.first().any { it.key == tabKey })
-        assertFalse(writeFutachaThreadTab(store, pageWrite(6), memory))
+        assertEquals(FutachaThreadTabOutcome.CLOSED, writeFutachaThreadTab(store, pageWrite(6), memory))
         assertTrue(store.tabs.first().none { it.key == tabKey }, "the closed tab came back")
     }
 
     @Test fun theMemoryAloneNoticesTheCloseAtTheNextWrite() = withStore { store ->
         val memory = FutachaClosedTabMemory()
-        writeFutachaThreadTab(store, pageWrite(5), memory)
-        writeFutachaThreadTab(store, pageWrite(6), memory) // the tab is seen
+        assertEquals(FutachaThreadTabOutcome.OPENED, writeFutachaThreadTab(store, pageWrite(5), memory))
+        assertEquals(FutachaThreadTabOutcome.WRITTEN, writeFutachaThreadTab(store, pageWrite(6), memory)) // the tab is seen
         store.closeTabs(setOf(tabKey), 60)
-        assertFalse(writeFutachaThreadTab(store, pageWrite(7), memory))
+        assertEquals(FutachaThreadTabOutcome.CLOSED, writeFutachaThreadTab(store, pageWrite(7), memory))
         assertTrue(store.tabs.first().none { it.key == tabKey })
     }
 
@@ -67,14 +68,14 @@ class FutachaClosedTabMemoryTest {
         memory.observe(false)
         store.openTab(ClassicTab(tabKey, url, url, boardKey, "may", "100", "title", insertedAtEpochMillis = 70, contentUpdatedAtEpochMillis = 70))
         memory.observe(true)
-        assertTrue(writeFutachaThreadTab(store, pageWrite(9), memory))
+        assertEquals(FutachaThreadTabOutcome.WRITTEN, writeFutachaThreadTab(store, pageWrite(9), memory))
         assertEquals(9, store.tabs.first().single { it.key == tabKey }.replyCount)
     }
 
     @Test fun withoutTheMemoryTheWriteIsAsBefore() = withStore { store ->
-        writeFutachaThreadTab(store, pageWrite(5))
+        assertEquals(FutachaThreadTabOutcome.OPENED, writeFutachaThreadTab(store, pageWrite(5)))
         store.closeTabs(setOf(tabKey), 60)
-        assertTrue(writeFutachaThreadTab(store, pageWrite(6)))
+        assertEquals(FutachaThreadTabOutcome.OPENED, writeFutachaThreadTab(store, pageWrite(6)))
         assertTrue(store.tabs.first().any { it.key == tabKey })
     }
 

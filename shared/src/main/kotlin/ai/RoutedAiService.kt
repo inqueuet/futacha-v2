@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.closeEach
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -91,5 +92,5 @@ internal class RoutedAiService(
     override suspend fun classifyPosts(input: PostModerationInput, onPartialResult: (List<PostModerationResult>) -> Unit) =
         moderation.classifyPosts(input, onPartialResult)
     override fun cancelActiveRequests() { summary.cancelActiveRequests(); if (summary !== moderation) moderation.cancelActiveRequests() }
-    override fun close() { summary.close(); if (summary !== moderation) moderation.close() }
+    override fun close() = closeEach({ summary.close() }, { if (summary !== moderation) moderation.close() })
 }

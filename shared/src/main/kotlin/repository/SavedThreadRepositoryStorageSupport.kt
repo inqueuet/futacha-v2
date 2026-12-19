@@ -30,6 +30,10 @@ internal fun requireSavedThreadMetadataWithinLimits(metadata: SavedThreadMetadat
         require(post.localImagePath.orEmpty().length <= MAX_SAVED_THREAD_METADATA_PATH_CHARS)
         require(post.localVideoPath.orEmpty().length <= MAX_SAVED_THREAD_METADATA_PATH_CHARS)
         require(post.localThumbnailPath.orEmpty().length <= MAX_SAVED_THREAD_METADATA_PATH_CHARS)
+        // What the page said of the post: bounded like its body, far past anything a page shows.
+        for (text in listOf(post.posterId, post.mail, post.saidaneLabel, post.siteUuid)) {
+            require(text.orEmpty().length <= MAX_SAVED_THREAD_METADATA_FIELD_CHARS)
+        }
     }
     return metadata
 }
@@ -109,7 +113,15 @@ internal suspend fun SavedThreadRepository.writeBytesAt(
     }
 }
 
+/**
+ * Deletes [relativePath] under the save root. A path with an empty, `.` or `..` segment is refused before anything is
+ * touched: such a path names the root itself or a place outside it (an index entry named `.` once deleted the whole
+ * auto-save folder).
+ */
 internal suspend fun SavedThreadRepository.deletePath(relativePath: String): Result<Unit> {
+    if (relativePath.split('/').any { it.isBlank() || it == "." || it == ".." }) {
+        return Result.failure(IllegalArgumentException("Refusing to delete '$relativePath': not a plain path under the save root"))
+    }
     return if (useSaveLocationApi) {
         fileSystem.delete(resolvedSaveLocation, relativePath)
     } else {

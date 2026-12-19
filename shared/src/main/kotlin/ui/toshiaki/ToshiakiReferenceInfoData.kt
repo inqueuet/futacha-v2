@@ -1190,7 +1190,7 @@ internal data class FutachaChangeLogEntry(
 )
 
 private val futachaChangeLogSectionRegex = Regex(
-    pattern = """(?s)<h2>([^<]+)</h2>\s*<ul>(.*?)</ul>"""
+    pattern = """(?s)<h2>([^<]+)</h2>\p{IsWhite_Space}*<ul>(.*?)</ul>"""
 )
 private val futachaChangeLogItemRegex = Regex(
     pattern = """(?s)<li>(.*?)</li>"""

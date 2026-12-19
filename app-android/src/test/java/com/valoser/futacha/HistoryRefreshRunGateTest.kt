@@ -1,5 +1,9 @@
 package com.valoser.futacha
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.Dispatchers
+import com.valoser.futacha.shared.util.WorkQueue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -101,48 +105,62 @@ class HistoryRefreshRunGateTest {
     }
 
     @Test
-    fun ledgerIsReadAndWrittenUnderOneLockSoAMatchIsDeliveredOnce() {
-        val notified = mutableSetOf<String>()
+    fun ledgerIsReadAndWrittenInOneStepSoAMatchIsDeliveredOnce() = runBlocking {
+        val notified = java.util.Collections.synchronizedSet(mutableSetOf<String>())
         val deliveries = AtomicInteger()
-        val lock = Any()
-        val pool = Executors.newFixedThreadPool(8)
-        val start = CountDownLatch(1)
-        repeat(8) {
-            pool.execute {
+        val queue = WorkQueue("deliveries", maxRequests = 16)
+        val start = CompletableDeferred<Unit>()
+        val runs = List(8) {
+            async(Dispatchers.Default) {
                 start.await()
                 deliverNewMatchesOnce(
-                    lock = lock,
+                    queue = queue,
                     matches = listOf("thread-1"),
                     filterNew = { matches -> matches.filterNot { it in notified } },
                     markDelivered = { notified += it },
                     deliver = {
                         deliveries.incrementAndGet()
-                        Thread.sleep(20)
+                        delay(20)
                         true
                     }
                 )
             }
         }
-        start.countDown()
-        pool.shutdown()
-        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+        start.complete(Unit)
+        assertTrue(runs.awaitAll().all { it.isSuccess })
         assertEquals(1, deliveries.get())
     }
 
+    /** No lock is held while the step works: a step on another thread sees no lock of this one held. */
     @Test
-    fun undeliveredMatchesStayNewForTheNextRun() {
+    fun theStepRunsOffTheCallersThreadWithNoLockHeld() = runBlocking {
+        val queue = WorkQueue("deliveries", maxRequests = 4)
+        val caller = Thread.currentThread()
+        var threads = emptyList<Thread>()
+        val answer = deliverNewMatchesOnce(queue, listOf("a"), { it }, {}) { threads = threads + Thread.currentThread(); true }
+        assertTrue(answer.isSuccess)
+        assertTrue("the step ran on the caller's thread", threads.none { it == caller })
+    }
+
+    /** A match whose delivery failed (no id kept, nothing posted) or whose step failed stays new for the next run. */
+    @Test
+    fun undeliveredMatchesStayNewForTheNextRun() = runBlocking {
         val notified = mutableSetOf<String>()
         var deliveries = 0
+        val queue = WorkQueue("deliveries", maxRequests = 4)
         repeat(2) {
-            deliverNewMatchesOnce(
-                lock = Any(),
+            val _ = deliverNewMatchesOnce( // a delivery that posted nothing: the step itself succeeds
+                queue = queue,
                 matches = listOf("thread-1"),
                 filterNew = { matches -> matches.filterNot { it in notified } },
                 markDelivered = { notified += it },
                 deliver = { deliveries += 1; false }
             )
         }
+        val failed = deliverNewMatchesOnce(queue, listOf("thread-1"), { it }, { notified += it }) { error("the ledger could not be read") }
+        assertTrue(failed.isFailure)
         assertEquals(2, deliveries)
+        assertEquals(emptySet<String>(), notified)
     }
 
     @Test

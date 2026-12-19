@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.restoredText
+import com.valoser.futacha.shared.util.boundedSavedText
+import com.valoser.futacha.shared.util.boundedListSaver
+import com.valoser.futacha.shared.util.BoundedSaver
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import com.valoser.futacha.shared.model.BoardSummary
@@ -35,31 +39,31 @@ internal data class FutachaNavigationState(
     val selectedMixId: String? = null
 ) {
     companion object {
-        val Saver: Saver<FutachaNavigationState, Any> = listSaver(
+        val Saver: BoundedSaver<FutachaNavigationState> = boundedListSaver(
             save = { state ->
                 listOf(
-                    state.selectedBoardId,
-                    state.selectedThreadId,
-                    state.selectedThreadTitle,
+                    boundedSavedText(state.selectedBoardId),
+                    boundedSavedText(state.selectedThreadId),
+                    boundedSavedText(state.selectedThreadTitle),
                     state.selectedThreadReplies,
-                    state.selectedThreadThumbnailUrl,
-                    state.selectedThreadUrl,
+                    boundedSavedText(state.selectedThreadThumbnailUrl),
+                    boundedSavedText(state.selectedThreadUrl),
                     state.isSavedThreadsVisible,
-                    state.selectedBoardName,
-                    state.selectedMixId
+                    boundedSavedText(state.selectedBoardName),
+                    boundedSavedText(state.selectedMixId)
                 )
             },
             restore = { restored ->
                 FutachaNavigationState(
-                    selectedBoardId = restored.getOrNull(0) as String?,
-                    selectedThreadId = restored.getOrNull(1) as String?,
-                    selectedThreadTitle = restored.getOrNull(2) as String?,
+                    selectedBoardId = restoredText(restored.getOrNull(0)),
+                    selectedThreadId = restoredText(restored.getOrNull(1)),
+                    selectedThreadTitle = restoredText(restored.getOrNull(2)),
                     selectedThreadReplies = restored.getOrNull(3) as Int?,
-                    selectedThreadThumbnailUrl = restored.getOrNull(4) as String?,
-                    selectedThreadUrl = restored.getOrNull(5) as String?,
+                    selectedThreadThumbnailUrl = restoredText(restored.getOrNull(4)),
+                    selectedThreadUrl = restoredText(restored.getOrNull(5)),
                     isSavedThreadsVisible = restored.getOrNull(6) as? Boolean ?: false,
-                    selectedBoardName = restored.getOrNull(7) as String?,
-                    selectedMixId = restored.getOrNull(8) as? String
+                    selectedBoardName = restoredText(restored.getOrNull(7)),
+                    selectedMixId = restoredText(restored.getOrNull(8))
                 )
             }
         )

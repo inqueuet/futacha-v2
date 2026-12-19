@@ -53,6 +53,12 @@ import androidx.compose.ui.text.buildAnnotatedString
 import com.valoser.futacha.shared.ui.board.aimogeSpoilerAt
 import com.valoser.futacha.shared.ui.board.toggleAimogeSpoiler
 import com.valoser.futacha.shared.ui.board.withAimogeDecorations
+import com.valoser.futacha.shared.ui.board.aimogeHiddenTextSemantics
+import com.valoser.futacha.shared.ui.board.AIMOGE_SPOILER_TAG
+import com.valoser.futacha.shared.ui.board.BodyLink
+import com.valoser.futacha.shared.ui.board.BodyLinkTouches
+import com.valoser.futacha.shared.ui.board.rememberBodyLinks
+import com.valoser.futacha.shared.ui.board.rememberBodyLongPress
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -311,40 +317,45 @@ private fun FtutterPostBody(
     val currentActions by rememberUpdatedState(actions)
     val currentIndex by rememberUpdatedState(index)
     val currentRowTop by rememberUpdatedState(rowTop)
-    Text(
-        text = text,
-        fontSize = context.design.resuContentFontSize.sp,
-        onTextLayout = { layout = it },
-        modifier = Modifier
-            .onGloballyPositioned { coords[0] = it }
-            .pointerInput(text) {
-                detectTapGestures(
-                    onTap = { position ->
-                        val offset = layout?.getOffsetForPosition(position)
-                        offset?.let { text.aimogeSpoilerAt(it) }?.let { spoiler ->
-                            revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, spoiler)
-                            return@detectTapGestures
-                        }
-                        val quote = offset?.let { text.getStringAnnotations("quote", it, it).firstOrNull() }
-                        val url = offset?.let {
-                            text.getStringAnnotations("poll", it, it).firstOrNull()
-                                ?: text.getStringAnnotations("url", it, it).firstOrNull()
-                        }
-                        val top = coords[0]?.takeIf { it.isAttached }?.let { c ->
-                            val lineIndex = layout?.getLineForOffset(offset ?: 0) ?: 0
-                            c.localToRoot(Offset(0f, layout?.getLineTop(lineIndex) ?: 0f)).y
-                        } ?: currentRowTop()
-                        when {
-                            quote != null -> currentActions.onQuoteTap(currentIndex, quote.item, top)
-                            url != null -> currentActions.onUrlTap(url.item)
-                            else -> currentActions.onPostTap(currentIndex, currentRowTop())
-                        }
-                    },
-                    onLongPress = { currentActions.onPostLongPress(currentIndex) }
-                )
+    // 引用・URL・投票・伏せ字は1つずつのリンク（共通の部品）。押す、キーボード、TalkBack のどれでも、そのリンクだけが動く。
+    // 前は本文全体の座標で一番近い文字を取り、行の右の余白を押しても行末のリンクが開いた。
+    val links = rememberBodyLinks(text, FTUTTER_LINK_TAGS, keepEveryFtutterLink) { link ->
+        when (link.tag) {
+            AIMOGE_SPOILER_TAG -> link.item.toIntOrNull()?.let { revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, it) }
+            "quote" -> {
+                // 引用のポップアップは、その引用の行の上に出す。
+                val top = coords[0]?.takeIf { it.isAttached }?.let { c ->
+                    val lineIndex = layout?.getLineForOffset(link.start) ?: 0
+                    c.localToRoot(Offset(0f, layout?.getLineTop(lineIndex) ?: 0f)).y
+                } ?: currentRowTop()
+                currentActions.onQuoteTap(currentIndex, link.item, top)
             }
-            .testTag("ftutter-post-body")
-    )
+            else -> currentActions.onUrlTap(link.item)
+        }
+    }
+    // リンクの上の長押しも、前と同じくレスの長押し。
+    val onLinkLongPress = rememberBodyLongPress(links, { layout }, felt = false) { link ->
+        link?.let { { currentActions.onPostLongPress(currentIndex) } }
+    }
+    BodyLinkTouches {
+        Text(
+            text = links.text,
+            fontSize = context.design.resuContentFontSize.sp,
+            onTextLayout = { layout = it },
+            modifier = Modifier
+                .onGloballyPositioned { coords[0] = it }
+                .then(onLinkLongPress)
+                .pointerInput(Unit) {
+                    // リンクの外を押した時（リンクは自分の分を先に取る）。
+                    detectTapGestures(
+                        onTap = { currentActions.onPostTap(currentIndex, currentRowTop()) },
+                        onLongPress = { currentActions.onPostLongPress(currentIndex) }
+                    )
+                }
+                .aimogeHiddenTextSemantics(text, revealedSpoilers) { revealedSpoilers = it }
+                .testTag("ftutter-post-body")
+        )
+    }
 }
 
 /** レスの画像。OPは最大高さ500、他は300。タップでビューア、長押しは何もしない（原作どおり）。 */
@@ -423,6 +434,8 @@ internal fun FtutterPopupStack(
 ) {
     val colors = LocalFtutterColors.current
     val density = LocalDensity.current
+    // The veil's tap gesture outlives a composition: it closes through the newest callback.
+    val latestOnDismissTop by androidx.compose.runtime.rememberUpdatedState(onDismissTop)
     @Suppress("UnusedBoxWithConstraintsScope") // lint only: kept as BoxWithConstraints so the layout pass is unchanged
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val topMargin = with(density) { 56.dp.toPx() } + WindowInsets.statusBars.getTop(density)
@@ -432,7 +445,7 @@ internal fun FtutterPopupStack(
             Box(
                 Modifier.fillMaxSize()
                     .background(Color.Black.copy(alpha = FTUTTER_POPUP_SCRIM_ALPHA)).testTag("ftutter-popup-scrim")
-                    .then(if (level == layers.lastIndex) Modifier.pointerInput(Unit) { detectTapGestures { onDismissTop() } }
+                    .then(if (level == layers.lastIndex) Modifier.pointerInput(Unit) { detectTapGestures { latestOnDismissTop() } }
                         // TalkBack (owner 2026-12-09): the top veil closes the popup, and the thread under it is no longer reached.
                         .semantics { onClick(label = "ポップアップを閉じる") { onDismissTop(); true } } else Modifier)
             )
@@ -479,3 +492,8 @@ internal fun FtutterPopupStack(
         }
     }
 }
+
+/** 本文のリンクにする印（伏せ字は共通の部品が先に取る）。前に押した時と同じく、引用、投票、URL の順。 */
+private val FTUTTER_LINK_TAGS = listOf("quote", "poll", "url")
+
+private val keepEveryFtutterLink: (BodyLink) -> Boolean = { true }

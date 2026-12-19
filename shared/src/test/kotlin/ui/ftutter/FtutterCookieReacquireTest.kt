@@ -8,7 +8,7 @@ import kotlin.test.*
 
 class FtutterCookieReacquireTest {
     @Test fun onlyFutabasCookiesAreRemoved() = runBlocking {
-        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()))
+        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()), com.valoser.futacha.shared.repository.RecordingWebViewCookies())
         repository.setCookie("https://may.2chan.net/", "posttime", "1", domain = "may.2chan.net")
         repository.setCookie("https://www.2chan.net/", "cxyl", "2", domain = ".2chan.net")
         repository.setCookie("https://ascii2d.net/", "keep", "3", domain = "ascii2d.net")

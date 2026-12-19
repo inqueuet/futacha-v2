@@ -22,6 +22,21 @@ class AsideGenerationsTest {
         names.forEach { File(aside, it).writeText(it) }
     }
 
+    /** A clock set back to an earlier set-aside's time: both sets stay whole (renameTo replaced the earlier one). */
+    @Test fun aSecondSetAsideOfTheSameTimeKeepsTheFirstWhole() {
+        val db = File(base, "classic_tabs_compat.db")
+        db.writeText("first"); File(base, "classic_tabs_compat.db-wal").writeText("first wal")
+        val first = setDatabaseFilesAside(db.path, aside, "500-")
+        db.writeText("second")
+        val second = setDatabaseFilesAside(db.path, aside, "500-")
+        assertEquals("500-classic_tabs_compat.db", first.name)
+        assertTrue(second.name != first.name && second.name.startsWith("500-"), second.name)
+        assertEquals("first", first.readText())
+        assertEquals("first wal", File(aside, "500-classic_tabs_compat.db-wal").readText())
+        assertEquals("second", second.readText())
+        assertEquals(500L, asideGenerationOf(second.name), "the second set belongs to the same event")
+    }
+
     @Test fun eachNameBelongsToTheEventOfItsStamp() {
         assertEquals(100L, asideGenerationOf("100-classic_tabs_compat.db-journal"))
         assertEquals(200L, asideGenerationOf("classic_tabs_compat.db-before-restore-200-wal"))

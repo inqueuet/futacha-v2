@@ -296,6 +296,32 @@ class OpenAiServiceTest {
         }
     }
 
+    /**
+     * For any text of two or more characters, the two parts give the text back, are both strictly shorter, and meet at a
+     * character's edge; a single character (whatever its length in units) fails. Before, "👩‍💻a" failed (its middle was
+     * inside the first character) and "a" with a newline split into itself and nothing.
+     */
+    @Test fun aSplitGivesTwoStrictlyShorterPartsAtACharactersEdgeOrFailsForOneCharacter() {
+        val pieces = listOf("a", "\n", "\r\n", "あ", "😀", "👩‍💻", "🇯🇵", "か\u3099", "e\u0301", "1️⃣")
+        val random = kotlin.random.Random(20261216)
+        val cases = listOf("👩‍💻a", "a\n", "\na", "a\r\n", "ab") + List(400) {
+            List(random.nextInt(1, 9)) { pieces[random.nextInt(pieces.size)] }.joinToString("")
+        }
+        for (input in cases) {
+            val edges = buildList { var at = 0; while (at < input.length) { at = com.valoser.futacha.shared.util.characterEnd(input, at); add(at) } }
+            if (edges.size == 1) {
+                assertFailsWith<OpenAiFailure>(input) { splitAiText(input) }
+                continue
+            }
+            val (a, b) = splitAiText(input)
+            assertEquals(input, a + b)
+            assertTrue(a.isNotEmpty() && b.isNotEmpty(), input)
+            assertTrue(a.length < input.length && b.length < input.length, input)
+            assertTrue(a.length in edges, "$input split inside a character at ${a.length}")
+        }
+        for (one in pieces) assertFailsWith<OpenAiFailure>(one) { splitAiText(one) }
+    }
+
     @Test fun externalSummaryCannotBeSelectedOrRestoredFromOldSettings() = runBlocking {
         val storage = MemoryAiStorage()
         val store = store(storage)

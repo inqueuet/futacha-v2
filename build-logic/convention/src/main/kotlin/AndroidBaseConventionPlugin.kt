@@ -6,7 +6,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 /**
- * The Android settings every module had written out the same way: compileSdk 37.2 and Java/Kotlin 11. Apply it
+ * The Android settings every module had written out the same way: compileSdk 37.2, Java/Kotlin 11 and the project's
+ * own Lint checks. Apply it
  * after the Android plugin. minSdk, targetSdk and the rest stay in each module (minSdk is a frozen identifier, and
  * the phone, the watch and the profile module differ).
  */
@@ -19,6 +20,10 @@ class AndroidBaseConventionPlugin : Plugin<Project> {
             compileOptions.sourceCompatibility = JavaVersion.VERSION_11
             compileOptions.targetCompatibility = JavaVersion.VERSION_11
         }
+        // The project's own Lint checks (:lint-rules) in every Android module, a new one included, without a line of its own.
+        target.dependencies.add("lintChecks", target.project(":lint-rules"))
+        // Every app's release bundle says the commit it was built from (see StampBuildSourceTask), a new app included.
+        target.plugins.withId("com.android.application") { stampReleaseBundles(target) }
         target.tasks.withType(KotlinJvmCompile::class.java).configureEach {
             compilerOptions.jvmTarget.set(JvmTarget.JVM_11)
             // A result a class or file marks with @MustUseReturnValues (a save that says whether it was saved) must be read.
@@ -31,6 +36,31 @@ class AndroidBaseConventionPlugin : Plugin<Project> {
                     "-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error"
                 )
             }
+        }
+    }
+
+    private fun stampReleaseBundles(target: Project) {
+        val root = target.rootProject.layout.projectDirectory.asFile.absolutePath
+        fun git(vararg arguments: String) = target.providers.of(quality.GitOutputSource::class.java) {
+            parameters.directory.set(root)
+            parameters.arguments.set(arguments.toList())
+        }
+        val commit = git("rev-parse", "HEAD")
+        // Tracked changes and untracked files, outside docs/ (the release record itself is written there).
+        val clean = git("status", "--porcelain", "--", ".", ":(exclude)docs").map { status ->
+            if (status == quality.GitOutputSource.UNKNOWN) status else status.isEmpty().toString()
+        }
+        val stamp = target.tasks.register("stampBuildSource", quality.StampBuildSourceTask::class.java) {
+            this.commit.set(commit)
+            this.clean.set(clean)
+            outputFile.set(target.layout.buildDirectory.file("build-source/build-source.txt"))
+        }
+        val components = target.extensions.getByType(com.android.build.api.variant.ApplicationAndroidComponentsExtension::class.java)
+        components.onVariants(components.selector().withBuildType("release")) { variant ->
+            variant.bundleConfig.addMetadataFile(
+                quality.StampBuildSourceTask.METADATA_DIRECTORY,
+                stamp.flatMap { it.outputFile },
+            )
         }
     }
 

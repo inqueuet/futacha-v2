@@ -104,7 +104,7 @@ class CompatNgRegexTest {
         val decoded = decodeCompatLegacyBackup(
             """{"strFileType":"keyword",
               "arrCatalogIgnoreList":[["allboard","^ABC$","1"],["allboard","Plain"]],
-              "arrThreadIgnoreOnlyList":[["[0-9]+","","1"]],
+              "arrThreadIgnoreOnlyList":[["[0-9]+","allboard","1"]],
               "arrThreadRefuseList":["Header"]}"""
         )
         assertEquals(listOf(true, false), decoded.catalogNgWords.map(ClassicLegacyScopedWord::isRegex))

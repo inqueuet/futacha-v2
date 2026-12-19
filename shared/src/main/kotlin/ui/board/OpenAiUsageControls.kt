@@ -1,7 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,7 +13,6 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.ai.*
 import com.valoser.futacha.shared.ui.rememberUrlLauncher
-import kotlinx.coroutines.delay
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -69,14 +67,11 @@ internal fun openAiUsageLines(s: OpenAiUsageState, now: Long, includeWaitStatus:
     }
     add("API残量は最後の応答時点の値です。未通知の値は不明と表示します。他の端末・アプリの利用は端末集計に含まず、実際の上限はOpenAI側の設定に従います。")
     if (s.storageError) add("利用状況を保存・復元できませんでした。再起動後に集計や待機期限を引き継げない可能性があります。")
+    if (s.countsLostAt > 0) add("それより前の利用状況を読めなかったため、集計は${usageTime(s.countsLostAt)}からの分です。")
 }
 
 @Composable
-private fun rememberUsageNow(): Long {
-    var now by remember { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
-    LaunchedEffect(Unit) { while (true) { delay(1_000); now = Clock.System.now().toEpochMilliseconds() } }
-    return now
-}
+private fun rememberUsageNow(): Long = com.valoser.futacha.shared.ui.rememberNowWhileShown(1_000)
 
 @Composable
 internal fun OpenAiUsageControls(store: AiConnectionStore) {

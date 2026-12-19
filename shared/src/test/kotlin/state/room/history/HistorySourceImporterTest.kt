@@ -58,22 +58,30 @@ class HistorySourceImporterTest {
         lastVisitedEpochMillis = visited, replyCount = no, lastReadItemIndex = no * 2, lastReadPostId = "p$no",
     )
 
+    /** The file of deletions as an old build left it: written, as every write is, after it was read. */
+    private suspend fun seedFile() = AppStateHistoryTombstoneFile(files, json, "seed").also { it.read(); it.readOtherModeOpens() }
+
     /** The files store as an old build left it. */
     private suspend fun seed(history: List<ThreadHistoryEntry>, tombstones: PersistedHistoryTombstones? = null) {
         AppStateHistoryFileStore(files, json, "seed").persistHistorySnapshot(history)
-        tombstones?.let { AppStateHistoryTombstoneFile(files, json, "seed").write(it) }
+        tombstones?.let { seedFile().write(it) }
     }
 
     private suspend fun entryPaths(): List<String> =
         files.delegate.listFiles("private/history_store/entries").map { "private/history_store/entries/$it" }
 
     /** A mover that takes the files out of the in-memory file system, as the real one moves them aside. */
-    private val mover = HistorySourceMover { number ->
-        moved += number
-        runBlocking {
-            files.delegate.deleteRecursively("private/history_store")
-            files.delegate.delete("private/history_tombstones.json")
-            files.delegate.delete("private/history_tombstones.json.backup")
+    private val mover = object : HistorySourceMover {
+        override suspend fun moveAside(creationNumber: String) {
+            val number = creationNumber
+            moved += number
+            runBlocking {
+                files.delegate.deleteRecursively("private/history_store")
+                files.delegate.delete("private/history_tombstones.json")
+                files.delegate.delete("private/history_tombstones.json.backup")
+                files.delegate.delete("private/history_other_mode_opens.json")
+                files.delegate.delete("private/history_other_mode_opens.json.backup")
+            }
         }
     }
 
@@ -102,8 +110,12 @@ class HistorySourceImporterTest {
     @Test fun theRowsComeInTheManifestsOrderWithTheDeletionsAndTheFilesGoAside() = runBlocking {
         val history = listOf(entry(3), entry(1), entry(2).copy(hasAutoSave = true, title = "改"))
         seed(history, deletions)
+        val opens = com.valoser.futacha.shared.state.PersistedOtherModeOpens(urls = listOf("https://may.2chan.net/b/res/3.htm"))
+        seedFile().writeOtherModeOpens(opens)
         legacy = json.encodeToString(ListSerializer(ThreadHistoryEntry.serializer()), listOf(entry(9)))
         assertEquals(HistorySourceImporter.Outcome.Imported(rows = 3, skipped = 0), importer().run())
+        assertEquals(opens, RoomHistoryTombstones(database.tables).readOtherModeOpens(), "the opens kept for the other mode move too")
+        assertTrue(!files.delegate.exists("private/history_other_mode_opens.json"), "and their file goes aside")
         assertEquals(history, tableHistory())
         assertEquals(listOf(0L, 1L, 2L), tableRows().map { it.sortKey })
         assertEquals(listOf("b::3", "b::1", "b::2"), tableRows().map { it.identity })
@@ -114,6 +126,25 @@ class HistorySourceImporterTest {
         assertEquals("[]", legacy)
         assertIs<HistorySourceImporter.Outcome.AlreadyImported>(importer().run())
         assertEquals(history, tableHistory())
+    }
+
+    @Test fun everyFileTheFilesStoreWritesIsMovedAside() = runBlocking {
+        // Each kind of file the history's file store writes: rows, the manifest, the deletions, the opens kept for the
+        // other mode (each with its backup). A file the move does not take would stay behind once the tables are used.
+        val all = InMemoryFileSystem()
+        val store = AppStateHistoryFileStore(all, json, "all")
+        store.persistHistorySnapshot(listOf(entry(1), entry(2)))
+        // A damaged copy of each is set aside by the read before the write.
+        all.writeString("private/history_tombstones.json", "damaged").getOrThrow()
+        all.writeString("private/history_other_mode_opens.json", "damaged").getOrThrow()
+        store.tombstonePersistence().apply { read(); write(deletions) }
+        store.tombstonePersistence().apply { readOtherModeOpens(); writeOtherModeOpens(com.valoser.futacha.shared.state.PersistedOtherModeOpens(urls = listOf("u"))) }
+        val written = all.allFilePaths().map { it.substringAfter("private/") }
+        assertTrue(written.any { "other_mode_opens" in it } && written.any { "tombstones" in it }, "every kind was written: $written")
+        assertTrue(written.count { it.endsWith(".unreadable") } == 2, "and set aside: $written")
+        val moved = FileHistorySourceMover.RELATIVE_PATHS.map { it.removePrefix("private/") }
+        val left = written.filterNot { path -> moved.any { path == it || path.startsWith("$it/") } }
+        assertEquals(emptyList(), left, "files the move to the tables leaves behind")
     }
 
     @Test fun whatTheReaderDropsIsKeptInHistorySkipped() = runBlocking {
@@ -167,6 +198,34 @@ class HistorySourceImporterTest {
         files.unreadablePath = null
         assertEquals(HistorySourceImporter.Outcome.Imported(rows = 3, skipped = 0), importer().run())
         assertNull(failures(), "a successful import forgets the count")
+    }
+
+    /**
+     * The deletions, or the opens kept for the other mode, that cannot be read now stop the move: moved as none, they
+     * would be lost with their file (the tables are read from then on), and deleted rows of another mode could come back.
+     */
+    @Test fun deletionsThatCannotBeReadNowStopTheImportUntilTheyCan() = runBlocking {
+        seed((1..2).map(::entry), deletions)
+        files.unreadablePath = "private/history_tombstones.json"
+        assertIs<HistorySourceImporter.Outcome.Failed>(importer().run())
+        assertNull(mark())
+        assertTrue(sourceThere() && files.delegate.exists("private/history_tombstones.json"), "the files stay")
+        files.unreadablePath = null
+        assertEquals(HistorySourceImporter.Outcome.Imported(rows = 2, skipped = 0), importer().run())
+        assertEquals(deletions, RoomHistoryTombstones(database.tables).read())
+    }
+
+    @Test fun opensThatCannotBeReadNowStopTheImportUntilTheyCan() = runBlocking {
+        seed((1..2).map(::entry), deletions)
+        val opens = com.valoser.futacha.shared.state.PersistedOtherModeOpens(urls = listOf("https://may.2chan.net/b/res/1.htm"))
+        seedFile().writeOtherModeOpens(opens)
+        files.unreadablePath = "private/history_other_mode_opens.json"
+        assertIs<HistorySourceImporter.Outcome.Failed>(importer().run())
+        assertNull(mark())
+        files.unreadablePath = null
+        assertEquals(HistorySourceImporter.Outcome.Imported(rows = 2, skipped = 0), importer().run())
+        assertEquals(opens, RoomHistoryTombstones(database.tables).readOtherModeOpens())
+        assertEquals(deletions, RoomHistoryTombstones(database.tables).read())
     }
 
     @Test fun aDifferenceInTheComparisonRollsEverythingBack() = runBlocking {

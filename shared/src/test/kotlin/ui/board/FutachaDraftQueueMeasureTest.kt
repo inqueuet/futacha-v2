@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.classic.ClassicTab
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
@@ -78,7 +78,7 @@ class FutachaDraftQueueMeasureTest {
             var restored: FutachaDraftFields? = null
             val form = FutachaDraftFormBinding(read = { fields }, isOpen = { open }, restore = {
                 restored = it; restoredAtNanos = System.nanoTime(); fields = it
-            })
+            }, sending = { null })
             compose.setContent {
                 // Read here so that the closed form and the left screen are each composed.
                 if (!open && shown) Unit

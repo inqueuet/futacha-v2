@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.media.prompt
 
+import com.valoser.futacha.shared.util.cutText
+
 /** Text is retained verbatim; presentation truncation must never become clipboard input. */
 data class GenerationCandidate(
     val source: String,
@@ -41,8 +43,6 @@ internal fun canCopyPrompt(text: String): Boolean = text.encodeToByteArray().siz
 internal fun canSelectWholePrompt(text: String): Boolean = text.length <= 2_048 && text.count { it == '\n' || it == '\r' } <= 128
 
 internal fun promptPreview(text: String): String {
-    // Don't leave a lone UTF-16 surrogate at the end of the bounded layout input.
-    var end = minOf(text.length, 600)
-    if (end < text.length && end > 0 && text[end - 1].isHighSurrogate()) end--
-    return text.substring(0, end) + if (end < text.length) "…" else ""
+    // Never inside a character at the end of the bounded layout input.
+    return text.cutText(600) + if (text.length > 600) "…" else ""
 }

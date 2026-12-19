@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -67,8 +68,8 @@ class CatalogWatchAlertRefresher(
             interrupted = false
             return result
         } finally {
-            try { withContext(NonCancellable) { kotlinx.coroutines.withTimeoutOrNull(1000) { runCatching {
-            val store = diagnosticsStore ?: return@runCatching
+            try { withContext(NonCancellable) { kotlinx.coroutines.withTimeoutOrNull(1000) { runSuspendCatchingPreservingCancellation {
+            val store = diagnosticsStore ?: return@runSuspendCatchingPreservingCancellation
             val cursor = if (interrupted) lastStartedBoardId.orEmpty() else ""
             // Both behind the gate, and the cursor only when it moved: every run wrote "" again, and each write made
             // the settings flow emit (re-audit L82, as M24 for the shared patrol).
@@ -182,7 +183,7 @@ class CatalogWatchAlertRefresher(
                     val (target, mode) = requests.next()
                     lastStartedBoardId = target.board.id
                     add(async {
-                        val result = runCatching {
+                        val result = runSuspendCatchingPreservingCancellation {
                             WatchAlertCatalogSource(
                                 board = target.board,
                                 mode = mode,
@@ -274,23 +275,15 @@ private fun CatalogItem.toWatchAlertMatch(
     board: BoardSummary,
     nowMillis: Long
 ): CatalogWatchAlertMatch? {
-    val threadId = id.trim().take(WATCH_ALERT_THREAD_ID_MAX_CHARS).takeIf { it.isNotBlank() } ?: return null
-    return CatalogWatchAlertMatch(
+    val threadId = id.trim()
+    return CatalogWatchAlertMatch.of(
         threadId = threadId,
-        boardId = board.id.take(WATCH_ALERT_BOARD_ID_MAX_CHARS),
-        title = title?.takeIf { it.isNotBlank() }
-            ?.take(WATCH_ALERT_TITLE_MAX_CHARS)
-            ?: "No.$threadId",
-        titleImageUrl = thumbnailUrl.orEmpty().take(WATCH_ALERT_URL_MAX_CHARS),
-        boardName = board.name.take(WATCH_ALERT_BOARD_NAME_MAX_CHARS),
-        boardUrl = board.url.take(WATCH_ALERT_URL_MAX_CHARS),
+        boardId = board.id,
+        title = title?.takeIf { it.isNotBlank() } ?: "No.$threadId",
+        titleImageUrl = thumbnailUrl.orEmpty(),
+        boardName = board.name,
+        boardUrl = board.url,
         replyCount = replyCount,
         detectedAtEpochMillis = nowMillis
     )
 }
-
-private const val WATCH_ALERT_THREAD_ID_MAX_CHARS = 128
-private const val WATCH_ALERT_BOARD_ID_MAX_CHARS = 256
-private const val WATCH_ALERT_BOARD_NAME_MAX_CHARS = 256
-private const val WATCH_ALERT_TITLE_MAX_CHARS = 1_000
-private const val WATCH_ALERT_URL_MAX_CHARS = 8_192

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogItem
@@ -102,12 +103,12 @@ class CompatBackgroundRefresherBatchingTest {
             var maxInFlight = 0
             val probed = mutableListOf<String>()
             val repository = object : BoardRepository by FakeBoardRepository() {
-                override suspend fun probeThreadGone(threadUrl: String): Boolean {
+                override suspend fun probeThread(threadUrl: String): ThreadPresence {
                     val now = inFlight.incrementAndGet()
                     synchronized(probed) { maxInFlight = maxOf(maxInFlight, now); probed += threadUrl }
                     delay(150)
                     inFlight.decrementAndGet()
-                    return false
+                    return ThreadPresence.ALIVE
                 }
             }
             val started = System.nanoTime()
@@ -221,10 +222,10 @@ class CompatBackgroundRefresherBatchingTest {
             val probed = mutableListOf<String>()
             var probeDelay = 250L
             val repository = object : BoardRepository by FakeBoardRepository() {
-                override suspend fun probeThreadGone(threadUrl: String): Boolean {
+                override suspend fun probeThread(threadUrl: String): ThreadPresence {
                     synchronized(probed) { probed += threadUrl }
                     delay(probeDelay)
-                    return false
+                    return ThreadPresence.ALIVE
                 }
             }
             val sorted = store.tabs.first().sortedBy(ClassicTab::key)

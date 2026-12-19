@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.site.aimogeBoardShapeOf
@@ -25,7 +26,7 @@ private data class ToshiakiArchiveResponse(
 )
 
 private val ftbucketContentLinkRegex = Regex(
-    """(?i)href\s*=\s*['\"]([^'\"]*cont/[^'\"]+/index\.htm(?:[?#][^'\"]*)?)['\"]"""
+    """(?iu)href\p{IsWhite_Space}*=\p{IsWhite_Space}*['\"]([^'\"]*cont/[^'\"]+/index\.htm(?:[?#][^'\"]*)?)['\"]"""
 )
 
 /**
@@ -78,7 +79,7 @@ internal suspend fun fetchCompatArchiveThreadPage(
                 require(contentLength == null || contentLength <= TOSHIAKI_ARCHIVE_MAX_HTML_BYTES) {
                     "アーカイブ本文が大きすぎます"
                 }
-                readBoundedHttpResponseBytes(response, TOSHIAKI_ARCHIVE_MAX_HTML_BYTES) to
+                readBoundedHttpResponseBytes(response, BodyStatuses.SuccessOnly, TOSHIAKI_ARCHIVE_MAX_HTML_BYTES) to
                     response.headers[HttpHeaders.ContentType]
             }
             withContext(AppDispatchers.parsing) {
@@ -134,7 +135,7 @@ internal suspend fun fetchCompatArchiveThreadPage(
 }
 
 private val toshiakiArchiveCanonicalLinkRegex =
-    Regex("""(?is)<link\b[^>]{0,1000}\brel\s*=\s*['\"]canonical['\"][^>]{0,1000}>""")
+    Regex("""(?ius)<link(?![A-Za-z0-9_])[^>]{0,1000}(?<![A-Za-z0-9_])rel\p{IsWhite_Space}*=\p{IsWhite_Space}*['\"]canonical['\"][^>]{0,1000}>""")
 
 /** Removes the canonical link so relative media resolves against the archive page. */
 internal fun stripCompatArchiveCanonicalLink(html: String): String =
@@ -179,19 +180,34 @@ internal fun mergeCompatThreadPages(
         mergedById[post.id] = if (supplement != null) post.fillMissingMediaFrom(supplement) else post
     }
 
-    val mergedPosts = mergedById.values.sortedWith(
-        compareBy<Post> { it.order ?: Int.MAX_VALUE }
-            .thenBy { it.id.toLongOrNull() ?: Long.MAX_VALUE }
-    )
-    val archiveWasComplete = supplements.any { !it.isTruncated }
+    val mergedPosts = toshiakiThreadPostsInOrder(mergedById.values)
+    // The page is whole only when a complete copy holds every post the primary has: an older complete copy (its end before
+    // the primary's) fills nothing after its end. Before, any complete copy took the truncation away with no post added,
+    // and a full save was then taken as replaceable by it.
+    val primaryIds = primary.posts.mapTo(HashSet()) { it.id }
+    val wholeBy = supplements.any { page -> !page.isTruncated && page.posts.mapTo(HashSet()) { it.id }.containsAll(primaryIds) }
+    val added = mergedPosts.size > primary.posts.size
     return primary.copy(
         boardTitle = primary.boardTitle ?: supplements.firstNotNullOfOrNull { it.boardTitle },
         expiresAtLabel = primary.expiresAtLabel ?: supplements.firstNotNullOfOrNull { it.expiresAtLabel },
         deletedNotice = primary.deletedNotice ?: supplements.firstNotNullOfOrNull { it.deletedNotice },
-        posts = mergedPosts,
-        isTruncated = if (archiveWasComplete) false else primary.isTruncated,
-        truncationReason = if (archiveWasComplete) null else primary.truncationReason
+        // Quotes between posts that meet only here are found again over the whole list (as a full read finds them).
+        posts = if (added) ThreadHtmlParserCore.rebuildReferences(mergedPosts) else mergedPosts,
+        isTruncated = if (wholeBy) false else primary.isTruncated,
+        truncationReason = if (wholeBy) null else primary.truncationReason,
+        quoteReferencesComplete = if (added) true else primary.quoteReferencesComplete
     )
+}
+
+/**
+ * Posts of one thread in the thread's order. Futaba's numbers rise with every post, so when every post has a number they
+ * decide it; otherwise (あいもげ's ids) the position each page gave, then the order the posts came in. Before, a post
+ * without a position went after every other one (123, 125, 124).
+ */
+internal fun toshiakiThreadPostsInOrder(posts: Collection<Post>): List<Post> {
+    val numbered = posts.all { it.id.toLongOrNull() != null }
+    return if (numbered) posts.sortedBy { it.id.toLong() }
+    else posts.withIndex().sortedWith(compareBy<IndexedValue<Post>> { it.value.order ?: Int.MAX_VALUE }.thenBy { it.index }).map { it.value }
 }
 
 private fun isSameCompatArchiveUrl(first: String, second: String): Boolean {

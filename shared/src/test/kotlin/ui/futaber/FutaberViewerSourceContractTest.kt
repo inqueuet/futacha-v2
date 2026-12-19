@@ -16,7 +16,7 @@ class FutaberViewerSourceContractTest {
 
     @Test fun theViewerRoutesItsControlsAndGuardsTheLongPress() {
         val viewer = text("main/kotlin/ui/futaber/FutaberViewerScreen.kt")
-        listOf("onSharePressed()", "onSavePressed()", "longPressWhereTheFingerStayed()", "onDoubleTapZoom", "LocalVideoPlaybackOptions", "barTaps")
+        listOf("onSharePressed()", "onSavePressed()", "latestLongPress(mediaUrl)", "onDoubleTapZoom", "LocalVideoPlaybackOptions", "barTaps")
             .forEach { assertTrue(it in viewer, "the viewer uses $it") }
         assertTrue("saveCurrent(true) }" !in viewer.substringAfter("futaber-viewer-share"), "the share button goes through onSharePressed")
     }

@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.service.SeededAutoSave
+import com.valoser.futacha.shared.service.AutoSavePage
+import com.valoser.futacha.shared.repository.IndexedAutoSave
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
@@ -42,8 +45,8 @@ internal fun buildThreadAutoSaveRunnerConfig(
     title: String,
     expiresAtLabel: String?,
     posts: List<Post>,
-    isTruncated: Boolean = false,
-    truncationReason: String? = null,
+    isTruncated: Boolean,
+    truncationReason: String?,
     previousTimestampMillis: Long,
     attemptStartedAtMillis: Long,
     completionTimestampMillis: Long
@@ -75,11 +78,11 @@ internal data class ThreadAutoSaveRunnerCallbacks(
 internal fun buildThreadAutoSaveRunnerCallbacks(
     saveService: ThreadSaveService,
     /**
-     * The indexed auto-save of the thread. When a background run replaced the
-     * stable folder with a newer generation, that generation seeds this save
+     * The indexed auto-save of the thread (no default: without it a page cut short could be written over a fuller
+     * save). When a background run replaced the stable folder with a newer generation, that generation seeds this save
      * instead of every file being downloaded again.
      */
-    resolveIndexedStorageId: suspend (threadId: String, boardId: String) -> String? = { _, _ -> null },
+    resolveIndexedAutoSave: suspend (threadId: String, boardId: String) -> IndexedAutoSave?,
     /** Originals and videos only on an unmetered network; thumbnails always. */
     allowsFullMediaDownloads: () -> Boolean = AutoSaveNetworkPolicy::allowsFullMediaDownloads
 ): ThreadAutoSaveRunnerCallbacks {
@@ -97,8 +100,9 @@ internal fun buildThreadAutoSaveRunnerCallbacks(
                     // The seed is resolved under the locks, so a background run cannot
                     // replace or delete it between resolving and seeding (G-21).
                     withIndexedSeedStorageLock(
-                        resolveSeedStorageId = { resolveIndexedStorageId(config.threadId, config.boardId) },
-                        stableStorageId = stableStorageId
+                        resolveIndexed = { resolveIndexedAutoSave(config.threadId, config.boardId) },
+                        stableStorageId = stableStorageId,
+                        page = AutoSavePage(config.posts.size, config.isTruncated),
                     ) { seedStorageId ->
                         saveService.saveThread(
                             threadId = config.threadId,
@@ -130,6 +134,11 @@ internal fun buildThreadAutoSaveRunnerCallbacks(
                             writeInitialMetadataBeforeMedia = false,
                             onInitialSavedThread = onInitialSavedThread
                         )
+                    }.let { seeded ->
+                        when (seeded) {
+                            is SeededAutoSave.Ran -> seeded.value
+                            SeededAutoSave.KeptFullerSave -> Result.failure(ThreadAutoSaveKeptFullerSaveException())
+                        }
                     }
                 }
             }
@@ -147,6 +156,10 @@ internal fun isLocalThreadMediaReference(url: String?): Boolean {
 internal fun threadPostsReferenceLocalMedia(posts: List<Post>): Boolean {
     return posts.any { isLocalThreadMediaReference(it.imageUrl) || isLocalThreadMediaReference(it.thumbnailUrl) }
 }
+
+/** Not saved: the page was cut short and the indexed save holds more posts (SeededAutoSave.KeptFullerSave). */
+internal class ThreadAutoSaveKeptFullerSaveException :
+    IllegalStateException("Auto-save skipped: the page was cut short and the saved copy holds more posts")
 
 internal class ThreadAutoSaveLocalCopyException :
     IllegalStateException("Auto-save skipped: the page references local media of a saved copy")

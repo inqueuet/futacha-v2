@@ -88,6 +88,28 @@ class VideoReadAloudFocusInstrumentedTest {
         assertEquals(0, stops.get())
     }
 
+    /**
+     * A video that ended lets the reading go on, and the reading takes the focus back: the video is then no longer set
+     * to play, so a seek back (through the part, or on the raw player as the double tap did) does not play it over the
+     * reading. Checked because a seek out of the end takes no hold of its own.
+     */
+    @Test fun aSeekAfterTheEndDoesNotPlayOverTheReading() {
+        startVideo(audible = true)
+        waitFor("The reading paused for the video") { pauses.get() == 1 }
+        waitFor("The video ended and the reading goes on") { resumes.get() == 1 }
+        SystemClock.sleep(1_000) // the reading's focus request has been answered
+        instrumentation.runOnMainSync {
+            assertEquals(androidx.media3.common.Player.STATE_ENDED, exo!!.playbackState)
+            assertEquals("The reading took the focus back from the ended video", false, exo!!.playWhenReady)
+            audio!!.player.seekTo(0)
+            exo!!.seekTo(0)
+        }
+        SystemClock.sleep(1_500)
+        instrumentation.runOnMainSync { assertEquals("The video does not play over the reading", false, exo!!.isPlaying) }
+        assertEquals(1, pauses.get())
+        assertEquals(0, stops.get())
+    }
+
     @Test fun mutingTheVideoLetsTheReadingGoOn() {
         startVideo(audible = true)
         waitFor("The reading paused for the video") { pauses.get() == 1 }

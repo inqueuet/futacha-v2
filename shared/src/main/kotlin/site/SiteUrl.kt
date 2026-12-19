@@ -111,7 +111,7 @@ fun aimogeBoardOnlyShapeOf(url: String): String? {
  */
 fun storeCanonicalBoardUrlOf(url: String): String? = canonicalizeBoardUrl(url) ?: aimogeBoardOnlyShapeOf(url)
 
-private fun aimogeThreadShapeOf(url: String): SiteCanonicalThread? {
+internal fun aimogeThreadShapeOf(url: String): SiteCanonicalThread? {
     val parts = aimogeParts(url) ?: return null
     val match = aimogeThreadPathRegex.matchEntire(parts.path) ?: return null
     val slug = match.groupValues[1]
@@ -126,6 +126,13 @@ private fun aimogeThreadShapeOf(url: String): SiteCanonicalThread? {
         postId = aimogePostFragmentRegex.matchEntire(parts.fragment)?.groupValues?.get(1)
     )
 }
+
+/**
+ * The canonical board of a thread address, by the shared readers: a Futaba thread, or an あいもげ thread whether あいもげ is
+ * on or off (a result kept from before is still shown with its board). Null for anything else.
+ */
+fun threadBoardUrlOf(threadUrl: String): String? =
+    canonicalizeThreadUrl(threadUrl)?.canonicalBoardUrl ?: aimogeThreadShapeOf(threadUrl)?.canonicalBoardUrl
 
 /** AIMOGE for a nijiurachan.net address while あいもげ is on, else FUTABA (the Futaba checks decide the rest). */
 fun boardSiteOf(url: String): BoardSite =

@@ -40,6 +40,6 @@ class ModeSwitchAliasTest {
         )
         assertTrue(coordinator.contains("if (reconcileAliases) aliasReconciler.reconcile(origin,"))
         assertTrue(coordinator.contains("recoverIncompleteSwitchLocked(reconcileAliases)"))
-        assertTrue(coordinator.contains("rollBackFailedSwitchLocked(current, failure, reconcileAliases)"))
+        assertTrue(coordinator.contains("rollBackFailedSwitchLocked(current, target, begun, failure, reconcileAliases)"))
     }
 }

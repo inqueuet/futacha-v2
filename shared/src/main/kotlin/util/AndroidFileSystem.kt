@@ -13,9 +13,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
@@ -69,18 +67,16 @@ class AndroidFileSystem(
         delay(ZERO_READ_BACKOFF_MILLIS)
     }
 
-    private suspend fun <T> withSafWriteTimeout(block: suspend () -> T): T {
-        return try {
-            withTimeout(SAF_WRITE_TIMEOUT_MILLIS) {
-                awaitSafProviderCall(block)
-            }
-        } catch (e: TimeoutCancellationException) {
-            throw SaveProviderTimeoutException(
-                "保存先プロバイダの応答待ちがタイムアウトしました。保存先フォルダを選び直すか、別の保存先を試してください。",
-                e
+    // The limit is the call's own (see awaitSafProviderCallWithin): a stream it opened is never dropped by a timeout.
+    private suspend fun <T> withSafWriteTimeout(block: suspend () -> T): T =
+        awaitSafProviderCallWithin(SAF_WRITE_TIMEOUT_MILLIS, {
+            SaveProviderTimeoutException(
+                "保存先プロバイダの応答待ちがタイムアウトしました。保存先フォルダを選び直すか、別の保存先を試してください。"
             )
-        }
-    }
+        }, block)
+
+    /** Closes a stream this file system opened, interruptibly (see [keepOpened]). */
+    private suspend fun closeOpened(stream: java.io.Closeable) = runInterruptible { stream.close() }
 
     override suspend fun createDirectory(path: String): Result<Unit> = withContext(Dispatchers.IO) {
         runFsCatching {
@@ -107,33 +103,12 @@ class AndroidFileSystem(
                 }
             }
 
-            // FIX: アトミック書き込み - 一時ファイルに書き込んでからrenameすることで、
-            // 書き込み中のクラッシュでファイルが破損することを防ぐ
-            val tmpFile = File.createTempFile("tmp_", ".tmp", file.parentFile)
-            try {
-                FileOutputStream(tmpFile, false).use { output ->
-                    output.write(bytes)
-                    output.flush()
-                    output.fd.sync()
-                }
-                // POSIX rename replaces an existing destination atomically as long
-                // as both paths are on the same filesystem. The temp file is
-                // deliberately created beside the destination for that guarantee.
-                Os.rename(tmpFile.absolutePath, file.absolutePath)
-            } catch (e: Exception) {
-                // FIX: エラー発生時は一時ファイルを即座にクリーンアップ
-                if (tmpFile.exists()) {
-                    tmpFile.delete()
-                }
-                throw e
-            } finally {
-                // FIX: 念のため再度チェック（renameが成功していれば存在しないはず）
-                if (tmpFile.exists()) {
-                    val deleted = tmpFile.delete()
-                    if (!deleted) {
-                        Logger.w("AndroidFileSystem", "Failed to delete temp file: ${tmpFile.absolutePath}. It will be cleaned up by periodic cleanup.")
-                    }
-                }
+            // A hidden file beside the destination, synced, then renamed over it in one step (POSIX rename on one
+            // filesystem): a crash while writing never leaves the destination cut. The one replacing write of the app's
+            // own files (StoredFile.kt); no folder sync here, as before (many media files are written this way).
+            when (val written = writeReplacing(file, syncFolder = false) { it.write(bytes) }) {
+                StoredWrite.Written -> Unit
+                is StoredWrite.Failed -> throw written.cause
             }
         }
     }
@@ -206,11 +181,11 @@ class AndroidFileSystem(
         }
     }
 
-    override suspend fun writeString(path: String, content: String): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun writeString(path: String, content: String): Result<Unit> = withContext(Dispatchers.IO) { resultCatching {
         // FIX: 入力検証はwriteBytesで実行される
         // writeBytes uses atomic write, so we delegate to it
         writeBytes(path, content.toByteArray(Charsets.UTF_8))
-    }
+    }}
 
     override suspend fun readBytes(path: String): Result<ByteArray> = withContext(Dispatchers.IO) {
         try {
@@ -230,9 +205,11 @@ class AndroidFileSystem(
         withContext(Dispatchers.IO) {
             runSuspendCatchingPreservingCancellation {
                 validatePath(path, "path")
-                val input = runInterruptible {
-                    if (path.startsWith("content://")) context.contentResolver.openInputStream(path.toUri())
-                    else File(resolveAbsolutePath(path)).inputStream()
+                val input = keepOpened<java.io.InputStream>(::closeOpened) {
+                    runInterruptible {
+                        (if (path.startsWith("content://")) context.contentResolver.openInputStream(path.toUri())
+                        else File(resolveAbsolutePath(path)).inputStream())?.let(::keep)
+                    }
                 } ?: error("保存元のファイルを開けませんでした")
                 input.use {
                     block(object : FileReadSource {
@@ -518,7 +495,7 @@ class AndroidFileSystem(
             ?: throw PermissionRevokedException(
                 "Cannot resolve tree URI: ${base.uri}. Please select the folder again."
             )
-        if (requireWrite && !baseDir.canWrite()) {
+        if (requireWrite && !canWriteTree(baseDir)) {
             throw PermissionRevokedException(
                 "Write permission lost for tree URI: ${base.uri}. Please select the folder again."
             )
@@ -560,12 +537,22 @@ class AndroidFileSystem(
         fileName: String
     ): DocumentFile {
         val existing = findTreeChildForChange(parentDir, fileName)
-        return existing?.takeIf { file -> !runInterruptible { file.isDirectory } }
-            ?: (runInterruptible { parentDir.createFile("application/octet-stream", fileName) }
+        // A document listed a moment ago that its provider no longer has (another app removed it) is made again.
+        if (existing != null) queryTreeDocument(existing.uri)?.let { row -> if (!row.isDirectory) return existing }
+        return (runInterruptible { parentDir.createFile("application/octet-stream", fileName) }
                 ?.also { created ->
                     recordTreeChild(parentDir, fileName, created)
-                    coroutineContext[SafTreeIndex]?.created?.put(created.uri.toString(),
-                        runInterruptible { created.name } ?: fileName)
+                    // The name the provider gave it, when it can be asked: unasked, the document is not marked as
+                    // made by this save, and a later use of it is checked by a fresh listing instead (the safe side).
+                    val givenName = try {
+                        queryTreeDocument(created.uri)?.name
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.w("AndroidFileSystem", "Could not ask the name of a document just made: ${e.message}")
+                        null
+                    }
+                    if (givenName != null) coroutineContext[SafTreeIndex]?.created?.put(created.uri.toString(), givenName)
                 })
             ?: throw IllegalStateException("Failed to create file: $fileName")
     }
@@ -581,8 +568,9 @@ class AndroidFileSystem(
         suspend fun open(): OutputStream {
             val (parentDir, fileName) = resolveTreeParentDirectory(baseDir, relativePath, createDirectories = true)
             val file = findOrCreateTreeFile(parentDir, fileName)
-            return runInterruptible { context.contentResolver.openOutputStream(file.uri, mode) }
-                ?: throw IllegalStateException("Failed to open output stream for ${file.uri}")
+            return keepOpened<OutputStream>(::closeOpened) {
+                runInterruptible { context.contentResolver.openOutputStream(file.uri, mode)?.let(::keep) }
+            } ?: throw IllegalStateException("Failed to open output stream for ${file.uri}")
         }
         val index = coroutineContext[SafTreeIndex] ?: return open()
         return try {
@@ -602,7 +590,7 @@ class AndroidFileSystem(
      * queries for N files. Inside a save batch, each folder is listed once.
      */
     private suspend fun findTreeChild(parent: DocumentFile, name: String): DocumentFile? {
-        val index = coroutineContext[SafTreeIndex] ?: return runInterruptible { parent.findFile(name) }
+        val index = coroutineContext[SafTreeIndex] ?: return listTreeChildren(parent, setOf(name))[name]
         return index.listings.child(parent.uri.toString(), name) { listTreeChildren(parent) }
     }
 
@@ -614,19 +602,12 @@ class AndroidFileSystem(
      * overwritten as the old file).
      */
     private suspend fun findTreeChildForChange(parent: DocumentFile, name: String): DocumentFile? {
-        if (coroutineContext[SafTreeIndex] == null) {
-            return try {
-                listTreeChildren(parent, setOf(name))[name]
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                runInterruptible { parent.findFile(name) }
-            }
-        }
+        // A listing that fails throws (findFile, the fallback before, read a failed listing as "not there").
+        if (coroutineContext[SafTreeIndex] == null) return listTreeChildren(parent, setOf(name))[name]
         val listed = findTreeChild(parent, name) ?: return null
         // A document this save created for [name] is its file even when the provider named it differently (tidied
         // the name, numbered a duplicate) (L169); only a document found by listing must still have [name].
-        val actualName = runInterruptible { listed.name }
+        val actualName = queryTreeDocument(listed.uri)?.name // gone meanwhile: listed again below
         val createdName = coroutineContext[SafTreeIndex]!!.created[listed.uri.toString()]
         if (actualName == (createdName ?: name)) return listed
         forgetTreeChild(parent, name)
@@ -641,26 +622,98 @@ class AndroidFileSystem(
         coroutineContext[SafTreeIndex]?.listings?.forget(parent.uri.toString(), name)
     }
 
+    /** What a provider says of one document ([queryTreeDocument]). */
+    private class TreeDocumentRow(val name: String?, val mimeType: String?, val size: Long, val flags: Int) {
+        val isDirectory: Boolean get() = mimeType == android.provider.DocumentsContract.Document.MIME_TYPE_DIR
+    }
+
+    /**
+     * One query of the document at [uri]: its row, or null when the provider answers with no row (it is not there). A
+     * provider that throws or gives no cursor throws: DocumentFile's own questions (exists, name, isDirectory, length,
+     * canWrite) caught every failure and answered false, null or 0, so a document there was taken for gone.
+     */
+    private suspend fun queryTreeDocument(uri: android.net.Uri): TreeDocumentRow? = runInterruptible { queryTreeDocumentNow(uri) }
+
+    private fun queryTreeDocumentNow(uri: android.net.Uri): TreeDocumentRow? {
+        val columns = arrayOf(
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+            android.provider.DocumentsContract.Document.COLUMN_SIZE,
+            android.provider.DocumentsContract.Document.COLUMN_FLAGS,
+        )
+        return queryTreeRows(uri, columns) { cursor ->
+            if (!cursor.moveToFirst()) {
+                null
+            } else {
+                TreeDocumentRow(
+                    name = if (cursor.isNull(0)) null else cursor.getString(0),
+                    mimeType = if (cursor.isNull(1)) null else cursor.getString(1),
+                    size = if (cursor.isNull(2)) 0L else cursor.getLong(2),
+                    flags = if (cursor.isNull(3)) 0 else cursor.getInt(3),
+                )
+            }
+        }
+    }
+
+    /**
+     * Whether the chosen folder may be written: the grant, then the provider's own flags for it. A query that fails
+     * throws (it is not a folder that may not be written, which asks the person to choose it again).
+     */
+    private fun canWriteTree(folder: DocumentFile): Boolean {
+        val granted = context.checkCallingOrSelfUriPermission(folder.uri, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) return false
+        val row = queryTreeDocumentNow(folder.uri) ?: return false // the provider says it is not there
+        val flags = row.flags
+        return when {
+            row.mimeType.isNullOrEmpty() -> false
+            flags and android.provider.DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 -> true
+            row.isDirectory -> flags and android.provider.DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE != 0
+            else -> flags and android.provider.DocumentsContract.Document.FLAG_SUPPORTS_WRITE != 0
+        }
+    }
+
+    /**
+     * The one query of a chosen folder's provider: [read] gets the cursor, closed after it. A provider that throws or gives
+     * no cursor throws (DocumentFile read both as "not there"); a cursor with no rows is the provider's own answer.
+     */
+    private fun <T> queryTreeRows(uri: android.net.Uri, columns: Array<String>, read: (android.database.Cursor) -> T): T =
+        (context.contentResolver.query(uri, columns, null, null, null)
+            ?: throw java.io.IOException("Document provider returned no cursor for $uri")).use(read)
+
+    private fun childrenOf(parentUri: android.net.Uri): android.net.Uri =
+        android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
+            parentUri, android.provider.DocumentsContract.getDocumentId(parentUri)
+        )
+
+    /** Every child of [parent], names repeated or not, from one query; a failed one throws. */
+    private suspend fun listAllTreeChildren(parent: DocumentFile): List<DocumentFile> = runInterruptible {
+        val parentUri = parent.uri
+        val children = mutableListOf<DocumentFile>()
+        queryTreeRows(childrenOf(parentUri), arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID)) { cursor ->
+            while (cursor.moveToNext()) {
+                val documentId = cursor.getString(0) ?: continue
+                val childUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(parentUri, documentId)
+                DocumentFile.fromTreeUri(context, childUri)?.let(children::add)
+            }
+        }
+        children
+    }
+
     /** One provider query for all children of [parent], keyed by display name (first match wins). */
     private suspend fun listTreeChildren(
         parent: DocumentFile,
         requestedNames: Set<String>? = null
     ): Map<String, DocumentFile> = runInterruptible {
         val parentUri = parent.uri
-        val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
-            parentUri, android.provider.DocumentsContract.getDocumentId(parentUri)
-        )
         val children = linkedMapOf<String, DocumentFile>()
         // A null cursor means the provider failed. Reading it as "no children" made missing
         // files look absent (and the listing was cached as such for the whole save).
-        (context.contentResolver.query(
-            childrenUri,
-            arrayOf(
-                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME
-            ),
-            null, null, null
-        ) ?: throw java.io.IOException("Document provider returned no cursor for $childrenUri")).use { cursor ->
+        val columns = arrayOf(
+            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        )
+        queryTreeRows(childrenOf(parentUri), columns) { cursor ->
             while (cursor.moveToNext()) {
                 val documentId = cursor.getString(0) ?: continue
                 val name = cursor.getString(1) ?: continue
@@ -680,8 +733,10 @@ class AndroidFileSystem(
     }
 
     private suspend fun readTreeFileBytes(file: DocumentFile, fileName: String): ByteArray {
+        // The size is a hint for the first buffer only: a document whose size cannot be asked is read all the same.
+        val sizeHint = runSuspendCatchingPreservingCancellation { queryTreeDocument(file.uri)?.size ?: 0L }.getOrDefault(0L)
         return context.contentResolver.openInputStream(file.uri)?.use { input ->
-            val output = SizedByteOutput(file.length())
+            val output = SizedByteOutput(sizeHint)
             val buffer = ByteArray(8192)
             var totalRead = 0L
             var zeroReadCount = 0
@@ -718,7 +773,7 @@ class AndroidFileSystem(
     // SaveLocation-based implementations
     // ========================================
 
-    override suspend fun createDirectory(base: SaveLocation, relativePath: String): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun createDirectory(base: SaveLocation, relativePath: String): Result<Unit> = withContext(Dispatchers.IO) { resultCatching {
         // FIX: 入力検証 - 空文字列の場合はベースディレクトリなので検証不要
         if (relativePath.isNotEmpty()) {
             runFsCatching { validatePath(relativePath, "relativePath") }.getOrElse {
@@ -744,7 +799,7 @@ class AndroidFileSystem(
                 Result.failure(UnsupportedOperationException("Bookmark SaveLocation is not supported on Android"))
             }
         }
-    }
+    }}
 
     override suspend fun writeBytes(base: SaveLocation, relativePath: String, bytes: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
         // FIX: 入力検証
@@ -810,11 +865,13 @@ class AndroidFileSystem(
                             createDirectories = true
                         )
                         val file = findOrCreateTreeFile(parentDir, fileName)
-                        val existingSize = runInterruptible { file.length() }
+                        // Asked by a query that throws: a failure read as 0 let the file grow past its limit.
+                        val existingSize = queryTreeDocument(file.uri)?.size
+                            ?: throw java.io.IOException("The document for $relativePath is gone")
                         require(existingSize <= Long.MAX_VALUE - bytes.size.toLong()) { "file size overflow" }
                         validateFileSize(existingSize + bytes.size.toLong(), "file")
-                        val output = runInterruptible {
-                            context.contentResolver.openOutputStream(file.uri, "wa")
+                        val output = keepOpened<OutputStream>(::closeOpened) {
+                            runInterruptible { context.contentResolver.openOutputStream(file.uri, "wa")?.let(::keep) }
                         } ?: throw IllegalStateException("Failed to open output stream for ${file.uri}")
                         withFileWriteCompletion(
                             close = { withSafWriteTimeout { runInterruptible { output.close() } } }
@@ -966,9 +1023,18 @@ class AndroidFileSystem(
                 val created = withSafWriteTimeout {
                     runInterruptible { parentDir.createFile("application/octet-stream", fileName) }
                 } ?: throw IllegalStateException("Failed to create file: $fileName")
-                if (withSafWriteTimeout { runInterruptible { created.name } } != fileName) {
+                val givenName = try {
+                    withSafWriteTimeout { queryTreeDocument(created.uri) }?.name
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // the document made is removed, then rethrown
                     withContext(NonCancellable) {
-                        runCatching { withSafWriteTimeout { runInterruptible { created.delete() } } }
+                        runSuspendCatchingPreservingCancellation { withSafWriteTimeout { runInterruptible { created.delete() } } }
+                            .onFailure { Logger.w("AndroidFileSystem", "Could not remove a document whose name could not be asked: ${it.message}") }
+                    }
+                    throw failure
+                }
+                if (givenName != fileName) {
+                    withContext(NonCancellable) {
+                        runSuspendCatchingPreservingCancellation { withSafWriteTimeout { runInterruptible { created.delete() } } }
                             .onFailure { Logger.w("AndroidFileSystem", "Could not remove the document the provider renamed: ${it.message}") }
                     }
                     return@runTreeUriCatching false
@@ -976,20 +1042,22 @@ class AndroidFileSystem(
                 recordTreeChild(parentDir, fileName, created)
                 try {
                     val output = withSafWriteTimeout {
-                        runInterruptible { context.contentResolver.openOutputStream(created.uri, "w") }
+                        keepOpened<OutputStream>(::closeOpened) {
+                            runInterruptible { context.contentResolver.openOutputStream(created.uri, "w")?.let(::keep) }
+                        }
                     } ?: throw IllegalStateException("Failed to open output stream for ${created.uri}")
                     withFileWriteCompletion(close = { withSafWriteTimeout { runInterruptible { output.close() } } }) {
                         block(streamSink(output, timed = true, created.uri.toString()))
                         withSafWriteTimeout { runInterruptible { output.flush() } }
                     }
                     // Asked of the document by its own address: one another app removed meanwhile did not keep the write.
-                    if (!withSafWriteTimeout { runInterruptible { created.exists() } }) {
+                    if (withSafWriteTimeout { queryTreeDocument(created.uri) } == null) {
                         throw java.io.IOException("The document made for $relativePath is gone")
                     }
                 } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // removed for every cause, then rethrown
                     // The document this call made, by its own address: another app's file under the name is not it.
                     withContext(NonCancellable) {
-                        runCatching { withSafWriteTimeout { runInterruptible { created.delete() } } }
+                        runSuspendCatchingPreservingCancellation { withSafWriteTimeout { runInterruptible { created.delete() } } }
                             .onFailure { Logger.w("AndroidFileSystem", "Could not remove the document of a failed write: ${it.message}") }
                         forgetTreeChild(parentDir, fileName)
                     }
@@ -1109,7 +1177,17 @@ class AndroidFileSystem(
                     val madeMeanwhile = withSafWriteTimeout { listTreeChildren(parentDir, setOf(targetName)) }[targetName]
                     return@runTreeUriCatching if (madeMeanwhile != null) RenameOutcome.Taken else RenameOutcome.Unsupported
                 }
-                val actualName = source.name ?: targetName
+                // The rename went through (the provider answered it): a name that cannot be asked now does not undo it,
+                // and a failure here would tell the caller nothing changed. The asked name is kept then (a provider
+                // that changes it is the rare case), and said in the log.
+                val actualName = try {
+                    queryTreeDocument(source.uri)?.name ?: targetName
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logger.w("AndroidFileSystem", "Renamed, but the name it took could not be asked: ${e.message}")
+                    targetName
+                }
                 // renameTo can change the document URI. Drop the old name and index
                 // the renamed DocumentFile so a later overwrite uses the new URI.
                 forgetTreeChild(parentDir, fileName)
@@ -1212,7 +1290,7 @@ class AndroidFileSystem(
                     val baseDir = requireTreeBaseDirectory(base)
 
                     if (relativePath.isEmpty()) {
-                        return@withContext baseDir.exists()
+                        return@withContext queryTreeDocument(baseDir.uri) != null
                     }
 
                     val (parentDir, fileName) = resolveTreeParentDirectory(
@@ -1220,7 +1298,8 @@ class AndroidFileSystem(
                         relativePath = relativePath,
                         createDirectories = false
                     )
-                    findTreeChild(parentDir, fileName)?.exists() ?: false
+                    // Listed is there: the listing answered (a failed one throws), and nothing else is asked of it.
+                    findTreeChild(parentDir, fileName) != null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1253,7 +1332,7 @@ class AndroidFileSystem(
                         relativePath = relativePath,
                         createDirectories = false
                     )
-                    findTreeChild(parentDir, fileName)?.length() ?: 0L
+                    findTreeChild(parentDir, fileName)?.let { queryTreeDocument(it.uri)?.size } ?: 0L
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1303,26 +1382,17 @@ class AndroidFileSystem(
     }
 
     private suspend fun queryTreeChildNames(parent: DocumentFile): List<String> = runInterruptible {
-        val parentUri = parent.uri
-        val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
-            parentUri, android.provider.DocumentsContract.getDocumentId(parentUri)
-        )
         val names = mutableListOf<String>()
-        val cursor = context.contentResolver.query(
-            childrenUri,
-            arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME),
-            null, null, null
-        ) ?: throw java.io.IOException("Document provider returned no cursor for $childrenUri")
-        cursor.use {
-            while (it.moveToNext()) {
-                it.getString(0)?.let(names::add)
+        queryTreeRows(childrenOf(parent.uri), arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)) { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let(names::add)
             }
         }
         names
     }
 
     @IgnorableReturnValue // clean-up; a delete that must happen reads its Result (getOrThrow)
-    override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun delete(base: SaveLocation, relativePath: String): Result<Unit> = withContext(Dispatchers.IO) { resultCatching {
         // FIX: 入力検証 - 空文字列の場合はベースを削除するので検証不要
         if (relativePath.isNotEmpty()) {
             runFsCatching { validatePath(relativePath, "relativePath") }.getOrElse {
@@ -1362,7 +1432,7 @@ class AndroidFileSystem(
                 Result.failure(UnsupportedOperationException("Bookmark SaveLocation is not supported on Android"))
             }
         }
-    }
+    }}
 
     // ========================================
     // Helper methods for DocumentFile navigation
@@ -1386,7 +1456,7 @@ class AndroidFileSystem(
                 Logger.d("AndroidFileSystem", "Directory not found at segment[$index]: $segment (path: $relativePath)")
                 return null
             }
-            if (!runInterruptible { next.isDirectory }) {
+            if (queryTreeDocument(next.uri)?.isDirectory != true) {
                 Logger.w("AndroidFileSystem", "Path segment is not a directory at segment[$index]: $segment (path: $relativePath)")
                 return null
             }
@@ -1407,9 +1477,10 @@ class AndroidFileSystem(
             coroutineContext.ensureActive()
             val existing = findTreeChild(current, segment)
             val parent = current
-            current = if (existing != null && runInterruptible { existing.isDirectory }) {
+            val existingRow = existing?.let { queryTreeDocument(it.uri) }
+            current = if (existing != null && existingRow?.isDirectory == true) {
                 existing
-            } else if (existing == null) {
+            } else if (existing == null || existingRow == null) { // not there, or gone since it was listed
                 (runInterruptible { parent.createDirectory(segment) }?.also { recordTreeChild(parent, segment, it) })
                     ?: throw IllegalStateException("Failed to create directory at segment[$index]: $segment (path: $relativePath, base: ${base.uri})")
             } else {
@@ -1438,16 +1509,22 @@ class AndroidFileSystem(
                 if (count > SAF_TREE_DELETE_MAX_ITEMS) {
                     throw IllegalStateException("Too many files while deleting SAF tree item: ${target.uri}")
                 }
-                if (runInterruptible { current.isDirectory }) {
+                // A document that cannot be asked about, or a folder that cannot be listed, is not taken for a file or
+                // an empty folder: the delete stops and says it did not end.
+                val row = runSuspendCatchingPreservingCancellation { queryTreeDocument(current.uri) }.getOrElse { return false }
+                    ?: continue // gone already
+                if (row.isDirectory) {
                     stack.add(current to true)
-                    val children = runCatching { runInterruptible { current.listFiles() } }
-                        .getOrElse { emptyArray() }
+                    val children = runSuspendCatchingPreservingCancellation { listAllTreeChildren(current) }
+                        .getOrElse { return false }
                     children.forEach { child -> stack.add(child to false) }
                     continue
                 }
             }
-            if (!runInterruptible { current.delete() } && runInterruptible { current.exists() }) {
-                return false
+            if (!runInterruptible { current.delete() }) {
+                // Refused: done only when the provider answers that it is not there.
+                val left = runSuspendCatchingPreservingCancellation { queryTreeDocument(current.uri) }.getOrElse { return false }
+                if (left != null) return false
             }
         }
         return true

@@ -51,4 +51,14 @@ internal object CompatSchema15 {
 
     /** A file at 14 goes to 17 in one transaction: 14 -> 15 -> 16 as frozen, then 16 -> 17. */
     val migration14To17 = migration14To16 + migration16To17
+
+    /**
+     * Version 18: the deletions' thread URL column (history_tombstone.thread_url), empty in the rows already there. Run by
+     * Room's migration 17 -> 18 ([CompatDatabaseOpener.MIGRATION_17_18]) on a file at 17, and after [migration14To17] in
+     * the same transaction on a file at 14 ([migration14To18]).
+     */
+    val migration17To18 = com.valoser.futacha.shared.state.room.history.HistoryTables.version18Statements
+
+    /** A file at 14 goes to 18 in one transaction: 14 -> 17 as frozen, then 17 -> 18. */
+    val migration14To18 = migration14To17 + migration17To18
 }

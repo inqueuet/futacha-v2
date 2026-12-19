@@ -2,6 +2,7 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
@@ -356,9 +357,9 @@ class FutachaPostAndTabActionsInstrumentedTest {
         }
         val probed = mutableListOf<String>()
         val repository = object : BoardRepository by FakeBoardRepository() {
-            override suspend fun probeThreadGone(threadUrl: String): Boolean {
+            override suspend fun probeThread(threadUrl: String): ThreadPresence {
                 synchronized(probed) { probed += threadUrl }
-                return threadUrl.endsWith("/2.htm") || threadUrl.endsWith("/3.htm")
+                return if (threadUrl.endsWith("/2.htm") || threadUrl.endsWith("/3.htm")) ThreadPresence.GONE else ThreadPresence.ALIVE
             }
         }
         host(repository) {

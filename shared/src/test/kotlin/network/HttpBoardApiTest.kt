@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.network.http.get
@@ -113,48 +114,29 @@ class HttpBoardApiTest {
         }
     }
 
+    /**
+     * One HEAD request tells a thread: 2xx is there, 404 and 410 gone, and any other answer (a redirect, 429, 5xx) or a
+     * failure tells nothing. A busy server used to read as "not there", and the catalog recorded threads as deleted.
+     */
     @Test
-    fun probeThreadExists_usesHeadAndClassifiesOnlySuccessfulStatusAsExisting() = runBlocking {
+    fun probeThreadUsesHeadAndTellsGoneOnlyOn404And410() = runBlocking {
         val requests = mutableListOf<FakeRequest>()
+        val answers = mapOf(200 to ThreadPresence.ALIVE, 204 to ThreadPresence.ALIVE, 301 to ThreadPresence.UNKNOWN,
+            404 to ThreadPresence.GONE, 410 to ThreadPresence.GONE, 429 to ThreadPresence.UNKNOWN,
+            500 to ThreadPresence.UNKNOWN, 503 to ThreadPresence.UNKNOWN)
         val api = createApi { request ->
             requests += request
-            htmlResponse(
-                body = "",
-                status = if (request.encodedPath.endsWith("/100.htm")) {
-                    204
-                } else {
-                    404
-                }
-            )
-        }
-
-        try {
-            assertTrue(api.probeThreadExists("https://may.2chan.net/b/res/100.htm"))
-            assertFalse(api.probeThreadExists("https://may.2chan.net/b/res/101.htm"))
-            assertEquals(listOf("HEAD", "HEAD"), requests.map { it.method })
-            assertTrue(requests.all { it.header("Referer") == "https://may.2chan.net/b/res/" })
-        } finally {
-            api.close()
-        }
-    }
-
-    @Test
-    fun probeThreadGone_classifiesOnly404And410AsGone() = runBlocking {
-        val api = createApi { request ->
-            val status = when (request.encodedPath.substringAfterLast('/')) {
-                "404.htm" -> 404
-                "410.htm" -> 410
-                "500.htm" -> 500
-                else -> 204
-            }
+            val status = request.encodedPath.substringAfterLast('/').substringBefore('.').toInt()
+            if (status == 999) error("connection lost")
             htmlResponse("", status)
         }
-
         try {
-            assertFalse(api.probeThreadGone("https://may.2chan.net/b/res/204.htm"))
-            assertTrue(api.probeThreadGone("https://may.2chan.net/b/res/404.htm"))
-            assertTrue(api.probeThreadGone("https://may.2chan.net/b/res/410.htm"))
-            assertFalse(api.probeThreadGone("https://may.2chan.net/b/res/500.htm"))
+            answers.forEach { (status, presence) ->
+                assertEquals(presence, api.probeThread("https://may.2chan.net/b/res/$status.htm"), "$status")
+            }
+            assertEquals(ThreadPresence.UNKNOWN, api.probeThread("https://may.2chan.net/b/res/999.htm"), "a failure")
+            assertTrue(requests.all { it.method == "HEAD" })
+            assertTrue(requests.all { it.header("Referer") == "https://may.2chan.net/b/res/" })
         } finally {
             api.close()
         }
@@ -172,7 +154,7 @@ class HttpBoardApiTest {
         try {
             client.http.get("https://example.com/unbounded") { response ->
                 assertFailsWith<NetworkException> {
-                    readBoundedHttpResponseBytes(response, maxBytes = 1_024)
+                    readBoundedHttpResponseBytes(response, BodyStatuses.SuccessOnly, maxBytes = 1_024)
                 }
             }
         } finally {

@@ -260,8 +260,11 @@ class SaveInterferenceSweepTest {
                     val size = theirs.size
                     val fs = killedAt(n)
                     // A free name another app may make (a replace without a rename frees the usual name for a moment);
-                    // a file of ours not yet whole it may replace. Any other file there is left as it is.
-                    if (fs.exists(location, name) && name !in ours) continue
+                    // a file of ours not yet whole it may replace; and the file under a name the save was asked to
+                    // write, which it may edit (only free names were tried, and a start removed their edit of the
+                    // usual name as the earlier file). Any other file there is left as it is.
+                    val existed = fs.exists(location, name)
+                    if (existed && name !in ours && name !in requested) continue
                     val taken = fs.anotherAppMakes(location, name, theirs)
                     interfered++
                     interferedPerForm[what] = interferedPerForm.getValue(what) + 1
@@ -272,7 +275,9 @@ class SaveInterferenceSweepTest {
                     val after = fs.snapshot()
                     val emptyUnsaidCopy = { path: String -> diedBeforeTheCopyWasSaid && after[path]?.isEmpty() == true }
                     try {
-                        assertTheirsKeptAndNothingLost(after, before, good, taken, theirs, savedRequired = false,
+                        // Their edit of a file that was there replaced its earlier content: that one is theirs to change.
+                        val ourBefore = if (existed) before - taken else before
+                        assertTheirsKeptAndNothingLost(after, ourBefore, good, taken, theirs, savedRequired = false,
                             leftoverAllowed = { ourTemp(it) || emptyUnsaidCopy(it) })
                     } catch (failure: AssertionError) {
                         problems += "$what in $location (renames $renames), killed at step $n, their $size bytes at $name: ${failure.message}"
@@ -309,7 +314,7 @@ class SaveInterferenceSweepTest {
             }
             halfWritten.await()
             fs.finishInterruptedWrites()
-            fs.finishInterruptedWrites(location, "d/kept.zip")
+            assertEquals(EarlierWrites.Settled, fs.finishEarlierWritesOf(location, "d/kept.zip"), "$location (renames $renames)")
             goOn.complete(Unit)
             val saved = save.await()
             assertTrue(saved.isSuccess, "$location (renames $renames): ${saved.exceptionOrNull()}")
@@ -340,16 +345,17 @@ class SaveInterferenceSweepTest {
             val saveGoesOn = kotlinx.coroutines.CompletableDeferred<Unit>()
             val listed = kotlinx.coroutines.CompletableDeferred<Unit>()
             val recoveryGoesOn = kotlinx.coroutines.CompletableDeferred<Unit>()
-            // The recovery's view: its first read of an entry (the listing) waits until the save has ended.
+            // The recovery's view: its listing of the records waits, once made, until the save has ended (a recovery
+            // that skips a live record before reading it never reads one here, so the listing is where it waits).
             val recovering = object : FileSystem by disk {
-                override suspend fun <T> readByteStream(path: String, block: suspend (FileReadSource) -> T): Result<T> {
-                    if (path.startsWith(WRITE_JOURNAL_DIRECTORY) && !listed.isCompleted) {
-                        val read = disk.readByteStream(path, block)
+                override suspend fun listFiles(directory: String): List<String> {
+                    if (directory == WRITE_JOURNAL_DIRECTORY && !listed.isCompleted) {
+                        val names = disk.listFiles(directory)
                         listed.complete(Unit)
                         recoveryGoesOn.await()
-                        return read
+                        return names
                     }
-                    return disk.readByteStream(path, block)
+                    return disk.listFiles(directory)
                 }
             }
             val saved = async { save(disk, location) { saving.complete(Unit); saveGoesOn.await() } }

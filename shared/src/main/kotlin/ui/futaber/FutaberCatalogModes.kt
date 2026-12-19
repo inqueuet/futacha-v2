@@ -21,7 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.outlined.ManageSearch
+import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import com.valoser.futacha.shared.classic.ClassicCatalogPreference
 import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
@@ -318,7 +318,7 @@ internal fun futaberCatalogBackActions(
  */
 internal fun futaberCacheSearchMenuItem(open: (() -> Unit)?, enabled: Boolean, onDismiss: () -> Unit): FutaberMenuItem? =
     open?.let {
-        FutaberMenuItem("cache-search", "過去スレ検索", androidx.compose.material.icons.Icons.Outlined.ManageSearch, enabled = enabled) {
+        FutaberMenuItem("cache-search", "過去スレ検索", androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ManageSearch, enabled = enabled) {
             if (enabled) { onDismiss(); it() }
         }
     }

@@ -89,27 +89,72 @@ class FtutterCatalogSupportTest {
         assertEquals((1 / 0.8).toFloat(), ftutterThumbAspectRatio(400, 100, settings))
     }
 
+    private val catalogBoard = "https://may.2chan.net/27/futaba.php"
+    private fun page(vararg ids: String, truncated: Boolean = false, skipped: Int = 0) =
+        com.valoser.futacha.shared.model.CatalogPageContent(
+            items = ids.map { item(it, "t") },
+            parseWarning = com.valoser.futacha.shared.model.PageParseWarning(isTruncated = truncated, skippedItemCount = skipped)
+        )
+
+    /** What the server answers per address; anything not listed is still there. */
+    private fun gone(candidates: List<String>, answers: Map<String, com.valoser.futacha.shared.model.ThreadPresence>) =
+        kotlinx.coroutines.runBlocking {
+            com.valoser.futacha.shared.classic.ConfirmedGoneThreads.probe(candidates, FTUTTER_HIDDEN_PROBE_MAX, FTUTTER_HIDDEN_PROBE_TIMEOUT_MILLIS, { it }) {
+                answers[it] ?: com.valoser.futacha.shared.model.ThreadPresence.ALIVE
+            }
+        }
+
     @Test
-    fun hiddenThreadsAreHttpsAndDroppedWhenTheyLeaveTheirBoardsCatalog() {
-        val hidden = parseFtutterHiddenThreads("http://may.2chan.net/27/res/1.htm\nhttps://may.2chan.net/27/res/2.htm\nhttps://img.2chan.net/b/res/9.htm\n")
-        assertEquals(listOf("https://may.2chan.net/27/res/1.htm", "https://may.2chan.net/27/res/2.htm", "https://img.2chan.net/b/res/9.htm"), hidden)
-        val pruned = ftutterPruneHiddenThreads(hidden, "https://may.2chan.net/27/futaba.php", listOf(item("2", "a")))
-        assertEquals(listOf("https://may.2chan.net/27/res/2.htm", "https://img.2chan.net/b/res/9.htm"), pruned)
+    fun hiddenThreadsAreHttpsAndOnlyThoseTheServerSaysAreGoneAreDropped() {
+        val hidden = parseFtutterHiddenThreads("http://may.2chan.net/27/res/1.htm\nhttps://may.2chan.net/27/res/2.htm\nhttps://may.2chan.net/27/res/3.htm\nhttps://img.2chan.net/b/res/9.htm\n")
+        assertEquals(listOf("https://may.2chan.net/27/res/1.htm", "https://may.2chan.net/27/res/2.htm", "https://may.2chan.net/27/res/3.htm", "https://img.2chan.net/b/res/9.htm"), hidden)
+        // Asked about: this board's hidden threads the whole catalog does not list (not 2, listed; not 9, another board).
+        val candidates = ftutterHiddenGoneCandidates(hidden, catalogBoard, page("2"), CatalogMode.Catalog, 500, listOf(item("2", "a")))
+        assertEquals(listOf("https://may.2chan.net/27/res/1.htm", "https://may.2chan.net/27/res/3.htm"), candidates)
+        // 1 is gone; 3 answered nothing sure (a failure, a busy server) and stays.
+        val confirmed = gone(candidates, mapOf(
+            "https://may.2chan.net/27/res/1.htm" to com.valoser.futacha.shared.model.ThreadPresence.GONE,
+            "https://may.2chan.net/27/res/3.htm" to com.valoser.futacha.shared.model.ThreadPresence.UNKNOWN
+        ))
+        assertEquals(listOf("https://may.2chan.net/27/res/2.htm", "https://may.2chan.net/27/res/3.htm", "https://img.2chan.net/b/res/9.htm"),
+            ftutterPruneHiddenThreads(hidden, confirmed))
     }
 
     /** 監査M4：カタログの取得中に「非表示」にしたスレは、取得後の整理（落ちたスレを除く）で消えない。 */
     @Test
     fun aThreadHiddenDuringTheFetchSurvivesTheLaterPrune() {
-        val board = "https://may.2chan.net/27/futaba.php"
         val atStart = listOf("https://may.2chan.net/27/res/1.htm") // 取得を始めた時の一覧（1は落ちる）
-        val loaded = listOf(item("2", "a"))
-        // 取得中に2を非表示にした保存値。
+        val confirmed = gone(ftutterHiddenGoneCandidates(atStart, catalogBoard, page("2"), CatalogMode.Catalog, 500, emptyList()),
+            mapOf("https://may.2chan.net/27/res/1.htm" to com.valoser.futacha.shared.model.ThreadPresence.GONE))
+        // 取得中に2を非表示にした保存値から、落ちたと答えのあった1だけを除く。
         val stored = encodeFtutterList(atStart + "https://may.2chan.net/27/res/2.htm")
-        // 以前の作り方：始めた時の一覧から整理して丸ごと書くので、2が消えていた。
-        assertEquals(emptyList(), ftutterPruneHiddenThreads(atStart, board, loaded))
-        assertEquals(listOf("https://may.2chan.net/27/res/2.htm"), parseFtutterHiddenThreads(ftutterPrunedHiddenValue(stored, board, loaded)))
+        assertEquals(listOf("https://may.2chan.net/27/res/2.htm"), parseFtutterHiddenThreads(ftutterPrunedHiddenValue(stored, confirmed)?.value))
         // 落ちたスレが無ければ書かない。
-        assertNull(ftutterPrunedHiddenValue(encodeFtutterList(listOf("https://may.2chan.net/27/res/2.htm")), board, loaded))
+        assertNull(ftutterPrunedHiddenValue(encodeFtutterList(listOf("https://may.2chan.net/27/res/2.htm")), confirmed))
+    }
+
+    /**
+     * A catalog that could not have listed every thread asks about none, so nothing is dropped: one read in part (a cut, a
+     * skipped cell), one as long as the count asked for (the rest may be alive past it: 500 lowered to 50 dropped every
+     * hidden thread past the 50th), and a sort not known to list the whole board. The whole catalog of a smaller board does.
+     */
+    @Test
+    fun aCatalogThatCannotListEveryThreadAsksAboutNone() {
+        val hidden = listOf("https://may.2chan.net/27/res/1.htm", "https://may.2chan.net/27/res/2.htm")
+        val fifty = (100..149).map { it.toString() }.toTypedArray()
+        val none = listOf(
+            "cut short" to ftutterHiddenGoneCandidates(hidden, catalogBoard, page("2", truncated = true), CatalogMode.Catalog, 500, emptyList()),
+            "a skipped cell" to ftutterHiddenGoneCandidates(hidden, catalogBoard, page("2", skipped = 1), CatalogMode.Catalog, 500, emptyList()),
+            "as many as asked for" to ftutterHiddenGoneCandidates(hidden, catalogBoard, page(*fifty), CatalogMode.Catalog, 50, emptyList()),
+            "an empty table" to ftutterHiddenGoneCandidates(hidden, catalogBoard, page(truncated = true), CatalogMode.Catalog, 500, emptyList()),
+            "momentum" to ftutterHiddenGoneCandidates(hidden, catalogBoard, page("2"), CatalogMode.Momentum, 500, emptyList()),
+            "そうだね" to ftutterHiddenGoneCandidates(hidden, catalogBoard, page("2"), CatalogMode.So, 500, emptyList()),
+        )
+        none.forEach { (case, candidates) -> assertEquals(emptyList(), candidates, case) }
+        for (mode in listOf(CatalogMode.Catalog, CatalogMode.New, CatalogMode.Old, CatalogMode.Many, CatalogMode.Few)) {
+            assertEquals(listOf("https://may.2chan.net/27/res/1.htm"),
+                ftutterHiddenGoneCandidates(hidden, catalogBoard, page(*fifty.drop(1).toTypedArray(), "2"), mode, 500, emptyList()), mode.name)
+        }
     }
 
     @Test

@@ -87,6 +87,11 @@ import com.valoser.futacha.shared.parser.messageHtmlToLines
 import com.valoser.futacha.shared.ui.board.aimogeSpoilerAt
 import com.valoser.futacha.shared.ui.board.toggleAimogeSpoiler
 import com.valoser.futacha.shared.ui.board.withAimogeDecorations
+import com.valoser.futacha.shared.ui.board.aimogeHiddenTextSemantics
+import com.valoser.futacha.shared.ui.board.BodyLink
+import com.valoser.futacha.shared.ui.board.BodyLinkTouches
+import com.valoser.futacha.shared.ui.board.rememberBodyLinks
+import com.valoser.futacha.shared.ui.board.rememberBodyLongPress
 import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.ui.util.ThreadDrawerBackGestureHandler
 import kotlinx.coroutines.FlowPreview
@@ -721,7 +726,7 @@ internal fun FutaberThreadScreen(
         colors = colors,
         currentThreadKeyRef = StateRef({ currentThreadKey }),
         deleteKey = deleteKey,
-        deliverThreadResultFn = ::deliverThreadResult,
+        deliverThreadResultFn = { sentFrom, message, reload -> deliverThreadResult(sentFrom, message, reload) },
         display = display,
         firstNewOrdinal = firstNewOrdinal,
         hidden = hidden,
@@ -970,54 +975,66 @@ internal fun FutaberPostRow(
                 var lineLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
                 val isQuote = isFutaberQuoteLine(line)
                 val canOpen = isQuote && !post.isDeleted && futaberQuoteTargetIds(post, line).isNotEmpty()
+                // Each URL and hidden run is a link of its own (the shared part), reached by a finger, a keyboard and
+                // TalkBack, and a press runs what this post passes now: the earlier detector read the post, its viewer
+                // and its long press as they were when the line was first laid out.
+                val bodyLinks = rememberBodyLinks(annotatedLine, FUTABER_LINK_TAGS, keepEveryFutaberLink) { link ->
+                    if (link.tag == com.valoser.futacha.shared.ui.board.AIMOGE_SPOILER_TAG) {
+                        link.item.toIntOrNull()?.let { revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, it) }
+                    } else {
+                        val url = link.item
+                        // あぷ・あぷ小の画像と動画は、外部のブラウザではなくアプリのビューアで開く（App Storeのレビュー 2026-11-16）。
+                        val viewer = onExtraImageTap
+                        // Only a picture the viewer has (not one on a quoted line, say): another opened the viewer on the wrong page
+                        // (audit 2026-11-17 L8); that one stays in the browser as before.
+                        if (viewer != null && futaberOpensApuInViewer(url) && futaberViewerHasInlineApu(post, url)) viewer(url) else bodyUrlLauncher(url)
+                    }
+                }
+                val latestLongPress = androidx.compose.runtime.rememberUpdatedState(onLongPress)
+                val onLinkLongPress = rememberBodyLongPress(bodyLinks, { lineLayout }, felt = false) { link ->
+                    when {
+                        link == null -> null
+                        link.tag == "body-url" -> { { bodyUrlMenu(link.item) } }
+                        else -> { { latestLongPress.value?.invoke() } }
+                    }
+                }
+                // Only the lines whose touches were the body's own (not a line to quote, not a quote that opens its source).
+                val linked = !(quoteMode && !isQuote && line.isNotBlank() && !post.isDeleted) && !canOpen && (links.isNotEmpty() || hasSpoiler)
                 // Read at the tap, not written to a state on every frame of a scroll (re-audit L9).
                 val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
-                Text(
-                    text = annotatedLine,
-                    onTextLayout = { lineLayout = it },
-                    color = when {
-                        post.isDeleted || post.isIsolated -> colors.deleted
-                        isQuote -> colors.quote
-                        else -> colors.body
-                    },
-                    fontSize = display.sp(14f),
-                    modifier = if (quoteMode && !isQuote && line.isNotBlank() && !post.isDeleted) {
-                        // Quote mode: every line of the post's own text can be tapped to quote it.
-                        Modifier.clickable(onClickLabel = "この行を引用") { onQuoteLine(line.trim()) }
-                            .testTag("futaber-quote-target")
-                    } else if (canOpen) {
-                        Modifier
-                            .onPlaced { placed[0] = it }
-                            .clickable(onClickLabel = "引用元を表示") {
-                                placed[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let {
-                                    onQuoteTap(line, FutaberAnchor(it.left + 24f, it.top, it.bottom))
+                BodyLinkTouches {
+                    Text(
+                        text = if (linked) bodyLinks.text else annotatedLine,
+                        onTextLayout = { lineLayout = it },
+                        color = when {
+                            post.isDeleted || post.isIsolated -> colors.deleted
+                            isQuote -> colors.quote
+                            else -> colors.body
+                        },
+                        fontSize = display.sp(14f),
+                        modifier = (if (quoteMode && !isQuote && line.isNotBlank() && !post.isDeleted) {
+                            // Quote mode: every line of the post's own text can be tapped to quote it.
+                            Modifier.clickable(onClickLabel = "この行を引用") { onQuoteLine(line.trim()) }
+                                .testTag("futaber-quote-target")
+                        } else if (canOpen) {
+                            Modifier
+                                .onPlaced { placed[0] = it }
+                                .clickable(onClickLabel = "引用元を表示") {
+                                    placed[0]?.takeIf { it.isAttached }?.boundsInRoot()?.let {
+                                        onQuoteTap(line, FutaberAnchor(it.left + 24f, it.top, it.bottom))
+                                    }
                                 }
+                                .testTag("futaber-quote-line")
+                        } else if (links.isNotEmpty() || hasSpoiler) Modifier
+                            .then(onLinkLongPress)
+                            .pointerInput(Unit) {
+                                // Off the links a long press is the post's, as before; a tap there opens nothing.
+                                detectTapGestures(onLongPress = { latestLongPress.value?.invoke() })
                             }
-                            .testTag("futaber-quote-line")
-                    } else if (links.isNotEmpty() || hasSpoiler) Modifier.pointerInput(annotatedLine, bodyUrlLauncher) {
-                        detectTapGestures(
-                            onTap = { position -> lineLayout?.getOffsetForPosition(position)?.let { offset ->
-                                annotatedLine.aimogeSpoilerAt(offset)?.let { index ->
-                                    revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, index)
-                                    return@let
-                                }
-                                annotatedLine.getStringAnnotations("body-url", offset, offset).firstOrNull()?.item?.let { url ->
-                                    // あぷ・あぷ小の画像と動画は、外部のブラウザではなくアプリのビューアで開く（App Storeのレビュー 2026-11-16）。
-                                    val viewer = onExtraImageTap
-                                    // Only a picture the viewer has (not one on a quoted line, say): another opened the viewer on the wrong page
-                                    // (audit 2026-11-17 L8); that one stays in the browser as before.
-                                    if (viewer != null && futaberOpensApuInViewer(url) && futaberViewerHasInlineApu(post, url)) viewer(url) else bodyUrlLauncher(url)
-                                }
-                            } },
-                            onLongPress = { position ->
-                                val url = lineLayout?.getOffsetForPosition(position)?.let { offset ->
-                                    annotatedLine.getStringAnnotations("body-url", offset, offset).firstOrNull()?.item
-                                }
-                                if (url != null) bodyUrlMenu(url) else onLongPress?.invoke()
-                            }
-                        )
-                    } else Modifier
-                )
+                        else Modifier
+                        ).aimogeHiddenTextSemantics(annotatedLine, revealedSpoilers) { revealedSpoilers = it }
+                    )
+                }
             }
         }
         FutaberPostAttachment(post, smallImages, onImageTap, onImageLongPress, onLongPress)
@@ -1155,3 +1172,8 @@ private object FutaberBodyLineCache {
         return value
     }
 }
+
+/** The tags made into links on a line of the body (hidden text is taken first by the shared part). */
+private val FUTABER_LINK_TAGS = listOf("body-url")
+
+private val keepEveryFutaberLink: (BodyLink) -> Boolean = { true }

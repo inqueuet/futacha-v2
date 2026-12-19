@@ -21,7 +21,7 @@ internal fun BoardSummary.isMockBoard(): Boolean {
 }
 
 // A pasted board/thread page (futaba.htm, res/123.htm) names a document inside the board directory.
-private val BOARD_URL_DOCUMENT_SUFFIX = Regex("(?i)/(?:futaba\\.html?|res/\\d+\\.html?)$")
+private val BOARD_URL_DOCUMENT_SUFFIX = Regex("(?iu)/(?:futaba\\.html?|res/\\p{Nd}+\\.html?)$")
 
 /**
  * Turns `https://host/b/futaba.htm` or `https://host/b/res/123.htm` (query/fragment included) into the

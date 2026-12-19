@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.BoundedSavedText
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,10 +53,11 @@ import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.classic.ClassicWatcherRepository
 import com.valoser.futacha.shared.classic.ClassicStore
-import com.valoser.futacha.shared.classic.classicWatchRules
+import com.valoser.futacha.shared.classic.watchRulesToShow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.util.fieldEdit
 
 /*
  * L-B9 (C45・C11): futaber's NG lists and its 新規スレッド通知 as iOS tables. A list: the section 「新規」 with the field
@@ -105,7 +107,7 @@ internal fun FutaberSettingsAlert(request: FutaberSettingsAlertRequest, onDismis
             }
         ),
         field = request.fieldPlaceholder?.let { placeholder ->
-            FutaberAlertField(text, { text = it.take(com.valoser.futacha.shared.classic.MAX_COMPAT_WATCH_RULE_WORD_CHARS) }, placeholder)
+            FutaberAlertField(text, { text = fieldEdit(text, it, com.valoser.futacha.shared.classic.MAX_COMPAT_WATCH_RULE_WORD_CHARS) }, placeholder)
         },
         onDismiss = onDismiss
     )
@@ -223,7 +225,7 @@ internal fun ColumnScope.FutaberSettingsNgList(
     onStopEditing: () -> Unit,
     onAlert: (FutaberSettingsAlertRequest) -> Unit
 ) {
-    var input by rememberSaveable(kind) { mutableStateOf("") }
+    var input by rememberSaveable(kind, stateSaver = BoundedSavedText) { mutableStateOf("") }
     val add = model.onAdd
     val submit: () -> Unit = { if (add != null && model.canAdd(input)) { add(input); input = "" } }
     // Both namespaces use saveable String keys. Prefix every row ID as well as every chrome key:
@@ -388,7 +390,7 @@ internal fun ColumnScope.FutaberNewThreadNotifyPage(
     LaunchedEffect(Unit) { onShareBoards() }
     val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
-    val sections = remember(preferences, boards) { futaberWatchSections(classicWatchRules(preferences), boards) }
+    val sections = remember(preferences, boards) { futaberWatchSections(watchRulesToShow(preferences), boards) }
     val repository = remember(store) { ClassicWatcherRepository(store) }
     // Each edit is applied to the rules stored at that moment, one after the other in the order they were made: two
     // quick edits used to both read the rules before either was written, and the first was lost.
@@ -396,7 +398,7 @@ internal fun ColumnScope.FutaberNewThreadNotifyPage(
     val edit: (suspend (List<com.valoser.futacha.shared.classic.ClassicWatchRule>) -> List<com.valoser.futacha.shared.classic.ClassicWatchRule>) -> Unit = { change ->
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
-                editLock.withLock { repository.saveRules(change(classicWatchRules(store.preferences.first()))) }
+                editLock.withLock { repository.editRules(change) }
             }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Throwable) { onNotice(error.message ?: FUTABER_STORE_FAILURE_NOTICE) }

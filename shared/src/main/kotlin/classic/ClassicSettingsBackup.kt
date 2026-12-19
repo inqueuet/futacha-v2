@@ -4,9 +4,16 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonObject
 import com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf
 import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.site.compatBoardKey
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.SiteCanonicalThread
+import com.valoser.futacha.shared.site.aimogeThreadShapeOf
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
 import com.valoser.futacha.shared.mode.ExperienceProfile
 
 /**
@@ -39,10 +46,11 @@ data class ClassicSettingsBackup(
     val preferences: Map<String, String> = emptyMap(),
     val ngRules: List<ClassicNgRule> = emptyList(),
     /**
-     * Null for partial (watch/NG-only) restores: those must keep the current
-     * tabs, active tab and selector state instead of resetting the workspace.
+     * The selected tab and the selectors, the one part a restore replaces rather than adds to. Null keeps the current
+     * state: a partial (watch/NG-only) restore, a file written with null, and a file without the field. Absent never
+     * means the initial state: a file holding only its export time used to reset the selection.
      */
-    val workspace: ClassicWorkspaceRecord? = ClassicWorkspaceRecord(),
+    val workspace: ClassicWorkspaceRecord? = null,
     val toolbars: List<ClassicToolbarBackup> = emptyList(),
     /** Each mode's marks and order on the backed-up tabs (plan B10). Absent from older files, which restore without marks. */
     val tabViews: List<ClassicSharedTabView> = emptyList(),
@@ -53,7 +61,14 @@ data class ClassicSettingsBackup(
      */
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val siteBoards: ClassicSiteBoardsBackup? = null
+    val siteBoards: ClassicSiteBoardsBackup? = null,
+    /**
+     * The addresses of the threads the thread rules of a watch/NG file name (that file has no tabs): see
+     * [ClassicWatchNgBackup.ngRuleThreads]. Never written when empty, so other files are byte for byte what they were.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val ngRuleThreads: List<String> = emptyList()
 )
 
 /** See [ClassicSettingsBackup.siteBoards]. */
@@ -106,6 +121,9 @@ internal fun ClassicSettingsBackup.withSiteBoardsJoined(): ClassicSettingsBackup
     )
 }
 
+/** A restore refused whole, with words for the person: nothing of the file went in. */
+class ClassicRestoreRefusedException(message: String) : IllegalStateException(message)
+
 @Serializable
 data class ClassicSettingsBackupImportReport(
     val boardsImported: Int,
@@ -132,7 +150,15 @@ data class ClassicWatchNgBackup(
     val exportedAtEpochMillis: Long,
     val watchWords: List<String> = emptyList(),
     val ngRules: List<ClassicNgRule> = emptyList(),
-    val watchRules: List<ClassicWatchRule>? = null
+    val watchRules: List<ClassicWatchRule>? = null,
+    /**
+     * The addresses of the threads the thread rules name (their tabs are not in this file). A destination with the
+     * thread's board keeps those rules for when the thread is opened there; before, they were dropped. Never written
+     * when empty, so a file without thread rules is byte for byte what it was.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val ngRuleThreads: List<String> = emptyList()
 )
 
 /**
@@ -252,6 +278,7 @@ fun decodeCompatSettingsBackup(raw: String): ClassicSettingsBackup {
     require("watchWords" !in classicSettingsBackupJson.parseToJsonElement(raw).jsonObject) {
         "監視ワード・NGのファイルです。対応する復元メニューを利用してください"
     }
+    requireSettingsBackupContent(classicSettingsBackupJson.parseToJsonElement(raw).jsonObject)
     // Backups written by older versions carry the image hash cache as
     // preferences, often thousands of them; drop it before the size check so
     // such files can still be restored.
@@ -264,7 +291,68 @@ fun decodeCompatSettingsBackup(raw: String): ClassicSettingsBackup {
             )
         }
     validateCompatSettingsBackup(decoded)
+    requireRestorableRows(decoded, decoded.boards.associate { it.key to it.canonicalUrl }::get)
     return decoded
+}
+
+/**
+ * The thread a stored row names: a Futaba thread, or an あいもげ thread whether あいもげ is on or off (a row restored while
+ * it is off is kept and hidden, as its board is).
+ */
+private fun storedThreadOf(url: String): SiteCanonicalThread? =
+    canonicalizeThreadUrl(url)?.let { SiteCanonicalThread(BoardSite.FUTABA, it.canonicalUrl, it.canonicalBoardUrl, it.boardPath, it.threadNo) }
+        ?: aimogeThreadShapeOf(url)
+
+/** What is wrong with a row of a file (a history row or a tab), or null when it holds together. */
+private fun restoreRowProblem(
+    canonicalUrl: String,
+    originalUrl: String,
+    boardKey: String,
+    boardName: String,
+    threadNo: String,
+    title: String,
+    thumbnailUrl: String?,
+    counts: List<Int>,
+    times: List<Long>,
+    boardUrlOf: (String) -> String?,
+): String? {
+    val thread = storedThreadOf(canonicalUrl)
+    return when {
+        thread == null || thread.canonicalUrl != canonicalUrl -> "スレのURL"
+        storedThreadOf(originalUrl)?.canonicalUrl != canonicalUrl -> "元のURL"
+        threadNo != thread.threadId -> "スレ番号"
+        boardUrlOf(boardKey)?.let { it != thread.canonicalBoardUrl } == true -> "板"
+        counts.any { it < 0 } -> "数"
+        times.any { it < 0 } -> "時刻"
+        boardKey.length !in 1..MAX_RESTORE_ROW_KEY_CHARS || boardName.length > MAX_RESTORE_ROW_TEXT_CHARS ||
+            title.length > MAX_RESTORE_ROW_TEXT_CHARS || (thumbnailUrl?.length ?: 0) > MAX_RESTORE_ROW_URL_CHARS -> "長さ"
+        else -> null
+    }
+}
+
+private const val MAX_RESTORE_ROW_KEY_CHARS = 200
+private const val MAX_RESTORE_ROW_TEXT_CHARS = MAX_COMPAT_PREFERENCE_VALUE_CHARS
+private const val MAX_RESTORE_ROW_URL_CHARS = 8_192
+
+/**
+ * Every history row and tab of a file holds together before anything is written: its thread address is a thread's
+ * canonical one (Futaba, or あいもげ), the original address leads to the same thread, the number is that thread's, the board
+ * is that thread's board (when [boardUrlOf] knows the key), a tab's key is its thread's, and no count or time is
+ * negative. One that does not refuses the whole file (a part is never taken). Checked when a file is read, never on
+ * export: an older stored row never stops a backup from being saved.
+ */
+fun requireRestorableRows(backup: ClassicSettingsBackup, boardUrlOf: (String) -> String?) {
+    val badHistory = backup.history.mapNotNull { row ->
+        restoreRowProblem(row.canonicalUrl, row.originalUrl, row.boardKey, row.boardName, row.threadNo, row.title, row.thumbnailUrl,
+            listOf(row.replyCount), listOf(row.contentUpdatedAtEpochMillis, row.lastVisitedEpochMillis), boardUrlOf)
+    }
+    require(badHistory.isEmpty()) { "バックアップの履歴に読めない行があります（${badHistory.size}件：${badHistory.distinct().joinToString("、")}）" }
+    val badTabs = backup.tabs.mapNotNull { tab ->
+        if (tab.key != compatTabKey(tab.canonicalUrl)) return@mapNotNull "タブのキー"
+        restoreRowProblem(tab.canonicalUrl, tab.originalUrl, tab.boardKey, tab.boardName, tab.threadNo, tab.title, tab.thumbnailUrl,
+            listOf(tab.replyCount, tab.checkedReplyCount), listOf(tab.insertedAtEpochMillis, tab.contentUpdatedAtEpochMillis), boardUrlOf)
+    }
+    require(badTabs.isEmpty()) { "バックアップのタブに読めない行があります（${badTabs.size}件：${badTabs.distinct().joinToString("、")}）" }
 }
 
 fun encodeCompatWatchNgBackup(backup: ClassicSettingsBackup): String {
@@ -283,7 +371,15 @@ fun encodeCompatWatchNgBackup(backup: ClassicSettingsBackup): String {
             exportedAtEpochMillis = backup.exportedAtEpochMillis,
             watchWords = words,
             ngRules = backup.ngRules,
-            watchRules = if (CLASSIC_WATCH_RULES_KEY in backup.preferences) classicWatchRules(backup.preferences) else null
+            // Stored and unreadable is refused here, before the file is written: it was exported as an empty list, which
+            // the restore then took as "no rules".
+            watchRules = if (CLASSIC_WATCH_RULES_KEY in backup.preferences) {
+                when (val stored = readStoredWatchRules(backup.preferences)) {
+                    is StoredWatchRules.Read -> stored.rules
+                    StoredWatchRules.Unreadable -> error(UNREADABLE_WATCH_RULES_NOTICE)
+                }
+            } else null,
+            ngRuleThreads = backup.ngRuleThreads
         )
     )
     require(encoded.encodeToByteArray().size <= MAX_COMPAT_SETTINGS_BACKUP_BYTES) {
@@ -309,6 +405,8 @@ fun decodeCompatWatchNgBackup(raw: String): ClassicSettingsBackup {
     }
     require(decoded.ngRules.size <= MAX_COMPAT_NG_RULES) { "NG項目が多すぎます" }
     decoded.ngRules.forEach(::requireValidCompatNgRule)
+    require(decoded.ngRuleThreads.size <= MAX_COMPAT_NG_RULES) { "NGのスレが多すぎます" }
+    require(decoded.ngRuleThreads.all { canonicalizeThreadUrl(it)?.canonicalUrl == it }) { "NGのスレのURLが不正です" }
     val normalizedWatchWords = decoded.watchWords
         .map(String::trim)
         .filter(String::isNotEmpty)
@@ -327,8 +425,55 @@ fun decodeCompatWatchNgBackup(raw: String): ClassicSettingsBackup {
             mapOf(CLASSIC_WATCH_RULES_KEY to encodeValidCompatWatchRules(rules))
         } ?: emptyMap()),
         ngRules = decoded.ngRules,
-        workspace = null
+        workspace = null,
+        ngRuleThreads = decoded.ngRuleThreads
     )
+}
+
+/** The tab keys of [threads] whose board is one of [boardKeys]: the thread rules for them are kept. */
+fun classicNgRuleThreadTabKeys(threads: List<String>, boardKeys: Set<String>): Set<String> =
+    threads.mapNotNullTo(HashSet()) { url ->
+        canonicalizeThreadUrl(url)?.takeIf { it.canonicalUrl == url && compatBoardKey(it.canonicalBoardUrl) in boardKeys }
+            ?.let { compatTabKey(it.canonicalUrl) }
+    }
+
+/**
+ * The parts of a settings file a restore takes something from. A file with none of them (an export time alone, say)
+ * restores nothing and is refused, instead of being restored as "no change" or as the initial state.
+ */
+internal val SETTINGS_BACKUP_CONTENT_KEYS = listOf(
+    "boards", "tabs", "history", "catalogPreferences", "preferences", "ngRules", "workspace", "toolbars", "tabViews", "siteBoards",
+)
+
+/**
+ * The fields of the workspace every version of the file writes (with explicit nulls). A workspace missing one is an
+ * incomplete file, not a selection to apply. A field added later is not required here (older files lack it).
+ */
+internal val SETTINGS_BACKUP_WORKSPACE_KEYS = listOf(
+    "activeTabKey", "catalogHostBoardKey", "mainSelectorOpen", "catalogSelectorOpen", "threadSelectorOpen",
+    "selectorPresentation", "generation",
+)
+
+private fun requireSettingsBackupContent(file: JsonObject) {
+    require(SETTINGS_BACKUP_CONTENT_KEYS.any { it in file }) { "バックアップに復元できる内容がありません" }
+    when (val workspace = file["workspace"]) {
+        null, JsonNull -> Unit
+        is JsonObject -> require(SETTINGS_BACKUP_WORKSPACE_KEYS.all { it in workspace }) { "バックアップのタブの選択の記録が不完全です" }
+        else -> throw IllegalArgumentException("バックアップのタブの選択の記録が不正です")
+    }
+}
+
+/** The two backup files the person saves on their own: settings, and watch words with NG. */
+enum class SettingsBackupPart { SETTINGS, WATCH_AND_NG }
+
+/**
+ * The file of [part], taken out of [all] (the store's data, not yet encoded) before any size is checked: only the
+ * part's own size counts. Both used to be split from the whole store encoded once under the size limit, so a large
+ * part of the other file (watch results, say) stopped both, and dropped the tab marks first.
+ */
+fun encodeSettingsBackupPart(all: ClassicSettingsBackup, part: SettingsBackupPart): String = when (part) {
+    SettingsBackupPart.SETTINGS -> encodeCompatSettingsBackup(all.settingsOnly())
+    SettingsBackupPart.WATCH_AND_NG -> encodeCompatWatchNgBackup(all.watchAndNgOnly())
 }
 
 /**
@@ -339,7 +484,8 @@ fun decodeCompatWatchNgBackup(raw: String): ClassicSettingsBackup {
 fun ClassicSettingsBackup.settingsOnly(): ClassicSettingsBackup = copy(
     preferences = preferences.filterKeys {
         it != CLASSIC_WATCH_WORDS_PREFERENCE_KEY && it != CLASSIC_WATCH_RULES_KEY &&
-            !it.startsWith("compat.watcher.result.") && !isCompatImagePhashCacheKey(it)
+            !it.startsWith("compat.watcher.result.") && !it.startsWith(WATCH_WORD_MATCH_RESULT_PREFIX) &&
+            !isCompatImagePhashCacheKey(it)
     },
     ngRules = emptyList()
 )
@@ -355,7 +501,9 @@ fun ClassicSettingsBackup.watchAndNgOnly(): ClassicSettingsBackup = ClassicSetti
     exportedAtEpochMillis = exportedAtEpochMillis,
     preferences = preferences.filterKeys { it == CLASSIC_WATCH_WORDS_PREFERENCE_KEY || it == CLASSIC_WATCH_RULES_KEY },
     ngRules = ngRules,
-    workspace = null
+    workspace = null,
+    // No tab goes with the file: the address of each thread a rule names does, so the rule finds its thread again.
+    ngRuleThreads = ngRules.mapNotNull { rule -> tabs.firstOrNull { it.key == rule.scopeKey }?.canonicalUrl }.distinct()
 )
 
 fun validateCompatSettingsBackup(backup: ClassicSettingsBackup) {
@@ -367,6 +515,8 @@ fun validateCompatSettingsBackup(backup: ClassicSettingsBackup) {
     require(backup.boards.size <= com.valoser.futacha.shared.model.MAX_REGISTERED_BOARDS) { "板の登録数が上限を超えています" }
     require(backup.tabs.size <= MAX_COMPAT_BACKUP_TABS) { "タブの登録数が上限を超えています" }
     require(backup.history.size <= 200) { "履歴の登録数が上限を超えています" }
+    require(backup.ngRuleThreads.size <= MAX_COMPAT_NG_RULES) { "NGのスレが多すぎます" }
+    require(backup.ngRuleThreads.all { canonicalizeThreadUrl(it)?.canonicalUrl == it }) { "NGのスレのURLが不正です" }
     require(backup.preferences.size <= 4096) { "設定項目が多すぎます" }
     require(backup.ngRules.size <= MAX_COMPAT_NG_RULES) { "NG項目が多すぎます" }
     require(backup.toolbars.size <= ClassicToolbarSurface.entries.size) { "ツールバー項目が多すぎます" }

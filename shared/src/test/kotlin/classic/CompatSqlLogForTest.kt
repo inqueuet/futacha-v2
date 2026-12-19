@@ -40,8 +40,11 @@ internal object CompatSqlLogForTest {
     }
 
     fun attach(store: AndroidCompatibilityStore, context: Context, databaseName: String) {
+        // Every run names the test, not only the record runs: a store made outside a test method (in a @Before, or a
+        // helper it calls) cannot be named, and failed only in the gate's record runs, never in the everyday ones.
+        // A test the record runs leave out (the build's list) needs no name.
+        val test = currentTest() ?: return
         if (mode == null) return
-        val test = currentTest()
         val ordinal = storesPerTest.merge(test, 1, Int::plus)!!
         val fileName = "$test#$ordinal.log"
         val log = mutableListOf<String>()
@@ -103,15 +106,26 @@ internal object CompatSqlLogForTest {
     }
 
     /** The running test as `fully.qualified.Class#method`, from the frames of the thread that makes the store. */
-    private fun currentTest(): String {
+    private fun currentTest(): String? {
         val frames = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk { it.toList() }
+        var testClass: Class<*>? = null
         for (frame in frames) {
             val top = outermost(frame.declaringClass)
             val tests = testMethods(top)
             if (tests.isEmpty()) continue
             testMethodOf(frame, top, tests)?.let { return "${runningSubclassOf(top) ?: top.name}#$it" }
+            testClass = testClass ?: top
         }
+        if (testClass != null && isOutsideTheLog(testClass.name)) return null
         error("No test method in the stack that made the store: ${frames.joinToString { "${it.className}.${it.methodName}" }}")
+    }
+
+    /** The build's patterns (`futacha.compatSqlLogOutside`) of the tests the record runs leave out: `pkg.*` or a class. */
+    private val outside: List<String> =
+        System.getProperty("futacha.compatSqlLogOutside").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    internal fun isOutsideTheLog(className: String, patterns: List<String> = outside): Boolean = patterns.any { pattern ->
+        if (pattern.endsWith(".*")) className.startsWith(pattern.removeSuffix("*")) else className == pattern
     }
 
     /** The running class's name when it extends [declaring] (compared by name: Robolectric loads its own copies). */

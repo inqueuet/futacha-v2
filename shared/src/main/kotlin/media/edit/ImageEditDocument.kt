@@ -40,6 +40,8 @@ internal data class ImageEditDocument(
     val reviewed: Boolean = false
 ) {
     val needsReview: Boolean get() = analysed && !reviewed
+    /** What the picture is drawn from: an image rendered from equal [pixels] is this document's image. */
+    val pixels: ImageEditPixels get() = ImageEditPixels(strokes, regions, brushBlockFraction, brushOpacity)
     val hasEmptyContour: Boolean get() = regions.any { it.contour?.isEmpty == true }
     fun requireExportReady() {
         check(!hasEmptyContour) { "空の輪郭があります。塗り足すか、枠全体に戻してから保存してください" }
@@ -63,7 +65,20 @@ internal data class ImageEditDocument(
     }
 }
 
-/** History contains immutable vector edits, never full bitmap copies. One drag is one undo. */
+/** The fields of an [ImageEditDocument] its picture is drawn from (not the review marks). */
+internal data class ImageEditPixels(
+    val strokes: List<EditStroke>,
+    val regions: List<EditRegion>,
+    val brushBlockFraction: Float,
+    val brushOpacity: Float,
+)
+
+/**
+ * History contains immutable vector edits, never full bitmap copies. One drag is one undo.
+ *
+ * "Reviewed" is set only by [review], with the pixels of the image the person looked at: an edit never sets it, and an edit
+ * that changes the picture clears it. Marking the newest edit while an older image was on screen confirmed what was not seen.
+ */
 internal class ImageEditHistory {
     private val current = MutableStateFlow(ImageEditDocument())
     val document = current.asStateFlow()
@@ -79,9 +94,20 @@ internal class ImageEditHistory {
         val after = transform(before).validated()
         // All edits, including hand strokes, are vectors in this history. Undo can therefore
         // restore approval only together with the exact image that was approved.
-        val pixelsChanged = before.strokes != after.strokes || before.regions != after.regions ||
-            before.brushBlockFraction != after.brushBlockFraction || before.brushOpacity != after.brushOpacity
-        current.value = if (pixelsChanged) after.copy(reviewed = false) else after
+        val pixelsChanged = before.pixels != after.pixels
+        current.value = if (pixelsChanged || (after.reviewed && !before.reviewed)) after.copy(reviewed = false) else after
+    }
+    /**
+     * Marks the analysed document reviewed when [shown] (the pixels of the image on screen) are its pixels; false, changing
+     * nothing, when the picture changed since that image was drawn or nothing was analysed.
+     */
+    fun review(shown: ImageEditPixels): Boolean {
+        cancelGesture()
+        val now = current.value
+        if (!now.analysed || now.pixels != shown) return false
+        current.value = now.copy(reviewed = true)
+        commit()
+        return true
     }
     fun commit() {
         if (current.value == committed) return

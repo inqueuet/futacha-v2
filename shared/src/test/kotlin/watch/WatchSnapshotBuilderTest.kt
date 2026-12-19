@@ -266,7 +266,8 @@ class WatchSnapshotBuilderTest {
                 ),
                 updatedAtMillis = 1_000L
             ),
-            nowMillis = 1_001L
+            nowMillis = 1_001L,
+            byNumber = false
         )
 
         assertEquals(WatchReadAloudPlaybackState.Speaking, updated.threads[0].readAloudStatus?.state)
@@ -298,8 +299,7 @@ class WatchSnapshotBuilderTest {
                 status = null,
                 updatedAtMillis = 2_000L
             ),
-            nowMillis = 2_001L
-        )
+            nowMillis = 2_001L, byNumber = false)
 
         assertEquals(null, updated.threads.single().readAloudStatus)
     }
@@ -336,7 +336,8 @@ class WatchSnapshotBuilderTest {
                 ),
                 updatedAtMillis = 2_000L
             ),
-            nowMillis = 3_001L
+            nowMillis = 3_001L,
+            byNumber = false
         )
 
         assertEquals(currentStatus, updated.threads.single().readAloudStatus)
@@ -400,6 +401,24 @@ class WatchSnapshotBuilderTest {
         description = "",
         pinned = pinned
     )
+
+    /**
+     * The watch took 8 replies, the phone then read up to 10: the replies the phone read are not new on the watch, which
+     * takes this count as its baseline when the thread was opened on the phone. A reply after them is new.
+     */
+    @Test
+    fun repliesReadOnThePhoneAreNotNewOnTheWatch() {
+        val read = history(threadId = "300", boardId = "b", title = "t", replyCount = 10, lastVisited = 5_000L)
+            .copy(lastViewedSnapshot = com.valoser.futacha.shared.model.ThreadViewedSnapshot(10, "10", 5_000L))
+        fun newReplies(entry: com.valoser.futacha.shared.model.ThreadHistoryEntry) = WatchSnapshotBuilder(nowMillis = { 6_000L }).build(
+            boards = listOf(board(id = "b")), history = listOf(entry), watchWords = emptyList(),
+            previousReplyCounts = mapOf(entry.toWatchThreadKey() to 8)
+        ).threads.single().newReplyCount
+        assertEquals(0, newReplies(read))
+        assertEquals(1, newReplies(read.copy(replyCount = 11)))
+        // Nothing read on the phone: counted from what the watch took, as before.
+        assertEquals(2, newReplies(read.copy(lastViewedSnapshot = null)))
+    }
 
     private fun history(
         threadId: String,

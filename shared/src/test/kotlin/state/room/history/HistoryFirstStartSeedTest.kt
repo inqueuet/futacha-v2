@@ -46,7 +46,7 @@ class HistoryFirstStartSeedTest {
         context.deleteDatabase(name)
         names += name
         CompatDatabases.openerForTest = { ctx, n, force, onSetAside ->
-            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { Long.MAX_VALUE }, forceHelperForTest = force, onSetAside = onSetAside)
+            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { _, _ -> Long.MAX_VALUE }, forceHelperForTest = force, onSetAside = onSetAside)
         }
         return name
     }

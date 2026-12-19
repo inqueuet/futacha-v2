@@ -355,7 +355,7 @@ internal fun ThreadFormDialog(
         }
     )
     val clipboardPaste = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
-        onImage = ::acceptPickedImage, onError = { attachmentProcessingError = it }
+        onImage = { acceptPickedImage(it) }, onError = { attachmentProcessingError = it }
     )
     var overflowMenuExpanded by remember { mutableStateOf(false) }
 
@@ -632,7 +632,7 @@ internal fun ThreadFormDialog(
                     }
                 }
                 IncomingSharedAttachmentButton(enabled = attachmentsEnabled && !isSanitizingAttachment,
-                    onAttach = ::acceptPickedImage)
+                    onAttach = { acceptPickedImage(it) })
                 HorizontalDivider()
                 Surface(
                     color = barColorScheme.surfaceVariant,
@@ -642,10 +642,10 @@ internal fun ThreadFormDialog(
                         FutachaPostToolbar(
                             features = sharedFeatures, boardUrl = boardUrl, comment = comment,
                             onCommentChange = onCommentChange, password = password,
-                            onImageSelected = ::acceptPickedImage, onChooseImage = { chooseNormalAttachment(imagePickerLauncher) },
+                            onImageSelected = { acceptPickedImage(it) }, onChooseImage = { chooseNormalAttachment(imagePickerLauncher) },
                             onChooseVideo = { chooseNormalAttachment(videoPickerLauncher) },
                             onPasteImage = { chooseNormalAttachment(clipboardPaste.paste) }, onSubmit = { if (!videoUploadInProgress) onSubmit() },
-                            onClear = ::clearForm, onDismiss = dismissAfterUpload,
+                            onClear = { clearForm() }, onDismiss = dismissAfterUpload,
                             enabled = attachmentsEnabled && !isSanitizingAttachment && !clipboardPaste.busy && !videoUploadInProgress,
                             attachmentEnabled = !isSanitizingAttachment && !clipboardPaste.busy,
                             attachmentPickerPreference = attachmentPickerPreference,

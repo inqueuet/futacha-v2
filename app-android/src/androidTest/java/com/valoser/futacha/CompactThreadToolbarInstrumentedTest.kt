@@ -65,7 +65,7 @@ class CompactThreadToolbarInstrumentedTest {
             storage.upsertBoard(ClassicBoard(boardKey, "テスト", boardUrl, boardUrl, 0))
             storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "テスト", "811", "toolbar",
                 insertedAtEpochMillis = 811, contentUpdatedAtEpochMillis = 811, snapshotRevision = 811))
-            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 811, 811,
+            storage.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 811, 811,
                 posts = listOf(ClassicPostSnapshot(0, "811", timestamp = "", messageHtml = "TOOLBAR FIXTURE"))))
             storage.saveToolbar(ClassicToolbarSurface.THREAD, savedItems)
         }

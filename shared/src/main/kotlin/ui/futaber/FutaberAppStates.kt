@@ -16,8 +16,6 @@ internal class FutaberAppPostState {
     var postCapabilities by postCapabilitiesState
     val postInFlightState = mutableStateOf<String?>(null)
     var postInFlight by postInFlightState
-    val mirroredDraftsState = mutableStateOf(emptySet<String>())
-    var mirroredDrafts by mirroredDraftsState
     val attachmentCheckedState = mutableStateOf(false)
     var attachmentChecked by attachmentCheckedState
 }

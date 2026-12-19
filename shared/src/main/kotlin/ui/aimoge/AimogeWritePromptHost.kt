@@ -30,6 +30,7 @@ import com.valoser.futacha.shared.network.aimoge.AimogePromptRequest
 import com.valoser.futacha.shared.network.aimoge.AimogePrompts
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.classic.AimogeBoardIcons
+import com.valoser.futacha.shared.util.fieldEdit
 
 const val AIMOGE_CONSENT_TITLE = "あいもげの削除キー"
 const val AIMOGE_CONSENT_TEXT =
@@ -53,7 +54,7 @@ fun AimogeWritePromptHost(store: ClassicStore) {
     val unlocked = com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
     androidx.compose.runtime.LaunchedEffect(unlocked) { if (!unlocked) AimogePrompts.answerOpenQuestionsNo() }
     val current by AimogePrompts.current.collectAsState()
-    val notice by AimogeNotices.message.collectAsState()
+    val notices by AimogeNotices.queue.collectAsState()
     var settingsOpen by remember { mutableStateOf(false) }
 
     current?.let { (request, answer) ->
@@ -84,19 +85,24 @@ fun AimogeWritePromptHost(store: ClassicStore) {
         }
     }
     val delChoice by AimogePrompts.delChoice.collectAsState()
-    delChoice?.let { answer -> AimogeDelOrReportDialog(answer) }
     val choice by AimogePrompts.choice.collectAsState()
-    choice?.let { (request, answer) -> AimogeChoiceDialog(request, answer) }
-    notice?.takeIf { current == null && delChoice == null && choice == null }?.let { text ->
-        FutachaAppLockAwareWindow {
-            AlertDialog(
-                onDismissRequest = AimogeNotices::clear,
-                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(text, modifier = Modifier.testTag("aimoge-notice")) } },
-                confirmButton = { TextButton(onClick = AimogeNotices::clear) { Text("OK") } }
-            )
-        }
-    }
+    AimogeQuestionDialogs(delChoice, choice)
+    AimogeNoticeDialog(notices.firstOrNull()?.takeIf { current == null && delChoice == null && choice == null })
     if (settingsOpen) AimogeSettingsDialog(store) { settingsOpen = false }
+}
+
+/**
+ * The del-or-report and choice questions. Each question has its own dialog state (keyed by its answer): a report's
+ * reason and text, or a choice, typed for one question never carry to the next one drawn in the same place (two
+ * questions in a row can replace each other within one frame, with no empty frame between).
+ */
+@Composable
+internal fun AimogeQuestionDialogs(
+    delChoice: kotlinx.coroutines.CompletableDeferred<AimogeDelChoice?>?,
+    choice: Pair<com.valoser.futacha.shared.network.aimoge.AimogeChoiceRequest, kotlinx.coroutines.CompletableDeferred<Int?>>?,
+) {
+    delChoice?.let { answer -> androidx.compose.runtime.key(answer) { AimogeDelOrReportDialog(answer) } }
+    choice?.let { (request, answer) -> androidx.compose.runtime.key(answer) { AimogeChoiceDialog(request, answer) } }
 }
 
 @Composable
@@ -121,7 +127,7 @@ private fun AimogeDelOrReportDialog(answer: kotlinx.coroutines.CompletableDeferr
                         }
                         OutlinedTextField(
                             value = detail,
-                            onValueChange = { detail = it.take(com.valoser.futacha.shared.network.aimoge.AIMOGE_REPORT_DETAIL_MAX) },
+                            onValueChange = { detail = fieldEdit(detail, it, com.valoser.futacha.shared.network.aimoge.AIMOGE_REPORT_DETAIL_MAX) },
                             label = { Text("くわしく（任意）") },
                             modifier = Modifier.testTag("aimoge-report-detail")
                         )
@@ -162,4 +168,22 @@ private fun AimogeChoiceDialog(request: com.valoser.futacha.shared.network.aimog
         confirmButton = { TextButton(onClick = { answer.complete(selected) }, modifier = Modifier.testTag("${request.tag}-ok")) { Text(request.confirmLabel) } },
         dismissButton = { TextButton(onClick = { answer.complete(null) }, modifier = Modifier.testTag("${request.tag}-cancel")) { Text("やめる") } }
     ) }
+}
+
+/**
+ * The first waiting message, under its own number: its OK and its dismissal close that number only, and a dialog is
+ * made anew for each number (a second message never takes over a dialog closing).
+ */
+@Composable
+internal fun AimogeNoticeDialog(notice: com.valoser.futacha.shared.network.aimoge.AimogeNotice?) {
+    if (notice == null) return
+    androidx.compose.runtime.key(notice.number) {
+        FutachaAppLockAwareWindow {
+            AlertDialog(
+                onDismissRequest = { AimogeNotices.close(notice.number) },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Text(notice.text, modifier = Modifier.testTag("aimoge-notice")) } },
+                confirmButton = { TextButton(onClick = { AimogeNotices.close(notice.number) }) { Text("OK") } }
+            )
+        }
+    }
 }

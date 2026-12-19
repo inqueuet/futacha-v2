@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -221,8 +222,6 @@ private fun CatalogScreenContent(
     val onHistoryImportSelected = contextHandles.onHistoryImportSelected
     val onHistoryCleared = contextHandles.onHistoryCleared
     val stateStore = contextHandles.stateStore
-    val postingNoticeShown by (stateStore?.hasShownPostingNotice ?: kotlinx.coroutines.flow.flowOf(true))
-        .collectAsState(initial = false)
     val autoSavedThreadRepository = contextHandles.autoSavedThreadRepository
     val cookieRepository = contextHandles.cookieRepository
     val fileSystem = contextHandles.fileSystem
@@ -246,9 +245,9 @@ private fun CatalogScreenContent(
     val uiState = uiRuntimeStateRefs.uiState
     var catalogMode by uiRuntimeStateRefs.catalogMode
     var isRefreshing by uiRuntimeStateRefs.isRefreshing
-    var viewedFirstThreadId by androidx.compose.runtime.saveable.rememberSaveable(board?.id) { mutableStateOf<String?>(null) }
+    var viewedFirstThreadId by androidx.compose.runtime.saveable.rememberSaveable(board?.id, stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     // The order the placement was made in: another order drops it (L37).
-    var viewedFirstModeName by androidx.compose.runtime.saveable.rememberSaveable(board?.id) { mutableStateOf<String?>(null) }
+    var viewedFirstModeName by androidx.compose.runtime.saveable.rememberSaveable(board?.id, stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     // The refresh after creating a thread does not put the last viewed one above it (L37).
     val viewedFirstSkipNext = remember(board?.id) { booleanArrayOf(false) }
     val feedbackFeatures = LocalFutachaSharedFeatures.current
@@ -272,6 +271,8 @@ private fun CatalogScreenContent(
     var createThreadImage by draftDisplayStateRefs.createThreadImage
     var createThreadPendingImage by draftDisplayStateRefs.createThreadPendingImage
     var isCreateThreadSubmitting by remember(board?.id) { mutableStateOf(false) }
+    // The send in flight, from just before its request (after the posting notice), apart from the screen's flag above.
+    var createThreadSendAttempt by remember(board?.id) { mutableStateOf<com.valoser.futacha.shared.ui.board.FutachaSendAttempt?>(null) }
     com.valoser.futacha.shared.ui.ReportPostingInFlight(isCreateThreadSubmitting)
     // Leaving the catalog while a thread is being created cancels the request.
     val notifyCreateThreadSending: () -> Unit = {
@@ -442,13 +443,14 @@ private fun CatalogScreenContent(
             onThreadCreated = { viewedFirstSkipNext[0] = true },
             currentCatalogUiState = { uiState.value },
             setLastCatalogItems = { lastCatalogItems = it },
-            loadCatalogItems = ::loadCatalogItems,
+            loadCatalogItems = { currentBoard, mode, onPartial -> loadCatalogItems(currentBoard, mode, onPartial) },
             activeRepository = activeRepository,
             currentCreateThreadDraft = { createThreadDraft },
             currentCreateThreadImage = { createThreadImage },
             currentCreateThreadPendingImage = { createThreadPendingImage },
             currentIsCreateThreadSubmitting = { isCreateThreadSubmitting },
             setIsCreateThreadSubmitting = { isCreateThreadSubmitting = it },
+            setCreateThreadSendAttempt = { createThreadSendAttempt = it },
             setCreateThreadDraft = { createThreadDraft = it },
             setCreateThreadImage = { createThreadImage = it },
             setCreateThreadPendingImage = { createThreadPendingImage = it },
@@ -764,9 +766,10 @@ private fun CatalogScreenContent(
         ngFilteringEnabled = scaffoldBindings.catalogNgFilteringEnabled,
         createThreadDraft = futachaCreateThreadDraftFormBinding({ createThreadDraft }, { createThreadImage }, { createThreadPendingImage },
             { createThreadDraft = it }, { createThreadImage = it }, { createThreadPendingImage = it }, { overlayState.showCreateThreadDialog },
-            // Sending starts once the first posting notice (if any) was accepted: until then the stored draft stays
-            // (re-audit L32: it went when the send was pressed, and was lost if the app ended after "同意しない").
-            isSubmitting = { isCreateThreadSubmitting && postingNoticeShown })
+            // Sending starts just before the request, once the first posting notice (if any) was accepted: until then the
+            // stored draft stays (re-audit L32: it went when the send was pressed, and was lost if the app ended after
+            // "同意しない"). Told by the send itself, not read from what the screen shows.
+            sending = { createThreadSendAttempt })
     ) { projectedState ->
         CatalogScreenScaffold(bindings = scaffoldBindings.copy(uiState = projectedState), modifier = modifier)
         CatalogScreenOverlayHost(bindings = overlayHostBindings)

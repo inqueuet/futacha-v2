@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.saved
 
+import com.valoser.futacha.shared.util.cutText
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import androidx.compose.foundation.layout.*
@@ -414,7 +415,7 @@ internal fun formatDecimal(value: Double, decimals: Int): String {
     val factor = 10.0.pow(decimals)
     val rounded = kotlin.math.round(value * factor) / factor
     val parts = rounded.toString().split('.')
-    val fraction = parts.getOrNull(1).orEmpty().padEnd(decimals, '0').take(decimals)
+    val fraction = parts.getOrNull(1).orEmpty().padEnd(decimals, '0').cutText(decimals)
     return "${parts.first()}.$fraction"
 }
 

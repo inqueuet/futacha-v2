@@ -67,8 +67,8 @@ class FutachaWatcherCatalogGalleryInstrumentedTest {
         val repo = ClassicWatcherRepository(store)
         val now = System.currentTimeMillis()
         runBlocking {
-            repo.record(ClassicWatchMatch(history("11", "ねこスレ", 12).copy(contentUpdatedAtEpochMillis = now), true, "ねこ"))
-            repo.record(ClassicWatchMatch(history("12", "いぬスレ", 3).copy(contentUpdatedAtEpochMillis = now - 1), true, "いぬ"))
+            repo.record(ClassicWatchMatch(history("11", "ねこスレ", 12).copy(contentUpdatedAtEpochMillis = now), true, listOf("ねこ")))
+            repo.record(ClassicWatchMatch(history("12", "いぬスレ", 3).copy(contentUpdatedAtEpochMillis = now - 1), true, listOf("いぬ")))
             repo.load(now).firstOrNull { it.keyword == "いぬ" }?.let { repo.markGone(it) }
         }
         host { FutachaDrawerTools {} }

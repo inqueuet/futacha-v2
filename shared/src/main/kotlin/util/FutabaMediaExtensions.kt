@@ -29,3 +29,11 @@ internal val FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN: String =
     FUTABA_COMPAT_MEDIA_EXTENSIONS
         .sortedByDescending { it.length }
         .joinToString("|") { Regex.escape(it) }
+
+/** A full file's kind from its address or saved path alone (a download that did not happen has no file to tell). */
+internal fun savedFullFileKind(urlOrPath: String): com.valoser.futacha.shared.model.FileType {
+    val extension = urlOrPath.substringBefore('#').substringBefore('?').substringAfterLast('.', "")
+        .takeIf { it.length in 3..4 }.orEmpty().lowercase()
+    return if (extension in FUTABA_COMPAT_VIDEO_EXTENSIONS) com.valoser.futacha.shared.model.FileType.VIDEO
+    else com.valoser.futacha.shared.model.FileType.FULL_IMAGE
+}

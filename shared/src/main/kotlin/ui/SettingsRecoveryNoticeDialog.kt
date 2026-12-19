@@ -25,7 +25,7 @@ internal fun SettingsRecoveryNoticeDialog() {
             title = { Text(current.title) },
             text = { Text(current.message) },
             confirmButton = {
-                TextButton(onClick = SettingsRecoveryNotices::acknowledge) { Text("OK") }
+                TextButton(onClick = { SettingsRecoveryNotices.acknowledge(current) }) { Text("OK") }
             }
         )
     }

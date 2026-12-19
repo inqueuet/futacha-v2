@@ -42,7 +42,7 @@ class FutachaSharedBoardRepositoryRequestsTest {
             val store = androidCompatibilityStore(JvmFileSystem(root))
             store.initialize()
             preferences.forEach { (key, value) -> store.savePreference(key, value) }
-            val delegate = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage))
+            val delegate = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage, com.valoser.futacha.shared.repository.NoWebViewCookies))
             "ok:" + call(FutachaSharedBoardRepository(delegate, store, recorder.http))?.let { it::class.simpleName }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -55,7 +55,9 @@ class FutachaSharedBoardRepositoryRequestsTest {
         (listOf("## $name -> $outcome") + normalize(recorder.lines)).joinToString("\n")
     }
 
-    private val cacheOn = mapOf(TOSHIAKI_CACHE_ENABLED_KEY to "ON", TOSHIAKI_CACHE_AVAILABLE_KEY to "ON")
+    // The health record names the server it speaks for (the default one here).
+    private val cacheOn = mapOf(TOSHIAKI_CACHE_ENABLED_KEY to "ON", TOSHIAKI_CACHE_AVAILABLE_KEY to "ON",
+        com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CACHE_STATUS_URL_KEY to com.valoser.futacha.shared.ui.toshiaki.effectiveCompatCacheBaseUrl(null))
 
     internal fun actual(): List<String> = listOf(
         record("getCatalogPage") { it.getCatalogPage(board, CatalogMode.Catalog) },

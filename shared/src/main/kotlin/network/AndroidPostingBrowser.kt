@@ -7,6 +7,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
+import com.valoser.futacha.shared.web.FutachaWebViews
 import java.io.ByteArrayInputStream
 
 internal class AndroidPostingBrowser(private val context: Context) : PostingBrowser {
@@ -16,9 +17,11 @@ internal class AndroidPostingBrowser(private val context: Context) : PostingBrow
     @SuppressLint("SetJavaScriptEnabled")
     override suspend fun evaluate(pageUrl: String, html: String, script: String): String = mutex.withLock {
         withContext(Dispatchers.Main) {
-            val result = CompletableDeferred<String>()
-            val view = WebView(context)
-            try {
+            // The board's own script runs here without a page shown: it runs also under the app lock, so a send pressed
+            // just before the lock is not cut short (past the cap of holds it waits for the unlock or times out). The
+            // hold and the view are given back however this ends.
+            FutachaWebViews.withPagesRunning { FutachaWebViews.withWebView(context) { view ->
+                val result = CompletableDeferred<String>()
                 view.settings.javaScriptEnabled = true
                 view.settings.domStorageEnabled = true
                 view.settings.allowFileAccess = false
@@ -49,10 +52,7 @@ internal class AndroidPostingBrowser(private val context: Context) : PostingBrow
                 }
                 view.loadDataWithBaseURL(pageUrl, html, "text/html", "UTF-8", null)
                 withTimeoutOrNull(15_000) { result.await() } ?: throw NetworkException("投稿準備が時間内に完了しなかったため送信していません")
-            } finally {
-                view.stopLoading()
-                view.destroy()
-            }
+            } }
         }
     }
 }

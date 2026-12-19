@@ -32,21 +32,6 @@ internal fun normalizeFileManagerPackageName(packageName: String?): String? {
         ?.takeIf { it.isNotBlank() }
 }
 
-internal fun <T> distinctFileManagerPackages(
-    items: Iterable<T>,
-    packageNameOf: (T) -> String?
-): List<T> {
-    val seenPackages = linkedSetOf<String>()
-    val distinctItems = mutableListOf<T>()
-    items.forEach { item ->
-        val packageName = normalizeFileManagerPackageName(packageNameOf(item)) ?: return@forEach
-        if (seenPackages.add(packageName)) {
-            distinctItems += item
-        }
-    }
-    return distinctItems
-}
-
 internal fun trimFileManagerIconCacheKeys(
     keysInAccessOrder: List<String>,
     maxEntries: Int = FILE_MANAGER_ICON_CACHE_MAX_ENTRIES
@@ -54,3 +39,10 @@ internal fun trimFileManagerIconCacheKeys(
     val overflowCount = keysInAccessOrder.size - maxEntries.coerceAtLeast(0)
     return if (overflowCount <= 0) emptyList() else keysInAccessOrder.take(overflowCount)
 }
+
+/**
+ * The icon cache's key: the app, the size it is drawn at and the app's last update. Before, the key was the app and the
+ * size alone, so an app updated with a new icon of the same size kept showing the old one until the process ended.
+ */
+internal fun fileManagerIconCacheKey(packageName: String, sizePx: Int, updatedAtMillis: Long): String =
+    "$packageName@$sizePx@$updatedAtMillis"

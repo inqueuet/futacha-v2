@@ -204,19 +204,19 @@ private fun indexOf(b: ByteArray, needle: ByteArray, from: Int): Int {
  */
 // Gemini 12-07 r2 R2-M03: never a namespace declaration (`xmlns:City="..."`).
 private const val XMP_LOCATION_NAME =
-    """(?!xmlns:)[A-Za-z][\w.-]*:(?:GPS\w*|Location\w*|LocationCreated|LocationShown|City|State|Country\w*|Sublocation|ProvinceState|WorldRegion|shotLocation\w*|Lat|Lon|Long|Latitude|Longitude)"""
+    """(?!xmlns:)[A-Za-z][\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}.-]*:(?:GPS[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|Location[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|LocationCreated|LocationShown|City|State|Country[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|Sublocation|ProvinceState|WorldRegion|shotLocation[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|Lat|Lon|Long|Latitude|Longitude)"""
 
-private val XMP_LOCATION_ATTRIBUTE = Regex("""\s$XMP_LOCATION_NAME\s*=\s*(?:"[^"]*"|'[^']*')""", RegexOption.IGNORE_CASE)
+private val XMP_LOCATION_ATTRIBUTE = Regex("""\p{IsWhite_Space}$XMP_LOCATION_NAME\p{IsWhite_Space}*=\p{IsWhite_Space}*(?:"[^"]*"|'[^']*')""", RegexOption.IGNORE_CASE)
 
 /** Gemini 12-07 r2 R2-M03: the tag's name ends there (`\b` also ended it at a `-` or `.`: `<ns:State-Changed/>`). */
-private const val XMP_NAME_END = """(?=[\s/>])"""
+private const val XMP_NAME_END = """(?=[\p{IsWhite_Space}/>])"""
 
 /** A start tag's attributes, quoted values read whole, not ending in `/` (Gemini 12-07 H-04). */
 private const val XMP_ATTRIBUTES = """(?:[^>"'/]|"[^"]*"|'[^']*'|/(?!>))*"""
 
 private val XMP_LOCATION_EMPTY_ELEMENT = Regex("""<($XMP_LOCATION_NAME)$XMP_NAME_END$XMP_ATTRIBUTES/>""", RegexOption.IGNORE_CASE)
 
-private val XMP_LOCATION_ELEMENT = Regex("""<($XMP_LOCATION_NAME)$XMP_NAME_END$XMP_ATTRIBUTES>[\s\S]*?</\1\s*>""", RegexOption.IGNORE_CASE)
+private val XMP_LOCATION_ELEMENT = Regex("""<($XMP_LOCATION_NAME)$XMP_NAME_END$XMP_ATTRIBUTES>[\p{IsWhite_Space}\P{IsWhite_Space}]*?</\1\p{IsWhite_Space}*>""", RegexOption.IGNORE_CASE)
 
 /**
  * [packet] with each location attribute and element replaced by as many spaces, so its length stays. Gemini 12-07

@@ -9,23 +9,23 @@ import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelHtml
 import com.valoser.futacha.shared.network.http.MimeType
 import kotlin.text.RegexOption
 
-private val IMAGE_SRC_REGEX = Regex("""<img\b[^>]{0,700}\bsrc\s*=\s*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val LINK_HREF_REGEX = Regex("""<a\b[^>]{0,700}\bhref\s*=\s*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val VIDEO_SRC_REGEX = Regex("""<video\b[^>]{0,700}\bsrc\s*=\s*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val SOURCE_SRC_REGEX = Regex("""<source\b[^>]{0,700}\bsrc\s*=\s*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val CHARSET_REGEX = Regex("""<meta\b[^>]{0,700}\bcharset\s*=\s*["']?([^"'>\s]+)""", RegexOption.IGNORE_CASE)
+private val IMAGE_SRC_REGEX = Regex("""<img(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val LINK_HREF_REGEX = Regex("""<a(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])href\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val VIDEO_SRC_REGEX = Regex("""<video(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val SOURCE_SRC_REGEX = Regex("""<source(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val CHARSET_REGEX = Regex("""<meta(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])charset\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?([^"'>\p{IsWhite_Space}]+)""", RegexOption.IGNORE_CASE)
 private val CONTENT_TYPE_META_REGEX = Regex(
-    """<meta\b[^>]{0,700}\bhttp-equiv\s*=\s*["']?Content-Type["']?[^>]{0,700}>""",
+    """<meta(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])http-equiv\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?Content-Type["']?[^>]{0,700}>""",
     RegexOption.IGNORE_CASE
 )
-private val CONTENT_TYPE_CHARSET_REGEX = Regex("""charset\s*=\s*[^"'>;\s]+""", RegexOption.IGNORE_CASE)
-private val CONTENT_TYPE_CONTENT_ATTR_REGEX = Regex("""\bcontent\s*=\s*(["'])([^"']*)\1""", RegexOption.IGNORE_CASE)
+private val CONTENT_TYPE_CHARSET_REGEX = Regex("""charset\p{IsWhite_Space}*=\p{IsWhite_Space}*[^"'>;\p{IsWhite_Space}]+""", RegexOption.IGNORE_CASE)
+private val CONTENT_TYPE_CONTENT_ATTR_REGEX = Regex("""(?<![A-Za-z0-9_])content\p{IsWhite_Space}*=\p{IsWhite_Space}*(["'])([^"']*)\1""", RegexOption.IGNORE_CASE)
 private val META_REFRESH_ATTRIBUTE_REGEX = Regex(
-    """\bhttp-equiv\s*=\s*["']?\s*refresh\b""",
+    """(?<![A-Za-z0-9_])http-equiv\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?\p{IsWhite_Space}*refresh(?![A-Za-z0-9_])""",
     RegexOption.IGNORE_CASE
 )
-private val HEAD_OPEN_REGEX = Regex("""<head\b[^>]*>""", RegexOption.IGNORE_CASE)
-private val HTML_OPEN_REGEX = Regex("""<html\b[^>]*>""", RegexOption.IGNORE_CASE)
+private val HEAD_OPEN_REGEX = Regex("""<head(?![A-Za-z0-9_])[^>]*>""", RegexOption.IGNORE_CASE)
+private val HTML_OPEN_REGEX = Regex("""<html(?![A-Za-z0-9_])[^>]*>""", RegexOption.IGNORE_CASE)
 private const val SAVED_HTML_CONTENT_SECURITY_POLICY =
     "default-src 'none'; img-src 'self' data:; media-src 'self'; " +
         "style-src 'self' 'unsafe-inline'; font-src 'self' data:; " +
@@ -299,13 +299,13 @@ internal fun replaceSavedMediaPaths(
     // The host part must not span whitespace, quotes or tag ends, or one match swallows
     // everything from the first URL to the last file name in the same run of text.
     val srcPatterns = listOf(
-        Regex("https?://[^\\s\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
-        Regex("//[^\\s\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("https?://[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("//[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
         Regex("/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE)
     )
     val thumbPatterns = listOf(
-        Regex("https?://[^\\s\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
-        Regex("//[^\\s\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("https?://[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("//[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
         Regex("/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE)
     )
 

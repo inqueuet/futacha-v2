@@ -47,6 +47,30 @@ class VersionCheckerTest {
         )
     }
 
+    /** A segment too large for an Int was read as 0: 1.1 looked newer than 1.2147483648. */
+    @Test
+    fun isNewerVersion_comparesSegmentsPastIntInBothDirections() {
+        assertFalse(isNewerVersion("1.2147483648", "1.1"))
+        assertTrue(isNewerVersion("1.1", "1.2147483648"))
+        assertTrue(isNewerVersion("1.2147483647", "1.2147483648"))
+        assertFalse(isNewerVersion("99999999999999999999.0.0", "2.0.0"))
+        assertTrue(isNewerVersion("2.0.0", "99999999999999999999.0.0"))
+        assertTrue(isNewerVersion("1.0.99999999999999999999", "1.0.100000000000000000000"))
+        // Leading zeros and a left-out segment are both 0, never a failure to read.
+        assertFalse(isNewerVersion("1.0", "1.0.0"))
+        assertFalse(isNewerVersion("1", "1.00.000"))
+        assertTrue(isNewerVersion("1", "1.0.1"))
+    }
+
+    /** A segment that is not digits is no version (never read as 0), ASCII digits only. */
+    @Test
+    fun isNewerVersion_refusesSegmentsThatAreNotDigits() {
+        listOf("1.x.0", "1..0", "1.\u0661.0", "\uFF11.0.0", "1.0.0-\u0430lpha", "1.0.0-\u0661").forEach {
+            assertFalse(isNewerVersion("0.0.1", it), it)
+            assertFalse(isNewerVersion(it, "99.0.0"), it)
+        }
+    }
+
     @Test
     fun isNewerVersion_rejectsMalformedPreReleaseIdentifiers() {
         assertFalse(isNewerVersion("1.0.0", "1.0.0-"))

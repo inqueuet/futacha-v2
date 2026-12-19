@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.valoser.futacha.shared.classic.ClassicCatalogLayout
 import com.valoser.futacha.shared.classic.ClassicCatalogPreference
 import com.valoser.futacha.shared.classic.ClassicCatalogSort

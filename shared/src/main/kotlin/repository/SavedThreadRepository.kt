@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.decodeStored
+import com.valoser.futacha.shared.util.Waited
+import com.valoser.futacha.shared.util.withLockWithin
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.model.SaveLocation
@@ -122,12 +125,12 @@ class SavedThreadRepository(
      * or its thread is being saved. Manual saves are never deleted here: they
      * stay recoverable with [recoverUnindexedThreads].
      */
-    internal fun scheduleDroppedIndexEntryCleanup(dropped: List<SavedThread>) {
+    internal fun scheduleDroppedIndexEntryCleanup(dropped: List<Pair<SavedThread, SavedThreadFolder>>) {
         if (!isAutoSaveRepository || dropped.isEmpty()) return
         val candidates = dropped
             .asSequence()
             .take(MAX_DROPPED_ENTRY_CLEANUP_PER_READ)
-            .map { it to resolveSavedThreadStorageId(it) }
+            .map { (thread, folder) -> thread to folder.storageId }
             .toList()
         droppedEntryCleanupScope.launch {
             val fresh = droppedEntryCleanupMutex.withLock {
@@ -244,10 +247,16 @@ class SavedThreadRepository(
      * - インデックス更新とファイル保存は同じトランザクション内で実行
      * - 失敗時は古いインデックスが保持されるため、整合性が保たれる
      */
-    suspend fun addThreadToIndex(requested: SavedThread): Result<Unit> = runSuspendCatchingNonCancellation {
+    /**
+     * [startedAtMillis] is when the work that made this copy learned the thread was wanted: the person's request, or a
+     * refresh's read of its history. No default: a deletion of the thread after it (a purge cutoff) discards the copy,
+     * and the time the save began comes too late when a slow fetch came first.
+     */
+    suspend fun addThreadToIndex(requested: SavedThread, startedAtMillis: Long): Result<Unit> = runSuspendCatchingNonCancellation {
         // Cut to what the list reads back: a longer title (the first line of a long opening post) was saved, then the
         // whole entry was dropped on the next read.
         val thread = fitSavedThreadIndexText(requested)
+        val knownSince = minOf(startedAtMillis, thread.savedAt)
         var lastException: Throwable? = null
         val replacedStorageIds = linkedSetOf<String>()
         val mediaEvictedStorageIds = linkedSetOf<String>()
@@ -268,10 +277,10 @@ class SavedThreadRepository(
                     // entry after it is written.
                     val discarded = withIndexLock {
                         // 12-S2 (design 4-3): on the tables the check is made inside the add's transaction instead.
-                        if (roomIndex == null && thread.savedAt <= purgeCutoffMillis(identityKey)) return@withIndexLock true
+                        if (roomIndex == null && knownSince <= purgeCutoffMillis(identityKey)) return@withIndexLock true
                         replacedStorageIds.clear()
                         mediaEvictedStorageIds.clear()
-                        val evicted = withPurgeCheckInIndexTransaction({ cutoff -> thread.savedAt <= cutoff(identityKey) }) {
+                        val evicted = withPurgeCheckInIndexTransaction({ cutoff -> knownSince <= cutoff(identityKey) }) {
                             this@SavedThreadRepository.mutateIndexThreadsReturningEvictedUnlocked { threads ->
                             val newStorageId = resolveSavedThreadStorageId(thread)
                             replacedStorageIds.clear()
@@ -420,6 +429,7 @@ class SavedThreadRepository(
     /**
      * スレッドをインデックスから削除
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun removeThreadFromIndex(threadId: String, boardId: String? = null): Result<Unit> = runSuspendCatchingNonCancellation {
         mutationMutex.withLock {
             withIndexLock {
@@ -460,7 +470,7 @@ class SavedThreadRepository(
                 return runSuspendCatchingNonCancellation {
                     withContext(AppDispatchers.parsing) {
                         requireSavedThreadMetadataWithinLimits(
-                            json.decodeFromString<SavedThreadMetadata>(backupJson)
+                            json.decodeStored<SavedThreadMetadata>(backupJson)
                         )
                     }
                 }.getOrElse { error ->
@@ -481,7 +491,7 @@ class SavedThreadRepository(
                 val metadata = runSuspendCatchingNonCancellation {
                     withContext(AppDispatchers.parsing) {
                         requireSavedThreadMetadataWithinLimits(
-                            json.decodeFromString<SavedThreadMetadata>(jsonString)
+                            json.decodeStored<SavedThreadMetadata>(jsonString)
                         )
                     }
                 }.getOrElse { error ->
@@ -525,6 +535,7 @@ class SavedThreadRepository(
     /**
      * スレッドを削除
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteThread(threadId: String, boardId: String? = null): Result<Unit> = runSuspendCatchingNonCancellation {
         withContext(AppDispatchers.io) {
             this@SavedThreadRepository.executeSavedThreadDeleteOperation(
@@ -534,6 +545,7 @@ class SavedThreadRepository(
     }
 
     /** Deletes indexed data plus legacy/orphan paths for one history identity. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun purgeThreadStorage(threadId: String, boardId: String? = null): Result<Unit> =
         runSuspendCatchingNonCancellation {
             val currentStorageId = resolveSavedThreadStorageId(threadId, boardId)
@@ -559,6 +571,7 @@ class SavedThreadRepository(
      * [purgeThreadStorage] without scanning every folder's metadata for orphans. Used for
      * background cleanup of many entries, e.g. history dropped by its size limit.
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun purgeIndexedThreadStorage(threadId: String, boardId: String? = null): Result<Unit> =
         runSuspendCatchingNonCancellation {
             withContext(AppDispatchers.io) {
@@ -582,6 +595,7 @@ class SavedThreadRepository(
      * rewrite for all of them instead of one per thread. Used when history trimming drops
      * many entries at the same time. Each identity is a (threadId, boardId) pair.
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun purgeIndexedThreadsStorage(identities: List<Pair<String, String?>>): Result<Unit> =
         runSuspendCatchingNonCancellation {
             if (identities.isEmpty()) return@runSuspendCatchingNonCancellation
@@ -592,7 +606,8 @@ class SavedThreadRepository(
                     }
                 }
                 val identitiesByKey = identities.groupBy { (threadId, boardId) -> purgeIdentityKey(threadId, boardId) }
-                this@SavedThreadRepository.executeSavedThreadDeleteOperation(
+                // A failure throws (and fails the purge); the index it returns is not needed, the folders below are removed by id.
+                val _ = this@SavedThreadRepository.executeSavedThreadDeleteOperation(
                     SavedThreadDeleteOperationRequest(
                         backupIndexPath =
                             "$indexRelativePath.${Clock.System.now().toEpochMilliseconds()}$OPERATION_BACKUP_THREAD_DELETE_SUFFIX",
@@ -606,7 +621,8 @@ class SavedThreadRepository(
                                         ?.any { (threadId, boardId) -> isSameSavedThreadIdentity(thread, threadId, boardId) } == true
                                 }
                                 .sortedByDescending { it.savedAt }
-                        }
+                        },
+                        savesBefore = SavesBeforeTheDelete.Of(identitiesByKey.keys),
                     )
                 )
                 identities
@@ -631,6 +647,7 @@ class SavedThreadRepository(
     /**
      * スレッドを削除し、削除後のインデックスを返す。
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteThreadAndLoadIndex(threadId: String, boardId: String? = null): Result<SavedThreadIndex> =
         runSuspendCatchingNonCancellation {
             withContext(AppDispatchers.io) {
@@ -643,6 +660,7 @@ class SavedThreadRepository(
     /**
      * すべてのスレッドを削除
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteAllThreads(): Result<Unit> = runSuspendCatchingNonCancellation {
         withContext(AppDispatchers.io) {
             this@SavedThreadRepository.executeSavedThreadDeleteOperation(
@@ -651,7 +669,8 @@ class SavedThreadRepository(
                     deletionErrorSubjectLabel = "thread(s)",
                     indexUpdateFailureMessage =
                         "Failed to update index after deleting all threads. Index may be inconsistent.",
-                    selectThreadsToDelete = { index -> index.threads }
+                    selectThreadsToDelete = { index -> index.threads },
+                    savesBefore = SavesBeforeTheDelete.OfEverything,
                 )
             ).let { }
         }
@@ -662,6 +681,7 @@ class SavedThreadRepository(
      * corrupt/backup indexes and staging directories that are not represented
      * by the current index. Intended for app-owned history payload roots only.
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun purgeAllStorage(): Result<Unit> = runSuspendCatchingNonCancellation {
         require(!useSaveLocationApi) {
             "Whole-root purge is only supported for app-owned path repositories"
@@ -810,13 +830,20 @@ class SavedThreadRepository(
     }
 
     /** Storage id of the newest indexed save of this thread, or null when none is indexed. */
-    suspend fun resolveIndexedStorageId(threadId: String, boardId: String? = null): String? = withIndexLock {
+    suspend fun resolveIndexedStorageId(threadId: String, boardId: String? = null): String? =
+        resolveIndexedAutoSave(threadId, boardId)?.storageId
+
+    /** The newest indexed save of this thread (its folder and post count), or null when none is indexed. */
+    internal suspend fun resolveIndexedAutoSave(
+        threadId: String,
+        boardId: String? = null
+    ): IndexedAutoSave? = withIndexLock {
         readSavedThreadIndexUnlocked()
             .threads
             .asSequence()
             .filter { isSameSavedThreadIdentity(it, threadId, boardId) }
             .sortedByDescending { it.savedAt }
-            .map { resolveSavedThreadStorageId(it) }
+            .map { IndexedAutoSave(resolveSavedThreadStorageId(it), it.postCount) }
             .firstOrNull()
     }
 
@@ -1040,28 +1067,18 @@ class SavedThreadRepository(
             storageId = storageLockKey(indexRelativePath),
             waitTimeoutMillis = INDEX_LOCK_WAIT_TIMEOUT_MILLIS
         ) {
-            var indexLocked = false
-            val acquired = withTimeoutOrNull(INDEX_LOCK_WAIT_TIMEOUT_MILLIS) {
-                indexMutex.lock()
-                indexLocked = true
-                true
-            } == true
-            if (!acquired) {
-                if (indexLocked) {
-                    indexMutex.unlock()
-                }
-                throw IllegalStateException(
-                    "Timed out waiting for saved thread index lock after ${INDEX_LOCK_WAIT_TIMEOUT_MILLIS}ms"
-                )
-            }
-            try {
+            val waited = indexMutex.withLockWithin(INDEX_LOCK_WAIT_TIMEOUT_MILLIS) {
                 withTimeoutOrNull(INDEX_LOCK_OPERATION_TIMEOUT_MILLIS) {
                     IndexLockResult(block())
                 } ?: throw IllegalStateException(
                     "Timed out while holding saved thread index lock after ${INDEX_LOCK_OPERATION_TIMEOUT_MILLIS}ms"
                 )
-            } finally {
-                indexMutex.unlock()
+            }
+            when (waited) {
+                is Waited.Ran -> waited.value
+                Waited.GaveUp -> throw IllegalStateException(
+                    "Timed out waiting for saved thread index lock after ${INDEX_LOCK_WAIT_TIMEOUT_MILLIS}ms"
+                )
             }
         }
         if (result != null) {
@@ -1154,6 +1171,22 @@ class SavedThreadRepository(
             effectivePurgeCutoffMillis(state.rootCutoffMillis, state.rootCutoffMark, nowMillis),
             threadCutoff
         )
+    }
+
+    /** Records [savesBefore] as deleted now (the delete operation calls it under the index lock). */
+    internal suspend fun recordCutoffForDelete(savesBefore: SavesBeforeTheDelete) {
+        when (savesBefore) {
+            is SavesBeforeTheDelete.Of -> savesBefore.identityKeys.forEach { recordThreadPurgeCutoff(it) }
+            SavesBeforeTheDelete.OfEverything -> purgeState().let { state ->
+                state.mutex.withLock {
+                    val nowMillis = Clock.System.now().toEpochMilliseconds()
+                    if (nowMillis >= state.rootCutoffMillis) {
+                        state.rootCutoffMillis = nowMillis
+                        state.rootCutoffMark = kotlin.time.TimeSource.Monotonic.markNow()
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun recordThreadPurgeCutoff(identityKey: String) {
@@ -1321,7 +1354,7 @@ class SavedThreadRepository(
         if (!existsAt("$storageId/metadata.json")) return null
         return runSuspendCatchingNonCancellation {
             val encoded = readStringAtWithLimit("$storageId/metadata.json", MAX_SAVED_THREAD_METADATA_BYTES).getOrThrow()
-            json.decodeFromString<SavedThreadMetadata>(encoded).savedAt
+            json.decodeStored<SavedThreadMetadata>(encoded).savedAt
         }.getOrNull()
     }
 
@@ -1414,7 +1447,8 @@ class SavedThreadRepository(
                 index.threads
                     .filter { isSameSavedThreadIdentity(it, threadId, boardId) }
                     .sortedByDescending { it.savedAt }
-            }
+            },
+            savesBefore = SavesBeforeTheDelete.Of(setOf(purgeIdentityKey(threadId, boardId))),
         )
     }
 
@@ -1443,3 +1477,6 @@ private data class SavedThreadIdentityProbe(
 )
 
 private enum class PurgeLeftoverOutcome { DELETED, KEPT, UNDELETED }
+
+/** The newest indexed save of a thread: its folder, and how many posts it holds. */
+internal data class IndexedAutoSave(val storageId: String, val postCount: Int)

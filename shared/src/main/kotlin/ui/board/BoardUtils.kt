@@ -208,7 +208,7 @@ data class RegisteredThreadNavigation(
     val threadUrl: String
 )
 
-private val registeredThreadUrlIdRegex = Regex("""/res/(\d+)\.html?""", RegexOption.IGNORE_CASE)
+private val registeredThreadUrlIdRegex = Regex("""/res/(\p{Nd}+)\.html?""", RegexOption.IGNORE_CASE)
 
 fun resolveRegisteredThreadNavigation(
     url: String,

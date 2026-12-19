@@ -38,7 +38,7 @@ class PhoneWatchCapabilityActionTest {
             )
         )
         val manager = java.io.File("src/main/java/com/valoser/futacha/WatchSyncManager.kt").readText()
-        val start = manager.substringAfter("fun start(watchKnownReachable: Boolean = false) {").substringBefore("isStartCheckInFlight")
-        org.junit.Assert.assertTrue(start.contains("if (watchKnownReachable) {\n            startCollectors()"))
+        val start = manager.substringAfter("fun start(watchKnownReachable: Boolean = false) {").substringBefore("starts.beginCheck")
+        org.junit.Assert.assertTrue(start.contains("if (watchKnownReachable) {\n            startCollectors(asked)"))
     }
 }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.classic.isFallenSitePage
 import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
 import androidx.compose.foundation.background
@@ -731,7 +732,7 @@ internal fun FutaberThreadOverlays(
                         offlineCopyNotice == null && archiveNotice == null,
                     onLiveReadAloud = {
                         reader.start(rows.map { it.post }, listState.firstVisibleItemIndex, loadNewPosts = {
-                            if (repository.probeThreadGone(futaberHistoryThreadUrl(board, ref.threadId))) null else {
+                            if (repository.probeThread(futaberHistoryThreadUrl(board, ref.threadId)) == ThreadPresence.GONE) null else {
                                 val fetched = repository.getThreadContent(board.url, ref.threadId)
                                 // As a refresh does: the posts the parser cut short are filled in from the archives,
                                 // and 「更新前に戻す」 gets the page before (audit A3).

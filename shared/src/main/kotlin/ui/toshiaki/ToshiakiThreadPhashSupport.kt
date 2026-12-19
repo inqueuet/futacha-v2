@@ -21,15 +21,15 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import com.valoser.futacha.shared.classic.normalizeCompatPostMedia
 
-private const val TOSHIAKI_THREAD_PHASH_MAX_CANDIDATES = 256
-
-/** (postNo, image URL) pairs whose hashes the thread image NG needs, at most 256 distinct images. */
+/**
+ * (postNo, image URL) pairs whose hashes the thread image NG needs, each image once, all of them. The limit on fetches is
+ * applied after the known hashes are found (`lookUpImagePhashes`).
+ */
 internal fun toshiakiThreadPhashCandidates(posts: List<ClassicPostSnapshot>): List<Pair<String, String>> =
     posts.asSequence()
         .map(::normalizeCompatPostMedia)
         .mapNotNull { post -> (post.imageUrl ?: post.thumbnailUrl)?.let { url -> post.postNo to url } }
         .distinctBy { it.second }
-        .take(TOSHIAKI_THREAD_PHASH_MAX_CANDIDATES)
         .toList()
 
 /**
@@ -53,9 +53,10 @@ internal suspend fun collectCompatThreadImagePhashes(
         return
     }
     val candidates = withContext(AppDispatchers.parsing) { toshiakiThreadPhashCandidates(posts) }
-    val stored = loadStoredCompatThreadImagePhashes(store, candidates)
+    val lookups = lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatThreadPhash"))
+    val stored = lookups.known
     onUpdate(stored)
-    val missing = candidates.filterNot { it.first in stored }
+    val missing = lookups.toFetch
     if (missing.isEmpty()) return
     val computed = linkedMapOf<String, String>()
     try {
@@ -85,13 +86,8 @@ internal suspend fun loadStoredCompatThreadImagePhashes(
     candidates: List<Pair<String, String>>
 ): Map<String, String> {
     if (store == null || candidates.isEmpty()) return emptyMap()
-    val loaded = runSuspendCatchingPreservingCancellation {
-        store.loadImagePhashes(candidates.map { classicImagePhashCachePreferenceKey(it.second) })
-    }.onFailure { Logger.e("CompatThreadPhash", "Failed to load image hashes", it) }
-        .getOrDefault(emptyMap())
-    return candidates.mapNotNull { (postNo, url) ->
-        loaded[classicImagePhashCachePreferenceKey(url)]?.takeIf(::isValidCompatImagePhash)?.let { postNo to it }
-    }.toMap()
+    // Stored only (no fetch): every candidate's known hash.
+    return lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatThreadPhash"), fetchLimit = 0).known
 }
 
 /**

@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.closeEach
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -40,10 +41,13 @@ internal class HybridModerationService(
     // post that lacked context is judged again once its own context (title, first post, preceding
     // posts; [ModerationPostContext]) changes, at most [LOCAL_UNDECIDED_MAX_CONTEXTS] times.
     private val localUndecided = linkedMapOf<String, MutableSet<String>>()
-    private var localAvailable: Boolean? = null
-    private var localCheckedAt: TimeMark? = null
-    // The last readiness check did not answer in time (device AI busy): readiness is unknown.
-    private var localCheckTimedOut = false
+    /**
+     * What the last readiness check of the device AI found, as one value: concurrent calls (several screens) read and
+     * write it, and three separate fields could be seen half updated (a new time with an old answer).
+     */
+    @Volatile private var localReadiness = LocalReadiness(available = null, checkedAt = null, timedOut = false)
+    private val localAvailable: Boolean? get() = localReadiness.available
+    private val localCheckTimedOut: Boolean get() = localReadiness.timedOut
     /**
      * Held while the device AI classifies. A summary on the same device AI takes it too
      * ([RoutedAiService.localInferenceLock]), so neither request's deadline runs while it waits.
@@ -72,19 +76,21 @@ internal class HybridModerationService(
      * of a judgement then stays pending instead of being reported as unavailable.
      */
     private suspend fun refreshLocalAvailabilityIfStale(waitMillis: Long) {
-        val checkedAt = localCheckedAt
-        if (localAvailable == true && checkedAt != null) return
+        val seen = localReadiness
+        val checkedAt = seen.checkedAt
+        if (seen.available == true && checkedAt != null) return
         if (checkedAt != null && checkedAt.elapsedNow() < LOCAL_AVAILABILITY_RECHECK) return
         val answer = try {
             withTimeoutOrNull(waitMillis.coerceAtLeast(1L)) { local.getAvailability() }
                 ?.let { it.isAvailable && it.supportsPostModeration }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
-        localCheckTimedOut = answer == null
-        if (answer != null) localAvailable = answer
-        localCheckedAt = timeSource.markNow()
+        // One write of the whole finding; a timed-out check keeps the last known answer.
+        localReadiness = LocalReadiness(available = answer ?: localReadiness.available, checkedAt = timeSource.markNow(), timedOut = answer == null)
     }
 
-    override suspend fun classifyPosts(input: PostModerationInput, onPartialResult: (List<PostModerationResult>) -> Unit): Result<List<PostModerationResult>> = coroutineScope {
+    override suspend fun classifyPosts(input: PostModerationInput, onPartialResult: (List<PostModerationResult>) -> Unit): Result<List<PostModerationResult>> = com.valoser.futacha.shared.util.resultCatching {
+        // Outside the scope: a callback that throws in a child fails the scope, which throws past a catch inside it.
+        coroutineScope {
         var useLocal = true
         val mutex = Mutex()
         val deviceResults = mutableMapOf<String, PostModerationResult>()
@@ -193,7 +199,10 @@ internal class HybridModerationService(
         joinAll(localJob, cloudJob)
         val results = mutex.withLock { merged() }
         if (results.isEmpty() && errors.isNotEmpty()) Result.failure(errors.first()) else Result.success(results)
-    }
+    }}
     override fun cancelActiveRequests() { local.cancelActiveRequests(); cloud.cancelActiveRequests() }
-    override fun close() { local.close(); cloud.close() }
+    override fun close() = closeEach({ local.close() }, { cloud.close() })
 }
+
+/** One readiness check of the device AI: its answer (null before any), when it was made, and whether it timed out. */
+private data class LocalReadiness(val available: Boolean?, val checkedAt: TimeMark?, val timedOut: Boolean)

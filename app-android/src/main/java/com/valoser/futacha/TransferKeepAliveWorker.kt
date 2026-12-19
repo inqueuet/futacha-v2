@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
+import kotlinx.coroutines.launch
 import androidx.work.WorkerParameters
 import com.valoser.futacha.shared.util.TransferKeepAlive
 
@@ -32,33 +32,20 @@ class TransferKeepAliveWorker @dagger.assisted.AssistedInject constructor(
 
         /**
          * APPEND_OR_REPLACE: a transfer started while a job is ending still gets a job (chained after it, KEEP would
-         * drop it); a chained job with nothing left to wait for ends at once.
+         * drop it); a chained job with nothing left to wait for ends at once. The registration runs on [scope], never on
+         * the caller's thread (which may hold a lock), and [onResult] is told once: null when stored, the reason when not.
          */
-        fun enqueue(context: Context, onResult: (Throwable?) -> Unit = {}) {
+        fun enqueue(work: BackgroundWork, scope: kotlinx.coroutines.CoroutineScope, onResult: (Throwable?) -> Unit) {
             val request = OneTimeWorkRequestBuilder<TransferKeepAliveWorker>().build()
-            val operation = WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
-            // The registration itself can fail after this returns (its database write): told, not dropped.
-            observeRegistration(operation.result, onResult)
-        }
-
-        /** Calls [onResult] once [result] is done: null when it worked, the reason when it failed. */
-        @Suppress("TooGenericExceptionCaught") // any failure of the registration is reported to onResult
-        internal fun observeRegistration(
-            result: com.google.common.util.concurrent.ListenableFuture<*>,
-            onResult: (Throwable?) -> Unit,
-        ) {
-            result.addListener({
-                val failure = try {
-                    result.get()
-                    null
-                } catch (failed: java.util.concurrent.ExecutionException) {
-                    failed.cause ?: failed
-                } catch (failure: Exception) {
-                    failure
-                }
-                onResult(failure)
-            }, Runnable::run)
+            val _ = scope.launch {
+                onResult(
+                    when (val outcome = work.enqueueUnique(UNIQUE_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)) {
+                        WorkRequestOutcome.Stored -> null
+                        is WorkRequestOutcome.Refused -> outcome.reason
+                        WorkRequestOutcome.Unknown -> java.util.concurrent.TimeoutException("not stored in time")
+                    }
+                )
+            }
         }
     }
 }

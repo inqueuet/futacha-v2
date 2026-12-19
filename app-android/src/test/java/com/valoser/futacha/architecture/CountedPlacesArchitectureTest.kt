@@ -14,8 +14,10 @@ import org.junit.Test
  */
 class CountedPlacesArchitectureTest {
     private val files by lazy {
-        Konsist.scopeFromProduction(moduleName = "shared", sourceSetName = "main").files +
-            Konsist.scopeFromProduction(moduleName = "app-android", sourceSetName = "main").files
+        // CountedPlaces (with WorkQueue) is in core-wearable, so the watch counts with it too.
+        listOf("shared", "app-android", "app-wear", "core-wearable", "ai-ort").flatMap { module ->
+            Konsist.scopeFromProduction(moduleName = module, sourceSetName = "main").files
+        }
     }
 
     /** A cap checked after counting: `n.incrementAndGet() > MAX` or `>= MAX`. */
@@ -25,7 +27,8 @@ class CountedPlacesArchitectureTest {
     private val unlimitedPool = Regex("""ThreadPoolExecutor\(\s*\d+\s*,\s*Int\.MAX_VALUE|newCachedThreadPool\(""")
 
     @Test fun theScopeIsTheProductionCode() {
-        assertTrue("Konsist reads both modules (${files.size} files)", files.size > 1000)
+        assertTrue("Konsist reads the modules (${files.size} files)", files.size > 1000)
+        assertTrue("the watch is read", files.any { "/app-wear/src/main/" in it.path })
         assertTrue("CountedPlaces.kt is in scope", files.any { it.nameWithExtension == "CountedPlaces.kt" })
     }
 

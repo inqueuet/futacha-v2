@@ -20,7 +20,6 @@
     <ID>ForEachOnRange:FtutterRegexStructureSafety.kt:AtomicCharacterDomain$0..127</ID>
     <ID>LongMethod:AimogeSettingsDialog.kt:@Composable internal fun AimogeSettingsContent</ID>
     <ID>LongMethod:AndroidCompatibilityStore.kt:AndroidCompatibilityStore$override suspend fun importSettingsBackup: ClassicSettingsBackupImportReport</ID>
-    <ID>LongMethod:AndroidCompatibilityStore.kt:AndroidCompatibilityStore$override suspend fun saveCatalogSnapshot: Boolean</ID>
     <ID>LongMethod:AppStatePreferenceFlowsSupport.kt:internal fun buildAppStatePreferenceFlows: AppStatePreferenceFlows</ID>
     <ID>LongMethod:BoardHistoryComponents.kt:@Composable private fun HistoryEntryCard</ID>
     <ID>LongMethod:BoardHistoryComponents.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable internal fun HistoryDrawerContent</ID>
@@ -43,7 +42,6 @@
     <ID>LongMethod:CatalogScreenRuntimeBindingsSupport.kt:internal fun buildCatalogScreenRuntimeBindingsBundle: CatalogScreenRuntimeBindingsBundle</ID>
     <ID>LongMethod:CatalogSearchDialogComponents.kt:@Composable private fun PastSearchResultRow</ID>
     <ID>LongMethod:CatalogSettingsDialogComponents.kt:@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable internal fun WatchWordsSheet</ID>
-    <ID>LongMethod:ClassicBackgroundRefresher.kt:suspend fun refreshCompatTabsInBackground: ClassicBackgroundRefreshResult</ID>
     <ID>LongMethod:ClassicLegacyBackup.kt:private fun parseLegacySettingBackup: ClassicLegacyBackupData</ID>
     <ID>LongMethod:ClassicReducer.kt:fun reduceCompatibilityWorkspace: ClassicReduction</ID>
     <ID>LongMethod:CookieManagementScreen.kt:@Composable @OptIn(ExperimentalMaterial3Api::class) fun CookieManagementScreen</ID>
@@ -119,8 +117,7 @@
     <ID>LongMethod:ImageEditorDialog.kt:@Composable private fun EditorCanvas</ID>
     <ID>LongMethod:ImageLoaderProvider.kt:@Composable @OptIn(ExperimentalCoilApi::class, ExperimentalCoroutinesApi::class) fun rememberFutachaImageLoader: ImageLoader</ID>
     <ID>LongMethod:ImagePicker.kt:private suspend fun readImageDataFromUriWithinTimeout: ImageData?</ID>
-    <ID>LongMethod:ImagePickerButton.kt:@Composable fun rememberAttachmentPickerLauncher: () -&gt; Unit</ID>
-    <ID>LongMethod:ImagePickerButton.kt:@Composable fun rememberDirectoryPickerLauncher: () -&gt; Unit</ID>
+    <ID>LongMethod:ImagePickerButton.kt:@Composable fun rememberPurposeAttachmentPickerLauncher: (purpose: String?) -&gt; Unit</ID>
     <ID>LongMethod:ImageZipSaveService.kt:ImageZipSaveService$suspend fun save: Result&lt;ImageZipSaveResult&gt;</ID>
     <ID>LongMethod:NgManagementComponents.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable internal fun NgManagementSheet</ID>
     <ID>LongMethod:OpenAiConnectionControls.kt:@Composable internal fun OpenAiConnectionControls</ID>
@@ -173,7 +170,7 @@
     <ID>LongMethod:ToshiakiCatalogDialogHosts.kt:@Composable internal fun ToshiakiCatalogOtherMenuHost</ID>
     <ID>LongMethod:ToshiakiCatalogItems.kt:@Composable internal fun ToshiakiCatalogGridItem</ID>
     <ID>LongMethod:ToshiakiCatalogItems.kt:@Composable internal fun ToshiakiCatalogListItem</ID>
-    <ID>LongMethod:ToshiakiCatalogLoading.kt:internal suspend fun refreshToshiakiCatalog</ID>
+    <ID>LongMethod:ToshiakiCatalogLoading.kt:private suspend fun applyToshiakiCatalogRefresh</ID>
     <ID>LongMethod:ToshiakiCatalogScaffold.kt:@Composable internal fun ToshiakiCatalogScaffold</ID>
     <ID>LongMethod:ToshiakiCatalogScreen.kt:@Composable private fun ToshiakiCatalogScreenContent</ID>
     <ID>LongMethod:ToshiakiCatalogScroll.kt:@Composable internal fun ToshiakiBidirectionalPullRefresh</ID>
@@ -215,7 +212,7 @@
     <ID>LongMethod:ToshiakiThreadEffects.kt:@Composable internal fun ToshiakiThreadAiCommandEffects</ID>
     <ID>LongMethod:ToshiakiThreadEffects.kt:@Composable internal fun ToshiakiVisiblePostsEffect</ID>
     <ID>LongMethod:ToshiakiThreadFetch.kt:internal suspend fun loadCompatThreadWithFallback: Result&lt;ToshiakiThreadFetchResult&gt;</ID>
-    <ID>LongMethod:ToshiakiThreadLoading.kt:internal suspend fun loadToshiakiThreadLocked</ID>
+    <ID>LongMethod:ToshiakiThreadLoading.kt:private suspend fun loadToshiakiThreadLive</ID>
     <ID>LongMethod:ToshiakiThreadScaffold.kt:@Composable internal fun ToshiakiThreadScaffold</ID>
     <ID>LongMethod:ToshiakiThreadScreen.kt:@Composable private fun ToshiakiThreadScreenContent</ID>
     <ID>LongMethod:ToshiakiToolbarEditor.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable fun ToshiakiToolbarEditorScreen</ID>
@@ -224,7 +221,7 @@
     <ID>LongMethod:ToshiakiViewerScreen.kt:@Composable internal fun ToshiakiViewerScreen</ID>
     <ID>LongMethod:ToshiakiWatcherManager.kt:@OptIn(ExperimentalTime::class) @Composable internal fun ToshiakiWatcherManager</ID>
     <ID>LongMethod:VideoEditorDialog.kt:@Composable internal fun VideoEditorDialog</ID>
-    <ID>NestedBlockDepth:ClassicBackgroundRefresher.kt:suspend fun refreshCompatTabsInBackground: ClassicBackgroundRefreshResult</ID>
+    <ID>NestedBlockDepth:ClassicBackgroundRefresher.kt:ClassicBackgroundRefreshRun$suspend fun watchPhase</ID>
     <ID>NestedBlockDepth:OriginalMediaStore.kt:OriginalMediaStore$private suspend fun load: Asset</ID>
     <ID>NestedBlockDepth:VideoAnalysisFramesMedia3.kt:private suspend fun decodeAndroidAnalysisFrames</ID>
     <ID>RethrowCaughtException:AndroidFileSystem.kt:AndroidFileSystem$throw e</ID>
@@ -300,9 +297,6 @@
     <ID>TooGenericExceptionCaught:AndroidThreadSaveForegroundService.kt:AndroidThreadSaveForegroundService$e: RuntimeException</ID>
     <ID>TooGenericExceptionCaught:AppBoardsImporter.kt:AppBoardsImporter$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:AppStateCachedSnapshotSupport.kt:e: Exception</ID>
-    <ID>TooGenericExceptionCaught:AppStateHistoryCoordinatorSupport.kt:AppStateHistoryCoordinator$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:AppStateHistoryOperationsSupport.kt:AppStateHistoryOperations$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:AppStateHistoryPersistenceSupport.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppStatePersistenceSupport.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:AppStatePreferenceOperationsSupport.kt:AppStatePreferenceOperations$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppStatePreferenceOperationsSupport.kt:AppStatePreferenceOperations$error: Exception</ID>

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.state.openNow
+
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadViewedSnapshot
@@ -22,7 +24,7 @@ class ThreadViewedObservationFailureTest {
         val storage = FakePlatformStateStorage()
         val store = AppStateStore(storage)
         try {
-            store.prependOrReplaceHistoryEntry(entry())
+            store.openNow(entry())
             storage.failHistoryUpdate = true
             // Before M75 this threw out of the LaunchedEffect and crashed the app.
             observeForegroundThreadView(store, "may", "100", listOf(post("100"), post("104")), 10,

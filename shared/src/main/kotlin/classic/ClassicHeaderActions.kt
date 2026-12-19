@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
 
 enum class ClassicHeaderExtractionKind { QUOTE, ID, IP }
@@ -38,7 +40,7 @@ fun parseCompatPosterIdentity(raw: String?): ClassicPosterIdentity? {
     }.takeIf { it.value.isNotBlank() }
 }
 
-private val classicHeaderIdentityPattern = Regex("(?:ID|IP):[^\\s<]+", RegexOption.IGNORE_CASE)
+private val classicHeaderIdentityPattern = Regex("(?:ID|IP):[^\\p{IsWhite_Space}<]+", RegexOption.IGNORE_CASE)
 
 /**
  * Returns every visible ID/IP token in source order.  New parser snapshots normally keep
@@ -141,7 +143,7 @@ fun classicPosterReplyCount(
 ): Int? = classicPosterIdentity(post)?.let(counts::get)?.takeIf { it > 1 }
 
 fun classicHeaderTapTarget(text: String): ClassicHeaderTapTarget? {
-    val url = Regex("https?://[^\\s<>]+", RegexOption.IGNORE_CASE).find(text)?.value
+    val url = Regex("https?://[^\\p{IsWhite_Space}<>]+", RegexOption.IGNORE_CASE).find(text)?.value
     if (url != null) return ClassicHeaderTapTarget.Url(url.trimEnd('.', ',', ')', ']', '」', '。'))
     classicInlineLinks(text).firstOrNull()?.let { return ClassicHeaderTapTarget.Url(it.url) }
     val email = Regex("[-+.0-9a-z]+@[-a-z0-9]+(?:\\.[-a-z0-9]+)*\\.[a-z]{2,6}", RegexOption.IGNORE_CASE)
@@ -193,7 +195,7 @@ private fun classicQuoteReplyPredicate(source: ClassicPostSnapshot, posts: List<
     val parsedThread = posts.any { it.quoteReferencesParsed || it.quoteReferences.isNotEmpty() }
     return predicate@{ candidate ->
         if (candidate.position <= source.position) return@predicate false
-        val plainText = candidate.messageHtml.toCompatPlainText()
+        val plainText = postBodyHtmlFor(candidate.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText()
         val quotesSourceIp = plainText.lineSequence().any { line ->
             val query = classicQuoteQueryForLine(line.trimStart()) ?: return@any false
             query.startsWith("ip:", ignoreCase = true) && query.substringAfter(':').trim().let { value ->

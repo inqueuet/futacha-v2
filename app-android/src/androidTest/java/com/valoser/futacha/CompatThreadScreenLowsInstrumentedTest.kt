@@ -35,7 +35,7 @@ class CompatThreadScreenLowsInstrumentedTest {
             storage.upsertBoard(ClassicBoard(boardKey, "L42", boardUrl, boardUrl, 0))
             storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "L42", "842", "L42 thread",
                 insertedAtEpochMillis = 842, contentUpdatedAtEpochMillis = 842, snapshotRevision = 842))
-            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 842, 842,
+            storage.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 842, 842,
                 posts = listOf(ClassicPostSnapshot(0, "842", timestamp = "", messageHtml = "L42 post",
                     imageUrl = "${boardUrl}src/1700000000842.jpg", thumbnailUrl = "${boardUrl}thumb/1700000000842s.jpg"))))
         }

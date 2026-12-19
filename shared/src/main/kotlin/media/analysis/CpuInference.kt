@@ -33,6 +33,12 @@ fun CpuInferenceSession.validateRun(inputs: Map<String, InferenceTensor>, output
     require(inputs.keys == inputNames) { "モデルの入力名が一致しません" }
     require(outputs.isNotEmpty() && outputs.keys.all { it in outputNames }) { "モデルの出力名が一致しません" }
     require(inputs.values.none { input -> outputs.values.any { it === input } }) { "推論の入出力バッファは分離してください" }
+    // Two outputs written into one buffer would leave one of them as the other's values (2026-12-15: only inputs
+    // against outputs were checked). Told apart by identity: two buffers of the same shape are two buffers.
+    val outputBuffers = outputs.values.toList()
+    require(outputBuffers.indices.all { i -> (0 until i).none { j -> outputBuffers[j] === outputBuffers[i] } }) {
+        "推論の出力バッファは出力ごとに分けてください"
+    }
 }
 private const val MAX_TENSOR_ELEMENTS = 16L * 1024 * 1024
 

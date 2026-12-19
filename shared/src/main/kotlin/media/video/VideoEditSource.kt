@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.media.video
 
 
-import com.valoser.futacha.shared.util.listFilesOrNothing
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.video.model.VideoFrameIndex
 import com.valoser.futacha.shared.util.*
@@ -84,26 +84,6 @@ internal class VideoEditSource private constructor(
     }
 
     companion object {
-        private val cleanupMutex = Mutex()
-        private val preparedDirectories = mutableSetOf<String>()
-
-        // First use in this process precedes every new session in the same app-owned root.
-        // Never repeat this scan while a decoder/exporter may still own a session there.
-        private suspend fun prepareDirectory(fileSystem: FileSystem, root: String) = cleanupMutex.withLock {
-            val key = fileSystem.resolveAbsolutePath(root).trimEnd('/')
-            if (key !in preparedDirectories) {
-                // An undeletable leftover must not block every later import in this process.
-                // A sweep: a folder that cannot be listed removes nothing, and the import goes on.
-                fileSystem.listFilesOrNothing(root).filter { it.matches(Regex("device-video-[0-9]+-[0-9a-z]+")) }
-                    .forEach { name ->
-                        fileSystem.deleteRecursively("${root.trimEnd('/')}/$name").onFailure {
-                            Logger.w("VideoEditSource", "Failed to delete abandoned video session $name: ${it.message}")
-                        }
-                    }
-                preparedDirectories.add(key)
-            }
-        }
-
         /** The caller opens the selected device resource once, and closes it in finally/use. */
         suspend fun import(
             fileSystem: FileSystem,
@@ -122,7 +102,8 @@ internal class VideoEditSource private constructor(
                     require(maxBytes in 12..VIDEO_EDIT_MAX_BYTES)
                     fun validate() { check(gate.isCurrent(permit)) { "動画編集は無効になりました" } }
                     validate()
-                    prepareDirectory(fileSystem, cacheDirectory)
+                    // The sessions of an earlier process go before the first of this one (never while one may be in use).
+                    AbandonedSessions.videoEdits.beforeFirstSession(fileSystem, cacheDirectory) {}
                     currentCoroutineContext().ensureActive(); validate()
                     val id = "${Clock.System.now().toEpochMilliseconds()}-${Random.nextLong().toULong().toString(36)}"
                     val directory = "${cacheDirectory.trimEnd('/')}/device-video-$id"
@@ -156,7 +137,7 @@ internal class VideoEditSource private constructor(
                             }
                         }.getOrThrow()
                         currentCoroutineContext().ensureActive(); validate()
-                        VideoEditSource(fileSystem.resolveAbsolutePath(path), displayName.take(255), total,
+                        VideoEditSource(fileSystem.resolveAbsolutePath(path), displayName.cutText(255), total,
                             container, directory, fileSystem, gate, permit).also { transferred = it; published = true }
                     } finally {
                         // Keep the original failure; a cleanup error must not replace it.

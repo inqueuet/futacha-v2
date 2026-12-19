@@ -55,18 +55,16 @@ class FutaberPostSupportTest {
         assertNull(futaberDraftFor(both, "zzz"))
     }
 
+    /** A save neither cuts a draft nor pushes an older one out; the size is decided where they are written. */
     @Test
-    fun theStoreKeepsOnlyTheNewestDraftsAndStaysUnderTheSettingSizeLimit() {
+    fun savingNeitherCutsNorPushesOut() {
         var drafts = emptyList<FutaberDraft>()
-        for (i in 1..10) {
-            drafts = futaberUpsertDraft(drafts, FutaberDraft("k$i", comment = "あ".repeat(FUTABER_DRAFT_MAX_COMMENT_CHARS)))
-        }
-        assertTrue(drafts.size <= FUTABER_DRAFT_MAX_COUNT)
-        assertEquals("k10", drafts.first().key)
-        assertTrue(encodeFutaberDrafts(drafts).length <= 20_000)
+        for (i in 1..10) drafts = futaberUpsertDraft(drafts, FutaberDraft("k$i", comment = "あ".repeat(3_000) + i))
+        assertEquals((10 downTo 1).map { "k$it" }, drafts.map { it.key })
+        assertTrue(drafts.all { it.comment.length == 3_000 + it.key.drop(1).length })
         val long = futaberUpsertDraft(emptyList(), FutaberDraft("k", "x".repeat(500), "y".repeat(10_000))).single()
-        assertEquals(FUTABER_DRAFT_MAX_SUBJECT_CHARS, long.subject.length)
-        assertEquals(FUTABER_DRAFT_MAX_COMMENT_CHARS, long.comment.length)
+        assertEquals(500, long.subject.length)
+        assertEquals(10_000, long.comment.length)
     }
 
     @Test
@@ -115,12 +113,10 @@ class FutaberPostSupportTest {
     }
 
     @Test
-    fun aDraftIsBoundedWithoutBreakingACharacterAtTheLimit() {
+    fun aDraftKeepsAnEmojiAtTheOldLimitWhole() {
         val emoji = "\uD83D\uDE00"
-        val comment = "a".repeat(FUTABER_DRAFT_MAX_COMMENT_CHARS - 1) + emoji
-        val saved = futaberUpsertDraft(emptyList(), FutaberDraft("r:b:1", comment = comment)).single()
-        assertEquals(FUTABER_DRAFT_MAX_COMMENT_CHARS - 1, saved.comment.length)
-        assertTrue(saved.comment.none { it.isSurrogate() })
+        val comment = "a".repeat(2_499) + emoji + "末尾"
+        assertEquals(comment, futaberUpsertDraft(emptyList(), FutaberDraft("r:b:1", comment = comment)).single().comment)
     }
 
     /** Re-audit M13: while a post is sent, a draft for another target (from the AI too) is refused; the same target is not. */

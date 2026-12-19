@@ -25,7 +25,7 @@ class RoutingBoardRepositoryContractTest {
     /** One fresh repository and recorder per call, so each call's requests include its own cookie setup. */
     private fun record(name: String, call: suspend (BoardRepository) -> Any?): String = runBlocking {
         val recorder = FutabaRequestRecorder()
-        val repository = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage))
+        val repository = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage, com.valoser.futacha.shared.repository.NoWebViewCookies))
         val outcome = try {
             "ok:" + summarize(call(repository))
         } catch (cancelled: CancellationException) {
@@ -43,6 +43,7 @@ class RoutingBoardRepositoryContractTest {
         is List<*> -> "list(${value.size})"
         is String -> value
         is Boolean -> value.toString()
+        is Enum<*> -> value.name
         else -> value::class.simpleName.orEmpty()
     }
 
@@ -62,8 +63,7 @@ class RoutingBoardRepositoryContractTest {
         record("getThreadIfModified") { it.getThreadIfModified(board, thread, HttpConditionalValidators(etag = "\"e1\"", lastModified = "Mon, 10 Nov 2025 03:00:00 GMT")) },
         record("getThreadByUrl") { it.getThreadByUrl(threadUrl) },
         record("getThreadContentByUrl") { it.getThreadContentByUrl(threadUrl) },
-        record("probeThreadExists") { it.probeThreadExists(threadUrl) },
-        record("probeThreadGone") { it.probeThreadGone(threadUrl) },
+        record("probeThread") { it.probeThread(threadUrl) },
         record("voteSaidane") { it.voteSaidane(board, thread, "1439323741") },
         record("voteSaidaneResponse") { it.voteSaidaneResponse(board, thread, "1439323741") },
         record("requestDeletion") { it.requestDeletion(board, thread, "1439323741", "110") },

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.classicstore
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.lowerHex
 import android.content.ContentValues
 import com.valoser.futacha.shared.classic.ClassicBoard
@@ -74,11 +75,14 @@ internal object ClassicAppBoardRows {
      */
     fun appOnlyKey(url: String, position: Int, taken: Set<String>): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(boardIdentity(url).encodeToByteArray())
-        val base = APP_ONLY_KEY_PREFIX + digest.lowerHex().take(32)
+        val base = APP_ONLY_KEY_PREFIX + digest.lowerHex().cutText(32)
         return if (base !in taken) base else "${base}_$position"
     }
 
     private data class AppRow(val position: Int?, val board: BoardSummary?)
+
+    private fun boardHoldsTabs(sql: ClassicSql, key: String): Boolean =
+        sql.query("compat_tab", arrayOf("tab_key"), "board_key = ?", arrayOf(key), null, null, null, "1").use { it.moveToFirst() }
 
     /**
      * Writes [boards] as the AppState list. Only rows whose AppState columns change are written; a `compat_listed = 0`
@@ -114,8 +118,12 @@ internal object ClassicAppBoardRows {
         for ((key, row) in current) {
             if (key in wanted) continue
             if (key in appOnly) {
-                if (historyOnTable) ClassicHistoryRows.releaseBoard(sql, key)
-                written += sql.delete("compat_board", "board_key = ?", arrayOf(key))
+                // A board row's removal cascades to its tabs and their unsent drafts: an app-only row goes only while no
+                // tab hangs on it (tabs are opened on listed boards only, so this holds; the check keeps it so).
+                if (!boardHoldsTabs(sql, key)) {
+                    if (historyOnTable) ClassicHistoryRows.releaseBoard(sql, key)
+                    written += sql.delete("compat_board", "board_key = ?", arrayOf(key))
+                }
             } else if (row.position != null) {
                 written += sql.update("compat_board", appValues(null, null), "board_key = ?", arrayOf(key))
             }

@@ -269,7 +269,7 @@ internal fun aimogeBodyRuns(body: String): List<AimogeBodyRun> {
 /** The class of the tag around a dice result in [aimogeMessageHtml]. */
 const val AIMOGE_DICE_CLASS = "aimoge-dice"
 /** The class of the tag around hidden text in [aimogeMessageHtml]. */
-const val AIMOGE_SPOILER_CLASS = "aimoge-spoiler"
+const val AIMOGE_SPOILER_CLASS = com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_CLASS
 
 /**
  * The body as the Futaba-shaped HTML the screens read: escaped, quote lines green, lines joined with `<br>`. A dice
@@ -294,9 +294,10 @@ internal fun aimogePollHtml(
     val options = poll.options.filter { it.label.isNotBlank() }
     if (options.isEmpty()) return ""
     val closesInstant = poll.closesAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    // One deadline decides all: closed, the time left (rounded up, so never 「終了」 while answers are taken) and the links.
     val closed = state?.isClosed == true || closesInstant?.let { it <= now } == true
     val answered = state?.selectedOptionId != null
-    val results = state?.results
+    val results = state?.results?.sound()
     val showResults = results != null && (closed || answered)
     val canVote = postId != null && !closed && !answered && options.any { it.id.isNotBlank() }
     val deadline = closesInstant?.let { instant ->
@@ -305,18 +306,17 @@ internal fun aimogePollHtml(
     }
     val status = when {
         closed -> "回答受付は終了しました"
-        closesInstant != null -> aimogePollRemaining((closesInstant - now).inWholeSeconds)
+        closesInstant != null -> aimogePollRemaining(closesInstant - now)
         else -> null
     }
     val sb = StringBuilder("<br><br>アンケート")
     listOfNotNull(status, deadline).takeIf { it.isNotEmpty() }?.let { sb.append("<br>").append(escapeHtml(it.joinToString(" · "))) }
     if (showResults) {
-        val counts = results.options.associate { it.optionId to it.voteCount }
-        val total = maxOf(0L, results.totalVotes)
+        val total = results.totalVotes
         sb.append("<br>").append(if (closed) "最終結果" else "現在の結果")
         for (option in options) {
-            val n = maxOf(0L, counts[option.id] ?: 0L)
-            val percent = if (total == 0L) 0L else kotlin.math.round(n * 100.0 / total).toLong()
+            val n = results.counts[option.id] ?: 0L
+            val percent = if (total == 0L) 0L else kotlin.math.round(n.toDouble() / total * 100.0).toLong()
             val mine = if (state.selectedOptionId == option.id) "（あなたの回答）" else ""
             sb.append("<br>・").append(escapeHtml(option.label.replace('\n', ' '))).append(mine).append("　${n}件 / ${percent}%")
         }
@@ -333,59 +333,81 @@ internal fun aimogePollHtml(
     return sb.toString()
 }
 
-private val aimogePollAnchorRegex = Regex("""<a href="(${Regex.escape(AIMOGE_POLL_LINK_PREFIX)}[^"]+)">(.*?)</a>""")
+private val aimogePollAnchorRegex = Regex("""^<a href="(${Regex.escape(AIMOGE_POLL_LINK_PREFIX)}[^"]+)">(.*?)</a>$""")
 
 /**
  * The poll options' links in the text shown from [html] ([text]), as (range, url). ふたちゃ links only URLs written in
- * the text, so the options looked like plain text and could not be pressed (thread 01a1cd5d #74). Each label is
- * searched on its own 「・」 line after the 「アンケート」 line, so the same word earlier in the body is not taken.
+ * the text, so the options looked like plain text and could not be pressed (thread 01a1cd5d #74).
+ *
+ * Each option is paired with its own line by order, as [aimogePollHtml] wrote them: the k-th 「・」 item of the poll
+ * (an option with a link or one without) is the k-th 「・」 line after the 「アンケート」 line. A label was searched for
+ * before, so an option without an id named `abc` before an option `a` gave `a`'s link to `abc`, and the same name twice
+ * gave both links to the first. A line that does not start with its label is left without a link (never another's).
  */
 fun aimogePollOptionLinks(html: String, text: String): List<Pair<IntRange, String>> {
     if (AIMOGE_POLL_LINK_PREFIX !in html) return emptyList()
-    var from = text.lastIndexOf("\nアンケート").takeIf { it >= 0 } ?: return emptyList()
+    val pollAt = html.lastIndexOf("<br><br>アンケート").takeIf { it >= 0 } ?: return emptyList()
+    // The poll's items as written: the url of each option with a link, null for one without.
+    val items = html.substring(pollAt).split("<br>").filter { it.startsWith("・") }.map { item ->
+        aimogePollAnchorRegex.find(item.removePrefix("・"))?.let { m ->
+            m.groupValues[1] to com.valoser.futacha.shared.parser.HtmlEntityDecoder.decode(m.groupValues[2])
+        }
+    }
+    val textAt = text.lastIndexOf("\nアンケート").takeIf { it >= 0 } ?: return emptyList()
     val out = mutableListOf<Pair<IntRange, String>>()
-    for (m in aimogePollAnchorRegex.findAll(html)) {
-        val label = com.valoser.futacha.shared.parser.HtmlEntityDecoder.decode(m.groupValues[2])
-        if (label.isEmpty()) continue
-        val at = text.indexOf("\n・$label", from).takeIf { it >= 0 } ?: continue
-        val start = at + 2
-        out += (start until start + label.length) to m.groupValues[1]
-        from = start + label.length
+    var lineStart = textAt + 1
+    var k = 0
+    while (lineStart <= text.length && k < items.size) {
+        val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+        if (text.startsWith("・", lineStart)) {
+            items[k]?.let { (url, label) ->
+                val start = lineStart + 1
+                // The whole line is the label (a body's text may drop the spaces at a line's end).
+                val shown = text.substring(start, lineEnd)
+                if (shown.isNotEmpty() && (shown == label || shown == label.trimEnd())) out += (start until lineEnd) to url
+            }
+            k++
+        }
+        lineStart = lineEnd + 1
     }
     return out
 }
 
-/** The Web version's remaining time: 残りN秒／分／N時間M分／N日M時間. */
-internal fun aimogePollRemaining(seconds: Long): String = when {
-    seconds <= 0 -> "終了"
-    seconds < 60 -> "残り${seconds}秒"
-    else -> {
-        val minutes = (seconds + 59) / 60
-        if (minutes < 60) "残り${minutes}分" else {
-            val hours = minutes / 60; val m = minutes % 60
-            if (hours < 24) "残り${hours}時間" + (if (m > 0) "${m}分" else "") else {
-                val days = hours / 24; val h = hours % 24
-                "残り${days}日" + (if (h > 0) "${h}時間" else "")
-            }
-        }
-    }
+/**
+ * The Web version's remaining time: 残りN秒／分／N時間M分／N日M時間. [remaining] is rounded up to whole seconds, so a poll
+ * still taking answers (999 ms left) says 残り1秒, never 終了; a far deadline cannot overflow into a negative count.
+ */
+internal fun aimogePollRemaining(remaining: kotlin.time.Duration): String {
+    if (!remaining.isPositive()) return "終了"
+    val ms = remaining.inWholeMilliseconds
+    val seconds = ms / 1000 + (if (ms % 1000 != 0L) 1 else 0)
+    if (seconds < 60) return "残り${seconds}秒"
+    val minutes = seconds / 60 + (if (seconds % 60 != 0L) 1 else 0)
+    if (minutes < 60) return "残り${minutes}分"
+    val hours = minutes / 60; val m = minutes % 60
+    if (hours < 24) return "残り${hours}時間" + (if (m > 0) "${m}分" else "")
+    val days = hours / 24; val h = hours % 24
+    return "残り${days}日" + (if (h > 0) "${h}時間" else "")
 }
 
 /** A vote's answer as the `/state` shape. */
 internal fun AimogePollState.toDto(): AimogePollStateDto = AimogePollStateDto(
     isClosed = isClosed,
     selectedOptionId = selectedOptionId,
-    results = totalVotes?.let { total -> AimogePollResultsDto(total.toLong(), counts.map { AimogePollCountDto(it.key, it.value.toLong()) }) }
+    results = results?.let { r -> AimogePollResultsDto(r.totalVotes, r.counts.map { AimogePollCountDto(it.key, it.value) }) }
 )
+
+/** The fetched [AimogePollResultsDto] as sound results ([AimogePollResults.of]), or null. */
+internal fun AimogePollResultsDto.sound(): AimogePollResults? = AimogePollResults.of(totalVotes, options.map { it.optionId to it.voteCount })
 
 /**
  * The fetched state with the answer given here laid over it: the public `/state` has no answer and, while the poll
- * is open, no results. Newer results from the server win; the answer and the closing are kept.
+ * is open, no results. Newer sound results from the server win; the answer and the closing are kept.
  */
 internal fun aimogeMergePollState(fetched: AimogePollStateDto?, mine: AimogePollStateDto): AimogePollStateDto = AimogePollStateDto(
     isClosed = (fetched?.isClosed == true) || mine.isClosed,
     selectedOptionId = fetched?.selectedOptionId ?: mine.selectedOptionId,
-    results = fetched?.results ?: mine.results
+    results = fetched?.results?.takeIf { it.sound() != null } ?: mine.results
 )
 
 internal fun aimogeMessageHtml(body: String): String {

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HOP_FINAL_URL_HEADER
 import com.valoser.futacha.shared.network.http.HttpMethodName
@@ -280,15 +282,22 @@ class HttpBoardApi internal constructor(
         )
     }
 
-    override suspend fun probeThreadExists(threadUrl: String): Boolean {
+    /** One HEAD request: 2xx is there, 404 and 410 are gone, and any other answer or a failure tells nothing. */
+    override suspend fun probeThread(threadUrl: String): ThreadPresence {
         return try {
-            // A failed probe is simply repeated on the next run; the client's own
+            // An inconclusive probe is repeated on the next run; the client's own
             // retries (up to 3 x 75 s on Android) only burn the background budget.
-            client.execute(probeRequest(threadUrl)) { it.status in 200..299 }
+            client.execute(probeRequest(threadUrl)) { response ->
+                when (response.status) {
+                    in 200..299 -> ThreadPresence.ALIVE
+                    404, 410 -> ThreadPresence.GONE
+                    else -> ThreadPresence.UNKNOWN
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            false
+            ThreadPresence.UNKNOWN
         }
     }
 
@@ -304,18 +313,6 @@ class HttpBoardApi internal constructor(
         },
         retry = RetryOwner.Caller,
     )
-
-    override suspend fun probeThreadGone(threadUrl: String): Boolean {
-        return try {
-            // Same as probeThreadExists: an inconclusive probe keeps the entry and is
-            // repeated later, so platform retries would only delay the caller.
-            client.execute(probeRequest(threadUrl)) { it.status in setOf(404, 410) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            false
-        }
-    }
 
     override suspend fun voteSaidane(board: String, threadId: String, postId: String) {
         voteSaidaneResponse(board, threadId, postId)
@@ -361,7 +358,7 @@ class HttpBoardApi internal constructor(
                     throw unconfirmedHttpBoardApiActionResult("そうだね", "（加算されている可能性があります）", e)
                 }
                 if (!isSuccessfulHttpBoardApiSaidaneResponse(result)) {
-                    throw NetworkException("そうだね投票に失敗しました (応答: '${result.take(160)}')")
+                    throw NetworkException("そうだね投票に失敗しました (応答: '${result.cutText(160)}')")
                 }
                 result
             }
@@ -463,7 +460,7 @@ class HttpBoardApi internal constructor(
         val browser = postingBrowser
         val (postingUserAgent, postingConfig) = try {
             withPostingPreparationReadRetry {
-                val agent = browser?.userAgent() ?: DEFAULT_USER_AGENT
+                val agent = browser?.let { FutabaBrowserIdentity.userAgentFor(it).getOrThrow() } ?: DEFAULT_USER_AGENT
                 val fetched = fetchPostingConfig(submission.board, submission.threadId, agent)
                 agent to if (browser != null) prepareOfficialPostingEnvironment(client, browser, referer, fetched, agent) else applyLegacyPostingEnvironment(fetched)
             }
@@ -492,7 +489,8 @@ class HttpBoardApi internal constructor(
                 url = url,
                 referer = referer,
                 formData = formData,
-                failureMessage = submission.requestFailureMessage
+                failureMessage = submission.requestFailureMessage,
+                kind = submission.responseMode.kind,
             ),
             userAgent = postingUserAgent,
             accept = DEFAULT_ACCEPT,
@@ -516,15 +514,13 @@ class HttpBoardApi internal constructor(
                         detail = it
                     )
                 }
-                throw NetworkException(
-                    detail?.let {
-                        buildHttpBoardApiPostingFailureMessage(
-                            prefix = prefix,
-                            detail = it
-                        )
-                    } ?: prefix,
-                    serverBody = body
-                )
+                val message = detail?.let { buildHttpBoardApiPostingFailureMessage(prefix = prefix, detail = it) } ?: prefix
+                // A server error says neither that the post was taken nor that it was not (a gateway may have passed it
+                // on): its result is unknown. Any other answer is the site's refusal.
+                if (response.status in 500..599) {
+                    throw PostResultUnknownException(submission.responseMode.kind, message, statusCode = response.status, serverBody = body)
+                }
+                throw NetworkException(message, serverBody = body)
             }
             // A 2xx header is not proof of acceptance or refusal. If the body
             // cannot be read, the post may already exist; never imply it is safe to resend.
@@ -533,7 +529,7 @@ class HttpBoardApi internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                throw unconfirmedHttpBoardApiPostResult(submission.requestFailureMessage, e)
+                throw unconfirmedHttpBoardApiPostResult(submission.responseMode.kind, submission.requestFailureMessage, e)
             }
             resolveHttpBoardApiPostResponseOrThrow(
                 mode = submission.responseMode,
@@ -606,6 +602,7 @@ class HttpBoardApi internal constructor(
         )
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteByUser(
         board: String,
         threadId: String,

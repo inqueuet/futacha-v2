@@ -200,7 +200,7 @@ class CompatPreferenceSchemaTest {
             "background" to 2,
             "catalog" to 25, // Includes the board-list-entry-only refresh extension, + the ふたちゃ-only +N and read colour switches.
             "control" to 14, // + the edge swipe back and the viewer double tap zoom
-            "design" to 7,
+            "design" to 8, // + タブの大きさ (this app's own, a person's request)
             // Includes the high-quality thumbnail extension and its note.
             "network" to 9,
             "storage" to 10,
@@ -212,9 +212,9 @@ class CompatPreferenceSchemaTest {
                 .map { path to it }
         }
 
-        assertEquals(98, entries.size) // Includes the board-list-entry-only refresh extension and the viewer's video-end row.
+        assertEquals(99, entries.size) // Includes the board-list-entry-only refresh extension and the viewer's video-end row.
         assertEquals(
-            97,
+            98,
             entries.map { (path, entry) -> classicPreferenceStorageKey(path, entry.preferenceKey) }.toSet().size,
             "Catalog and Thread must share commonPrivacyAlpha"
         )

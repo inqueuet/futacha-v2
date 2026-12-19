@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 const val GOOGLE_PLAY_SUPPORT_PRODUCT_ID = "com.valoser.futacha.support"
 const val APP_STORE_SUPPORT_PRODUCT_ID = "com.valoser.futacha.support.ios"
@@ -52,6 +53,13 @@ sealed interface SupportPurchaseResult {
     data object Canceled : SupportPurchaseResult
     data class Unavailable(val message: String) : SupportPurchaseResult
     data class Failed(val message: String) : SupportPurchaseResult
+    /**
+     * Play may have taken the payment, but it cannot be proven that this flow's purchase went through: a purchase without
+     * this flow's tag, an item already consumed by something not proven to be this app, or no answer in time. Neither a
+     * success nor a failure; the purchase, when there is one, is still consumed, and the screen asks again when it is
+     * shown again.
+     */
+    data class Unconfirmed(val message: String) : SupportPurchaseResult
 }
 
 
@@ -110,14 +118,8 @@ class SupportPurchaseClient internal constructor(
             BillingClient.BillingResponseCode.OK -> {
                 val supportPurchases = purchases.orEmpty().filter { it.isSupportProduct() }
                 val currentFlowToken = pendingPurchase?.flowToken
-                val currentFlowPurchase = supportPurchases.getOrNull(
-                    selectCurrentFlowPurchaseIndex(
-                        accountIds = supportPurchases.map { it.accountIdentifiers?.obfuscatedAccountId },
-                        flowToken = currentFlowToken,
-                        purchaseTimes = supportPurchases.map { it.purchaseTime },
-                        flowStartedAtMillis = pendingPurchase?.startedAtMillis
-                    )
-                )
+                val match = matchFlowPurchase(supportPurchases.map { it.accountIdentifiers?.obfuscatedAccountId }, currentFlowToken)
+                val currentFlowPurchase = (match as? FlowPurchaseMatch.Ours)?.let { supportPurchases[it.index] }
                 // Completed purchases are consumed even when they belong to an earlier
                 // flow (e.g. a pending payment that was approved later); otherwise the
                 // item stays owned, blocks every later purchase and is auto-refunded.
@@ -130,6 +132,11 @@ class SupportPurchaseClient internal constructor(
                         )
                     }
                 when {
+                    match is FlowPurchaseMatch.Untagged -> {
+                        // Play left the tag out: it may be this flow's or an earlier one's (a pending payment approved
+                        // now). Consumed above; not told as this flow's success.
+                        resumePending(SupportPurchaseResult.Unconfirmed(SUPPORT_PURCHASE_UNCONFIRMED_MESSAGE))
+                    }
                     currentFlowPurchase == null -> {
                         // Earlier pending payments may update while a new purchase is open.
                         // Consume those above, but keep waiting for this flow's own result.
@@ -258,9 +265,14 @@ class SupportPurchaseClient internal constructor(
                 if (pendingPurchase != null) {
                     return@withContext SupportPurchaseResult.Unavailable("購入処理中です")
                 }
-                suspendCancellableCoroutine<SupportPurchaseResult> { continuation ->
+                // Play's answer may never come (an answer naming only other purchases, a lost callback): the wait ends
+                // as unconfirmed, and the owned purchases are read again, which consumes this one when it went through.
+                waitForFlowResult(SUPPORT_PURCHASE_RESULT_WAIT_MILLIS, onNoAnswer = {
+                    recoverUnconsumedPurchases(force = true)
+                    SupportPurchaseResult.Unconfirmed(SUPPORT_PURCHASE_NO_ANSWER_MESSAGE)
+                }) { suspendCancellableCoroutine<SupportPurchaseResult> { continuation ->
                     val flowToken = UUID.randomUUID().toString()
-                    pendingPurchase = PendingGooglePurchase(continuation, flowToken, System.currentTimeMillis())
+                    pendingPurchase = PendingGooglePurchase(continuation, flowToken)
                     continuation.invokeOnCancellation {
                         if (pendingPurchase?.continuation === continuation) pendingPurchase = null
                     }
@@ -287,7 +299,7 @@ class SupportPurchaseClient internal constructor(
                         Logger.e(TAG, "Failed to launch Google Play billing flow", error)
                         resumePending(SupportPurchaseResult.Failed("購入画面を開けませんでした"))
                     }
-                }
+                } }
             }
         } catch (error: CancellationException) {
             throw error
@@ -326,6 +338,14 @@ class SupportPurchaseClient internal constructor(
         }
     }
 
+    /**
+     * The screen showing this client came back to the front (main thread): the owned purchases are read again, so a
+     * payment approved, or a flow's answer lost, while the person was away is consumed and given to the open flow.
+     */
+    fun recheckOnResume() {
+        recoverUnconsumedPurchases(force = true)
+    }
+
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         pendingPurchase?.continuation?.let {
@@ -357,17 +377,22 @@ class SupportPurchaseClient internal constructor(
             suspendCancellableCoroutine<BillingResult> { continuation ->
                 val completed = AtomicBoolean(false)
                 continuation.invokeOnCancellation { completed.set(true) }
-                billingClient.startConnection(object : BillingClientStateListener {
-                    override fun onBillingSetupFinished(billingResult: BillingResult) {
-                        if (completed.compareAndSet(false, true) && continuation.isActive) {
-                            continuation.resume(billingResult)
+                try {
+                    billingClient.startConnection(object : BillingClientStateListener {
+                        override fun onBillingSetupFinished(billingResult: BillingResult) {
+                            if (completed.compareAndSet(false, true) && continuation.isActive) {
+                                continuation.resume(billingResult)
+                            }
                         }
-                    }
 
-                    override fun onBillingServiceDisconnected() {
-                        Logger.w(TAG, "Google Play Billing service disconnected")
-                    }
-                })
+                        override fun onBillingServiceDisconnected() {
+                            Logger.w(TAG, "Google Play Billing service disconnected")
+                        }
+                    })
+                } catch (@Suppress("TooGenericExceptionCaught") refused: RuntimeException) {
+                    // Refused at once: the connect fails as it did by the throw, said here so no call is left bare.
+                    if (completed.compareAndSet(false, true) && continuation.isActive) continuation.resumeWithException(refused)
+                }
             }
         }
         if (closed.get()) {
@@ -412,7 +437,11 @@ class SupportPurchaseClient internal constructor(
                     val consumeHere = supportRecoveryConsumesHere(recoveryRun, supportScreenClientOpen())
                     recoveryQuerySucceeded = consumeHere
                     if (consumeHere) {
-                        owned.forEach { purchase -> consumePurchase(purchase, flowToken = null) }
+                        // A purchase tagged with the open flow's token is that flow's: its consume answers the flow.
+                        val open = pendingPurchase?.flowToken
+                        owned.forEach { purchase ->
+                            consumePurchase(purchase, flowToken = open?.takeIf { purchase.accountIdentifiers?.obfuscatedAccountId == it })
+                        }
                     }
                     recoveryConsumesStarted = true
                     if (consumingTokens.isEmpty()) consumesSettled.complete(Unit)
@@ -447,26 +476,31 @@ class SupportPurchaseClient internal constructor(
         val params = ConsumeParams.newBuilder()
             .setPurchaseToken(token)
             .build()
-        billingClient.consumeAsync(params) { billingResult, _ ->
-            runOnMain {
-                val waitingFlowToken = consumingTokens.remove(token) ?: flowToken
-                if (closed.get() && consumingTokens.isEmpty()) {
-                    endConnectionIfReady()
-                }
-                if (supportConsumeSucceeded(billingResult.responseCode, waitingFlowToken != null)) {
-                    resumePendingForFlow(waitingFlowToken, SupportPurchaseResult.Success)
-                } else {
-                    Logger.w(TAG, "Failed to consume support purchase: ${billingResult.responseCode}")
-                    consumeFailed = true
-                    resumePendingForFlow(
-                        waitingFlowToken,
-                        SupportPurchaseResult.Failed(billingErrorMessage(billingResult.responseCode, "購入の確定に失敗しました"))
-                    )
-                }
-                // After the result is noted: the recovery run reads consumeFailed once this completes.
-                if (recoveryConsumesStarted && consumingTokens.isEmpty()) consumesSettled.complete(Unit)
-            }
+        // A consume Play refuses at once (a client not ready throws) ends as a failed reply would: the token left in
+        // flight kept the flow waiting, the recovery unsettled and the close waiting out its deadline.
+        try {
+            billingClient.consumeAsync(params) { billingResult, _ -> runOnMain { consumeEnded(token, flowToken, billingResult.responseCode) } }
+        } catch (@Suppress("TooGenericExceptionCaught") refused: RuntimeException) {
+            Logger.w(TAG, "Play refused the consume: ${refused::class.simpleName}")
+            runOnMain { consumeEnded(token, flowToken, BillingClient.BillingResponseCode.ERROR) }
         }
+    }
+
+    /** The end of one consume (main thread): its reply, or Play refusing it at once. */
+    private fun consumeEnded(token: String, flowToken: String?, responseCode: Int) {
+        val waitingFlowToken = consumingTokens.remove(token) ?: flowToken
+        if (closed.get() && consumingTokens.isEmpty()) {
+            endConnectionIfReady()
+        }
+        val answer = supportConsumeAnswer(responseCode, consumedByThisApp = SupportConsumedTokens.contains(token))
+        if (answer == SupportConsumeAnswer.Consumed) SupportConsumedTokens.add(token)
+        if (answer is SupportConsumeAnswer.Failed) {
+            Logger.w(TAG, "Failed to consume support purchase: $responseCode")
+            consumeFailed = true
+        }
+        resumePendingForFlow(waitingFlowToken, supportFlowResultOf(answer))
+        // After the result is noted: the recovery run reads consumeFailed once this completes.
+        if (recoveryConsumesStarted && consumingTokens.isEmpty()) consumesSettled.complete(Unit)
     }
 
     private fun resumePendingForFlow(flowToken: String?, result: SupportPurchaseResult) {
@@ -537,46 +571,88 @@ internal fun billingErrorMessage(responseCode: Int, fallback: String): String = 
     else -> "$fallback（コード $responseCode）"
 }
 
+/** What a consume's reply proves (CLAUDE.md, failure 15: the in-between answer is a type of its own). */
+internal sealed interface SupportConsumeAnswer {
+    /** Play consumed it now. */
+    data object Consumed : SupportConsumeAnswer
+    /** Play says it is not owned, and this app consumed this token before: done. */
+    data object ConsumedBeforeByThisApp : SupportConsumeAnswer
+    /** Play says it is not owned, and nothing proves this app consumed it (another device, a refund, a cancel). */
+    data object NotOwned : SupportConsumeAnswer
+    data class Failed(val responseCode: Int) : SupportConsumeAnswer
+}
+
 /**
- * Whether a consume ended the purchase. ITEM_NOT_OWNED for a flow's own fresh purchase means another client
- * (the resume recovery) consumed it first: the payment went through, so the flow reports success.
+ * The answer a consume's [responseCode] gives. ITEM_NOT_OWNED was taken as success for a waiting flow, on the guess
+ * that the resume recovery had consumed it first; it is success only when [consumedByThisApp] proves it.
  */
-internal fun supportConsumeSucceeded(responseCode: Int, forWaitingFlow: Boolean): Boolean =
-    responseCode == BillingClient.BillingResponseCode.OK ||
-        (forWaitingFlow && responseCode == BillingClient.BillingResponseCode.ITEM_NOT_OWNED)
+internal fun supportConsumeAnswer(responseCode: Int, consumedByThisApp: Boolean): SupportConsumeAnswer = when (responseCode) {
+    BillingClient.BillingResponseCode.OK -> SupportConsumeAnswer.Consumed
+    BillingClient.BillingResponseCode.ITEM_NOT_OWNED ->
+        if (consumedByThisApp) SupportConsumeAnswer.ConsumedBeforeByThisApp else SupportConsumeAnswer.NotOwned
+    else -> SupportConsumeAnswer.Failed(responseCode)
+}
+
+/** What a waiting flow is told of its purchase's consume. */
+internal fun supportFlowResultOf(answer: SupportConsumeAnswer): SupportPurchaseResult = when (answer) {
+    SupportConsumeAnswer.Consumed, SupportConsumeAnswer.ConsumedBeforeByThisApp -> SupportPurchaseResult.Success
+    SupportConsumeAnswer.NotOwned -> SupportPurchaseResult.Unconfirmed(SUPPORT_PURCHASE_NOT_OWNED_MESSAGE)
+    is SupportConsumeAnswer.Failed -> SupportPurchaseResult.Failed(billingErrorMessage(answer.responseCode, "購入の確定に失敗しました"))
+}
+
+/** The purchase tokens this app consumed in this process (any client), newest last, at most [MAX]. */
+internal object SupportConsumedTokens {
+    private const val MAX = 64
+    private val tokens = LinkedHashSet<String>()
+
+    fun add(token: String) = synchronized(tokens) {
+        tokens.remove(token)
+        tokens.add(token)
+        while (tokens.size > MAX) tokens.remove(tokens.first())
+    }
+
+    fun contains(token: String): Boolean = synchronized(tokens) { token in tokens }
+}
 
 private const val SUPPORT_PURCHASE_PENDING_MESSAGE =
     "購入は保留中です。支払いが完了すると自動的に確定されます"
+internal const val SUPPORT_PURCHASE_UNCONFIRMED_MESSAGE =
+    "購入を確認しています。支払いが済んでいれば自動的に確定されます"
+internal const val SUPPORT_PURCHASE_NOT_OWNED_MESSAGE =
+    "この購入が確定したか確認できませんでした。Google Play の購入履歴を確かめてください"
+internal const val SUPPORT_PURCHASE_NO_ANSWER_MESSAGE =
+    "Google Play から結果が届きませんでした。支払いが済んでいれば自動的に確定されます"
 private const val SUPPORT_PURCHASE_ALREADY_OWNED_MESSAGE =
     "前回の購入が未確定でした。確定処理を行ったので、少し待ってからもう一度お試しください"
 
-/**
- * Index of the open flow's purchase among purchases with these obfuscated account
- * ids: the one tagged with [flowToken], else one Play returned without account
- * identifiers (Play may omit them; waiting for a tag that never comes kept the
- * purchase screen waiting forever). Every flow of this app tags its purchase, so
- * one tagged with another token is an earlier flow's and is not taken.
- * -1 when none, or when no flow is open.
- */
-internal fun selectCurrentFlowPurchaseIndex(
-    accountIds: List<String?>,
-    flowToken: String?,
-    purchaseTimes: List<Long>? = null,
-    flowStartedAtMillis: Long? = null,
-): Int {
-    if (flowToken == null) return -1
-    val tagged = accountIds.indexOf(flowToken)
-    if (tagged >= 0) return tagged
-    // Audit 53: an untagged purchase made before this flow opened is an earlier one's (its result is not this
-    // screen's to show). The slack allows for the device clock against Play's.
-    return accountIds.indices.firstOrNull { index ->
-        accountIds[index].isNullOrBlank() && (flowStartedAtMillis == null || purchaseTimes == null ||
-            (purchaseTimes.getOrNull(index) ?: Long.MAX_VALUE) >= flowStartedAtMillis - SUPPORT_FLOW_CLOCK_SLACK_MILLIS)
-    } ?: -1
+/** Which of the purchases Play gave is the open flow's. */
+internal sealed interface FlowPurchaseMatch {
+    /** Tagged with the open flow's token: its own. */
+    data class Ours(val index: Int) : FlowPurchaseMatch
+    /** None tagged with it, but one carries no tag (Play may leave it out): it may be its own or an earlier flow's. */
+    data class Untagged(val index: Int) : FlowPurchaseMatch
+    data object None : FlowPurchaseMatch
 }
 
-/** How far Play's purchase time may lag the device clock and still count as this flow's purchase. */
-internal const val SUPPORT_FLOW_CLOCK_SLACK_MILLIS = 10 * 60 * 1000L
+/**
+ * The open flow's purchase among purchases with these obfuscated account ids. Every flow of this app tags its purchase,
+ * so one tagged with another token is an earlier flow's. An untagged one is neither proven ours nor another's: before,
+ * one bought less than 10 minutes before the flow opened was taken as this flow's success.
+ */
+internal fun matchFlowPurchase(accountIds: List<String?>, flowToken: String?): FlowPurchaseMatch {
+    if (flowToken == null) return FlowPurchaseMatch.None
+    val tagged = accountIds.indexOf(flowToken)
+    if (tagged >= 0) return FlowPurchaseMatch.Ours(tagged)
+    val untagged = accountIds.indexOfFirst { it.isNullOrBlank() }
+    return if (untagged >= 0) FlowPurchaseMatch.Untagged(untagged) else FlowPurchaseMatch.None
+}
+
+/** How long a flow waits for Play's answer before it says the result is unconfirmed and reads the purchases again. */
+internal const val SUPPORT_PURCHASE_RESULT_WAIT_MILLIS = 10 * 60 * 1000L
+
+/** [wait]'s answer, or [onNoAnswer]'s once [waitMillis] passed without one (the wait is cancelled then). */
+internal suspend fun <T> waitForFlowResult(waitMillis: Long, onNoAnswer: () -> T, wait: suspend () -> T): T =
+    withTimeoutOrNull(waitMillis) { wait() } ?: onNoAnswer()
 
 private fun Purchase.isSupportProduct(): Boolean =
     products.any { it in supportProductIds }
@@ -584,7 +660,6 @@ private fun Purchase.isSupportProduct(): Boolean =
 private data class PendingGooglePurchase(
     val continuation: CancellableContinuation<SupportPurchaseResult>,
     val flowToken: String,
-    val startedAtMillis: Long
 )
 
 /** Builds a client for one recovery run (see [SupportPurchaseClient.recoverAndClose]). */
@@ -606,12 +681,20 @@ fun isSupportPurchaseRecoveryDue(lastRunMillis: Long, nowMillis: Long): Boolean 
 fun rememberSupportPurchaseClient(): SupportPurchaseClient {
     val context = LocalContext.current
     val client = remember(context) { SupportPurchaseClient(context) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(client) {
         openScreenClients.incrementAndGet()
         onDispose {
             openScreenClients.decrementAndGet()
             client.close()
         }
+    }
+    // The app's resume recovery leaves the purchases to this open screen, so this screen reads them again on each
+    // resume (before, it read them once, and a payment approved while the person was away waited for another screen).
+    DisposableEffect(client, lifecycle) {
+        val recheck = SupportResumeRecheck(client::recheckOnResume)
+        lifecycle.addObserver(recheck)
+        onDispose { lifecycle.removeObserver(recheck) }
     }
     return client
 }
@@ -621,5 +704,12 @@ private tailrec fun Context.findActivity(): Activity? {
         is Activity -> this
         is ContextWrapper -> baseContext.findActivity()
         else -> null
+    }
+}
+
+/** Calls [recheck] each time the screen comes back to the front, the first time included. */
+internal class SupportResumeRecheck(private val recheck: () -> Unit) : androidx.lifecycle.LifecycleEventObserver {
+    override fun onStateChanged(source: androidx.lifecycle.LifecycleOwner, event: androidx.lifecycle.Lifecycle.Event) {
+        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) recheck()
     }
 }

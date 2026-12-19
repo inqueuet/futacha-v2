@@ -44,7 +44,7 @@ class MixOrderQueueAndStorageFailureTest {
         assertTrue(session.state.value.running)
         gate.complete(Unit); runCurrent()
         assertEquals(listOf(MixOrderKind.ALTERNATE, MixOrderKind.OLD), started)
-        val hash = board.url.hashCode()
+        val hash = listOf(board.url)
         assertNull(cache.get(MixCacheKey(def.id, MixOrderKind.ALTERNATE, hash)))
         assertNull(cache.get(MixCacheKey(def.id, MixOrderKind.NEW, hash)))
         assertNotNull(cache.get(MixCacheKey(def.id, MixOrderKind.OLD, hash)))
@@ -102,7 +102,7 @@ class MixOrderQueueAndStorageFailureTest {
         assertIs<MixWriteResult.Refused>(mix.update(id) { it.copy(name = "after") })
         assertIs<MixWriteResult.Refused>(mix.delete(id))
         assertIs<MixWriteResult.Refused>(mix.move(id, 0))
-        assertIs<MixWriteResult.Refused>(mix.create("new", listOf(board.url), MixOrderKind.NEW, 2))
+        assertIs<MixCreateResult.Refused>(mix.create("new", listOf(board.url), MixOrderKind.NEW, 2))
         assertEquals(raw, store.loadPreference(MIX_DEFINITIONS_KEY))
     }
 
@@ -114,7 +114,7 @@ class MixOrderQueueAndStorageFailureTest {
         }
         val mix = MixStore(failingStore)
         assertContains(assertIs<MixLoadResult.ReadOnly>(mix.load()).reason, "読み込めません")
-        assertContains(assertIs<MixWriteResult.Refused>(mix.create("new", listOf(board.url), MixOrderKind.NEW, 2)).message, "読み込めません")
+        assertContains(assertIs<MixCreateResult.Refused>(mix.create("new", listOf(board.url), MixOrderKind.NEW, 2)).message, "読み込めません")
         assertEquals(0, writes)
     }
 

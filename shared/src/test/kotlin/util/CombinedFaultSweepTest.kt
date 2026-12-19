@@ -205,6 +205,20 @@ class CombinedFaultSweepTest {
         assertTrue(fs.dead, "the process died at the write; steps: ${fs.log}")
     }
 
+    /**
+     * The fake's failing lookup fails, as FileSystem.exists does: it answered "not there", which only a lying provider
+     * does ([FaultyFileSystem.blindLookups]), and a reader that took the answer read the earlier content.
+     */
+    @Test
+    fun aLookupThatFailsThrowsAndIsNeverAnAnswer() = runBlocking {
+        val fs = FaultyFileSystem()
+        fs.writeBytes("/data/a.bin", new).getOrThrow()
+        fs.resetCounting(failAt = 1)
+        assertTrue(runCatching { fs.exists("/data/a.bin") }.isFailure, "the failing lookup answered; steps: ${fs.log}")
+        fs.resetCounting()
+        assertTrue(fs.exists("/data/a.bin"))
+    }
+
     private fun on(fs: FaultyFileSystem, renames: Boolean): FileSystem = if (renames) fs else noRename(fs)
 
     /** The path another app took in the run, read from its log (the restart clears [FaultyFileSystem.takenByAnother]). */

@@ -124,6 +124,7 @@ internal fun buildThreadScreenOverlayActionCallbacks(
                     val replyJob = inputs.actionBindings.launch(
                         successMessage = "返信を送信しました",
                         failurePrefix = "返信の送信に失敗しました",
+                        onFailure = { error -> inputs.showMessage(futachaReplyFailureMessage(error)) },
                         onSuccess = { thisNo ->
                             if (!thisNo.isNullOrBlank()) {
                                 inputs.stateStore?.let { store ->

@@ -67,3 +67,43 @@ internal suspend fun awaitBackgroundNetworkServices(
     } ?: return NetworkServicesReadiness.TIMED_OUT
     return if (outcome.first) NetworkServicesReadiness.READY else NetworkServicesReadiness.FAILED
 }
+
+/** A registration of the history refresh WorkManager did not store: the schedule is applied again (the flow's retry). */
+internal class BackgroundRefreshNotScheduled(what: String, outcome: WorkRequestOutcome) :
+    IllegalStateException("$what: $outcome", (outcome as? WorkRequestOutcome.Refused)?.reason)
+
+/**
+ * Applies the history refresh's schedule through [work]. The immediate run is recorded ([recordImmediate]) only once
+ * WorkManager stored it, and the first change seen counts as seen only once applied: a registration not stored fails the
+ * step ([BackgroundRefreshNotScheduled]), so the same settings are applied again. Before 2026-12-15 the registrations'
+ * answers were dropped: an immediate run whose write failed was recorded as made, and the unchanged settings were never
+ * applied again.
+ */
+internal class BackgroundRefreshScheduler(
+    private val work: BackgroundWork,
+    private val lastImmediateEpochMillis: () -> Long,
+    private val recordImmediate: (epochMillis: Long) -> Unit,
+    private val nowEpochMillis: () -> Long,
+) {
+    private var hasObservedBackgroundToggle = false
+
+    suspend fun apply(enabled: Boolean, profileGeneration: Long, unmeteredOnly: Boolean) {
+        if (!enabled) {
+            HistoryRefreshWorker.cancel(work).storedOrThrow("cancel")
+            hasObservedBackgroundToggle = true
+            return
+        }
+        HistoryRefreshWorker.enqueuePeriodic(work, profileGeneration, unmeteredOnly).storedOrThrow("periodic")
+        val now = nowEpochMillis()
+        if (shouldEnqueueImmediateBackgroundRefresh(true, hasObservedBackgroundToggle, lastImmediateEpochMillis(), now)) {
+            HistoryRefreshWorker.enqueueImmediate(work, profileGeneration, unmeteredOnly).storedOrThrow("immediate")
+            recordImmediate(now)
+        }
+        hasObservedBackgroundToggle = true
+    }
+
+    private fun WorkRequestOutcome.storedOrThrow(what: String) = when (this) {
+        WorkRequestOutcome.Stored -> Unit
+        is WorkRequestOutcome.Refused, WorkRequestOutcome.Unknown -> throw BackgroundRefreshNotScheduled(what, this)
+    }
+}

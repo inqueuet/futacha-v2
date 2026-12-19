@@ -9,8 +9,6 @@ import com.valoser.futacha.shared.classic.shared.SingleMode.img
 import com.valoser.futacha.shared.classic.shared.SingleMode.may
 import com.valoser.futacha.shared.classic.shared.SingleMode.post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.ui.ftutter.FTUTTER_DRAFT_LIMIT
-import com.valoser.futacha.shared.ui.ftutter.FTUTTER_DRAFT_MAX_COMMENT_CHARS
 import com.valoser.futacha.shared.ui.ftutter.FtutterDraft
 import com.valoser.futacha.shared.ui.ftutter.FtutterExtension
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
@@ -119,19 +117,20 @@ class FtutterOnlyCharacterizationTest {
         assertNull(ftutterTabNumbers(entry, storedRead = 11).unread, "nothing unread shows nothing")
     }
 
-    @Test fun ftutterOnlyDraftsAreKeyedByAddressAndKeepTwenty() {
+    /** No draft is pushed out or cut; before, the 21st pushed the oldest out and a body was cut at 4,000. */
+    @Test fun ftutterOnlyDraftsAreKeyedByAddressAndKeptWhole() {
         assertEquals("res:may.2chan.net/b/res/1.htm", ftutterDraftKey(FtutterPostTarget.Reply(may.id, "1"), may.url))
         assertEquals("board:img.2chan.net/b/", ftutterDraftKey(FtutterPostTarget.Create(img.id), img.url))
         var drafts = emptyMap<String, FtutterDraft>()
-        (1..FTUTTER_DRAFT_LIMIT + 1).forEach { i ->
+        (1..21).forEach { i ->
             drafts = parseFtutterDrafts(ftutterDraftsUpdate(drafts, "res:may.2chan.net/b/res/$i.htm", FtutterDraft(comment = "本文$i")).encoded)
         }
-        assertEquals(FTUTTER_DRAFT_LIMIT, drafts.size)
+        assertEquals(21, drafts.size)
         assertEquals("res:may.2chan.net/b/res/21.htm", drafts.keys.first(), "the newest first")
-        assertFalse("res:may.2chan.net/b/res/1.htm" in drafts, "the oldest goes")
+        assertTrue("res:may.2chan.net/b/res/1.htm" in drafts, "the oldest stays")
         val long = ftutterDraftsUpdate(emptyMap(), "k", FtutterDraft(comment = "あ".repeat(5_000)))
-        assertTrue(long.truncated)
-        assertEquals(FTUTTER_DRAFT_MAX_COMMENT_CHARS, parseFtutterDrafts(long.encoded).getValue("k").comment.length)
+        assertFalse(long.refused)
+        assertEquals(5_000, parseFtutterDrafts(long.encoded).getValue("k").comment.length)
         assertFalse("res:may.2chan.net/b/res/21.htm" in parseFtutterDrafts(
             ftutterDraftsUpdate(drafts, "res:may.2chan.net/b/res/21.htm", FtutterDraft()).encoded), "an empty draft (sent) is removed")
     }

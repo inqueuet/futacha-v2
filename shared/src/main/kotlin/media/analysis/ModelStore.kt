@@ -104,6 +104,21 @@ internal class ModelStore(
         }
     }
 
+    /**
+     * Whether a download of [model] was cut off and its bytes are kept to continue from (the next download resumes
+     * them). The process may have ended under it: the job that keeps a transfer running lasts only while the process
+     * lives, so the dialog says the download stopped instead of showing it as never started (2026-12-15).
+     */
+    suspend fun interrupted(model: AnalysisModel, permit: MediaFeaturePermit): Boolean = allowed(permit) {
+        // Read without the model's lock: a hint for the dialog only (the download itself decides what to continue from),
+        // and no disk under a lock.
+        owned {
+            val spec = catalog.getValue(model)
+            val partial = fileSystem.metadataOrNull(modelDirectory().resolve("download-${spec.distribution.sha256}.part"))
+            partial != null && partial.isRegularFile && partial.symlinkTarget == null && (partial.size ?: 0L) > 0L
+        }
+    }
+
     /** Rehash on every session acquisition. A same-size corrupted file is never executable. */
     suspend fun verified(model: AnalysisModel, permit: MediaFeaturePermit): VerifiedModel? = allowed(permit) {
         owned { locks.getValue(model).withLock { verifiedOnDisk(catalog.getValue(model)) } }

@@ -56,7 +56,11 @@ internal fun ScrollableToolbarRow(
     }
 }
 
-/** Non-interactive edge hints leave the underlying buttons and swipes available. */
+/**
+ * Non-interactive edge hints leave the underlying buttons and swipes available. They are only drawn: TalkBack stopped
+ * on each as an element of its own ("続きの操作があります") that could not be pressed, and its explore-by-touch found the
+ * hint over the edge of the button under it. The row itself tells TalkBack it scrolls.
+ */
 @Composable
 internal fun BoxScope.ToolbarOverflowHints(scroll: ScrollState) {
     // Match the measured row after layout; hints must never make a natural-height toolbar fill its parent.
@@ -75,7 +79,7 @@ private fun BoxScope.ToolbarOverflowHint(towardStart: Boolean) {
         .width(12.dp).fillMaxHeight().background(Brush.horizontalGradient(colors))
         .testTag(if (towardStart) "scrollable-toolbar-more-start" else "scrollable-toolbar-more-end")) {
         Icon(if (towardStart) Icons.AutoMirrored.Rounded.KeyboardArrowLeft else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = if (towardStart) "前の操作があります" else "続きの操作があります",
+            contentDescription = null,
             tint = Color.White, modifier = Modifier.align(Alignment.Center).size(16.dp))
     }
 }

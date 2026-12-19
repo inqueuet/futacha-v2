@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.util.readResponseBody
@@ -115,7 +116,7 @@ internal fun ftutterOpenUrlBoard(url: String, existing: List<BoardSummary>): Str
 }
 
 // Built once, not for each page (A21).
-private val FTUTTER_BOARD_TITLE = Regex("""id\s*=\s*["']?tit["']?[^>]*>(.*?)<""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private val FTUTTER_BOARD_TITLE = Regex("""id\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?tit["']?[^>]*>(.*?)<""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val FTUTTER_BOARD_TITLE_TAG = Regex("<[^>]*>")
 
 /** 原作の板名の取り方：`#tit` の中身から「＠ふたば」を除き、「二次元裏」にはホストの先頭を添える。 */
@@ -150,7 +151,7 @@ internal suspend fun fetchFtutterBoardName(
         val html = readResponseBody {
             client.get(ftutterBoardBaseUrl(boardUrl) + "futaba.htm") { response ->
                 if (!response.isSuccess) return@get null
-                val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, FTUTTER_BOARD_PAGE_MAX_BYTES)
+                val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, BodyStatuses.SuccessOnly, FTUTTER_BOARD_PAGE_MAX_BYTES)
                 TextEncoding.decodeToString(bytes, response.headers[com.valoser.futacha.shared.network.http.HttpHeaders.ContentType])
             }
         } ?: return null

@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.TabReplyCount
+import com.valoser.futacha.shared.classic.ThreadSnapshotSave
 import com.valoser.futacha.shared.classic.isCompatTabProtected
 import com.valoser.futacha.shared.classic.toThreadPage
 import androidx.compose.foundation.layout.size
@@ -421,7 +423,12 @@ internal fun openToshiakiSavedThread(
             // tab table. Persist the tab first; saving the snapshot before
             // openTab() caused saved-thread launches to fail with
             // "Unknown compatibility tab" on real databases (#29).
-            if (snapshotChoice.needsSave) store.saveThreadSnapshot(snapshotChoice.snapshot)
+            // The tab keeps the replies it was opened with (2026-12-15: the save wrote the number of posts, one more).
+            if (snapshotChoice.needsSave) when (store.saveThreadSnapshot(snapshotChoice.snapshot, TabReplyCount.Kept)) {
+                is ThreadSnapshotSave.Saved -> Unit
+                // A fresher body is stored: the tab points to it, and the thread opens on it.
+                is ThreadSnapshotSave.Stale -> Unit
+            }
             val durableTab = mergeCompatReopenedTab(
                 state.tabs.firstOrNull { it.key == tab.key }, mergedTab
             )
@@ -506,8 +513,12 @@ internal fun openToshiakiMhtThread(
                     contentUpdatedAtEpochMillis = now
                 )
             )
-            // The tab must exist before its snapshot (see openSavedThread).
-            if (snapshotChoice.needsSave) store.saveThreadSnapshot(snapshotChoice.snapshot)
+            // The tab must exist before its snapshot (see openSavedThread); it keeps the replies it was opened with.
+            if (snapshotChoice.needsSave) when (store.saveThreadSnapshot(snapshotChoice.snapshot, TabReplyCount.Kept)) {
+                is ThreadSnapshotSave.Saved -> Unit
+                // A fresher body is stored: the tab points to it, and the thread opens on it.
+                is ThreadSnapshotSave.Stale -> Unit
+            }
             val durableTab = mergeCompatReopenedTab(
                 state.tabs.firstOrNull { it.key == tab.key }, mergedTab
             )

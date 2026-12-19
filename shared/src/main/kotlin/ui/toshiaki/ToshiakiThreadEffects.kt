@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.rememberCallback
+import com.valoser.futacha.shared.ui.rememberSuspendCallback
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -494,10 +496,11 @@ internal fun ToshiakiThreadAiCommandEffects(
             FutachaAiAction.OpenThreadSettings -> onOpenSettings()
             FutachaAiAction.OpenThreadExternally -> openUrl(tab.originalUrl)
             FutachaAiAction.SaveCurrentThread -> saveCompatPage("save_all")
-            // The draft values go to the form's stored draft first (C4-6).
+            // The draft values go to the form's stored draft first (C4-6); the form opens only with them.
             FutachaAiAction.DraftReply -> scope.launch {
                 persistCompatPlatformAiReplyDraft(store, tab.key, command)
-                onOpenPost()
+                    .onSuccess { onOpenPost() }
+                    .onFailure { error = TOSHIAKI_AI_REPLY_DRAFT_FAILURE }
             }
             FutachaAiAction.StartThreadReadAloud -> startReadAloud()
             FutachaAiAction.PauseThreadReadAloud -> {
@@ -529,8 +532,8 @@ internal fun ToshiakiThreadAiCommandEffects(
         tabKey = tab.key,
         isDead = tab.isDead,
         listState = listState,
-        onReload = { load(manual = false, refreshOnActivation = true) },
-        onStoppedDead = { error = "オートスクロールを停止します(スレ落)" }
+        onReload = rememberSuspendCallback { load(manual = false, refreshOnActivation = true) },
+        onStoppedDead = rememberCallback { -> error = "オートスクロールを停止します(スレ落)" }
     )
     LaunchedEffect(searchQuery, searchMatches, searchMatchIndex, searchJumpTracker.hitsQuery) {
         if (searchQuery.isEmpty()) {

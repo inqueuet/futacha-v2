@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.CatalogSnapshotSave
+import com.valoser.futacha.shared.classic.CatalogDroppedTracking
+import com.valoser.futacha.shared.classic.probeVanishedThreadsGone
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.classic.ClassicCatalogSnapshot
 import com.valoser.futacha.shared.classic.ClassicCatalogSort
 import com.valoser.futacha.shared.classic.ClassicNgKind
@@ -129,27 +133,28 @@ internal suspend fun commitCompatCatalogRefresh(
     requestedThreadCount: Int,
     probeMaxItems: Int,
     probeTimeoutMillis: Long,
-    probe: suspend (CatalogItem) -> Boolean
+    probe: suspend (CatalogItem) -> ThreadPresence
 ): Boolean {
     if (extraMode != null) return false
-    val activeDroppedThreadIds = previousSnapshot?.takeIf { trackDropped }?.let { previous ->
+    val probedGoneThreadIds = previousSnapshot?.takeIf { trackDropped }?.let { previous ->
         val vanished = withContext(AppDispatchers.parsing) {
             diffCompatCatalogGenerations(
                 current = snapshot.items,
                 previous = previous.items,
                 requestedThreadCount = requestedThreadCount,
                 enabled = true
-            ).vanishedWithin.take(probeMaxItems)
+            ).vanishedWithin
         }
-        probeCompatDroppedThreadsNotDeleted(vanished, probeTimeoutMillis, probe)
+        probeVanishedThreadsGone(vanished, probeMaxItems, probeTimeoutMillis, probe)
     }.orEmpty()
     return runSuspendCatchingPreservingCancellation {
-        store.saveCatalogSnapshot(
+        when (store.saveCatalogSnapshot(
             snapshot,
-            trackDropped = trackDropped,
-            requestedThreadCount = requestedThreadCount,
-            activeDroppedThreadIds = activeDroppedThreadIds
-        )
+            dropped = if (trackDropped) CatalogDroppedTracking.On(requestedThreadCount, probedGoneThreadIds) else CatalogDroppedTracking.Off,
+        )) {
+            CatalogSnapshotSave.Saved -> true
+            is CatalogSnapshotSave.Stale -> false
+        }
     }.getOrDefault(false)
 }
 

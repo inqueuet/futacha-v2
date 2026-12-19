@@ -50,7 +50,7 @@ class CompatSnapshotDeletionTimingInstrumentedTest {
         val key = compatTabKey(url)
         store.openTab(ClassicTab(key, url, url, boardKey, "may", "${1_000_000 + index}", "L106 $index",
             insertedAtEpochMillis = index.toLong(), contentUpdatedAtEpochMillis = index.toLong()))
-        store.saveThreadSnapshot(ClassicThreadSnapshot(key, 1, 1, posts = List(MAX_COMPAT_THREAD_SNAPSHOT_POSTS) { position ->
+        store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(key, 1, 1, posts = List(MAX_COMPAT_THREAD_SNAPSHOT_POSTS) { position ->
             ClassicPostSnapshot(position, "${2_000_000 + position}", timestamp = "26/10/25(日)12:00:00", messageHtml = "$body$position",
                 imageUrl = "${boardUrl}src/${3_000_000 + position}.jpg", thumbnailUrl = "${boardUrl}thumb/${3_000_000 + position}s.jpg")
         }))

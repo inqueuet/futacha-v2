@@ -24,16 +24,6 @@ class FutaberNotificationsSupportTest {
         )
 
     @Test
-    fun onlyTheResultRowsAreWatched() {
-        val prefs = mapOf(
-            "compat.watcher.result.0" to "{}", "compat.watcher.result.7" to "{}",
-            "compat.watcher.rules" to "[]", "compat.futaber.tabs" to "[]"
-        )
-        assertEquals(setOf("compat.watcher.result.0", "compat.watcher.result.7"), futaberWatchResultSlots(prefs).keys)
-        assertTrue(futaberWatchResultSlots(emptyMap()).isEmpty())
-    }
-
-    @Test
     fun aResultFoundByAnotherModeOpensOnTheMatchingBoard() {
         val ref = futaberRefForWatchResult(result("https://may.2chan.net/b/", "555"), listOf(img, may))
         assertEquals("may-b", ref?.boardId)

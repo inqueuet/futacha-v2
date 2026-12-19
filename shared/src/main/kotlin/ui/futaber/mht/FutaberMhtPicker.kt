@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.util.closeOffTheCallersThread
+import com.valoser.futacha.shared.util.keepOpened
 import com.valoser.futacha.shared.util.readBytesWithin
 import android.provider.OpenableColumns
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,7 +56,7 @@ internal fun rememberFutaberMhtPickerLauncher(
                     // The size the provider reports is checked before anything is read, so a file that is too big is refused at once.
                     if (declaredSize > FUTABER_MHT_MAX_READ_BYTES) error(FUTABER_MHT_TOO_LARGE_MESSAGE)
                     if (declaredSize == 0L) error("ファイルが空です")
-                    val bytes = runInterruptible { open(context.contentResolver, uri) }?.use { input -> readMhtLimited(input, declaredSize, context.cacheDir) }
+                    val bytes = keepOpened<java.io.InputStream>(::closeOffTheCallersThread) { runInterruptible { open(context.contentResolver, uri)?.let(::keep) } }?.use { input -> readMhtLimited(input, declaredSize, context.cacheDir) }
                         ?: error("ファイルを読み込めませんでした")
                     ImageData(bytes, name.orEmpty().ifBlank { "thread.mht" })
                 }.getOrThrow()
@@ -70,7 +72,10 @@ internal fun rememberFutaberMhtPickerLauncher(
     }
     // A .mht is reported under several types (or none) depending on the files app, so any file is offered.
     return {
-        com.valoser.futacha.shared.mode.launchPickerOrReport(currentOnError.value) { launcher.launch(arrayOf("*/*")) }
+        com.valoser.futacha.shared.mode.launchPickerOrReport(currentOnError.value) {
+            // ALREADY_WAITING: the picker shows already; nothing of this screen was set.
+            val _ = launcher.launch(arrayOf("*/*"))
+        }
     }
 }
 

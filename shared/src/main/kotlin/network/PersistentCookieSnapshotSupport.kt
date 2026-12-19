@@ -1,11 +1,8 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.util.ReadLimitExceededException
-import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.AppDispatchers
-import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -13,20 +10,13 @@ import kotlinx.serialization.json.Json
 internal data class PersistentCookieSnapshotLoadResult(
     val cookies: List<StoredCookie>,
     val revision: Long,
-    val restoredFromBackup: Boolean
+    val restoredFromBackup: Boolean,
+    /** The file's [StoredCookieFile.version]: one newer than [PERSISTENT_COOKIE_FILE_VERSION] is never written over. */
+    val version: Int = PERSISTENT_COOKIE_FILE_VERSION,
 )
 
-internal suspend fun readPersistentCookieFileContent(
-    fileSystem: FileSystem,
-    path: String,
-    maxCookieFileBytes: Long,
-    logTag: String
-): String? {
-    return fileSystem.readStringWithin(path, maxCookieFileBytes).getOrElse { failure ->
-        if (failure is ReadLimitExceededException) Logger.w(logTag, "Skipping oversized cookie file '$path' (over $maxCookieFileBytes bytes)")
-        null
-    }
-}
+/** The version of the cookie file this app writes and reads. */
+internal const val PERSISTENT_COOKIE_FILE_VERSION = 1
 
 internal suspend fun decodePersistentCookieSnapshotOrNull(
     json: Json,
@@ -37,15 +27,16 @@ internal suspend fun decodePersistentCookieSnapshotOrNull(
 ): PersistentCookieSnapshotLoadResult? {
     return try {
         val parsed = withContext(AppDispatchers.parsing) {
-            json.decodeFromString<StoredCookieFile>(content)
+            json.decodeStored<StoredCookieFile>(content)
         }
         PersistentCookieSnapshotLoadResult(
             cookies = parsed.cookies,
             revision = normalizePersistentCookieSnapshotRevision(parsed.revision),
-            restoredFromBackup = isBackup
+            restoredFromBackup = isBackup,
+            version = parsed.version,
         )
     } catch (error: SerializationException) {
-        Logger.e(logTag, "Failed to parse cookie file at '$path': ${error.message}")
+        Logger.secretFailure(logTag, "Parsing the cookie file at '$path'", error)
         null
     }
 }
@@ -63,99 +54,3 @@ internal fun shouldPersistCookieSnapshotRevision(
 ): Boolean {
     return snapshotRevision > persistedRevision
 }
-
-internal suspend fun loadPersistentCookieSnapshot(
-    fileSystem: FileSystem,
-    storagePath: String,
-    json: Json,
-    maxCookieFileBytes: Long,
-    logTag: String
-): PersistentCookieSnapshotLoadResult? {
-    val primaryContent = readPersistentCookieFileContent(
-        fileSystem = fileSystem,
-        path = storagePath,
-        maxCookieFileBytes = maxCookieFileBytes,
-        logTag = logTag
-    ).orEmpty()
-    if (primaryContent.isNotBlank()) {
-        decodePersistentCookieSnapshotOrNull(
-            json = json,
-            content = primaryContent,
-            path = storagePath,
-            isBackup = false,
-            logTag = logTag
-        )?.let { return it }
-    }
-
-    val backupPath = "$storagePath.backup"
-    if (!fileSystem.exists(backupPath)) {
-        return null
-    }
-    val backupContent = readPersistentCookieFileContent(
-        fileSystem = fileSystem,
-        path = backupPath,
-        maxCookieFileBytes = maxCookieFileBytes,
-        logTag = logTag
-    ).orEmpty()
-    if (backupContent.isBlank()) {
-        return null
-    }
-    return decodePersistentCookieSnapshotOrNull(
-        json = json,
-        content = backupContent,
-        path = backupPath,
-        isBackup = true,
-        logTag = logTag
-    )
-}
-
-internal suspend fun persistPersistentCookieSnapshot(
-    fileSystem: FileSystem,
-    storagePath: String,
-    content: String,
-    maxCookieFileBytes: Long = 1_048_576L,
-    logTag: String
-) {
-    require(maxCookieFileBytes >= 0L) { "maxCookieFileBytes must be non-negative" }
-    require(content.encodeToByteArray().size.toLong() <= maxCookieFileBytes) {
-        "Cookie snapshot exceeds its permitted size"
-    }
-    val parentDir = storagePath.substringBeforeLast('/', "")
-    if (parentDir.isNotEmpty()) {
-        // Not made: the write below fails and is told.
-        val _ = fileSystem.createDirectory(parentDir)
-    }
-    val backupPath = "$storagePath.backup"
-    if (fileSystem.exists(storagePath)) {
-        val currentContent = fileSystem.readStringWithin(storagePath, maxCookieFileBytes).getOrElse { failure ->
-            if (failure is ReadLimitExceededException) Logger.w(logTag, "Skipped oversized cookie backup at '$storagePath'")
-            null
-        }
-        // Only a file that reads as cookies replaces the backup: a damaged one (restored from the backup at load)
-        // used to be copied over the good backup, and a failed write after it then left neither.
-        if (currentContent != null && currentContent.isNotBlank() && isReadableCookieFile(currentContent)) {
-            fileSystem.writeString(backupPath, currentContent)
-                .onFailure { error ->
-                    Logger.w(logTag, "Failed to create backup: ${error.message}")
-                }
-        }
-    }
-    fileSystem.writeString(storagePath, content)
-        .onFailure { error ->
-            Logger.e(logTag, "Failed to save cookie file: ${error.message}", error)
-        }
-        .getOrThrow()
-}
-
-
-private val cookieFileCheckJson = Json { ignoreUnknownKeys = true }
-
-private fun isReadableCookieFile(content: String): Boolean =
-    try {
-        val _ = cookieFileCheckJson.decodeFromString<StoredCookieFile>(content)
-        true
-    } catch (_: SerializationException) {
-        false
-    } catch (_: IllegalArgumentException) {
-        false
-    }

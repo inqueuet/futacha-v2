@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.classic.TabUpdate
+import com.valoser.futacha.shared.model.ThreadPresence
 import androidx.compose.runtime.remember
 import com.valoser.futacha.shared.classic.shownSiteTabs
 import androidx.compose.foundation.clickable
@@ -98,7 +100,8 @@ internal fun FutachaTabsDialog(
                             CatalogNewRepliesBadge(tab.unreadCount)
                         } },
                         leadingContent = { TextButton(enabled = !busy, onClick = { perform {
-                            toggleFutachaTabFavorite(features.store, tab.key)
+                            // Closed meanwhile (Gone): the list follows the store and no longer shows it.
+                            when (toggleFutachaTabFavorite(features.store, tab.key)) { TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit }
                         } }) { Text(if (tab.favorite) "★" else "☆") } },
                         trailingContent = { TextButton(enabled = !busy, onClick = { selected = tab; protect = true }) { Text("整理") } },
                         // may 1449250038: a long press opens the same 「タブを整理」 as the 整理 button.
@@ -151,7 +154,7 @@ internal fun FutachaTabsDialog(
                         TextButton(enabled = !busy, modifier = Modifier.testTag("futacha-tabs-close-dead-checked"),
                             onClick = { perform {
                                 val keys = futachaCheckedDeadTabCloseKeys({ features.store.tabs.first() }, protect) { url ->
-                                    repository.probeThreadGone(url)
+                                    repository.probeThread(url) == ThreadPresence.GONE
                                 }
                                 if (keys.isEmpty()) {
                                     message = "落ちたスレは見つかりませんでした"
@@ -198,31 +201,31 @@ internal fun futachaWatcherSubtitle(entry: ToshiakiExternalWatcherEntry): String
 internal const val FUTACHA_WATCHER_DELETE_ALL_CONFIRMATION =
     "巡回結果をすべて削除しますか？\nふたちゃ・としあき(仮)・ふたばー風で共有している結果が消えます。"
 
+/** The confirmation of "すべて削除" for the list shown: にじろぐ's rows go from にじろぐ, only the [count] shown. */
+internal fun futachaWatcherDeleteAllConfirmation(fromNijilog: Boolean, count: Int): String =
+    if (fromNijilog) "表示中のにじろぐ(仮)の結果 ${count}件を、にじろぐ(仮)から削除しますか？\n表示されていない結果は消えません。"
+    else FUTACHA_WATCHER_DELETE_ALL_CONFIRMATION
+
 @Composable
 private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: (ThreadHistoryEntry) -> Unit, onDismiss: () -> Unit) {
     val watcher = rememberCompatExternalWatcher(features.store)
+    val results = rememberPatrolResults(watcher)
     val scope = rememberCoroutineScope()
-    var snapshot by remember { mutableStateOf(ToshiakiExternalWatcherSnapshot()) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val snapshot = results.snapshot ?: ToshiakiExternalWatcherSnapshot()
     var managing by remember { mutableStateOf(false) }
-    var confirmDeleteAll by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
-    // Read again only when the watcher's own values change, not on every write of any setting (re-audit L30).
-    val watcherPreferences = remember(features.preferences) { features.preferences.filterKeys { it.startsWith("compat.watcher.") } }
-    LaunchedEffect(watcher, refresh, watcherPreferences) {
-        watcher.load().onSuccess { snapshot = it }.onFailure { message = it.message }
-    }
+    // The rows the confirmation names, as they were shown when it opened (a read since changes neither them nor the source).
+    var confirmDeleteAll by remember { mutableStateOf<Pair<Boolean, List<ShownPatrolResult>>?>(null) }
     FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("巡回結果") }, text = {
         Column {
             snapshot.message?.let { Text(it) }
-            message?.let { Text(it) }
+            results.notice?.let { Text(it) }
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
                 items(snapshot.entries.distinctBy { it.key }, key = { it.key }) { entry ->
                     ListItem(headlineContent = { Text(entry.title) },
                         supportingContent = { Text(futachaWatcherSubtitle(entry)) },
-                        trailingContent = { TextButton(onClick = { scope.launch {
-                            watcher.delete(entry.key).onFailure { message = it.message }; refresh++
-                        } }) { Text("削除") } },
+                        trailingContent = { entry.shown?.let { shown -> TextButton(onClick = { scope.launch {
+                            results.delete(shown) // its answer is shown from results.notice
+                        } }) { Text("削除") } } },
                         modifier = Modifier.clickable {
                             val parsed = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(entry.threadUrl)
                             if (parsed != null) {
@@ -236,19 +239,21 @@ private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: 
             }
             if (snapshot.entries.isEmpty()) Text("巡回管理からキーワードを登録できます")
             TextButton(onClick = { managing = true }) { Icon(Icons.Filled.Settings, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("巡回管理") }
-            TextButton(onClick = { refresh++ }) { Text("保存済み結果を再読込") }
-            TextButton(enabled = snapshot.entries.isNotEmpty(), onClick = { confirmDeleteAll = true }) { Text("すべて削除") }
+            TextButton(onClick = { results.reload() }) { Text("保存済み結果を再読込") }
+            TextButton(enabled = results.deletable.isNotEmpty(), onClick = {
+                confirmDeleteAll = snapshot.fromNijilog to results.deletable
+            }) { Text("すべて削除") }
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } }) }
-    if (confirmDeleteAll) FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { confirmDeleteAll = false },
-        title = { Text("巡回結果の削除") }, text = { Text(FUTACHA_WATCHER_DELETE_ALL_CONFIRMATION) },
+    confirmDeleteAll?.let { (fromNijilog, shown) -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { confirmDeleteAll = null },
+        title = { Text("巡回結果の削除") }, text = { Text(futachaWatcherDeleteAllConfirmation(fromNijilog, shown.size)) },
         confirmButton = { TextButton(onClick = {
-            confirmDeleteAll = false
-            scope.launch { watcher.deleteAll().onFailure { message = it.message }; refresh++ }
+            confirmDeleteAll = null
+            scope.launch { results.deleteShown(shown) } // its answer is shown from results.notice
         }) { Text("すべて削除する") } },
-        dismissButton = { TextButton(onClick = { confirmDeleteAll = false }) { Text("キャンセル") } }) }
+        dismissButton = { TextButton(onClick = { confirmDeleteAll = null }) { Text("キャンセル") } }) } }
     if (managing) FutachaAppLockAwareWindow { ToshiakiWatcherManager(features.store, features.repository,
-        onDismiss = { managing = false; refresh++ }, onResultsChanged = { refresh++ },
+        onDismiss = { managing = false; results.reload() }, onResultsChanged = { results.reload() },
         onOpenExternal = watcher::openManager,
         onOpenHelp = { managing = false; onDismiss(); features.openSettings("help") }) }
 }

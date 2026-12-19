@@ -125,8 +125,9 @@ class FutaberLogicRegressionTest {
             listOf("1" to "https://x/1.jpg", "2" to "https://x/2s.jpg", "4" to "https://x/4s.jpg"),
             futaberCatalogPhashCandidates(items)
         )
-        val many = (1..FUTABER_CATALOG_PHASH_MAX_CANDIDATES + 20).map { item(it.toString(), thumb = "https://x/$it.jpg") }
-        assertEquals(FUTABER_CATALOG_PHASH_MAX_CANDIDATES, futaberCatalogPhashCandidates(many).size)
+        // Every thread is a candidate: the limit is on fetches, applied after the known hashes (lookUpImagePhashes).
+        val many = (1..276).map { item(it.toString(), thumb = "https://x/$it.jpg") }
+        assertEquals(276, futaberCatalogPhashCandidates(many).size)
     }
 
     @Test fun aLookAlikeHashHidesItsThreadAndAFarOneDoesNot() {

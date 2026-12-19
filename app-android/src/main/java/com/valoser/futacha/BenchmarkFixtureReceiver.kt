@@ -4,12 +4,9 @@ import com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES
 import com.valoser.futacha.shared.util.readTextWithin
 import android.app.Activity
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import android.util.Log
+import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.site.compatBoardKey
@@ -41,7 +38,7 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
                 // R8-strict build and returns the report as the broadcast's data (am broadcast prints it). No file.
                 if (intent.getBooleanExtra(EXTRA_ROOM_PROBE, false)) {
                     val report = com.valoser.futacha.shared.state.room.compat.runFutachaDatabaseProbe(context)
-                    Log.i(TAG, report)
+                    Logger.i(TAG, report)
                     pendingResult.resultData = report
                     pendingResult.resultCode = Activity.RESULT_OK
                     return@Thread
@@ -53,7 +50,7 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
                 }
                 val targetProfile = parseBenchmarkFixtureProfile(intent.getStringExtra(EXTRA_PROFILE))
                 if (targetProfile == null) {
-                    Log.w(TAG, "Ignoring benchmark fixture request with an unknown profile")
+                    Logger.w(TAG, "Ignoring benchmark fixture request with an unknown profile")
                     return@Thread
                 }
                 val graph = dagger.hilt.android.EntryPointAccessors.fromApplication(
@@ -79,34 +76,17 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
                 }
                 pendingResult.resultCode = Activity.RESULT_OK
             } catch (error: Exception) {
-                Log.e(TAG, "Failed to seed the benchmark fixture", error)
+                Logger.e(TAG, "Failed to seed the benchmark fixture", error)
             } finally {
                 pendingResult.finish()
             }
         }.start()
     }
 
-    private fun restoreLauncherDefaults(context: Context) {
-        val packageManager = context.packageManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val settings = LAUNCHER_ALIASES.map { className ->
-                PackageManager.ComponentEnabledSetting(
-                    ComponentName(context.packageName, className),
-                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-                    PackageManager.DONT_KILL_APP
-                )
-            }
-            packageManager.setComponentEnabledSettings(settings)
-        } else {
-            LAUNCHER_ALIASES.forEach { className ->
-                packageManager.setComponentEnabledSetting(
-                    ComponentName(context.packageName, className),
-                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
-                    PackageManager.DONT_KILL_APP
-                )
-            }
-        }
-    }
+    private fun restoreLauncherDefaults(context: Context) =
+        com.valoser.futacha.shared.util.LauncherAliases.restoreDefaults(
+            com.valoser.futacha.shared.util.AndroidLauncherComponents(context.packageManager, context.packageName)
+        )
 
     private companion object {
         const val TAG = "BenchmarkFixture"
@@ -119,12 +99,6 @@ class BenchmarkFixtureReceiver : BroadcastReceiver() {
         const val EXTRA_LARGE_THREAD_POSTS = "largeThreadPosts"
         const val EXTRA_SECOND_TUTORIAL_THREAD = "secondTutorialThread"
 
-        val LAUNCHER_ALIASES = listOf(
-            "com.valoser.futacha.MainActivityAliasCurrent",
-            "com.valoser.futacha.MainActivityAliasClassic",
-            "com.valoser.futacha.MainActivityAliasMidnight",
-            "com.valoser.futacha.MainActivityAliasToshiakiCompat"
-        )
 
         val TUTORIAL_BOARD = BoardSummary(
             id = "t",

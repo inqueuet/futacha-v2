@@ -113,6 +113,16 @@ internal data class MosaicDocument(val regions: List<MosaicRegion> = emptyList()
         require(regions.sumOf { it.trajectory?.size?.toLong() ?: 0L } <= MosaicTrajectory.MAX_SAMPLES) { "追尾データの合計上限です。短い区間で追尾してください。" }
         require(regions.sumOf { it.masks.size.toLong() }<=MosaicMask.MAX_SAMPLES) { "輪郭データの上限です。短い区間で抽出してください。" }
     }
+    /**
+     * This document with its review confirmed, when [shownRegions] (the regions drawn on the frame on screen) are its
+     * regions; null when the masks changed since that frame was drawn, or nothing was analysed. The only place a review
+     * is confirmed: confirming whatever the newest edit was took the frame drawn before it as the one seen.
+     */
+    fun reviewConfirmed(shownRegions: List<MosaicRegion>): MosaicDocument? {
+        val current = review ?: return null
+        if (shownRegions != regions) return null
+        return copy(review = current.copy(confirmed = true))
+    }
     fun update(id: String, change: (MosaicRegion) -> MosaicRegion) = copy(regions = regions.map { if (it.id == id) it.carryEmptyMasksTo(change(it)) else it }, review = review?.copy(confirmed = false))
     /** One brush step on the region's mask at [timeUs]; unchanged when the region is absent or inactive there. */
     fun paintRegionMask(id: String, timeUs: Long, imageWidth: Int, imageHeight: Int,

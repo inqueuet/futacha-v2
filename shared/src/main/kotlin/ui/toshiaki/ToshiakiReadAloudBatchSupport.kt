@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.CLASSIC_URL_BODY_CHAR_CLASS
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.toCompatPlainText
@@ -19,7 +21,7 @@ internal data class ToshiakiReadAloudBatch(
 )
 
 // ASCII URL characters only: a full-width space or Japanese text after the URL is still read.
-private val toshiakiReadAloudUrlRegex = Regex("(?i)https?://$CLASSIC_URL_BODY_CHAR_CLASS+")
+private val toshiakiReadAloudUrlRegex = Regex("(?iu)https?://$CLASSIC_URL_BODY_CHAR_CLASS+")
 
 private val toshiakiReadAloudIgnoredPrefixes = listOf(
     "[",
@@ -103,7 +105,7 @@ internal fun buildCompatReadAloudBatch(
 }
 
 internal fun toshiakiReadAloudText(post: ClassicPostSnapshot): String =
-    com.valoser.futacha.shared.ui.board.aimogeHtmlForSpeech(post.messageHtml).toCompatPlainText()
+    postBodyHtmlFor(post.messageHtml, PostTextUse.SPOKEN).toCompatPlainText()
         .lineSequence()
         .map(String::trim)
         .filter { line ->

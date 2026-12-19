@@ -51,7 +51,8 @@ class ReadabilityArchitectureTest {
     }
 
     @Test fun auditIdsInCommentsDoNotGrow() {
-        val count = (shared + app).sumOf { auditIdsInComments(it.text) }
+        // Every module with production code (ProductionCode), 2026-12-18: the count read :shared and :app-android only.
+        val count = ProductionCode.files.sumOf { auditIdsInComments(it.text) }
         val recorded = File(root, "quality/audit-id-comments.txt").readLines()
             .first { it.isNotBlank() && !it.startsWith("#") }.trim().toInt()
         assertTrue(
@@ -66,6 +67,15 @@ class ReadabilityArchitectureTest {
         )
     }
 
+    /** Both forms are counted, and dates, words that only look like IDs, and code are not. */
+    @Test fun theCountFindsTheShortAndTheWordForms() {
+        assertEquals(1, auditIdsInComments("// The former pack is kept (audit 35)."))
+        assertEquals(1, auditIdsInComments("/** Audit 70: shipping builds do not look for the data. */"))
+        assertEquals(2, auditIdsInComments("// 監査4 and 再監査 3"))
+        assertEquals(1, auditIdsInComments("// While the data is replaced (L8)."))
+        assertEquals(0, auditIdsInComments("// An audit of 2026-11-20 found it; the R8 rules keep it.\nval audit5 = 1"))
+    }
+
     private companion object {
         // Full dates and month-day dates (12-07) are not IDs; plan items keep a one-digit tail or a letter (12-8, 12-S2).
         val date = Regex("""\b\d{4}-\d{2}-\d{2}\b|\b1[0-2]-[0-3]\d\b""")
@@ -76,8 +86,15 @@ class ReadabilityArchitectureTest {
         // Words that look like IDs but are not.
         val notIds = setOf("R8", "R18", "MP4", "H264", "H265", "V8", "X509", "A11", "W3C", "E2E", "I18N", "SHA1", "SHA256")
 
+        /**
+         * The word form of an audit number ("audit 35", "Audit 70", "監査4", "再監査 3"), 2026-12-18: the short IDs above
+         * did not count it, and a comment with one was added without failing anything.
+         */
+        val wordId = Regex("""(?i)\baudit\s*#?\d+|再?監査\s*\d+""")
+
         fun auditIdsInComments(text: String): Int = scan(text).comments.sumOf { comment ->
-            id.findAll(date.replace(comment, " ")).count { it.value !in notIds }
+            val undated = date.replace(comment, " ")
+            id.findAll(undated).count { it.value !in notIds } + wordId.findAll(undated).count()
         }
 
         fun blankCommentsAndStrings(text: String): String = scan(text).code

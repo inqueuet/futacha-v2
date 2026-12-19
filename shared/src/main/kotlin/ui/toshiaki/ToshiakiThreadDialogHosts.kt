@@ -7,6 +7,11 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.classic.TabReplyCount
+import com.valoser.futacha.shared.classic.ThreadSnapshotSave
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,6 +83,7 @@ import com.valoser.futacha.shared.classic.ClassicHeaderExtractionKind
 import com.valoser.futacha.shared.classic.classicPosterIdentity
 import com.valoser.futacha.shared.classic.ClassicHistoryEntry
 import com.valoser.futacha.shared.network.ArchiveSearchItem
+import com.valoser.futacha.shared.util.fieldEdit
 
 @Composable
 internal fun ToshiakiThreadScrollDialogHost(
@@ -128,6 +134,8 @@ internal fun ToshiakiThreadScrollDialogHost(
                         // Read the scroll position only inside the dialog content:
                         // reading it in the thread screen body recomposed the
                         // whole screen for every slider step.
+                        // Meant: the slider follows the list while the dialog is open (Lint's frequently changing value).
+                        @Suppress("FrequentlyChangingValue")
                         val currentIndex = listState.firstVisibleItemIndex.coerceIn(0, lastIndex)
                         Slider(
                             value = currentIndex.toFloat() / sliderDenominator.toFloat(),
@@ -193,7 +201,7 @@ internal fun ToshiakiReadAloudDialogHost(
             onSeek = { seekReadAloudCursor(it) },
             onSeekToVisible = { seekReadAloudCursor(visibleReadAloudIndex(), autoPlay = true) },
             onPlay = { startReadAloud() },
-            onPause = ::pauseReadAloud,
+            onPause = { pauseReadAloud() },
             onDismiss = { stopReadAloudByUser() }
         )
     }
@@ -278,12 +286,12 @@ internal fun ToshiakiThreadOtherMenuHost(
             scope = scope,
             onCheckUpdates = onCheckUpdates,
             onUndoClose = onUndoClose,
-            saveCompatPage = ::saveCompatPage,
-            scrollToNewRepliesOrBottom = ::scrollToNewRepliesOrBottom,
+            saveCompatPage = { saveCompatPage(it) },
+            scrollToNewRepliesOrBottom = { scrollToNewRepliesOrBottom() },
             startReadAloud = { startReadAloud() },
-            stopReadAloud = ::stopReadAloudByUser,
-            closeCurrentThread = ::closeCurrentThread,
-            launchStore = ::launchThreadStoreSafely,
+            stopReadAloud = { stopReadAloudByUser(it) },
+            closeCurrentThread = { closeCurrentThread() },
+            launchStore = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
             otherMenuRouteState = otherMenuRouteState,
             managedNgKindsState = managedNgKindsState,
             errorState = errorState,
@@ -396,7 +404,7 @@ internal fun ToshiakiPostContextMenuHost(
     listState: LazyListState,
     ngPostState: MutableState<ClassicPostSnapshot?>,
     onHeaderLongClickFn: (ClassicPostSnapshot) -> Unit,
-    onOpenPostWithText: (String, Boolean) -> Unit,
+    onOpenPostWithText: (String, com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement) -> Unit,
     outlivingWork: ToshiakiThreadOutlivingWork,
     preferences: Map<String, String>,
     quoteStackState: MutableState<List<ToshiakiQuoteFrame>>,
@@ -424,7 +432,7 @@ internal fun ToshiakiPostContextMenuHost(
             storedPostDeleteKey = storedPostDeleteKey,
             outlivingWork = outlivingWork,
             onOpenPostWithText = onOpenPostWithText,
-            onHeaderLongClick = ::onHeaderLongClick,
+            onHeaderLongClick = { onHeaderLongClick(it) },
             snapshotState = snapshotState,
             contextPostState = contextPostState,
             selectionStateHolder = selectionStateHolder,
@@ -549,7 +557,7 @@ internal fun ToshiakiThreadDeleteDialogHost(
                 Column {
                     TextField(
                         deletePassword,
-                        { deletePassword = it.take(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH) },
+                        { deletePassword = fieldEdit(deletePassword, it, TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH) },
                         singleLine = true,
                         label = { Text("削除キー") }
                     )
@@ -581,7 +589,12 @@ internal fun ToshiakiThreadDeleteDialogHost(
                                 }
                                 if (revised != null) {
                                     snapshot = revised
-                                    store.saveThreadSnapshot(revised)
+                                    // The deletion marks a post; the replies stay as they are.
+                                    when (store.saveThreadSnapshot(revised, TabReplyCount.Kept)) {
+                                        is ThreadSnapshotSave.Saved -> Unit
+                                        // A newer body is stored: the fresh load below shows the board's own.
+                                        is ThreadSnapshotSave.Stale -> Unit
+                                    }
                                 }
                                 outlivingWork.report(if (imageOnly) "画像削除を送信しました" else "削除を送信しました")
                                 // The reference client follows the deletion request with a
@@ -616,7 +629,7 @@ internal fun ToshiakiMediaContextMenuHost(
     mediaContextPostState: MutableState<ClassicPostSnapshot?>,
     mediaSaver: SingleMediaSaveService?,
     onSaveNotice: (String) -> Unit,
-    openSearchResultFn: (String, String) -> Unit,
+    searchUrlTargetFn: (ClassicPostSnapshot, ToshiakiImageSearchTarget) -> Unit,
     openUrl: (String) -> Unit,
     preferences: Map<String, String>,
     scope: CoroutineScope,
@@ -629,7 +642,6 @@ internal fun ToshiakiMediaContextMenuHost(
     withSaveDestination: ((SaveLocation?) -> Unit) -> Unit,
 ) {
     var mediaContextPost by dialogs.mediaContextPostState
-    fun openSearchResult(url: String, title: String): Unit = openSearchResultFn(url, title)
     fun searchAscii2d(post: ClassicPostSnapshot): Unit = searchAscii2dFn(post)
     fun searchFileTarget(post: ClassicPostSnapshot, target: ToshiakiImageSearchTarget): Unit = searchFileTargetFn(post, target)
     fun searchGoogle(post: ClassicPostSnapshot, mode: ToshiakiGoogleImageSearchMode = ToshiakiGoogleImageSearchMode.LEGACY): Unit = searchGoogleFn(post, mode)
@@ -648,10 +660,10 @@ internal fun ToshiakiMediaContextMenuHost(
             clipboard = clipboard,
             openUrl = openUrl,
             share = share,
-            searchGoogle = ::searchGoogle,
-            searchAscii2d = ::searchAscii2d,
-            searchFileTarget = ::searchFileTarget,
-            openSearchResult = ::openSearchResult,
+            searchGoogle = { post, mode -> searchGoogle(post, mode) },
+            searchAscii2d = { searchAscii2d(it) },
+            searchFileTarget = { post, target -> searchFileTarget(post, target) },
+            searchUrlTarget = searchUrlTargetFn,
             errorState = errorState,
             mediaContextPostState = mediaContextPostState,
             thumbnailReloadTokensState = thumbnailReloadTokensState,
@@ -679,7 +691,7 @@ internal fun ToshiakiImageNgRegistrationHost(
         val mediaUrl = resolveCompatViewerMediaUrl(post).orEmpty()
         ToshiakiImageNgRegistrationDialog(
             imageUrl = mediaUrl,
-            initialMemo = post.messageHtml.toCompatPlainText().take(MAX_COMPAT_NG_MEMO_CHARS),
+            initialMemo = postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText().cutText(MAX_COMPAT_NG_MEMO_CHARS),
             onDismiss = { imageNgRegistration = null },
             onRegister = { memo, localOnly ->
                 imageNgRegistration = null
@@ -720,25 +732,18 @@ internal fun ToshiakiImageNgRegistrationHost(
 internal fun ToshiakiAscii2dRegisterHost(
     dialogs: ToshiakiThreadDialogState,
     opening: ToshiakiThreadOpeningState,
-    launchThreadStoreSafelyFn: (String, String, suspend () -> Unit) -> Unit,
     store: ClassicStore,
 ) {
     var ascii2dRegisterPost by dialogs.ascii2dRegisterPostState
     var ascii2dRegistrationUrl by dialogs.ascii2dRegistrationUrlState
     var error by opening.errorState
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
     ascii2dRegisterPost?.let {
-        ToshiakiAscii2dRegistrationDialog(
+        ToshiakiAscii2dRegisterDialog(
+            store = store,
             initialEndpoint = ascii2dRegistrationUrl,
             onDismiss = { ascii2dRegisterPost = null },
-            onRegister = { endpoint ->
-                launchThreadStoreSafely("ascii2d preference persistence", "画像検索設定の保存に失敗しました") {
-                    store.savePreference(TOSHIAKI_ASCII2D_ENDPOINT_KEY, endpoint)
-                    store.savePreference(TOSHIAKI_ASCII2D_ENABLED_KEY, "ON")
-                }
-                ascii2dRegisterPost = null
-                error = "登録しました"
-            },
+            onRegistered = { ascii2dRegisterPost = null; error = "登録しました" },
+            onFailed = { failure -> error = failure.toCompatUserMessage("画像検索設定の保存に失敗しました") },
             onInvalid = { error = "アドレスが間違っています" }
         )
     }

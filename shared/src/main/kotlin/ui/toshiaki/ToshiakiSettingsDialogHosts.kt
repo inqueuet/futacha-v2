@@ -45,6 +45,7 @@ import kotlin.time.Clock
 import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.util.StateRef
 import coil3.ImageLoader
+import com.valoser.futacha.shared.util.fieldEdit
 
 @Composable
 internal fun ToshiakiSettingsPtmtDialogHost(
@@ -73,7 +74,7 @@ internal fun ToshiakiSettingsPtmtDialogHost(
                 ) {
                     TextField(
                         value = ptmtValue,
-                        onValueChange = { ptmtValue = it.take(2048) },
+                        onValueChange = { ptmtValue = fieldEdit(ptmtValue, it, 2048) },
                         label = { Text("ptmtクッキー") },
                         singleLine = true,
                         modifier = Modifier
@@ -90,7 +91,7 @@ internal fun ToshiakiSettingsPtmtDialogHost(
                     )
                     TextField(
                         value = ptmtCheck,
-                        onValueChange = { ptmtCheck = it.take(32) },
+                        onValueChange = { ptmtCheck = fieldEdit(ptmtCheck, it, 32) },
                         label = { Text("後悔しませんね？") },
                         singleLine = true,
                         modifier = Modifier
@@ -188,6 +189,7 @@ internal fun ToshiakiSettingsEditDialogHost(
     settingsStorage: ToshiakiSettingsStorageState,
     imageLoader: ImageLoader,
     launchSettingsSafelyFn: (androidx.compose.runtime.MutableState<Boolean>?, suspend () -> Unit) -> Unit,
+    saveShownSettingFn: (Set<String>, ToshiakiShownSetting, androidx.compose.runtime.MutableState<Boolean>?, ((Throwable) -> Unit)?, suspend () -> Unit) -> Unit,
     path: String,
     removableCacheAvailable: Boolean,
     savedValuesRef: StateRef<Map<String, String>>,
@@ -201,6 +203,14 @@ internal fun ToshiakiSettingsEditDialogHost(
     var savedValues by savedValuesRef
     var transientNotice by settingsStorage.transientNoticeState
     fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, block: suspend () -> Unit): Unit = launchSettingsSafelyFn(running, block)
+    /** Saves a setting the person changed; [shown] says how the screen shows it (see the settings screen). */
+    fun saveShownSetting(
+        keys: Set<String>,
+        shown: ToshiakiShownSetting,
+        running: androidx.compose.runtime.MutableState<Boolean>? = null,
+        tellFailure: ((Throwable) -> Unit)? = null,
+        save: suspend () -> Unit,
+    ): Unit = saveShownSettingFn(keys, shown, running, tellFailure, save)
     editingEntry?.let { entry ->
         // The dialog occupies the same Compose slot for every preference.
         // Key its scroll state by the actual preference so opening a short
@@ -265,8 +275,12 @@ internal fun ToshiakiSettingsEditDialogHost(
                                         ) {
                                             backgroundAlwaysNotice = entry
                                         }
-                                        launchSettingsSafely(ToshiakiSettingsWork.cacheLocationChange.takeIf { cacheLocationEntry }) {
-                                            runSuspendCatchingPreservingCancellation {
+                                        saveShownSetting(
+                                            setOf(classicPreferenceStorageKey(path, entry.preferenceKey)),
+                                            ToshiakiShownSetting.SavedValue(entry.preferenceKey),
+                                            running = ToshiakiSettingsWork.cacheLocationChange.takeIf { cacheLocationEntry },
+                                            tellFailure = { failure -> tell("設定の保存に失敗しました: ${failure.message.orEmpty()}") { infoDialog = it } },
+                                        ) {
                                                 applyCompatCacheLocationChange(
                                                     preferenceKey = entry.preferenceKey,
                                                     storedValue = storedValue,
@@ -283,9 +297,6 @@ internal fun ToshiakiSettingsEditDialogHost(
                                                         )
                                                     }
                                                 )
-                                            }.onFailure { failure ->
-                                                tell("設定の保存に失敗しました: ${failure.message.orEmpty()}") { infoDialog = it }
-                                            }
                                         }
                                     },
                                     onLongClick = {}

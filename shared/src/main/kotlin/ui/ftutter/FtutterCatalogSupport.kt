@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -110,7 +111,7 @@ internal fun ftutterIsImgB(boardUrl: String): Boolean {
 internal fun ftutterCatalogTitle(rawTitle: String?, boardUrl: String, settings: FtutterCatalogSettings): String {
     var title = rawTitle?.trim().orEmpty()
     if (title.startsWith("No.") && title.drop(3).all(Char::isDigit)) title = ""
-    if (settings.limitTitleLetters) title = title.take(settings.maxTitleLetters)
+    if (settings.limitTitleLetters) title = title.cutText(settings.maxTitleLetters)
     if (settings.kitaShorten) {
         val kita = if (ftutterIsImgB(boardUrl)) FTUTTER_KITA_IMG else FTUTTER_KITA_DEFAULT
         if (title == kita) title = FTUTTER_KITA_SHORT
@@ -131,22 +132,71 @@ internal fun ftutterThumbAspectRatio(width: Int?, height: Int?, settings: Ftutte
 }
 
 /** 非表示にしたスレのURL（原作の `hihyouji`）。https にそろえ、重複を除く。 */
-internal fun parseFtutterHiddenThreads(raw: String?): List<String> =
-    decodeFtutterList(raw).orEmpty().map(::ftutterCanonicalThreadUrl).filter { it.isNotEmpty() }.distinct()
+internal fun parseFtutterHiddenThreads(raw: String?): List<String> = readFtutterHiddenThreads(raw).items
 
-/** 原作どおり、その板のURLで始まる非表示記録のうち、取得したカタログに無いもの（落ちたスレ）を消す。 */
-internal fun ftutterPruneHiddenThreads(hidden: List<String>, boardUrl: String, loaded: List<CatalogItem>): List<String> {
+/**
+ * The hidden threads and whether every line read: a line that is no thread's address is left out (not whole), so the next
+ * change keeps the stored list aside. A thread's address is a Futaba thread (any host, `…/res/<n>.htm`) or an あいもげ
+ * thread, whether あいもげ is on or not (a thread of a site that is off is still a thread). Only blanks were left out before:
+ * "not a URL" read whole and took a row of the list for good.
+ */
+internal fun readFtutterHiddenThreads(raw: String?): com.valoser.futacha.shared.classic.StoredListRead<String> {
+    val lines = decodeFtutterList(raw).orEmpty().filter { it.isNotBlank() }
+    val decoded = lines.map(::ftutterCanonicalThreadUrl).filter(::isFtutterThreadAddress)
+    return com.valoser.futacha.shared.classic.storedListRead(lines.size, decoded, decoded.distinct())
+}
+
+private val FTUTTER_FUTABA_THREAD_ADDRESS = Regex("""https://[^\p{IsWhite_Space}/]+/(?:[^\p{IsWhite_Space}]*/)?res/\p{Nd}+\.html?""", RegexOption.IGNORE_CASE)
+
+/** A thread's address as the hidden list keeps it (already https): a Futaba thread on any host, or an あいもげ thread. */
+internal fun isFtutterThreadAddress(url: String): Boolean =
+    FTUTTER_FUTABA_THREAD_ADDRESS.matches(url) || com.valoser.futacha.shared.site.aimogeThreadShapeOf(url) != null
+
+/** The sorts that list every thread of the board (a count limit aside). Momentum and そうだね are not known to. */
+private val FTUTTER_WHOLE_BOARD_MODES = setOf(
+    com.valoser.futacha.shared.model.CatalogMode.Catalog, com.valoser.futacha.shared.model.CatalogMode.New,
+    com.valoser.futacha.shared.model.CatalogMode.Old, com.valoser.futacha.shared.model.CatalogMode.Many,
+    com.valoser.futacha.shared.model.CatalogMode.Few
+)
+
+/**
+ * The hidden records of this board that the loaded catalog does not list: the threads to ask the server about. None when the
+ * catalog could not have listed every thread: read in part ([page]'s warning), a sort not known to list the whole board, or
+ * as many threads as were asked for ([requestedCount], the rest may be alive past it).
+ */
+internal fun ftutterHiddenGoneCandidates(
+    hidden: List<String>,
+    boardUrl: String,
+    page: com.valoser.futacha.shared.model.CatalogPageContent,
+    mode: com.valoser.futacha.shared.model.CatalogMode,
+    requestedCount: Int,
+    loaded: List<CatalogItem>
+): List<String> {
+    val warning = page.parseWarning
+    if (warning.isTruncated || warning.skippedItemCount > 0 || mode !in FTUTTER_WHOLE_BOARD_MODES) return emptyList()
+    if (page.items.size >= com.valoser.futacha.shared.classic.classicCatalogFetchSettings(requestedCount).approximateThreadCount) return emptyList()
     val prefix = ftutterCanonicalThreadUrl(ftutterBoardBaseUrl(boardUrl))
-    val alive = loaded.map { ftutterCanonicalThreadUrl(it.threadUrl) }.toSet()
-    return hidden.filter { !it.startsWith(prefix) || it in alive }
+    val listed = (page.items + loaded).mapTo(HashSet()) { ftutterCanonicalThreadUrl(it.threadUrl) }
+    return hidden.filter { it.startsWith(prefix) && it !in listed }
 }
 
-/** 保存されている非表示の一覧[stored]から、この板で落ちたスレを除いた値。変わらなければ null（書かない）。 */
-internal fun ftutterPrunedHiddenValue(stored: String?, boardUrl: String, loaded: List<CatalogItem>): String? {
-    val hidden = parseFtutterHiddenThreads(stored)
-    val pruned = ftutterPruneHiddenThreads(hidden, boardUrl, loaded)
-    return if (pruned.size == hidden.size) null else encodeFtutterList(pruned)
+/**
+ * 落ちたスレの非表示の記録を消す（原作）。消すのはサーバーが「無い」と答えたスレだけ：カタログに無いだけでは消さない
+ * （読めなかったセル、件数の外、並び順の違いでもカタログに無い。原作は全部消していた）。
+ */
+internal fun ftutterPruneHiddenThreads(hidden: List<String>, gone: com.valoser.futacha.shared.classic.ConfirmedGoneThreads): List<String> =
+    hidden.filterNot { it in gone }
+
+/** 保存されている非表示の一覧[stored]から、[gone]のスレを除いた値。変わらなければ null（書かない）。 */
+internal fun ftutterPrunedHiddenValue(stored: String?, gone: com.valoser.futacha.shared.classic.ConfirmedGoneThreads): com.valoser.futacha.shared.classic.StoredRewrite? {
+    val read = readFtutterHiddenThreads(stored)
+    val pruned = ftutterPruneHiddenThreads(read.items, gone)
+    return if (pruned.size == read.items.size) null else com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(pruned))
 }
+
+/** At most this many hidden threads are asked about per catalog load, within [FTUTTER_HIDDEN_PROBE_TIMEOUT_MILLIS]. */
+internal const val FTUTTER_HIDDEN_PROBE_MAX = 16
+internal const val FTUTTER_HIDDEN_PROBE_TIMEOUT_MILLIS = 10_000L
 
 /**
  * NAV-02：ブラウザで開く・コピーするカタログのURL。ふたばは原作どおり `…/futaba.php?mode=cat`、

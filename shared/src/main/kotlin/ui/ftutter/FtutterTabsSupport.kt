@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -255,6 +256,8 @@ internal data class FtutterTabSettings(
     val tabOnTop: Boolean = false,
     val tabHeight: Int = 40,
     val tabWidth: Int = 60,
+    /** タブの大きさ: the whole strip at this size, on top of [tabHeight] and [tabWidth]. */
+    val tabScale: TabStripScale = TabStripScale.Standard,
     val backWhenNoTab: Boolean = true,
     val drawerSide: FtutterDrawerSide = FtutterDrawerSide.LEFT,
     val drawerOpenByDrag: Boolean = true,
@@ -270,6 +273,7 @@ internal fun parseFtutterTabSettings(p: Map<String, String>) = FtutterTabSetting
     tabOnTop = p.ftutterBool(FtutterKeys.TAB_ON_TOP, false),
     tabHeight = p.ftutterInt(FtutterKeys.TAB_HEIGHT, 40, TAB_SIZE_RANGE),
     tabWidth = p.ftutterInt(FtutterKeys.TAB_WIDTH, 60, TAB_SIZE_RANGE),
+    tabScale = TabStripScale.of(p[FtutterKeys.TAB_SCALE]),
     backWhenNoTab = p.ftutterBool(FtutterKeys.BACK_WHEN_NO_TAB, true),
     drawerSide = FtutterDrawerSide.fromStored(p[FtutterKeys.DRAWER_SIDE]?.trim()?.toIntOrNull()),
     drawerOpenByDrag = p.ftutterBool(FtutterKeys.DRAWER_OPEN_BY_DRAG, true),

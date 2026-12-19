@@ -1,13 +1,10 @@
 package com.valoser.futacha.shared.network
 
-import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.network.cookie.Cookie
 import com.valoser.futacha.shared.network.cookie.GMTDate
-import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -180,64 +177,9 @@ class PersistentCookieSupportTest {
         )
     }
 
-    @Test
-    fun snapshotHelpers_restoreFromBackupWhenPrimaryIsBroken() = kotlinx.coroutines.runBlocking {
-        val fileSystem = InMemoryFileSystem()
-        val json = Json { ignoreUnknownKeys = true; prettyPrint = false; encodeDefaults = true }
-        val snapshot = """{"version":1,"cookies":[{"name":"ok","value":"1","domain":"dec.2chan.net","path":"/"}]}"""
-
-        fileSystem.writeString("private/cookies/test.json", "{broken").getOrThrow()
-        fileSystem.writeString("private/cookies/test.json.backup", snapshot).getOrThrow()
-
-        val loaded = loadPersistentCookieSnapshot(
-            fileSystem = fileSystem,
-            storagePath = "private/cookies/test.json",
-            json = json,
-            maxCookieFileBytes = 1024L,
-            logTag = "PersistentCookieSupportTest"
-        )
-
-        assertNotNull(loaded)
-        assertTrue(loaded.restoredFromBackup)
-        assertEquals(listOf("ok"), loaded.cookies.map { it.name })
-    }
-
-    @Test
-    fun snapshotHelpers_persistSnapshotCreatesBackup() = kotlinx.coroutines.runBlocking {
-        val fileSystem = InMemoryFileSystem()
-        fileSystem.writeString("private/cookies/test.json", """{"version":1,"cookies":[]}""").getOrThrow()
-
-        persistPersistentCookieSnapshot(
-            fileSystem = fileSystem,
-            storagePath = "private/cookies/test.json",
-            content = """{"version":1,"cookies":[{"name":"next","value":"1","domain":"dec.2chan.net","path":"/"}]}""",
-            logTag = "PersistentCookieSupportTest"
-        )
-
-        assertEquals(
-            """{"version":1,"cookies":[]}""",
-            fileSystem.readString("private/cookies/test.json.backup").getOrThrow()
-        )
-        assertTrue(fileSystem.readString("private/cookies/test.json").getOrThrow().contains("next"))
-    }
-
-    /** A damaged file (the cookies came from the backup) never replaces the good backup. */
-    @Test
-    fun snapshotHelpers_aDamagedFileDoesNotReplaceTheGoodBackup() = kotlinx.coroutines.runBlocking {
-        val fileSystem = InMemoryFileSystem()
-        val good = """{"version":1,"cookies":[{"name":"ok","value":"1","domain":"dec.2chan.net","path":"/"}]}"""
-        fileSystem.writeString("private/cookies/test.json", "{broken").getOrThrow()
-        fileSystem.writeString("private/cookies/test.json.backup", good).getOrThrow()
-        val failingWrite = object : com.valoser.futacha.shared.util.FileSystem by fileSystem {
-            override suspend fun writeString(path: String, content: String): Result<Unit> =
-                if (path == "private/cookies/test.json") Result.failure(java.io.IOException("disk full"))
-                else fileSystem.writeString(path, content)
-        }
-        runCatching {
-            persistPersistentCookieSnapshot(failingWrite, "private/cookies/test.json", good, logTag = "PersistentCookieSupportTest")
-        }
-        assertEquals(good, fileSystem.readString("private/cookies/test.json.backup").getOrThrow())
-    }
+    // The two copies of the cookie file (the backup read when the primary is broken, a damaged file never written over
+    // a good copy) are CopiedFile's, tested in CopiedFileTest and PersistentCookieFileFaultTest. The backup no longer
+    // keeps the content from before each write: that brought deleted cookies back.
 
     @Test
     fun snapshotHelpers_revisionGateRejectsOlderOrSameRevision() {

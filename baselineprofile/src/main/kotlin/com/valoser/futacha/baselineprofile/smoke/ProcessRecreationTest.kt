@@ -24,9 +24,14 @@ import org.junit.runner.RunWith
  * (the task and saved state stay, as when the system reclaims the app), check with `pidof` that the process is gone,
  * start the app from its launcher alias and record what is on screen.
  *
- * The test fails only when the process could not be killed or the app does not come back. What came back is written
- * to the log (`futacha recreate|…`) for the table in docs/v2-phase12-result.md: it is today's behaviour, fixed as it
- * is, and "未確認" until the owner has looked at it.
+ * The recording journeys fail only when the process could not be killed or the app does not come back. What came back
+ * is written to the log (`futacha recreate|…`) for the table in docs/v2-phase12-result.md: it is today's behaviour,
+ * fixed as it is, and "未確認" until the owner has looked at it.
+ *
+ * The modes that keep a draft across the system reclaiming the process have their own required tests
+ * (`aDraftComesBackAfterTheSystemReclaims*`): there a form that does not open, a draft not written, a thread not back
+ * or a draft not there fails the test, where the recording journeys write false and go on. The system reclaiming the
+ * process (`am kill`: saved state stays) and a force-stop (saved state dropped, no draft promised) are separate tests.
  */
 @RunWith(AndroidJUnit4::class)
 class ProcessRecreationTest {
@@ -50,6 +55,36 @@ class ProcessRecreationTest {
 
     /** The one force-stop row: saved state is dropped too. */
     @Test fun forceStoppedFutacha() = recreate(FutachaProfile.FUTACHA, forceStop = true)
+
+    /** ふたちゃ keeps the draft for the reply form opened again after the system reclaimed the process. Required. */
+    @Test fun aDraftComesBackAfterTheSystemReclaimsFutacha() = draftMustComeBack(FutachaProfile.FUTACHA)
+
+    /** ふたばー風 keeps its form open with the draft after the system reclaimed the process. Required. */
+    @Test fun aDraftComesBackAfterTheSystemReclaimsFutaber() = draftMustComeBack(FutachaProfile.FUTABER)
+
+    private fun draftMustComeBack(profile: FutachaProfile) = smokeJourney(profile) { device ->
+        openTutorialThread(device, profile)
+        val draft = "smoke-kept-draft-${profile.name.lowercase()}"
+        // No runCatching here: a form that does not open fails the test.
+        openReplyFormField(device, profile).text = draft
+        device.waitForIdle()
+        check(device.wait(Until.hasObject(By.textContains(draft)), 3_000)) {
+            "${profile.name}: the draft is not in the form before the kill; visible=${visibleSemantics(device)}"
+        }
+        killAndRestart(device, forceStop = false)
+        // ふたばー風 comes back with its form open over the posts' text: the thread's own number then tells it. The
+        // number is read from the post's description (its shown text has zero-width spaces between the characters).
+        check(isTutorialThread(device) || device.hasObject(By.descContains(TUTORIAL_THREAD_NUMBER))) {
+            "${profile.name}: the thread did not come back; visible=${visibleSemantics(device)}"
+        }
+        val onScreen = device.wait(Until.hasObject(By.textContains(draft)), 3_000)
+        val inForm = onScreen || run {
+            openReplyFormField(device, profile)
+            device.wait(Until.hasObject(By.textContains(draft)), 5_000)
+        }
+        record(profile, false, "kept-draft", "onScreen=$onScreen inForm=$inForm")
+        check(inForm) { "${profile.name}: the draft did not come back after the kill; visible=${visibleSemantics(device)}" }
+    }
 
     private fun recreate(profile: FutachaProfile, forceStop: Boolean = false) = smokeJourney(profile) { device ->
         openTutorialThread(device, profile)
@@ -197,6 +232,9 @@ class ProcessRecreationTest {
         return Regex("""N\W?o\W?\.\W?((?:\d\W?){6,})""").findAll(dump.replace("​", ""))
             .mapNotNull { it.groupValues[1].filter(Char::isDigit).toLongOrNull() }.toSet()
     }
+
+    /** The tutorial thread's opening post number, shown only in that thread. */
+    private val TUTORIAL_THREAD_NUMBER = "No.1364612020"
 
     private fun isTutorialThread(device: UiDevice): Boolean =
         device.hasObject(By.textContains("ここは操作を試すサンプル板です")) || device.hasObject(By.textContains("テスト1"))

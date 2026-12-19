@@ -71,6 +71,38 @@ class OutsideDocumentsTest {
         }
     }
 
+    /**
+     * A provider that never tells a type frees the caller at the limit (null, as "no type told"), on the clock; its
+     * worker keeps its place until the provider answers, then gives it back.
+     */
+    @Test fun aTypeNotToldEndsWithinItsLimitAndItsPlaceComesBack() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        Robolectric.setupContentProvider(StuckProvider::class.java, StuckProvider.AUTHORITY)
+        StuckProvider.stuckAt = "type"
+        StuckProvider.release = CountDownLatch(1)
+        val before = outsideCallsInFlight()
+        try {
+            val began = System.nanoTime()
+            // The outer limit only keeps the test from hanging when the inner one is missing: that shows as too long.
+            val type = runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(3_000) {
+                    outsideType(context.contentResolver, Uri.parse("content://${StuckProvider.AUTHORITY}/a.jpg"), waitMillis = 300)
+                }
+            }
+            val tookMillis = (System.nanoTime() - began) / 1_000_000
+            assertNull(type)
+            assertTrue(tookMillis in 300..1_500, "took $tookMillis ms")
+            assertEquals(before + 1, outsideCallsInFlight(), "the stuck worker holds its place")
+        } finally {
+            StuckProvider.release.countDown()
+        }
+        val until = System.nanoTime() + 5_000_000_000
+        while (outsideCallsInFlight() != before && System.nanoTime() < until) Thread.sleep(10)
+        assertEquals(before, outsideCallsInFlight())
+        StuckProvider.stuckAt = "query"
+        assertEquals("image/jpeg", runBlocking { outsideType(context.contentResolver, Uri.parse("content://${StuckProvider.AUTHORITY}/a.jpg")) })
+    }
+
     @Test fun aLateAnswerIsReleasedNotLost() = runBlocking {
         val answer = CountDownLatch(1)
         val released = CopyOnWriteArrayList<String>()
@@ -111,10 +143,10 @@ class OutsideDocumentsTest {
     @Test fun nothingRunsOnTheCallersThread() {
         val caller = Executors.newSingleThreadExecutor { Thread(it, "caller-thread") }
         try {
-            val worker = runBlocking(caller.asCoroutineDispatcher()) { outsideCall { Thread.currentThread().name } }.getOrThrow()
+            val worker = runBlocking(caller.asCoroutineDispatcher()) { outsideCall { currentThreadName() } }.getOrThrow()
             // Thread names carry the coroutine's name in debug runs ("caller-thread @coroutine#1").
             assertTrue(!worker.startsWith("caller-thread"), "the work ran on $worker")
-            val waited = runBlocking(caller.asCoroutineDispatcher()) { outsideWork { Thread.currentThread().name } }.getOrThrow()
+            val waited = runBlocking(caller.asCoroutineDispatcher()) { outsideWork { currentThreadName() } }.getOrThrow()
             // The waiting form runs where its caller is (the pickers call it on the IO dispatcher).
             assertTrue(waited.startsWith("caller-thread"), "the waiting form ran on $waited")
         } finally {
@@ -164,7 +196,7 @@ class OutsideDocumentsTest {
                 val closes = CopyOnWriteArrayList<String>()
                 val closed = CountDownLatch(1)
                 val slowClose = Closeable {
-                    closes += Thread.currentThread().name
+                    closes += currentThreadName()
                     Thread.sleep(400)
                     closed.countDown()
                 }
@@ -316,7 +348,7 @@ private fun awaitIgnoringInterrupts(latch: CountDownLatch) {
     if (interrupted) Thread.currentThread().interrupt()
 }
 
-/** A provider that stops answering at [stuckAt] ("query", "open" or "read") until [release]. */
+/** A provider that stops answering at [stuckAt] ("query", "open", "read" or "type") until [release]. */
 class StuckProvider : ContentProvider() {
     companion object {
         const val AUTHORITY = "test.stuck.documents"
@@ -349,7 +381,10 @@ class StuckProvider : ContentProvider() {
         return readEnd
     }
 
-    override fun getType(uri: Uri) = "image/jpeg"
+    override fun getType(uri: Uri): String {
+        if (stuckAt == "type") awaitIgnoringInterrupts(release)
+        return "image/jpeg"
+    }
     override fun insert(uri: Uri, values: ContentValues?) = null
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0

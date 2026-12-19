@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.layout.Column
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.*
@@ -90,7 +91,7 @@ internal suspend fun registerFutachaImageNgRule(
         }
     }
     check(store.upsertNgRule(ClassicNgRule(classicNgRuleId(kind, targetScope, hash), kind,
-        targetScope, hash, Clock.System.now().toEpochMilliseconds(), imageUrl, memo.take(300)))) {
+        targetScope, hash, Clock.System.now().toEpochMilliseconds(), imageUrl, memo.cutText(300)))) {
         "適用先が削除されたため登録できませんでした"
     }
 }

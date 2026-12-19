@@ -74,9 +74,12 @@ class SharedTabRestoreLimitTest {
         assertEquals(0, store.tabs.first().size)
     }
 
-    @Test fun theLimitStopsAtTheLargestValueAndTheRestIsTrimmedAsBefore() = withStore { store ->
-        store.restore(backupOf((1..1_000).map { tab(it) }))
+    @Test fun theLimitStopsAtTheLargestValueAndPastItTheRestoreIsRefused() = withStore { store ->
+        store.restore(backupOf((1..CLASSIC_SHARED_TAB_LIMIT_MAX).map { tab(it) }))
         assertEquals("$CLASSIC_SHARED_TAB_LIMIT_MAX", store.loadPreference(CLASSIC_SHARED_TAB_LIMIT_KEY))
-        assertEquals(1_000 - (1_000 - CLASSIC_SHARED_TAB_LIMIT_MAX * 9 / 10), store.tabs.first().size)
+        assertEquals(CLASSIC_SHARED_TAB_LIMIT_MAX, store.tabs.first().size, "every tab of the file is kept")
+        // Ten more than the largest limit keeps: refused whole, the tabs and the limit as they were.
+        kotlin.test.assertFailsWith<ClassicRestoreRefusedException> { store.restore(backupOf((2_001..2_010).map { tab(it) })) }
+        assertEquals(CLASSIC_SHARED_TAB_LIMIT_MAX, store.tabs.first().size)
     }
 }

@@ -11,34 +11,45 @@ import kotlinx.coroutines.cancelAndJoin
  * is open and is dropped after, so nothing builds up with every key ever used.
  */
 internal class KeyedGenerations<K : Any> {
-    private class Entry {
+    // Opened only in a scoped form (withTicket, track): no hand-written close (2026-12-15).
+    internal class Entry {
         var generation = 0L
         var open = 0
         val jobs = LinkedHashMap<Job, Long>()
     }
 
-    /** One request: the key and the generation it opened. [close] it when done (jobs close by finishing). */
-    inner class Ticket internal constructor(val key: K, val generation: Long) {
-        // The key's record stays while this request is open (it counts in [Entry.open]).
-        private val entry: Entry get() = entries.getValue(key)
-
-        /** Whether no request of the key was opened after this one. */
-        fun isCurrent(): Boolean = synchronized(entries) { entry.generation == generation }
-
-        fun close() = synchronized(entries) {
-            val entry = entry
-            entry.open -= 1
-            dropIfIdle(key, entry)
-        }
+    /**
+     * One request: the key and the generation it opened, in the key's record it opened it in. Made only by [withTicket]
+     * (closed when its block ends) and [track] (closed when the job ends), so it is given back once whatever happens.
+     */
+    inner class Ticket internal constructor(val key: K, val generation: Long, private val entry: Entry) {
+        // Closed once: a second close never takes another request's place in the record.
+        private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
 
         /**
-         * Notes [job] as work of this request, closing it when the job ends. Give a job not started yet and start it
-         * after this, so it is never running unnoted.
+         * Whether this request is open and no request of the key was opened after it. A closed ticket is never current
+         * again, also when its key's record was dropped and made anew (its generations start over).
          */
-        fun own(job: Job) {
+        fun isCurrent(): Boolean = synchronized(entries) {
+            !closed.get() && entries[key] === entry && entry.generation == generation
+        }
+
+        internal fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            synchronized(entries) {
+                entry.open -= 1
+                dropIfIdle(key, entry)
+            }
+        }
+
+        /** Notes [job] as work of this request, closing it when the job ends. */
+        internal fun own(job: Job) {
             synchronized(entries) { entry.jobs[job] = generation }
             job.invokeOnCompletion {
-                synchronized(entries) { entry.jobs.remove(job) }
+                synchronized(entries) {
+                    entry.jobs.remove(job)
+                    dropIfIdle(key, entry)
+                }
                 close()
             }
         }
@@ -54,12 +65,32 @@ internal class KeyedGenerations<K : Any> {
     private val locks = KeyedMutex<K>()
 
     /** Opens a new generation of [key]: every request opened before it is now older. */
-    fun open(key: K): Ticket = synchronized(entries) {
+    private fun open(key: K): Ticket = synchronized(entries) {
         val entry = entries.getOrPut(key) { Entry() }
         entry.generation += 1
         entry.open += 1
-        Ticket(key, entry.generation)
+        Ticket(key, entry.generation, entry)
     }
+
+    /** Runs [block] as a new request of [key], given back when the block ends (a failure and a cancel included). */
+    inline fun <T> withTicket(key: K, block: (Ticket) -> T): T {
+        val ticket = openForScope(key)
+        try {
+            return block(ticket)
+        } finally {
+            ticket.closeForScope()
+        }
+    }
+
+    /**
+     * Notes [job] as a new request of [key], given back when the job ends. Give a job not started yet and start it
+     * after this, so it is never running unnoted.
+     */
+    fun track(key: K, job: Job) = open(key).own(job)
+
+    @PublishedApi internal fun openForScope(key: K): Ticket = open(key)
+
+    @PublishedApi internal fun Ticket.closeForScope() = close()
 
     /** Runs [block] holding [key]'s lock (work and removals of one key take turns). */
     suspend fun <T> withLock(key: K, block: suspend () -> T): T = locks.withLock(key, block)

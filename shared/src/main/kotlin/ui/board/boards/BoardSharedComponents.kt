@@ -5,7 +5,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 
-private val SAIDANE_LABEL_TRAILING_COUNT_REGEX = Regex("(\\d+)$")
+private val SAIDANE_LABEL_TRAILING_COUNT_REGEX = Regex("(\\p{Nd}+)$")
 
 /**
  * Helper function to increment "そうだねx{count}" label

@@ -31,7 +31,7 @@ class AndroidInAppUpdateControllerInstrumentedTest {
     @Before
     fun setUp() {
         fakeUpdateManager = FakeAppUpdateManager(rule.activity)
-        controller = AndroidInAppUpdateController(
+        controller = AndroidInAppUpdateController.forActivity(
             activity = rule.activity,
             onFlexibleUpdateDownloaded = { flexibleDownloadObserved.set(true) },
             onFlexibleUpdateCompletionFailed = {},
@@ -129,7 +129,7 @@ class AndroidInAppUpdateControllerInstrumentedTest {
         val slowManager = object : com.google.android.play.core.appupdate.AppUpdateManager by fakeUpdateManager {
             override fun getAppUpdateInfo() = gate.task
         }
-        val stale = AndroidInAppUpdateController(
+        val stale = AndroidInAppUpdateController.forActivity(
             activity = rule.activity,
             onFlexibleUpdateDownloaded = {},
             onFlexibleUpdateCompletionFailed = {},

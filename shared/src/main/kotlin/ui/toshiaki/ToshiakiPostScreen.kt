@@ -6,6 +6,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
@@ -79,12 +81,14 @@ import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import com.valoser.futacha.shared.state.classicstore.deleteCompatPostAttachment
 import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.restoreCompatDraftAttachment
 import com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES
 import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.util.StateRef
+import com.valoser.futacha.shared.util.fieldEdit
 
 internal val toshiakiSecondaryPostNumberRegex = Regex("[0-9]+")
-internal val toshiakiSecondarySageTokenRegex = Regex("(^|\\s)sage($|\\s)", RegexOption.IGNORE_CASE)
+internal val toshiakiSecondarySageTokenRegex = Regex("(^|\\p{IsWhite_Space})sage($|\\p{IsWhite_Space})", RegexOption.IGNORE_CASE)
 internal const val TOSHIAKI_POST_NAME_MAX_CHARS = 100
 internal const val TOSHIAKI_POST_EMAIL_MAX_CHARS = 100
 internal const val TOSHIAKI_POST_SUBJECT_MAX_CHARS = 100
@@ -96,7 +100,9 @@ internal const val TOSHIAKI_POST_COMMENT_MAX_CHARS = 10_000
  * out like the short notices.
  */
 internal fun toshiakiPostFailureMessage(error: Throwable, isBuild: Boolean): String =
-    error.message?.takeIf { it.isNotBlank() } ?: if (isBuild) "スレッドを立てられませんでした" else "投稿できませんでした"
+    com.valoser.futacha.shared.ui.board.postFailureMessage(error) { refused ->
+        refused.message?.takeIf { it.isNotBlank() } ?: if (isBuild) "スレッドを立てられませんでした" else "投稿できませんでした"
+    }
 
 @Suppress("UNUSED_PARAMETER")
 internal fun applyCompatMailPreset(email: String, preset: String, isBuild: Boolean): String = when (preset) {
@@ -190,14 +196,14 @@ fun ToshiakiUpsUploadDialog(
                 Text(fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TextField(
                     value = comment,
-                    onValueChange = { onCommentChange(it.take(TOSHIAKI_POST_COMMENT_MAX_CHARS)) },
+                    onValueChange = { onCommentChange(fieldEdit(comment, it, TOSHIAKI_POST_COMMENT_MAX_CHARS)) },
                     label = { Text("コメント") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().focusRequester(commentFocusRequester)
                 )
                 TextField(
                     value = deleteKey,
-                    onValueChange = { onDeleteKeyChange(it.take(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH)) },
+                    onValueChange = { onDeleteKeyChange(fieldEdit(deleteKey, it, TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH)) },
                     label = { Text("削除キー") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -325,7 +331,7 @@ internal fun ToshiakiPostScreen(
         restoringDraft: Boolean = false
     ) {
         if (!restoringDraft) editedDraftFields.add(ToshiakiPostDraftField.COMMENT)
-        val limitedText = text.take(TOSHIAKI_POST_COMMENT_MAX_CHARS)
+        val limitedText = text.cutText(TOSHIAKI_POST_COMMENT_MAX_CHARS)
         commentState.edit {
             replace(0, length, limitedText)
             this.selection = TextRange(
@@ -383,50 +389,83 @@ internal fun ToshiakiPostScreen(
     // These read the form's state (commentState, not the composed comment): the writer run as the screen closes
     // was made in an earlier composition (L52).
     fun hasDraft(): Boolean = name.isNotEmpty() || email.isNotEmpty() || subject.isNotEmpty() ||
-        commentState.text.isNotEmpty() || deleteKey.isNotEmpty() || attachment != null
+        commentState.text.isNotEmpty() || deleteKey.isNotEmpty() || attachment != null || attachmentLocator != null
+
+    fun formDraft(now: Long) = ClassicReplyDraft(
+        tabKey = if (isBuild) board.key else tab.key,
+        name = name,
+        email = email,
+        subject = subject,
+        comment = commentState.text.toString(),
+        attachmentUri = attachmentLocator,
+        attachmentIsHandwriting = attachment?.isHandwriting == true,
+        deleteKey = deleteKey,
+        updatedAtEpochMillis = now
+    )
+
+    suspend fun saveDraftRow(draft: ClassicReplyDraft) {
+        if (isBuild) store.saveBuildDraft(draft.asBuildDraft(board.key)) else store.saveDraft(draft.copy(tabKey = tab.key))
+    }
 
     suspend fun persistCurrentDraftOrDelete() {
         if (hasDraft()) {
-            val now = Clock.System.now().toEpochMilliseconds()
-            if (isBuild) {
-                store.saveBuildDraft(
-                    ClassicBuildDraft(
-                        boardKey = board.key,
-                        name = name,
-                        email = email,
-                        subject = subject,
-                        comment = commentState.text.toString(),
-                        attachmentUri = attachmentLocator,
-                        attachmentIsHandwriting = attachment?.isHandwriting == true,
-                        deleteKey = deleteKey,
-                        updatedAtEpochMillis = now
-                    )
-                )
-            } else {
-                store.saveDraft(
-                    ClassicReplyDraft(
-                        tabKey = tab.key,
-                        name = name,
-                        email = email,
-                        subject = subject,
-                        comment = commentState.text.toString(),
-                        attachmentUri = attachmentLocator,
-                        attachmentIsHandwriting = attachment?.isHandwriting == true,
-                        deleteKey = deleteKey,
-                        updatedAtEpochMillis = now
-                    )
-                )
-            }
+            saveDraftRow(formDraft(Clock.System.now().toEpochMilliseconds()))
         } else {
             if (isBuild) store.deleteBuildDraft(board.key) else store.deleteDraft(tab.key)
         }
     }
 
-    // After a draft that could not be read, what the user typed is saved, but an empty form deletes nothing: the
-    // stored draft may still be there (L51).
+    // The attachment files the form no longer uses go only once a draft without them is saved (ToshiakiRetiredAttachments).
+    val retiredAttachments = remember(ownerKey, fileSystem) {
+        ToshiakiRetiredAttachments { locator ->
+            val files = fileSystem
+            if (files != null) {
+                deleteCompatPostAttachment(files, locator, deleteContainer = true)
+                    .onFailure { Logger.w("CompatPost", "Could not remove an attachment the form no longer uses") }
+            }
+        }
+    }
+
+    // After a draft that could not be read, only the fields the person edited go over what is stored now, read again
+    // as it is saved; still unreadable, nothing is saved, and an empty form deletes nothing (L51). Before, every field of
+    // the form was written, and the body and picture not read were lost. Once a draft is saved, the attachments it no
+    // longer names go.
+    suspend fun persistEditedFieldsOverStored(): Boolean {
+        val stored = runSuspendCatchingPreservingCancellation {
+            if (isBuild) store.loadBuildDraft(board.key)?.asReplyDraft(board.key) else store.loadDraft(tab.key)
+        }.getOrElse { failure ->
+            Logger.e("CompatPost", "The draft could not be read again; nothing was saved over it", failure)
+            return false
+        }
+        val merged = toshiakiDraftOverUnreadStored(stored, formDraft(Clock.System.now().toEpochMilliseconds()), editedDraftFields)
+        if (!merged.holdsAnything()) return false
+        saveDraftRow(merged)
+        // The stored draft is known now: the form takes the merged one, and later saves are the usual ones.
+        name = merged.name
+        email = merged.email
+        subject = merged.subject
+        if (merged.comment != commentState.text.toString()) replaceComment(merged.comment, TextRange(merged.comment.length), restoringDraft = true)
+        deleteKey = merged.deleteKey
+        if (ToshiakiPostDraftField.ATTACHMENT !in editedDraftFields) {
+            attachmentLocator = merged.attachmentUri
+            attachment = merged.attachmentUri?.let { locator ->
+                fileSystem?.let { restoreCompatDraftAttachment(it, locator, merged.attachmentIsHandwriting) }
+            }
+        }
+        initialDraft = merged
+        draftLoadFailed = false
+        draftLoaded = true
+        return true
+    }
+
     suspend fun persistDraftOfThisForm() {
-        if (draftLoaded) persistCurrentDraftOrDelete()
-        else if (draftLoadFailed && editedDraftFields.isNotEmpty() && hasDraft()) persistCurrentDraftOrDelete()
+        retiredAttachments.saveDraft(named = attachmentLocator, current = { attachmentLocator }) {
+            when {
+                draftLoaded -> { persistCurrentDraftOrDelete(); true }
+                draftLoadFailed && editedDraftFields.isNotEmpty() -> persistEditedFieldsOverStored()
+                else -> false
+            }
+        }
     }
 
     val postingInFlight = com.valoser.futacha.shared.ui.LocalPostingInFlight.current
@@ -464,7 +503,7 @@ internal fun ToshiakiPostScreen(
         keyboard = keyboard,
         postSending = postSending,
         ownerKey = ownerKey,
-        replaceCommentFn = ::replaceComment,
+        replaceCommentFn = { text, selection, restoringDraft -> replaceComment(text, selection, restoringDraft) },
         store = store,
         storedDeleteKey = storedDeleteKey,
         tab = tab,
@@ -507,34 +546,27 @@ internal fun ToshiakiPostScreen(
     // As the app's own notices: a long one stays longer, and the time runs only while the app is unlocked (L51: every
     // notice went after 2.5 seconds, also behind the lock screen).
     val isAppUnlocked = com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
-    LaunchedEffect(message, isAppUnlocked) {
-        val shownMessage = message ?: return@LaunchedEffect
-        if (!isAppUnlocked) return@LaunchedEffect
-        delay(toshiakiAppNoticeMillis(shownMessage))
-        if (message == shownMessage) message = null
-    }
+    with(postSending.messageState) { EndsAfter(running = isAppUnlocked) { toshiakiAppNoticeMillis(it) } }
 
     fun leave() {
         keyboard?.hide()
         onBack()
     }
 
-    // Each attachment is kept in a folder of its own, which goes with it (L64: empty folders were left behind).
-    fun clearAttachment(deleteContainer: Boolean = true) {
+    // Each attachment is kept in a folder of its own, which goes with it (L64: empty folders were left behind), once a
+    // draft without it is saved.
+    fun clearAttachment() {
         editedDraftFields.add(ToshiakiPostDraftField.ATTACHMENT)
-        val locator = attachmentLocator
+        retiredAttachments.retire(attachmentLocator)
         attachmentLocator = null
         attachment = null
-        if (fileSystem != null && locator != null) {
-            launchScreenAction {
-                deleteCompatPostAttachment(fileSystem, locator, deleteContainer).onFailure { error ->
-                    message = "添付ファイルを削除できませんでした: ${error.message.orEmpty()}"
-                }
-            }
-        }
     }
 
-    fun persistAcceptedAttachment(selected: SanitizedAttachment, pick: Int = attachmentWork.newPick()) {
+    fun persistAcceptedAttachment(
+        selected: SanitizedAttachment,
+        pick: Int = attachmentWork.newPick(),
+        onKept: (String) -> Unit = {},
+    ) {
         // Gemini 12-07 r2 R2-M04: a choice made after this one is the attachment, whichever finishes first.
         if (!attachmentWork.isLatest(pick)) return
         val localFileSystem = fileSystem
@@ -544,7 +576,6 @@ internal fun ToshiakiPostScreen(
             attachment = selected
             return
         }
-        val previousLocator = attachmentLocator
         attachmentWork.begin()
         // Kept on even when the screen closes meanwhile; the draft written then waits for it (L52).
         attachmentSave[0] = (lastingScope ?: scope).launchCompatScreenAction("CompatPost", { failure ->
@@ -559,11 +590,13 @@ internal fun ToshiakiPostScreen(
                         return@onSuccess
                     }
                     editedDraftFields.add(ToshiakiPostDraftField.ATTACHMENT)
+                    // The new file exists before the form names it; the one it replaces goes after the next draft.
+                    val replaced = attachmentLocator
                     attachmentLocator = persistedLocator
                     attachment = selected
-                    if (previousLocator != null && previousLocator != persistedLocator) {
-                        deleteCompatPostAttachment(localFileSystem, previousLocator, deleteContainer = true)
-                    }
+                    retiredAttachments.named(persistedLocator)
+                    if (replaced != persistedLocator) retiredAttachments.retire(replaced)
+                    onKept(persistedLocator)
                 }
                 .onFailure { error ->
                     message = "添付ファイルを一時保存できませんでした: ${error.message.orEmpty()}"
@@ -660,10 +693,19 @@ internal fun ToshiakiPostScreen(
     }
 
     val clipboardPaste = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
-        onImage = ::acceptAttachment, onError = { message = it }
+        onImage = { acceptAttachment(it) }, onError = { message = it }
     )
+    // The one check of "the form is at work" for every command (ToshiakiPostCommands) and the paste of the pickers.
+    fun postBusy(): Boolean = sending || attachmentWork.busy || upsUploadInProgress || clipboardPaste.busy || openingHelp
+    // Reset, discard and send start the form over: work asked for before (the network info) writes nothing into it,
+    // and an attachment chosen before is not put back.
+    val rounds = remember(ownerKey) { ToshiakiPostRounds() }
+    fun startFormOver(): Int {
+        rounds.startOver()
+        return attachmentWork.newPick()
+    }
     fun pasteImage() {
-        if (sending || attachmentWork.busy || upsUploadInProgress || clipboardPaste.busy) return
+        if (postBusy()) return
         if (!isBuild && !postingCapabilities.replyAttachmentsAllowed) {
             message = "この板の返信は通常の添付に対応していません。お手書きはお絵描きから選択できます"
         } else clipboardPaste.paste()
@@ -710,30 +752,30 @@ internal fun ToshiakiPostScreen(
         preference = AttachmentPickerPreference.COMPAT_REFERENCE_GET_CONTENT,
         mimeType = "*/*",
         maxBytes = POST_ATTACHMENT_MAX_BYTES,
-        onImageSelected = ::acceptAttachment,
+        onImageSelected = { acceptAttachment(it) },
         onSelectionError = { message = it },
-        onPasteImage = ::pasteImage
+        onPasteImage = { pasteImage() }
     )
     val launchAttachmentChooser = rememberAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.ALWAYS_ASK,
         mimeType = "*/*",
         maxBytes = POST_ATTACHMENT_MAX_BYTES,
-        onImageSelected = ::acceptAttachment,
+        onImageSelected = { acceptAttachment(it) },
         onSelectionError = { message = it },
-        onPasteImage = ::pasteImage
+        onPasteImage = { pasteImage() }
     )
     val launchUpsPicker = rememberAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.COMPAT_REFERENCE_GET_CONTENT,
         mimeType = "*/*",
         maxBytes = TOSHIAKI_UPS_PICKER_MAX_BYTES,
-        onImageSelected = ::acceptUpsAttachment,
+        onImageSelected = { acceptUpsAttachment(it) },
         onSelectionError = { message = it }
     )
     val launchUpsChooser = rememberAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.ALWAYS_ASK,
         mimeType = "*/*",
         maxBytes = TOSHIAKI_UPS_PICKER_MAX_BYTES,
-        onImageSelected = ::acceptUpsAttachment,
+        onImageSelected = { acceptUpsAttachment(it) },
         onSelectionError = { message = it }
     )
     fun attachmentCommand(explicitChooser: Boolean = false) {
@@ -775,13 +817,13 @@ internal fun ToshiakiPostScreen(
             fileSystem = fileSystem,
             isBuild = isBuild,
             lastingScope = lastingScope,
-            leave = ::leave,
+            leave = { leave() },
             postSending = postSending,
             onBuildCreated = onBuildCreated,
             onLastingNotice = onLastingNotice,
             onPostSent = onPostSent,
             postSend = postSend,
-            postValidationError = ::postValidationError,
+            postValidationError = { postValidationError() },
             postingInFlight = postingInFlight,
             preferences = preferences,
             repository = repository,
@@ -793,6 +835,7 @@ internal fun ToshiakiPostScreen(
         )
     }
     fun requestSend() {
+        rounds.startOver()
         val destinationWarning = toshiakiPostDestinationWarning(
                 boardUrl = board.originalUrl,
                 comment = comment,
@@ -813,9 +856,7 @@ internal fun ToshiakiPostScreen(
         }
     }
     fun openHelp() {
-        if (!(draftLoaded || draftLoadFailed) || sending || attachmentWork.busy || upsUploadInProgress || clipboardPaste.busy ||
-            pendingCompression != null || openingHelp
-        ) return
+        if (!(draftLoaded || draftLoadFailed) || postBusy() || pendingCompression != null) return
         overflowOpen = false
         openingHelp = true
         launchScreenAction {
@@ -830,7 +871,7 @@ internal fun ToshiakiPostScreen(
         }
     }
     val postActions: Map<String, () -> Unit> = mapOf(
-        "send" to ::requestSend,
+        "send" to { requestSend() },
         "attach" to { attachmentCommand() },
         "pallete" to {
             launchScreenAction {
@@ -843,13 +884,16 @@ internal fun ToshiakiPostScreen(
         "voice_input" to {},
         "network_info" to {
             launchScreenAction {
-                val info = fetchCompatPostNetworkInfo(httpClient, "Futacha/$appVersion")
-                // Read the actual state after the suspension, not this composition's String.
-                replaceComment(appendCompatPostText(commentState.text.toString(), info))
+                // A reset, a discard or a send since it was asked: the answer is not for this form any more. Read the
+                // actual state after the suspension, not this composition's String.
+                rounds.answerFor({ fetchCompatPostNetworkInfo(httpClient, "Futacha/$appVersion") }) { info ->
+                    replaceComment(appendCompatPostText(commentState.text.toString(), info))
+                }
             }
         },
         "model_info" to { replaceComment(appendCompatPostText(commentState.text.toString(), toshiakiPostDeviceInfo(appVersion))) },
         "reset" to {
+            val pick = startFormOver()
             editedDraftFields.addAll(ToshiakiPostDraftField.entries)
             val resetFields = toshiakiPostResetFields(isBuild, deleteKey, initialDraft)
             name = resetFields.name
@@ -857,42 +901,18 @@ internal fun ToshiakiPostScreen(
             subject = resetFields.subject
             replaceComment(resetFields.comment)
             deleteKey = resetFields.deleteKey
-            val previousLocator = attachmentLocator
-            val resetAttachmentLocator = if (isBuild) null else initialAttachmentLocator
-            attachmentLocator = resetAttachmentLocator
-            attachment = if (isBuild) null else initialAttachment
-            if (
-                fileSystem != null &&
-                previousLocator != null &&
-                previousLocator != resetAttachmentLocator
-            ) {
-                launchScreenAction { deleteCompatPostAttachment(fileSystem, previousLocator, deleteContainer = true) }
-            }
-            // Removing or replacing the initial attachment deleted its file; restoring only the
-            // in-memory bytes and the old locator would leave a post that cannot be sent.
-            val restoredInitial = attachment
-            if (fileSystem != null && restoredInitial != null && resetAttachmentLocator != null) {
-                attachmentWork.begin()
-                launchScreenAction {
-                    try {
-                        if (!fileSystem.exists(resetAttachmentLocator)) {
-                            persistCompatPostAttachment(fileSystem, ownerKey, restoredInitial.image)
-                                .onSuccess { freshLocator ->
-                                    if (attachmentLocator == resetAttachmentLocator) {
-                                        attachmentLocator = freshLocator
-                                        initialAttachmentLocator = freshLocator
-                                    }
-                                }
-                                .onFailure { error ->
-                                    message = "添付ファイルを一時保存できませんでした: ${error.message.orEmpty()}"
-                                }
-                        }
-                    } finally {
-                        attachmentWork.end()
-                    }
-                }
-            }
+            val restored = if (isBuild) null else initialAttachment
             message = null
+            when {
+                restored == null -> clearAttachment()
+                fileSystem == null -> { attachment = restored; attachmentLocator = initialAttachmentLocator }
+                // Still the file the form was opened with: nothing to keep again.
+                attachmentLocator != null && attachmentLocator == initialAttachmentLocator -> attachment = restored
+                // The opening file may be gone (it went with the attachment that replaced it). Kept again from the
+                // bytes, as a chosen attachment is: in the lasting scope the leaving draft waits for, and named by the
+                // form only once the new file exists. Until then the form keeps the file it has.
+                else -> persistAcceptedAttachment(restored, pick, onKept = { initialAttachmentLocator = it })
+            }
         },
         "discard" to { if (hasDraft()) discardConfirm = true else leave() }
     )
@@ -901,7 +921,12 @@ internal fun ToshiakiPostScreen(
         onError = { message = it }
     )
     val launchVideoPreview = rememberCompatVideoAttachmentPreviewLauncher { message = it }
-    val resolvedPostActions = postActions + ("voice_input" to launchSpeechRecognizer)
+    val postCommands = ToshiakiPostCommands({ postBusy() }, postActions + mapOf(
+        "voice_input" to launchSpeechRecognizer,
+        "attach_chooser" to { attachmentCommand(explicitChooser = true) },
+        "sio_chooser" to { upsUploadCommand(explicitChooser = true) },
+        "paste" to { pasteImage() },
+    ) + listOfNotNull(launchMultiplePicker?.let { "multi_pick" to it }))
     val formScrollState = rememberScrollState()
     val postTextFieldColors = TextFieldDefaults.colors(
         focusedContainerColor = Color.Transparent,
@@ -926,9 +951,8 @@ internal fun ToshiakiPostScreen(
     BackHandler(enabled = sending || upsUploadInProgress || openingHelp) {}
 
     ToshiakiPostBody(
-        acceptAttachment = ::acceptAttachment,
+        acceptAttachment = { acceptAttachment(it) },
         postDraft = postDraft,
-        attachmentCommandFn = ::attachmentCommand,
         postSending = postSending,
         attachmentWork = attachmentWork,
         clipboardPaste = clipboardPaste,
@@ -938,22 +962,19 @@ internal fun ToshiakiPostScreen(
         focusRequester = focusRequester,
         formScrollState = formScrollState,
         isBuild = isBuild,
-        launchMultiplePicker = launchMultiplePicker,
         launchVideoPreview = launchVideoPreview,
-        leaveFn = ::leave,
+        leaveFn = { leave() },
         onToolbarEdit = onToolbarEdit,
-        openHelpFn = ::openHelp,
+        openHelpFn = { openHelp() },
         overflowOpenRef = StateRef({ overflowOpen }, { overflowOpen = it }),
         palette = palette,
-        pasteImage = ::pasteImage,
         postTextFieldColors = postTextFieldColors,
         postingCapabilitiesRef = StateRef({ postingCapabilities }, { postingCapabilities = it }),
         preferences = preferences,
-        resolvedPostActions = resolvedPostActions,
+        commands = postCommands,
         tab = tab,
         toolbarItemsRef = StateRef({ toolbarItems }, { toolbarItems = it }),
         toolbarOverflowOpenRef = StateRef({ toolbarOverflowOpen }, { toolbarOverflowOpen = it }),
-        upsUploadCommandFn = ::upsUploadCommand,
     )
 
     pendingVideoUps?.let { (video, question) ->
@@ -1085,15 +1106,14 @@ internal fun ToshiakiPostScreen(
             confirmButton = {
                 TextButton(onClick = {
                     discardConfirm = false
+                    val _ = startFormOver()
                     editedDraftFields.addAll(ToshiakiPostDraftField.entries)
-                    val discardedAttachmentLocator = attachmentLocator
-                    name = ""; email = ""; subject = ""; replaceComment(""); deleteKey = ""; attachment = null
-                    attachmentLocator = null
+                    name = ""; email = ""; subject = ""; replaceComment(""); deleteKey = ""
+                    clearAttachment()
                     launchScreenAction {
-                        discardedAttachmentLocator?.let { locator ->
-                            fileSystem?.let { deleteCompatPostAttachment(it, locator, deleteContainer = true) }
-                        }
+                        // The draft goes first, then the files it named: never a saved draft naming a removed file.
                         if (isBuild) store.deleteBuildDraft(board.key) else store.deleteDraft(tab.key)
+                        retiredAttachments.draftDeleted { attachmentLocator }
                         leave()
                     }
                 }) { Text("破棄する") }
@@ -1136,9 +1156,7 @@ internal fun ToshiakiPostScreen(
         SecondaryToolbarOverflowPopup(
             surface = ClassicToolbarSurface.POST,
             items = toolbarItems,
-            actions = resolvedPostActions,
-            onPasteImage = ::pasteImage,
-            pasteEnabled = !sending && !attachmentWork.busy && !upsUploadInProgress && !clipboardPaste.busy,
+            commands = postCommands,
             onDismiss = { toolbarOverflowOpen = false }
         )
     }
@@ -1163,12 +1181,10 @@ fun ToshiakiPostImageCompressConfirmation(
 }
 
 @Composable
-private fun SecondaryToolbarOverflowPopup(
+internal fun SecondaryToolbarOverflowPopup(
     surface: ClassicToolbarSurface,
     items: List<ClassicToolbarItem>,
-    actions: Map<String, () -> Unit>,
-    onPasteImage: () -> Unit,
-    pasteEnabled: Boolean,
+    commands: ToshiakiPostCommands,
     onDismiss: () -> Unit
 ) {
     val inactive = classicToolbarMenuItems(items.sortedBy(ClassicToolbarItem::position))
@@ -1177,8 +1193,8 @@ private fun SecondaryToolbarOverflowPopup(
         testTag = "compat-post-toolbar-overflow-popup",
         onDismiss = onDismiss
     ) {
-        TextButton(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = pasteEnabled,
-            onClick = { onDismiss(); onPasteImage() }) {
+        TextButton(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = commands.enabled("paste"),
+            onClick = { onDismiss(); commands.run("paste") }) {
             Text("画像を貼り付け", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
         }
         inactive.forEach { item ->
@@ -1186,10 +1202,10 @@ private fun SecondaryToolbarOverflowPopup(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
-                enabled = actions[item.key] != null,
+                enabled = commands.enabled(item.key),
                 onClick = {
                     onDismiss()
-                    actions[item.key]?.invoke()
+                    commands.run(item.key)
                 }
             ) {
                 // reference app inflates a native PopupMenu here.  Its rows are

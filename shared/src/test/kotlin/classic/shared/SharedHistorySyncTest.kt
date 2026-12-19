@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic.shared
 
+import com.valoser.futacha.shared.state.forgetHistoryTombstonesNow
+
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
@@ -18,7 +20,7 @@ import com.valoser.futacha.shared.state.AppStateHistoryStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.FutachaThreadHistoryContext
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
-import com.valoser.futacha.shared.ui.recordFutachaVisitedThread
+import com.valoser.futacha.shared.ui.recordFutachaVisitedThreadNow
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -28,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -44,7 +47,7 @@ import com.valoser.futacha.shared.state.shareddata.synchronizeSharedHistory
  */
 abstract class SharedHistorySyncCases {
     protected val now get() = Clock.System.now().toEpochMilliseconds()
-    private fun mayUrl(threadId: String) = SingleMode.threadUrl(may, threadId)
+    protected fun mayUrl(threadId: String) = SingleMode.threadUrl(may, threadId)
 
     /** 12-S3 (design part 2, 3-5): the AppState history's store; null keeps the old single preference. */
     internal abstract fun historyStore(): AppStateHistoryStore?
@@ -59,9 +62,9 @@ abstract class SharedHistorySyncCases {
         scrollAnchor = ScrollAnchor()
     )
 
-    private suspend fun openInFutacha(state: AppStateStore, threadId: String, at: Long) {
+    protected suspend fun openInFutacha(state: AppStateStore, threadId: String, at: Long) {
         val context = FutachaThreadHistoryContext("スレ$threadId", mayUrl(threadId), 4, "")
-        recordFutachaVisitedThread(state, state.history.first(), threadId, may, context, currentTimeMillis = at)
+        recordFutachaVisitedThreadNow(state, state.history.first(), threadId, may, context, currentTimeMillis = at)
     }
 
     /** Runs [block] with the shared history copy running, as the screen of any mode does. */
@@ -74,13 +77,13 @@ abstract class SharedHistorySyncCases {
             try { block(compat, state, failures) } finally { sync.cancel() }
         } }
 
-    private suspend fun waitUntil(what: String, condition: suspend () -> Boolean) {
+    protected suspend fun waitUntil(what: String, condition: suspend () -> Boolean) {
         try { withTimeout(10_000) { while (!condition()) delay(20) } }
         catch (timeout: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("timed out: $what", timeout) }
     }
 
-    private suspend fun AppStateStore.threads() = history.first().map { it.threadId }.toSet()
-    private suspend fun AndroidCompatibilityStore.threads() = history.first().map { it.threadNo }.toSet()
+    protected suspend fun AppStateStore.threads() = history.first().map { it.threadId }.toSet()
+    protected suspend fun AndroidCompatibilityStore.threads() = history.first().map { it.threadNo }.toSet()
 
     @Test fun aThreadReadInToshiakiShowsInTheAppStateModesWithoutASwitch() = withSync { compat, state, failures ->
         compat.recordHistoryVisit(visit("100", now))
@@ -117,13 +120,103 @@ abstract class SharedHistorySyncCases {
     }
 
     @Test fun aThreadOpenedAgainComesBackInBothEvenWithAClockSetBack() = withSync { compat, state, _ ->
-        openInFutacha(state, "500", now)
+        // The other store's clock is fixed at FIXTURE_NOW_MILLIS here: visits before it are older than its deletion (with
+        // the wall clock they were always newer, and the copy alone brought the row back).
+        openInFutacha(state, "500", SingleMode.FIXTURE_NOW_MILLIS - 1_000)
         waitUntil("copied") { "500" in compat.threads() }
         dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
         // Opened again with a visit time before the deletion (a clock set back): the open forgets both tombstones.
-        openInFutacha(state, "500", now - 60_000)
+        openInFutacha(state, "500", SingleMode.FIXTURE_NOW_MILLIS - 60_000)
         waitUntil("back in the AppState history") { "500" in state.threads() }
         waitUntil("back in the compatibility history") { "500" in compat.threads() }
+    }
+
+    @Test fun aThreadOpenedAgainWhileNoScreenListensComesBackInToshiakiOnceOneDoes() = withStores(historyStore = historyStore()) { compat, state ->
+        coroutineScope {
+            val failures = CopyOnWriteArrayList<Throwable>()
+            fun sync() = launch(Dispatchers.Default) {
+                synchronizeSharedHistory(state, compat, importDebounceMillis = 50) { _, failure -> failures += failure }
+            }
+            val first = sync()
+            // Visits before the other store's clock (fixed at FIXTURE_NOW_MILLIS here), so its deletion is newer than both.
+            openInFutacha(state, "700", SingleMode.FIXTURE_NOW_MILLIS - 1_000)
+            waitUntil("copied") { "700" in compat.threads() }
+            val row = state.history.first().single()
+            dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = row)
+            waitUntil("deleted in both") { "700" !in compat.threads() && "700" !in state.threads() }
+            first.cancelAndJoin()
+            // Opened again with a visit before the deletion (a clock set back) while no screen copies the history: the
+            // notice has no one to hear it, and the copy alone keeps the row out there.
+            val reopened = row.copy(lastVisitedEpochMillis = SingleMode.FIXTURE_NOW_MILLIS - 60_000)
+            assertEquals(
+                com.valoser.futacha.shared.state.HistoryOpenOutcome.Saved,
+                state.prependOrReplaceHistoryEntry(reopened, state.askHistoryOpen(row.threadId, row.boardId, row.boardUrl)),
+            )
+            assertTrue("700" in state.threads())
+            assertTrue("700" !in compat.threads())
+            val second = sync()
+            try {
+                waitUntil("back in the compatibility history") { "700" in compat.threads() }
+            } finally {
+                second.cancel()
+            }
+            assertTrue(failures.isEmpty(), failures.toString())
+        }
+    }
+
+    /**
+     * More re-openings than the notice queue holds (64), while no screen copies the history, and then while one does:
+     * every one comes back in としあき(仮)'s store (the notice only wakes the copy; the kept list says what to apply).
+     */
+    @Test fun moreReopensThanTheNoticesHoldAllComeBackInToshiaki() = withStores(historyStore = historyStore()) { compat, state ->
+        coroutineScope {
+            val failures = CopyOnWriteArrayList<Throwable>()
+            fun sync() = launch(Dispatchers.Default) {
+                synchronizeSharedHistory(state, compat, importDebounceMillis = 50) { _, failure -> failures += failure }
+            }
+            val ids = (1..70).map { "${8_000 + it}" }
+            val first = sync()
+            ids.forEachIndexed { i, id -> openInFutacha(state, id, SingleMode.FIXTURE_NOW_MILLIS - 10_000 + i) }
+            waitUntil("all copied") { compat.threads().containsAll(ids) }
+            val rows = state.history.first()
+            assertEquals(ids.toSet(), rows.map { it.threadId }.toSet())
+            for (row in rows) {
+                dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = row)
+            }
+            waitUntil("all deleted in both") { compat.threads().none { it in ids } && state.threads().none { it in ids } }
+            // The first 70 while nothing listens, with visits before the deletions (a clock set back).
+            first.cancelAndJoin()
+            for (row in rows) {
+                val entry = row.copy(lastVisitedEpochMillis = SingleMode.FIXTURE_NOW_MILLIS - 60_000)
+                assertEquals(
+                    com.valoser.futacha.shared.state.HistoryOpenOutcome.Saved,
+                    state.prependOrReplaceHistoryEntry(entry, state.askHistoryOpen(entry.threadId, entry.boardId, entry.boardUrl)),
+                )
+            }
+            val second = sync()
+            try {
+                waitUntil("all back in the compatibility history") { compat.threads().containsAll(ids) }
+            } finally {
+                second.cancel()
+            }
+            assertTrue(failures.isEmpty(), failures.toString())
+        }
+    }
+
+    /**
+     * A deletion in としあき(仮) and a reopening in an AppState mode at the same millisecond: the open asked after the
+     * deletion wins in both stores, whichever copy runs first (the visit is not newer than the deletion).
+     */
+    @Test fun aDeletionAndAReopenAtTheSameTimeEndTheSameInBoth() = withSync { compat, state, failures ->
+        openInFutacha(state, "910", SingleMode.FIXTURE_NOW_MILLIS - 1_000)
+        waitUntil("copied") { "910" in compat.threads() }
+        dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
+        // The other store deletes at its own clock (FIXTURE_NOW_MILLIS); the reopening's visit is that same time.
+        openInFutacha(state, "910", SingleMode.FIXTURE_NOW_MILLIS)
+        waitUntil("back in both") { "910" in state.threads() && "910" in compat.threads() }
+        delay(300)
+        assertTrue("910" in state.threads() && "910" in compat.threads(), "settled apart")
+        assertTrue(failures.isEmpty(), failures.toString())
     }
 
     @Test fun aThreadOpenedAgainInToshiakiComesBackInTheAppStateModesEvenWithAClockSetBack() = withSync { compat, state, _ ->
@@ -132,7 +225,7 @@ abstract class SharedHistorySyncCases {
         dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
         val old = visit("600", now - 60_000)
         // What ToshiakiApp does before recordHistoryVisit.
-        state.forgetHistoryTombstones(mergeCompatibilityHistory(emptyList(), listOf(old), state.boards.first()))
+        state.forgetHistoryTombstonesNow(mergeCompatibilityHistory(emptyList(), listOf(old), state.boards.first()))
         compat.recordHistoryVisit(old)
         waitUntil("back in the AppState history") { "600" in state.threads() }
     }
@@ -201,6 +294,69 @@ abstract class SharedHistorySyncCases {
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class SharedHistorySyncTest : SharedHistorySyncCases() {
     override fun historyStore(): AppStateHistoryStore? = null
+
+    /**
+     * Killed right after one side committed a reopening (the open is saved, the copy to としあき(仮) never ran): the next
+     * start's copy brings the row back there. The second AppStateStore is made over the same storage, as a new process
+     * reads what the killed one wrote; nothing of the first one's memory is used. Both have the history files the app
+     * always has (StorageModule gives the store a file system): the old single preference keeps no list of opens.
+     */
+    @Test fun aReopenCommittedJustBeforeAKillReachesToshiakiAtTheNextStart() = kotlinx.coroutines.runBlocking<Unit> {
+        val root = java.nio.file.Files.createTempDirectory("futacha-history-kill").toFile()
+        val storage = com.valoser.futacha.shared.state.FakePlatformStateStorage()
+        val compat = com.valoser.futacha.shared.classic.androidCompatibilityStore(
+            com.valoser.futacha.shared.util.JvmFileSystem(root), nowMillis = { SingleMode.FIXTURE_NOW_MILLIS },
+        )
+        val historyFiles = com.valoser.futacha.shared.util.JvmFileSystem(java.io.File(root, "app"))
+        fun historyStore() = com.valoser.futacha.shared.state.AppStateHistoryFileStore(
+            historyFiles, kotlinx.serialization.json.Json { ignoreUnknownKeys = true }, "kill-test",
+        )
+        val failures = CopyOnWriteArrayList<Throwable>()
+        try {
+            compat.initialize()
+            compat.importModernBoards(SingleMode.boards.filter { SharedKeys.board(it).isOfficial })
+            val first = AppStateStore(storage, historyStore())
+            first.setBoards(SingleMode.boards)
+            coroutineScope {
+                val sync = launch(Dispatchers.Default) {
+                    synchronizeSharedHistory(first, compat, importDebounceMillis = 50) { _, failure -> failures += failure }
+                }
+                openInFutacha(first, "920", SingleMode.FIXTURE_NOW_MILLIS - 1_000)
+                waitUntil("copied") { "920" in compat.threads() }
+                dismissHistoryEntry(first, autoSavedThreadRepository = null, compatibilityStore = compat, entry = first.history.first().single())
+                waitUntil("deleted in both") { "920" !in compat.threads() && "920" !in first.threads() }
+                sync.cancelAndJoin()
+            }
+            val row = first.readHistory().ifEmpty { null }
+            assertEquals(null, row)
+            // The reopening is committed (with a visit before the deletion: a clock set back), and the process dies before
+            // any copy runs.
+            openInFutacha(first, "920", SingleMode.FIXTURE_NOW_MILLIS - 60_000)
+            assertTrue("920" in first.threads())
+            assertTrue("920" !in compat.threads())
+            first.close()
+            val next = AppStateStore(storage, historyStore())
+            try {
+                assertTrue("920" in next.threads(), "the reopening was not kept")
+                coroutineScope {
+                    val sync = launch(Dispatchers.Default) {
+                        synchronizeSharedHistory(next, compat, importDebounceMillis = 50) { _, failure -> failures += failure }
+                    }
+                    try {
+                        waitUntil("back in the compatibility history after the restart") { "920" in compat.threads() }
+                    } finally {
+                        sync.cancel()
+                    }
+                }
+            } finally {
+                next.close()
+            }
+            assertTrue(failures.isEmpty(), failures.toString())
+        } finally {
+            compat.close()
+            root.deleteRecursively()
+        }
+    }
 
     @Test fun onePassOverTwentyThousandRowsIsQuick() {
         val boards = SingleMode.boards

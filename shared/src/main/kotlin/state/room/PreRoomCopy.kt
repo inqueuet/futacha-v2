@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state.room
 
+import android.content.Context
+import com.valoser.futacha.shared.util.DiskSpace
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
@@ -47,8 +49,8 @@ object PreRoomCopy {
         return copy + importBytes + backupBytes + backupCopies * copy + marginBytes
     }
 
-    /** No copy, no migration when this is false (design part 1, 3-20). */
-    fun hasSpace(directory: File, required: Long): Boolean = directory.usableSpace >= required
+    /** No copy, no migration when this is false (design part 1, 3-20); the system may clear its cache to make room. */
+    fun hasSpace(context: Context, directory: File, required: Long): Boolean = DiskSpace.freeFor(context, directory, required) >= required
 
     /**
      * Copies [source] to [destination] (which must not exist). The destination is the main connection: an attached

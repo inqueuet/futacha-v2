@@ -10,13 +10,28 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.PostAttachment
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SavedThreadMetadata
+import com.valoser.futacha.shared.model.onto
 import com.valoser.futacha.shared.model.ThreadPage
 
-fun SavedThreadMetadata.toThreadPage(
+/**
+ * A saved thread as a page. A file in a chosen folder (a tree) is found by asking its provider (`resolveSavedFile`, one
+ * listing per folder inside a batch): a provider may give its documents ids that say nothing of their folder, so an id
+ * is never built from the path. A file that is not there (or not found) leaves the post with its original address.
+ */
+suspend fun SavedThreadMetadata.toThreadPage(
     fileSystem: FileSystem,
     baseDirectory: String = AUTO_SAVE_DIRECTORY,
     baseSaveLocation: SaveLocation? = null
-): ThreadPage {
+): ThreadPage = toThreadPageWithFiles(fileSystem, baseDirectory, baseSaveLocation).page
+
+/** A saved page and, for each original address it has a saved file of, that file. */
+internal class SavedThreadPageWithFiles(val page: ThreadPage, val savedFileByOriginalUrl: Map<String, String>)
+
+internal suspend fun SavedThreadMetadata.toThreadPageWithFiles(
+    fileSystem: FileSystem,
+    baseDirectory: String = AUTO_SAVE_DIRECTORY,
+    baseSaveLocation: SaveLocation? = null
+): SavedThreadPageWithFiles {
     val storageFolder = storageId
         ?.takeIf { it.isNotBlank() }
         ?: buildThreadStorageId(boardId, threadId)
@@ -31,131 +46,104 @@ fun SavedThreadMetadata.toThreadPage(
             is SaveLocation.Bookmark -> null
         }
     }
-    fun resolveLocalPath(relativePath: String?): String? {
-        val normalizedRelativePath = relativePath
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: return null
-
-        if (
-            normalizedRelativePath.startsWith("content://") ||
-            normalizedRelativePath.startsWith("file://") ||
-            normalizedRelativePath.startsWith("/")
-        ) {
-            return normalizedRelativePath
+    fun normalized(relativePath: String?): String? = relativePath?.trim()?.takeIf { it.isNotBlank() }
+    fun isAbsolute(path: String) = path.startsWith("content://") || path.startsWith("file://") || path.startsWith("/")
+    val treeFiles: Map<String, String> = (baseSaveLocation as? SaveLocation.TreeUri)?.let { tree ->
+        val wanted = posts.flatMap { post ->
+            listOf(post.localImagePath, post.localVideoPath, post.localThumbnailPath) +
+                post.extraAttachments.flatMap { listOf(it.localPath, it.localThumbnailPath) }
+        }.mapNotNull(::normalized).filterNot(::isAbsolute).distinct()
+        if (wanted.isEmpty()) emptyMap() else kotlinx.coroutines.withContext(fileSystem.saveBatchContext()) {
+            wanted.mapNotNull { relative ->
+                fileSystem.resolveSavedFile(tree, "$storageFolder/$relative")
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull()?.let { relative to it }
+            }.toMap()
         }
-
-        return when (val location = baseSaveLocation) {
+    } ?: emptyMap()
+    fun resolveLocalPath(relativePath: String?): String? {
+        val normalizedRelativePath = normalized(relativePath) ?: return null
+        if (isAbsolute(normalizedRelativePath)) return normalizedRelativePath
+        return when (baseSaveLocation) {
             null,
             is SaveLocation.Path -> "${requireNotNull(resolvedLocalBase)}/$normalizedRelativePath"
-            is SaveLocation.TreeUri -> buildDocumentUriFromTree(
-                treeUri = location.uri,
-                storageFolder = storageFolder,
-                relativePath = normalizedRelativePath
-            )
+            is SaveLocation.TreeUri -> treeFiles[normalizedRelativePath]
             // An iOS bookmark has no Android path (the location is kept only so old data still reads).
-            is SaveLocation.Bookmark -> return null
+            is SaveLocation.Bookmark -> null
         }
     }
 
     val isNews = isAimogeNewsBoard(boardUrl)
-    // A save with no picture or video file at all: its media were removed for size (R-2b), and every post shows its
-    // media from the original URL. The second and third attachments too (Phase 11 audit): they used to fall back to
-    // their small local thumbnail as if it were the picture, and a video became a still image.
-    val hasNoLocalMedia = posts.none { post ->
-        post.localImagePath != null || post.localVideoPath != null || post.extraAttachments.any { it.localPath != null }
+    val savedFiles = linkedMapOf<String, String>()
+    fun remember(original: String?, local: String?) {
+        if (original != null && local != null) savedFiles.putIfAbsent(original, local)
     }
     val convertedPosts = posts.map { savedPost ->
         val resolvedImagePath = resolveLocalPath(savedPost.localImagePath)
         val resolvedVideoPath = resolveLocalPath(savedPost.localVideoPath)
         val resolvedThumbnailPath = resolveLocalPath(savedPost.localThumbnailPath)
+        remember(savedPost.originalImageUrl, resolvedImagePath)
+        remember(savedPost.originalVideoUrl, resolvedVideoPath)
+        remember(savedPost.originalThumbnailUrl, resolvedThumbnailPath)
         val primaryImage = resolvedImagePath ?: resolvedVideoPath ?: savedPost.originalImageUrl ?: savedPost.originalVideoUrl
         val primaryThumbnail = resolvedThumbnailPath
             ?: resolvedImagePath.takeIf { isNews && savedPost.originalImageUrl == savedPost.originalThumbnailUrl }
             ?: savedPost.originalThumbnailUrl
-        val primaryAttachment = primaryImage ?: primaryThumbnail
-        val attachments = if (savedPost.extraAttachments.isEmpty() || primaryAttachment == null) emptyList() else {
-            listOf(PostAttachment(url = primaryAttachment, thumbnailUrl = primaryThumbnail)) +
-                savedPost.extraAttachments.map { extra ->
-                    PostAttachment(
-                        url = resolveLocalPath(extra.localPath)
-                            ?: resolveLocalPath(extra.localThumbnailPath).takeUnless { hasNoLocalMedia }
-                            ?: extra.originalUrl,
-                        thumbnailUrl = resolveLocalPath(extra.localThumbnailPath) ?: extra.originalThumbnailUrl
-                    )
-                }
+        // The 2nd and 3rd files: what plays or opens is the saved file or its original address, never the small
+        // picture (a video's thumbnail opened as a still picture); the small picture is only the preview.
+        val extras = savedPost.extraAttachments.map { extra ->
+            val full = resolveLocalPath(extra.localPath)
+            val thumbnail = resolveLocalPath(extra.localThumbnailPath)
+            remember(extra.originalUrl, full)
+            remember(extra.originalThumbnailUrl, thumbnail)
+            extra.details.onto(PostAttachment(url = full ?: extra.originalUrl, thumbnailUrl = thumbnail ?: extra.originalThumbnailUrl))
         }
+        val primaryAttachment = (primaryImage ?: primaryThumbnail)?.let {
+            savedPost.firstAttachmentDetails.onto(PostAttachment(url = it, thumbnailUrl = primaryThumbnail))
+        }
+        // A save from before the first file's address was kept may have lost it: the saved 2nd and 3rd still show.
+        val attachments = when {
+            extras.isEmpty() -> emptyList()
+            primaryAttachment == null -> extras
+            else -> listOf(primaryAttachment) + extras
+        }
+        val shownFirst = primaryAttachment ?: extras.firstOrNull()
         Post(
             id = savedPost.id,
             order = savedPost.order,
             author = savedPost.author,
             subject = savedPost.subject,
             timestamp = savedPost.timestamp,
-            posterId = null,
+            posterId = savedPost.posterId,
             messageHtml = normalizeFutabaArchiveApuViewLabelHtml(savedPost.messageHtml),
-            imageUrl = resolvedImagePath
-                ?: resolvedVideoPath
-                ?: savedPost.originalImageUrl
-                ?: savedPost.originalVideoUrl,
-            thumbnailUrl = primaryThumbnail,
-            saidaneLabel = null,
-            isDeleted = false,
+            imageUrl = primaryImage ?: extras.firstOrNull()?.url,
+            thumbnailUrl = primaryThumbnail ?: shownFirst?.thumbnailUrl,
+            saidaneLabel = savedPost.saidaneLabel,
+            isDeleted = savedPost.isDeleted,
+            isIsolated = savedPost.isIsolated,
             referencedCount = 0,
             quoteReferences = emptyList(),
-            attachments = attachments
+            mail = savedPost.mail,
+            thumbnailWidth = savedPost.thumbnailWidth,
+            thumbnailHeight = savedPost.thumbnailHeight,
+            imageFileSizeBytes = savedPost.imageFileSizeBytes,
+            attachments = attachments,
+            siteUuid = savedPost.siteUuid,
+            displayNumber = savedPost.displayNumber
         )
     }
     val postsWithReferences = ThreadHtmlParserCore.rebuildReferences(convertedPosts)
 
-    return ThreadPage(
-        threadId = threadId,
-        boardTitle = boardName,
-        expiresAtLabel = expiresAtLabel,
-        deletedNotice = null,
-        posts = postsWithReferences,
-        isTruncated = isTruncated,
-        truncationReason = truncationReason
+    return SavedThreadPageWithFiles(
+        page = ThreadPage(
+            threadId = threadId,
+            boardTitle = boardName,
+            expiresAtLabel = expiresAtLabel,
+            deletedNotice = null,
+            posts = postsWithReferences,
+            isTruncated = isTruncated,
+            truncationReason = truncationReason
+        ),
+        savedFileByOriginalUrl = savedFiles
     )
-}
-
-private fun buildDocumentUriFromTree(
-    treeUri: String,
-    storageFolder: String,
-    relativePath: String
-): String? {
-    if (!treeUri.startsWith("content://")) return null
-    val sanitizedTreeUri = treeUri.substringBefore('?').substringBefore('#').trimEnd('/')
-    val treeMarker = "/tree/"
-    val treeMarkerIndex = sanitizedTreeUri.indexOf(treeMarker)
-    if (treeMarkerIndex == -1) return null
-    val authorityPrefix = sanitizedTreeUri.substring(0, treeMarkerIndex)
-    val treeId = sanitizedTreeUri
-        .substring(treeMarkerIndex + treeMarker.length)
-        .substringBefore('/')
-        .takeIf { it.isNotBlank() }
-        ?: return null
-
-    val encodedSuffix = buildSafDocIdSuffix(storageFolder, relativePath)
-    val fullDocId = if (encodedSuffix.isBlank()) {
-        treeId
-    } else {
-        "$treeId%2F$encodedSuffix"
-    }
-    return "$authorityPrefix/tree/$treeId/document/$fullDocId"
-}
-
-private fun buildSafDocIdSuffix(storageFolder: String, relativePath: String): String {
-    val normalizedSegments = "$storageFolder/$relativePath"
-        .split('/')
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-    if (normalizedSegments.isEmpty()) return ""
-    return normalizedSegments.joinToString("%2F") { encodeSafDocIdSegment(it) }
-}
-
-private fun encodeSafDocIdSegment(value: String): String {
-    return value
-        .replace("%", "%25")
-        .replace("/", "%2F")
-        .replace(" ", "%20")
 }

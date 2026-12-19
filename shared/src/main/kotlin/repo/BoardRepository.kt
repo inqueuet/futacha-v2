@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogFetchSettings
@@ -115,8 +116,8 @@ interface BoardRepository {
      * archives for Futaba). Only あいもげ boards answer it (`snapshot.json`).
      */
     suspend fun getArchivedThreadContent(board: String, threadId: String): ThreadPageContent? = null
-    suspend fun probeThreadExists(threadUrl: String): Boolean = false
-    suspend fun probeThreadGone(threadUrl: String): Boolean = false
+    /** Whether the thread at [threadUrl] is there; [ThreadPresence.UNKNOWN] on a site that cannot tell. */
+    suspend fun probeThread(threadUrl: String): ThreadPresence = ThreadPresence.UNKNOWN
     /**
      * The alive state and post count of up to 20 threads of one [board] in one request (あいもげ `summary`); null on a
      * site without such a request (Futaba). Threads the answer leaves out are checked once with `/thread`.
@@ -134,6 +135,7 @@ interface BoardRepository {
         return ""
     }
     suspend fun requestDeletion(board: String, threadId: String, postId: String, reasonCode: String)
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteByUser(
         board: String,
         threadId: String,
@@ -377,11 +379,8 @@ class DefaultBoardRepository(
     override suspend fun getPostingCapabilities(board: String, threadId: String?): BoardPostingCapabilities =
         withContext(AppDispatchers.io) { api.fetchPostingCapabilities(board, threadId) }
 
-    override suspend fun probeThreadExists(threadUrl: String): Boolean =
-        withContext(AppDispatchers.io) { api.probeThreadExists(threadUrl) }
-
-    override suspend fun probeThreadGone(threadUrl: String): Boolean =
-        withContext(AppDispatchers.io) { api.probeThreadGone(threadUrl) }
+    override suspend fun probeThread(threadUrl: String): ThreadPresence =
+        withContext(AppDispatchers.io) { api.probeThread(threadUrl) }
 
     override suspend fun getCatalog(
         board: String,
@@ -564,6 +563,7 @@ class DefaultBoardRepository(
         }
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteByUser(
         board: String,
         threadId: String,

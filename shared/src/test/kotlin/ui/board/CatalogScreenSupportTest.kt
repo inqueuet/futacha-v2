@@ -401,6 +401,7 @@ class CatalogScreenSupportTest {
             currentImage = { image },
             currentIsSubmitting = { isSubmitting },
             setIsSubmitting = { isSubmitting = it },
+            setSendAttempt = {},
             setCreateThreadDraft = { draft = it },
             setCreateThreadImage = { image = it },
             setShowCreateThreadDialog = { showDialog = it },
@@ -442,6 +443,7 @@ class CatalogScreenSupportTest {
             currentImage = { null },
             currentIsSubmitting = { false },
             setIsSubmitting = {},
+            setSendAttempt = {},
             setCreateThreadDraft = {},
             setCreateThreadImage = {},
             setShowCreateThreadDialog = { showDialog = it },
@@ -568,6 +570,7 @@ class CatalogScreenSupportTest {
             currentCreateThreadPendingImage = { null },
             currentIsCreateThreadSubmitting = { false },
             setIsCreateThreadSubmitting = {},
+            setCreateThreadSendAttempt = {},
             setCreateThreadDraft = {},
             setCreateThreadImage = {},
             setCreateThreadPendingImage = {},
@@ -993,7 +996,7 @@ class CatalogScreenSupportTest {
         var dismissedGlobalSettings = false
         var openedCookieManagement = false
         val globalCallbacks = buildCatalogGlobalSettingsCallbacks(
-            cookieRepository = CookieRepository(PersistentCookieStorage(NoOpFileSystem())),
+            cookieRepository = CookieRepository(PersistentCookieStorage(NoOpFileSystem()), com.valoser.futacha.shared.repository.NoWebViewCookies),
             setIsGlobalSettingsVisible = { dismissedGlobalSettings = !it },
             setIsCookieManagementVisible = { openedCookieManagement = it }
         )
@@ -1079,7 +1082,7 @@ class CatalogScreenSupportTest {
                 setIsNgManagementVisible = {},
                 setIsWatchWordsVisible = {},
                 setShowSettingsMenu = {},
-                cookieRepository = CookieRepository(PersistentCookieStorage(NoOpFileSystem())),
+                cookieRepository = CookieRepository(PersistentCookieStorage(NoOpFileSystem()), com.valoser.futacha.shared.repository.NoWebViewCookies),
                 setIsGlobalSettingsVisible = { globalSettingsVisible = it },
                 setIsCookieManagementVisible = { cookieManagementVisible = it },
                 onAddNgWord = { ngEvents += "add:$it" },

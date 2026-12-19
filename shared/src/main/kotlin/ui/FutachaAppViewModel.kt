@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.closeEach
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.valoser.futacha.shared.ai.FutachaAiCommandBridge
@@ -90,8 +91,10 @@ internal class FutachaAppViewModel(
     }
 
     override fun onCleared() {
-        if (speechRuntimeValue.isInitialized()) speechRuntime.close()
-        if (analysisModelsValue.isInitialized()) analysisModels.close()
+        closeEach(
+            { if (speechRuntimeValue.isInitialized()) speechRuntime.close() },
+            { if (analysisModelsValue.isInitialized()) analysisModels.close() },
+        )
     }
 
     /** The session flag lives outside composition: Android pauses recomposition after ON_STOP (C-1). */

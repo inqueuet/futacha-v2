@@ -64,6 +64,8 @@ internal fun ImageLoader.originalMediaSource(): OriginalMediaSource? =
 /** Count this only under the general image cache, even when catalog shares the source. */
 internal suspend fun ImageLoader.originalMediaCacheSizeBytes(): Long = originalMediaSource()?.sizeBytes() ?: 0L
 
+/** The person's clear of the image caches. A failure is thrown. */
+@com.valoser.futacha.shared.util.OutcomeOfARequest
 internal suspend fun clearFutachaImageCaches(vararg loaders: ImageLoader, clearMemory: Boolean = true) {
     withContext(AppDispatchers.io) {
         loaders.mapNotNull { it.originalMediaSource() }.distinct().forEach { it.clear() }

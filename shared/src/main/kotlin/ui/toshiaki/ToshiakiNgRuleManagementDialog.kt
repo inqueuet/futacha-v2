@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -157,7 +158,7 @@ fun ToshiakiNgRuleManagementDialog(
     fun submitReferenceAdd() {
         val regex = offerRegex && newIsRegex
         val cleaned = when {
-            regex -> newValue.trim().take(CLASSIC_NG_REGEX_MAX_CHARS)
+            regex -> newValue.trim().cutText(CLASSIC_NG_REGEX_MAX_CHARS)
             isThreadWordReference -> cleanCompatThreadReferenceWord(newValue)
             else -> newValue
         }
@@ -241,7 +242,7 @@ fun ToshiakiNgRuleManagementDialog(
         referenceKind = referenceKind,
         referenceTag = referenceTag,
         referenceWordMaxLength = referenceWordMaxLength,
-        submitReferenceAdd = ::submitReferenceAdd,
+        submitReferenceAdd = { submitReferenceAdd() },
         isCatalogWordReference = isCatalogWordReference,
     )
     if (confirmDeleteAll) {
@@ -301,7 +302,7 @@ fun ToshiakiNgRuleManagementDialog(
         editValidationMessageRef = StateRef({ editValidationMessage }, { editValidationMessage = it }),
         editValueRef = StateRef({ editValue }, { editValue = it }),
         editingRuleRef = StateRef({ editingRule }, { editingRule = it }),
-        hasReferenceDuplicateFn = ::hasReferenceDuplicate,
+        hasReferenceDuplicateFn = { value, global, editingId, isRegex -> hasReferenceDuplicate(value, global, editingId, isRegex) },
         isImageReference = isImageReference,
         isThreadWordReference = isThreadWordReference,
         isWordReference = isWordReference,

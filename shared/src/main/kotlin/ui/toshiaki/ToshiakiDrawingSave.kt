@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.classic.ClassicBuildDraft
 import com.valoser.futacha.shared.classic.ClassicHost
 import com.valoser.futacha.shared.classic.ClassicReplyDraft
@@ -77,7 +78,7 @@ internal suspend fun saveCompatDrawingToDraft(
         // A store can fail/cancel after committing. Delete only when a successful read confirms
         // this payload is unreferenced; an unreadable draft must never lose a possibly saved PNG.
         withContext(NonCancellable) {
-            val referenced = runCatching {
+            val referenced = runSuspendCatchingPreservingCancellation {
                 when (origin) {
                     is ClassicHost.Post -> store.loadDraft(origin.tabKey)?.attachmentUri
                     is ClassicHost.PostBuild -> store.loadBuildDraft(origin.boardKey)?.attachmentUri

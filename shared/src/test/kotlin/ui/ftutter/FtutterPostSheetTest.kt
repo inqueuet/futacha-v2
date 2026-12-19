@@ -31,9 +31,17 @@ class FtutterPostSheetTest {
         assertEquals(FtutterPostToast(kisei), ftutterPostFailureToast(refusal(kisei, HttpBoardApiPostResponseMode.CREATE_THREAD)))
     }
 
+    /**
+     * An empty page in answer to a post says neither that it was taken nor that it was refused. The original showed it as
+     * it came (an empty toast), which said nothing and invited a second send of what may already be posted; the result is
+     * now said to be unknown.
+     */
     @Test
-    fun anEmptyAnswerIsAnEmptyToast() {
-        assertEquals(FtutterPostToast(""), ftutterPostFailureToast(refusal("")))
+    fun anEmptyAnswerSaysTheResultIsNotKnown() {
+        assertEquals(
+            FtutterPostToast(com.valoser.futacha.shared.ui.board.FUTABA_REPLY_RESULT_UNKNOWN_MESSAGE),
+            ftutterPostFailureToast(refusal("")),
+        )
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
@@ -23,7 +24,7 @@ internal const val TOSHIAKI_CATALOG_PICK_NG_WORD = "スレ文から語句を選�
 /** 選んだ語句（何も選んでいなければスレ文の全部）。前後の空白を除き100字まで。空なら null。 */
 internal fun toshiakiPickedNgWord(text: String, selection: TextRange): String? {
     val picked = if (selection.collapsed) text else text.substring(selection.min.coerceIn(0, text.length), selection.max.coerceIn(0, text.length))
-    return picked.trim().take(100).ifBlank { null }
+    return picked.trim().cutText(100).ifBlank { null }
 }
 
 /**

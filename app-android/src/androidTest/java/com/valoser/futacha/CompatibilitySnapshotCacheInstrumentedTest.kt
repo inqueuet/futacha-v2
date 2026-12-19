@@ -1,5 +1,8 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.classic.ThreadSnapshotSave
+import com.valoser.futacha.shared.classic.TabReplyCount
+import com.valoser.futacha.shared.classic.CatalogDroppedTracking
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
@@ -69,13 +72,13 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val history = store.history.first()
         val snapshot = ClassicCatalogSnapshot(initial.boardKey, ClassicCatalogSort.CATALOG, 1, 200,
             listOf(CatalogItem("90", initial.canonicalUrl, "title", null, null, replyCount = 15), catalogItem("91")))
-        assertTrue(store.saveCatalogSnapshot(snapshot))
+        assertTrue(store.saveCatalogSnapshot(snapshot).isSaved())
         val after = store.tabs.first().single()
         assertEquals(initial.copy(replyCount = 15, contentUpdatedAtEpochMillis = 200), after)
         assertEquals(5, after.unreadCount)
         assertEquals(history, store.history.first())
         assertTrue(store.saveCatalogSnapshot(snapshot.copy(revision = 2, fetchedAtEpochMillis = 199,
-            items = snapshot.items.map { it.copy(replyCount = 30) })))
+            items = snapshot.items.map { it.copy(replyCount = 30) })).isSaved())
         assertEquals(after, store.tabs.first().single())
         store.closeForTest()
         openStore = null
@@ -104,7 +107,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                             fetchedAtEpochMillis = 10_000L + boardIndex * 100L + revision,
                             items = listOf(catalogItem("${boardIndex}0$revision"))
                         )
-                    )
+                    ).isSaved()
                 )
             }
         }
@@ -139,7 +142,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                         fetchedAtEpochMillis = 10_000L + revision,
                         items = listOf(catalogItem("${revision}01"), catalogItem("${revision}02"))
                     )
-                )
+                ).isSaved()
             )
         }
         assertFalse(
@@ -151,7 +154,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                     fetchedAtEpochMillis = 99_999L,
                     items = listOf(catalogItem("stale"))
                 )
-            )
+            ).isSaved()
         )
         val latest = store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG)
         assertEquals(7L, latest?.revision)
@@ -172,7 +175,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                     fetchedAtEpochMillis = 20_001L,
                     items = listOf(catalogItem("new-sort"))
                 )
-            )
+            ).isSaved()
         )
         assertEquals("new-sort", store.loadCatalogSnapshot(tab.boardKey, ClassicCatalogSort.NEW)?.items?.single()?.id)
         writableDatabase(readOnly = true).use { db ->
@@ -223,8 +226,8 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         assertTrue(
             store.saveCatalogSnapshot(
                 ClassicCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 1L, 1_000L, original),
-                trackDropped = true
-            )
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = original.size, probedGoneThreadIds = emptySet())
+            ).isSaved()
         )
         assertTrue(
             store.saveCatalogSnapshot(
@@ -235,9 +238,8 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                     2_000L,
                     listOf(catalogItem("999"))
                 ),
-                trackDropped = true,
-                requestedThreadCount = 300
-            )
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 300, probedGoneThreadIds = emptySet())
+            ).isSaved()
         )
         val dropped = store.loadDroppedCatalogItems(tab.boardKey)
         assertEquals(200, dropped.size)
@@ -253,9 +255,8 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                     3_000L,
                     listOf(catalogItem("250"))
                 ),
-                trackDropped = true,
-                requestedThreadCount = 300
-            )
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 300, probedGoneThreadIds = emptySet())
+            ).isSaved()
         )
         val afterReappearance = store.loadDroppedCatalogItems(tab.boardKey)
         assertEquals(200, afterReappearance.size)
@@ -271,8 +272,8 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                     4_000L,
                     listOf(catalogItem("untracked"))
                 ),
-                trackDropped = false
-            )
+                dropped = CatalogDroppedTracking.Off
+            ).isSaved()
         )
         assertEquals(afterReappearance, store.loadDroppedCatalogItems(tab.boardKey))
     }
@@ -286,17 +287,15 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         assertTrue(
             store.saveCatalogSnapshot(
                 ClassicCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 1L, 10_000L, previous),
-                trackDropped = true,
-                requestedThreadCount = 10
-            )
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 10, probedGoneThreadIds = emptySet())
+            ).isSaved()
         )
         assertTrue(
             store.saveCatalogSnapshot(
                 ClassicCatalogSnapshot(tab.boardKey, ClassicCatalogSort.CATALOG, 2L, 20_000L, current),
-                trackDropped = true,
-                requestedThreadCount = 10,
-                activeDroppedThreadIds = setOf("950")
-            )
+                // 850 was found gone; 950 was not (alive, or its probe told nothing).
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 10, probedGoneThreadIds = setOf("850"))
+            ).isSaved()
         )
 
         val dropped = store.loadDroppedCatalogItems(tab.boardKey).associateBy { it.item.id }
@@ -316,20 +315,23 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val tab = createBoardAndTab(store, 1)
         val maximum = snapshot(tab, revision = 20L, postCount = MAX_COMPAT_THREAD_SNAPSHOT_POSTS)
 
-        assertTrue(store.saveThreadSnapshot(maximum))
-        assertFalse(store.saveThreadSnapshot(snapshot(tab, revision = 19L, postCount = 1)))
-        assertFalse(store.saveThreadSnapshot(snapshot(tab, revision = 20L, postCount = 1)))
+        // The tab gets the replies the caller counted (without the opening post), not the number of posts stored
+        // (2026-12-15: that was one more, and stayed when the caller's own tab write did not come).
+        val replies = MAX_COMPAT_THREAD_SNAPSHOT_POSTS - 1
+        assertEquals(ThreadSnapshotSave.Saved(20L), store.saveThreadSnapshot(maximum, TabReplyCount.Counted(replies)))
+        assertEquals(ThreadSnapshotSave.Stale(20L), store.saveThreadSnapshot(snapshot(tab, revision = 19L, postCount = 1), TabReplyCount.Counted(0)))
+        assertEquals(ThreadSnapshotSave.Stale(20L), store.saveThreadSnapshot(snapshot(tab, revision = 20L, postCount = 1), TabReplyCount.Counted(0)))
 
         val loaded = store.loadThreadSnapshot(tab.key)
         assertEquals(20L, loaded?.revision)
         assertEquals(MAX_COMPAT_THREAD_SNAPSHOT_POSTS, loaded?.posts?.size)
         val storedTab = store.tabs.first().single()
         assertEquals(20L, storedTab.snapshotRevision)
-        assertEquals(MAX_COMPAT_THREAD_SNAPSHOT_POSTS, storedTab.replyCount)
+        assertEquals("the replies counted, not the posts stored", replies.toLong(), storedTab.replyCount.toLong())
         assertEquals(maximum.fetchedAtEpochMillis, storedTab.contentUpdatedAtEpochMillis)
 
         val oversized = snapshot(tab, revision = 21L, postCount = MAX_COMPAT_THREAD_SNAPSHOT_POSTS + 1)
-        assertNotNull(runCatching { store.saveThreadSnapshot(oversized) }.exceptionOrNull())
+        assertNotNull(runCatching { store.saveThreadSnapshotCountingPosts(oversized) }.exceptionOrNull())
         assertEquals(20L, store.loadThreadSnapshot(tab.key)?.revision)
     }
 
@@ -337,7 +339,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     fun injectedMidWriteFailureRollsBackAndRetryAfterProcessRestartSucceeds() = runBlocking {
         var store = newStore()
         val tab = createBoardAndTab(store, 2)
-        assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = 1L, postCount = 2)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(tab, revision = 1L, postCount = 2)))
         closeStore()
 
         writableDatabase().use { db ->
@@ -350,7 +352,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
 
         store = newStore()
         assertNotNull(
-            runCatching { store.saveThreadSnapshot(snapshot(tab, revision = 2L, postCount = 3)) }
+            runCatching { store.saveThreadSnapshotCountingPosts(snapshot(tab, revision = 2L, postCount = 3)) }
                 .exceptionOrNull()
         )
         assertEquals(1L, store.loadThreadSnapshot(tab.key)?.revision)
@@ -360,7 +362,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         writableDatabase().use { it.execSQL("DROP TRIGGER fail_compat_post_insert") }
         store = newStore()
         assertEquals(1L, store.loadThreadSnapshot(tab.key)?.revision)
-        assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = 2L, postCount = 3)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(tab, revision = 2L, postCount = 3)))
         assertEquals(2L, store.loadThreadSnapshot(tab.key)?.revision)
         assertEquals(3, store.loadThreadSnapshot(tab.key)?.posts?.size)
     }
@@ -370,7 +372,8 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         var store = newStore()
         val tab = createBoardAndTab(store, 22)
         val original = snapshot(tab, revision = 4L, postCount = 2)
-        assertTrue(store.saveThreadSnapshot(original))
+        // The replies counted: one beside the opening post (2026-12-15: the number of posts, 2, was pinned here).
+        assertEquals(ThreadSnapshotSave.Saved(4L), store.saveThreadSnapshot(original, TabReplyCount.Counted(1)))
         closeStore()
 
         val markerName = "compat_crash_${System.currentTimeMillis()}.marker"
@@ -411,7 +414,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         assertEquals(listOf("1", "2"), recovered?.posts?.map { it.postNo })
         val recoveredTab = store.tabs.first().single()
         assertEquals(4L, recoveredTab.snapshotRevision)
-        assertEquals(2, recoveredTab.replyCount)
+        assertEquals(1, recoveredTab.replyCount)
         assertEquals(original.fetchedAtEpochMillis, recoveredTab.contentUpdatedAtEpochMillis)
         marker.delete()
         Unit
@@ -421,7 +424,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     fun corruptAndWrongRevisionRowsDoNotCrashColdOfflineLoad() = runBlocking {
         var store = newStore()
         val tab = createBoardAndTab(store, 3)
-        assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = 5L, postCount = 2)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(tab, revision = 5L, postCount = 2)))
         closeStore()
 
         writableDatabase().use { db ->
@@ -476,7 +479,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         store.saveDraft(ClassicReplyDraft(tabKey = tabs[0].key, comment = "draft", updatedAtEpochMillis = 1L))
 
         tabs.forEachIndexed { index, tab ->
-            assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = (index + 1).toLong(), postCount = 1, messageSize = 3_500)))
+            assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(tab, revision = (index + 1).toLong(), postCount = 1, messageSize = 3_500)))
         }
 
         assertNull(store.loadThreadSnapshot(tabs[0].key))
@@ -499,15 +502,15 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         )
         val first = createBoardAndTab(store, 11)
         val second = createBoardAndTab(store, 12)
-        assertTrue(store.saveThreadSnapshot(snapshot(first, revision = 1L, postCount = 1, messageSize = 3_500)))
-        assertTrue(store.saveThreadSnapshot(snapshot(second, revision = 2L, postCount = 1, messageSize = 3_500)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(first, revision = 1L, postCount = 1, messageSize = 3_500)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(second, revision = 2L, postCount = 1, messageSize = 3_500)))
 
         // Neither of these tabs may remain active, otherwise active-tab protection rather
         // than access order would decide the result.
         store.selectTab(null)
         assertNotNull(store.loadThreadSnapshot(first.key))
         val third = createBoardAndTab(store, 13)
-        assertTrue(store.saveThreadSnapshot(snapshot(third, revision = 3L, postCount = 1, messageSize = 3_500)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(third, revision = 3L, postCount = 1, messageSize = 3_500)))
 
         assertNotNull(store.loadThreadSnapshot(first.key))
         assertNull(store.loadThreadSnapshot(second.key))
@@ -519,7 +522,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val store = newStore(quotaProvider = { null })
         val tab = createBoardAndTab(store, 21)
         store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "keep", updatedAtEpochMillis = 1L))
-        assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = 7L, postCount = 3, messageSize = 50)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(tab, revision = 7L, postCount = 3, messageSize = 50)))
         val usage = store.threadSnapshotCacheUsageBytes()
         assertTrue(usage > 0L)
 
@@ -547,7 +550,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
             )
             payloadReferences += WeakReference(payload)
             assertTrue(
-                store.saveThreadSnapshot(payload)
+                store.saveThreadSnapshotCountingPosts(payload)
             )
         }
         val elapsed = SystemClock.elapsedRealtime() - startedAt
@@ -609,7 +612,7 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     fun deleteHistoryKeepsOpenTabAndSnapshot() = runBlocking {
         val store = newStore()
         val tab = createBoardAndTab(store, 6)
-        assertTrue(store.saveThreadSnapshot(snapshot(tab, revision = 3L, postCount = 2)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(tab, revision = 3L, postCount = 2)))
 
         store.deleteHistory(tab.canonicalUrl)
 
@@ -670,12 +673,12 @@ class CompatibilitySnapshotCacheInstrumentedTest {
     }
 
     @Test
-    fun closedTabKeepsSnapshotDeletesDraftAndUndoRestoresTabOnlyAcrossStoreRestart() = runBlocking {
+    fun closedTabKeepsSnapshotAndDraftAndUndoRestoresBothAcrossStoreRestart() = runBlocking {
         var store = newStore()
         val tab = createBoardAndTab(store, 5)
         val original = snapshot(tab, revision = 9L, postCount = 3)
-        store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "discard", updatedAtEpochMillis = 1L))
-        assertTrue(store.saveThreadSnapshot(original))
+        store.saveDraft(ClassicReplyDraft(tabKey = tab.key, comment = "unsent", updatedAtEpochMillis = 1L))
+        assertTrue(store.saveThreadSnapshotCountingPosts(original))
         val closeTime = System.currentTimeMillis() + 60_000L
         val finalAnchor = ScrollAnchor(
             postNo = "5-2",
@@ -691,7 +694,8 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         assertEquals(finalAnchor, batch?.tabs?.single()?.tab?.scrollAnchor)
         assertEquals(finalAnchor, store.history.first().single().scrollAnchor)
         assertNull(batch?.tabs?.single()?.snapshot)
-        assertNull(batch?.tabs?.single()?.draft)
+        // The unsent draft goes with the closed tab's record (the tab's own row goes with the tab), for the undo.
+        assertEquals("unsent", batch?.tabs?.single()?.draft?.comment)
         assertEquals(emptyList<ClassicTab>(), store.tabs.first())
         assertEquals(listOf(tab.canonicalUrl), store.history.first().map { it.canonicalUrl })
         assertEquals(original, store.loadThreadSnapshot(tab.key))
@@ -715,11 +719,11 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         store = newStore()
         val durable = store.loadPendingClosedTabs(closeTime + 1L)
         assertNull(durable?.tabs?.single()?.snapshot)
-        assertNull(durable?.tabs?.single()?.draft)
+        assertEquals("unsent", durable?.tabs?.single()?.draft?.comment)
         store.restoreClosedTabs(checkNotNull(durable))
         assertEquals(listOf(tab.key), store.tabs.first().map { it.key })
         assertEquals(original, store.loadThreadSnapshot(tab.key))
-        assertNull(store.loadDraft(tab.key))
+        assertEquals("unsent", store.loadDraft(tab.key)?.comment)
     }
 
     @Test
@@ -741,8 +745,10 @@ class CompatibilitySnapshotCacheInstrumentedTest {
                 boardName = "mayb",
                 title = "shared thread",
                 thumbnailUrl = "https://may.2chan.net/b/thumb/777.jpg",
-                snapshot = snapshot
-            )
+                snapshot = snapshot,
+                // No tab is open: nothing takes the count.
+                replyCount = TabReplyCount.Counted(0),
+            ).isSaved()
         )
 
         val loaded = store.loadThreadSnapshotByCanonicalUrl(
@@ -919,9 +925,9 @@ class CompatibilitySnapshotCacheInstrumentedTest {
         val store = newStore(currentTimeMillis = { clock })
         val first = createBoardAndTab(store, 21)
         val second = createBoardAndTab(store, 22)
-        assertTrue(store.saveThreadSnapshot(snapshot(first, revision = 1L, postCount = 1)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(first, revision = 1L, postCount = 1)))
         clock = 2_000L
-        assertTrue(store.saveThreadSnapshot(snapshot(second, revision = 2L, postCount = 1)))
+        assertTrue(store.saveThreadSnapshotCountingPosts(snapshot(second, revision = 2L, postCount = 1)))
 
         clock = 3_000L
         assertNotNull(store.loadThreadSnapshot(second.key))

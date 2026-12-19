@@ -1,6 +1,9 @@
 package com.valoser.futacha.shared.state.room.rowset
 
-import com.valoser.futacha.shared.util.readTextWithin
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.state.room.compat.KeptCopies
+import com.valoser.futacha.shared.state.room.compat.UndecidableCopyException
+import com.valoser.futacha.shared.util.replaceStoredFileOrThrow
 import com.valoser.futacha.shared.state.APP_STATE_SETTINGS_JSON_MAX_CHARS
 import com.valoser.futacha.shared.state.SELF_POST_THREAD_IDENTIFIER_MAX_ENTRIES
 import com.valoser.futacha.shared.state.decodeSelfPostIdentifierMapValue
@@ -68,7 +71,7 @@ internal class OwnPostImporter(
         } catch (failure: Throwable) {
             Logger.e(TAG, "The own-post marks were not moved this time; they stay in DataStore", failure)
             val counted = failures + 1
-            runCatching {
+            runSuspendCatchingPreservingCancellation {
                 onDatabase { tables.inTransaction { tables.dao.setImportFailures(RowSetMetaEntity(RowSetTables.SOURCE_OWN_POST, counted)) } }
             }.onFailure { Logger.w(TAG, "Counting the failure failed: ${it.message}") }
             return Outcome.Failed(counted, failure.message ?: failure.javaClass.simpleName)
@@ -142,21 +145,26 @@ internal class OwnPostSource(
     private val movedMarker: File,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
-    private val restored = File(dataDirectory, RELATIVE_COPY)
+    private val copies = KeptCopies(RELATIVE_COPY, decodes = ::isOwnPostCopy, maxBytes = OWN_POST_COPY_MAX_BYTES, nowMillis = nowMillis)
 
-    fun inPlace(): Boolean = restored.exists() || !movedMarker.exists()
+    fun inPlace(): Boolean = copies.candidates(dataDirectory).isNotEmpty() || !movedMarker.exists()
 
     suspend fun read(): String? {
-        if (restored.exists()) {
-            val current = readValue()
-            val back = restored.readTextWithin(OWN_POST_COPY_MAX_BYTES)
-            when {
-                isEmpty(current) -> writeValue(back)
-                // A start at 14 after the restore wrote newer marks to DataStore: both are kept, the restored ones
-                // first (they are older), then the newer ones - the copy goes aside after the import, so neither
-                // may be dropped. Done again after a kill before the import, it gives the same value.
-                !isEmpty(back) -> writeValue(capped(merged(decode(back), decode(current))))
+        when (val kept = copies.choose(dataDirectory)) {
+            KeptCopies.Choice.None -> Unit
+            is KeptCopies.Choice.One -> {
+                val current = readValue()
+                val back = kept.text
+                when {
+                    isEmpty(current) -> writeValue(back)
+                    // A start at 14 after the restore wrote newer marks to DataStore: both are kept, the restored ones
+                    // first (they are older), then the newer ones - the copy goes aside after the import, so neither
+                    // may be dropped. Done again after a kill before the import, it gives the same value.
+                    !isEmpty(back) -> writeValue(capped(merged(decode(back), decode(current))))
+                }
             }
+            is KeptCopies.Choice.Several -> throw UndecidableCopyException("the restored own-post copies differ: ${kept.names}")
+            is KeptCopies.Choice.Unknown -> throw UndecidableCopyException("the restored own-post copy ${kept.name} cannot be read: ${kept.cause.message}")
         }
         return readValue()
     }
@@ -185,43 +193,47 @@ internal class OwnPostSource(
     private fun merged(older: Map<String, List<String>>, newer: Map<String, List<String>>): Map<String, List<String>> =
         LinkedHashMap(older).apply { newer.forEach { (key, numbers) -> put(key, (get(key).orEmpty() + numbers).distinct()) } }
 
+    /**
+     * Keeps the value under `pre-room/<creationNumber>/own_post/` (always, an empty value too) and then empties it. The
+     * value is emptied only once a copy that reads back as it is was written whole (StoredFile, folder synced). An empty
+     * value is also a person's own state, so it never proves the copy is there; the same table as AppBoardsSource's:
+     * a restored copy goes back aside as it is; a value not emptied is kept when one copy holds it, written otherwise (the
+     * others set aside); an emptied value with one copy is kept, with none at all is written, with several or only damaged
+     * ones is undecidable (nothing touched, no mark, so the source stays in place and PreRoomCleanup keeps pre-room/).
+     */
     suspend fun moveAside(creationNumber: String) {
         // Done already (every start after the import comes here): nothing to keep. Going on would make
         // pre-room/<number>/own_post/ again after PreRoomCleanup deleted pre-room/.
-        if (!restored.exists() && movedMarker.exists() && isEmpty(readValue())) return
+        if (copies.candidates(dataDirectory).isEmpty() && movedMarker.exists() && isEmpty(readValue())) return
         val root = File(preRoomDirectory, "$creationNumber/${RowSetTables.SOURCE_OWN_POST}")
         val value = readValue()
-        // Gemini 12-07 r2 R2-H6: the files under pre-room/ move under the copies' lock, as the other sources' do, so
+        // Gemini 12-07 r2 R2-H6: the files under pre-room/ move on the copies' queue, as the other sources' do, so
         // "clear all history" never runs in the middle (the value itself is read and emptied outside: it suspends).
-        com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopiesLock {
-            val first = File(root, RELATIVE_COPY)
-            // Phase 14 3-4: cut short after the copy was written and before the value was emptied, the copy already
-            // there holds exactly the value; writing it again made a second copy (kill-points.sh, boards.MOVED_ASIDE).
-            val alreadyKept = !restored.exists() && !isEmpty(value) && first.isFile &&
-                runCatching { first.readTextWithin(OWN_POST_COPY_MAX_BYTES) }.getOrNull() == value
-            var target = first
-            if (target.exists() && !alreadyKept) target = File(target.path + "-" + nowMillis())
-            val parent = checkNotNull(target.parentFile)
-            check(parent.isDirectory || parent.mkdirs()) { "could not make $parent" }
-            when {
-                restored.exists() -> check(restored.renameTo(target)) { "could not move ${restored.name} aside" }
-                alreadyKept -> Unit
-                // Cut short after the value was emptied: the copy is already there.
-                isEmpty(value) && root.walkTopDown().any { it.isFile } -> Unit
-                else -> {
-                    val partial = File(target.path + ".partial")
-                    partial.writeText(value.orEmpty())
-                    check(partial.renameTo(target)) { "could not keep the own-post marks" }
+        com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopies {
+            copies.dropUnfinished(root)
+            if (copies.candidates(dataDirectory).isNotEmpty()) {
+                copies.moveBack(dataDirectory, root)
+            } else {
+                val expected = value.orEmpty()
+                val kept = copies.choose(root)
+                when {
+                    !isEmpty(value) && kept == KeptCopies.Choice.One(expected) -> Unit
+                    !isEmpty(value) -> copies.write(root, expected)
+                    kept is KeptCopies.Choice.One -> Unit
+                    kept == KeptCopies.Choice.None && copies.candidates(root).isEmpty() -> copies.write(root, expected)
+                    else -> throw UndecidableCopyException("the own-post marks are already empty and the copy under pre-room cannot be told ($kept)")
                 }
             }
         }
         if (!isEmpty(value)) writeValue(EMPTY)
-        val markerParent = checkNotNull(movedMarker.parentFile)
-        check(markerParent.isDirectory || markerParent.mkdirs()) { "could not make $markerParent" }
-        if (!movedMarker.exists()) movedMarker.writeText(creationNumber)
+        if (!movedMarker.exists()) replaceStoredFileOrThrow(movedMarker, creationNumber.encodeToByteArray()) { "could not mark the own-post marks moved" }
     }
 
     private fun isEmpty(value: String?): Boolean = value.isNullOrBlank() || value == EMPTY
+
+    /** A copy of the value: empty (the value was), or a JSON object as the value is. Anything else is not one. */
+    private fun isOwnPostCopy(text: String): Boolean =
+        text.isBlank() || runCatching { Json.parseToJsonElement(text) is kotlinx.serialization.json.JsonObject }.getOrDefault(false)
 
     companion object {
         /** Under the app's data directory (`filesDir`'s parent), where a restore puts the kept value back. */

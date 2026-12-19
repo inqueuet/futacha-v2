@@ -157,8 +157,8 @@ class SavedThreadsScreenTest {
         val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "saved_threads")
         val first = savedThread(threadId = "1", totalSize = 10L, savedAt = 100L)
         val second = savedThread(threadId = "2", totalSize = 20L, savedAt = 200L)
-        repository.addThreadToIndex(first).getOrThrow()
-        repository.addThreadToIndex(second).getOrThrow()
+        repository.addThreadToIndex(first, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(second, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         val snapshot = loadSavedThreadsSnapshot(repository).getOrThrow()
 
@@ -238,8 +238,8 @@ class SavedThreadsScreenTest {
             savedAt = 200L,
             storageId = buildThreadStorageId("b", "2")
         )
-        repository.addThreadToIndex(target).getOrThrow()
-        repository.addThreadToIndex(other).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(other, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fileSystem.writeString("saved_threads/${target.storageId}/metadata.json", "{}").getOrThrow()
         fileSystem.writeString("saved_threads/${other.storageId}/metadata.json", "{}").getOrThrow()
         fileSystem.indexReadCount = 0
@@ -272,8 +272,8 @@ class SavedThreadsScreenTest {
             savedAt = 200L,
             storageId = buildThreadStorageId("dat", "100")
         )
-        repository.addThreadToIndex(target).getOrThrow()
-        repository.addThreadToIndex(otherBoard).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(otherBoard, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fileSystem.writeString("saved_threads/${target.storageId}/metadata.json", "{}").getOrThrow()
         fileSystem.writeString("saved_threads/${otherBoard.storageId}/metadata.json", "{}").getOrThrow()
 
@@ -290,7 +290,7 @@ class SavedThreadsScreenTest {
         val fileSystem = DeleteFailingFileSystem(InMemoryFileSystem())
         val repository = SavedThreadRepository(fileSystem, baseDirectory = "saved_threads")
         val target = savedThread(threadId = "1", totalSize = 10L, savedAt = 100L)
-        repository.addThreadToIndex(target).getOrThrow()
+        repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         val result = deleteSavedThreadAndReload(repository, target)
 

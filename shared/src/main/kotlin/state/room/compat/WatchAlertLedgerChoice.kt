@@ -12,8 +12,6 @@ import com.valoser.futacha.shared.state.room.rowset.WatchAlertLedgerImporter
 import com.valoser.futacha.shared.state.room.rowset.WatchAlertLedgerStore
 import com.valoser.futacha.shared.util.Logger
 import java.io.File
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -28,29 +26,23 @@ object WatchAlertLedgerChoice {
     /** Tests: replaces the importer's checkpoint. */
     @Volatile internal var checkpointForTest: (WatchAlertLedgerImporter.Point) -> Unit = {}
 
-    private class Decision(val database: CompatOpenedDatabase, val store: WatchAlertLedgerStore)
 
-    private val mutex = Mutex()
-    private val decisions = HashMap<String, Decision>()
+
+    /** The answer per opened database, and the lease an answer on the tables keeps. */
+    private val decisions = userDatabaseDecisions<WatchAlertLedgerStore>()
 
     /** Throws when the user's database is not open (the run then delivers nothing; the next one asks again). */
-    suspend fun choose(context: Context, databaseName: String = CompatDatabases.DEFAULT_NAME): WatchAlertLedgerStore = mutex.withLock {
+    suspend fun choose(context: Context, databaseName: String = CompatDatabases.DEFAULT_NAME): WatchAlertLedgerStore {
         val app = context.applicationContext
-        val lease = CompatDatabases.acquire(app, databaseName, forceHelper = false)
-        val opened = lease.database
-        decisions[databaseName]?.takeIf { it.database === opened }?.let { decided ->
-            lease.release()
-            return@withLock decided.store
-        }
-        val preferences = SharedPreferencesWatchAlertLedgerStore(app)
-        if (opened !is CompatOpenedDatabase.OnRoom) {
-            lease.release()
-            Logger.i(TAG, "The database is at 14 for this start; the notified ledger stays in SharedPreferences")
-            return@withLock preferences.also { decisions[databaseName] = Decision(opened, it) }
-        }
-        val tables = FutachaDatabaseRowSetTables(opened.database)
-        val outcome = try {
-            HistoryImportStatus.importing {
+        return decisions.choose(databaseName, acquire = { CompatDatabases.acquire(app, databaseName, forceHelper = false) }) { lease ->
+            val opened = lease.database
+            val preferences = SharedPreferencesWatchAlertLedgerStore(app)
+            if (opened !is CompatOpenedDatabase.OnRoom) {
+                Logger.i(TAG, "The database is at 14 for this start; the notified ledger stays in SharedPreferences")
+                return@choose DatabaseDecisions.Answer.Elsewhere(preferences)
+            }
+            val tables = FutachaDatabaseRowSetTables(opened.database)
+            val outcome = HistoryImportStatus.importing {
                 withContext(historyDatabaseDispatcher) {
                     WatchAlertLedgerImporter(
                         tables = tables,
@@ -65,23 +57,19 @@ object WatchAlertLedgerChoice {
                     ).run()
                 }
             }
-        } catch (failure: Throwable) {
-            lease.release()
-            throw failure
+            RowSetImportStatus.setReset(RowSetTables.SOURCE_WATCH_ALERT_LEDGER) { resetFailures(app, databaseName) }
+            when (outcome) {
+                is WatchAlertLedgerImporter.Outcome.Failed ->
+                    RowSetImportStatus.report(RowSetTables.SOURCE_WATCH_ALERT_LEDGER, outcome.failures, outcome.failures >= WatchAlertLedgerImporter.MAX_FAILURES)
+                is WatchAlertLedgerImporter.Outcome.GaveUp -> RowSetImportStatus.report(RowSetTables.SOURCE_WATCH_ALERT_LEDGER, outcome.failures, gaveUp = true)
+                else -> RowSetImportStatus.report(RowSetTables.SOURCE_WATCH_ALERT_LEDGER, 0, gaveUp = false)
+            }
+            if (!outcome.onTables) {
+                Logger.i(TAG, "The notified ledger stays in SharedPreferences this start: $outcome")
+                return@choose DatabaseDecisions.Answer.Elsewhere(preferences)
+            }
+            DatabaseDecisions.Answer.OnTables(RoomWatchAlertLedgerStore(tables))
         }
-        RowSetImportStatus.setReset(RowSetTables.SOURCE_WATCH_ALERT_LEDGER) { resetFailures(app, databaseName) }
-        when (outcome) {
-            is WatchAlertLedgerImporter.Outcome.Failed ->
-                RowSetImportStatus.report(RowSetTables.SOURCE_WATCH_ALERT_LEDGER, outcome.failures, outcome.failures >= WatchAlertLedgerImporter.MAX_FAILURES)
-            is WatchAlertLedgerImporter.Outcome.GaveUp -> RowSetImportStatus.report(RowSetTables.SOURCE_WATCH_ALERT_LEDGER, outcome.failures, gaveUp = true)
-            else -> RowSetImportStatus.report(RowSetTables.SOURCE_WATCH_ALERT_LEDGER, 0, gaveUp = false)
-        }
-        if (!outcome.onTables) {
-            lease.release()
-            Logger.i(TAG, "The notified ledger stays in SharedPreferences this start: $outcome")
-            return@withLock preferences.also { decisions[databaseName] = Decision(opened, it) }
-        }
-        RoomWatchAlertLedgerStore(tables).also { decisions[databaseName] = Decision(opened, it) }
     }
 
     private fun dataDirectory(app: Context): File = checkNotNull(app.filesDir.parentFile)
@@ -107,5 +95,5 @@ object WatchAlertLedgerChoice {
     }
 
     /** Tests: forgets the decisions. */
-    internal suspend fun forgetForTest() = mutex.withLock { decisions.clear() }
+    internal suspend fun forgetForTest() = decisions.forgetForTest()
 }

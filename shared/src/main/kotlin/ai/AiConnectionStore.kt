@@ -1,7 +1,12 @@
 package com.valoser.futacha.shared.ai
 
-import com.valoser.futacha.shared.util.ReadLimitExceededException
-import com.valoser.futacha.shared.util.readBytesWithin
+import com.valoser.futacha.shared.util.cutTextEnd
+import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.StoredRead
+import com.valoser.futacha.shared.util.StoredWrite
+import com.valoser.futacha.shared.util.deleteStoredFile
+import com.valoser.futacha.shared.util.readStoredFile
+import com.valoser.futacha.shared.util.replaceStoredFile
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +21,6 @@ import kotlin.random.Random
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.AtomicFile
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -86,25 +90,41 @@ internal interface AiConnectionStorage {
     /** The JSON file the analysis cache used before 11-S10, if it is still there. */
     fun readLegacyCache(): String? = null
     fun deleteLegacyCache() = Unit
+    /** Forgets the saved connection and the key it was encrypted with: a broken key is made anew by the next write. */
+    fun forgetKey() = Unit
 }
 
 class AiConnectionStore internal constructor(
     private val storage: AiConnectionStorage,
     internal val requestQueue: OpenAiRequestQueue = OpenAiRequestQueue()
 ) {
-    private val mutex = Mutex()
-    private val rotationMutex = Mutex()
-    private var stored = StoredAiConnection()
+    /**
+     * The settings are read, changed and written one change at a time, in the order asked, with no lock held over the
+     * disk (before, a Mutex was held while the encrypted file was written). Only work on this queue sets [stored]; the
+     * others read it once into a value of their own. A response is recorded on it too, so a key deleted meanwhile is
+     * never recorded again.
+     */
+    private val settings = com.valoser.futacha.shared.util.WorkQueue("ai-settings", maxRequests = AI_SETTINGS_QUEUE_MAX)
+    @kotlin.concurrent.Volatile private var stored = StoredAiConnection()
+
+    /** Runs [change] in its turn; it runs to its end once begun, and its failure is thrown as before. */
+    private suspend fun <T> inSettingsTurn(change: suspend () -> T): T =
+        settings.run(com.valoser.futacha.shared.util.WorkQueue.CallerCancel.WaitsForItsWork) { commit { change() } }.getOrThrow()
     private val mutableState = MutableStateFlow(AiConnectionState(supportsSecureStorage = storage.supported))
     val state = mutableState.asStateFlow()
-    internal val analysisMutex = Mutex()
+    /**
+     * The OpenAI analyses run one at a time (they share [cache], which is not thread-safe), in the order asked, with no
+     * lock held over the network: a summary waiting on the network held a Mutex every other analysis queued on. A caller
+     * that gives up is freed at once; its work stops where it waits and flushes the cache on the queue.
+     */
+    internal val analysisQueue = com.valoser.futacha.shared.util.WorkQueue("openai-analysis", maxRequests = OPENAI_ANALYSIS_QUEUE_MAX)
     internal val cache = OpenAiAnalysisCache(storage)
     internal val usage = OpenAiUsageTracker(storage, requestQueue.nowMillis)
 
-    suspend fun load() = withContext(AppDispatchers.io) {
+    suspend fun load() {
         usage.load()
-        mutex.withLock {
-            if (state.value.loaded && state.value.storageError == null) return@withLock
+        inSettingsTurn {
+            if (state.value.loaded && state.value.storageError == null) return@inSettingsTurn
             try {
                 val saved = storage.read()?.let { AI_CONNECTION_JSON.decodeFromString(StoredAiConnection.serializer(), it) } ?: StoredAiConnection()
                 // External summary remains implemented but is not a selectable product feature.
@@ -133,11 +153,13 @@ class AiConnectionStore internal constructor(
     }
 
     /** Explicit recovery from an unreadable store: replaces it with defaults (no keys). */
-    suspend fun resetUnreadableSettings() = withContext(AppDispatchers.io) {
-        mutex.withLock {
+    suspend fun resetUnreadableSettings() {
+        inSettingsTurn {
             check(state.value.storageError != null) { "AI接続設定は読み込み済みです。" }
             check(storage.supported) { "この環境ではAPIキーの安全な保存に対応していません。" }
             val next = StoredAiConnection()
+            // A key that can no longer decrypt (or encrypt) is the likeliest cause: a reset that kept it did not help.
+            storage.forgetKey()
             persist(next)
             stored = next
             usage.retainKeys(emptySet(), resetOrder = true)
@@ -149,8 +171,8 @@ class AiConnectionStore internal constructor(
     suspend fun save(summaryProvider: AiProvider, moderationProvider: AiProvider, model: String, replacementKey: String? = null,
         moderationThreshold: Float = state.value.moderationThreshold,
         moderationAutoHide: Boolean = state.value.moderationAutoHide,
-        moderationCategories: Set<String> = state.value.moderationCategories) = withContext(AppDispatchers.io) {
-        mutex.withLock {
+        moderationCategories: Set<String> = state.value.moderationCategories) {
+        inSettingsTurn {
             check(storage.supported) { "この環境ではAPIキーの安全な保存に対応していません。" }
             // After a failed load `stored` is empty: saving now would erase every saved key.
             check(state.value.loaded && state.value.storageError == null) { "AI接続設定を読み込めないため保存できません。再読み込みするか、設定を初期化してください。" }
@@ -180,11 +202,12 @@ class AiConnectionStore internal constructor(
         }
     }
 
-    internal suspend fun apiKey(revision: Long): String = mutex.withLock {
-        check(state.value.revision == revision && stored.apiKeys.any { it.enabled }) {
+    internal fun apiKey(revision: Long): String {
+        val now = stored
+        check(state.value.revision == revision && now.apiKeys.any { it.enabled }) {
             "AIの接続設定が変更されました。"
         }
-        stored.apiKeys.first { it.enabled }.key
+        return now.apiKeys.first { it.enabled }.key
     }
 
     private fun newKeyId() = "api-" + Random.nextLong().toULong().toString(16)
@@ -198,8 +221,8 @@ class AiConnectionStore internal constructor(
             storage.write(encoded)
         } catch (failure: Exception) { throw IllegalStateException("AI接続設定を安全に保存できませんでした。", failure) }
     }
-    private suspend fun changeKeys(resetOrder: Boolean = false, change: (List<StoredOpenAiKey>) -> List<StoredOpenAiKey>) = withContext(AppDispatchers.io) {
-        mutex.withLock {
+    private suspend fun changeKeys(resetOrder: Boolean = false, change: (List<StoredOpenAiKey>) -> List<StoredOpenAiKey>) {
+        inSettingsTurn {
             check(state.value.loaded && state.value.storageError == null && storage.supported) { "AI接続設定を読み込めません。" }
             val keys = change(stored.apiKeys)
             val next = StoredAiConnection(AiProvider.DEVICE,
@@ -226,6 +249,7 @@ class AiConnectionStore internal constructor(
         require(keys.any { it.id == id }) { "このAPIは削除されています。" }
         keys.map { if (it.id == id) StoredOpenAiKey(it.id, it.name, it.key, enabled) else it }
     }
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteApiKey(id: String) = changeKeys { keys -> keys.filterNot { it.id == id } }
     suspend fun moveApiKey(id: String, direction: Int) = changeKeys(resetOrder = true) { keys ->
         val index = keys.indexOfFirst { it.id == id }
@@ -246,16 +270,18 @@ class AiConnectionStore internal constructor(
 
     /** Keep using the selected key; move forward only when it cannot serve the request. */
     internal suspend fun <T> executeRequest(revision: Long, tokens: Int, moderation: Boolean,
-        request: suspend (id: String, key: String) -> T): T = rotationMutex.withLock {
-        val deadline = requestQueue.nowMillis() + 120_000L
+        request: suspend (id: String, key: String) -> T): T {
+        // The requests take their turns on the analysis queue, which keeps their order with no lock held over the
+        // network (before, a Mutex of their own was held while each went out).
+        check(analysisQueue.runsHere()) { "an OpenAI request runs in its turn on the analysis queue" }
+        // Every wait of this request (the keys', the pacing's, the local limits', the retries') comes out of this one.
+        val deadline = requestQueue.deadlineMillis()
         val attempted = mutableSetOf<String>()
         var retryCount = 0
         var lastFailure: OpenAiFailure? = null
         while (true) {
-            val keys = mutex.withLock {
-                if (!isCurrent(revision)) throw kotlinx.coroutines.CancellationException("AI connection changed")
-                stored.apiKeys.filter { it.enabled }
-            }
+            if (!isCurrent(revision)) throw kotlinx.coroutines.CancellationException("AI connection changed")
+            val keys = stored.apiKeys.filter { it.enabled }
             if (keys.isEmpty()) throw OpenAiFailure("有効なAPIがありません。API管理で登録・有効化してください。")
             usage.observeClock()
             val active = usage.state.value.activeKeyId
@@ -266,15 +292,15 @@ class AiConnectionStore internal constructor(
             val selected = candidates.firstOrNull { (usage.state.value.keys[it.id]?.requiredWait(now, tokens) ?: 0) == 0L }
             if (selected == null) {
                 val wait = candidates.minOfOrNull { usage.state.value.keys[it.id]?.requiredWait(now, tokens) ?: 0 }
-                if (wait != null && wait > 0 && now + wait <= deadline) {
+                if (wait != null && wait > 0 && requestQueue.elapsedMillis() + wait <= deadline) {
                     requestQueue.waitFor(wait)
                     continue
                 }
                 throw lastFailure ?: OpenAiFailure("利用できるAPIがありません。API管理で待ち時間・認証・利用枠を確認してください。")
             }
             try {
-                return@withLock requestQueue.execute(tokens, if (moderation) usage else null,
-                    localLimitsOnly = true, retryRateLimits = false, attemptKeyId = selected.id.takeIf { moderation }) {
+                return requestQueue.execute(tokens, if (moderation) usage else null,
+                    localLimitsOnly = true, retryRateLimits = false, attemptKeyId = selected.id.takeIf { moderation }, deadline = deadline) {
                     if (!isCurrent(revision)) throw kotlinx.coroutines.CancellationException("AI connection changed")
                     // A moderation request's key attempt was recorded by the queue with the overall one.
                     if (!moderation) usage.keyAttempt(selected.id, tokens)
@@ -286,12 +312,11 @@ class AiConnectionStore internal constructor(
                 attempted += selected.id
                 // Once every usable key has answered 429, wait for the earliest per-key deadline
                 // (as with a single key) instead of failing immediately.
-                if (failure.retryableRateLimit && requestQueue.nowMillis() < deadline &&
+                if (failure.retryableRateLimit && requestQueue.elapsedMillis() < deadline &&
                     keys.all { it.id in attempted || !usage.state.value.keys[it.id]?.blockedReason.isNullOrEmpty() } &&
                     retryCount++ < 3) attempted.clear()
             }
         }
-        @Suppress("UNREACHABLE_CODE") error("unreachable")
     }
 
     internal fun isCurrent(revision: Long) = state.value.revision == revision
@@ -301,8 +326,8 @@ class AiConnectionStore internal constructor(
      * unrelated settings changed during the request; a deleted/replaced key is ignored.
      */
     internal suspend fun recordResponse(credentialId: String, moderation: Boolean, status: Int,
-        headers: com.valoser.futacha.shared.network.http.ResponseHeaders, permanentQuota: Boolean) = mutex.withLock {
-        if (stored.apiKeys.none { it.id == credentialId }) return@withLock
+        headers: com.valoser.futacha.shared.network.http.ResponseHeaders, permanentQuota: Boolean) = inSettingsTurn {
+        if (stored.apiKeys.none { it.id == credentialId }) return@inSettingsTurn
         usage.responses(credentialId, moderation, status, headers, permanentQuota)
     }
 
@@ -315,7 +340,7 @@ class AiConnectionStore internal constructor(
         val next = AiConnectionState(loaded = true, summaryProvider = stored.summaryProvider,
             moderationProvider = stored.moderationProvider, summaryModel = stored.summaryModel,
             hasApiKey = stored.apiKeys.any { it.enabled },
-            apiKeys = stored.apiKeys.map { AiApiKeyInfo(it.id, it.name, it.enabled, "••••" + it.key.takeLast(4)) }, revision = previous.revision, supportsSecureStorage = storage.supported,
+            apiKeys = stored.apiKeys.map { AiApiKeyInfo(it.id, it.name, it.enabled, "••••" + it.key.cutTextEnd(4)) }, revision = previous.revision, supportsSecureStorage = storage.supported,
             moderationThreshold = stored.moderationThreshold, moderationAutoHide = stored.moderationAutoHide,
             moderationCategories = stored.moderationCategories)
         val changed = !previous.loaded || previous.copy(apiKeys = emptyList()) != next.copy(apiKeys = emptyList()) ||
@@ -340,44 +365,41 @@ private var connectionStore: AiConnectionStore? = null
 fun getAiConnectionStore(platformContext: Context? = null): AiConnectionStore = connectionStore
     ?: AiConnectionStore(AndroidAiConnectionStorage(platformContext!!.applicationContext)).also { connectionStore = it }
 
-internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorage {
+internal class AndroidAiConnectionStorage(
+    context: Context,
+    /** The key the connection is encrypted with (tests give one of their own: Robolectric has no Android Keystore). */
+    private val keyOf: () -> SecretKey = ::keystoreKey,
+    private val deleteKeyEntry: () -> Unit = { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS) },
+) : AiConnectionStorage {
     private val appContext = context.applicationContext
     // The folders are looked up (and made, the first time) at the first read: the store is made on the main thread
     // when a screen first needs it, and the reads themselves run in the background.
     // The folders of the context given (not of appContext): a wrapper may name others, as the device tests do.
     private val folders = context
-    private val file by lazy { AtomicFile(File(folders.noBackupFilesDir, "openai-connection.enc")) }
-    private val usageFile by lazy { AtomicFile(File(folders.noBackupFilesDir, "openai-usage-v1.json")) }
+    private val file by lazy { File(folders.noBackupFilesDir, "openai-connection.enc") }
+    private val usageFile by lazy { File(folders.noBackupFilesDir, "openai-usage-v1.json") }
     /** The analysis cache before 11-S10: read once into the table, then deleted. */
-    private val legacyCacheFile by lazy { AtomicFile(File(folders.cacheDir, "openai-analysis-v1.json")) }
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
-        }.generateKey()
-    }
+    private val legacyCacheFile by lazy { File(folders.cacheDir, "openai-analysis-v1.json") }
+
     override fun read(): String? {
-        if (!file.baseFile.exists()) return null
-        val bytes = file.openRead().use { it.readBytesWithin(MAX_AI_CREDENTIAL_BYTES + 28L, "AI connection") }
+        val bytes = readWithin(file, MAX_AI_CREDENTIAL_BYTES + 28L) ?: return null
         check(bytes.size in 29..(MAX_AI_CREDENTIAL_BYTES + 28))
         return Cipher.getInstance("AES/GCM/NoPadding").run {
-            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+            init(Cipher.DECRYPT_MODE, keyOf(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
             doFinal(bytes.copyOfRange(12, bytes.size)).decodeToString()
         }
     }
     override fun write(value: String) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        writeAtomic(file, cipher.iv + cipher.doFinal(value.encodeToByteArray()))
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, keyOf()) }
+        replace(file, cipher.iv + cipher.doFinal(value.encodeToByteArray()))
     }
-    // Bounded as read (the backup AtomicFile falls back to was never measured); a larger file reads as none, as before.
-    override fun readUsage(): String? = readWithin(usageFile, OPENAI_USAGE_MAX_BYTES.toLong())
+    // Bounded as read; a larger file reads as none, as before.
+    override fun readUsage(): String? = readWithin(usageFile, OPENAI_USAGE_MAX_BYTES.toLong(), tooLargeIsNone = true)?.decodeToString()
     override fun writeUsage(value: String) {
         val bytes = value.encodeToByteArray()
         // Audit 94: never a file the read above would refuse.
         check(bytes.size <= OPENAI_USAGE_MAX_BYTES) { "usage record too large" }
-        writeAtomic(usageFile, bytes)
+        replace(usageFile, bytes)
     }
     override fun analysisCacheBackend(): AiAnalysisCacheBackend? = runCatching {
         val database = androidx.room.Room.databaseBuilder(
@@ -386,20 +408,45 @@ internal class AndroidAiConnectionStorage(context: Context) : AiConnectionStorag
         ).build()
         RoomAiAnalysisCacheBackend(database.results())
     }.getOrNull()
-    override fun readLegacyCache(): String? = readWithin(legacyCacheFile, 4_000_000L)
-    private fun readWithin(target: AtomicFile, maxBytes: Long): String? {
-        if (!target.baseFile.exists()) return null
-        return try {
-            target.openRead().use { it.readBytesWithin(maxBytes, target.baseFile.name) }.decodeToString()
-        } catch (_: ReadLimitExceededException) {
-            null
+    override fun readLegacyCache(): String? = readWithin(legacyCacheFile, 4_000_000L, tooLargeIsNone = true)?.decodeToString()
+    override fun deleteLegacyCache() {
+        if (!deleteStoredFile(legacyCacheFile)) Logger.w("AiConnectionStore", "Could not delete the old analysis cache")
+    }
+    override fun forgetKey() {
+        check(deleteStoredFile(file)) { "AI接続設定のファイルを消せませんでした。" }
+        deleteKeyEntry()
+    }
+
+    /** The file's bytes; null only when it is not there (or too large where that reads as none). A failed read throws. */
+    private fun readWithin(target: File, maxBytes: Long, tooLargeIsNone: Boolean = false): ByteArray? =
+        when (val stored = readStoredFile(target, maxBytes)) {
+            StoredRead.Missing -> null
+            StoredRead.TooLarge -> if (tooLargeIsNone) null else error("${target.name} is larger than it can be")
+            is StoredRead.Unreadable -> throw stored.cause
+            is StoredRead.Content -> stored.bytes
+        }
+
+    private fun replace(target: File, value: ByteArray) {
+        val written = replaceStoredFile(target, value)
+        if (written is StoredWrite.Failed) throw java.io.IOException("${target.name}: ${written.stage} failed", written.cause)
+    }
+
+    private companion object {
+        const val ALIAS = "futacha.openai.credentials.v1"
+
+        fun keystoreKey(): SecretKey {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            }.generateKey()
         }
     }
-    override fun deleteLegacyCache() = legacyCacheFile.delete()
-    private fun writeAtomic(target: AtomicFile, value: ByteArray) {
-        val stream = target.startWrite()
-        try { stream.write(value); target.finishWrite(stream) }
-        catch (e: Exception) { target.failWrite(stream); throw e }
-    }
-    private companion object { const val ALIAS = "futacha.openai.credentials.v1" }
 }
+
+/** Analyses waiting and running together; one more is refused at once (a screen asks for one or two at a time). */
+private const val OPENAI_ANALYSIS_QUEUE_MAX = 64
+
+/** Setting changes and recorded responses waiting at once (a person changes settings; a request records one answer). */
+private const val AI_SETTINGS_QUEUE_MAX = 64

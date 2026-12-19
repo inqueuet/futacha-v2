@@ -117,4 +117,22 @@ class CompatibilityInlineLinksTest {
             )
         )
     }
+
+    /** An anchor's link is on its own label, never on the same words earlier in the body (they took it before). */
+    @Test
+    fun anAnchorsLinkIsOnItsOwnLabelNotTheSameWordsBefore() {
+        val cases = listOf(
+            "資料 を見て<br><a href=\"https://example.test/doc\">資料</a>" to "資料",
+            "資料資料 <a href=\"https://example.test/doc\">資料</a> 資料" to "資料",
+            "&gt;資料<br>本文 <a href=\"https://example.test/doc\">資料</a>" to "資料",
+            "<b>資料</b> と <a href=\"https://example.test/doc\">資料</a>" to "資料",
+        )
+        cases.forEach { (html, label) ->
+            val text = html.toCompatPlainText()
+            val link = classicInlineLinks(html).single { it.url == "https://example.test/doc" }
+            val anchorText = html.substring(0, html.indexOf("<a ")).toCompatPlainText()
+            assertEquals(text.indexOf(label, anchorText.length), link.start, html)
+            assertEquals(label, text.substring(link.start, link.endExclusive), html)
+        }
+    }
 }

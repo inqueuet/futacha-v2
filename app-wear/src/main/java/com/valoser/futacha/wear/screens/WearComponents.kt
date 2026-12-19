@@ -1,5 +1,8 @@
 package com.valoser.futacha.wear.screens
 
+import com.valoser.futacha.wear.NOTIFICATION_ASK_BUTTON
+import com.valoser.futacha.wear.NOTIFICATION_SETTINGS_BUTTON
+import com.valoser.futacha.wear.NotificationAskState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -44,6 +47,9 @@ import com.valoser.futacha.shared.watch.isWatchReadAloudStatusFreshOnWatch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 
 internal val ReadAloudColor = Color(0xFF8ED6A5)
 internal val WatchWordColor = Color(0xFFFFD56A)
@@ -90,7 +96,7 @@ internal const val WEAR_LIST_SIDE_MARGIN_FRACTION = 0.052f
 internal val LocalWearTransformationSpec = staticCompositionLocalOf<TransformationSpec?> { null }
 
 @Composable
-private fun TransformingLazyColumnItemScope.surfaceModifier(): Pair<Modifier, SurfaceTransformation?> {
+internal fun TransformingLazyColumnItemScope.surfaceModifier(): Pair<Modifier, SurfaceTransformation?> {
     val spec = LocalWearTransformationSpec.current ?: return Modifier.fillMaxWidth() to null
     return Modifier.fillMaxWidth().transformedHeight(this, spec) to SurfaceTransformation(spec)
 }
@@ -176,6 +182,15 @@ internal fun TransformingLazyColumnScope.statusNoticeItems(statusMessage: String
     }
 }
 
+/** The reason for the notification permission and the ways still open to allow it (none once allowed). */
+internal fun TransformingLazyColumnScope.notificationAskItems(state: NotificationAskState?) {
+    val ui = state?.ui ?: return
+    item { StatusNoticeText(ui.reason) }
+    if (ui.canAsk) item { ActionButton(label = NOTIFICATION_ASK_BUTTON, onClick = state.ask) }
+    if (ui.canOpenSettings) item { ActionButton(label = NOTIFICATION_SETTINGS_BUTTON, onClick = state.openSettings) }
+    if (ui.canOpenSettings && state.settingsNotOpened) item { StatusNoticeText(com.valoser.futacha.wear.NOTIFICATION_SETTINGS_NOT_OPENED) }
+}
+
 internal fun splitStatusNotices(statusMessage: String?): List<String> =
     statusMessage?.lines()?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
 
@@ -185,15 +200,24 @@ private fun TransformingLazyColumnItemScope.StatusNoticeText(notice: String) {
 }
 
 @Composable
-internal fun TransformingLazyColumnItemScope.ActionButton(label: String, onClick: () -> Unit) {
+internal fun TransformingLazyColumnItemScope.ActionButton(label: String, onClick: () -> Unit) =
+    ActionButton(label = label, spokenLabel = null, onClick = onClick)
+
+/**
+ * A button whose screen reader name is [spokenLabel] when given (the short [label] shown cannot tell two similar items
+ * apart: the same title's start, or none).
+ */
+@Composable
+internal fun TransformingLazyColumnItemScope.ActionButton(label: String, spokenLabel: String?, onClick: () -> Unit) {
     val (modifier, transformation) = surfaceModifier()
-    Button(onClick = onClick, modifier = modifier, transformation = transformation) {
+    val named = if (spokenLabel == null) modifier else modifier.semantics { contentDescription = spokenLabel }
+    Button(onClick = onClick, modifier = named, transformation = transformation) {
         Text(
             text = label,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
+            modifier = if (spokenLabel == null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().clearAndSetSemantics {}
         )
     }
 }

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -71,7 +73,7 @@ internal fun ToshiakiThreadSpeechDialog(
                     if (showThumbnails && !it.thumbnailUrl.isNullOrBlank()) coil3.compose.AsyncImage(
                         model = it.thumbnailUrl, imageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader.current,
                         contentDescription = "読み上げ中のレスの添付画像", modifier = Modifier.size(120.dp))
-                    Text(it.messageHtml.toCompatPlainText(), fontSize = fontSize.sp)
+                    Text(postBodyHtmlFor(it.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText(), fontSize = fontSize.sp)
                 }
             }
         },

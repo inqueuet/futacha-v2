@@ -86,7 +86,7 @@ class FutachaReadAloudVoiceWiringTest {
             override val available = false
             override val unavailableReason = "test unsupported"
             override fun directory() = root
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack): VoiceNativeSession = error("must not load native voice")
             override fun createPlayer(): VoicePcmPlayer = error("must not play audio")
         }
@@ -112,7 +112,7 @@ class FutachaReadAloudVoiceWiringTest {
             harness.bindings.startReadAloud()
             entered.await()
             assertNotNull(runtime.notice.value)
-            runtime.clearNotice()
+            runtime.notice.value?.let(runtime::clearNotice)
             harness.bindings.seekReadAloudToIndex(1, false)
             requireNotNull(harness.state.job).join()
             assertEquals(listOf("p0", "p1", "p2"), system.spoken)
@@ -157,7 +157,7 @@ class FutachaReadAloudVoiceWiringTest {
             override val available = true
             override val unavailableReason = ""
             override fun directory() = "/unused-futacha-read-aloud-voice".toPath()
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack): VoiceNativeSession {
                 created.update { it + 1 }
                 return object : VoiceNativeSession {

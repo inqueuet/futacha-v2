@@ -70,7 +70,7 @@ class HistoryThumbnailInstrumentedTest {
             threadId = "123", boardId = boardId, boardName = "b", title = "保存画像の確認",
             storageId = "current", thumbnailPath = "thumb/op.png", savedAt = 1,
             postCount = 1, imageCount = 1, videoCount = 0, totalSize = bytes.size.toLong(), status = SaveStatus.COMPLETED
-        )).getOrThrow()
+        ), startedAtMillis = Long.MAX_VALUE).getOrThrow()
     }
 
     @After fun cleanup() {

@@ -97,7 +97,7 @@ class CompatThumbnailCancellationInstrumentedTest {
     }
 
     @Test fun tabSelectorUsesInjectedLoaderAndCancelsWhenRemoved() {
-        host { ToshiakiTabSelector(listOf(tab()), threadUrl, true, {}, {}) }
+        host { ToshiakiTabSelector(listOf(tab()), threadUrl, true, {}, {}, scale = com.valoser.futacha.shared.ui.TabStripScale.Standard) }
         assertInjectedRequestAndCancel()
     }
 

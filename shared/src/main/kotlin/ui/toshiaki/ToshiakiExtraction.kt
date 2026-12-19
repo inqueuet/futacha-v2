@@ -78,14 +78,14 @@ internal fun toshiakiCreatedThreadOf(boardCanonicalUrl: String, raw: String?): P
     val number = toshiakiAppPostNumberRegex.find(text)?.value ?: return null
     return number to "${boardCanonicalUrl.trimEnd('/')}/res/$number.htm"
 }
-private val toshiakiAppDefaultPostLabelRegex = Regex("No\\.\\d+", RegexOption.IGNORE_CASE)
+private val toshiakiAppDefaultPostLabelRegex = Regex("No\\.\\p{Nd}+", RegexOption.IGNORE_CASE)
 
 /** A title that only stands in for the thread's own (blank, `No.N`, or a tab another mode made before it had one). */
 internal fun isCompatPlaceholderTabTitle(title: String): Boolean {
     val normalized = title.trim()
     return normalized.isBlank() || normalized == CLASSIC_UNTITLED_TAB_TITLE || normalized.matches(toshiakiAppDefaultPostLabelRegex)
 }
-internal val toshiakiAppTrailingCountRegex = Regex("(\\d+)\\s*$")
+internal val toshiakiAppTrailingCountRegex = Regex("(\\p{Nd}+)\\p{IsWhite_Space}*$")
 
 internal data class ToshiakiQuoteFrame(
     val title: String,

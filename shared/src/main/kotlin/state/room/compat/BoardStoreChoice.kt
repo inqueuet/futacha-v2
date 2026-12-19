@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -42,7 +42,16 @@ internal object BoardStoreChoice {
     ): AppStateBoardRoute {
         // S6R-H5: "もう一度試す" / "控えから戻す" on the stop screen make a new entry; awaitOpen looks at the current one
         // each time, so nothing taken before the stop is waited for.
-        while (!CompatDatabases.awaitOpen(app, databaseName)) delay(OPEN_POLL_MILLIS)
+        // A file that failed to open is tried again at growing waits (each try opens and reads it anew; every second for
+        // ever, before), up to [OPEN_WAIT_MAX_MILLIS]; a new attempt started meanwhile (the stop screen) is seen at once.
+        var wait = firstOpenWaitMillis
+        while (!CompatDatabases.awaitOpen(app, databaseName)) {
+            val status = CompatDatabases.status(app, databaseName)
+            withTimeoutOrNull(wait) {
+                status.first { it is CompatDatabases.Status.Open || it is CompatDatabases.Status.Opening }
+            }
+            wait = (wait * 2).coerceAtMost(OPEN_WAIT_MAX_MILLIS)
+        }
         return try {
             // Once per store (audit 2026-12-08 S04-01): initialize() ran the repairs and the full re-read again each time.
             compat.ensureInitialized()
@@ -62,7 +71,9 @@ internal object BoardStoreChoice {
         }
     }
 
-    private const val OPEN_POLL_MILLIS = 1_000L
+    /** The first wait after a failed open; tests make it short. */
+    @Volatile internal var firstOpenWaitMillis = 1_000L
+    private const val OPEN_WAIT_MAX_MILLIS = 60_000L
 }
 
 /**

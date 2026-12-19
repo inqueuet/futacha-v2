@@ -1,10 +1,10 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
 
-import com.valoser.futacha.shared.util.getFileSizeOrUnknown
+import com.valoser.futacha.shared.util.withLockIfHad
+import com.valoser.futacha.shared.util.Waited
 import com.valoser.futacha.shared.util.FilePresence
 import com.valoser.futacha.shared.util.presence
-import com.valoser.futacha.shared.util.readBytesWithin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -42,52 +42,98 @@ internal object ToshiakiCustomFontRevision {
     fun bump() = state.update { it + 1 }
 }
 
+/** The preference every mode reads for the shared font's name (`MyFont.ttf`, or デフォルト for none). */
+internal val COMPAT_CUSTOM_FONT_PREFERENCE_KEY: String =
+    com.valoser.futacha.shared.classic.classicPreferenceStorageKey("design", "dummyCustomFont")
+
+/** The name saved when no font is chosen. */
+internal const val COMPAT_CUSTOM_FONT_NONE = "デフォルト"
+
 /**
- * Makes [bytes] the shared font. The new file is written first (writeBytes replaces a file atomically on every
- * platform), so a failed write keeps the font that was there; only then is the file of the other extension removed,
- * so the start of the app cannot pick a stale one.
+ * The file of the font named [name] (the preference, e.g. `MyFont.ttf`): a file of its own for each name, so a font
+ * with a new name is written beside the one in use, never over it. Null for a name that is not a TTF or an OTF.
  */
-internal suspend fun replaceCompatCustomFontFile(
-    fileSystem: FileSystem,
-    extension: String,
-    bytes: ByteArray,
-    nameIt: suspend () -> Unit,
-) {
-    val target = "$TOSHIAKI_CUSTOM_FONT_DIRECTORY/font.$extension"
-    require(target in TOSHIAKI_CUSTOM_FONT_CANDIDATES) { "フォントファイルではありません" }
-    fileSystem.createDirectory(TOSHIAKI_CUSTOM_FONT_DIRECTORY).getOrThrow()
-    val existedBefore = fileSystem.exists(target)
-    fileSystem.writeBytes(target, bytes).getOrThrow()
-    try {
-        // The name is saved before the other file goes: every mode loads the file the name points to
-        // ([sharedCustomFontFile]), so a process killed at any step shows the old font with its name or the new one
-        // with its own. Before, the other file went first and a kill before the name was saved drew the new font
-        // under the old name (SaveFaultSweepTest).
-        nameIt()
-    } catch (failure: Throwable) {
-        // Not named: the new file goes back out, which leaves the previous font and its name as they were.
-        // Also when the failure is a cancellation.
-        if (!existedBefore) withContext(NonCancellable) { fileSystem.delete(target) }
-        ToshiakiCustomFontRevision.bump()
-        throw failure
-    }
-    // Named: the change is made. A file of the other kind left behind (a failed removal, a killed process) is never
-    // loaded, and the next change removes it.
-    TOSHIAKI_CUSTOM_FONT_CANDIDATES.filter { it != target }.forEach { other ->
-        withContext(NonCancellable) { fileSystem.delete(other) }
-            .onFailure { com.valoser.futacha.shared.util.Logger.w("CompatCustomFont", "Could not remove $other: ${it.message}") }
-    }
-    ToshiakiCustomFontRevision.bump()
+internal fun customFontFileFor(name: String): String? {
+    val kind = name.substringAfterLast('.', "").lowercase()
+    if (kind !in setOf("ttf", "otf")) return null
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(name.encodeToByteArray())
+    return "$TOSHIAKI_CUSTOM_FONT_DIRECTORY/font-${digest.take(8).joinToString("") { "%02x".format(it) }}.$kind"
 }
 
 /**
- * The shared font file the chosen font [selectedName] (the preference, e.g. `MyFont.otf`) points to: the candidate of
- * its kind, or, for a name without one, the first candidate there. Every mode loads the font through this, so a file of
+ * Makes [bytes] the shared font named [name], under [changeCompatCustomFont]. The saved name is the one commit point:
+ * every mode loads the file the name points to ([sharedCustomFontFile]), so a failure or a killed process at any step
+ * leaves the old font under the old name, or the new one under the new name.
+ *
+ * - The same name chosen again: its file is replaced in one step (writeBytes renames a whole new file over it), so a
+ *   failure keeps the old file.
+ * - Another name: its file is written beside the one in use, then the name is saved. A failure before the name is saved
+ *   removes the new file; a killed process leaves it unnamed, never loaded, and the next change removes it.
+ * - Named: every other file of the folder (the earlier font, the files of the earlier format, ones left by a kill) is
+ *   removed. A file that cannot be removed now is never loaded, and the next change removes it.
+ *
+ * Before, a font replaced by one of the same extension went to the same path before its name was saved, and the put-back
+ * was kept only in memory: a kill between the two drew the new font under the old name.
+ */
+internal suspend fun setCompatCustomFont(store: com.valoser.futacha.shared.classic.ClassicStore, fileSystem: FileSystem, name: String, bytes: ByteArray) {
+    val target = requireNotNull(customFontFileFor(name)) { "フォントファイルではありません" }
+    fileSystem.createDirectory(TOSHIAKI_CUSTOM_FONT_DIRECTORY).getOrThrow()
+    try {
+        if (store.loadPreference(COMPAT_CUSTOM_FONT_PREFERENCE_KEY) == name && fileSystem.exists(target)) {
+            fileSystem.writeBytes(target, bytes).getOrThrow()
+        } else {
+            try {
+                fileSystem.writeBytes(target, bytes).getOrThrow()
+                store.savePreference(COMPAT_CUSTOM_FONT_PREFERENCE_KEY, name)
+            } catch (failure: Throwable) {
+                // Not named: the new file is no one's (it is not the name in use), and goes. Also on a cancellation.
+                withContext(NonCancellable) { fileSystem.delete(target) }
+                throw failure
+            }
+        }
+        withContext(NonCancellable) { removeFontFilesExcept(fileSystem, keep = target) }
+    } finally {
+        ToshiakiCustomFontRevision.bump()
+    }
+}
+
+/**
+ * Takes the shared font away (every mode goes back to its own letters), under [changeCompatCustomFont]: the name is
+ * saved first, the commit point, and only then are the files removed. Before, the files went first, and a failed save
+ * of the name left it pointing at a font that was gone.
+ */
+internal suspend fun resetCompatCustomFont(store: com.valoser.futacha.shared.classic.ClassicStore, fileSystem: FileSystem?) {
+    try {
+        store.savePreference(COMPAT_CUSTOM_FONT_PREFERENCE_KEY, COMPAT_CUSTOM_FONT_NONE)
+        if (fileSystem != null) withContext(NonCancellable) { removeFontFilesExcept(fileSystem, keep = null) }
+    } finally {
+        ToshiakiCustomFontRevision.bump()
+    }
+}
+
+/** Removes every file of the font folder but [keep]; a failure is logged (the file is never loaded, the next change tries again). */
+private suspend fun removeFontFilesExcept(fileSystem: FileSystem, keep: String?) {
+    val listed = runSuspendCatchingPreservingCancellation { fileSystem.listFiles(TOSHIAKI_CUSTOM_FONT_DIRECTORY) }
+        .onFailure { com.valoser.futacha.shared.util.Logger.w("CompatCustomFont", "Could not list the fonts: ${it.message}") }
+        .getOrNull().orEmpty()
+    val others = (listed.map { "$TOSHIAKI_CUSTOM_FONT_DIRECTORY/${it.substringAfterLast('/')}" } + TOSHIAKI_CUSTOM_FONT_CANDIDATES)
+        .distinct().filter { it != keep }
+    for (other in others) {
+        fileSystem.delete(other)
+            .onFailure { com.valoser.futacha.shared.util.Logger.w("CompatCustomFont", "Could not remove $other: ${it.message}") }
+    }
+}
+
+/**
+ * The shared font file the chosen font [selectedName] (the preference, e.g. `MyFont.otf`) points to: its own file
+ * ([customFontFileFor]), or, from the format before, the candidate of its kind, or, for a name without one, the first candidate there. Every mode loads the font through this, so a file of
  * the other kind left behind is never loaded in its place. Null when none is there (or the lookup cannot tell).
  */
 internal suspend fun sharedCustomFontFile(fileSystem: FileSystem, selectedName: String): String? {
     // Only a font known to be there is loaded; nothing is removed on this answer.
     suspend fun there(path: String) = fileSystem.presence(path) == FilePresence.Exists
+    // The name's own file; else the file of the format before (font.ttf / font.otf), until the next change removes it.
+    customFontFileFor(selectedName)?.let { own -> if (there(own)) return own }
     val kind = selectedName.substringAfterLast('.', "").lowercase()
     val named = TOSHIAKI_CUSTOM_FONT_CANDIDATES.firstOrNull { it.endsWith(".$kind") }
     if (named != null) return named.takeIf { there(it) }
@@ -98,7 +144,7 @@ internal suspend fun sharedCustomFontFile(fileSystem: FileSystem, selectedName: 
  * One change of the shared font at a time, in every mode (a save and a reset could interleave their files): the one
  * concurrency control of the font's files and its name. The disk work runs under it because that work is what it keeps
  * apart; it is a coroutine Mutex, so a waiter holds no thread, and a waiter stops waiting as soon as a newer change is
- * asked for ([lockUnlessNewerAsked]). Only the change being made, which cannot stop half way, is waited for.
+ * asked for ([unlessNewerAsked] around the wait for [compatCustomFontLock]). Only the change being made, which cannot stop half way, is waited for.
  */
 private val compatCustomFontLock = kotlinx.coroutines.sync.Mutex()
 
@@ -121,26 +167,13 @@ private val sharedFontChanges = com.valoser.futacha.shared.util.LatestChanges<Un
 internal fun newSharedFontChange(): SharedFontChange =
     sharedFontChanges.ask(Unit).also { newestFontChangeAsked.value = it.number }
 
-/**
- * Takes [compatCustomFontLock] for [asked], or gives up, holding nothing, once a newer change is asked for: a change
- * waiting behind a slow one used to wait for it to end only to find it was no longer wanted.
- */
-private suspend fun lockUnlessNewerAsked(asked: SharedFontChange): Boolean {
-    var locked = false
-    val _ = unlessNewerAsked(asked) {
-        compatCustomFontLock.lock()
-        locked = true
-    }
-    if (locked && !sharedFontChanges.isLatest(asked)) {
-        compatCustomFontLock.unlock()
-        return false
-    }
-    return locked
-}
+/** [change] as a picker's purpose, and back: only this process's numbers come back. */
+internal fun encodeSharedFontChange(change: SharedFontChange): String = sharedFontChanges.encode(change)
+internal fun decodeSharedFontChange(text: String?): SharedFontChange? = sharedFontChanges.decode(Unit, text)
 
 /**
  * [block], stopped as soon as a change newer than [asked] is asked for (null then). For what may stop because nothing is
- * changed yet: the wait for the lock and the read of the files to put back.
+ * changed yet: the wait for the lock.
  */
 private suspend fun <T> unlessNewerAsked(asked: SharedFontChange, block: suspend () -> T): T? = try {
     kotlinx.coroutines.coroutineScope {
@@ -156,78 +189,23 @@ private suspend fun <T> unlessNewerAsked(asked: SharedFontChange, block: suspend
 }
 
 /**
- * Runs [change] (the shared font's files and the preference that names the font) as one, to the end even when the
- * screen goes meanwhile. When it fails, the font files are put back as they were: the files used to stay changed when
- * only the preference could not be saved, so a reset lost the font and a save drew the new font under the old name.
- * The files are kept in memory meanwhile; when they would not fit, nothing is changed. Null, with nothing done, when a
- * change newer than [asked] was asked for ([SharedFontChange]).
+ * Runs [change] ([setCompatCustomFont] or [resetCompatCustomFont]) as one, to the end even when the screen goes
+ * meanwhile, one change at a time in every mode. Each change has its one commit point (the saved name) and needs no
+ * put-back: a failure or a kill on either side of it leaves the old font under the old name or the new under the new.
+ * Null, with nothing done, when a change newer than [asked] was asked for ([SharedFontChange]).
  */
-internal suspend fun <T> changeCompatCustomFont(fileSystem: FileSystem?, asked: SharedFontChange, change: suspend () -> T): T? =
+internal suspend fun <T> changeCompatCustomFont(asked: SharedFontChange, change: suspend () -> T): T? =
     // The screen going does not stop it (a change asked for is made); a newer change asked for ends its wait.
     withContext(kotlinx.coroutines.NonCancellable) {
-        if (!sharedFontChanges.isLatest(asked) || !lockUnlessNewerAsked(asked)) return@withContext null
-        try {
-            // Nothing is changed while the files to put back are read (several fonts of up to 16 MiB), so a newer
-            // change asked for meanwhile stops the read; this one is then dropped. It was read to the end, then made.
-            val before = unlessNewerAsked(asked) { fileSystem?.let { fs -> readCompatCustomFontFiles(fs) }.orEmpty() }
-                ?: return@withContext null
-            // Made only while still the newest, checked right before: from here on it runs to the end.
-            if (!sharedFontChanges.isLatest(asked)) return@withContext null
-            try {
-                change()
-            } catch (failure: Throwable) {
-                if (fileSystem != null) putCompatCustomFontFilesBack(fileSystem, before)
-                throw failure
-            }
-        } finally {
-            compatCustomFontLock.unlock()
+        if (!sharedFontChanges.isLatest(asked)) return@withContext null
+        val waited = compatCustomFontLock.withLockIfHad({ takeIt -> unlessNewerAsked(asked) { takeIt() } }) {
+            // Had only once a newer change was asked for, it is dropped; made only while still the newest, checked
+            // right before: from here on it runs to the end.
+            if (!sharedFontChanges.isLatest(asked)) return@withLockIfHad null
+            change()
         }
+        (waited as? Waited.Ran)?.value
     }
-
-/**
- * The font files there now, to put back if a change fails. A file the lookup calls absent is still read (a lookup that
- * cannot tell answers "absent", and a font noted as absent was removed when a change was put back); a file the lookup
- * calls present must read, or nothing is changed.
- */
-private suspend fun readCompatCustomFontFiles(fs: FileSystem): Map<String, ByteArray> {
-    val present = TOSHIAKI_CUSTOM_FONT_CANDIDATES.associateWith { fs.exists(it) }
-    com.valoser.futacha.shared.util.HeapHeadroom.require(
-        TOSHIAKI_CUSTOM_FONT_CANDIDATES.sumOf { fs.getFileSizeOrUnknown(it).coerceAtLeast(0L) }
-    )
-    return buildMap {
-        for ((candidate, listed) in present) {
-            val read = fs.readBytesWithin(candidate, MAX_CUSTOM_FONT_BYTES)
-            if (listed) put(candidate, read.getOrThrow()) else read.getOrNull()?.let { put(candidate, it) }
-        }
-    }
-}
-
-@Suppress("TooGenericExceptionCaught") // any failure to put a file back is logged (the change failed already); a cancellation is rethrown
-private suspend fun putCompatCustomFontFilesBack(fileSystem: FileSystem, before: Map<String, ByteArray>) {
-    try {
-        if (before.isNotEmpty()) fileSystem.createDirectory(TOSHIAKI_CUSTOM_FONT_DIRECTORY).getOrThrow()
-        for (candidate in TOSHIAKI_CUSTOM_FONT_CANDIDATES) {
-            val bytes = before[candidate]
-            if (bytes != null) fileSystem.writeBytes(candidate, bytes).getOrThrow()
-            else fileSystem.delete(candidate).getOrThrow()
-        }
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
-    } catch (error: Throwable) {
-        com.valoser.futacha.shared.util.Logger.e("CompatCustomFont", "The font files could not be put back", error)
-    } finally {
-        ToshiakiCustomFontRevision.bump()
-    }
-}
-
-/** Removes the shared font (every mode goes back to its own letters). */
-internal suspend fun removeCompatCustomFontFiles(fileSystem: FileSystem) {
-    try {
-        fileSystem.deleteRecursively(TOSHIAKI_CUSTOM_FONT_DIRECTORY).getOrThrow()
-    } finally {
-        ToshiakiCustomFontRevision.bump()
-    }
-}
 
 /**
  * Loads the font selected in the compatibility settings.

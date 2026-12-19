@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.site.stableCompatHash
@@ -26,7 +28,7 @@ private const val TOSHIAKI_UPS_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 private val toshiakiUpsErrorRegex = Regex("<font[^>]*color=red[^>]*><b>(.*?)<br><br>", RegexOption.IGNORE_CASE)
 private val toshiakiUpsHtmlTagRegex = Regex("<[^>]+>")
 private val toshiakiUpsUploadedFileRegex = Regex(
-    "(?:href|src)\\s*=\\s*['\"][^'\"]*/(fu\\d{5,10}\\.[0-9a-z]{2,4})['\"]",
+    "(?:href|src)\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"][^'\"]*/(fu\\p{Nd}{5,10}\\.[0-9a-z]{2,4})['\"]",
     RegexOption.IGNORE_CASE
 )
 private val toshiakiUpsUnsafeFileNameRegex = Regex("[^A-Za-z0-9._-]")
@@ -62,7 +64,7 @@ internal suspend fun uploadCompatUps(
             // and the comment was garbled. Encode it like the board forms do.
             MultipartPart.Binary(
                 "com",
-                toshiakiUpsShiftJisCommentBytes("${comment.take(1000)} $token$appVersion"),
+                toshiakiUpsShiftJisCommentBytes("${comment.cutText(1000)} $token$appVersion"),
                 listOf(HttpHeaders.ContentType to "text/plain; charset=Shift_JIS"),
             ),
             MultipartPart.Text("pass", deleteKey),
@@ -77,7 +79,7 @@ internal suspend fun uploadCompatUps(
         )),
     )) { response ->
         if (!response.isSuccess) error("Http ${response.status} Error")
-        readBoundedHttpResponseText(response, TOSHIAKI_UPS_RESPONSE_MAX_BYTES)
+        readBoundedHttpResponseText(response, BodyStatuses.SuccessOnly, TOSHIAKI_UPS_RESPONSE_MAX_BYTES)
     } }
     val errorMessage = toshiakiUpsErrorRegex
         .find(responseBody.replace('\n', ' '))?.groupValues?.getOrNull(1)
@@ -101,7 +103,7 @@ internal suspend fun uploadCompatUps(
                     if (!response.isSuccess) {
                         error("トップページが取得できませんでした\nHTTP status ${response.status} error")
                     }
-                    readBoundedHttpResponseText(response, TOSHIAKI_UPS_RESPONSE_MAX_BYTES)
+                    readBoundedHttpResponseText(response, BodyStatuses.SuccessOnly, TOSHIAKI_UPS_RESPONSE_MAX_BYTES)
                 }
             }
         }.getOrElse { error ->

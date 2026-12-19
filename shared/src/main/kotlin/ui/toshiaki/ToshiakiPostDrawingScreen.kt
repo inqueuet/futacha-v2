@@ -24,12 +24,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -204,7 +204,7 @@ fun ToshiakiPostDrawingScreen(
                 expandedHeight = 56.dp,
                 title = { Text("手書き") },
                 navigationIcon = {
-                    TextButton(onClick = ::requestBack, enabled = !saving) { Text("戻る", color = Color.White) }
+                    TextButton(onClick = { requestBack() }, enabled = !saving) { Text("戻る", color = Color.White) }
                 },
                 actions = {
                     IconButton(onClick = { paletteOpen = true }, enabled = !saving && !recoveryPending) {
@@ -217,7 +217,7 @@ fun ToshiakiPostDrawingScreen(
                             strokes.removeAt(strokes.lastIndex)
                             redoStrokes.add(removed)
                         }
-                    ) { Icon(Icons.Filled.Undo, contentDescription = "元に戻す", tint = Color.White) }
+                    ) { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "元に戻す", tint = Color.White) }
                     IconButton(
                         enabled = !saving && redoStrokes.isNotEmpty(),
                         onClick = {
@@ -225,7 +225,7 @@ fun ToshiakiPostDrawingScreen(
                             redoStrokes.removeAt(redoStrokes.lastIndex)
                             strokes.add(restored)
                         }
-                    ) { Icon(Icons.Filled.Redo, contentDescription = "やり直す", tint = Color.White) }
+                    ) { Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "やり直す", tint = Color.White) }
                     Box {
                         IconButton(onClick = { overflowOpen = true }, enabled = !saving && !recoveryPending) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "その他", tint = Color.White)
@@ -476,7 +476,7 @@ private fun ToshiakiDrawingHelpScreen(sectionId: String, onBack: () -> Unit) {
                 expandedHeight = 56.dp,
                 title = { Text("ヘルプ（手書き）") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "戻る") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = SecondaryTeal,

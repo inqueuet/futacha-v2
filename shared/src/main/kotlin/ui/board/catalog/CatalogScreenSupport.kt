@@ -1,5 +1,11 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.util.restoredText
+import com.valoser.futacha.shared.util.boundedSavedText
+import com.valoser.futacha.shared.util.restoredSecretText
+import com.valoser.futacha.shared.util.secretSavedText
+import com.valoser.futacha.shared.util.boundedListSaver
+import com.valoser.futacha.shared.util.BoundedSaver
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.material.icons.Icons
@@ -24,6 +30,7 @@ import com.valoser.futacha.shared.model.normalizeCatalogNavEntries
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.network.BoardUrlResolver
+import com.valoser.futacha.shared.network.offersOtherArchives
 import kotlinx.coroutines.Job
 import com.valoser.futacha.shared.ui.board.buildPostingAwareFailureMessage
 import com.valoser.futacha.shared.ui.board.normalizeDeleteKeyForSubmit
@@ -43,9 +50,33 @@ internal sealed interface CatalogUiState {
 internal sealed interface ArchiveSearchState {
     data object Idle : ArchiveSearchState
     data object Loading : ArchiveSearchState
-    data class Success(val items: List<ArchiveSearchItem>) : ArchiveSearchState
+    /** [note] says which places did not answer (more may be there); null when every place answered. */
+    data class Success(val items: List<ArchiveSearchItem>, val note: String?) : ArchiveSearchState
     data class Error(val message: String) : ArchiveSearchState
 }
+
+private val pastSearchAllSourcesJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+
+/** The futacha sheet's search of every place, or null where it is not offered (no client, no words, an あいもげ board). */
+internal fun pastSearchAllSourcesOf(
+    client: com.valoser.futacha.shared.network.http.FutachaHttp?,
+    query: String,
+    scope: com.valoser.futacha.shared.network.ArchiveSearchScope?,
+): (suspend () -> com.valoser.futacha.shared.network.ArchiveSearchAnswer)? =
+    if (client == null || query.isBlank() || !scope.offersOtherArchives()) null
+    else ({
+        com.valoser.futacha.shared.network.searchPastThreads(
+            client, pastSearchAllSourcesJson, query, scope, com.valoser.futacha.shared.network.ArchiveSources.All
+        )
+    })
+
+/** The sheet's state for a past-log answer, through the table every mode shares. */
+internal fun catalogArchiveSearchStateOf(answer: com.valoser.futacha.shared.network.ArchiveSearchAnswer): ArchiveSearchState =
+    when (val shown = com.valoser.futacha.shared.ui.board.pastThreadSearchShown(answer)) {
+        is com.valoser.futacha.shared.ui.board.PastThreadSearchShown.Rows -> ArchiveSearchState.Success(shown.items, shown.note)
+        com.valoser.futacha.shared.ui.board.PastThreadSearchShown.NoneFound -> ArchiveSearchState.Success(emptyList(), null)
+        is com.valoser.futacha.shared.ui.board.PastThreadSearchShown.Retry -> ArchiveSearchState.Error(shown.message)
+    }
 
 internal const val DEFAULT_CATALOG_GRID_COLUMNS = 5
 
@@ -120,13 +151,10 @@ internal fun buildCreateThreadSuccessMessage(threadId: String?): String {
     }
 }
 
-internal fun buildCreateThreadFailureMessage(error: Throwable): String {
-    return buildPostingAwareFailureMessage(
-        failurePrefix = "スレッド作成に失敗しました",
-        error = error,
-        fallbackDetail = "不明なエラー"
-    )
-}
+internal fun buildCreateThreadFailureMessage(error: Throwable): String =
+    com.valoser.futacha.shared.ui.board.postFailureMessage(error) {
+        buildPostingAwareFailureMessage(failurePrefix = "スレッド作成に失敗しました", error = it, fallbackDetail = "不明なエラー")
+    }
 
 internal fun buildCatalogExternalAppUrl(boardUrl: String, mode: CatalogMode): String {
     val resolvedMode = if (mode == CatalogMode.WatchWords) {
@@ -151,27 +179,22 @@ internal fun buildCatalogLoadErrorMessage(error: Throwable): String {
     }
 }
 
-internal fun saveCreateThreadDraft(draft: CreateThreadDraft): List<String> {
-    return listOf(
-        draft.name,
-        draft.email,
-        draft.title,
-        draft.comment,
-        draft.password
-    )
+internal fun saveCreateThreadDraft(draft: CreateThreadDraft): List<Any?> {
+    val texts = listOf(draft.name, draft.email, draft.title, draft.comment).map(::boundedSavedText)
+    return texts + secretSavedText(draft.password)
 }
 
 internal fun restoreCreateThreadDraft(saved: List<Any?>): CreateThreadDraft {
     return CreateThreadDraft(
-        name = saved.getOrNull(0) as? String ?: "",
-        email = saved.getOrNull(1) as? String ?: "",
-        title = saved.getOrNull(2) as? String ?: "",
-        comment = saved.getOrNull(3) as? String ?: "",
-        password = saved.getOrNull(4) as? String ?: ""
+        name = restoredText(saved.getOrNull(0)) ?: "",
+        email = restoredText(saved.getOrNull(1)) ?: "",
+        title = restoredText(saved.getOrNull(2)) ?: "",
+        comment = restoredText(saved.getOrNull(3)) ?: "",
+        password = restoredSecretText(saved.getOrNull(4)) ?: ""
     )
 }
 
-internal val CreateThreadDraftSaver: Saver<CreateThreadDraft, Any> = listSaver(
+internal val CreateThreadDraftSaver: BoundedSaver<CreateThreadDraft> = boundedListSaver(
     save = { draft -> saveCreateThreadDraft(draft) },
     restore = ::restoreCreateThreadDraft
 )

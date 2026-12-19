@@ -1124,7 +1124,7 @@ class FutachaAppTest {
         val currentRepository = assertNotNull(repositories.currentRepository)
         val legacyRepository = assertNotNull(repositories.legacyRepository)
 
-        legacyRepository.addThreadToIndex(savedThread(threadId = "legacy", boardId = "img")).getOrThrow()
+        legacyRepository.addThreadToIndex(savedThread(threadId = "legacy", boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         assertSame(
             legacyRepository,
@@ -1291,7 +1291,7 @@ class FutachaAppTest {
             title = "saved", threadUrl = "${board.url}/res/123.htm", replyCount = 3, thumbnailUrl = ""
         )
         assertFalse(
-            recordFutachaVisitedThread(
+            recordFutachaVisitedThreadNow(
                 stateStore = store,
                 history = store.history.first(),
                 threadId = "123",
@@ -1326,7 +1326,7 @@ class FutachaAppTest {
         store.setHistory(listOf(existing))
 
         assertTrue(
-            recordFutachaVisitedThread(
+            recordFutachaVisitedThreadNow(
                 stateStore = store,
                 history = store.history.first(),
                 threadId = "123",
@@ -1339,7 +1339,7 @@ class FutachaAppTest {
         assertEquals(existing.lastReadItemIndex, store.history.first().first().lastReadItemIndex)
 
         assertTrue(
-            recordFutachaVisitedThread(
+            recordFutachaVisitedThreadNow(
                 stateStore = store,
                 history = store.history.first(),
                 threadId = "123",
@@ -1967,7 +1967,7 @@ class FutachaAppTest {
         val entry = historyEntry(boardId = "", boardUrl = "https://may.2chan.net/img/res/123.htm")
         store.setHistory(listOf(entry))
         store.addSelfPostIdentifier(threadId = entry.threadId, identifier = "ID:abc", boardId = "img")
-        repository.addThreadToIndex(savedThread(boardId = "img")).getOrThrow()
+        repository.addThreadToIndex(savedThread(boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         dismissHistoryEntry(
             stateStore = store,
@@ -1990,7 +1990,7 @@ class FutachaAppTest {
         val entry = historyEntry(boardId = "img")
         store.setHistory(listOf(entry))
         store.addSelfPostIdentifier(threadId = entry.threadId, identifier = "ID:abc", boardId = "img")
-        repository.addThreadToIndex(savedThread(boardId = "img")).getOrThrow()
+        repository.addThreadToIndex(savedThread(boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         var failureCount = 0
         dismissHistoryEntry(
             stateStore = store,
@@ -2014,7 +2014,7 @@ class FutachaAppTest {
         val entry = historyEntry(boardId = "img")
         store.setHistory(listOf(entry))
         store.addSelfPostIdentifier(threadId = entry.threadId, identifier = "ID:abc", boardId = "img")
-        repository.addThreadToIndex(savedThread(boardId = "img")).getOrThrow()
+        repository.addThreadToIndex(savedThread(boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         storage.failHistoryUpdate = true
 
         dismissHistoryEntry(stateStore = store, autoSavedThreadRepository = repository, entry = entry)
@@ -2044,8 +2044,8 @@ class FutachaAppTest {
         store.setHistory(listOf(firstEntry, secondEntry))
         store.addSelfPostIdentifier(threadId = "123", identifier = "ID:abc", boardId = "img")
         store.addSelfPostIdentifier(threadId = "456", identifier = "ID:def", boardId = "dat")
-        repository.addThreadToIndex(savedThread(threadId = "123", boardId = "img")).getOrThrow()
-        repository.addThreadToIndex(savedThread(threadId = "456", boardId = "dat")).getOrThrow()
+        repository.addThreadToIndex(savedThread(threadId = "123", boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(savedThread(threadId = "456", boardId = "dat"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         var clearedCount = 0
 
         clearHistory(
@@ -2071,7 +2071,7 @@ class FutachaAppTest {
         val entry = historyEntry(threadId = "123", boardId = "img")
         store.setHistory(listOf(entry))
         store.addSelfPostIdentifier(threadId = "123", identifier = "ID:abc", boardId = "img")
-        repository.addThreadToIndex(savedThread(threadId = "123", boardId = "img")).getOrThrow()
+        repository.addThreadToIndex(savedThread(threadId = "123", boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         var failureCount = 0
         var clearedCount = 0
         clearHistory(
@@ -2154,7 +2154,7 @@ private class TestVersionChecker(
     override val mayRequireUpdate: Boolean = true
 ) : VersionChecker {
     var checks = 0
-    override fun getCurrentVersion(): String = "1.0.0"
+    override val currentVersion: String = "1.0.0"
 
     override suspend fun checkForUpdate(): UpdateInfo? {
         checks += 1

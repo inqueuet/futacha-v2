@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.model.historyThreadUrl
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
@@ -54,13 +55,13 @@ fun ClassicHistoryEntry.toModernThreadHistoryEntry(): ThreadHistoryEntry? {
 }
 
 fun ThreadHistoryEntry.toCompatHistoryEntry(): ClassicHistoryEntry? {
+    // The one thread identity both stores' deletions match by (historyThreadUrl).
+    val canonicalUrl = historyThreadUrl() ?: return null
     val parsedThreadUrl = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(boardUrl)
     val normalizedBoardUrl = parsedThreadUrl?.canonicalBoardUrl
         ?: com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(boardUrl)
-    if (!isSiteThreadId(normalizedBoardUrl, threadId)) return null
-    normalizedBoardUrl ?: return null
+        ?: return null
     val normalizedThreadId = parsedThreadUrl?.threadNo ?: threadId
-    val canonicalUrl = siteThreadUrlOnBoard(normalizedBoardUrl, normalizedThreadId)
     return ClassicHistoryEntry(
         canonicalUrl = canonicalUrl,
         originalUrl = canonicalUrl,
@@ -98,15 +99,33 @@ fun mergeImportedModernHistoryEntry(
 
 /**
  * The key, among the history tombstones, of the time everything was last cleared (audit L6): a copy read before a clear can
- * hold a row no tombstone names, so a row visited before that time stays out. Opening or restoring a row lifts it.
+ * hold a row no tombstone names, so a row visited before that time stays out. It is never lifted: opening or restoring a
+ * row excepts that row alone ([classicHistoryKeptKey]). Lifting it for one restored row let every other row deleted by
+ * the clear come back from a copy that still held it.
  */
 const val CLASSIC_HISTORY_CLEARED_MARKER = "compat:history-cleared"
 
-/** When [canonicalUrl]'s row was deleted, by itself ([urlTombstone]) or by a clear of everything ([clearedAt]). */
-fun classicHistoryDeletedAt(urlTombstone: Long?, clearedAt: Long?): Long? = when {
-    urlTombstone == null -> clearedAt
-    clearedAt == null -> urlTombstone
-    else -> maxOf(urlTombstone, clearedAt)
+/**
+ * The key, among the history tombstones, of [canonicalUrl]'s exception from the last clear: the row was opened or
+ * restored after it. A clear removes every exception ([CLASSIC_HISTORY_KEPT_PREFIX]), so an exception there is always
+ * newer than the clear, by order and not by clock (a clock set back, or the same millisecond, cannot reorder them). An
+ * exception trimmed away leaves the row under the clear, the safe side.
+ */
+fun classicHistoryKeptKey(canonicalUrl: String): String = CLASSIC_HISTORY_KEPT_PREFIX + canonicalUrl
+
+const val CLASSIC_HISTORY_KEPT_PREFIX = "compat:history-kept:"
+
+/**
+ * When a row was deleted: by itself ([urlTombstone]), or by a clear of everything ([clearedAt]) unless the row was
+ * excepted from that clear afterwards ([kept]).
+ */
+fun classicHistoryDeletedAt(urlTombstone: Long?, clearedAt: Long?, kept: Boolean): Long? {
+    val cleared = clearedAt?.takeUnless { kept }
+    return when {
+        urlTombstone == null -> cleared
+        cleared == null -> urlTombstone
+        else -> maxOf(urlTombstone, cleared)
+    }
 }
 
 /**
@@ -360,16 +379,8 @@ fun mergeCompatibilityHistory(
     )
 }
 
-private fun historyIdentity(entry: ThreadHistoryEntry): String {
-    val parsedThreadUrl = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(entry.boardUrl)
-    val board = parsedThreadUrl?.canonicalBoardUrl ?: com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(entry.boardUrl)
-    val threadId = parsedThreadUrl?.threadNo ?: entry.threadId
-    return if (board != null && isSiteThreadId(board, threadId)) {
-        siteThreadUrlOnBoard(board, threadId).removeSuffix(".htm")
-    } else {
-        "${entry.boardId}::${entry.threadId}"
-    }
-}
+private fun historyIdentity(entry: ThreadHistoryEntry): String =
+    entry.historyThreadUrl()?.removeSuffix(".htm") ?: "${entry.boardId}::${entry.threadId}"
 
 internal fun boardIdentity(url: String): String =
     com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(url)

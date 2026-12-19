@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.restoredText
+import com.valoser.futacha.shared.util.boundedSavedText
+import com.valoser.futacha.shared.util.boundedListSaver
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
+import com.valoser.futacha.shared.util.BoundedSavedText
 import com.valoser.futacha.shared.classic.shownSiteTabs
 import com.valoser.futacha.shared.model.CatalogMode
 import androidx.compose.foundation.background
@@ -54,6 +59,7 @@ import com.valoser.futacha.shared.classic.ClassicWatchResult
 import com.valoser.futacha.shared.classic.ClassicWatcherRepository
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiWatcherManager
 import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.valoser.futacha.shared.mode.ExperienceProfile
@@ -92,21 +98,23 @@ import com.valoser.futacha.shared.classic.futaber.futaberCanonicalBoardUrl
 import com.valoser.futacha.shared.classic.futaber.futaberCompatTabKey
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 import com.valoser.futacha.shared.util.StateRef
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 internal const val FUTABER_TAG = "FutaberApp"
 
 /** Share of the width the board list takes; the main screen slides right by the same amount. */
 internal const val FUTABER_DRAWER_WIDTH_FRACTION = 0.7f
 
-private val FutaberThreadRefSaver = Saver<FutaberThreadRef?, List<String>>(
+internal val FutaberThreadRefSaver = boundedListSaver<FutaberThreadRef?>(
     save = { ref ->
         if (ref == null) emptyList()
         else listOf(
             ref.boardId, ref.threadId, ref.title, ref.thumbnailUrl, ref.replyCount.toString(),
             ref.seenCount.toString(), ref.resumePostId, ref.resumeIndex.toString(), ref.resumeOffset.toString(), ref.seenLastPostId.orEmpty(), ref.keepPosition.toString()
-        )
+        ).map(::boundedSavedText)
     },
-    restore = { parts ->
+    restore = { saved ->
+        val parts = saved.map { restoredText(it).orEmpty() }
         if (parts.size !in 9..11) null
         else FutaberThreadRef(
             parts[0], parts[1], parts[2], parts[3], parts[4].toIntOrNull() ?: 0,
@@ -115,9 +123,9 @@ private val FutaberThreadRefSaver = Saver<FutaberThreadRef?, List<String>>(
     }
 )
 
-private val FutaberPostTargetSaver = Saver<FutaberPostTarget?, List<String>>(
-    save = { futaberPostTargetToStrings(it) },
-    restore = { futaberPostTargetFromStrings(it) }
+internal val FutaberPostTargetSaver = boundedListSaver<FutaberPostTarget?>(
+    save = { futaberPostTargetToStrings(it).map(::boundedSavedText) },
+    restore = { saved -> futaberPostTargetFromStrings(saved.map { restoredText(it).orEmpty() }) }
 )
 
 /**
@@ -173,7 +181,7 @@ internal fun FutaberApp(
     val displaySettings = remember(preferences) { FutaberDisplaySettings.from(preferences) }
     val displayStyle = FutaberCatalogDisplayStyle.fromPersistedValue(preferences[FutaberPreferenceKeys.CATALOG_DISPLAY_STYLE])
 
-    var selectedBoardId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedBoardId by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     val selectedBoardIdRef = StateRef({ selectedBoardId }, { selectedBoardId = it })
     var openThread by rememberSaveable(stateSaver = FutaberThreadRefSaver) { mutableStateOf<FutaberThreadRef?>(null) }
     val openThreadRef = StateRef({ openThread }, { openThread = it })
@@ -205,8 +213,8 @@ internal fun FutaberApp(
             text = { Text("No.${item.id} のスレッドをふたば☆ちゃんねるの掲示板管理者へ削除依頼します。") },
             confirmButton = { TextButton(enabled = !reportingCatalog, onClick = {
                 reportingCatalog = true
-                scope.launch {
-                    try {
+                scope.launchAlwaysCleaning(cleanUp = { reportingCatalog = false }) {
+                    run {
                         val result = com.valoser.futacha.shared.ui.board.thread.performThreadAction {
                             com.valoser.futacha.shared.ui.board.thread.requireWritableThreadBoard(reportBoard.url)
                             (if (reportBoard.isMockBoard()) mockRepository else repository).requestDeletion(
@@ -216,7 +224,7 @@ internal fun FutaberApp(
                             is com.valoser.futacha.shared.ui.board.thread.ThreadActionRunResult.Success -> { notify("削除依頼を送りました"); catalogReport = null }
                             is com.valoser.futacha.shared.ui.board.thread.ThreadActionRunResult.Failure -> notify(result.error.message ?: "削除依頼を送れませんでした")
                         }
-                    } finally { reportingCatalog = false }
+                    }
                 }
             }) { Text(if (reportingCatalog) "送信中…" else "通報する") } },
             dismissButton = { TextButton(enabled = !reportingCatalog, onClick = { catalogReport = null }) { Text("キャンセル") } }) }
@@ -377,7 +385,7 @@ internal fun FutaberApp(
     // A list kept in one setting (the tabs, the favourites) is changed by a function applied to the value stored at that
     // moment, not to the one the screen last showed: two quick changes ("×" twice) both count. A null result writes nothing.
     // [afterSaved] runs only once the changed value is stored (not when nothing changed or the save failed).
-    val editPreferenceOrElse: (String, (String?) -> String?, () -> Unit, () -> Unit) -> Unit = remember(mediaServices, notify, preferenceMutex, preferences, savePreference, scope) {
+    val editPreferenceOrElse: (String, com.valoser.futacha.shared.classic.StoredEdit, () -> Unit, () -> Unit) -> Unit = remember(mediaServices, notify, preferenceMutex, preferences, savePreference, scope) {
         futaberEditPreferenceThenAction(
             mediaServices = mediaServices,
             notify = notify,
@@ -387,10 +395,10 @@ internal fun FutaberApp(
             scope = scope,
         )
     }
-    val editPreferenceThen: (key: String, transform: (String?) -> String?, afterSaved: () -> Unit) -> Unit = remember(editPreferenceOrElse) {
+    val editPreferenceThen: (key: String, transform: com.valoser.futacha.shared.classic.StoredEdit, afterSaved: () -> Unit) -> Unit = remember(editPreferenceOrElse) {
         { key, transform, afterSaved -> editPreferenceOrElse(key, transform, afterSaved) {} }
     }
-    val editPreference: (key: String, transform: (String?) -> String?) -> Unit = { key, transform -> editPreferenceThen(key, transform) {} }
+    val editPreference: (key: String, transform: com.valoser.futacha.shared.classic.StoredEdit) -> Unit = { key, transform -> editPreferenceThen(key, transform) {} }
     // ---- The writing screen's "ペーストボード" (FutaberPasteboard.kt): kept texts and pictures of this device ----
     val pasteboardFileSystem = mediaServices?.fileSystem
     val pasteboardItems = remember(preferences[FutaberPreferenceKeys.PASTEBOARD]) {
@@ -398,11 +406,11 @@ internal fun FutaberApp(
     }
     // Changed against the stored list; the pictures of the rows that went (removed, or pushed out by the size limit) are
     // deleted once the list without them is saved.
-    val editPasteboardOrElse: ((List<FutaberPasteItem>) -> List<FutaberPasteItem>, () -> Unit) -> Unit = remember(editPreferenceOrElse, pasteboardFileSystem, scope) {
+    val editPasteboardOrElse: ((List<FutaberPasteItem>) -> List<FutaberPasteItem>, () -> Unit) -> Unit = remember(editPreferenceOrElse, pasteboardFileSystem) {
         futaberEditPasteboardAction(
             editPreferenceThen = editPreferenceOrElse,
             pasteboardFileSystem = pasteboardFileSystem,
-            scope = scope,
+            files = FutaberPasteboardFiles.shared,
         )
     }
     val editPasteboard: ((List<FutaberPasteItem>) -> List<FutaberPasteItem>) -> Unit = remember(editPasteboardOrElse) {
@@ -414,14 +422,14 @@ internal fun FutaberApp(
         notify = notify,
         pasteboardFileSystem = pasteboardFileSystem,
         pasteboardItems = pasteboardItems,
-        scope = scope,
+        files = FutaberPasteboardFiles.shared,
     )
     // ---- Writing: a reply to the open thread, or a new thread on the board ----
     var postTarget by rememberSaveable(stateSaver = FutaberPostTargetSaver) { mutableStateOf<FutaberPostTarget?>(null) }
     val postTargetRef = StateRef({ postTarget }, { postTarget = it })
-    var postSubject by rememberSaveable { mutableStateOf("") }
+    var postSubject by rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
     val postSubjectRef = StateRef({ postSubject }, { postSubject = it })
-    var postComment by rememberSaveable { mutableStateOf("") }
+    var postComment by rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
     val postCommentRef = StateRef({ postComment }, { postComment = it })
     // Quote mode: the thread is shown for tapping lines while the draft waits in a card.
     var quoteMode by rememberSaveable { mutableStateOf(false) }
@@ -537,6 +545,7 @@ internal fun FutaberApp(
             postSubjectRef = postSubjectRef,
             scope = scope,
             sendPostNow = sendPostNow,
+            sharedStore = mediaServices?.store,
         )
     }
 
@@ -579,7 +588,8 @@ internal fun FutaberApp(
                 editPreference(FutaberPreferenceKeys.TABS) { stored ->
                     val current = futaberTabsFromStore(stored, latestBoardsForTabs)
                     val next = transform(current)
-                    if (next == current) null else futaberTabsToStore(next, latestBoardsForTabs)
+                    if (next == current) null
+                    else com.valoser.futacha.shared.classic.StoredRewrite.from(com.valoser.futacha.shared.classic.futaber.readFutaberTabs(stored), futaberTabsToStore(next, latestBoardsForTabs))
                 }
             },
             notice = notify
@@ -661,12 +671,11 @@ internal fun FutaberApp(
         onDispose { store?.setScreenHeldTabs(ExperienceProfile.FUTABER, emptySet()) }
     }
     // D-B6: the reply drafts too (the other modes' write screens show them; their own drafts are not overwritten).
-    var mirroredDrafts by appPosting.mirroredDraftsState
     LaunchedEffect(drafts, boards, mediaServices?.store) {
         val store = mediaServices?.store ?: return@LaunchedEffect
         delay(1_800)
         try {
-            mirroredDrafts = futaberApplySharedDrafts(store, futaberSharedDraftsPlan(drafts, boards), mirroredDrafts)
+            futaberMirrorSharedDrafts(store, drafts, boards)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -693,30 +702,24 @@ internal fun FutaberApp(
         editPreferenceThen(FutaberPreferenceKeys.FAVORITES, { stored ->
             val current = futaberFavoritesFromStore(stored, boards)
             val next = transform(current)
-            if (next == current) null else futaberFavoritesToStore(next, boards)
+            if (next == current) null else com.valoser.futacha.shared.classic.StoredRewrite.from(readFutaberFavorites(stored), futaberFavoritesToStore(next, boards))
         }, afterSaved)
     }
     val editFavorites: ((List<FutaberFavorite>) -> List<FutaberFavorite>) -> Unit = { transform -> editFavoritesThen(transform) {} }
     // Patrol results (keyword matches) are shared with the other modes; this mode only lists them.
     val watcher = remember(mediaServices?.store) { mediaServices?.store?.let(::ClassicWatcherRepository) }
+    // The shown results on every change, and again when one passes its 7 days (before, read again only when the result
+    // rows changed, so a result past its days stayed listed).
     val watchResults by produceState(emptyList<ClassicWatchResult>(), watcher) {
-        val store = mediaServices?.store
-        if (watcher == null || store == null) return@produceState
-        store.preferences.map { futaberWatchResultSlots(it) }.distinctUntilChanged().collect {
-            value = try {
-                watcher.load(Clock.System.now().toEpochMilliseconds())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                Logger.e(FUTABER_TAG, "Failed to read the patrol results", error)
-                emptyList()
-            }
-        }
+        if (watcher == null) return@produceState
+        watcher.observeShown { Clock.System.now().toEpochMilliseconds() }
+            .catch { error -> Logger.e(FUTABER_TAG, "Failed to read the patrol results", error); emit(emptyList()) }
+            .collect { value = it }
     }
     var watcherOpen by rememberSaveable { mutableStateOf(false) }
     // The extension "外部にじろぐ" (Android): the patrol manager offers it, and "通知" lists its results while chosen.
     val externalWatcher = rememberFutaberExternalWatcher(
-        displaySettings.extExternalWatcher, mediaServices?.store, preferences, managePanelOpen to watcherOpen
+        displaySettings.extExternalWatcher, mediaServices?.store, managePanelOpen to watcherOpen
     )
     // ---- Saved threads (保存箱): the shared manual-save index, wherever the user chose to save ----
     val saveLocation = preferences.toshiakiManualSaveLocation()
@@ -744,7 +747,7 @@ internal fun FutaberApp(
     val viewedLastPostIds = remember { mutableMapOf<FutaberTabKey?, Pair<Int, String>>() }
     // L-B7 (S22・F03, FutaberOpenRefresh.kt): a catalog row loads its thread first; a tab's opening shows 「新着 N」.
     val catalogOpener = remember { FutaberCatalogOpener() }
-    var mixId by rememberSaveable { mutableStateOf<String?>(null) }
+    var mixId by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     val mixIdRef = StateRef({ mixId }, { mixId = it })
     LaunchedEffect(com.valoser.futacha.shared.site.MixAvailability.enabled) {
         if (!com.valoser.futacha.shared.site.MixAvailability.enabled) mixId = null
@@ -804,7 +807,7 @@ internal fun FutaberApp(
     // "全タブを確認" (the extension "タブの管理（お気に入りのタブを残す・全タブを確認）", FutaberHistoryAndTabCheck.kt).
     val tabChecker = rememberFutaberTabChecker(stateStore, repository)
     val tabStrip: @Composable () -> Unit = {
-        FutaberTabStrip(tabViews, openKey, openTab, onLongPress = { tabSheet = it })
+        FutaberTabStrip(tabViews, openKey, openTab, scale = displaySettings.tabScale, onLongPress = { tabSheet = it })
     }
 
     LaunchedEffect(managePanelOpen, savedRepository, savedTick) {
@@ -1152,7 +1155,10 @@ internal fun FutaberApp(
                         if (displaySettings.extSortByBoard) {
                             val boardIds = boards.map { it.id } + boards.map(::futaberStoredBoardId)
                             editPreference(FutaberPreferenceKeys.CATALOG_SORT_BY_BOARD) { stored ->
-                                futaberSortByBoardAfter(stored, target.id, mode, boardIds, futaberStoredBoardId(target))
+                                com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(
+                                    futaberSortByBoardAfter(stored, target.id, mode, boardIds, futaberStoredBoardId(target)),
+                                    com.valoser.futacha.shared.classic.FUTABER_SORT_BY_BOARD_DISPOSABLE,
+                                )
                             }
                         } else writePreference(FutaberPreferenceKeys.CATALOG_SORT, mode.name)
                     }

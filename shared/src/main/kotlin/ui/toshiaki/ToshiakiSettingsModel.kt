@@ -6,6 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.TabStripScale
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.ui.image.HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY
@@ -67,8 +68,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
@@ -80,15 +79,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
@@ -250,7 +244,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.math.abs
@@ -429,6 +423,7 @@ internal fun toshiakiPreferenceOptions(path: String, entry: ToshiakiSettingEntry
         key == "viewerPreloadMode" -> listOf("常に利用する", "Wi-Fi回線のみ", "利用しない")
         key == TOSHIAKI_VIEWER_VIDEO_END_KEY -> TOSHIAKI_VIEWER_VIDEO_END_OPTIONS
         key == TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_OPTIONS
+        key == TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> TabStripScale.LABELS
         key == HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY -> HighQualityThumbnailMode.entries.map { it.label }
         else -> emptyList()
     }
@@ -500,9 +495,17 @@ internal fun toshiakiStorageDirectorySummary(preferenceKey: String, rawValue: St
     return "任意フォルダ：$name"
 }
 
+/** The person's clear of the post screen's kept attachments. A removal that failed is thrown. */
+@com.valoser.futacha.shared.util.OutcomeOfARequest
+internal suspend fun clearToshiakiPostAttachments(fileSystem: FileSystem?) {
+    fileSystem?.deleteRecursively(TOSHIAKI_POST_ATTACHMENTS_DIRECTORY)?.getOrThrow()
+}
+
+private const val TOSHIAKI_POST_ATTACHMENTS_DIRECTORY = "private/compat_post_attachments"
+
 internal suspend fun toshiakiAttachmentCacheUsageBytes(fileSystem: FileSystem?): Long {
     if (fileSystem == null) return 0L
-    val directory = "private/compat_post_attachments"
+    val directory = TOSHIAKI_POST_ATTACHMENTS_DIRECTORY
     if (!fileSystem.exists(directory)) return 0L
     var total = 0L
     // Attachments are kept in a folder per post (L53: only the top level was counted, so the folders added nothing).
@@ -620,6 +623,7 @@ internal fun toshiakiPreferenceStoredValue(preferenceKey: String, displayedValue
             else -> displayedValue
         }
         TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> toshiakiPostMenuScalePercent(displayedValue).toString()
+        TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> TabStripScale.of(displayedValue).stored
         "backgroundThreadExistCheck", "backgroundThreadUpdateCheck" -> when (displayedValue) {
             "常に確認する" -> "usually"
             "Wi-Fi回線のみ" -> "wifi"
@@ -677,6 +681,7 @@ internal fun toshiakiPreferenceDisplayValue(preferenceKey: String, storedValue: 
         "controlPostTapBehavior" -> if (storedValue == "related") "タップで関連レス・長押しでメニュー" else "従来の操作"
         TOSHIAKI_THREAD_DISPLAY_MODE_KEY -> if (storedValue == "tree") "ツリー表示" else "通常表示"
         TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> toshiakiPostMenuScalePercent(storedValue).let { if (it == 100) "標準" else "$it%" }
+        TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> TabStripScale.of(storedValue).label
         "designTheme" -> when (storedValue.lowercase()) {
             "default", "デフォルト" -> "デフォルト"
             "mono", "モノクロ" -> "モノクロ"
@@ -806,6 +811,7 @@ internal fun toshiakiPreferenceSummaryValue(preferenceKey: String, storedValue: 
     }
     return when (preferenceKey) {
         TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> displayed
+        TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> displayed
         "designTheme" -> when (displayed) {
             "モノクロ" -> "モノクローム"
             "ブルー" -> "アオいいよね"
@@ -913,7 +919,8 @@ internal fun String.toshiakiSettingsEntries(): List<ToshiakiSettingEntry> = when
         ToshiakiSettingEntry("ローディング", "デフォルト", preferenceKey = "designLoading"),
         ToshiakiSettingEntry("カスタムフォント", "未選択", preferenceKey = "dummyCustomFont"),
         ToshiakiSettingEntry("表示位置", "ツールバーと二段で表示", preferenceKey = "designTabSelectorLocation"),
-        ToshiakiSettingEntry("最初から表示する", "OFF", preferenceKey = "designTabSelectorOpened")
+        ToshiakiSettingEntry("最初から表示する", "OFF", preferenceKey = "designTabSelectorOpened"),
+        ToshiakiSettingEntry("タブの大きさ", "標準", preferenceKey = TOSHIAKI_TAB_SELECTOR_SCALE_KEY)
     )
     "control" -> listOf(
         ToshiakiSettingEntry("ボリュームキー", "何もしない", preferenceKey = "controlCatalogVolumeKey"),
@@ -1101,7 +1108,9 @@ internal fun toshiakiSettingsGroups(path: String, modernPresentation: Boolean = 
             "スタイル" to entries.toshiakiKeys(
                 "designTheme", "designNavigationBar", "designLoading", "dummyCustomFont"
             ),
-            "タブ一覧" to entries.toshiakiKeys("designTabSelectorLocation", "designTabSelectorOpened"),
+            "タブ一覧" to entries.toshiakiKeys(
+                "designTabSelectorLocation", "designTabSelectorOpened", TOSHIAKI_TAB_SELECTOR_SCALE_KEY
+            ),
             "ふたちゃ拡張" to entries.toshiakiKeys("designTextColor")
         ).filter { it.second.isNotEmpty() }
         "control" -> listOf(

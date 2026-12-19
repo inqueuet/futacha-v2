@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.writeNewFile
 import com.valoser.futacha.shared.util.readBytesWithin
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -111,6 +112,8 @@ internal suspend fun futaberSaveWallpaper(
     commit: com.valoser.futacha.shared.util.ChangeCommit,
     decodes: (ByteArray) -> Boolean = ::futaberWallpaperDecodes,
     afterStored: suspend () -> Unit = {},
+    /** The wall clock of the file's name (tests set it back or fix it: the name is only a hint, never an owner). */
+    nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ): Result<String> = com.valoser.futacha.shared.util.resultCatching {
     val extension = pickedName.substringAfterLast('.', "").lowercase()
     if (extension !in FUTABER_WALLPAPER_EXTENSIONS) return Result.failure(IllegalArgumentException("壁紙にできる画像はJPEG・PNG・WebPです"))
@@ -128,9 +131,14 @@ internal suspend fun futaberSaveWallpaper(
     if (!readable) return Result.failure(IllegalArgumentException(FUTABER_WALLPAPER_UNREADABLE_MESSAGE))
     var written: String? = null
     return try {
-        val name = "${slot.id}-${Clock.System.now().toEpochMilliseconds()}.$extension"
+        // A new file, never over one that is there: the same slot, time and extension (a clock set back or fixed) named the
+        // file the stored name pointed at, which was replaced before the name was stored and removed when storing failed.
+        val stem = "${slot.id}-${nowMillis()}"
         fileSystem.createDirectory(FUTABER_WALLPAPER_DIRECTORY).getOrThrow()
-        fileSystem.writeBytes("$FUTABER_WALLPAPER_DIRECTORY/$name", bytes).getOrThrow()
+        val name = fileSystem.writeNewFile(
+            com.valoser.futacha.shared.model.SaveLocation.Path(FUTABER_WALLPAPER_DIRECTORY), "", stem, extension,
+            listOf("$stem.$extension") + (2..WALLPAPER_NAME_TRIES).map { "$stem-$it.$extension" },
+        ) { sink -> sink.write(bytes, 0, bytes.size) }
         written = name
         // Not cut short by a cancellation: once the name is stored, the file is never taken for an unstored one.
         // written is cleared in the same block, so a cancellation seen as the block returns finds nothing to remove.
@@ -160,11 +168,24 @@ internal suspend fun futaberSaveWallpaper(
 
 internal const val FUTABER_WALLPAPER_UNREADABLE_MESSAGE = "壁紙にできる画像として読めませんでした"
 
+/** Names tried before a file takes a name of its own (`<slot>-<time>-w<random>`). */
+private const val WALLPAPER_NAME_TRIES = 4
+
 /**
  * The saves and 「選択なし」 of each wallpaper, newest asked for first. One for the app, not one per screen: a picture
  * still being read when the テーマ page closed, or when the mode changed, cannot come back after a later change.
  */
 internal val futaberWallpaperChanges = com.valoser.futacha.shared.util.LatestChanges<FutaberWallpaperSlot>()
+
+/** A wallpaper pick's change as a picker's purpose, and back: only this process's requests come back. */
+internal fun encodeFutaberWallpaperPick(request: com.valoser.futacha.shared.util.ChangeRequest<FutaberWallpaperSlot>): String =
+    "${request.key.name}|${futaberWallpaperChanges.encode(request)}"
+
+internal fun decodeFutaberWallpaperPick(purpose: String?): com.valoser.futacha.shared.util.ChangeRequest<FutaberWallpaperSlot>? {
+    val separator = purpose?.indexOf('|')?.takeIf { it > 0 } ?: return null
+    val slot = FutaberWallpaperSlot.entries.firstOrNull { it.name == purpose.substring(0, separator) } ?: return null
+    return futaberWallpaperChanges.decode(slot, purpose.substring(separator + 1))
+}
 
 /** The file name [slot] holds now in [store] (read as a change commits, not when it was started). */
 internal suspend fun futaberStoredWallpaper(store: ClassicStore, slot: FutaberWallpaperSlot): String? =
@@ -298,13 +319,13 @@ internal fun FutaberWallpaperSections(
 ) {
     val wallpapers = settings.wallpapers
     // The change a pick is for, asked for as the picker opens (futaberWallpaperChanges): 「選択なし」 or another pick of
-    // the slot made while the picture is still read makes it stale, so the picture read late starts nothing.
-    var picking by remember { mutableStateOf<com.valoser.futacha.shared.util.ChangeRequest<FutaberWallpaperSlot>?>(null) }
+    // the slot made while the picture is still read makes it stale, so the picture read late starts nothing. It is the
+    // pick's purpose, kept in saved state: a screen made again while the picker shows still knows it (2026-12-15).
     val changes = futaberWallpaperChanges
-    val pick = rememberFutaberPhotoPicker(
+    val pick = rememberFutaberPurposePhotoPicker(
         maxBytes = FUTABER_WALLPAPER_MAX_BYTES,
-        onPicked = { image ->
-            val request = picking ?: return@rememberFutaberPhotoPicker
+        onPicked = { image, purpose ->
+            val request = decodeFutaberWallpaperPick(purpose) ?: return@rememberFutaberPurposePhotoPicker
             val slot = request.key
             val target = services
             val files = target?.fileSystem
@@ -323,7 +344,7 @@ internal fun FutaberWallpaperSections(
                 ).onFailure { onNotice(if (it is IllegalArgumentException) it.message.orEmpty() else "壁紙を保存できませんでした") }
             }
         },
-        onFinished = { picking = null },
+        onFinished = {},
         onError = { onNotice(it) }
     )
     FutaberWallpaperSlot.entries.forEach { slot ->
@@ -350,8 +371,7 @@ internal fun FutaberWallpaperSections(
             FutaberTableActionRow(
                 "画像を選択", "futaber-wallpaper-${slot.id}-pick", last = false, enabled = services?.fileSystem != null
             ) {
-                picking = changes.ask(slot)
-                pick()
+                pick { encodeFutaberWallpaperPick(changes.ask(slot)) }
             }
             val percent = wallpapers.opacity(slot)
             FutaberTableStepperRow(

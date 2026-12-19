@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.cutText
+
 
 
 /** The viewer opens media ready for a deliberate user tap, never autoplaying. */
@@ -40,8 +42,18 @@ internal data class VideoPlayerWebSyncState(
     val loop: Boolean = false
 )
 
-internal fun resolveReadyVideoPlayerState(isPlaying: Boolean): VideoPlayerState =
-    if (isPlaying) VideoPlayerState.Ready else VideoPlayerState.Idle
+/**
+ * The player's state from its playback state and whether it plays, read together (Media3's `onEvents`, after every
+ * change of one batch is applied). Null for the player's own idle: it comes there only through an error, which the error
+ * callback tells (or retries). Before, each of the two callbacks decided alone: a playing video that ran out of buffer
+ * was told Buffering and then Idle by the playing flag that came after it, and the spinner went away while it waited.
+ */
+internal fun videoPlayerStateOf(playbackState: Int, isPlaying: Boolean): VideoPlayerState? = when (playbackState) {
+    androidx.media3.common.Player.STATE_BUFFERING -> VideoPlayerState.Buffering
+    androidx.media3.common.Player.STATE_READY -> if (isPlaying) VideoPlayerState.Ready else VideoPlayerState.Idle
+    androidx.media3.common.Player.STATE_ENDED -> VideoPlayerState.Idle
+    else -> null
+}
 
 internal fun normalizeVideoPlayerVolume(
     volume: Float,
@@ -129,12 +141,12 @@ internal fun resolveIosVideoPlaybackBackend(videoUrl: String): IosVideoPlaybackB
 
 internal fun formatVideoPlaybackError(error: VideoPlaybackError?): String? {
     if (error == null) return null
-    val code = error.code.orEmpty().trim().take(80)
+    val code = error.code.orEmpty().trim().cutText(80)
     val message = error.message.orEmpty()
         .replace('\n', ' ')
         .replace('\r', ' ')
         .trim()
-        .take(180)
+        .cutText(180)
     return listOfNotNull(
         code.takeIf(String::isNotBlank)?.let { "エラー: $it" },
         message.takeIf(String::isNotBlank)
@@ -163,8 +175,8 @@ internal fun parseVideoCodecProfileLevel(codecId: String?): VideoCodecProfileLev
     return when (parts.firstOrNull()?.lowercase()) {
         "avc1", "avc2" -> {
             val hex = parts.getOrNull(1).orEmpty()
-            val profileCode = hex.take(2).toIntOrNull(16)
-            val levelCode = hex.drop(4).take(2).toIntOrNull(16)
+            val profileCode = hex.cutText(2).toIntOrNull(16)
+            val levelCode = hex.drop(4).cutText(2).toIntOrNull(16)
             VideoCodecProfileLevel(
                 profile = when (profileCode) {
                     0x42 -> "Baseline"

@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.network.readBoundedHttpResponseText
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
@@ -68,7 +70,7 @@ internal suspend fun registerCompatTsumanne(
         listOf(HttpHeaders.Referrer to baseUrl),
     ) { lookupResponse ->
         val text = readBoundedHttpResponseText(
-            lookupResponse,
+            lookupResponse, BodyStatuses.AnyStatus("its status is checked after the read"),
             TOSHIAKI_EXTERNAL_ARCHIVE_RESPONSE_MAX_BYTES
         )
         check(lookupResponse.isSuccess) {
@@ -103,13 +105,13 @@ internal suspend fun registerCompatTsumanne(
         headers = listOf(HttpHeaders.Referrer to baseUrl),
         body = HttpBodySpec.Form(listOf(
             "url" to threadUrl,
-            "category" to title.lineSequence().firstOrNull()?.trim().orEmpty().take(50),
+            "category" to title.lineSequence().firstOrNull()?.trim().orEmpty().cutText(50),
             "sbmt" to "追加",
         )),
     )) { response ->
         check(response.isSuccess) { "スレ登録失敗（HTTP ${response.status}）" }
         readBoundedHttpResponseText(
-            response,
+            response, BodyStatuses.SuccessOnly,
             TOSHIAKI_EXTERNAL_ARCHIVE_RESPONSE_MAX_BYTES
         )
     }

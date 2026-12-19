@@ -6,33 +6,27 @@ import kotlin.test.assertEquals
 class SupportPurchaseFlowSelectionTest {
     @Test
     fun purchaseTaggedWithTheOpenFlowIsSelected() {
-        assertEquals(1, selectCurrentFlowPurchaseIndex(listOf("earlier", "open", null), flowToken = "open"))
+        assertEquals(FlowPurchaseMatch.Ours(1), matchFlowPurchase(listOf("earlier", "open", null), flowToken = "open"))
     }
 
+    /**
+     * An untagged purchase is neither proven this flow's nor an earlier one's, whenever it was bought: it is told as
+     * unconfirmed (before, one bought up to 10 minutes before the flow opened was taken as this flow's success, so an
+     * earlier pending payment approved meanwhile could be shown as the new purchase).
+     */
     @Test
-    fun purchaseWithoutAccountInfoIsTakenAsTheOpenFlowsInsteadOfWaitingForever() {
-        assertEquals(0, selectCurrentFlowPurchaseIndex(listOf(null), flowToken = "open"))
-        assertEquals(1, selectCurrentFlowPurchaseIndex(listOf("earlier", ""), flowToken = "open"))
+    fun anUntaggedPurchaseIsNeitherOursNorAnothersWhateverItsTime() {
+        assertEquals(FlowPurchaseMatch.Untagged(0), matchFlowPurchase(listOf(null), flowToken = "open"))
+        assertEquals(FlowPurchaseMatch.Untagged(1), matchFlowPurchase(listOf("earlier", ""), flowToken = "open"))
+        // A tagged purchase of the flow wins over an untagged one beside it.
+        assertEquals(FlowPurchaseMatch.Ours(1), matchFlowPurchase(listOf(null, "open"), flowToken = "open"))
     }
 
     @Test
     fun earlierFlowsPurchasesAndClosedFlowsSelectNothing() {
-        assertEquals(-1, selectCurrentFlowPurchaseIndex(listOf("earlier"), flowToken = "open"))
-        assertEquals(-1, selectCurrentFlowPurchaseIndex(emptyList(), flowToken = "open"))
-        assertEquals(-1, selectCurrentFlowPurchaseIndex(listOf(null, "open"), flowToken = null))
-    }
-
-    /** Audit 53: an untagged purchase from before the flow opened is not shown as this flow's result. */
-    @Test
-    fun anUntaggedPurchaseFromBeforeTheFlowIsNotTaken() {
-        val opened = 1_800_000_000_000L
-        val old = opened - SUPPORT_FLOW_CLOCK_SLACK_MILLIS - 1
-        assertEquals(-1, selectCurrentFlowPurchaseIndex(listOf(null), "open", listOf(old), opened))
-        assertEquals(1, selectCurrentFlowPurchaseIndex(listOf(null, null), "open", listOf(old, opened + 5_000), opened))
-        // Within the clock slack it is still taken, rather than waiting for a tag that never comes.
-        assertEquals(0, selectCurrentFlowPurchaseIndex(listOf(""), "open", listOf(opened - 60_000), opened))
-        // A tagged purchase is this flow's whatever its time.
-        assertEquals(0, selectCurrentFlowPurchaseIndex(listOf("open"), "open", listOf(old), opened))
+        assertEquals(FlowPurchaseMatch.None, matchFlowPurchase(listOf("earlier"), flowToken = "open"))
+        assertEquals(FlowPurchaseMatch.None, matchFlowPurchase(emptyList(), flowToken = "open"))
+        assertEquals(FlowPurchaseMatch.None, matchFlowPurchase(listOf(null, "open"), flowToken = null))
     }
 
     /** Audit 52: a resume recovery that left the purchases to an open support screen is not a finished run. */
@@ -41,5 +35,40 @@ class SupportPurchaseFlowSelectionTest {
         kotlin.test.assertFalse(supportRecoveryConsumesHere(recoveryRun = true, supportScreenOpen = true))
         kotlin.test.assertTrue(supportRecoveryConsumesHere(recoveryRun = true, supportScreenOpen = false))
         kotlin.test.assertTrue(supportRecoveryConsumesHere(recoveryRun = false, supportScreenOpen = true))
+    }
+
+    /** A flow whose answer never comes ends as unconfirmed once the wait passes, not waiting for ever. */
+    @Test
+    fun aFlowWithoutAnAnswerEndsUnconfirmedAtTheCap() = kotlinx.coroutines.test.runTest {
+        var asked = 0
+        val result = waitForFlowResult(SUPPORT_PURCHASE_RESULT_WAIT_MILLIS, onNoAnswer = {
+            asked++
+            SupportPurchaseResult.Unconfirmed(SUPPORT_PURCHASE_NO_ANSWER_MESSAGE)
+        }) { kotlinx.coroutines.awaitCancellation() }
+        assertEquals(SupportPurchaseResult.Unconfirmed(SUPPORT_PURCHASE_NO_ANSWER_MESSAGE), result)
+        assertEquals(1, asked)
+        assertEquals(SUPPORT_PURCHASE_RESULT_WAIT_MILLIS, testScheduler.currentTime)
+        // An answer in time is the answer, and nothing else is asked.
+        val answered = waitForFlowResult(SUPPORT_PURCHASE_RESULT_WAIT_MILLIS, onNoAnswer = { error("not asked") }) {
+            kotlinx.coroutines.delay(1_000)
+            SupportPurchaseResult.Success
+        }
+        assertEquals(SupportPurchaseResult.Success, answered)
+    }
+
+    /** The open screen reads the purchases again each time it comes back to the front. */
+    @Test
+    fun theOpenScreenRechecksOnEveryResume() {
+        var rechecks = 0
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this)
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
+        owner.registry.addObserver(SupportResumeRecheck { rechecks++ })
+        owner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_RESUME)
+        owner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_PAUSE)
+        owner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_STOP)
+        owner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_RESUME)
+        assertEquals(2, rechecks)
     }
 }

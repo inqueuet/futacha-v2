@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.analytics
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.describeFailureForLog
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,14 +43,14 @@ fun analyticsBoardKind(boardUrl: String): String {
 }
 
 fun analyticsFailureCategory(error: Throwable): String {
-    val type = error::class.simpleName.orEmpty().take(256).lowercase()
-    val message = error.message.orEmpty().take(MAX_ANALYTICS_SOURCE_CHARS).lowercase()
+    val type = error::class.simpleName.orEmpty().cutText(256).lowercase()
+    val message = error.message.orEmpty().cutText(MAX_ANALYTICS_SOURCE_CHARS).lowercase()
     return when {
         "timeout" in type || "timeout" in message -> "timeout"
         "cancel" in type || "cancel" in message -> "cancelled"
         "404" in message -> "http_404"
         "410" in message -> "http_410"
-        Regex("""\b5\d\d\b""").containsMatchIn(message) -> "http_5xx"
+        Regex("""(?<![A-Za-z0-9_])5\p{Nd}\p{Nd}(?![A-Za-z0-9_])""").containsMatchIn(message) -> "http_5xx"
         "too large" in message || "content-length" in message -> "body_too_large"
         "parse" in type || "parse" in message || "parser" in message -> "parse_failed"
         "dns" in message || "resolve" in message || "host" in message -> "dns_error"

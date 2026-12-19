@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SaveStatus
@@ -16,7 +17,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.yield
 import kotlin.coroutines.coroutineContext
-import com.valoser.futacha.shared.repository.takeWithoutSplittingSurrogates
 
 /** Written while an overwriting save downloads media; removed once its metadata is saved. */
 internal const val THREAD_SAVE_PARTIAL_MEDIA_FILE = "media-reuse.partial.json"
@@ -78,7 +78,11 @@ internal data class ThreadSaveMetadataWriteRequest(
     val isTruncated: Boolean,
     val truncationReason: String?,
     val baseTotalSize: Long,
-    val isHtmlMissing: Boolean = false
+    val isHtmlMissing: Boolean = false,
+    /** Null only for the first write of a save still under way (no file fetched yet). */
+    val mediaOutcome: com.valoser.futacha.shared.model.SavedMediaOutcome?,
+    /** Of the posts saved; null only for the first write of a save still under way. */
+    val contentFingerprint: String?
 )
 
 internal data class ThreadSaveRawHtmlWriteResult(
@@ -310,7 +314,9 @@ internal suspend fun writeThreadSaveMetadataIfEnabled(
         isTruncated = request.isTruncated,
         truncationReason = request.truncationReason,
         isHtmlMissing = request.isHtmlMissing,
-        version = 1
+        version = 1,
+        mediaOutcome = request.mediaOutcome,
+        contentFingerprint = request.contentFingerprint
     )
     val (metadataPayload, payloadSize) = fitThreadSaveMetadataPayload(
         metadata = metadata,
@@ -366,7 +372,7 @@ internal fun fitThreadSaveMetadataPayload(
 
 /** [html] cut to at most [maxChars], without a surrogate pair or a half-written tag at the end. */
 private fun truncateSavedPostHtml(html: String, maxChars: Int): String {
-    val cut = html.takeWithoutSplittingSurrogates(maxChars)
+    val cut = html.cutText(maxChars)
     val lastOpen = cut.lastIndexOf('<')
     return if (lastOpen > cut.lastIndexOf('>')) cut.substring(0, lastOpen) else cut
 }
@@ -443,18 +449,21 @@ internal fun buildThreadSaveSavedThread(
         mediaSize = mediaSize,
         incompleteMediaCount = downloadFailureCount + skippedMediaCount,
         isHtmlMissing = isHtmlMissing,
-        status = statusOverride ?: if (isHtmlMissing) SaveStatus.PARTIAL else resolveThreadSaveStatus(
-            incompleteMediaCount = downloadFailureCount + skippedMediaCount,
-            totalMediaCount = totalMediaCount,
-            isContentTruncated = isContentTruncated
-        ).let {
-            // A fallen thread's posts are saved even when none of its pictures could be fetched any more.
-            // Only when every failed picture is gone from the server (404/410): other failures (a write error) stay FAILED.
-            // This does not need the raw HTML, so it is the same with that setting on or off.
-            if (it == SaveStatus.FAILED && downloadFailureCount > 0 && goneFailureCount == downloadFailureCount) SaveStatus.PARTIAL else it
-        }
+        status = statusOverride ?: threadSaveStatusOf(
+            com.valoser.futacha.shared.model.SavedMediaOutcome(
+                imageCount, videoCount, downloadFailureCount, skippedMediaCount, totalMediaCount, goneFailureCount
+            ),
+            isContentTruncated = isContentTruncated,
+            isHtmlMissing = isHtmlMissing
+        )
     )
 }
+
+internal fun threadSaveStatusOf(
+    outcome: com.valoser.futacha.shared.model.SavedMediaOutcome,
+    isContentTruncated: Boolean,
+    isHtmlMissing: Boolean
+): SaveStatus = outcome.status(isContentTruncated = isContentTruncated, isHtmlMissing = isHtmlMissing)
 
 internal suspend fun <T> withThreadSaveMediaWriteLock(
     relativePath: String,

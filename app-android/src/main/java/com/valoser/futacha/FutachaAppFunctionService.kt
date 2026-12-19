@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util.cutText
 import android.app.appfunctions.AppFunctionException
 import android.app.appfunctions.AppFunctionService
 import android.app.appfunctions.ExecuteAppFunctionRequest
@@ -10,14 +11,24 @@ import android.content.pm.SigningInfo
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
 import androidx.annotation.RequiresApi
-import com.valoser.futacha.shared.ai.FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT
+import com.valoser.futacha.shared.ai.FUTACHA_AI_COMMAND_ID_MAX_BYTES
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandBridge
+import com.valoser.futacha.shared.ai.FutachaAiCommandId
 import com.valoser.futacha.shared.ai.FutachaAiCommandReception
 import com.valoser.futacha.shared.ai.describeFutachaAiCommandReception
+import com.valoser.futacha.shared.ai.futachaAiCommandParameterRefusal
 import com.valoser.futacha.shared.ai.sanitizeFutachaAiCommandParameters
+import com.valoser.futacha.shared.ai.withoutFutachaAiCommandIds
 import com.valoser.futacha.shared.mode.ExperienceProfile
+import com.valoser.futacha.shared.ui.ExternalAiCommandRefusal
+import com.valoser.futacha.shared.ui.externalAiCommandRefusal
+import com.valoser.futacha.shared.ui.ExternalAiArrival
+import com.valoser.futacha.shared.ui.ExternalAiQueueing
+import com.valoser.futacha.shared.ui.externalAiCommandsOn
+import com.valoser.futacha.shared.ui.externalAiLockSet
+import com.valoser.futacha.shared.ui.queueExternalAiCommand
 import com.valoser.futacha.shared.util.Logger
 import java.util.UUID
 import kotlinx.coroutines.flow.first
@@ -40,6 +51,18 @@ class FutachaAppFunctionService : AppFunctionService() {
         callingPackageSigningInfo: SigningInfo,
         cancellationSignal: CancellationSignal,
         callback: OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException>
+    ) {
+        // How the lock looked as the command arrived, before any wait: a command that came while locked is refused even
+        // when the app is unlocked meanwhile (the database opening, the activity starting).
+        execute(request, callingPackage, cancellationSignal, callback, ExternalAiArrival.now())
+    }
+
+    private fun execute(
+        request: ExecuteAppFunctionRequest,
+        callingPackage: String,
+        cancellationSignal: CancellationSignal,
+        callback: OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException>,
+        arrival: ExternalAiArrival,
     ) {
         if (cancellationSignal.isCanceled) {
             callback.onError(
@@ -94,7 +117,7 @@ class FutachaAppFunctionService : AppFunctionService() {
         ) {
             applicationScopeProvider.get().launch {
                 if (BackgroundDatabaseGate.isOpen(applicationContext)) {
-                    onExecuteFunction(request, callingPackage, callingPackageSigningInfo, cancellationSignal, callback)
+                    execute(request, callingPackage, cancellationSignal, callback, arrival)
                 } else {
                     callback.onResult(
                         ExecuteAppFunctionResponse(
@@ -111,112 +134,199 @@ class FutachaAppFunctionService : AppFunctionService() {
             }
             return
         }
-        // Audit 79: more parameters than a command keeps is refused, not cut down to whichever came first.
-        val parameterCount = request.parameters.parameterNames().size
-        if (parameterCount > FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT) {
-            callback.onError(
-                AppFunctionException(
-                    AppFunctionException.ERROR_INVALID_ARGUMENT,
-                    "Too many parameters ($parameterCount); at most $FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT are accepted"
-                )
-            )
+        // Every parameter is kept whole or the request is refused (too many, too long, NUL): nothing is cut or dropped
+        // without a word (a long text was cut to 12,000 characters and run).
+        val parameters = request.parameters.toStringParameters()
+        futachaAiCommandParameterRefusal(parameters)?.let { reason ->
+            callback.onError(AppFunctionException(AppFunctionException.ERROR_INVALID_ARGUMENT, reason))
             return
         }
-        val sanitizedParameters = sanitizeFutachaAiCommandParameters(request.parameters.toStringParameters())
-        val commandId = sanitizedParameters.validCommandIdOrNull() ?: UUID.randomUUID().toString()
-        val commandParameters = sanitizedParameters.withoutCommandIdAliases() + ("commandId" to commandId)
-        // Audit 78: ids are per caller and per action. Two clients counting from 1 do not answer each other's
-        // requests with "already accepted", and one client's id reused for another action is a new request.
-        val idKey = appFunctionCommandIdKey(callingPackage, action.id, commandId)
-        val idState = commandIds.begin(idKey)
-        if (idState == AppFunctionCommandIdState.Pending) {
-            // The first request with this id still waits for the app; it may yet fail (audit 77).
-            callback.onError(
-                AppFunctionException(
-                    AppFunctionException.ERROR_CANCELLED,
-                    "A Futacha AI command with the same commandId is in progress. Try again shortly."
-                )
-            )
-            return
-        }
-        if (idState == AppFunctionCommandIdState.Accepted) {
-            callback.onResult(
-                ExecuteAppFunctionResponse(
-                    buildResultDocument(
-                        reception = reception,
-                        commandId = commandId,
-                        status = APP_FUNCTION_DUPLICATE_STATUS,
-                        message = "同じ commandId の Futacha AI 操作は既に受け付け済みです。",
-                        duplicate = true
+        val sanitizedParameters = sanitizeFutachaAiCommandParameters(parameters)
+        // The command's own reading of its id (FutachaAiCommand.id), as the app's: an id it cannot use is refused
+        // here, not replaced by a new random one (a retry with it then ran twice).
+        val commandId = when (val id = FutachaAiCommand(action, sanitizedParameters).id()) {
+            FutachaAiCommandId.None -> UUID.randomUUID().toString()
+            is FutachaAiCommandId.Id -> id.value
+            FutachaAiCommandId.Unusable -> {
+                callback.onError(
+                    AppFunctionException(
+                        AppFunctionException.ERROR_INVALID_ARGUMENT,
+                        "commandId must be one value of at most $FUTACHA_AI_COMMAND_ID_MAX_BYTES bytes"
                     )
                 )
-            )
-            return
+                return
+            }
         }
         val command = FutachaAiCommand(
             action = action,
-            parameters = commandParameters,
+            parameters = sanitizedParameters.withoutFutachaAiCommandIds() + ("commandId" to commandId),
             source = "android-app-functions"
         )
+        val answer = AnswerOnce(callback)
+        // From here on the work is one job: a cancel from the caller stops it, and the caller is answered once.
+        val job = applicationScopeProvider.get().launch {
+            var begunKey: String? = null
+            try {
+                // Refused while the app is locked or AI commands are off: nothing is queued to run after the next
+                // unlock, and the caller is told instead of "accepted".
+                val store = (application as? FutachaApplication)?.appStateStore
+                val refusal = if (store == null) ExternalAiCommandRefusal.Locked else externalAiCommandRefusal(store, command, arrival)
+                if (refusal != null) {
+                    answer.onResult(ExecuteAppFunctionResponse(refusedDocument(reception, commandId, refusal)))
+                    return@launch
+                }
+                // Audit 78: ids are per caller and per action. Two clients counting from 1 do not answer each other's
+                // requests with "already accepted", and one client's id reused for another action is a new request.
+                val idKey = appFunctionCommandIdKey(callingPackage, action.id, commandId)
+                when (commandIds.begin(idKey)) {
+                    AppFunctionCommandIdState.Pending -> {
+                        // The first request with this id still waits for the app; it may yet fail (audit 77).
+                        answer.onError(
+                            AppFunctionException(
+                                AppFunctionException.ERROR_CANCELLED,
+                                "A Futacha AI command with the same commandId is in progress. Try again shortly."
+                            )
+                        )
+                        return@launch
+                    }
+                    AppFunctionCommandIdState.Accepted -> {
+                        answer.onResult(
+                            ExecuteAppFunctionResponse(
+                                buildResultDocument(
+                                    reception = reception,
+                                    commandId = commandId,
+                                    status = APP_FUNCTION_DUPLICATE_STATUS,
+                                    message = "同じ commandId の Futacha AI 操作は既に受け付け済みです。",
+                                    duplicate = true
+                                )
+                            )
+                        )
+                        return@launch
+                    }
+                    AppFunctionCommandIdState.New -> begunKey = idKey
+                }
+                queueWhenShown(command, idKey, reception, commandId, answer, arrival)
+                begunKey = null
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                begunKey?.let(commandIds::forget)
+                answer.onError(AppFunctionException(AppFunctionException.ERROR_CANCELLED, "Futacha AI command was cancelled"))
+                throw cancelled
+            }
+        }
+        cancellationSignal.setOnCancelListener { job.cancel() }
+    }
+
+    /**
+     * Queues [command] once the app is in front (the UI consumes the bridge at once). No MainActivity started: Android
+     * 10+ silently blocks activity starts from a background service, and a command left in the bridge would then run
+     * whenever the user opens the app later, so it is queued only once the activity has come to the foreground;
+     * otherwise the caller is told the app could not be opened.
+     */
+    private suspend fun queueWhenShown(
+        command: FutachaAiCommand,
+        idKey: String,
+        reception: FutachaAiCommandReception,
+        commandId: String,
+        answer: AnswerOnce,
+        arrival: ExternalAiArrival,
+    ) {
         val app = application as? FutachaApplication
         if (app == null || app.startedMainActivities.value > 0) {
-            // The UI is on screen and consumes the bridge immediately.
-            if (!enqueueCommand(command, idKey, callback)) return
+            if (!enqueueCommand(command, idKey, reception, commandId, answer, arrival)) return
             commandIds.accept(idKey)
             openMainActivity()
-            callback.onResult(acceptedResponse(reception, commandId))
+            answer.onResult(acceptedResponse(reception, commandId))
             return
         }
-
-        // No MainActivity is started. Android 10+ silently blocks activity
-        // starts from a background service, and a command left in the bridge
-        // would then run whenever the user opens the app later. Only queue it
-        // once the activity has actually come to the foreground; otherwise
-        // report that the app could not be opened.
         if (!openMainActivity()) {
             commandIds.forget(idKey)
-            callback.onError(appNotOpenedError())
+            answer.onError(appNotOpenedError())
             return
         }
-        applicationScopeProvider.get().launch {
-            val opened = withTimeoutOrNull(APP_FUNCTION_ACTIVITY_START_TIMEOUT_MILLIS) {
-                app.startedMainActivities.first { it > 0 }
-            } != null
-            if (cancellationSignal.isCanceled) {
-                commandIds.forget(idKey)
-                callback.onError(
-                    AppFunctionException(
-                        AppFunctionException.ERROR_CANCELLED,
-                        "Futacha AI command was cancelled"
-                    )
-                )
-                return@launch
-            }
-            if (!opened) {
-                Logger.w(TAG, "MainActivity did not start for AppFunction command; not queuing it")
-                commandIds.forget(idKey)
-                callback.onError(appNotOpenedError())
-                return@launch
-            }
-            if (!enqueueCommand(command, idKey, callback)) return@launch
-            commandIds.accept(idKey)
-            callback.onResult(acceptedResponse(reception, commandId))
+        val opened = withTimeoutOrNull(APP_FUNCTION_ACTIVITY_START_TIMEOUT_MILLIS) {
+            app.startedMainActivities.first { it > 0 }
+        } != null
+        if (!opened) {
+            Logger.w(TAG, "MainActivity did not start for AppFunction command; not queuing it")
+            commandIds.forget(idKey)
+            answer.onError(appNotOpenedError())
+            return
+        }
+        if (!enqueueCommand(command, idKey, reception, commandId, answer, arrival)) return
+        commandIds.accept(idKey)
+        answer.onResult(acceptedResponse(reception, commandId))
+    }
+
+    /** The caller's callback, answered once: a cancel racing the answer never gives a second one. */
+    private class AnswerOnce(
+        private val callback: OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException>,
+    ) : OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException> {
+        private val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        override fun onResult(result: ExecuteAppFunctionResponse) {
+            if (answered.compareAndSet(false, true)) callback.onResult(result)
+        }
+
+        override fun onError(error: AppFunctionException) {
+            if (answered.compareAndSet(false, true)) callback.onError(error)
         }
     }
 
-    private fun enqueueCommand(
+    private fun refusedDocument(reception: FutachaAiCommandReception, commandId: String, refusal: ExternalAiCommandRefusal) =
+        when (refusal) {
+            ExternalAiCommandRefusal.Locked -> buildResultDocument(
+                reception = reception,
+                commandId = commandId,
+                status = APP_FUNCTION_LOCKED_STATUS,
+                message = "アプリのロック中のため操作しませんでした。アプリを開いてロックを解除してください。",
+                duplicate = false
+            )
+            ExternalAiCommandRefusal.AiCommandsOff -> buildResultDocument(
+                reception = reception,
+                commandId = commandId,
+                status = APP_FUNCTION_AI_COMMANDS_OFF_STATUS,
+                message = "AIアプリ操作は設定でOFFのため操作しませんでした。",
+                duplicate = false
+            )
+        }
+
+    /**
+     * Queues [command], checked once more against [arrival] in the same step on the main thread: a lock set while the
+     * activity started, or an unlock after a locked arrival, refuses it here. The caller is answered when it is not queued.
+     */
+    private suspend fun enqueueCommand(
         command: FutachaAiCommand,
         idKey: String,
-        callback: OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException>
+        reception: FutachaAiCommandReception,
+        commandId: String,
+        answer: AnswerOnce,
+        arrival: ExternalAiArrival,
     ): Boolean {
-        if (FutachaAiCommandBridge.enqueue(command)) return true
-        commandIds.forget(idKey)
-        callback.onError(
-            AppFunctionException(
-                AppFunctionException.ERROR_CANCELLED,
-                "Futacha is busy. Open the app and try again."
-            )
+        val store = (application as? FutachaApplication)?.appStateStore
+        val queued = queueExternalAiCommand(
+            command = command,
+            arrival = arrival,
+            readLockSet = { store?.let { externalAiLockSet(it) } ?: true },
+            readAiCommandsOn = { store?.let { externalAiCommandsOn(it) } ?: false },
+            lockThread = kotlinx.coroutines.Dispatchers.Main.immediate,
+            enqueue = FutachaAiCommandBridge::enqueue,
         )
+        when (queued) {
+            ExternalAiQueueing.Queued -> return true
+            is ExternalAiQueueing.Refused -> {
+                commandIds.forget(idKey)
+                answer.onResult(ExecuteAppFunctionResponse(refusedDocument(reception, commandId, queued.reason)))
+            }
+            ExternalAiQueueing.Busy -> {
+                commandIds.forget(idKey)
+                answer.onError(
+                    AppFunctionException(
+                        AppFunctionException.ERROR_CANCELLED,
+                        "Futacha is busy. Open the app and try again."
+                    )
+                )
+            }
+        }
         return false
     }
 
@@ -298,44 +408,18 @@ class FutachaAppFunctionService : AppFunctionService() {
                 ?: getPropertyDoubleArray(key)?.firstOrNull()?.toString()
                 ?: getPropertyBooleanArray(key)?.firstOrNull()?.toString()
         }.getOrNull()
-            ?.take(APP_FUNCTION_MAX_PROPERTY_VALUE_CHARS)
+            ?.cutText(APP_FUNCTION_MAX_PROPERTY_VALUE_CHARS)
             ?.trim()
-    }
-
-    private fun Map<String, String>.validCommandIdOrNull(): String? {
-        return entries
-            .firstOrNull { (key, value) ->
-                key.isCommandIdKey() && value.isValidCommandId()
-            }
-            ?.value
-            ?.trim()
-    }
-
-    private fun Map<String, String>.withoutCommandIdAliases(): Map<String, String> {
-        return filterKeys { key -> !key.isCommandIdKey() }
-    }
-
-    private fun String.isCommandIdKey(): Boolean {
-        val normalized = trim()
-            .lowercase()
-            .filter { it != '_' && it != '-' && !it.isWhitespace() }
-        return normalized == "commandid"
-    }
-
-    private fun String.isValidCommandId(): Boolean {
-        val trimmed = trim()
-        return trimmed.isNotBlank() &&
-            trimmed.length <= APP_FUNCTION_COMMAND_ID_MAX_BYTES &&
-            trimmed.encodeToByteArray().size <= APP_FUNCTION_COMMAND_ID_MAX_BYTES
     }
 
     private companion object {
         private const val TAG = "FutachaAppFunctionService"
-        private const val APP_FUNCTION_COMMAND_ID_MAX_BYTES = 128
         private const val APP_FUNCTION_MAX_PROPERTY_VALUE_CHARS = 12_001
         private const val APP_FUNCTION_ACCEPTED_COMMAND_ID_MAX_COUNT = 256
         private const val APP_FUNCTION_DUPLICATE_STATUS = "accepted_duplicate"
         private const val APP_FUNCTION_INACTIVE_PROFILE_STATUS = "inactive_profile"
+        private const val APP_FUNCTION_LOCKED_STATUS = "locked"
+        private const val APP_FUNCTION_AI_COMMANDS_OFF_STATUS = "ai_commands_off"
         private const val APP_FUNCTION_DATABASE_UNAVAILABLE_STATUS = "unavailable"
         private const val APP_FUNCTION_ACTIVITY_START_TIMEOUT_MILLIS = 5_000L
         private val commandIds = AppFunctionCommandIds(APP_FUNCTION_ACCEPTED_COMMAND_ID_MAX_COUNT)

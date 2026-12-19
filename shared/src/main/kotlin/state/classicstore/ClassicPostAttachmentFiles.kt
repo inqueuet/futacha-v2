@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.state.classicstore
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.readBytesWithin
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
@@ -49,7 +50,7 @@ internal fun classicPostAttachmentLocator(
         .substringAfterLast('.', missingDelimiterValue = "")
         .takeIf { sourceFileName.lastIndexOf('.') > 0 }
         ?.replace(CLASSIC_POST_ATTACHMENT_EXTENSION_REGEX, "")
-        ?.take(12)
+        ?.cutText(12)
         .orEmpty()
     val sourceStem = if (extension.isNotEmpty()) sourceFileName.substringBeforeLast('.') else sourceFileName
     val sanitizedStem = sourceStem
@@ -59,9 +60,9 @@ internal fun classicPostAttachmentLocator(
         .ifBlank { "attachment" }
     val suffix = extension.takeIf { it.isNotEmpty() }?.let { ".$it" }.orEmpty()
     val hashPrefix = payloadHash.lowercase().filter { it in '0'..'9' || it in 'a'..'f' }
-        .take(16)
+        .cutText(16)
         .ifBlank { stableCompatHash(fileName) }
-    val sanitizedFileName = sanitizedStem.take(96 - suffix.length) + suffix
+    val sanitizedFileName = sanitizedStem.cutText(96 - suffix.length) + suffix
     val container = "${stableCompatHash(tabKey)}-$hashPrefix"
     return "$CLASSIC_POST_ATTACHMENT_DIRECTORY/$container/$sanitizedFileName"
 }

@@ -7,6 +7,7 @@ import com.valoser.futacha.shared.media.source.isSharedOriginalVideoUrl
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.numericId
+import com.valoser.futacha.shared.network.PostKind
 import com.valoser.futacha.shared.network.defaultBoardPostingCapabilities
 import com.valoser.futacha.shared.network.unconfirmedHttpBoardApiActionResult
 import com.valoser.futacha.shared.network.unconfirmedHttpBoardApiPostResult
@@ -62,7 +63,7 @@ class FutabaPostingGoldenTest {
 
     @Test
     fun unconfirmedTextsAndHowScreensTellThemApart() {
-        val post = unconfirmedHttpBoardApiPostResult("返信に失敗しました", Exception("boom"))
+        val post = unconfirmedHttpBoardApiPostResult(PostKind.Reply, "返信に失敗しました", Exception("boom"))
         val act = unconfirmedHttpBoardApiActionResult("削除", "（再読み込みで確認）", Exception("boom"))
         assertEquals("送信結果を確認できませんでした。スレッドを確認してから再送してください。返信に失敗しました: boom", post.message)
         assertEquals("削除の結果を確認できませんでした（再読み込みで確認）: boom", act.message)
@@ -88,7 +89,7 @@ class FutabaPostingGoldenTest {
             assertEquals(golden, "${e.toCompatUserMessage("FB")}|${shouldOfferCookieManagerForPostingFailure(e)}", msg)
             assertEquals("返信の送信に失敗しました: $msg", buildPostingAwareFailureMessage("返信の送信に失敗しました", e))
         }
-        assertEquals(false, shouldOfferCookieManagerForPostingFailure(unconfirmedHttpBoardApiPostResult("x", Exception("y"))))
+        assertEquals(false, shouldOfferCookieManagerForPostingFailure(unconfirmedHttpBoardApiPostResult(PostKind.Reply, "x", Exception("y"))))
     }
 
     /** としあき(仮)'s presets. ふたちゃ (ThreadScreenOverlayHost / CatalogSearchDialogComponents) and ふたばー風's write

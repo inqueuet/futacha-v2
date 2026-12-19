@@ -1,16 +1,18 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN
 import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelHtml
 import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 
 private val classicNumericQuote = Regex(
-    "^[>＞]+\\s*(?:No\\s*\\.\\s*)?([0-9]{1,20})(?=\\D|$)",
+    "^[>＞]+\\p{IsWhite_Space}*(?:No\\p{IsWhite_Space}*\\.\\p{IsWhite_Space}*)?([0-9]{1,20})(?=\\P{Nd}|$)",
     RegexOption.IGNORE_CASE
 )
 private val classicIdentityQuote = Regex(
-    "^[>＞]+\\s*(ID|IP)\\s*:\\s*([^\\s<>]+)",
+    "^[>＞]+\\p{IsWhite_Space}*(ID|IP)\\p{IsWhite_Space}*:\\p{IsWhite_Space}*([^\\p{IsWhite_Space}<>]+)",
     RegexOption.IGNORE_CASE
 )
 private val classicMediaFileName = Regex(
@@ -18,11 +20,11 @@ private val classicMediaFileName = Regex(
     RegexOption.IGNORE_CASE
 )
 private val classicMediaUrlFileName = Regex(
-    "https?://[^\\s<>]+/([A-Za-z0-9._-]+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?:[?#][^\\s<>]*)?",
+    "https?://[^\\p{IsWhite_Space}<>]+/([A-Za-z0-9._-]+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?:[?#][^\\p{IsWhite_Space}<>]*)?",
     RegexOption.IGNORE_CASE
 )
 
-private val classicPlainBreak = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+private val classicPlainBreak = Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE)
 private val classicPlainTag = Regex("<[^>]+>")
 
 /**
@@ -53,7 +55,7 @@ fun String.toCompatPlainText(): String = HtmlEntityDecoder.decode(
         .replace(classicPlainTag, "")
 ).let(::normalizeFutabaArchiveApuViewLabelText)
 
-private val classicQuoteWhitespace = Regex("\\s+")
+private val classicQuoteWhitespace = Regex("\\p{IsWhite_Space}+")
 
 fun String.normalizeCompatQuoteText(): String = trim().replace(classicQuoteWhitespace, " ")
 
@@ -128,7 +130,7 @@ fun classicPostMediaFileNames(
 
     addUrlFileName(post.imageUrl)
     if (includeThumbnail) addUrlFileName(post.thumbnailUrl)
-    val plainMessage = post.messageHtml.toCompatPlainText()
+    val plainMessage = postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText()
     classicInlineLinks(post.messageHtml)
         .filter { link ->
             val lineStart = plainMessage.lastIndexOf('\n', (link.start - 1).coerceAtLeast(0)) + 1
@@ -226,7 +228,7 @@ internal fun ClassicPostSnapshot.matchesCompatQuote(query: String): Boolean =
  */
 internal class ClassicQuoteTextMatcher(private val post: ClassicPostSnapshot) {
     private val messageLines: List<String> by lazy(LazyThreadSafetyMode.NONE) {
-        post.messageHtml.toCompatPlainText()
+        postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText()
             .lineSequence()
             .map(String::normalizeCompatQuoteText)
             .toList()

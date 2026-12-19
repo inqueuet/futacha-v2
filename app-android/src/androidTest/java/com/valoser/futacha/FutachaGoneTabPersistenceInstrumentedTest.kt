@@ -1,6 +1,7 @@
 @file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.classic.TabUpdate
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -61,7 +62,7 @@ class FutachaGoneTabPersistenceInstrumentedTest {
         }
         loader = ImageLoader.Builder(rule.activity).build()
         failing = object : ClassicStore by store {
-            override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean {
+            override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): TabUpdate {
                 // Since D-B0 the accepted page is also written to its tab through here (it rolled back a ★ and brought a
                 // closed tab back as a whole-tab write); only the death write (isDead and nothing else) is counted and failed.
                 val probe = tab.copy(isDead = false)
@@ -87,7 +88,7 @@ class FutachaGoneTabPersistenceInstrumentedTest {
             ProvideFutachaSharedFeatures(failing, null, repository, null, null, "test", catalogImageLoader = loader) {
                 FutachaThreadFeatureHost(board, "100", tab.title, current,
                     listState = rememberLazyListState(), repository = repository, onRestore = {}, onRefresh = {},
-                    onOpenThread = { opened += it.threadId }, onShowPost = {}, onOpenDrawer = {}, onReply = {}, onClose = {}) {
+                    onOpenThread = { opened += it.threadId }, onShowPost = {}, onOpenDrawer = {}, onReply = {}, onClose = {}, replySending = { null }) {
                     val tools = LocalFutachaThreadTools.current
                     Column {
                         Text("retained body")

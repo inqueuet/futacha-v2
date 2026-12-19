@@ -2,13 +2,18 @@ package com.valoser.futacha.shared.state
 
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.util.Logger
-import kotlinx.coroutines.withContext
-import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 
+/**
+ * What the history owner holds and how it reads and writes the rows. It has no lock of its own: only the owner's queue
+ * ([AppStateHistoryOperations]) calls it, one operation at a time, from the read to the end of the write.
+ *
+ * It keeps only what was written ([committed]): a change is planned on it and replaces it only once its write ended
+ * well. Before 2026-12-15 the cache was replaced while a change was being prepared, so a change cancelled before its
+ * write, or refused by the disk while another was prepared on it, reached the disk through the next write.
+ */
+@MustUseReturnValues
 internal class AppStateHistoryCoordinator(
     private val storage: PlatformStateStorage,
     private val historyFileStore: AppStateHistoryStore?,
@@ -22,223 +27,103 @@ internal class AppStateHistoryCoordinator(
      */
     private val onEntriesTrimmed: (List<ThreadHistoryEntry>) -> Unit = {}
 ) {
-    private val historyMutex = Mutex()
-    private val historyPersistMutex = Mutex()
-    private var cachedHistory: List<ThreadHistoryEntry>? = null
-    private var historyRevision: Long = 0L
-    private var persistedHistoryRevision: Long = 0L
+    /** The rows as last written or read; null when not read yet, or after a write whose outcome is not known. */
+    private var committed: List<ThreadHistoryEntry>? = null
 
-    suspend fun setHistory(requestedHistory: List<ThreadHistoryEntry>) {
-        val trimmed = mutableListOf<ThreadHistoryEntry>()
-        val history = withContext(AppDispatchers.io) { boundToLimit(requestedHistory, emptySet(), trimmed) }
-        val (revision, previousRevision, previousHistory) = historyMutex.withLock {
-            val beforeRevision = historyRevision
-            val beforeHistory = cachedHistory
-            cachedHistory = history
-            historyRevision = beforeRevision + 1L
-            Triple(historyRevision, beforeRevision, beforeHistory)
+    /** The rows to plan on: what was written, else what the disk holds now. */
+    suspend fun current(): HistoryRead {
+        committed?.let { return HistoryRead.Read(it) }
+        return try {
+            val read = if (historyFileStore != null) {
+                historyFileStore.readHistorySnapshot(clearLegacyHistoryJson = { storage.updateHistoryJson("[]") }) {
+                    storage.historyJson.first()
+                }
+            } else {
+                storage.historyJson.first()?.let { decodeAppStateHistory(it, json, tag) }.orEmpty()
+            }
+            committed = read
+            HistoryRead.Read(read)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // any storage failure: unreadable now; a cancellation is rethrown
+            rethrowIfCancellation(failure)
+            Logger.e(tag, "Failed to read history state", failure)
+            HistoryRead.Unavailable(failure)
         }
-        try {
-            persistHistory(revision, history)
-        } catch (error: Exception) {
-            rethrowIfCancellation(error)
-            rollbackHistoryMutation(
-                failedRevision = revision,
-                previousRevision = previousRevision,
-                previousHistory = previousHistory
-            )
-            throw error
-        }
-        reportTrimmed(trimmed)
     }
 
-    suspend fun <T> runMutation(
-        missingSnapshotMessage: String,
-        buildPlan: (List<ThreadHistoryEntry>) -> AppStateHistoryMutationPlan<T>?,
-        onCommitted: (T) -> Unit = {},
-        buildFailureMessage: (T) -> String
-    ) {
-        val trimmed = mutableListOf<ThreadHistoryEntry>()
-        val mutation = withContext(AppDispatchers.io) {
-            prepareHistoryMutation(missingSnapshotMessage, buildPlan, trimmed)
-        } ?: return
-        persistHistoryMutation(
-            mutation = mutation,
-            onCommitted = onCommitted,
-            buildFailureMessage = buildFailureMessage
-        )
-        reportTrimmed(trimmed)
+    /** [updated] cut to the size limit, keeping [added] (rows this change brings in), with what the cut dropped. */
+    fun bounded(updated: List<ThreadHistoryEntry>, added: Set<String>): Pair<List<ThreadHistoryEntry>, List<ThreadHistoryEntry>> {
+        val bounded = trimAppStateHistoryToLimit(updated, maxEntries, added)
+        if (bounded.size == updated.size) return bounded to emptyList()
+        Logger.i(tag, "Dropped ${updated.size - bounded.size} oldest history entries beyond the $maxEntries limit")
+        val keptKeys = bounded.mapTo(HashSet(), ::historyEntryIdentity)
+        return bounded to updated.filter { entry -> historyEntryIdentity(entry).let { it.isNotBlank() && it !in keptKeys } }
     }
 
-    private fun reportTrimmed(trimmed: List<ThreadHistoryEntry>) {
+    /**
+     * Writes [history] and keeps it as [committed]. A failure leaves nothing kept (the next operation reads the disk
+     * again: the write may have reached it or not) and is thrown.
+     */
+    suspend fun write(history: List<ThreadHistoryEntry>) {
+        committed = null
+        if (historyFileStore != null) {
+            historyFileStore.persistHistorySnapshot(history)
+            if (history.isEmpty()) {
+                // Keep an explicit empty legacy value. If the split manifest is later damaged or removed, startup must
+                // not migrate an old history_json payload back.
+                storage.updateHistoryJson("[]")
+            }
+        } else {
+            val (encoded, _) = encodeAppStateHistoryMeasured(history, json)
+            storage.updateHistoryJson(encoded)
+        }
+        committed = history
+    }
+
+    fun reportTrimmed(trimmed: List<ThreadHistoryEntry>) {
         if (trimmed.isEmpty()) return
         runCatching { onEntriesTrimmed(trimmed.toList()) }.onFailure { error ->
             Logger.w(tag, "Failed to schedule cleanup of trimmed history entries: ${error.message}")
         }
     }
+}
 
-    private suspend fun readHistorySnapshot(): List<ThreadHistoryEntry>? {
-        return readAppStateHistorySnapshot(
-            historyMutex = historyMutex,
-            currentCachedHistory = { cachedHistory },
-            readStorageHistory = {
-                if (historyFileStore != null) {
-                    historyFileStore.readHistorySnapshot(
-                        clearLegacyHistoryJson = { storage.updateHistoryJson("[]") }
-                    ) {
-                        storage.historyJson.first()
-                    }
-                } else {
-                    val raw = storage.historyJson.first()
-                    if (raw == null) {
-                        emptyList()
-                    } else {
-                        decodeAppStateHistory(raw, json, tag)
-                    }
-                }
-            },
-            setCachedHistory = { cachedHistory = it },
-            onReadFailure = { error ->
-                Logger.e(tag, "Failed to read history state", error)
-            },
-            rethrowIfCancellation = rethrowIfCancellation
-        )
-    }
+/** The history as read: the rows, or that they could not be read now (never an empty history). */
+internal sealed interface HistoryRead {
+    data class Read(val rows: List<ThreadHistoryEntry>) : HistoryRead
+    data class Unavailable(val reason: Throwable) : HistoryRead
+}
 
-    private fun readHistorySnapshotLocked(): List<ThreadHistoryEntry>? {
-        return cachedHistory
-    }
+/**
+ * What a history change did. Only [Committed] and [Unchanged] say the history is as asked; what follows a change (the
+ * other store's copy, own post numbers, saved threads, copies holding history) runs only on them. Handled with `when`
+ * and no `else`.
+ */
+internal sealed interface HistoryChange<out T> {
+    /** Written; [written] is the history now on disk. */
+    data class Committed<T>(val result: T, val written: List<ThreadHistoryEntry>) : HistoryChange<T>
 
-    private suspend fun rollbackHistoryMutation(
-        failedRevision: Long,
-        previousRevision: Long,
-        previousHistory: List<ThreadHistoryEntry>?
-    ) {
-        rollbackAppStateHistoryMutation(
-            historyMutex = historyMutex,
-            failedRevision = failedRevision,
-            previousRevision = previousRevision,
-            previousHistory = previousHistory,
-            currentHistoryRevision = { historyRevision },
-            restoreHistoryState = { restoredRevision, restoredHistory ->
-                historyRevision = restoredRevision
-                cachedHistory = restoredHistory
-            }
-        )
-    }
+    /** Nothing to write: the history read already was as asked ([result] when the plan had one). */
+    data class Unchanged<T>(val result: T?) : HistoryChange<T>
 
-    private suspend fun <T> prepareHistoryMutation(
-        missingSnapshotMessage: String,
-        buildPlan: (List<ThreadHistoryEntry>) -> AppStateHistoryMutationPlan<T>?,
-        trimmed: MutableList<ThreadHistoryEntry>
-    ): HistoryMutation<T>? {
-        val historySnapshot = readHistorySnapshot() ?: run {
-            Logger.w(tag, missingSnapshotMessage)
-            return null
-        }
-        return buildAppStateHistoryMutation(
-            historyMutex = historyMutex,
-            historySnapshot = historySnapshot,
-            readLockedHistory = ::readHistorySnapshotLocked,
-            currentRevision = { historyRevision },
-            previousHistory = { cachedHistory },
-            updateCachedState = { revision, history ->
-                historyRevision = revision
-                cachedHistory = history
-            },
-            buildPlan = { current ->
-                buildPlan(current)?.let { plan ->
-                    val currentKeys = current.mapTo(HashSet(), ::historyEntryIdentity)
-                    val addedKeys = plan.updatedHistory.map(::historyEntryIdentity)
-                        .filterTo(HashSet()) { it !in currentKeys }
-                    trimmed.clear()
-                    plan.copy(updatedHistory = boundToLimit(plan.updatedHistory, addedKeys, trimmed))
-                }
-            }
-        )
-    }
+    /** The history, or the kept deletions it needs, could not be read now: nothing was changed. */
+    data class Unavailable(val reason: Throwable) : HistoryChange<Nothing>
 
-    private fun boundToLimit(
-        history: List<ThreadHistoryEntry>,
-        protectedKeys: Set<String>,
-        trimmed: MutableList<ThreadHistoryEntry>
-    ): List<ThreadHistoryEntry> {
-        val bounded = trimAppStateHistoryToLimit(history, maxEntries, protectedKeys)
-        if (bounded.size < history.size) {
-            Logger.i(tag, "Dropped ${history.size - bounded.size} oldest history entries beyond the $maxEntries limit")
-            val keptKeys = bounded.mapTo(HashSet(), ::historyEntryIdentity)
-            history.filterTo(trimmed) { entry ->
-                historyEntryIdentity(entry).let { key -> key.isNotBlank() && key !in keptKeys }
-            }
-        }
-        return bounded
-    }
+    /** The write, or the deletions it needed first, failed or the owner was full: nothing was changed. */
+    data class Refused(val reason: Throwable) : HistoryChange<Nothing>
+}
 
-    private suspend fun <T> persistHistoryMutation(
-        mutation: HistoryMutation<T>,
-        onCommitted: (T) -> Unit = {},
-        buildFailureMessage: (T) -> String
-    ) {
-        persistAppStateHistoryMutation(
-            mutation = mutation,
-            persistHistory = ::persistHistory,
-            rollbackHistoryMutation = ::rollbackHistoryMutation,
-            onPersistFailure = { message, error ->
-                Logger.e(tag, message, error)
-            },
-            rethrowIfCancellation = rethrowIfCancellation,
-            onCommitted = onCommitted,
-            buildFailureMessage = buildFailureMessage
-        )
-    }
+/** Whether the history is as asked (the follow-ups may run). */
+internal fun HistoryChange<*>.isDone(): Boolean = when (this) {
+    is HistoryChange.Committed -> true
+    is HistoryChange.Unchanged -> true
+    is HistoryChange.Unavailable -> false
+    is HistoryChange.Refused -> false
+}
 
-    private suspend fun persistHistory(revision: Long, history: List<ThreadHistoryEntry>) {
-        persistAppStateHistory(
-            historyPersistMutex = historyPersistMutex,
-            revision = revision,
-            history = history,
-            writeHistoryJson = { _, updatedHistory ->
-                if (historyFileStore != null) {
-                    historyFileStore.persistHistorySnapshot(updatedHistory)
-                    if (updatedHistory.isEmpty()) {
-                        // Keep an explicit empty legacy value. If the split
-                        // manifest is later damaged or removed, startup must
-                        // not migrate an old history_json payload back.
-                        storage.updateHistoryJson("[]")
-                    }
-                } else {
-                    writeAppStateHistoryJson(
-                        history = updatedHistory,
-                        encodeHistoryJson = { targetHistory ->
-                            encodeAppStateHistoryMeasured(targetHistory, json)
-                        },
-                        updateHistoryJson = storage::updateHistoryJson
-                    )
-                }
-            },
-            readLatestHistoryContinuation = { targetRevision ->
-                historyMutex.withLock {
-                    if (historyRevision > targetRevision) {
-                        val latest = cachedHistory
-                        if (latest != null) {
-                            AppStatePersistedHistoryContinuation(
-                                revision = historyRevision,
-                                history = latest
-                            )
-                        } else {
-                            null
-                        }
-                    } else {
-                        null
-                    }
-                }
-            },
-            shouldSkipRevision = { targetRevision ->
-                targetRevision <= persistedHistoryRevision
-            },
-            markPersistedRevision = { targetRevision ->
-                persistedHistoryRevision = maxOf(persistedHistoryRevision, targetRevision)
-            }
-        )
-    }
+/** The reason a change was not done, null when it was. */
+internal fun HistoryChange<*>.failure(): Throwable? = when (this) {
+    is HistoryChange.Committed -> null
+    is HistoryChange.Unchanged -> null
+    is HistoryChange.Unavailable -> reason
+    is HistoryChange.Refused -> reason
 }

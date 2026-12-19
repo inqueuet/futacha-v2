@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
 import com.valoser.futacha.shared.model.BoardSummary
@@ -71,12 +72,12 @@ private const val ARCHIVE_RESULT_URL_MAX_CHARS = 8 * 1024
 private const val ARCHIVE_RESULT_ID_MAX_CHARS = 256
 private const val ARCHIVE_RESULT_TITLE_MAX_CHARS = 512
 private const val ARCHIVE_RESULT_STATUS_MAX_CHARS = 64
-private val ARCHIVE_THREAD_RES_ID_REGEX = Regex("""/res/(\d+)\.html?""")
-private val ARCHIVE_THREAD_ID_REGEX = Regex("""\d{1,20}""")
+private val ARCHIVE_THREAD_RES_ID_REGEX = Regex("""/res/(\p{Nd}+)\.html?""")
+private val ARCHIVE_THREAD_ID_REGEX = Regex("""\p{Nd}{1,20}""")
 private val ARCHIVE_SERVER_REGEX = Regex("""[A-Za-z0-9-]{1,63}""")
 private val ARCHIVE_BOARD_REGEX = Regex("""[A-Za-z0-9_-]{1,80}""")
 private val ARCHIVE_THUMB_IMG_REGEX = Regex(
-    """<img\b[^>]{0,700}\bsrc\s*=\s*['"]([^'"]*/thumb/[^'"]+)['"][^>]{0,700}>""",
+    """<img(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]*/thumb/[^'"]+)['"][^>]{0,700}>""",
     RegexOption.IGNORE_CASE
 )
 
@@ -228,13 +229,77 @@ fun buildDirectArchiveSearchItems(
  * other sites have nothing either. A thread-number search and a search against a custom [archiveBaseUrl]
  * stay with inqueuet alone.
  */
+/** Which places a past-log search asks: the usual order (the others only when inqueuet has nothing) or all of them. */
+enum class ArchiveSources { Usual, All }
+
+/** Whether the board's past-log search can ask places other than its own archive (あいもげ asks only its own). */
+fun ArchiveSearchScope?.offersOtherArchives(): Boolean = this?.aimogeSlug == null
+
+/**
+ * A past-log search's answer. "Nothing found" is said only when every place asked answered ([NoneFound]); when some
+ * could not be asked and the rest found nothing, the search does not know ([Unknown]). Before, a search whose
+ * inqueuet found nothing and whose other places all failed answered an empty list, shown as 「該当なし」.
+ */
+sealed interface ArchiveSearchAnswer {
+    /** Threads found; [unanswered] names the places that could not be asked (more may exist there). */
+    data class Found(val items: List<ArchiveSearchItem>, val unanswered: List<String>) : ArchiveSearchAnswer
+
+    /** Every place asked answered, and none has the words. */
+    data object NoneFound : ArchiveSearchAnswer
+
+    /** Nothing found, but [unanswered] could not be asked. */
+    data class Unknown(val unanswered: List<String>) : ArchiveSearchAnswer
+
+    /** The search could not run (words refused, the whole search timed out before any place answered). */
+    data class Failed(val error: Throwable) : ArchiveSearchAnswer
+}
+
+/**
+ * The past-log search of every mode: [searchInqueuetArchiveThreads] with the places that failed gathered into the
+ * answer. Returns its answer for every ending but the caller's own cancellation (a timeout inside is an answer).
+ */
+suspend fun searchPastThreads(
+    httpClient: FutachaHttp,
+    archiveSearchJson: Json,
+    query: String,
+    scope: ArchiveSearchScope?,
+    sources: ArchiveSources,
+    limit: Int = DEFAULT_ARCHIVE_SEARCH_LIMIT,
+): ArchiveSearchAnswer {
+    val unanswered = mutableListOf<String>()
+    fun noneOr(error: Throwable): ArchiveSearchAnswer =
+        if (unanswered.isEmpty()) ArchiveSearchAnswer.Failed(error) else ArchiveSearchAnswer.Unknown(unanswered.distinct())
+    val items = try {
+        searchInqueuetArchiveThreads(httpClient, archiveSearchJson, query, scope, limit,
+            includeAllSources = sources == ArchiveSources.All, onSourceFailure = { unanswered += it })
+    } catch (cancelled: CancellationException) {
+        // Only leaving (the caller's own cancellation) goes on; a timeout inside is an answer.
+        currentCoroutineContext().ensureActive()
+        return noneOr(cancelled)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        // Any failure of the places' search (a refused word, a broken answer) is this search's answer, never thrown.
+        return noneOr(failure)
+    }
+    val failed = unanswered.distinct()
+    return when {
+        items.isNotEmpty() -> ArchiveSearchAnswer.Found(items, failed)
+        failed.isEmpty() -> ArchiveSearchAnswer.NoneFound
+        else -> ArchiveSearchAnswer.Unknown(failed)
+    }
+}
+
 /** Tests replace this to count the あいもげ archive searches without a network. */
 internal var aimogeArchiveSearcher: suspend (String, String, Int, (String) -> Unit) -> List<ArchiveSearchItem> =
     { slug, query, limit, onFailure ->
         com.valoser.futacha.shared.network.aimoge.searchAimogeArchiveThreadsWithOwnClient(slug, query, limit, onSourceFailure = onFailure)
     }
 
-suspend fun searchInqueuetArchiveThreads(
+/**
+ * The places' search under [searchPastThreads], reporting each place that failed to [onSourceFailure]. Called directly
+ * only by searches that ask word by word and report the failed places themselves (the toshiaki archive and cache
+ * searches); `PastThreadSearchArchitectureTest` holds the list.
+ */
+internal suspend fun searchInqueuetArchiveThreads(
     httpClient: FutachaHttp,
     archiveSearchJson: Json,
     query: String,
@@ -314,9 +379,9 @@ private suspend fun searchInqueuetArchiveThreadsOnly(
             "board" to scope?.board?.trim()?.takeIf { it.isNotBlank() },
             "limit" to safeLimit,
         ))) { response ->
-            val text = readBoundedHttpResponseText(response, ARCHIVE_SEARCH_RESPONSE_MAX_BYTES)
+            val text = readBoundedHttpResponseText(response, BodyStatuses.AnyStatus("a failure is told with the start of its body"), ARCHIVE_SEARCH_RESPONSE_MAX_BYTES)
             if (response.status !in 200..299) {
-                val detail = if (text.isBlank()) "" else ": ${text.take(120)}"
+                val detail = if (text.isBlank()) "" else ": ${text.cutText(120)}"
                 throw NetworkException(
                     "過去ログ検索に失敗しました (HTTP ${response.status}$detail)",
                     response.status
@@ -425,11 +490,11 @@ private fun InqueuetArchiveSearchResult.toArchiveSearchItem(
         threadId = resolvedThreadId,
         server = resolvedServer,
         board = resolvedBoard,
-        title = title?.take(ARCHIVE_RESULT_TITLE_MAX_CHARS),
+        title = title?.cutText(ARCHIVE_RESULT_TITLE_MAX_CHARS),
         htmlUrl = resolvedUrl,
         thumbUrl = resolvedThumbUrl,
         replyCount = (replyCount ?: replyCountLegacy ?: 0).coerceAtLeast(0),
-        status = status?.take(ARCHIVE_RESULT_STATUS_MAX_CHARS),
+        status = status?.cutText(ARCHIVE_RESULT_STATUS_MAX_CHARS),
         totalBytes = totalBytes?.coerceAtLeast(0L),
         savedAt = savedAt,
         uploadedAt = savedAt

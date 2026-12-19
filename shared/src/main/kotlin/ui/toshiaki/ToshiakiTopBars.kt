@@ -93,7 +93,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -498,7 +498,7 @@ internal fun ToshiakiTopBar(
                 val showDrawerBack = onOpenDrawer != null && isDrawerOpen
                 IconButton(onClick = if (showDrawerBack) onCloseDrawer ?: onBack else onOpenDrawer ?: onBack) {
                     Icon(
-                        if (onOpenDrawer != null && !isDrawerOpen) Icons.Filled.Menu else Icons.Filled.ArrowBack,
+                        if (onOpenDrawer != null && !isDrawerOpen) Icons.Filled.Menu else Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = if (showDrawerBack) "戻る" else if (onOpenDrawer != null) "ドロワー" else "戻る",
                         tint = Color.White
                     )
@@ -636,7 +636,7 @@ internal fun ToshiakiSearchTopBar(
             )
         },
         navigationIcon = {
-            IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, contentDescription = "検索を閉じる") }
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "検索を閉じる") }
         },
         actions = {
             IconButton(onClick = onPrevious, enabled = matchCount > 0) {

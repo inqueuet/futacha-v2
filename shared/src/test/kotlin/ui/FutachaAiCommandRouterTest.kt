@@ -759,7 +759,7 @@ class FutachaAiCommandRouterTest {
     fun confirmedDeleteHistoryEntryRemovesMatchedHistory() {
         runBlocking {
             val autoRepository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "auto")
-            autoRepository.addThreadToIndex(savedThread(threadId = "123", boardId = "b")).getOrThrow()
+            autoRepository.addThreadToIndex(savedThread(threadId = "123", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(autoSavedThreadRepository = autoRepository)
             harness.stateStore.setHistory(harness.history)
 
@@ -813,8 +813,8 @@ class FutachaAiCommandRouterTest {
     fun confirmedClearHistoryAlsoClearsAutoSavedThreads() {
         runBlocking {
             val autoRepository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "auto")
-            autoRepository.addThreadToIndex(savedThread(threadId = "123", boardId = "b")).getOrThrow()
-            autoRepository.addThreadToIndex(savedThread(threadId = "456", boardId = "b")).getOrThrow()
+            autoRepository.addThreadToIndex(savedThread(threadId = "123", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+            autoRepository.addThreadToIndex(savedThread(threadId = "456", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(autoSavedThreadRepository = autoRepository)
             harness.stateStore.setHistory(harness.history)
 
@@ -1033,7 +1033,7 @@ class FutachaAiCommandRouterTest {
     fun confirmedDeleteSavedThreadInfersCurrentBoard() {
         runBlocking {
             val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "manual")
-            repository.addThreadToIndex(savedThread(threadId = "123", boardId = "b")).getOrThrow()
+            repository.addThreadToIndex(savedThread(threadId = "123", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(
                 savedThreadRepository = repository,
                 navigationState = FutachaNavigationState(
@@ -1057,7 +1057,7 @@ class FutachaAiCommandRouterTest {
     fun confirmedDeleteSavedThreadAcceptsPostIdAlias() {
         runBlocking {
             val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "manual")
-            repository.addThreadToIndex(savedThread(threadId = "123", boardId = "b")).getOrThrow()
+            repository.addThreadToIndex(savedThread(threadId = "123", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(savedThreadRepository = repository)
 
             val outcome = executeFutachaAiCommand(
@@ -1078,8 +1078,8 @@ class FutachaAiCommandRouterTest {
     fun confirmedDeleteSavedThreadRejectsAmbiguousThreadId() {
         runBlocking {
             val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "manual")
-            repository.addThreadToIndex(savedThread(threadId = "999", boardId = "b")).getOrThrow()
-            repository.addThreadToIndex(savedThread(threadId = "999", boardId = "img")).getOrThrow()
+            repository.addThreadToIndex(savedThread(threadId = "999", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+            repository.addThreadToIndex(savedThread(threadId = "999", boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(savedThreadRepository = repository)
 
             val outcome = executeFutachaAiCommand(
@@ -1100,8 +1100,8 @@ class FutachaAiCommandRouterTest {
     fun confirmedClearSavedThreadsClearsManualRepository() {
         runBlocking {
             val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "manual")
-            repository.addThreadToIndex(savedThread(threadId = "123", boardId = "b")).getOrThrow()
-            repository.addThreadToIndex(savedThread(threadId = "456", boardId = "b")).getOrThrow()
+            repository.addThreadToIndex(savedThread(threadId = "123", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+            repository.addThreadToIndex(savedThread(threadId = "456", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(savedThreadRepository = repository)
 
             val outcome = executeFutachaAiCommand(

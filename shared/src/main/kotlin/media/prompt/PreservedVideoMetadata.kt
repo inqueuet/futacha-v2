@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.prompt
 
+import com.valoser.futacha.shared.util.decodeStored
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Required
 import kotlinx.serialization.json.Json
@@ -71,7 +72,7 @@ internal data class PreservedVideoMetadata(
                 }
             }
             require(!quoted && depth == 0)
-            codec.decodeFromString(serializer(), text).also { it.validate() }
+            codec.decodeStored(serializer(), text).also { it.validate() }
         } catch (_: IllegalArgumentException) { null }
 
         /**

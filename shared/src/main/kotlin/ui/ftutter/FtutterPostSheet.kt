@@ -52,7 +52,13 @@ internal fun ftutterServerBody(error: Throwable): String? {
  * 送信に失敗した時のトースト（H11・M87）。サーバーの本文がある時はそのまま（HTMLもJSONもそのまま、空なら空）。
  * 本文が無い失敗（送る前の確認で止めた、通信が届かなかった等）はこちらの理由の文。
  */
-internal fun ftutterPostFailureToast(error: Throwable): FtutterPostToast {
+internal fun ftutterPostFailureToast(error: Throwable): FtutterPostToast = when (val failure = com.valoser.futacha.shared.ui.board.postFailureOf(error)) {
+    // Whether it was taken is not known: the server's page (if any) would read as a refusal.
+    is com.valoser.futacha.shared.ui.board.PostFailure.Unknown -> FtutterPostToast(failure.shown)
+    is com.valoser.futacha.shared.ui.board.PostFailure.Refused -> ftutterRefusedToast(failure.error)
+}
+
+private fun ftutterRefusedToast(error: Throwable): FtutterPostToast {
     val body = ftutterServerBody(error)
     if (body != null) {
         val text = body.trim()

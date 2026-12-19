@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.settings
 
+import com.valoser.futacha.shared.ui.ChoiceChip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -115,9 +116,10 @@ internal fun GlobalSettingsCatalogMenuSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // The name is read from the text beside it: the icon says nothing more.
                         Icon(
                             imageVector = meta.icon,
-                            contentDescription = meta.label,
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text(meta.label, style = MaterialTheme.typography.bodyMedium)
@@ -133,7 +135,7 @@ internal fun GlobalSettingsCatalogMenuSection(
                         },
                         enabled = canMoveLeft
                     ) {
-                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "左へ移動")
+                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "${meta.label}を左へ移動")
                     }
                     IconButton(
                         onClick = {
@@ -141,32 +143,21 @@ internal fun GlobalSettingsCatalogMenuSection(
                         },
                         enabled = canMoveRight
                     ) {
-                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "右へ移動")
+                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "${meta.label}を右へ移動")
                     }
-                    AssistChip(
-                        onClick = {
-                            catalogMenuCallbacks.setPlacement(item.id, CatalogNavEntryPlacement.BAR)
-                        },
-                        label = { Text("バー") },
-                        leadingIcon = if (item.placement == CatalogNavEntryPlacement.BAR) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null) }
-                        } else {
-                            null
-                        },
-                        colors = placementChipColors(selected = item.placement == CatalogNavEntryPlacement.BAR)
+                    ChoiceChip(
+                        label = "バー",
+                        selected = item.placement == CatalogNavEntryPlacement.BAR,
+                        enabled = true,
+                        colors = placementChipColors(selected = item.placement == CatalogNavEntryPlacement.BAR),
+                        onSelect = { catalogMenuCallbacks.setPlacement(item.id, CatalogNavEntryPlacement.BAR) },
                     )
-                    AssistChip(
-                        onClick = {
-                            catalogMenuCallbacks.setPlacement(item.id, CatalogNavEntryPlacement.HIDDEN)
-                        },
+                    ChoiceChip(
+                        label = "非表示",
+                        selected = item.placement == CatalogNavEntryPlacement.HIDDEN,
                         enabled = !isRequiredInBar,
-                        label = { Text("非表示") },
-                        leadingIcon = if (item.placement == CatalogNavEntryPlacement.HIDDEN) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null) }
-                        } else {
-                            null
-                        },
-                        colors = placementChipColors(selected = item.placement == CatalogNavEntryPlacement.HIDDEN)
+                        colors = placementChipColors(selected = item.placement == CatalogNavEntryPlacement.HIDDEN),
+                        onSelect = { catalogMenuCallbacks.setPlacement(item.id, CatalogNavEntryPlacement.HIDDEN) },
                     )
                 }
             }
@@ -265,7 +256,7 @@ internal fun GlobalSettingsThreadMenuSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(imageVector = meta.icon, contentDescription = meta.label)
+                    Icon(imageVector = meta.icon, contentDescription = null) // read from the text beside it
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(meta.label, style = MaterialTheme.typography.bodyLarge)
                         Text(
@@ -293,7 +284,7 @@ internal fun GlobalSettingsThreadMenuSection(
                         },
                         enabled = canMoveLeft
                     ) {
-                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "左へ移動")
+                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "${meta.label}を左へ移動")
                     }
                     IconButton(
                         onClick = {
@@ -305,43 +296,28 @@ internal fun GlobalSettingsThreadMenuSection(
                         },
                         enabled = canMoveRight
                     ) {
-                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "右へ移動")
+                        Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "${meta.label}を右へ移動")
                     }
-                    AssistChip(
-                        onClick = {
-                            threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.BAR)
-                        },
-                        label = { Text("バー") },
-                        leadingIcon = if (placement == ThreadMenuEntryPlacement.BAR) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null) }
-                        } else {
-                            null
-                        },
-                        colors = placementChipColors(selected = placement == ThreadMenuEntryPlacement.BAR)
+                    ChoiceChip(
+                        label = "バー",
+                        selected = placement == ThreadMenuEntryPlacement.BAR,
+                        enabled = true,
+                        colors = placementChipColors(selected = placement == ThreadMenuEntryPlacement.BAR),
+                        onSelect = { threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.BAR) },
                     )
-                    AssistChip(
-                        onClick = {
-                            threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.SHEET)
-                        },
-                        label = { Text("設定") },
-                        leadingIcon = if (placement == ThreadMenuEntryPlacement.SHEET) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null) }
-                        } else {
-                            null
-                        },
-                        colors = placementChipColors(selected = placement == ThreadMenuEntryPlacement.SHEET)
+                    ChoiceChip(
+                        label = "設定",
+                        selected = placement == ThreadMenuEntryPlacement.SHEET,
+                        enabled = true,
+                        colors = placementChipColors(selected = placement == ThreadMenuEntryPlacement.SHEET),
+                        onSelect = { threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.SHEET) },
                     )
-                    AssistChip(
-                        onClick = {
-                            threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.HIDDEN)
-                        },
-                        label = { Text("非表示") },
-                        leadingIcon = if (placement == ThreadMenuEntryPlacement.HIDDEN) {
-                            { Icon(Icons.Rounded.Check, contentDescription = null) }
-                        } else {
-                            null
-                        },
-                        colors = placementChipColors(selected = placement == ThreadMenuEntryPlacement.HIDDEN)
+                    ChoiceChip(
+                        label = "非表示",
+                        selected = placement == ThreadMenuEntryPlacement.HIDDEN,
+                        enabled = true,
+                        colors = placementChipColors(selected = placement == ThreadMenuEntryPlacement.HIDDEN),
+                        onSelect = { threadMenuCallbacks.setPlacement(item.id, ThreadMenuEntryPlacement.HIDDEN) },
                     )
                 }
             }

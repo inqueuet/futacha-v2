@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic.shared
 
+import com.valoser.futacha.shared.util.currentThreadName
 import com.valoser.futacha.shared.ui.ScreenSources
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
@@ -25,7 +26,7 @@ import com.valoser.futacha.shared.ui.futaber.FUTABER_TAB_TRIMMED_NOTICE
 import com.valoser.futacha.shared.ui.futaber.FutaberStoreTabWriter
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 import com.valoser.futacha.shared.ui.futaber.futaberTabSnapshot
-import com.valoser.futacha.shared.ui.recordFutachaVisitedThread
+import com.valoser.futacha.shared.ui.recordFutachaVisitedThreadNow
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -105,9 +106,9 @@ open class SharedTabsMigrationRegressionTest {
         val threads = CopyOnWriteArrayList<String>()
         val compatThreads = CopyOnWriteArrayList<String>()
         val observed = object : ClassicStore by compat {
-            override val history = compat.history.onEach { compatThreads += Thread.currentThread().name }
+            override val history = compat.history.onEach { compatThreads += currentThreadName() }
         }
-        val appState = MutableStateFlow<List<ThreadHistoryEntry>>(emptyList()).onEach { threads += Thread.currentThread().name }
+        val appState = MutableStateFlow<List<ThreadHistoryEntry>>(emptyList()).onEach { threads += currentThreadName() }
         newSingleThreadContext("screen").use { screen ->
             coroutineScope {
                 val sync = launch(screen) { synchronizeSharedHistory(state, observed, appStateHistory = appState, importDebounceMillis = 10) { _, _ -> } }
@@ -122,7 +123,7 @@ open class SharedTabsMigrationRegressionTest {
 
     private suspend fun rowVisited(state: com.valoser.futacha.shared.state.AppStateStore, threadId: String, at: Long): List<ThreadHistoryEntry> {
         val context = FutachaThreadHistoryContext("スレ$threadId", url(threadId), 4, "")
-        recordFutachaVisitedThread(state, state.history.first(), threadId, may, context, currentTimeMillis = at)
+        recordFutachaVisitedThreadNow(state, state.history.first(), threadId, may, context, currentTimeMillis = at)
         return state.history.first()
     }
 
@@ -159,10 +160,11 @@ open class SharedTabsMigrationRegressionTest {
         assertEquals(listOf(FUTABER_TAB_TRIMMED_NOTICE), notices)
     }
 
-    @Test fun n3OpeningInFtutterTakesTheDeletionTicket() {
+    /** The store's type makes every write carry a request; this pins where ふたったー風 asks it: at the tap. */
+    @Test fun openingInFtutterAsksTheOpenAtTheTap() {
         val source = ScreenSources.text(ScreenSources.FTUTTER_APP)
-        assertEquals(2, Regex("""historyDeletionTicket\(\)""").findAll(source).count(), "opening and adding a tab")
-        assertEquals(2, Regex("""openedAtTicket = openedAtTicket""").findAll(source).count())
+        assertEquals(2, Regex("""stateStore\.askHistoryOpen\(""").findAll(source).count(), "opening and adding a tab")
+        assertEquals(1, Regex("""stateStore\.askHistoryReopen\(\)""").findAll(source).count(), "restoring a closed tab")
     }
 
     @Test fun r6_1MigrationDatesOnlyTheTabsOnlyThisModeHad() = withStores { compat, _ ->

@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.util.FilePresence
 import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.util.fnv1a64OfUtf16Units
@@ -252,14 +254,13 @@ private suspend fun sweepAbandonedHistoryArchives(
     archiveBaseDirectory: String,
     nowEpochMillis: Long
 ) {
-    val names = runCatching {
-        fileSystem.listFiles(archiveBaseDirectory)
-            .asSequence()
-            .map { it.trim().trim('/').substringAfterLast('/') }
-            .filter { historyArchiveFolderEpochMillis(it) != null }
-            .take(1_000)
-            .toList()
-    }.getOrNull().orEmpty()
+    // A sweep: a folder that cannot be listed leaves its abandoned archives for the next export.
+    val names = fileSystem.listFilesOrNothing(archiveBaseDirectory)
+        .asSequence()
+        .map { it.trim().trim('/').substringAfterLast('/') }
+        .filter { historyArchiveFolderEpochMillis(it) != null }
+        .take(1_000)
+        .toList()
     var swept = 0
     for (name in names) {
         if (swept >= HISTORY_ARCHIVE_MAX_SWEPT_PER_EXPORT) break
@@ -375,7 +376,7 @@ private fun normalizeHistoryArchivePathSegment(value: String): String {
     // ADD-06: the end (thread, its hash, the visit time) tells entries apart; cutting it made long board IDs collide.
     // A hash of the whole value takes its place.
     val hash = historyArchiveSegmentHash(value.trim())
-    return normalized.take(HISTORY_ARCHIVE_SEGMENT_MAX_LENGTH - hash.length - 1).trimEnd('_') + "_" + hash
+    return normalized.cutText(HISTORY_ARCHIVE_SEGMENT_MAX_LENGTH - hash.length - 1).trimEnd('_') + "_" + hash
 }
 
 private const val HISTORY_ARCHIVE_SEGMENT_MAX_LENGTH = 120

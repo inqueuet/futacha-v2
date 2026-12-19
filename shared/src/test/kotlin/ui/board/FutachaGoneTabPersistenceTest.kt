@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
@@ -24,7 +25,7 @@ class FutachaGoneTabPersistenceTest {
         replyCount = 10, checkedReplyCount = 3, insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 2, snapshotRevision = 7)
     private class FaultStore(val inner: ClassicStore) : ClassicStore by inner {
         var failure: Exception? = null
-        override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean {
+        override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): TabUpdate {
             failure?.let { throw it }
             return inner.updateTabIfPresent(tabKey, transform)
         }
@@ -49,7 +50,7 @@ class FutachaGoneTabPersistenceTest {
             store.updateTab(changed)
             store.updateScrollAnchor(tab.key, changed.scrollAnchor)
             faulty.failure = null
-            assertTrue(persistFutachaGoneTab(faulty, tab.key).getOrThrow())
+            assertEquals(TabUpdate.Written, persistFutachaGoneTab(faulty, tab.key).getOrThrow())
             assertEquals(listOf(changed.copy(isDead = true)), store.tabs.first())
         }
     }
@@ -59,7 +60,7 @@ class FutachaGoneTabPersistenceTest {
             assertTrue(persistFutachaGoneTab(faulty, tab.key).isFailure)
             store.closeTabs(setOf(tab.key), 100)
             faulty.failure = null
-            assertFalse(persistFutachaGoneTab(faulty, tab.key).getOrThrow())
+            assertEquals(TabUpdate.Gone, persistFutachaGoneTab(faulty, tab.key).getOrThrow(), "the closed tab is told as gone")
             assertTrue(store.tabs.first().isEmpty())
         }
     }

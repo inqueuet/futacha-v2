@@ -8,7 +8,7 @@ import kotlin.test.*
 
 class CompatCookieReacquireTest {
     @Test fun futabasCookiesButTheHandSetPtmtAreRemoved() = runBlocking {
-        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()))
+        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()), com.valoser.futacha.shared.repository.RecordingWebViewCookies())
         repository.setCookie("https://may.2chan.net/", "posttime", "1", domain = "may.2chan.net")
         repository.setCookie("https://www.2chan.net/", "cxyl", "2", domain = ".2chan.net")
         repository.setCookie("https://www.2chan.net/", "ptmt", "5", domain = ".2chan.net")

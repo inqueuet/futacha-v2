@@ -5,7 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -117,7 +117,7 @@ class ActionRecordTest {
         store.compatSqlWrapperForTest = { inner ->
             RecordingCompatSql(inner) { statement -> synchronized(sql) { sql += render(statement) } }
         }
-        val delegate = createRemoteBoardRepository(HttpBoardApi(requests.http), CookieRepository(requests.cookieStorage))
+        val delegate = createRemoteBoardRepository(HttpBoardApi(requests.http), CookieRepository(requests.cookieStorage, com.valoser.futacha.shared.repository.NoWebViewCookies))
         val repository = FutachaSharedBoardRepository(delegate, store, requests.http)
         val loader = ScreenFixtures.imageLoader()
         compose.setContent {

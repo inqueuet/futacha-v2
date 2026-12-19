@@ -84,7 +84,7 @@ class BoundedReadMemoryTest {
         val threads = java.util.concurrent.CopyOnWriteArrayList<String>()
         val real = HeapHeadroom.available
         // Asked just before each array is made: where it is asked, the array is made.
-        HeapHeadroom.available = { threads += Thread.currentThread().name; Long.MAX_VALUE }
+        HeapHeadroom.available = { threads += currentThreadName(); Long.MAX_VALUE }
         try {
             val disk = FaultyFileSystem()
             // Over HeapHeadroom.ALWAYS_FITS_BYTES, so the array is asked for.

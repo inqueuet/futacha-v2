@@ -268,7 +268,7 @@ class FutaberVolumeKeysAndSortsTest {
         saver.screenOnMessage = { onScreen += it }
         saver.afterScreenGone = { onApp += it }
         saver.onMessage("保存中…")
-        saver.screenGone = true
+        saver.screen(null)
         saver.onMessage("保存しました")
         assertEquals(listOf("保存中…"), onScreen)
         assertEquals(listOf("保存しました"), onApp)

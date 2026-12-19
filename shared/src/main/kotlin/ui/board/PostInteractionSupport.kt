@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -26,7 +28,7 @@ internal val LocalRelatedPostTap = compositionLocalOf { false }
 
 @Composable
 internal fun PostActionPreview(postNo: String, messageHtml: String, modifier: Modifier = Modifier) {
-    val text = remember(messageHtml) { messageHtml.toCompatPlainText().trim().ifEmpty { "本文なし" } }
+    val text = remember(messageHtml) { postBodyHtmlFor(messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText().trim().ifEmpty { "本文なし" } }
     Column(modifier.fillMaxWidth().privacyWindowFilter().testTag("post-action-preview").padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("No.$postNo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
@@ -49,7 +51,7 @@ internal suspend fun relatedCompatPosts(postNo: String, posts: List<ClassicPostS
     fun targets(post: ClassicPostSnapshot): Set<String> {
         if (post.isContentRedacted) return emptySet()
         if (post.quoteReferences.isNotEmpty()) return post.quoteReferences.flatMap { it.replyTargetPostIds }.toSet()
-        return post.messageHtml.toCompatPlainText().lineSequence().mapNotNull(::classicQuoteQueryForLine)
+        return postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText().lineSequence().mapNotNull(::classicQuoteQueryForLine)
             .flatMap { resolveCompatQuotePosts(posts, post.position, it).asSequence().map { match -> match.postNo } }.toSet()
     }
     val parents = targets(selected)

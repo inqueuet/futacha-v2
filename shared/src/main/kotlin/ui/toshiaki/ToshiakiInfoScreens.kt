@@ -13,9 +13,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BusinessCenter
-import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
@@ -90,7 +90,7 @@ internal fun ToshiakiChangeLogScreen(
                 title = { Text("更新履歴") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "戻る")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
                     }
                 },
                 actions = {
@@ -98,7 +98,7 @@ internal fun ToshiakiChangeLogScreen(
                         Icon(Icons.Filled.BusinessCenter, contentDescription = "ストア")
                     }
                     IconButton(onClick = onOpenHelp) {
-                        Icon(Icons.Filled.Help, contentDescription = "ヘルプ")
+                        Icon(Icons.AutoMirrored.Filled.Help, contentDescription = "ヘルプ")
                     }
                 }
             )
@@ -185,14 +185,14 @@ internal fun ToshiakiLicenseScreen(onBack: () -> Unit, initialAssetId: String? =
         }
     }
     fun back() { if (selected != null) selected = null else onBack() }
-    BackHandler(onBack = ::back)
+    BackHandler(onBack = { back() })
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("ライセンス") },
                 navigationIcon = {
-                    IconButton(onClick = ::back) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "戻る")
+                    IconButton(onClick = { back() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
                     }
                 }
             )

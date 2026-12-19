@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
 import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.text.normalizeCompatSearchText
@@ -62,7 +63,7 @@ internal const val CLASSIC_THREAD_IDENTITY_EDIT_LIMIT = 200
 
 /** Identities keep their case; a post-number label is decoded back to the number used by the matcher. */
 internal fun classicTypedThreadReferenceEditValue(kind: ClassicNgKind, value: String): String? = when (kind) {
-    ClassicNgKind.THREAD_POST_NO -> Regex("(?:no\\.?\\s*)?([0-9]+)")
+    ClassicNgKind.THREAD_POST_NO -> Regex("(?:no\\.?\\p{IsWhite_Space}*)?([0-9]+)")
         .matchEntire(normalizeCompatSearchText(value))?.groupValues?.get(1)
     ClassicNgKind.THREAD_POSTER_ID -> parseCompatPosterIdentity(value)?.display
         ?.takeIf { it.length <= CLASSIC_THREAD_IDENTITY_EDIT_LIMIT }
@@ -73,13 +74,7 @@ internal fun classicTypedThreadReferenceEditValue(kind: ClassicNgKind, value: St
  * The first [maxLength] UTF-16 units, except that a surrogate pair straddling the limit is dropped
  * whole: `take` kept a lone high surrogate, which is not a valid character in a stored NG word.
  */
-internal fun String.takeWithoutSplittingSurrogatePair(maxLength: Int): String {
-    val end = maxLength.coerceIn(0, length)
-    if (end in 1 until length && this[end - 1].isHighSurrogate() && this[end].isLowSurrogate()) {
-        return substring(0, end - 1)
-    }
-    return substring(0, end)
-}
+internal fun String.takeWithoutSplittingSurrogatePair(maxLength: Int): String = cutText(maxLength)
 
 /** Equivalent to ThreadNgWordUtil.cleanInput(word, 20) in reference app. */
 fun cleanCompatThreadReferenceWord(value: String, maxLength: Int = 20): String {

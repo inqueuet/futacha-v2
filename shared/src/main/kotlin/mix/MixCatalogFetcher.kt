@@ -26,7 +26,9 @@ class MixCatalogFetcher(
     /** 失敗の理由を決める。既定は例外の文字から。呼び出し側が statusCodeOrNull を使う形に差し替えられる。 */
     private val classify: (Throwable) -> MixFetchFailure = ::classifyMixFailure,
     /** 作られた時刻の表（あいもげ）を取り出す。 */
-    private val createdAtOf: (CatalogPageContent) -> Map<String, Long> = { emptyMap() }
+    private val createdAtOf: (CatalogPageContent) -> Map<String, Long> = { emptyMap() },
+    /** Where the pages are put together, timed and sorted (up to 800 rows): never the caller's (the screen's) thread. */
+    private val combineOn: kotlinx.coroutines.CoroutineDispatcher = com.valoser.futacha.shared.util.AppDispatchers.parsing,
 ) {
     private class Fetched(val board: BoardSummary, val page: CatalogPageContent?, val failure: MixFetchFailure?)
 
@@ -52,6 +54,10 @@ class MixCatalogFetcher(
                 }
             }.awaitAll()
         }
+        return kotlinx.coroutines.withContext(combineOn) { combine(mix, generation, mode, fetched) }
+    }
+
+    private fun combine(mix: ResolvedMix, generation: Long, mode: CatalogMode, fetched: List<Fetched>): MixFetchResult {
         val now = nowMillis()
         val failures = LinkedHashMap<String, MixFetchFailure>()
         val cut = LinkedHashSet<String>()

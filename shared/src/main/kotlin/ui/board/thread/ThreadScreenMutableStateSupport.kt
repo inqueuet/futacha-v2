@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
+import com.valoser.futacha.shared.util.CuttableSavedText
+import com.valoser.futacha.shared.util.BoundedSavedText
+import com.valoser.futacha.shared.util.SecretSavedText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateMapOf
@@ -259,7 +263,7 @@ internal fun rememberThreadScreenMutableStateBundle(
     // The loaded content and refresh bookkeeping live with the thread's entry (11-5), the rest with the screen.
     val runtime = rememberThreadRuntimeViewModel(boardId, threadId)
     return ThreadScreenMutableStateBundle(
-        resolvedThreadUrlOverride = rememberSaveable(boardId, threadId) {
+        resolvedThreadUrlOverride = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedNullableText) {
             mutableStateOf(defaults.resolvedThreadUrlOverride)
         },
         uiState = runtime.uiState,
@@ -284,15 +288,15 @@ internal fun rememberThreadScreenMutableStateBundle(
         isReplyDialogVisible = remember { mutableStateOf(defaults.isReplyDialogVisible) },
         selectedThreadFilterOptions = remember { mutableStateOf(defaults.selectedThreadFilterOptions) },
         selectedThreadSortOption = rememberSaveable { mutableStateOf(defaults.selectedThreadSortOption) },
-        threadFilterKeyword = rememberSaveable { mutableStateOf(defaults.threadFilterKeyword) },
+        threadFilterKeyword = rememberSaveable(stateSaver = CuttableSavedText) { mutableStateOf(defaults.threadFilterKeyword) },
         threadFilterCache = remember(threadId) { linkedMapOf() },
         modalOverlayState = remember { mutableStateOf(defaults.modalOverlayState) },
         ngFilteringEnabled = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.ngFilteringEnabled) },
-        replyName = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.replyName) },
-        replyEmail = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.replyEmail) },
-        replySubject = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.replySubject) },
-        replyComment = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.replyComment) },
-        replyPassword = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.replyPassword) },
+        replyName = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedText) { mutableStateOf(defaults.replyName) },
+        replyEmail = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedText) { mutableStateOf(defaults.replyEmail) },
+        replySubject = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedText) { mutableStateOf(defaults.replySubject) },
+        replyComment = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedText) { mutableStateOf(defaults.replyComment) },
+        replyPassword = rememberSaveable(boardId, threadId, stateSaver = SecretSavedText) { mutableStateOf(defaults.replyPassword) },
         replyImageData = remember { mutableStateOf(defaults.replyImageData) },
         replyPendingInput = remember { mutableStateOf(defaults.replyPendingInput) },
         isRefreshing = runtime.isRefreshing,
@@ -301,7 +305,7 @@ internal fun rememberThreadScreenMutableStateBundle(
         saveProgress = remember { mutableStateOf(defaults.saveProgress) },
         hasRestoredInitialScroll = remember(threadId) { mutableStateOf(defaults.hasRestoredInitialScroll) },
         isSearchActive = rememberSaveable(threadId) { mutableStateOf(defaults.isSearchActive) },
-        searchQuery = rememberSaveable(threadId) { mutableStateOf(defaults.searchQuery) },
+        searchQuery = rememberSaveable(threadId, stateSaver = CuttableSavedText) { mutableStateOf(defaults.searchQuery) },
         currentSearchResultIndex = remember(threadId) { mutableIntStateOf(defaults.currentSearchResultIndex) },
         mediaPreviewState = remember { mutableStateOf(defaults.mediaPreviewState) }
     )

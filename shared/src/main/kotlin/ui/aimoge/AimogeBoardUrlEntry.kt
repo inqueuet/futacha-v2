@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.aimoge
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.classic.AimogeBoardIcons
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 /** The reason shown when an あいもげ board URL is entered while あいもげ is off. */
 const val AIMOGE_BOARD_URL_DISABLED_MESSAGE = "あいもげの板は、この版では使えません"
@@ -70,29 +72,48 @@ fun classifyAimogeBoardUrlInput(raw: String): AimogeBoardUrlInput {
     return AimogeBoardUrlInput.Board(url, url.removeSuffix("/").substringAfterLast('/'))
 }
 
-/** A board read from `/boards`: its name and whether R18 threads may be started on it. */
-data class AimogeBoardLookup(val url: String, val name: String, val r18: Boolean)
+/**
+ * A board's age rating as `/boards` says it. [Unconfirmed] when the list could not be read or does not hold the board:
+ * it is asked about like an R18 board (re-audit: both read as "not R18", so it was added without a word).
+ */
+enum class AimogeAgeRating { R18, AllAges, Unconfirmed }
+
+/** A board read from `/boards`: its name and its age rating. */
+data class AimogeBoardLookup(val url: String, val name: String, val rating: AimogeAgeRating) {
+    /** Whether the person is asked before it is added: R18, or a rating that could not be confirmed (one rule for every add). */
+    val asksFirst: Boolean get() = when (rating) {
+        AimogeAgeRating.AllAges -> false
+        AimogeAgeRating.R18, AimogeAgeRating.Unconfirmed -> true
+    }
+}
+
+/** The board [url] in the board list [list], compared in the canonical shape on both sides (a slash more or less). */
+fun findAimogeBoard(list: List<AimogeBoardInfo>, url: String): AimogeBoardLookup {
+    val slug = url.removeSuffix("/").substringAfterLast('/')
+    val wanted = aimogeBoardShapeOf(url) ?: url
+    val info = list.firstOrNull { (aimogeBoardShapeOf(it.url) ?: it.url) == wanted }
+        ?: return AimogeBoardLookup(url, slug, AimogeAgeRating.Unconfirmed)
+    return AimogeBoardLookup(url, info.name.ifBlank { slug }, if (info.r18) AimogeAgeRating.R18 else AimogeAgeRating.AllAges)
+}
 
 /**
- * The name and R18 flag of the board [url] (canonical) from `/boards`; the slug and no R18 when the list cannot be
- * read or does not hold the board. The icons in the list are kept, as the list dialog did.
+ * The name and age rating of the board [url] (canonical) from `/boards`; the slug and [AimogeAgeRating.Unconfirmed]
+ * when the list cannot be read or does not hold the board. The icons in the list are kept, as the list dialog did.
  */
 suspend fun lookupAimogeBoard(
     url: String,
     loadBoards: (suspend () -> List<AimogeBoardInfo>)? = null,
     store: ClassicStore? = null
 ): AimogeBoardLookup {
-    val slug = url.removeSuffix("/").substringAfterLast('/')
     val list = try {
         loadBoards?.invoke() ?: loadAimogeBoardsShared()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
-        return AimogeBoardLookup(url, slug, r18 = false)
+        return AimogeBoardLookup(url, url.removeSuffix("/").substringAfterLast('/'), AimogeAgeRating.Unconfirmed)
     }
-    val _ = runCatching { AimogeBoardIcons.learnAndSave(store, list) }
-    val info = list.firstOrNull { it.url == url } ?: return AimogeBoardLookup(url, slug, r18 = false)
-    return AimogeBoardLookup(url, info.name.ifBlank { slug }, info.r18)
+    val _ = runSuspendCatchingPreservingCancellation { AimogeBoardIcons.learnAndSave(store, list) }
+    return findAimogeBoard(list, url)
 }
 
 /**
@@ -118,14 +139,10 @@ class AimogeBoardUrlAdder internal constructor(
     fun start(url: String, typedName: String? = null) {
         if (busy) return
         busy = true
-        scope.launch {
-            try {
-                val found = lookupAimogeBoard(url, loadBoards, store)
-                val named = typedName?.trim()?.takeIf(String::isNotEmpty)?.let { found.copy(name = it) } ?: found
-                if (named.r18) askR18 = named else onAdd(named.name, named.url)
-            } finally {
-                busy = false
-            }
+        scope.launchAlwaysCleaning(cleanUp = { busy = false }) {
+            val found = lookupAimogeBoard(url, loadBoards, store)
+            val named = typedName?.trim()?.takeIf(String::isNotEmpty)?.let { found.copy(name = it) } ?: found
+            if (named.asksFirst) askR18 = named else onAdd(named.name, named.url)
         }
     }
 }
@@ -155,8 +172,8 @@ fun rememberAimogeBoardUrlAdder(
     adder.askR18?.let { board ->
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { adder.askR18 = null },
-            title = { Text("R18の板") },
-            text = { Text(AIMOGE_R18_CONFIRM_TEXT + "\n\n" + board.name) },
+            title = { Text(if (board.rating == AimogeAgeRating.R18) "R18の板" else "板の区分を確認できませんでした") },
+            text = { Text(aimogeAddConfirmText(board)) },
             confirmButton = {
                 TextButton(
                     onClick = { adder.askR18 = null; latest(board.name, board.url) },
@@ -177,3 +194,13 @@ fun rememberAimogeBoardUrlAdder(
  */
 internal suspend fun loadAimogeBoardsOffMain(repository: AimogeBoardRepository): List<AimogeBoardInfo> =
     kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.io) { repository.boards() }
+
+/** The question before adding [board]: R18, or a rating that could not be confirmed. */
+internal fun aimogeAddConfirmText(board: AimogeBoardLookup): String = when (board.rating) {
+    AimogeAgeRating.R18, AimogeAgeRating.AllAges -> AIMOGE_R18_CONFIRM_TEXT + "\n\n" + board.name
+    AimogeAgeRating.Unconfirmed -> AIMOGE_UNCONFIRMED_RATING_TEXT + "\n\n" + board.name
+}
+
+/** Asked when `/boards` could not say whether the board is R18. */
+internal const val AIMOGE_UNCONFIRMED_RATING_TEXT =
+    "あいもげの板の一覧から、この板が成人向けかどうかを確認できませんでした。成人向けの内容が表示されることがあります。追加しますか？"

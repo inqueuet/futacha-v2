@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.BoundedSavedText
 import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,9 @@ import com.valoser.futacha.shared.ui.board.boards.loadHistoryImportSelectionStat
 import com.valoser.futacha.shared.ui.clearHistory
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcher
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcherEntry
+import com.valoser.futacha.shared.ui.toshiaki.PatrolResults
+import com.valoser.futacha.shared.ui.toshiaki.ShownPatrolResult
+import com.valoser.futacha.shared.ui.toshiaki.rememberPatrolResults
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect
 import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.ui.toshiaki.rememberCompatExternalWatcher
@@ -75,6 +79,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 import com.valoser.futacha.shared.classic.futaber.futaberCompatThreadUrl
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.util.fieldEdit
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 /*
  * The ふたばー風 mode's batches B4 (history and tabs) and B5 (patrol and the outside services) of the 3-mode feature
@@ -125,7 +131,9 @@ internal const val FUTABER_HISTORY_BUSY_NOTICE = "履歴の処理中です。終
  */
 @Stable
 internal class FutaberHistoryController(private val scope: CoroutineScope, private val stateStore: AppStateStore) {
-    var dialog by mutableStateOf<FutaberHistoryDialog?>(null)
+    /** The open dialog and the load it waits for, owned together (see [DialogWithLoad]). */
+    private val dialogs = com.valoser.futacha.shared.ui.board.boards.DialogWithLoad<FutaberHistoryDialog>()
+    val dialog: FutaberHistoryDialog? get() = dialogs.shown
     var running by mutableStateOf(false)
         private set
     internal var fileSystem: FileSystem? = null
@@ -135,37 +143,34 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     internal var compatibilityStore: ClassicStore? = null
     internal var appVersion: String? = null
     internal var onMessage: (String) -> Unit = {}
-    /**
-     * What a dialog waits for before it opens (the import preview, the history for the export selection). Closing the
-     * dialog or opening another cancels it, so an older load never opens its dialog after it was closed.
-     */
-    private val dialogLoad = LatestOnlyLoad()
 
     /** Where the exported rows' saved bodies are copied from: ふたちゃ's auto-saved copies and the saved threads. */
     private val sourceRepositories: List<SavedThreadRepository>
         get() = listOfNotNull(autoSavedThreadRepository, savedRepository).distinct()
 
-    fun openArchive() { if (!running) dialog = FutaberHistoryDialog.ArchiveChooser }
-    fun openClear() { if (!running) dialog = FutaberHistoryDialog.ConfirmClear }
-    fun dismiss() {
-        dialogLoad.cancel()
-        dialog = null
-    }
+    fun openArchive() { if (!running) dialogs.show(FutaberHistoryDialog.ArchiveChooser) }
+    fun openClear() { if (!running) dialogs.show(FutaberHistoryDialog.ConfirmClear) }
+    fun openArchiveAction(action: HistoryArchiveAction) = dialogs.show(FutaberHistoryDialog.ArchiveAction(action))
+    fun dismiss() = dialogs.dismiss()
 
     fun exportAll() = run("エクスポート") {
         exportAllFutachaHistoryArchive(stateStore, fileSystem, sourceRepositories, appVersion)
     }
 
     fun openExportSelection() {
-        dialogLoad.start(
+        // The dialog pressed stays while the history is read.
+        dialogs.showAfter(
             scope = scope,
+            waiting = dialogs.shown,
             load = { com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { stateStore.readHistory() } },
-            onResult = { read ->
-                read.onSuccess { history -> dialog = FutaberHistoryDialog.ExportSelection(history) }
-                    .onFailure { failure ->
-                        dialog = null
+            result = { read ->
+                read.fold(
+                    onSuccess = { history -> FutaberHistoryDialog.ExportSelection(history) },
+                    onFailure = { failure ->
                         onMessage(buildBoardManagementHistoryArchiveFailureMessage("エクスポート", failure))
+                        null
                     }
+                )
             }
         )
     }
@@ -177,11 +182,11 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     fun importAll() = run("インポート") { futaberHistoryImportMessage(importLatest(null)) }
 
     fun openImportSelection() {
-        dialog = FutaberHistoryDialog.Import(HistoryImportSelectionState.Loading)
-        dialogLoad.start(
+        dialogs.showAfter(
             scope = scope,
+            waiting = FutaberHistoryDialog.Import(HistoryImportSelectionState.Loading),
             load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem, importPick) } },
-            onResult = { dialog = FutaberHistoryDialog.Import(it) }
+            result = { FutaberHistoryDialog.Import(it) }
         )
     }
 
@@ -216,7 +221,7 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     }
 
     private fun run(actionLabel: String, block: suspend () -> String) {
-        dialog = null
+        dialogs.dismiss()
         // Said, not dropped without a word (re-audit L7: "全件削除" and the AI's command did nothing while an export or an
         // import ran).
         if (running) {
@@ -224,7 +229,7 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
             return
         }
         running = true
-        scope.launch {
+        scope.launchAlwaysCleaning(cleanUp = { running = false }) {
             val message = try {
                 block()
             } catch (cancelled: CancellationException) {
@@ -232,8 +237,6 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
             } catch (failure: Exception) {
                 Logger.e(FUTABER_HISTORY_AND_TAB_CHECK_TAG, "History $actionLabel failed", failure)
                 buildBoardManagementHistoryArchiveFailureMessage(actionLabel, failure)
-            } finally {
-                running = false
             }
             if (message.isNotBlank()) onMessage(message)
         }
@@ -308,11 +311,11 @@ internal fun FutaberHistoryDialogs(controller: FutaberHistoryController) {
                     Text("ふたちゃと同じ履歴アーカイブを、アプリ内の決まった場所に書き出し・読み込みます。")
                     Text(FUTABER_HISTORY_IMPORT_NOTICE)
                     TextButton(
-                        onClick = { controller.dialog = FutaberHistoryDialog.ArchiveAction(HistoryArchiveAction.Export) },
+                        onClick = { controller.openArchiveAction(HistoryArchiveAction.Export) },
                         modifier = Modifier.testTag("futaber-history-archive-export")
                     ) { Text("エクスポート…", color = colors.link) }
                     TextButton(
-                        onClick = { controller.dialog = FutaberHistoryDialog.ArchiveAction(HistoryArchiveAction.Import) },
+                        onClick = { controller.openArchiveAction(HistoryArchiveAction.Import) },
                         modifier = Modifier.testTag("futaber-history-archive-import")
                     ) { Text("インポート…", color = colors.link) }
                 }
@@ -429,7 +432,7 @@ internal class FutaberTabChecker(
         }
         running = true
         onMessage(FUTABER_TAB_CHECK_RUNNING_NOTICE)
-        scope.launch {
+        scope.launchAlwaysCleaning(cleanUp = { running = false }) {
             val startedAt = Clock.System.now().toEpochMilliseconds()
             val message = try {
                 val completed = withTimeoutOrNull(FUTABER_TAB_CHECK_TIMEOUT_MILLIS) {
@@ -457,8 +460,6 @@ internal class FutaberTabChecker(
             } catch (failure: Exception) {
                 Logger.e(FUTABER_HISTORY_AND_TAB_CHECK_TAG, "The tab check failed", failure)
                 "タブを確認できませんでした：" + futaberFriendlyLoadError(failure, "スレッド", "通信を確認してください")
-            } finally {
-                running = false
             }
             onMessage(message)
         }
@@ -574,7 +575,9 @@ internal fun futaberWatchResultFromExternal(entry: ToshiakiExternalWatcherEntry)
         keyword = entry.extractedKeyword?.trim().orEmpty(),
         insertedAtEpochMillis = entry.insertedAtEpochMillis,
         active = entry.active,
-        externalEntryKey = entry.key
+        // The key a delete names the row by, as にじろぐ gave it; blank when it gave none (the row cannot be deleted from
+        // here). Before, a missing key was made from the address, and the delete removed nothing yet said nothing.
+        externalEntryKey = (entry.shown as? ShownPatrolResult.InNijilog)?.providerKey.orEmpty()
     )
 }
 
@@ -588,53 +591,33 @@ internal fun futaberExternalNotificationRows(entries: List<ToshiakiExternalWatch
  * [remove] / [clear] act on にじろぐ, otherwise [results] is null and the list is the app's own patrol.
  */
 @Stable
-internal class FutaberExternalWatcher(private val watcher: ToshiakiExternalWatcher, private val scope: CoroutineScope) {
-    var results by mutableStateOf<List<ClassicWatchResult>?>(null)
-        internal set
-    var status by mutableStateOf<String?>(null)
-        internal set
-    internal var reload: () -> Unit = {}
+internal class FutaberExternalWatcher(private val watcher: ToshiakiExternalWatcher, private val patrol: PatrolResults, private val scope: CoroutineScope) {
+    /** にじろぐ's list while it is the chosen source; null when the list is the app's own patrol. */
+    val results: List<ClassicWatchResult>? get() = patrol.snapshot?.takeIf { it.fromNijilog }
+        ?.let { snapshot -> futaberExternalNotificationRows(snapshot.entries).map { it.first } }
+
+    /** What a delete said when it did not delete, else what the list says; a read does not erase a delete's answer. */
+    val status: String? get() = patrol.notice ?: patrol.snapshot?.takeIf { it.fromNijilog }?.let { it.message ?: "外部にじろぐの結果" }
 
     fun openManager(): Result<Unit> = watcher.openManager()
+
+    fun reload() = patrol.reload()
 
     fun remove(result: ClassicWatchResult) {
         if (results == null) return
         // A thread can match several provider rows. Never resolve a selected row back through its URL.
-        val key = result.externalEntryKey?.takeIf { it.isNotBlank() }
+        val key = result.externalEntryKey?.takeIf { it.isNotEmpty() }
         if (key == null) {
-            status = "削除対象を確認できませんでした"
+            patrol.cannotName()
             return
         }
-        scope.launch {
-            watcher.delete(key).onFailure { status = it.message ?: "削除できませんでした" }
-            reload()
-        }
+        scope.launch { patrol.delete(ShownPatrolResult.InNijilog(key)) }
     }
 
+    /** "すべて削除" of the rows shown, by their keys (rows without one are left). */
     fun clear() {
-        scope.launch {
-            watcher.deleteAll().onFailure { status = it.message ?: "削除できませんでした" }
-            reload()
-        }
-    }
-
-    internal suspend fun load(external: Boolean) {
-        if (!external) {
-            results = null
-            status = null
-            return
-        }
-        watcher.load()
-            .onSuccess { snapshot ->
-                val rows = futaberExternalNotificationRows(snapshot.entries)
-                results = rows.map { it.first }
-                // The provider's own words ("にじろぐ(仮) 未インストール" and the like), as the other modes show them.
-                status = snapshot.message ?: "外部にじろぐの結果"
-            }
-            .onFailure { failure ->
-                results = emptyList()
-                status = failure.message ?: "外部にじろぐの結果を読み込めませんでした"
-            }
+        val shown = results.orEmpty().mapNotNull { row -> row.externalEntryKey?.takeIf { it.isNotEmpty() }?.let(ShownPatrolResult::InNijilog) }
+        scope.launch { patrol.deleteShown(shown) }
     }
 }
 
@@ -642,25 +625,14 @@ internal class FutaberExternalWatcher(private val watcher: ToshiakiExternalWatch
 internal fun rememberFutaberExternalWatcher(
     enabled: Boolean,
     store: ClassicStore?,
-    preferences: Map<String, String>,
     reloadKey: Any?
 ): FutaberExternalWatcher? {
     if (!enabled || store == null) return null
     val watcher = rememberCompatExternalWatcher(store)
+    val results = rememberPatrolResults(watcher)
     val scope = rememberCoroutineScope()
-    val state = remember(watcher, scope) { FutaberExternalWatcher(watcher, scope) }
-    val external = preferences[CLASSIC_WATCH_EXTERNAL_KEY] == "ON"
-    var tick by remember { mutableIntStateOf(0) }
-    SideEffect { state.reload = { tick += 1 } }
-    LaunchedEffect(state, external, reloadKey, tick) {
-        try {
-            state.load(external)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            Logger.e(FUTABER_HISTORY_AND_TAB_CHECK_TAG, "Failed to read the external watcher", failure)
-        }
-    }
+    val state = remember(watcher, results, scope) { FutaberExternalWatcher(watcher, results, scope) }
+    LaunchedEffect(state, reloadKey) { state.reload() }
     return state
 }
 
@@ -673,7 +645,6 @@ internal fun rememberFutaberExternalWatcher(
 @IgnorableReturnValue // whether a report was queued; the screens only note the thread
 internal suspend fun futaberNoteViewedThread(
     store: ClassicStore?,
-    preferences: Map<String, String>,
     board: BoardSummary,
     threadId: String,
     onEnqueued: ((Int) -> Unit)?,
@@ -683,7 +654,6 @@ internal suspend fun futaberNoteViewedThread(
     return enqueueViewedThreadArchiveReport(
         store = store,
         threadUrl = futaberCompatThreadUrl(board, threadId),
-        enabledPreference = preferences[FutaberSettingKeys.ARCHIVE_REPORT],
         liveFetch = true,
         nowEpochMillis = nowEpochMillis,
         onEnqueued = onEnqueued
@@ -693,11 +663,11 @@ internal suspend fun futaberNoteViewedThread(
 /** F-B4 E13: the address to open, typed in an alert. */
 @androidx.compose.runtime.Composable
 internal fun FutaberOpenUrlAlert(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
-    var text by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    var text by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = BoundedSavedText) { androidx.compose.runtime.mutableStateOf("") }
     FutaberAlert(
         title = "URLから開く",
         message = "スレッドか板のアドレスを入れてください",
-        field = FutaberAlertField(text, { text = it.take(300) }, placeholder = "https://", tag = "futaber-open-url-field"),
+        field = FutaberAlertField(text, { text = fieldEdit(text, it, 300) }, placeholder = "https://", tag = "futaber-open-url-field"),
         buttons = listOf(
             FutaberAlertButton("open-url-cancel", "キャンセル", FutaberAlertStyle.Cancel) { onDismiss() },
             FutaberAlertButton("open-url-submit", "開く", enabled = text.isNotBlank(), tag = "futaber-open-url-submit") {

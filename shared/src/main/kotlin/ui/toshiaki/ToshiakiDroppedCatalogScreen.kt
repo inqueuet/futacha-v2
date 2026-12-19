@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -95,7 +96,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -490,7 +491,8 @@ fun ToshiakiDroppedCatalogScreen(
 ) {
     val scope = rememberCoroutineScope()
     val palette = LocalCompatibilityPalette.current
-    var message by remember { mutableStateOf<String?>(null) }
+    val messageState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var message by messageState
     var pendingDel by remember { mutableStateOf<CatalogItem?>(null) }
     var sendingDel by remember { mutableStateOf(false) }
     pendingDel?.let { item ->
@@ -525,12 +527,7 @@ fun ToshiakiDroppedCatalogScreen(
             dismissButton = { TextButton(enabled = !sendingDel, onClick = { pendingDel = null }) { Text("キャンセル") } }
         ) }
     }
-    LaunchedEffect(message) {
-        if (message != null) {
-            delay(2_000)
-            message = null
-        }
-    }
+    with(messageState) { EndsAfter { 2_000 } }
     Scaffold(
         containerColor = palette.background,
         topBar = {
@@ -545,7 +542,7 @@ fun ToshiakiDroppedCatalogScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "戻る")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

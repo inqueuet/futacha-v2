@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo.aimoge
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.FakeRequest
 import com.valoser.futacha.shared.network.http.testing.HttpStack
@@ -176,31 +177,28 @@ class AimogeProbeTest {
     @Test
     fun aliveAndFallenThreadsAreTold() = runTest {
         val alive = repo({ summaryOf(it, "2026-11-12T00:00:00.000Z") })
-        assertTrue(alive.probeThreadExists(url(THREAD)))
-        assertFalse(alive.probeThreadGone(url(THREAD)))
+        assertEquals(ThreadPresence.ALIVE, alive.probeThread(url(THREAD)))
         val fallen = repo({ summaryOf(it, "2026-11-10T00:00:00.000Z") })
-        assertTrue(fallen.probeThreadGone(url(THREAD)))
+        assertEquals(ThreadPresence.GONE, fallen.probeThread(url(THREAD)))
         val missing = repo({ """{"threads":[]}""" })
-        assertTrue(missing.probeThreadGone(url(THREAD)), "not in summary and /thread is 404")
+        assertEquals(ThreadPresence.GONE, missing.probeThread(url(THREAD)), "not in summary and /thread is 404")
         assertTrue(requests.none { it.method == "HEAD" })
     }
 
     @Test
     fun aFailureAnswersNeither() = runTest {
         val broken = repo({ "<html>" })
-        assertFalse(broken.probeThreadGone(url(THREAD)))
-        assertFalse(broken.probeThreadExists(url(THREAD)))
+        assertEquals(ThreadPresence.UNKNOWN, broken.probeThread(url(THREAD)))
         val missingButServerFails = repo({ """{"threads":[]}""" }, threadStatus = 503)
-        assertFalse(missingButServerFails.probeThreadGone(url(THREAD)))
-        assertFalse(missingButServerFails.probeThreadExists(url(THREAD)))
+        assertEquals(ThreadPresence.UNKNOWN, missingButServerFails.probeThread(url(THREAD)))
     }
 
     @Test
     fun aCancelledLeaderDoesNotLeaveTheOthersWaiting() = runTest {
         val r = repo({ summaryOf(it, "2026-11-12T00:00:00.000Z") })
-        val leader = launch { r.probeThreadExists(url(uuid(1))) }
+        val leader = launch { r.probeThread(url(uuid(1))) }
         kotlinx.coroutines.yield()
-        val joiner = async { r.probeThreadExists(url(uuid(2))) }
+        val joiner = async { r.probeThread(url(uuid(2))) }
         kotlinx.coroutines.yield()
         leader.cancel()
         val answer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -208,14 +206,14 @@ class AimogeProbeTest {
         }
         assertTrue(answer != null, "the joiner must get an answer after the leader is cancelled")
         // A later check of the same board works again.
-        assertTrue(r.probeThreadExists(url(uuid(3))))
+        assertEquals(ThreadPresence.ALIVE, r.probeThread(url(uuid(3))))
     }
 
     @Test
     fun twentyFiveChecksMakeTwoSummaryCalls() = runTest {
         val r = repo({ summaryOf(it, "2026-11-12T00:00:00.000Z") })
-        val answers = coroutineScope { (1..25).map { n -> async { r.probeThreadExists(url(uuid(n))) } }.awaitAll() }
-        assertTrue(answers.all { it })
+        val answers = coroutineScope { (1..25).map { n -> async { r.probeThread(url(uuid(n))) } }.awaitAll() }
+        assertTrue(answers.all { it == ThreadPresence.ALIVE })
         assertEquals(2, requests.count { it.encodedPath.endsWith("/summary") })
     }
 

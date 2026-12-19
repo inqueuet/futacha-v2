@@ -151,7 +151,7 @@ android {
         applicationId = "com.valoser.futacha"
         minSdk = 26
         targetSdk = 37
-        versionCode = 276
+        versionCode = 278
         versionName = "15.0"
 
         // H-5: the @HiltAndroidTest tests need HiltTestApplication, the others the real
@@ -272,7 +272,11 @@ val prepareAndroidTracking = tasks.register<Exec>("prepareAndroidTracking") {
 // this finds there. A test that needs something this machine lacks (Pillow, bash) skips itself.
 val testNativeSymbolPackaging = tasks.register<Exec>("testNativeSymbolPackaging") {
     group = "verification"
-    inputs.dir(rootProject.file("tools/tests"))
+    // The scripts the tests run are inputs too (tools/dev, tools/*.py): with only the tests counted, an edit of a script
+    // left this "up to date" and its tests unrun.
+    inputs.dir(rootProject.file("tools")).withPathSensitivity(PathSensitivity.RELATIVE)
+    // test_ci_workflow.py reads the CI workflow and every module's test folder.
+    inputs.dir(rootProject.file(".github")).withPathSensitivity(PathSensitivity.RELATIVE)
     commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
         "-m", "unittest", "discover", "-s", rootProject.file("tools/tests"), "-p", "test_*.py", "-v")
 }
@@ -283,9 +287,23 @@ tasks.withType<Test>().configureEach { maxHeapSize = "2g" }
 // The architecture tests read source text Gradle did not count as an input: the device tests and the shared module's
 // tests are compiled by nothing this task depends on, so a change there left the rules "up to date" and unrun (14-F:
 // a rule checked against an old test file passed because it never ran). Every folder a rule reads is an input.
+// The rules read every module's sources (ProductionCode, the watch's and the wearable core's tests), CLAUDE.md and the table
+// of its rules' checks (RuleCheckTableArchitectureTest), so all of them are inputs: a table edited alone was "up to date".
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
-    listOf("src/main", "src/androidTest", "../shared/src/main", "../shared/src/test").forEach { folder ->
-        inputs.dir(file(folder)).withPropertyName("architectureSources-" + folder.replace('/', '-'))
+    rootDir.listFiles().orEmpty().filter { File(it, "build.gradle.kts").isFile && File(it, "src").isDirectory }.sortedBy { it.name }
+        .forEach { module ->
+            inputs.dir(File(module, "src")).withPropertyName("architectureSources-" + module.name)
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+    // The build files too (DeviceTestClasspathArchitectureTest reads which classpath each library goes on).
+    (rootDir.listFiles().orEmpty().map { File(it, "build.gradle.kts") }.filter { it.isFile } + File(rootDir, "build.gradle.kts"))
+        .sortedBy { it.path }
+        .forEach { file ->
+            inputs.file(file).withPropertyName("architectureBuildFile-" + file.parentFile.name)
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+    listOf("CLAUDE.md", "docs/claude-md-rule-checks.md", "docs/feature-guarantees.md").forEach { path ->
+        inputs.file(rootProject.file(path)).withPropertyName("architectureRules-" + path.replace('/', '-'))
             .withPathSensitivity(PathSensitivity.RELATIVE)
     }
 }
@@ -333,8 +351,20 @@ tasks.matching { it.name == "extractReleaseNativeSymbolTables" }.configureEach {
     }
 }
 
+// This run's release outputs, for verifyReleaseKeptResources: set from the variant API below, so the check gets what
+// the packaging tasks made in this build (and depends on them), never a file an earlier build left in the folder.
+val releaseApkFolder = objects.directoryProperty()
+val releaseBundleFile = objects.fileProperty()
+
 androidComponents {
     onVariants(selector().all()) { variant ->
+        if (variant.name == "release") {
+            releaseApkFolder.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.reference app))
+            // The AAB only when it can be signed (an unsigned release AAB is refused).
+            if (hasReleaseSigningConfig || hasInjectedSigningConfig) {
+                releaseBundleFile.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.BUNDLE))
+            }
+        }
         if (variant.name == "benchmarkRelease") {
             // 12-1: the smoke journeys' extra receivers. The Baseline Profile plugin makes this build type itself, and
             // its src/benchmarkRelease directory is not picked up on its own, so it is added here, to this variant only.
@@ -480,6 +510,9 @@ dependencies {
     implementation(libs.firebase.analytics)
     implementation(libs.firebase.crashlytics)
     implementation(libs.firebase.performance)
+    testImplementation(testFixtures(project(":core-wearable")))
+    // SplitPreferences, compared with the real SharedPreferences on a device (PreferencesCommitInstrumentedTest).
+    androidTestImplementation(testFixtures(project(":core-wearable")))
     testImplementation(libs.junit)
     testImplementation(libs.konsist)
     // DataMap (the watch alert message) needs the Android runtime (Phase 14, 3-5).
@@ -538,5 +571,32 @@ tasks.withType<Test>().configureEach {
         outputs.file(fieldsOut)
         inputs.file(rootProject.file("quality/identifiers/serializers.txt"))
         systemProperty("futacha.serialFieldsOut", fieldsOut.get().asFile.absolutePath)
+    }
+}
+
+// The release APK and AAB keep every resource this module keeps for use by name (res/raw/keep.xml): resource shrinking
+// cannot see those uses, and the 15.0 release dropped the Data Layer capability, so the watch never found the phone.
+// Only a release build shows it; the nightly gate runs this (tools/dev/release-kept-resources.py), and so does a build
+// of the AABs for the store (with signing, it builds and checks the AAB as well).
+val verifyReleaseKeptResources by tasks.registering(Exec::class) {
+    group = "verification"
+    description = "Checks the release APK and AAB still have every resource kept for use by name."
+    val canSign = hasReleaseSigningConfig || hasInjectedSigningConfig
+    val aapt2 = androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/${android.buildToolsVersion}/aapt2") }
+    val moduleDir = layout.projectDirectory
+    val script = rootProject.file("tools/dev/release-kept-resources.py")
+    val apkFolder = releaseApkFolder
+    val bundleFile = releaseBundleFile
+    inputs.file(script)
+    // The providers carry their tasks: packageRelease, and with signing the AAB's.
+    inputs.dir(apkFolder)
+    if (canSign) inputs.file(bundleFile)
+    doFirst {
+        // The reference app come from the packaging task's own list (output-metadata.json); a form not built is said, not skipped.
+        val forms = if (canSign) listOf(bundleFile.get().asFile.absolutePath)
+            else listOf("--unchecked", "AAB: no release signing, so no AAB was built")
+        commandLine(listOf("python3", "-I", script.absolutePath, "--aapt2", aapt2.get().asFile.absolutePath,
+            "--module", moduleDir.asFile.absolutePath, "--variant", "release",
+            "--apk-dir", apkFolder.get().asFile.absolutePath) + forms)
     }
 }

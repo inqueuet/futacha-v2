@@ -38,7 +38,7 @@ class SavedThreadRoundTripTest {
             writeMetadata = true
         ).getOrThrow()
 
-        repository.addThreadToIndex(saved).getOrThrow()
+        repository.addThreadToIndex(saved, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         val indexed = repository.getAllThreads()
         val metadata = repository.loadThreadMetadata(threadId = "123", boardId = "b").getOrThrow()

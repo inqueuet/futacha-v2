@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
@@ -89,7 +90,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -503,7 +504,8 @@ internal fun ToshiakiMainScreen(
     var editingBoard by remember { mutableStateOf<ClassicBoard?>(null) }
     var deletingBoard by remember { mutableStateOf<ClassicBoard?>(null) }
     var contextBoard by remember { mutableStateOf<ClassicBoard?>(null) }
-    var boardOperationNotice by remember { mutableStateOf<String?>(null) }
+    val boardOperationNoticeState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var boardOperationNotice by boardOperationNoticeState
     val uniqueBoards = remember(boards) { distinctCompatBoards(boards) }
     var localBoards by remember(uniqueBoards) { mutableStateOf(uniqueBoards) }
     // Phase 14 stage 4 (11-4): the drag (lift, follow, auto-scroll at the edges) is Reorderable's; the order is
@@ -541,12 +543,7 @@ internal fun ToshiakiMainScreen(
     BackHandler(
         enabled = reorderMode || deleteMode
     ) { reorderMode = false; deleteMode = false }
-    LaunchedEffect(boardOperationNotice) {
-        if (boardOperationNotice != null) {
-            delay(2_000)
-            boardOperationNotice = null
-        }
-    }
+    with(boardOperationNoticeState) { EndsAfter { 2_000 } }
 
     Scaffold(
             // TopAppBar owns the status-bar inset. Let the scaffold itself use
@@ -590,7 +587,7 @@ internal fun ToshiakiMainScreen(
                     navigationIcon = {
                         IconButton(onClick = if (isDrawerOpen) onCloseDrawer else onOpenDrawer) {
                             Icon(
-                                if (isDrawerOpen) Icons.Filled.ArrowBack else Icons.Filled.Menu,
+                                if (isDrawerOpen) Icons.AutoMirrored.Filled.ArrowBack else Icons.Filled.Menu,
                                 contentDescription = if (isDrawerOpen) "戻る" else "ドロワー"
                             )
                         }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.settings
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.valoser.futacha.shared.state.APP_LOCK_PASSWORD_MIN_LENGTH
@@ -77,20 +79,21 @@ private fun GlobalSettingsAppLockControls(
     // Not saveable: saved instance state is handed to the OS in plain text and
     // can outlive the process, so a password being typed stays only in memory
     // (like the API key editor).
-    var password by remember(isAppLockEnabled) { mutableStateOf("") }
-    var confirmation by remember(isAppLockEnabled) { mutableStateOf("") }
-    var errorMessage by rememberSaveable(isAppLockEnabled) { mutableStateOf<String?>(null) }
+    // A refused paste is told under its field, and nothing is set until it is entered again (MaskedInput).
+    val password = remember(isAppLockEnabled) { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
+    val confirmation = remember(isAppLockEnabled) { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
+    var errorMessage by rememberSaveable(isAppLockEnabled, stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     val passwordInputState = rememberStableTextInputState(
-        text = password,
+        text = password.shown,
         onTextChange = {
-            password = it.take(APP_LOCK_PASSWORD_MAX_LENGTH)
+            password.edit(it)
             errorMessage = null
         }
     )
     val confirmationInputState = rememberStableTextInputState(
-        text = confirmation,
+        text = confirmation.shown,
         onTextChange = {
-            confirmation = it.take(APP_LOCK_PASSWORD_MAX_LENGTH)
+            confirmation.edit(it)
             errorMessage = null
         }
     )
@@ -98,16 +101,19 @@ private fun GlobalSettingsAppLockControls(
 
     fun submitPassword() {
         when {
-            !isValidAppLockPassword(password) -> {
+            password.refused || confirmation.refused -> {
+                errorMessage = com.valoser.futacha.shared.ui.maskedInputRefusal(APP_LOCK_PASSWORD_MAX_LENGTH)
+            }
+            !isValidAppLockPassword(password.text) -> {
                 errorMessage = "${APP_LOCK_PASSWORD_MIN_LENGTH}文字以上で入力してください。"
             }
-            password != confirmation -> {
+            password.text != confirmation.text -> {
                 errorMessage = "確認用パスワードが一致しません。"
             }
             else -> {
-                val typed = password
-                password = ""
-                confirmation = ""
+                val typed = password.text
+                password.clear()
+                confirmation.clear()
                 errorMessage = null
                 // Not saved: the old password (or no lock) stays, and the person is told instead of being left to think
                 // the new one is in place.
@@ -136,8 +142,8 @@ private fun GlobalSettingsAppLockControls(
             if (isAppLockEnabled) {
                 TextButton(
                     onClick = {
-                        password = ""
-                        confirmation = ""
+                        password.clear()
+                        confirmation.clear()
                         errorMessage = null
                         scope.launch { if (!onAppLockCleared()) errorMessage = APP_LOCK_CLEAR_NOT_SAVED_MESSAGE }
                     }
@@ -155,9 +161,11 @@ private fun GlobalSettingsAppLockControls(
         },
         label = { Text(if (isAppLockEnabled) "新しいパスワード" else "パスワード") },
         singleLine = true,
+        isError = password.refused,
+        supportingText = password.refusal?.let { refusal -> { Text(refusal) } },
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Next),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().testTag("global-lock-password")
     )
     OutlinedTextField(
         value = confirmationInputState.value,
@@ -166,19 +174,19 @@ private fun GlobalSettingsAppLockControls(
         },
         label = { Text("確認") },
         singleLine = true,
-        isError = errorMessage != null,
-        supportingText = errorMessage?.let { message -> { Text(message) } },
+        isError = confirmation.refused || errorMessage != null,
+        supportingText = (confirmation.refusal ?: errorMessage)?.let { message -> { Text(message) } },
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Done),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth().testTag("global-lock-confirmation")
     )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End
     ) {
         Button(
-            onClick = ::submitPassword,
-            enabled = password.isNotEmpty() || confirmation.isNotEmpty()
+            onClick = { submitPassword() },
+            enabled = password.text.isNotEmpty() || confirmation.text.isNotEmpty()
         ) {
             Text(actionLabel)
         }

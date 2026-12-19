@@ -14,7 +14,7 @@ class CompatReadAloudStopSourceContractTest {
         assertTrue("onDismiss = { stopReadAloudByUser() }" in source, "the dialog's 「停止して閉じる」")
         assertTrue("stopReadAloudByUser(\"読み上げを停止しました\")" in source)
         assertTrue("readAloudCursor = toshiakiReadAloudCursorAfterStop()" in source)
-        assertTrue("stopReadAloud = ::stopReadAloudByUser," in source, "the toolbar's 読み上げ toggle")
+        assertTrue("stopReadAloud = { stopReadAloudByUser(it) }," in source, "the toolbar's 読み上げ toggle")
         assertFalse("TextButton(onClick = { stopReadAloud() }) { Text(\"停止\") }" in source)
     }
 }

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.text.canonicalCp932Character
 import kotlinx.coroutines.ensureActive
@@ -109,7 +111,7 @@ internal suspend fun buildThreadSearchTargets(
             yield()
         }
         val messagePlainText = textCache?.get(post)?.plainText
-            ?: messageHtmlToPlainText(post.messageHtml)
+            ?: messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN))
         targets += ThreadSearchTarget(
             postId = post.id,
             postIndex = index,

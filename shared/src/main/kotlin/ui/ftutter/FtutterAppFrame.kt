@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.rememberCallback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -57,7 +58,7 @@ internal fun FtutterMainFrame(
     drawerState: DrawerState,
     editBoards: ((List<BoardSummary>) -> List<BoardSummary>) -> Unit,
     saveBoards: ((List<BoardSummary>) -> List<BoardSummary>, (Boolean) -> Unit) -> Unit,
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     extensions: FtutterExtensions,
     handleBack: (Boolean, () -> Unit) -> Unit,
     history: List<ThreadHistoryEntry>,
@@ -152,7 +153,7 @@ internal fun FtutterMainFrame(
                 design = design,
                 onContentChange = { drawerContent = it; savePreference(FtutterKeys.DRAWER_CONTENT, it.stored.toString()) },
                 onFilterChange = { drawerFilter = it },
-                onRestoreClosed = ::restoreClosed,
+                onRestoreClosed = rememberCallback { -> restoreClosed() },
                 onOpen = { url ->
                     scope.launch { drawerState.close() }
                     openTabUrl(url, startAtTop = drawerContent == FtutterDrawerContent.HISTORY)
@@ -162,13 +163,13 @@ internal fun FtutterMainFrame(
                     if (drawerContent == FtutterDrawerContent.HISTORY) historyMenu = url
                     else tabDialog = url to true
                 },
-                onClose = ::closeTab,
+                onClose = rememberCallback { url: String -> closeTab(url) },
                 onToggleProtect = { url -> tabState.toggleProtect(url) },
                 historyTools = FtutterExtension.HISTORY_TOOLS in extensions,
                 privacy = preferences.ftutterBool(FtutterKeys.IS_PRIVACY, false),
                 selectionReset = drawerState.isOpen,
-                onDeleteHistory = ::deleteHistoryUrls,
-                onDeleteAllHistory = ::deleteAllHistory
+                onDeleteHistory = rememberCallback { urls: Collection<String> -> deleteHistoryUrls(urls) },
+                onDeleteAllHistory = rememberCallback { -> deleteAllHistory() }
             )
         }
     ) {
@@ -236,7 +237,7 @@ internal fun FtutterMainFrame(
                 boardsFromBottom = com.valoser.futacha.shared.ui.board.boards.boardsFromBottom(preferences),
                 boards = boards,
                 httpClient = httpClient,
-                onOpenBoard = { openCatalog(it) },
+                onOpenBoard = rememberCallback { board: BoardSummary -> openCatalog(board) },
                 onOpenSettings = { screen = FtutterScreen.Settings(FtutterScreen.Boards) },
                 onEditBoards = editBoards,
                 onSaveBoards = saveBoards,

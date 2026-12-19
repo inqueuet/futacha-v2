@@ -97,8 +97,12 @@ class CookieManagementSupportTest {
         )
         assertIs<CookieManagementContentState.Data>(dataState)
         assertEquals(listOf("may.2chan.net", "dec.2chan.net"), dataState.sections.map { it.domain })
-        assertFalse(shouldShowCookieClearAllAction(emptyList()))
-        assertTrue(shouldShowCookieClearAllAction(listOf(cookie())))
+        assertIs<CookieManagementContentState.Unreadable>(resolveCookieManagementContentState(isLoading = false, cookies = null))
+        // futacha: always offered, whatever the list shows; the frozen modes: only while cookies are listed.
+        for (listed in listOf(null, emptyList(), listOf(cookie()))) {
+            assertTrue(shouldShowCookieClearAllAction(CookieClearAll.Always, listed))
+            assertEquals(listed?.isNotEmpty() == true, shouldShowCookieClearAllAction(CookieClearAll.WhileListed, listed))
+        }
         assertEquals("削除しました: cxyl", buildCookieDeleteMessage("cxyl"))
         assertEquals("すべてのCookieを削除しました", buildCookieClearAllMessage())
     }

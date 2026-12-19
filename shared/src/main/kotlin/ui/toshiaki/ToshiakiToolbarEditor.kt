@@ -33,8 +33,8 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -44,7 +44,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Sync
@@ -178,7 +178,7 @@ fun ToshiakiToolbarEditorScreen(
                 expandedHeight = 56.dp,
                 title = { Text("ツールバー編集") },
                 navigationIcon = {
-                    IconButton(onClick = ::leaveAfterSaving) {
+                    IconButton(onClick = { leaveAfterSaving() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
                     }
                 },
@@ -367,7 +367,7 @@ private fun ToshiakiToolbarPreviewRow(
 
 internal fun toshiakiToolbarIcon(key: String): ImageVector = when (classicToolbarGlyph(key)) {
     ClassicToolbarGlyph.EDIT -> Icons.Filled.Edit
-    ClassicToolbarGlyph.SEND -> Icons.Filled.Send
+    ClassicToolbarGlyph.SEND -> Icons.AutoMirrored.Filled.Send
     ClassicToolbarGlyph.REFRESH -> Icons.Filled.Refresh
     ClassicToolbarGlyph.SEARCH -> Icons.Filled.Search
     ClassicToolbarGlyph.SORT -> Icons.AutoMirrored.Filled.Sort
@@ -391,8 +391,8 @@ internal fun toshiakiToolbarIcon(key: String): ImageVector = when (classicToolba
     ClassicToolbarGlyph.SCREEN -> ToshiakiReferenceViewerScreenIcon
     ClassicToolbarGlyph.CLOSE -> Icons.Filled.Close
     ClassicToolbarGlyph.AUTO_SCROLL -> Icons.Filled.PlayArrow
-    ClassicToolbarGlyph.PREVIOUS -> Icons.Filled.KeyboardArrowLeft
-    ClassicToolbarGlyph.NEXT -> Icons.Filled.KeyboardArrowRight
+    ClassicToolbarGlyph.PREVIOUS -> Icons.AutoMirrored.Filled.KeyboardArrowLeft
+    ClassicToolbarGlyph.NEXT -> Icons.AutoMirrored.Filled.KeyboardArrowRight
     ClassicToolbarGlyph.SHARE -> Icons.Filled.Share
     ClassicToolbarGlyph.DOWNLOAD -> Icons.Filled.Download
     ClassicToolbarGlyph.ATTACH -> Icons.Filled.Image

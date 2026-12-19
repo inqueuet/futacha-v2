@@ -3,12 +3,13 @@ package com.valoser.futacha.shared.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.valoser.futacha.shared.state.APP_LOCK_DEVICE_CREDENTIAL_MARKER
 import com.valoser.futacha.shared.state.APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY
 import com.valoser.futacha.shared.state.AppStateStore
@@ -91,6 +92,35 @@ class AppLockDeviceCredentialTest {
         compose.waitUntil(10_000) { unlocked == 1 }
         val hash = runBlocking { store.appLockPasswordHash.first() }
         assertTrue(verifyAppLockPassword("abcd1234", hash), "the new password is the lock")
+    }
+
+    /**
+     * Two pasted passwords alike in their first 256 units are not "the same": a paste past the limit is refused whole,
+     * so the field keeps what it had and nothing is set. Before, both were cut to 256 and the lock was set to the cut.
+     */
+    @Test fun aPastePastTheLimitIsRefusedWholeNotCutToMatch() {
+        val store = AppStateStore(FakePlatformStateStorage())
+        val credential = FakeCredential()
+        show(store, credential) { }
+        compose.waitUntil(5_000) { credential.asked == 1 }
+        val max = com.valoser.futacha.shared.state.APP_LOCK_PASSWORD_MAX_LENGTH
+        val start = "a".repeat(max)
+        compose.onNodeWithTag("app-lock-new-password").performTextInput(start + "x")
+        compose.onNodeWithTag("app-lock-new-password-confirm").performTextInput(start + "y")
+        // Both refused: empty, so nothing can be set.
+        compose.onNodeWithTag("app-lock-new-password-set").assertIsNotEnabled()
+        // At the limit the edit is taken as it is.
+        compose.onNodeWithTag("app-lock-new-password").performTextInput(start)
+        compose.onNodeWithTag("app-lock-new-password-confirm").performTextInput(start)
+        compose.onNodeWithTag("app-lock-new-password-set").assertIsEnabled()
+        // One more unit is refused and leaves the field as it was; the person, who cannot see the masked text, is told,
+        // and nothing is set until the field is entered again within the limit.
+        compose.onNodeWithTag("app-lock-new-password").performTextInput("z")
+        compose.onNodeWithText(com.valoser.futacha.shared.ui.maskedInputRefusal(max)).assertExists()
+        compose.onNodeWithTag("app-lock-new-password-set").assertIsNotEnabled()
+        compose.onNodeWithTag("app-lock-new-password").performTextReplacement(start)
+        compose.onNodeWithText(com.valoser.futacha.shared.ui.maskedInputRefusal(max)).assertDoesNotExist()
+        compose.onNodeWithTag("app-lock-new-password-set").assertIsEnabled()
     }
 
     @Test fun laterOpensTheAppWithTheLockOff() {

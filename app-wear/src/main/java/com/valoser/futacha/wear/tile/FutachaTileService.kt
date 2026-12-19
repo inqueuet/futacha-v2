@@ -1,5 +1,6 @@
 package com.valoser.futacha.wear.tile
 
+import com.valoser.futacha.shared.util.cutText
 import android.content.Context
 import androidx.wear.protolayout.ActionBuilders
 import androidx.wear.protolayout.DeviceParametersBuilders
@@ -43,19 +44,21 @@ import kotlinx.coroutines.withTimeoutOrNull
 class FutachaTileService : Material3TileService() {
     override suspend fun MaterialScope.tileResponse(requestParams: RequestBuilders.TileRequest): Tile =
         withContext(Dispatchers.IO) {
-            val snapshot = try {
+            // The snapshot and the clock offset inside the one time limit (2026-12-15: the offset's file was read after
+            // it). Not read in time: what is in memory, and the phone's time from what is known.
+            val read = try {
                 withTimeoutOrNull(TILE_SNAPSHOT_LOAD_TIMEOUT_MILLIS) {
-                    WatchSnapshotStore.getSnapshot(applicationContext)
+                    WatchSnapshotStore.getSnapshot(applicationContext) to WatchClockOffsetStore.phoneNowMillis(applicationContext)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 null
-            } ?: WatchSnapshotStore.observe().value
+            }
             buildFutachaTile(
-                snapshot = snapshot,
+                snapshot = read?.first ?: WatchSnapshotStore.observe().value,
                 // The phone's time as far as the watch can tell; the watch clock may be off.
-                nowMillis = WatchClockOffsetStore.phoneNowMillis(this@FutachaTileService)
+                nowMillis = read?.second ?: WatchClockOffsetStore.phoneNowMillisKnown()
             )
         }
 
@@ -92,7 +95,7 @@ private inline fun futachaTile(
     val mainText = futachaTileMainText(snapshot, nowMillis)
     val latestTitle = (activeReadAloudThread ?: snapshot?.threads?.firstOrNull())
         ?.title
-        ?.take(TILE_TITLE_MAX_CHARS)
+        ?.cutText(TILE_TITLE_MAX_CHARS)
         ?: "スマホと同期"
     val layout = layoutOf(mainText, latestTitle)
     return Tile.Builder()

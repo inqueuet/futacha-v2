@@ -140,7 +140,9 @@ dependencies {
         implementation(libs.androidx.graphics.shapes)
     }
 
+    testImplementation(testFixtures(project(":core-wearable")))
     testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotest.property)
     testImplementation(libs.kotlin.test.junit)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:${libs.versions.kotlinxCoroutines.get()}")
     testImplementation(libs.kotlinx.io.core)
@@ -218,7 +220,8 @@ val validateAiActionCatalog by tasks.registering {
 
         fun requireAndroidAppFunctionServiceDoesNotEchoDeepLinks() {
             val source = androidAppFunctionServiceFile.asFile.readText()
-            require("FutachaAiCommandBridge.enqueue" in source) {
+            // A call or a reference handed on (FutachaAiCommandBridge::enqueue): either way the bridge queues it.
+            require(Regex("""FutachaAiCommandBridge(?:\.|::)enqueue\b""").containsMatchIn(source)) {
                 "Android AppFunctionService must enqueue AI commands through FutachaAiCommandBridge"
             }
             require("""setPropertyString("deepLink"""" !in source) {
@@ -342,6 +345,13 @@ tasks.withType<com.google.devtools.ksp.gradle.KspAATask>().configureEach { usesS
 // it in CompatUpsPickerReviewTest's large JPEG (2026-12-07). The statement-log
 // tasks copy this value from testDebugUnitTest.
 tasks.withType<Test>().configureEach { maxHeapSize = "2g" }
+// The test JVM (JBR 21.0.10) crashed twice (2026-12-18 23:30 and 12-19 12:32, SIGSEGV in C2's Node::uncast while inlining
+// the method handles of Robolectric's SQLiteDatabase.rawQuery / execSQL), ending a statement-log run part way. Those
+// wrappers stay out of C2 in every test JVM: they only hand the call to Robolectric, and the crash is the JVM's, not
+// the code's (a per-site guard, recorded in docs/audit-evaluation-and-plan-2026-12-15.md, stage 16).
+tasks.withType<Test>().configureEach {
+    jvmArgs("-XX:CompileCommand=quiet", "-XX:CompileCommand=exclude,android.database.sqlite.SQLiteDatabase::*")
+}
 // 12-S7 (design 8-8): -Pfutacha.recordHistoryOnTable=true writes quality/compat-sql-log/history-on-table.tsv again
 // (HistoryOnTableStatementPinTest); without it the test compares with the pin.
 val recordHistoryOnTable = providers.gradleProperty("futacha.recordHistoryOnTable").orElse("false")
@@ -371,6 +381,12 @@ tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach
 // do not take them (their SQL timing is not fixed, as the request record notes).
 val recompositions = providers.gradleProperty("futacha.recompositions").orElse("verify")
 val recordedStepsPattern = "com.valoser.futacha.shared.ui.recomposition.*"
+// The tests the statement-log runs leave out (they are compared by their own files). Every unit run gets the list, so
+// the log's naming check (CompatSqlLogForTest) runs in the everyday runs too and knows which stores need no name.
+val outsideTheStatementLog = listOf(recordedStepsPattern, "com.valoser.futacha.shared.ui.screenshot.*")
+tasks.withType<Test>().configureEach {
+    systemProperty("futacha.compatSqlLogOutside", outsideTheStatementLog.joinToString(","))
+}
 tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
     filter { excludeTestsMatching(recordedStepsPattern) }
 }
@@ -387,12 +403,14 @@ val recordedSteps = tasks.register<Test>("recordedSteps") {
     forkEvery = 1
     filter { includeTestsMatching(recordedStepsPattern) }
     inputs.property("futacha.recompositions", recompositions)
+    // record-max keeps, for each step of the recomposition counts, the higher of the file and the run (the others verify):
+    // the counts move with the order background results arrive in, so the record is the highest of a few runs.
     when (val mode = recompositions.get()) {
-        "record", "verify" -> systemProperty("futacha.recompositions", mode)
-        else -> throw GradleException("futacha.recompositions is record or verify")
+        "record", "record-max", "verify" -> systemProperty("futacha.recompositions", mode)
+        else -> throw GradleException("futacha.recompositions is record, record-max or verify")
     }
     inputs.dir("src/test/recompositions").optional().withPathSensitivity(PathSensitivity.RELATIVE)
-    if (recompositions.get() == "record") outputs.upToDateWhen { false }
+    if (recompositions.get() != "verify") outputs.upToDateWhen { false }
 }
 tasks.named("check") { dependsOn(recordedSteps) }
 // The counts depend on the CPU being free: with every core busy, toshiaki's steps recomposed 10-40 % more in each of
@@ -461,10 +479,7 @@ listOf("compatSqlLogFramework" to "a", "compatSqlLogRoom" to "b").forEach { (tas
         maxHeapSize = unit.maxHeapSize
         val output = compatSqlLogDir.get().dir(mode).asFile
         // The step records and the whole-screen pictures are compared by their own files, not by a statement log.
-        filter {
-            excludeTestsMatching(recordedStepsPattern)
-            excludeTestsMatching("com.valoser.futacha.shared.ui.screenshot.*")
-        }
+        filter { outsideTheStatementLog.forEach(::excludeTestsMatching) }
         systemProperty("futacha.compatSqlLog", mode)
         systemProperty("futacha.compatSqlLogDir", output.absolutePath)
         outputs.dir(output)

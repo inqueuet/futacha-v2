@@ -37,6 +37,17 @@ class VoiceAssetCapacityAdmissionTest {
             assertEquals(VoiceAssetStage.FAILED, store.state.value.stage)
         } finally { FileSystem.SYSTEM.deleteRecursively(root, false) }
     }
+    @Test fun theFreeSpaceIsAskedForWithTheWholeRequirementSoTheSystemCanClearItsCacheForIt() = runBlocking {
+        val root = root()
+        FileSystem.SYSTEM.createDirectories(root)
+        val asked = mutableListOf<Long>()
+        // Free space on the platform is asked with the size the download needs (the system clears its cache for that).
+        val store = VoiceAssetStore({ root }, { required -> asked += required; 0L }, downloader = { error("no transfer") })
+        try {
+            assertFailsWith<IllegalStateException> { store.install() }
+            assertEquals(listOf(voiceAssetRequiredFreeBytes(0L)), asked)
+        } finally { FileSystem.SYSTEM.deleteRecursively(root, false) }
+    }
     @Test fun oneByteBelowTheRemainingBudgetRejectsBeforeCreatingATransportAndKeepsThePartial() = runBlocking {
         val root = root(); seed(root)
         var created = false

@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,7 +37,7 @@ internal fun FtutterThreadPane(
     countStat: (String) -> Unit,
     deleteKey: String?,
     design: FtutterDesignSettings,
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     extensions: FtutterExtensions,
     gesture: FtutterGestureSettings,
     handleBack: (Boolean, () -> Unit) -> Unit,
@@ -141,7 +142,7 @@ internal fun FtutterCatalogPane(
     commonNgOn: Boolean,
     deleteHistoryUrls: (Collection<String>) -> Unit,
     dismissHistoryRows: (List<ThreadHistoryEntry>) -> Unit,
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     extensions: FtutterExtensions,
     gesture: FtutterGestureSettings,
     history: List<ThreadHistoryEntry>,
@@ -232,19 +233,18 @@ internal fun FtutterCatalogPane(
             tabState.push(url, FtutterTabSeed(item.title.orEmpty(), item.thumbnailUrl.orEmpty(), item.replyCount))
             // 原作ではタブは履歴の中にしか無いので、履歴にも入れる（再監査M2：入れないと、次にこのモードを開いた時の整理で
             // 「履歴に無いタブ」として黙って消えた）。題名・サムネ・レス数はカタログのもの。
-            val openedAtTicket = stateStore.historyDeletionTicket()
+            val added = com.valoser.futacha.shared.ui.futaber.buildFutaberOpenHistoryEntry(
+                null, board,
+                com.valoser.futacha.shared.ui.futaber.FutaberThreadRef(
+                    board.id, item.id, item.title.orEmpty(), item.thumbnailUrl.orEmpty(), item.replyCount + 1
+                ),
+                kotlin.time.Clock.System.now().toEpochMilliseconds()
+            )
+            val request = stateStore.askHistoryOpen(added.threadId, added.boardId, added.boardUrl)
             if (historyByUrl[url] == null) launchLasting {
-                runCatching {
-                    stateStore.prependOrReplaceHistoryEntry(
-                        com.valoser.futacha.shared.ui.futaber.buildFutaberOpenHistoryEntry(
-                            null, board,
-                            com.valoser.futacha.shared.ui.futaber.FutaberThreadRef(
-                                board.id, item.id, item.title.orEmpty(), item.thumbnailUrl.orEmpty(), item.replyCount + 1
-                            ),
-                            kotlin.time.Clock.System.now().toEpochMilliseconds()
-                        ),
-                        openedAtTicket = openedAtTicket
-                    )
+                runSuspendCatchingPreservingCancellation {
+                    // Each outcome is logged by the store; the tab is added whatever was written.
+                    val _ = stateStore.prependOrReplaceHistoryEntry(added, request)
                 }.onFailure { com.valoser.futacha.shared.util.Logger.e("Ftutter", "Failed to record the added tab in the history", it) }
             }
         },

@@ -323,7 +323,8 @@ class OriginalMediaSaveIntegrationTest {
             val service = SingleMediaSaveService(f.client.http, f.output, rejectSource)
             for (source in listOf("https://may.2chan.net/b/thumb/a.jpg", "https://example.test/src/a.mp4",
                 "https://example.test/src/a.jpg")) {
-                assertTrue(service.saveMedia(source, "b", "123").isSuccess)
+                val saved = service.saveMedia(source, "b", "123")
+                assertTrue(saved.isSuccess, "$source: ${saved.exceptionOrNull()}")
             }
             f.output.writeBytes("/local/original.jpg", f.payload).getOrThrow()
             assertTrue(service.saveMedia("/local/original.jpg", "b", "123").isSuccess)

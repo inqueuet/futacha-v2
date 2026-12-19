@@ -51,4 +51,14 @@ class PlayAiFeatureInstallerTest {
     @Test fun theModuleNameIsTheFeatureProject() {
         assertEquals("feature_ai", PlayAiFeatureInstaller.MODULE)
     }
+
+    /** Failed, canceled and installed end a session; every other status is progress of it. */
+    @Test fun failedCanceledAndInstalledEndASession() {
+        val s = com.google.android.play.core.splitinstall.model.SplitInstallSessionStatus::class.java
+        val statuses = s.fields.filter { it.type == Int::class.javaPrimitiveType }.associate { it.name to it.getInt(null) }
+        assertEquals(
+            setOf("FAILED", "CANCELED", "INSTALLED"),
+            statuses.filterValues { PlayAiFeatureInstaller.isFinalSessionStatus(it) }.keys,
+        )
+    }
 }

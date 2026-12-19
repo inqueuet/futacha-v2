@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.state.openNow
+
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadViewedSnapshot
@@ -23,7 +25,7 @@ class ThreadViewedSnapshotPersistenceTest {
         val storage = FakePlatformStateStorage()
         var store = AppStateStore(storage)
         try {
-            store.prependOrReplaceHistoryEntry(entry())
+            store.openNow(entry())
             recordForegroundThreadView(store, "may", "100", listOf(post("100"), post("104")), 10)
             store.upsertHistoryEntry(entry().copy(replyCount = 900, lastConfirmedAliveEpochMillis = 100, lastVisitedEpochMillis = 100))
             assertEquals(ThreadViewedSnapshot(2, "104", 10), store.history.first().single().lastViewedSnapshot)
@@ -36,7 +38,7 @@ class ThreadViewedSnapshotPersistenceTest {
     @Test fun backgroundAndDeletedHistoryDoNotAcquireAReadRecord() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())
         try {
-            store.prependOrReplaceHistoryEntry(entry())
+            store.openNow(entry())
             recordForegroundThreadView(store, "may", "100", listOf(post("100")), 10) { false }
             assertNull(store.history.first().single().lastViewedSnapshot)
             store.clearHistory()
@@ -48,7 +50,7 @@ class ThreadViewedSnapshotPersistenceTest {
     @Test fun compatibilityBoardKeysMatchTheSameCanonicalBoardWithoutMixingBoards() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())
         try {
-            store.prependOrReplaceHistoryEntry(entry())
+            store.openNow(entry())
             recordForegroundThreadView(store, "compat-key", "100", listOf(post("100"), post("104")), 10,
                 boardUrl = "https://may.2chan.net/b/")
             assertEquals("104", store.history.first().single().lastViewedSnapshot?.lastPostId)
@@ -61,7 +63,7 @@ class ThreadViewedSnapshotPersistenceTest {
     @Test fun anOlderShorterViewDoesNotMoveTheReadBoundaryBackwards() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())
         try {
-            store.prependOrReplaceHistoryEntry(entry())
+            store.openNow(entry())
             recordForegroundThreadView(store, "may", "100", listOf(post("100"), post("104")), 10)
             recordForegroundThreadView(store, "may", "100", listOf(post("100")), 20)
             assertEquals(ThreadViewedSnapshot(2, "104", 10), store.history.first().single().lastViewedSnapshot)

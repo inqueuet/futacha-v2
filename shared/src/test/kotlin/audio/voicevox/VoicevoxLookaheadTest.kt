@@ -15,7 +15,7 @@ class VoicevoxLookaheadTest {
             override val available = true
             override val unavailableReason = ""
             override fun directory() = "/lookahead".toPath()
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack) = object : VoiceNativeSession {
                 override fun query(text: String) = "{}"
                 override fun synthesize(query: String): ByteArray { events += "make"; return ByteArray(48) }
@@ -56,7 +56,7 @@ class VoicevoxLookaheadTest {
             override val available = true
             override val unavailableReason = ""
             override fun directory() = "/lookahead".toPath()
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack) = object : VoiceNativeSession {
                 override fun query(text: String) = "{\"t\":\"" + text + "\"}"
                 override fun synthesize(query: String): ByteArray {

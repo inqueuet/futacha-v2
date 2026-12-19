@@ -147,6 +147,8 @@ data class HistoryTombstoneEntity(
     @ColumnInfo(name = "identity") val identity: String,
     @ColumnInfo(name = "deleted_at") val deletedAt: Long,
     @ColumnInfo(name = "last_visited_at") val lastVisitedAt: Long,
+    /** Version 18: the deleted row's thread URL; null in a row from before and for a board that is not a site board. */
+    @ColumnInfo(name = "thread_url") val threadUrl: String?,
 )
 
 /** Small values of the history: cleared_at (the last full clear), import_failures. */
@@ -179,6 +181,11 @@ object HistoryTables {
     const val POSITION = "history_position"
     const val SIDE_APP = "app"
     const val META_CLEARED_AT = "cleared_at"
+    /** The floor of the deletions dropped to keep the list short (PersistedHistoryTombstones.droppedBeforeMillis). */
+    const val META_DROPPED_BEFORE = "dropped_before"
+    /** The opens kept for the other mode (PersistedOtherModeOpens, as JSON), and one that could not be read, kept aside. */
+    const val META_OTHER_MODE_OPENS = "other_mode_opens"
+    const val META_OTHER_MODE_OPENS_UNREADABLE = "other_mode_opens_unreadable"
     const val META_IMPORT_FAILURES = "import_failures"
     /** room_import's source name, and history_skipped's source, for futacha's history (design 1-3). */
     const val SOURCE = "history"
@@ -226,5 +233,13 @@ object HistoryTables {
         "CREATE INDEX IF NOT EXISTS `history_entry_compat_board_idx` ON `history_entry` (`compat_board_key`)",
         "CREATE TABLE IF NOT EXISTS `history_position` (`identity` TEXT NOT NULL, `mode` TEXT NOT NULL, " +
             "`payload` TEXT NOT NULL, PRIMARY KEY(`identity`, `mode`))",
+    )
+
+    /**
+     * Version 18: a deletion keeps its thread URL beside its key, so a copy of the thread under another board id is
+     * stopped too. Rows from before have none and match by their key alone. Run by CompatSchema15.migration17To18.
+     */
+    val version18Statements = listOf(
+        "ALTER TABLE `history_tombstone` ADD COLUMN `thread_url` TEXT",
     )
 }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.replaceStoredFileOrThrow
 import com.valoser.futacha.shared.util.readTextWithin
 import android.content.Context
 import com.valoser.futacha.shared.model.BoardSummary
@@ -22,7 +23,7 @@ class BoardImportRehearsal(private val context: Context, private val directory: 
 
     private val source get() = AppBoardsSource(
         readValue = { value.takeIf(File::exists)?.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L) },
-        writeValue = { value.writeText(it) },
+        writeValue = { replaceStoredFileOrThrow(value, it.encodeToByteArray()) { "could not write boards_json" } },
         clearValue = { value.delete() },
         dataDirectory = File(directory, "data"),
         preRoomDirectory = preRoom,
@@ -33,7 +34,7 @@ class BoardImportRehearsal(private val context: Context, private val directory: 
         context.deleteDatabase(databaseName)
         directory.deleteRecursively()
         check(directory.mkdirs()) { "could not make $directory" }
-        value.writeText(boardsJson)
+        replaceStoredFileOrThrow(value, boardsJson.encodeToByteArray()) { "could not seed boards_json" }
     }
 
     /** Runs the import; [checkpoint] is called at each point (the kill process kills itself there). */

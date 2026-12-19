@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.foundation.layout.widthIn
 
 import com.valoser.futacha.shared.ui.board.postPressFeedback
@@ -101,7 +103,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -202,6 +203,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import com.valoser.futacha.shared.ui.board.aimogeSpoilerAt
 import com.valoser.futacha.shared.ui.board.toggleAimogeSpoiler
 import com.valoser.futacha.shared.ui.board.withAimogeDecorations
+import com.valoser.futacha.shared.ui.board.aimogeHiddenTextSemantics
+import com.valoser.futacha.shared.ui.board.bodyCharacterAt
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDecoration
@@ -483,8 +486,8 @@ import kotlin.math.roundToInt
 import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.classic.isCompatApuSmallMediaUrl
 
-private val toshiakiHeaderIdentityTokenRegex = Regex("(?:ID|IP):[^\\s<]+", RegexOption.IGNORE_CASE)
-private val toshiakiAppWhitespaceRegex = Regex("\\s+")
+private val toshiakiHeaderIdentityTokenRegex = Regex("(?:ID|IP):[^\\p{IsWhite_Space}<]+", RegexOption.IGNORE_CASE)
+private val toshiakiAppWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
 
 internal fun toshiakiPostQuotesOwnPost(
     post: ClassicPostSnapshot,
@@ -494,7 +497,7 @@ internal fun toshiakiPostQuotesOwnPost(
     if (post.quoteReferences.isNotEmpty()) return post.quoteReferences.any { reference ->
             reference.replyTargetPostIds.any(ownPostNos::contains)
         }
-    return post.messageHtml.toCompatPlainTextCached().lineSequence().any { line ->
+    return postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached().lineSequence().any { line ->
         val query = classicQuoteQueryForLine(line.trimStart()) ?: return@any false
         classicQuoteQueryPostNo(query)?.let { it in ownPostNos } == true
     }
@@ -511,7 +514,7 @@ internal fun toshiakiOwnPostsRepliedBy(post: ClassicPostSnapshot, ownPostNos: Se
             reference.replyTargetPostIds.filter(ownPostNos::contains)
         }
     }
-    return post.messageHtml.toCompatPlainTextCached().lineSequence().mapNotNullTo(mutableSetOf()) { line ->
+    return postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached().lineSequence().mapNotNullTo(mutableSetOf()) { line ->
         val query = classicQuoteQueryForLine(line.trimStart()) ?: return@mapNotNullTo null
         classicQuoteQueryPostNo(query)?.takeIf { it in ownPostNos }
     }
@@ -537,7 +540,7 @@ internal fun toshiakiOwnReplyIncreases(
     }
     if (counts.isEmpty()) return emptyList()
     return fetched.filter { it.postNo in counts }.map { own ->
-        val excerpt = own.messageHtml.toCompatPlainTextCached().lineSequence()
+        val excerpt = postBodyHtmlFor(own.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainTextCached().lineSequence()
             .map(String::trim).firstOrNull { it.isNotEmpty() && !it.startsWith(">") }
             .orEmpty().let { if (it.length > 40) it.toshiakiTakeChars(40) + "…" else it } // A14: never half an emoji
         ToshiakiOwnReplyIncrease(own.postNo, counts.getValue(own.postNo), excerpt)
@@ -632,7 +635,7 @@ internal fun ToshiakiPostRow(
             }
     }
     val firstQuoteQuery = remember(post.messageHtml, post.quoteReferences) {
-        post.messageHtml.toCompatPlainTextCached()
+        postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached()
             .lineSequence()
             .mapNotNull { classicQuoteQueryForPostLine(post, it) }
             .firstOrNull()
@@ -1239,7 +1242,7 @@ private fun ToshiakiMessageText(
     onUrlClick: (String) -> Unit = {},
     onQuoteClick: (String) -> Unit
 ) {
-    val message = remember(post.messageHtml) { post.messageHtml.toCompatPlainTextCached() }
+    val message = remember(post.messageHtml) { postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached() }
     val inlineLinks = remember(post.messageHtml) { classicInlineLinksCached(post.messageHtml) }
     val palette = LocalCompatibilityPalette.current
     val searchTextHighlight = palette.searchTextHighlight
@@ -1341,71 +1344,70 @@ private fun ToshiakiMessageText(
     val latestQuoteClick by rememberUpdatedState(onQuoteClick)
     val latestUrlClick by rememberUpdatedState(onUrlClick)
     val showBodyUrlMenu = com.valoser.futacha.shared.ui.rememberBodyUrlMenu(onUrlClick)
-    BasicText(
-        text = annotated,
-        style = TextStyle(
-            fontSize = fontSize.sp,
-            // BasicText does not consume MaterialTheme.typography by itself.
-            // Supplying a complete TextStyle here used to replace the custom
-            // font selected in compatibility settings with the platform font
-            // for every thread body.
-            fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
-            color = if (toshiakiPostBodyUsesAlertColor(post)) {
-                Color.Red
-            } else {
-                LocalCompatibilityPalette.current.text
-            }
-        ),
-        onTextLayout = { textLayoutResult = it },
-        modifier = Modifier
-            .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
-            .clickable(
-                onClickLabel = "引用を表示",
-                onClick = {
-                    message.lineSequence()
-                        .mapNotNull { classicQuoteQueryForPostLine(post, it) }
-                        .firstOrNull()
-                        ?.let(onQuoteClick)
-                        ?: inlineLinks.firstOrNull()?.url?.let(onUrlClick)
-                        ?: onClick()
-                }
-            )
-            // `clickable` supplies an explicit accessibility/test action. The
-            // pointer detector below remains responsible for choosing the
-            // exact annotated URL/quote under a real finger tap.
-            .pointerInput(annotated) {
-            detectTapGestures(
-                onLongPress = { position ->
-                    val offset = textLayoutResult?.getOffsetForPosition(position)
-                    val url = offset?.let { annotated.getStringAnnotations("compat_url", it, it).firstOrNull()?.item }
-                    if (url != null) showBodyUrlMenu(url) else latestLongClick()
-                },
-                onTap = { position ->
-                    val offset = textLayoutResult?.getOffsetForPosition(position) ?: return@detectTapGestures
-                    annotated.aimogeSpoilerAt(offset)?.let { index ->
-                        revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, index)
-                        return@detectTapGestures
-                    }
-                    annotated.getStringAnnotations("compat_quote", offset, offset)
-                        .firstOrNull()
-                        ?.let { latestQuoteClick(it.item) }
-                        ?: annotated.getStringAnnotations("compat_url", offset, offset)
-                            .firstOrNull()
-                            ?.let { latestUrlClick(it.item) }
-                        ?: run {
-                            // BasicText can report the caret at the end of a
-                            // glyph on some Android text engines. Recover the
-                            // complete line so a >>No link remains tappable
-                            // even when its annotation range misses that edge.
-                            classicQuoteQueryForPostLine(post, toshiakiMessageLineAtOffset(message, offset))
-                                ?.let(latestQuoteClick)
-                                ?: latestClick()
-                        }
-                }
-            )
+    // Each quote, URL and hidden run is a link of its own (the shared part): a finger, a keyboard and TalkBack each reach
+    // every one. Before, the body had one action that opened the first quote or URL, and a touch took the nearest
+    // character, so a touch in the blank space beside a short line opened the link at its end.
+    val links = com.valoser.futacha.shared.ui.board.rememberBodyLinks(annotated, TOSHIAKI_LINK_TAGS, keepEveryToshiakiLink) { link ->
+        when (link.tag) {
+            com.valoser.futacha.shared.ui.board.AIMOGE_SPOILER_TAG ->
+                link.item.toIntOrNull()?.let { revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, it) }
+            "compat_quote" -> latestQuoteClick(link.item)
+            else -> latestUrlClick(link.item)
         }
-    )
+    }
+    // A long press on a URL opens its menu; on another link it is the post's long press, as before.
+    val onLinkLongPress = com.valoser.futacha.shared.ui.board.rememberBodyLongPress(links, { textLayoutResult }, felt = false) { link ->
+        when {
+            link == null -> null
+            link.tag == "compat_url" -> { { showBodyUrlMenu(link.item) } }
+            else -> { { latestLongClick() } }
+        }
+    }
+    com.valoser.futacha.shared.ui.board.BodyLinkTouches {
+        BasicText(
+            text = links.text,
+            style = TextStyle(
+                fontSize = fontSize.sp,
+                // BasicText does not consume MaterialTheme.typography by itself.
+                // Supplying a complete TextStyle here used to replace the custom
+                // font selected in compatibility settings with the platform font
+                // for every thread body.
+                fontFamily = MaterialTheme.typography.bodyMedium.fontFamily,
+                color = if (toshiakiPostBodyUsesAlertColor(post)) {
+                    Color.Red
+                } else {
+                    LocalCompatibilityPalette.current.text
+                }
+            ),
+            onTextLayout = { textLayoutResult = it },
+            modifier = Modifier
+                .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+                .aimogeHiddenTextSemantics(annotated, revealedSpoilers) { revealedSpoilers = it }
+                // The post's own action for a keyboard and TalkBack (the links are reached one by one). The pointer detector
+                // below takes a real finger's tap off the links.
+                .clickable(onClick = { latestClick() })
+                .then(onLinkLongPress)
+                .pointerInput(message) {
+                detectTapGestures(
+                    onLongPress = { latestLongClick() },
+                    onTap = { position ->
+                        // Off the links: a quote line whose link range misses the touched character still opens its
+                        // quote (BasicText can report the caret at the end of a glyph on some Android text engines).
+                        val offset = textLayoutResult?.bodyCharacterAt(position)
+                        offset?.let { classicQuoteQueryForPostLine(post, toshiakiMessageLineAtOffset(message, it)) }
+                            ?.let(latestQuoteClick)
+                            ?: latestClick()
+                    }
+                )
+            }
+        )
+    }
 }
+
+/** The tags made into links, in the order a touch took them before (hidden text is taken first by the shared part). */
+private val TOSHIAKI_LINK_TAGS = listOf("compat_quote", "compat_url")
+
+private val keepEveryToshiakiLink: (com.valoser.futacha.shared.ui.board.BodyLink) -> Boolean = { true }
 
 /**
  * Whether the reference drawer is on screen. ModalNavigationDrawer keeps its content composed while closed; its

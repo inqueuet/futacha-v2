@@ -14,13 +14,13 @@ class CompatLegacyRestorePlanTest {
     fun legacyRestoreIsOneValidatedPayloadWithoutWorkspace() {
         val backup = ClassicLegacyBackupData(
             fileType = "keyword",
-            catalogWatchWords = listOf(ClassicLegacyScopedWord("https://may.2chan.net/b/", "Watch")),
+            catalogWatchWords = listOf(ClassicLegacyScopedWord(ClassicLegacyBoardScope.Board("https://may.2chan.net/b/"), "Watch")),
             catalogNgWords = listOf(
-                ClassicLegacyScopedWord(null, "ng"),
-                ClassicLegacyScopedWord("https://unknown.example/x/", "missing-board")
+                ClassicLegacyScopedWord(ClassicLegacyBoardScope.AllBoards, "ng"),
+                ClassicLegacyScopedWord(legacyBoardScope("https://unknown.example/x/"), "missing-board")
             ),
-            threadNgHeaders = listOf(ClassicLegacyScopedWord(null, "Header")),
-            threadNgWords = listOf(ClassicLegacyScopedWord(null, " "), ClassicLegacyScopedWord(null, "word")),
+            threadNgHeaders = listOf(ClassicLegacyScopedWord(ClassicLegacyBoardScope.AllBoards, "Header")),
+            threadNgWords = listOf(ClassicLegacyScopedWord(ClassicLegacyBoardScope.AllBoards, " "), ClassicLegacyScopedWord(ClassicLegacyBoardScope.AllBoards, "word")),
             preferences = mapOf("compat.common.commonPrivacy" to "ON"),
             catalogSort = ClassicCatalogSort.MANY
         )
@@ -60,7 +60,7 @@ class CompatLegacyRestorePlanTest {
         val existing = (1 until MAX_COMPAT_NG_RULES).mapTo(mutableSetOf()) { "id-$it" } + existingId
         val backup = ClassicLegacyBackupData(
             fileType = "keyword",
-            threadNgWords = listOf(ClassicLegacyScopedWord(null, "keep"), ClassicLegacyScopedWord(null, "new"))
+            threadNgWords = listOf(ClassicLegacyScopedWord(ClassicLegacyBoardScope.AllBoards, "keep"), ClassicLegacyScopedWord(ClassicLegacyBoardScope.AllBoards, "new"))
         )
         val plan = buildCompatLegacyRestorePlan(listOf(backup), listOf(board), emptyList(), existing, 1L)
         assertEquals(listOf(existingId), plan.backup.ngRules.map(ClassicNgRule::id))

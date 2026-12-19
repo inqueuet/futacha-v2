@@ -79,18 +79,50 @@ class WatchClockSkewTest {
         assertEquals(0L, estimateWatchClockOffsetMillis(watchSent, watchSent, phoneNow))
     }
 
+    private val learned = WatchClockReading(wallMillis = 1_700_000_000_000L, elapsedMillis = 50_000_000L, bootCount = 7)
+
+    /** The clocks [elapsed] after [learned], the wall clock moved by [jump] on top, on boot [boot]. */
+    private fun later(elapsed: Long, jump: Long = 0L, boot: Int? = 7) =
+        WatchClockReading(learned.wallMillis + elapsed + jump, learned.elapsedMillis + elapsed, boot)
+
     @Test
-    fun learnedOffsetExpiresAndIsIgnoredWhenTheWatchClockMovedBack() {
-        val watchNow = 1_700_000_000_000L
-        assertEquals(60_000L, resolveWatchClockOffsetMillis(60_000L, watchNow - 1_000L, watchNow))
-        assertEquals(
-            60_000L,
-            resolveWatchClockOffsetMillis(60_000L, watchNow - WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS, watchNow)
-        )
-        assertNull(resolveWatchClockOffsetMillis(60_000L, watchNow - WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS - 1L, watchNow))
-        assertNull(resolveWatchClockOffsetMillis(60_000L, watchNow + 1L, watchNow))
-        assertNull(resolveWatchClockOffsetMillis(null, watchNow, watchNow))
-        assertNull(resolveWatchClockOffsetMillis(60_000L, 0L, watchNow))
+    fun learnedOffsetExpiresByTheTimeSinceBoot() {
+        assertEquals(60_000L, resolveWatchClockOffsetMillis(60_000L, learned, later(1_000L)))
+        assertEquals(60_000L, resolveWatchClockOffsetMillis(60_000L, learned, later(WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS)))
+        assertNull(resolveWatchClockOffsetMillis(60_000L, learned, later(WATCH_CLOCK_OFFSET_MAX_AGE_MILLIS + 1L)))
+        assertNull(resolveWatchClockOffsetMillis(null, learned, later(0L)))
+        assertNull(resolveWatchClockOffsetMillis(60_000L, learned.copy(wallMillis = 0L), later(0L)))
+    }
+
+    @Test
+    fun aClockSetRightOrWrongInEitherDirectionMakesTheOffsetRelearned() {
+        val fiveMinutes = 5 * 60_000L
+        // The watch was 5 minutes slow and learned +5 minutes; then its own clock was set right (+5 minutes).
+        assertNull(resolveWatchClockOffsetMillis(fiveMinutes, learned, later(60_000L, jump = fiveMinutes)))
+        assertNull(resolveWatchClockOffsetMillis(fiveMinutes, learned, later(60_000L, jump = -fiveMinutes)))
+        // Small corrections (a network time sync) keep it, up to the tolerance both ways.
+        assertEquals(fiveMinutes, resolveWatchClockOffsetMillis(fiveMinutes, learned, later(60_000L, jump = WATCH_CLOCK_JUMP_TOLERANCE_MILLIS)))
+        assertEquals(fiveMinutes, resolveWatchClockOffsetMillis(fiveMinutes, learned, later(60_000L, jump = -WATCH_CLOCK_JUMP_TOLERANCE_MILLIS)))
+        assertNull(resolveWatchClockOffsetMillis(fiveMinutes, learned, later(60_000L, jump = WATCH_CLOCK_JUMP_TOLERANCE_MILLIS + 1L)))
+        // The wall clock set back before the sample: the time since boot still moved on.
+        assertNull(resolveWatchClockOffsetMillis(fiveMinutes, learned, later(1_000L, jump = -2_000L - WATCH_CLOCK_JUMP_TOLERANCE_MILLIS)))
+    }
+
+    @Test
+    fun aTimeZoneChangeKeepsTheOffsetBecauseTheWallClockIsUtc() {
+        // A time zone change moves no UTC millisecond: the reading after it is an ordinary later reading.
+        assertEquals(30_000L, resolveWatchClockOffsetMillis(30_000L, learned, later(3 * 60 * 60_000L)))
+    }
+
+    @Test
+    fun aRebootOrARecordWithoutTheTimeSinceBootIsNotTrusted() {
+        assertNull(resolveWatchClockOffsetMillis(30_000L, learned, later(60_000L, boot = 8)))
+        // After a reboot the time since boot starts again: behind the sample's even when the boot count is unknown.
+        assertNull(resolveWatchClockOffsetMillis(30_000L, learned, WatchClockReading(learned.wallMillis + 60_000L, 1_000L, null)))
+        // An unknown boot count alone is no reason to distrust: the two clocks still say it is the same boot.
+        assertEquals(30_000L, resolveWatchClockOffsetMillis(30_000L, learned.copy(bootCount = null), later(60_000L, boot = 7)))
+        // A record from before this check has no time since boot.
+        assertNull(resolveWatchClockOffsetMillis(30_000L, null, later(60_000L)))
     }
 
     @Test

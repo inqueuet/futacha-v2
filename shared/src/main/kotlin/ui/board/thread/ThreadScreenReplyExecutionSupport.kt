@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.ui.board.showPostingFailureSnackbar
 import com.valoser.futacha.shared.ui.board.stateStore
 import com.valoser.futacha.shared.ui.board.ThreadReplyDialogStateBinding
+import com.valoser.futacha.shared.ui.board.toDraftFields
 
 internal data class ThreadScreenReplySubmitDependencies(
     val replyDialogBinding: ThreadReplyDialogStateBinding,
@@ -23,9 +24,18 @@ internal data class ThreadScreenReplySubmitDependencies(
     val snackbarHostState: SnackbarHostState,
     val onOpenCookieManager: (() -> Unit)?,
     val showMessage: suspend (String) -> Unit,
-    /** True while the post request runs; the screen holds navigation meanwhile. */
-    val onSendingChanged: (Boolean) -> Unit = {}
+    /**
+     * The send in flight (what it took from the form) from just before the request starts, null once it ended; the screen
+     * holds navigation meanwhile and the draft store keeps what it took apart from later edits. No default.
+     */
+    val onSendingChanged: (com.valoser.futacha.shared.ui.board.FutachaSendAttempt?) -> Unit,
 )
+
+/** What ふたちゃ shows for a reply that was not accepted (both of its reply paths). */
+internal fun futachaReplyFailureMessage(error: Throwable): String =
+    com.valoser.futacha.shared.ui.board.postFailureMessage(error) {
+        buildThreadActionFailureMessage(failurePrefix = "返信の送信に失敗しました", error = it)
+    }
 
 internal fun handleThreadScreenReplySubmit(deps: ThreadScreenReplySubmitDependencies) {
     val submitState = deps.replyDialogBinding.currentState()
@@ -42,19 +52,20 @@ internal fun handleThreadScreenReplySubmit(deps: ThreadScreenReplySubmitDependen
     val dismissedState = submitOutcome.dismissedState ?: return
     // F-1: the あいもげ 2nd and 3rd pictures are taken now, while the reply form still shows them; the form closes
     // before the post runs.
-    val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(deps.effectiveBoardUrl)
+    val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(deps.effectiveBoardUrl, dismissedState.draft.imageData)
+    // What this send takes, fixed now: a later edit of the form (opened again while it is in flight) is a draft of its own.
+    val attempt = com.valoser.futacha.shared.ui.board.FutachaSendAttempt(dismissedState.draft.toDraftFields())
     deps.coroutineScope.launch {
         if (!checkPostingNoticeIfNeeded(deps.stateStore)) return@launch
+        // Said before the request can start (it may run at once), and taken back below if the launch was refused.
+        deps.onSendingChanged(attempt)
         val sendJob = deps.actionBindings.launch(
             successMessage = "返信を送信しました",
             failurePrefix = "返信の送信に失敗しました",
             onFailure = { error ->
                 showPostingFailureSnackbar(
                     snackbarHostState = deps.snackbarHostState,
-                    message = buildThreadActionFailureMessage(
-                        failurePrefix = "返信の送信に失敗しました",
-                        error = error
-                    ),
+                    message = futachaReplyFailureMessage(error),
                     error = error,
                     onOpenCookieManager = deps.onOpenCookieManager
                 )
@@ -79,15 +90,17 @@ internal fun handleThreadScreenReplySubmit(deps: ThreadScreenReplySubmitDependen
                     callbacks = deps.threadReplyActionCallbacks
                 )
             }
-        } ?: return@launch
-        // Another action in progress: the launch above was refused, so the dialog (and its draft) stays open.
-        deps.replyDialogBinding.setState(dismissedState)
-        submitOutcome.normalizedPassword?.let { deps.updateLastUsedDeleteKey(it) }
-        deps.onSendingChanged(true)
+        } ?: run {
+            // Another action in progress: the launch above was refused, so the dialog (and its draft) stays open.
+            deps.onSendingChanged(null)
+            return@launch
+        }
         try {
+            deps.replyDialogBinding.setState(dismissedState)
+            submitOutcome.normalizedPassword?.let { deps.updateLastUsedDeleteKey(it) }
             sendJob.join()
         } finally {
-            deps.onSendingChanged(false)
+            deps.onSendingChanged(null)
         }
     }
 }

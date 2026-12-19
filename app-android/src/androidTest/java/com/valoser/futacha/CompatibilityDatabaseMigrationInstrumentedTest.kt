@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.classic.CatalogDroppedTracking
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.classic.ClassicSharedTabView
 import android.content.Context
@@ -866,7 +867,7 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         openStore = migrated
         migrated.initialize()
         assertEquals(listOf(boardKey), migrated.boards.first().map { it.key })
-        val queued = migrated.enqueueArchiveReport("https://may.2chan.net/b/res/123.htm", 1_000L)
+        val queued = migrated.noteViewed("https://may.2chan.net/b/res/123.htm", 1_000L)
         assertTrue(queued.inserted)
         assertEquals(1, migrated.archiveReportOutboxStats().total)
         migrated.closeForTest()
@@ -939,15 +940,14 @@ class CompatibilityDatabaseMigrationInstrumentedTest {
         assertTrue(
             migrated.saveCatalogSnapshot(
                 ClassicCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG, 1L, 1_000L, listOf(item("1"))),
-                trackDropped = true
-            )
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 1, probedGoneThreadIds = emptySet())
+            ).isSaved()
         )
         assertTrue(
             migrated.saveCatalogSnapshot(
                 ClassicCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG, 2L, 2_000L, listOf(item("2"))),
-                trackDropped = true,
-                requestedThreadCount = 2
-            )
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 2, probedGoneThreadIds = emptySet())
+            ).isSaved()
         )
         assertEquals("1", migrated.loadDroppedCatalogItems(boardKey).single().item.id)
         migrated.closeForTest()
@@ -1078,3 +1078,13 @@ private fun SQLiteDatabase.schemaSignature(): List<String> = rawQuery(
 private fun String.normalizedSql(): String = trim()
     .replace(Regex("\\s+"), " ")
     .replace(" IF NOT EXISTS ", " ", ignoreCase = true)
+
+/** Notes [url] as a view with the archive reports' switch on: the switch is turned on (when not yet) and its ticket taken. */
+private suspend fun com.valoser.futacha.shared.classic.ClassicStore.noteViewed(
+    url: String,
+    nowEpochMillis: Long,
+): com.valoser.futacha.shared.classic.ArchiveReportEnqueueResult {
+    val key = com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+    if (loadPreference(key) != "ON") savePreference(key, "ON")
+    return enqueueArchiveReport(url, nowEpochMillis, checkNotNull(archiveReportTicket()))
+}

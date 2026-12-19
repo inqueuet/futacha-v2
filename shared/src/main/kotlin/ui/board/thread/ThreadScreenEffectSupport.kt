@@ -414,6 +414,8 @@ internal fun ThreadInitialScrollRestoreEffect(
         // has installed its actual items. Wait for the real layout instead of
         // treating a pre-layout scrollToItem failure as a completed restore.
         var restored = false
+        // Three tries 16 ms apart while the position is restored, then it ends: no repeating work.
+        @Suppress("ScreenLoopWhileStopped")
         for (attempt in 0 until 3) {
             val actualTotalItems = snapshotFlow { lazyListState.layoutInfo.totalItemsCount }
                 .first { it > 0 }

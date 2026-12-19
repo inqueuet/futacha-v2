@@ -99,7 +99,7 @@ class SharedRestoredBoardsInstrumentedTest {
                         com.valoser.futacha.shared.classic.ClassicLegacyBackupData(
                             fileType = "keyword",
                             boards = listOf(com.valoser.futacha.shared.classic.ClassicLegacyBoardRecord("img", imgUrl, imgUrl, 0)),
-                            catalogNgWords = listOf(com.valoser.futacha.shared.classic.ClassicLegacyScopedWord(imgUrl, "荒らし"))
+                            catalogNgWords = listOf(com.valoser.futacha.shared.classic.ClassicLegacyScopedWord(com.valoser.futacha.shared.classic.ClassicLegacyBoardScope.Board(imgUrl), "荒らし"))
                         )
                     ),
                     compat.boards.first()

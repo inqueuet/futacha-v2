@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.board.thread
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.ThreadPage
-import com.valoser.futacha.shared.service.toThreadPage
+import com.valoser.futacha.shared.service.toThreadPageWithFiles
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.repository.IMPORTED_HISTORY_DIRECTORY
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -137,10 +137,14 @@ internal fun buildOfflineMetadataNotFoundLogMessage(
     return "Offline metadata not found for threadId=$threadId boardIdCandidates=$boardIdCandidates"
 }
 
-/** A locally stored thread body and when it was stored/fetched. */
+/**
+ * A locally stored thread body and when it was stored/fetched. A saved copy also has, for each original address it
+ * saved a file of, that file ([savedFileByOriginalUrl]); a shared snapshot has none.
+ */
 internal data class OfflineThreadPageCandidate(
     val page: ThreadPage,
-    val storedAtEpochMillis: Long
+    val storedAtEpochMillis: Long,
+    val savedFileByOriginalUrl: Map<String, String>
 )
 
 /**
@@ -174,13 +178,15 @@ internal suspend fun loadNewestOfflineThreadPageCandidate(
     }
     val source = bestSource ?: return null
     val metadata = bestMetadata ?: return null
+    val saved = metadata.toThreadPageWithFiles(
+        fileSystem = fileSystem,
+        baseDirectory = source.baseDirectory,
+        baseSaveLocation = source.baseSaveLocation
+    )
     return OfflineThreadPageCandidate(
-        page = metadata.toThreadPage(
-            fileSystem = fileSystem,
-            baseDirectory = source.baseDirectory,
-            baseSaveLocation = source.baseSaveLocation
-        ),
-        storedAtEpochMillis = metadata.savedAt
+        page = saved.page,
+        storedAtEpochMillis = metadata.savedAt,
+        savedFileByOriginalUrl = saved.savedFileByOriginalUrl
     )
 }
 
@@ -191,25 +197,28 @@ internal fun chooseNewestOfflineThreadPage(
 ): ThreadPage? = when {
     saved == null -> shared?.page
     shared == null -> saved.page
-    shared.storedAtEpochMillis > saved.storedAtEpochMillis -> withSavedMedia(shared.page, saved.page)
+    shared.storedAtEpochMillis > saved.storedAtEpochMillis -> withSavedMedia(shared.page, saved.savedFileByOriginalUrl)
     else -> saved.page
 }
 
 /**
- * The newer shared snapshot's text with the saved copy's pictures (audit M18): the snapshot keeps the pictures' web
- * addresses, the saved copy the files it downloaded, so offline the snapshot alone showed no pictures for posts the saved
- * copy has. A post only in the snapshot keeps its addresses.
+ * The newer shared snapshot with the saved copy's files for the addresses it shows: the snapshot keeps the web
+ * addresses, the saved copy the files it downloaded, so offline the snapshot alone showed no pictures. Only an address
+ * the newer copy still has takes a file, every file of a post (the 2nd and 3rd too): a post the newer copy shows deleted
+ * or without its picture gets nothing back from the older save, and a post only in the snapshot keeps its addresses.
  */
-private fun withSavedMedia(newer: ThreadPage, saved: ThreadPage): ThreadPage {
-    val savedById = saved.posts.associateBy { it.id }
+private fun withSavedMedia(newer: ThreadPage, savedFileByOriginalUrl: Map<String, String>): ThreadPage {
+    if (savedFileByOriginalUrl.isEmpty()) return newer
+    fun local(url: String?): String? = url?.let { savedFileByOriginalUrl[it] ?: it }
     var changed = false
     val posts = newer.posts.map { post ->
-        val local = savedById[post.id]
-        if (local == null || (local.imageUrl == null && local.thumbnailUrl == null)) post else {
-            val merged = post.copy(imageUrl = local.imageUrl ?: post.imageUrl, thumbnailUrl = local.thumbnailUrl ?: post.thumbnailUrl)
-            if (merged != post) changed = true
-            merged
-        }
+        val merged = post.copy(
+            imageUrl = local(post.imageUrl),
+            thumbnailUrl = local(post.thumbnailUrl),
+            attachments = post.attachments.map { it.copy(url = savedFileByOriginalUrl[it.url] ?: it.url, thumbnailUrl = local(it.thumbnailUrl)) }
+        )
+        if (merged != post) changed = true
+        merged
     }
     return if (changed) newer.copy(posts = posts) else newer
 }

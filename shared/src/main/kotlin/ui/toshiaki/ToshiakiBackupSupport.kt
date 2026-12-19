@@ -6,6 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.readBytesWithin
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
@@ -66,8 +67,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
@@ -79,15 +78,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.AlertDialog
@@ -188,6 +182,7 @@ import com.valoser.futacha.shared.classic.ClassicToolbarItem
 import com.valoser.futacha.shared.classic.ClassicToolbarSurface
 import com.valoser.futacha.shared.classic.CLASSIC_REFERENCE_HELP_TITLE
 import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.ClassicLegacyBoardScope
 import com.valoser.futacha.shared.classic.ClassicLegacyScopedWord
 import com.valoser.futacha.shared.classic.ClassicLegacyBackupData
 import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
@@ -318,6 +313,7 @@ internal fun toshiakiBackupSuccessMessage(
 
 internal fun toshiakiBackupFailureMessage(kind: String, error: Throwable): String = when {
     kind == "save_settings" || kind == "save_ng" -> "書き込みエラーです"
+    error is com.valoser.futacha.shared.classic.ClassicRestoreRefusedException -> error.message.orEmpty()
     error is IllegalArgumentException || error is SerializationException -> "ファイルの形式が不明です"
     error.message.orEmpty().contains("ファイルシステム") ||
         error.message.orEmpty().contains("read", ignoreCase = true) ->
@@ -373,7 +369,7 @@ internal suspend fun importCompatLegacyBackupData(
     val legacyBoards = backups.flatMap { it.boards }.distinctBy { it.canonicalUrl }.map { legacyBoard ->
         ClassicBoard(
             key = compatBoardKey(legacyBoard.canonicalUrl),
-            name = legacyBoard.name.take(200),
+            name = legacyBoard.name.cutText(200),
             canonicalUrl = legacyBoard.canonicalUrl,
             originalUrl = legacyBoard.originalUrl,
             sortOrder = legacyBoard.sortOrder
@@ -405,15 +401,43 @@ internal suspend fun importCompatLegacyBackupData(
     val settingCount = backups.filter { it.fileType == "setting" }.sumOf { it.preferences.size }
     val watchCount = backups.sumOf { it.catalogWatchWords.size }
     return "旧版バックアップを復元しました（設定${settingCount}件、監視${watchCount}件、" +
-        "抽出${plan.catalogExtractCount}件、カタログNG${plan.catalogNgCount}件、スレNG${plan.threadNgCount}件）"
+        "抽出${plan.catalogExtractCount}件、カタログNG${plan.catalogNgCount}件、スレNG${plan.threadNgCount}件${plan.notTaken.told()}）"
 }
 
 internal data class ToshiakiLegacyRestorePlan(
     val backup: ClassicSettingsBackup,
     val catalogExtractCount: Int,
     val catalogNgCount: Int,
-    val threadNgCount: Int
+    val threadNgCount: Int,
+    /** The words not taken because of their board, by reason; told to the person with the counts. */
+    val notTaken: ToshiakiLegacyNotTaken,
 )
+
+/**
+ * Legacy words left out because taking them would put them where the old app did not: a board that cannot be read
+ * (never all boards), a board not in the list, and a thread NG word kept for one board (thread NG words apply to every
+ * board here, so taking it would widen it).
+ */
+internal data class ToshiakiLegacyNotTaken(
+    val unreadableBoard: Int,
+    val boardNotListed: Int,
+    val threadNgForOneBoard: Int,
+    /**
+     * Settings and list entries whose value is not one this app allows (a fraction, a negative, an unknown choice, a
+     * list that is not a list): not taken, and the current stays.
+     */
+    val unreadableSettings: Int,
+) {
+    val total: Int get() = unreadableBoard + boardNotListed + threadNgForOneBoard + unreadableSettings
+
+    /** The words for the person, or "" when nothing was left out. */
+    fun told(): String = if (total == 0) "" else buildList {
+        if (unreadableBoard > 0) add("板が読めない物${unreadableBoard}件")
+        if (boardNotListed > 0) add("今の板一覧に無い板の物${boardNotListed}件")
+        if (threadNgForOneBoard > 0) add("1 つの板だけのスレNG${threadNgForOneBoard}件（この版では全板になるため）")
+        if (unreadableSettings > 0) add("読めない設定や項目${unreadableSettings}件（今の設定のまま）")
+    }.joinToString("、", prefix = "。入れなかった物：")
+}
 
 /**
  * Pure conversion of legacy backups into one validated settings payload.
@@ -433,7 +457,7 @@ internal fun buildCompatLegacyRestorePlan(
     val catalogExtractRules = buildCompatLegacyCatalogExtractRules(backups, availableBoards, nowEpochMillis)
     val catalogNgRules = backups.flatMap { it.catalogNgWords }.flatMap { entry ->
         val value = entry.legacyRuleValue() ?: return@flatMap emptyList()
-        legacyCatalogRuleScopes(entry.boardUrl, availableBoards).map { boardKey ->
+        legacyCatalogRuleScopes(entry.scope, availableBoards).map { boardKey ->
             ClassicNgRule(
                 id = classicNgRuleId(ClassicNgKind.CATALOG_IGNORE, boardKey, value, entry.isRegex),
                 kind = ClassicNgKind.CATALOG_IGNORE,
@@ -444,11 +468,11 @@ internal fun buildCompatLegacyRestorePlan(
             )
         }
     }
-    // The old database allowed a thread NG rule to be attached to a board,
-    // while the compatibility model attaches thread rules to tabs. A global
-    // rule is the only lossless choice during import and behaves like the old
-    // app until the user narrows it from the NG dialog.
+    // The old database allowed a thread NG rule to be attached to a board, while the compatibility model attaches
+    // thread rules to tabs or to every board. A word kept for one board would hide posts on every board here, so only
+    // the words for every board are taken; the others are counted and told (never widened).
     fun threadRules(entries: List<ClassicLegacyScopedWord>, kind: ClassicNgKind) = entries.mapNotNull { entry ->
+        if (entry.scope != ClassicLegacyBoardScope.AllBoards) return@mapNotNull null
         val value = entry.legacyRuleValue() ?: return@mapNotNull null
         ClassicNgRule(
             id = classicNgRuleId(kind, "*", value, entry.isRegex),
@@ -512,11 +536,22 @@ internal fun buildCompatLegacyRestorePlan(
         toolbars = toolbars
     )
     validateCompatSettingsBackup(backup)
+    val catalogWords = backups.flatMap { it.catalogWatchWords + it.catalogNgWords }.filter { it.legacyRuleValue() != null }
+    val threadWords = backups.flatMap { it.threadNgHeaders + it.threadNgWords }.filter { it.legacyRuleValue() != null }
     return ToshiakiLegacyRestorePlan(
         backup = backup,
         catalogExtractCount = acceptedExtract.size,
         catalogNgCount = acceptedCatalogNg.size,
-        threadNgCount = acceptedThreadNg.size
+        threadNgCount = acceptedThreadNg.size,
+        notTaken = ToshiakiLegacyNotTaken(
+            unreadableBoard = (catalogWords + threadWords).count { it.scope is ClassicLegacyBoardScope.Unreadable },
+            boardNotListed = catalogWords.count { entry ->
+                val scope = entry.scope
+                scope is ClassicLegacyBoardScope.Board && legacyCatalogScopes(scope, availableBoards).isEmpty()
+            },
+            threadNgForOneBoard = threadWords.count { it.scope is ClassicLegacyBoardScope.Board },
+            unreadableSettings = backups.sumOf { it.refusedSettings.size },
+        ),
     )
 }
 
@@ -569,16 +604,15 @@ internal suspend fun FileSystem.readCompatBackupTextWithLimit(
     return bytes.decodeToString()
 }
 
-private fun legacyCatalogScopes(boardUrl: String?, boards: List<ClassicBoard>): List<String> =
-    if (boardUrl == null) {
-        boards.map(ClassicBoard::key)
-    } else {
-        val canonical = canonicalizeBoardUrl(boardUrl) ?: return emptyList()
-        boards.filter { canonicalizeBoardUrl(it.canonicalUrl) == canonical }.map(ClassicBoard::key)
-    }
+private fun legacyCatalogScopes(scope: ClassicLegacyBoardScope.Board, boards: List<ClassicBoard>): List<String> =
+    boards.filter { canonicalizeBoardUrl(it.canonicalUrl) == scope.canonicalUrl }.map(ClassicBoard::key)
 
-private fun legacyCatalogRuleScopes(boardUrl: String?, boards: List<ClassicBoard>): List<String> =
-    if (boardUrl == null) listOf("*") else legacyCatalogScopes(boardUrl, boards)
+/** Where a legacy catalog word goes: every board only for `allboard`; nowhere for a board not read or not listed. */
+private fun legacyCatalogRuleScopes(scope: ClassicLegacyBoardScope, boards: List<ClassicBoard>): List<String> = when (scope) {
+    ClassicLegacyBoardScope.AllBoards -> listOf("*")
+    is ClassicLegacyBoardScope.Board -> legacyCatalogScopes(scope, boards)
+    is ClassicLegacyBoardScope.Unreadable -> emptyList()
+}
 
 /** Builds only scoped rules; legacy CatalogExtract data is never a global preference. */
 internal fun buildCompatLegacyCatalogExtractRules(
@@ -588,7 +622,7 @@ internal fun buildCompatLegacyCatalogExtractRules(
 ): List<ClassicNgRule> = backups.flatMap { backup ->
     backup.catalogWatchWords.flatMap entryLoop@ { entry ->
         val value = entry.legacyRuleValue() ?: return@entryLoop emptyList()
-        legacyCatalogRuleScopes(entry.boardUrl, boards).map { scopeKey ->
+        legacyCatalogRuleScopes(entry.scope, boards).map { scopeKey ->
             ClassicNgRule(
                 id = classicNgRuleId(ClassicNgKind.CATALOG_EXTRACT, scopeKey, value, entry.isRegex),
                 kind = ClassicNgKind.CATALOG_EXTRACT,

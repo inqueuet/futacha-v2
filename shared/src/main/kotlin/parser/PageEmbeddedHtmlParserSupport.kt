@@ -20,11 +20,11 @@ internal object PageEmbeddedHtmlParserSupport {
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val widthAttrRegex = Regex(
-        pattern = "width\\s*=\\s*['\"]?(\\d+)['\"]?",
+        pattern = "width\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val heightAttrRegex = Regex(
-        pattern = "height\\s*=\\s*['\"]?(\\d+)['\"]?",
+        pattern = "height\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
 

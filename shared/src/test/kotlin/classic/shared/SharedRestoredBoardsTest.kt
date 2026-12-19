@@ -116,7 +116,7 @@ class SharedRestoredBoardsTest {
                         ClassicLegacyBackupData(
                             fileType = "keyword",
                             boards = listOf(ClassicLegacyBoardRecord(img.name, "https://img.2chan.net/b/", img.url, 0)),
-                            catalogNgWords = listOf(ClassicLegacyScopedWord("https://img.2chan.net/b/", "荒らし"))
+                            catalogNgWords = listOf(ClassicLegacyScopedWord(com.valoser.futacha.shared.classic.ClassicLegacyBoardScope.Board("https://img.2chan.net/b/"), "荒らし"))
                         )
                     ),
                     compat.boards.first()

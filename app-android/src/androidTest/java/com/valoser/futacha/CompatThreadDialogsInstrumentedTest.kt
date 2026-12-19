@@ -53,7 +53,7 @@ class CompatThreadDialogsInstrumentedTest {
             store.openTab(ClassicTab(key = tabKey, canonicalUrl = url, originalUrl = url, boardKey = boardKey,
                 boardName = "検証", threadNo = "100", title = "スレ本文", replyCount = 1,
                 insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1, snapshotRevision = 1))
-            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
+            store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey = tabKey, revision = 1, fetchedAtEpochMillis = 1,
                 posts = listOf(
                     ClassicPostSnapshot(0, "100", timestamp = "", messageHtml = "スレ本文",
                         imageUrl = imageUrl, thumbnailUrl = "https://may.2chan.net/b/thumb/100s.jpg"),

@@ -65,7 +65,12 @@ class MediaFolderSaveInstrumentedTest {
             val large = measure(40)
             val withoutBatch = measure(40, batch = false)
             assertTrue("Queries must scale with file count: $small -> $large", large.first < small.first * 3)
-            assertTrue("Folder entry points must share their index: $large vs $withoutBatch", large.first * 2 < withoutBatch.first)
+            // The batch lists each folder once; without it every file lists its folder again. Judged by the listings:
+            // since a file outside a batch is found by one filtered listing instead of asking every child's name (the
+            // queries without a batch went from 1580 to 560 for 40 files), the queries alone no longer tell them apart.
+            assertTrue("Folder entry points must share their index: $large vs $withoutBatch", large.second * 2 < withoutBatch.second)
+            // About 9 provider queries a file (362 for 40); before the queries that throw on failure, 482 (12 a file).
+            assertTrue("More provider queries a file than before: $large", large.first <= 10 * 40)
             // One initial listing per folder, plus one fresh collision check per rename.
             assertTrue("Unexpected repeated folder scans: $large", large.second <= 43)
         }

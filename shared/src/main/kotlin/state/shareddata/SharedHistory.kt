@@ -3,18 +3,20 @@ package com.valoser.futacha.shared.state.shareddata
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.classic.classicHistorySharedMetadata
 import com.valoser.futacha.shared.classic.mergeCompatibilityHistory
-import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
+import com.valoser.futacha.shared.model.historyThreadUrl
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 
 /**
@@ -34,6 +36,28 @@ import kotlinx.coroutines.launch
  *
  * A failed pass is told through [onFailure]; the next change is copied as usual.
  */
+/**
+ * Applies the opens kept for としあき(仮)'s store: for each whose row this history holds now, its deletion there is
+ * forgotten and the rows copied; then every one read is acknowledged (one whose row is gone, as after a failed write, is
+ * dropped). A failure leaves them kept, for the next notice or start. Throws what failed (cancellation goes on).
+ */
+internal suspend fun applyOtherModeOpens(
+    stateStore: AppStateStore,
+    forgetDeletions: suspend (Collection<String>) -> Unit,
+    copyRows: suspend (List<ThreadHistoryEntry>) -> Unit,
+) {
+    val kept = stateStore.otherModeOpens().getOrThrow()
+    if (kept.isEmpty()) return
+    val history = stateStore.readHistory()
+    val held = history.mapNotNullTo(HashSet()) { it.historyThreadUrl() }
+    val urls = kept.map { it.threadUrl }.filterTo(LinkedHashSet()) { it in held }
+    if (urls.isNotEmpty()) {
+        forgetDeletions(urls)
+        copyRows(history)
+    }
+    stateStore.otherModeOpensApplied(kept).getOrThrow()
+}
+
 @OptIn(FlowPreview::class)
 suspend fun synchronizeSharedHistory(
     stateStore: AppStateStore,
@@ -60,12 +84,13 @@ suspend fun synchronizeSharedHistory(
     launch {
         // A row opened or brought in on purpose forgets its deletion in としあき(仮)'s store too (plan 1-5), then is copied
         // there at once: the times alone failed after a clock was set back, and the copy below waits for a change.
-        stateStore.historyOpens.collect { entries ->
+        // The notice only wakes it: what to apply is the kept list, read at the start too (opens made before this listens,
+        // past the notice queue's size, before a restart, or whose apply failed are all in it).
+        stateStore.historyOpens.onSubscription { emit(emptyList()) }.conflate().collect {
             pass("opened history") {
-                val urls = entries.mapNotNullTo(LinkedHashSet()) { it.toCompatHistoryEntry()?.canonicalUrl }
-                if (urls.isEmpty()) return@pass
-                compatibilityStore.forgetHistoryTombstones(urls)
-                compatibilityStore.importModernHistory(stateStore.readHistory())
+                applyOtherModeOpens(stateStore, compatibilityStore::forgetHistoryTombstones) { rows ->
+                    val _ = compatibilityStore.importModernHistory(rows) // the count of rows copied; nothing to do with it
+                }
             }
         }
     }

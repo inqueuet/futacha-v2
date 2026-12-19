@@ -94,7 +94,7 @@ private fun OutsideCall.readPickedImage(
             } else null
         }?.takeIf { it.isNotBlank() } ?: run {
             val extension = android.webkit.MimeTypeMap.getSingleton()
-                .getExtensionFromMimeType(context.contentResolver.getType(uri).orEmpty())
+                .getExtensionFromMimeType(type(context.contentResolver, uri).orEmpty())
             if (extension.isNullOrBlank()) "attachment" else "attachment.$extension"
         }
 

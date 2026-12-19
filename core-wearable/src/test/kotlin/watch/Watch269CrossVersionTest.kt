@@ -153,12 +153,12 @@ class Watch269CrossVersionTest {
      */
     @Test
     fun a269PhoneReadsWhatThisWatchSends() {
-        for (type in WatchCommandType.entries) {
+        for (type in WatchCommandType.entries.filter { it.readByEveryPhone }) {
             val sent = WatchCommand(type, "may-b", "https://may.2chan.net/b/", "1", "c-$type", WATCH_PROTOCOL_VERSION)
             val old = json.decodeFromString(Old269Command.serializer(), json.encodeToString(WatchCommand.serializer(), sent))
             assertEquals(Old269Command(Old269CommandType.valueOf(type.name), "may-b", "https://may.2chan.net/b/", "1", "c-$type"), old)
         }
-        assertEquals(WatchCommandType.entries.map { it.name }, Old269CommandType.entries.map { it.name })
+        assertEquals(WatchCommandType.entries.filter { it.readByEveryPhone }.map { it.name }, Old269CommandType.entries.map { it.name })
 
         val request = encodeWatchClockRequestPayload(1_700_000_000_150L)
         assertEquals("1700000000150;$WATCH_PROTOCOL_VERSION", request.decodeToString())

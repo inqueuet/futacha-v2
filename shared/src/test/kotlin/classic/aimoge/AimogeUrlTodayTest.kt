@@ -83,7 +83,13 @@ class AimogeUrlTodayTest {
              "arrThreadIgnoreList":[],"arrThreadIgnoreOnlyList":[]}
         """.trimIndent()
         val words = decodeCompatLegacyBackup(Base64.encode(keyword.encodeToByteArray())).catalogWatchWords
-        assertEquals(listOf<String?>(null), words.map { it.boardUrl })
+        // The あいもげ board is not a board here: its word is not read as a board, and never goes to every board.
+        assertEquals(
+            listOf<com.valoser.futacha.shared.classic.ClassicLegacyBoardScope>(
+                com.valoser.futacha.shared.classic.ClassicLegacyBoardScope.Unreadable("https://nijiurachan.net/b/aimoge/")
+            ),
+            words.map { it.scope }
+        )
     }
 
     @Test

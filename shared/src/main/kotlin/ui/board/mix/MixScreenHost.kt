@@ -9,6 +9,9 @@ import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.board.fileSystem
 import com.valoser.futacha.shared.ui.board.httpClient
 import com.valoser.futacha.shared.ui.board.stateStore
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 internal val LocalHasExistingMix = staticCompositionLocalOf { false }
 
@@ -19,6 +22,49 @@ internal fun mixOfferable(boardUrls: List<String>, definitions: String? = null):
 internal fun mixDefinitionsOnRead(raw: String?): List<MixDefinition> = when (val loaded = decodeMixDefinitions(raw)) {
     is MixLoadResult.Ok -> loaded.mixes
     is MixLoadResult.ReadOnly -> loaded.mixes
+}
+
+/** The last saved list read and what it decoded to: a list unchanged since is not decoded again. */
+internal class MixDefinitionsDecoded(private val decode: (String?) -> List<MixDefinition>) {
+    private var read: String? = null
+    private var mixes: List<MixDefinition>? = null
+
+    suspend fun of(raw: String?): List<MixDefinition> {
+        mixes?.takeIf { raw == read }?.let { return it }
+        val decoded = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { decode(raw) }
+        read = raw
+        mixes = decoded
+        return decoded
+    }
+}
+
+private data class MixListRead(val loaded: Boolean, val raw: String?)
+
+/**
+ * The saved MIX list, null until the store has loaded. Only its own key is followed, it is decoded on the parsing
+ * threads, and only while the screen is shown (started). Before, every settings change decoded it again on the main
+ * thread, also while the screen was stopped. A list unchanged since the last decode is not decoded again when the
+ * screen comes back; the list shown stays as it was while the screen is stopped.
+ */
+@Composable
+internal fun rememberMixDefinitionsWhileShown(store: ClassicStore): List<MixDefinition>? =
+    rememberMixDefinitionsWhileShown(store.isLoaded, store.preferences)
+
+@Composable
+internal fun rememberMixDefinitionsWhileShown(
+    isLoaded: kotlinx.coroutines.flow.Flow<Boolean>,
+    preferences: kotlinx.coroutines.flow.Flow<Map<String, String>>,
+    decode: (String?) -> List<MixDefinition> = ::mixDefinitionsOnRead,
+): List<MixDefinition>? {
+    val shown by com.valoser.futacha.shared.ui.rememberScreenShown()
+    val decoded = remember(isLoaded, preferences) { MixDefinitionsDecoded(decode) }
+    val definitions by produceState<List<MixDefinition>?>(null, isLoaded, preferences, shown, decoded) {
+        if (!shown) return@produceState
+        kotlinx.coroutines.flow.combine(isLoaded, preferences.map { it[MIX_DEFINITIONS_KEY] }) { loaded, raw -> MixListRead(loaded, raw) }
+            .distinctUntilChanged()
+            .collectLatest { read -> value = if (read.loaded) decoded.of(read.raw) else null }
+    }
+    return definitions
 }
 
 internal sealed interface MixOpenResult {
@@ -46,9 +92,8 @@ internal suspend fun firstMixIdOrCreate(store: ClassicStore, boardUrls: List<Str
     if (members.size < 2) return MixOpenResult.Refused("板を2つ以上登録してください")
     if (!confirmMembers(members)) return MixOpenResult.Cancelled
     return when (val created = mixStore.create("まとめ", members, MixOrderKind.ALTERNATE, nowMillis)) {
-        is MixWriteResult.Refused -> MixOpenResult.Refused(created.message)
-        MixWriteResult.Ok -> (mixStore.load() as? MixLoadResult.Ok)?.mixes?.firstOrNull()?.let { MixOpenResult.Opened(it.id) }
-            ?: MixOpenResult.Refused("まとめカタログを読み込めませんでした")
+        is MixCreateResult.Refused -> MixOpenResult.Refused(created.message)
+        is MixCreateResult.Created -> MixOpenResult.Opened(created.id)
     }
 }
 
@@ -77,11 +122,7 @@ internal fun MixScreenHost(
         LaunchedEffect(mixId) { onExit() }
         return
     }
-    val definitions by produceState<List<MixDefinition>?>(null, store) {
-        kotlinx.coroutines.flow.combine(store.isLoaded, store.preferences) { loaded, prefs ->
-            if (!loaded) null else mixDefinitionsOnRead(prefs[MIX_DEFINITIONS_KEY])
-        }.collect { value = it }
-    }
+    val definitions = rememberMixDefinitionsWhileShown(store)
     val definition = definitions?.firstOrNull { it.id == mixId }
     if (definitions != null && definition == null) {
         LaunchedEffect(mixId) { onExit(); onUnavailable("まとめカタログが見つからないため、閉じました") }

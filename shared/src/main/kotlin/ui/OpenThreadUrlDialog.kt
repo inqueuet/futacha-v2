@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
+import com.valoser.futacha.shared.util.BoundedSavedText
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
@@ -15,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.valoser.futacha.shared.util.fieldEdit
 
 /**
  * The board list's 「URLから開く」 in ふたちゃ and としあき(仮) (may 1449258130: a thread the catalog does not show, such as
@@ -24,13 +28,13 @@ import androidx.compose.ui.platform.testTag
 @Composable
 fun OpenThreadUrlDialog(onDismiss: () -> Unit) {
     val clipboard = androidx.compose.ui.platform.LocalClipboard.current
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
     var prefilled by rememberSaveable { mutableStateOf(false) }
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var error by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         if (prefilled) return@LaunchedEffect
         prefilled = true
-        val copied = runCatching { clipboard.getPlainText() }.getOrNull().orEmpty()
+        val copied = runSuspendCatchingPreservingCancellation { clipboard.getPlainText() }.getOrNull().orEmpty()
         // Looked for off the main thread: the dialog takes input while a long clipboard is read.
         val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { InAppThreadLinks.firstIn(copied) }
         found?.let { if (text.isEmpty()) text = it }
@@ -42,7 +46,7 @@ fun OpenThreadUrlDialog(onDismiss: () -> Unit) {
             Column {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { text = it.take(2048); error = null },
+                    onValueChange = { text = fieldEdit(text, it, 2048); error = null },
                     label = { Text("スレッドのURL") },
                     singleLine = true,
                     isError = error != null,

@@ -100,6 +100,14 @@ data class ArchiveReportEnqueueResult(
     val dueCount: Int = 0
 )
 
+/**
+ * The archive reports' switch as the store had it "ON" when a view or a run started (CLAUDE.md, asynchronous 3). A
+ * thread is noted, and a batch is sent, only while this is still the switch's current ticket: turning the switch off,
+ * off and on again, or erasing the reports in between makes it stale, so a view or a run begun before cannot note or
+ * send after. Only the store makes one ([ClassicStore.archiveReportTicket]).
+ */
+class ArchiveReportTicket internal constructor(internal val generation: Long)
+
 data class ArchiveReportOutboxBatch(
     val payload: ArchiveReportPayload,
     val attemptCount: Int

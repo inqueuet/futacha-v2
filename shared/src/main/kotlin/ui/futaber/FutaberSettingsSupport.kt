@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
@@ -8,6 +9,8 @@ import com.valoser.futacha.shared.classic.classicPreferenceValue
 /** Preference keys of the settings screen (all under the mode's own `compat.futaber.` prefix). */
 internal object FutaberSettingKeys {
     const val FONT_SIZE = "compat.futaber.fontSize"
+    /** タブの大きさ (this app's own): a [com.valoser.futacha.shared.ui.TabStripScale] percentage. */
+    const val TAB_SCALE = "compat.futaber.tabScale"
     const val MANY_REPLIES = "compat.futaber.manyReplies"
     /**
      * C21 (L-B9): 「画像のサイズ比率を指定」 is chosen (futaber's 画像表示サイズ). Before L-B9 the same key was 「小さく表示」,
@@ -344,7 +347,9 @@ internal data class FutaberDisplaySettings(
     val extOpenSummary: Boolean = true,
     val extTabStatus: Boolean = true,
     val extReportNg: Boolean = true,
-    val extApuPreview: Boolean = true
+    val extApuPreview: Boolean = true,
+    /** タブの大きさ (this app's own row): the tab strip drawn at this size. */
+    val tabScale: TabStripScale = TabStripScale.Standard
 ) {
     /** [base] is a size at the default font size; the result follows the chosen one. */
     fun sp(base: Float): TextUnit = (base * fontSize / FUTABER_FONT_SIZE_DEFAULT).sp
@@ -354,6 +359,7 @@ internal data class FutaberDisplaySettings(
         fun from(preferences: Map<String, String>): FutaberDisplaySettings = FutaberDisplaySettings(
             fontSize = preferences[FutaberSettingKeys.FONT_SIZE]?.toIntOrNull()
                 ?.takeIf { it in FUTABER_FONT_SIZE_MIN..FUTABER_FONT_SIZE_MAX } ?: FUTABER_FONT_SIZE_DEFAULT,
+            tabScale = TabStripScale.of(preferences[FutaberSettingKeys.TAB_SCALE]),
             manyRepliesThreshold = preferences[FutaberSettingKeys.MANY_REPLIES]?.toIntOrNull()
                 ?.takeIf { it in FUTABER_MANY_REPLIES_MIN..FUTABER_MANY_REPLIES_MAX } ?: FUTABER_MANY_REPLIES_THRESHOLD,
             smallImages = preferences[FutaberSettingKeys.SMALL_IMAGES] == "ON",

@@ -42,7 +42,7 @@ internal fun ToshiakiReferenceChangeLogView(
         factory = { context ->
             runCatching {
                 check(generation <= MAX_RENDER_PROCESS_REBUILDS) { "WebView renderer keeps dying" }
-                WebView(context).apply {
+                com.valoser.futacha.shared.web.FutachaWebViews.create(context).apply {
                     setInitialScale(100)
                     isVerticalScrollBarEnabled = true
                     settings.javaScriptEnabled = false
@@ -79,7 +79,7 @@ internal fun ToshiakiReferenceChangeLogView(
                             // Returning false (the default) kills the app process.
                             val dead = view ?: return true
                             (dead.parent as? ViewGroup)?.removeView(dead)
-                            dead.destroy()
+                            com.valoser.futacha.shared.web.FutachaWebViews.destroy(dead)
                             if (webView === dead) webView = null
                             if (generation <= MAX_RENDER_PROCESS_REBUILDS) generation += 1
                             return true
@@ -109,7 +109,7 @@ internal fun ToshiakiReferenceChangeLogView(
         onDispose {
             webView?.stopLoading()
             webView?.webViewClient = WebViewClient()
-            webView?.destroy()
+            webView?.let(com.valoser.futacha.shared.web.FutachaWebViews::destroy)
             webView = null
         }
     }

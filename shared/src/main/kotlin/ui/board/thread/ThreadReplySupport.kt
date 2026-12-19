@@ -1,7 +1,9 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.SavedTextFiles
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
+import com.valoser.futacha.shared.ui.board.SentPostContent
 import com.valoser.futacha.shared.util.normalizePickedAttachment
 import com.valoser.futacha.shared.ui.board.hasDeleteKeyForSubmit
 import com.valoser.futacha.shared.ui.board.normalizeDeleteKeyForSubmit
@@ -230,10 +232,13 @@ internal fun updateThreadReplyDialogImage(
 internal fun clearThreadReplyDialog(
     state: ThreadReplyDialogState
 ): ThreadReplyDialogState {
+    // Long texts kept apart for the saved state go with them.
+    SavedTextFiles.forget(state.draft.name, state.draft.email, state.draft.subject, state.draft.comment)
     return state.copy(draft = emptyThreadReplyDraft())
 }
 
 internal fun clearThreadReplyDraftAfterSubmit(draft: ThreadReplyDraft): ThreadReplyDraft {
+    SavedTextFiles.forget(draft.subject, draft.comment) // sent: the long texts kept apart for the saved state go
     return draft.copy(
         subject = "",
         comment = "",
@@ -270,16 +275,17 @@ internal fun threadReplyStateAfterSuccess(
     current: ThreadReplyDialogState,
     sentDraft: ThreadReplyDraft
 ): ThreadReplyDialogState? {
-    // What was sent is the text and the picture; the name, mail and key are kept by the clearing anyway. The picture is
-    // compared by what it is, not by object (the form may hold another copy of the same picture).
-    fun sameAttachment(a: SanitizedAttachment?, b: SanitizedAttachment?) =
-        if (a == null || b == null) a == null && b == null
-        else a.fileName == b.fileName && a.bytes.size == b.bytes.size
-    val untouched = current.draft.subject == sentDraft.subject && current.draft.comment == sentDraft.comment &&
-        sameAttachment(current.draft.imageData, sentDraft.imageData)
-    if (!untouched) return null
-    return current.copy(draft = clearThreadReplyDraftAfterSubmit(current.draft))
+    val sent = sentDraft.sentContent()
+    val now = current.draft.sentContent()
+    if (!sent.isStillShownBy(now)) return null
+    val cleared = clearThreadReplyDraftAfterSubmit(current.draft)
+    // A delete key changed while sending (by the person) keeps its new value; the name and the mail stay anyway.
+    return current.copy(draft = if (sent.stillSent(now).password) cleared else cleared.copy(password = current.draft.password))
 }
+
+/** Every field of the reply form, for [SentPostContent]. */
+internal fun ThreadReplyDraft.sentContent(): SentPostContent =
+    SentPostContent(name, email, subject, comment, password, imageData?.image, pendingInput)
 
 internal fun completeThreadReplyDialogSubmit(
     state: ThreadReplyDialogState

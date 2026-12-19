@@ -2,6 +2,9 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.util.awaitResult
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -161,7 +164,8 @@ class ImageZipSaveService(
                     // Entries staged ahead of a failed archive are not in it; remove their staging files now.
                     withContext(kotlinx.coroutines.NonCancellable) {
                         launched.toList().drop(consumed).forEach { deferred ->
-                            val ready = runCatching { deferred.await() }.getOrNull() as? StagedZipItem.Ready
+                            // awaitResult: a download the failed scope cancelled is only one with nothing to remove, not a cancel of this save.
+                            val ready = deferred.awaitResult().getOrNull() as? StagedZipItem.Ready
                             if (ready != null && !ready.kept) releaseStaging(ready.stagingPath)
                         }
                     }
@@ -290,11 +294,11 @@ class ImageZipSaveService(
     }
 
     private fun safeSegment(value: String): String = value.replace(UNSAFE_FILE_NAME, "_")
-        .trim('_').take(64).ifBlank { "thread" }
+        .trim('_').cutText(64).ifBlank { "thread" }
 
     private fun safeMediaName(url: String, index: Int): String {
         val raw = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
-        return raw.replace(UNSAFE_FILE_NAME, "_").trim('_').take(120)
+        return raw.replace(UNSAFE_FILE_NAME, "_").trim('_').cutText(120)
             .ifBlank { "image_${index + 1}.bin" }
     }
 

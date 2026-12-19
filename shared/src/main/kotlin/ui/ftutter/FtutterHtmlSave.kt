@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.util. writeByteStreamReplacing
@@ -69,7 +70,7 @@ internal fun ftutterZipFailureReason(failure: Throwable): String = when (failure
 /** Archive the files from this save only; each media file is read separately and the ZIP is streamed to storage. */
 internal suspend fun ftutterZipSavedThread(fs: FileSystem, base: SaveLocation, id: String,
     mediaPaths: Set<String>): String = withContext(fs.saveBatchContext()) {
-    val metadata = FtutterSavedMetadataJson.decodeFromString<SavedThreadMetadata>(
+    val metadata = FtutterSavedMetadataJson.decodeStored<SavedThreadMetadata>(
         fs.readStringWithin(base, "$id/metadata.json", com.valoser.futacha.shared.repository.MAX_SAVED_THREAD_METADATA_BYTES).getOrThrow())
     val paths = linkedSetOf("metadata.json").apply {
         metadata.rawHtmlPath?.let(::add)

@@ -267,7 +267,7 @@ internal object HtmlEntityDecoder {
 
     // Named, decimal, and hex references are matched in one left-to-right pass so the
     // output of one replacement (e.g. "&amp;" -> "&") is never re-read as a new entity.
-    private val entityRegex = Regex("&(?:#[xX]([0-9a-fA-F]+)|#(\\d+)|([a-zA-Z][a-zA-Z0-9]*));")
+    private val entityRegex = Regex("&(?:#[xX]([0-9a-fA-F]+)|#(\\p{Nd}+)|([a-zA-Z][a-zA-Z0-9]*));")
 
     fun decode(value: String): String {
         if ('&' !in value) return value

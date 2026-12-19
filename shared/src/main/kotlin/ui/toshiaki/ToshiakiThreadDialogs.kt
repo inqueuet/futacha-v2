@@ -455,7 +455,7 @@ internal fun ToshiakiThreadPostContextDialog(
     preferences: Map<String, String>,
     storedPostDeleteKey: String,
     outlivingWork: ToshiakiThreadOutlivingWork,
-    onOpenPostWithText: (String, Boolean) -> Unit,
+    onOpenPostWithText: (String, com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement) -> Unit,
     onHeaderLongClick: (ClassicPostSnapshot) -> Unit,
     snapshotState: MutableState<ClassicThreadSnapshot?>,
     contextPostState: MutableState<ClassicPostSnapshot?>,
@@ -543,7 +543,7 @@ internal fun ToshiakiThreadPostContextDialog(
                     .onFailure { outlivingWork.report(it.toCompatUserMessage("そうだねを送信できませんでした")) }
             }
         },
-        onQuick = { contextPost = null; onOpenPostWithText(classicQuickQuoteText(post), false) },
+        onQuick = { contextPost = null; onOpenPostWithText(classicQuickQuoteText(post), com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement.AFTER_UNSENT_TEXT) },
         onReply = {
             val candidates = classicPostActionCandidates(post)
             selectionState = ToshiakiPostSelectionState(ToshiakiPostSelectionMode.REPLY, post, candidates, emptySet())
@@ -576,7 +576,7 @@ internal fun ToshiakiThreadMediaContextDialog(
     searchGoogle: (ClassicPostSnapshot, ToshiakiGoogleImageSearchMode) -> Unit,
     searchAscii2d: (ClassicPostSnapshot) -> Unit,
     searchFileTarget: (ClassicPostSnapshot, ToshiakiImageSearchTarget) -> Unit,
-    openSearchResult: (String, String) -> Unit,
+    searchUrlTarget: (ClassicPostSnapshot, ToshiakiImageSearchTarget) -> Unit,
     errorState: MutableState<String?>,
     mediaContextPostState: MutableState<ClassicPostSnapshot?>,
     thumbnailReloadTokensState: MutableState<Map<String, Long>>,
@@ -676,12 +676,8 @@ internal fun ToshiakiThreadMediaContextDialog(
                 }
                 else -> if (target.method == ToshiakiImageSearchMethod.FILE) {
                     searchFileTarget(post, target)
-                } else if (!isCompatImageSearchableMediaUrl(mediaUrl)) {
-                    error = "WebM・MP4は検索できません"
                 } else {
-                    buildCompatImageSearchTargetUrl(target, mediaUrl)?.let {
-                        openSearchResult(it, target.label)
-                    } ?: run { error = "検索する画像がありません" }
+                    searchUrlTarget(post, target)
                 }
             }
         }
@@ -1117,7 +1113,7 @@ internal fun ToshiakiThreadPostSelectionDialog(
     selection: ToshiakiPostSelectionState,
     clipboard: com.valoser.futacha.shared.ui.PlainTextClipboard,
     openUrl: (String) -> Unit,
-    onOpenPostWithText: (String, Boolean) -> Unit,
+    onOpenPostWithText: (String, com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement) -> Unit,
     selectionStateHolder: MutableState<ToshiakiPostSelectionState?>,
     errorState: MutableState<String?>
 ) {
@@ -1133,11 +1129,11 @@ internal fun ToshiakiThreadPostSelectionDialog(
             selectionState = null
         },
         onOverwrite = {
-            onOpenPostWithText(classicQuoteSelection(selection.candidates, selection.selected), false)
+            onOpenPostWithText(classicQuoteSelection(selection.candidates, selection.selected), com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement.REPLACING_BY_THE_PERSONS_CHOICE)
             selectionState = null
         },
         onAppend = {
-            onOpenPostWithText(classicQuoteSelection(selection.candidates, selection.selected), true)
+            onOpenPostWithText(classicQuoteSelection(selection.candidates, selection.selected), com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement.AFTER_UNSENT_TEXT)
             selectionState = null
         },
         onCopy = {

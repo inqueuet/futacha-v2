@@ -22,13 +22,16 @@ import android.content.Context
  */
 interface VersionChecker {
     /**
-     * 現在のアプリバージョンを取得
+     * This build's version: a value fixed when the checker is made (the build's own constant), so the screens may read it
+     * while they compose. Never a query to the system (re-audit: PackageManager was asked on the main thread).
      */
-    fun getCurrentVersion(): String
+    val currentVersion: String
 
     /**
      * アプリ更新をチェック
      * @return 更新がある場合は UpdateInfo、ない場合は null
+     *
+     * Safe to call from the main thread: what it asks the system and the disk is asked on the IO threads.
      */
     suspend fun checkForUpdate(): UpdateInfo?
 
@@ -136,10 +139,14 @@ internal fun buildUpdateMessage(
     }
 }
 
+/**
+ * A release version. Major, minor and patch are kept as their digits (ASCII, any length): one too large for an Int was
+ * read as 0, so 1.2147483648 was older than 1.1. A segment left out is "0"; a segment that is not digits is no version.
+ */
 private data class SemVer(
-    val major: Int,
-    val minor: Int,
-    val patch: Int,
+    val major: String,
+    val minor: String,
+    val patch: String,
     val preRelease: List<PreRelease>
 )
 
@@ -156,20 +163,21 @@ private fun parseSemVer(raw: String): SemVer? {
     val mainAndPre = versionWithoutBuildMetadata.split("-", limit = 2)
     val mainPart = mainAndPre[0].trim()
     val mainSegments = mainPart.split(".")
-    if (mainSegments.size !in 1..3 || mainSegments.any { it.isEmpty() || it.any { ch -> !ch.isDigit() } }) {
+    if (mainSegments.size !in 1..3 || mainSegments.any { it.isEmpty() || it.any { ch -> ch !in '0'..'9' } }) {
         return null
     }
-    val major = mainSegments.getOrNull(0)?.toIntOrNull() ?: return null
-    val minor = mainSegments.getOrNull(1)?.toIntOrNull() ?: 0
-    val patch = mainSegments.getOrNull(2)?.toIntOrNull() ?: 0
+    val major = mainSegments[0]
+    val minor = mainSegments.getOrNull(1) ?: "0"
+    val patch = mainSegments.getOrNull(2) ?: "0"
 
     val preRelease = if (mainAndPre.size > 1) {
         val rawPreRelease = mainAndPre[1]
         val tokens = rawPreRelease.split(".")
         if (tokens.isEmpty() || tokens.any { it.isBlank() }) return null
         tokens.map { token ->
-            if (token.any { !it.isLetterOrDigit() && it != '-' }) return null
-            val numeric = token.all { it.isDigit() }
+            // SemVer's identifiers: ASCII letters, digits and hyphens only.
+            if (token.any { it !in '0'..'9' && it !in 'a'..'z' && it !in 'A'..'Z' && it != '-' }) return null
+            val numeric = token.all { it in '0'..'9' }
             PreRelease(token, numeric)
         }
     } else {
@@ -180,9 +188,9 @@ private fun parseSemVer(raw: String): SemVer? {
 }
 
 private fun compareSemVer(left: SemVer, right: SemVer): Int {
-    if (left.major != right.major) return left.major.compareTo(right.major)
-    if (left.minor != right.minor) return left.minor.compareTo(right.minor)
-    if (left.patch != right.patch) return left.patch.compareTo(right.patch)
+    compareNumericSemVerIdentifier(left.major, right.major).let { if (it != 0) return it }
+    compareNumericSemVerIdentifier(left.minor, right.minor).let { if (it != 0) return it }
+    compareNumericSemVerIdentifier(left.patch, right.patch).let { if (it != 0) return it }
 
     val leftPre = left.preRelease
     val rightPre = right.preRelease
@@ -263,7 +271,9 @@ internal suspend fun readBoundedVersionResponseBody(
  */
 class AndroidVersionChecker(
     private val context: Context,
-    private val http: FutachaHttp
+    private val http: FutachaHttp,
+    /** The build's own version name (BuildConfig.VERSION_NAME), never looked up. */
+    override val currentVersion: String
 ) : VersionChecker {
     companion object {
         private const val TAG = "AndroidVersionChecker"
@@ -284,21 +294,13 @@ class AndroidVersionChecker(
         }
     }.getOrNull()
 
-    override fun getCurrentVersion(): String {
-        return try {
-            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            packageInfo.versionName ?: "1.0"
-        } catch (e: Exception) {
-            Logger.w(TAG, "Failed to get version name: ${e.message}")
-            "1.0"
-        }
-    }
-
     /** The GitHub prompt is always one the person may put off; Google Play's required updates come through Play itself. */
     override val mayRequireUpdate: Boolean get() = false
 
-    override suspend fun checkForUpdate(): UpdateInfo? {
-        val currentVersion = getCurrentVersion()
+    override suspend fun checkForUpdate(): UpdateInfo? = withContext(AppDispatchers.io) { checkForUpdateOffMain() }
+
+    /** [checkForUpdate]'s body: the installer's name and the preferences are read here, on the IO threads. */
+    private suspend fun checkForUpdateOffMain(): UpdateInfo? {
         // Play installs are updated through Google Play In-App Updates; the GitHub
         // release prompt would duplicate it (and point to a build Play cannot replace).
         if (installerPackageName() == PLAY_STORE_INSTALLER) return null
@@ -361,38 +363,9 @@ internal fun shouldOfferGitHubUpdate(
     return nowMillis - offeredAtMillis >= reofferIntervalMillis
 }
 
-@Volatile
-private var versionCheckerAppContext: Context? = null
-
 /**
- * Android では Context が必要なため、この関数は使用できません。
- * 代わりに [createVersionChecker(Context, FutachaHttp)] を使用してください。
- *
- * 互換性のため、例外は投げず安全なフォールバックを返します。
+ * Android用のVersionChecker作成関数。[currentVersion] is the build's own version name (BuildConfig.VERSION_NAME).
  */
-fun createVersionChecker(http: FutachaHttp): VersionChecker {
-    val context = versionCheckerAppContext
-    if (context != null) {
-        return AndroidVersionChecker(context, http)
-    }
-    Logger.w(
-        "AndroidVersionChecker",
-        "createVersionChecker(http) was called without Context on Android. " +
-            "Falling back to a no-op checker."
-    )
-    return object : VersionChecker {
-        override fun getCurrentVersion(): String = "1.0"
-        override suspend fun checkForUpdate(): UpdateInfo? = null
-    }
-}
-
-/**
- * Android用のVersionChecker作成関数
- */
-fun createVersionChecker(context: Context, http: FutachaHttp): VersionChecker {
-    return AndroidVersionChecker(context, http)
-}
-
-fun initializeVersionCheckerContext(context: Context) {
-    versionCheckerAppContext = context.applicationContext
+fun createVersionChecker(context: Context, http: FutachaHttp, currentVersion: String): VersionChecker {
+    return AndroidVersionChecker(context, http, currentVersion)
 }

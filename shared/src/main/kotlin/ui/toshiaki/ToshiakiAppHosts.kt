@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.classic.isCompatTabProtected
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -77,7 +78,6 @@ import com.valoser.futacha.shared.classic.ClassicToolbarItem
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import com.valoser.futacha.shared.classic.ClosedTabBatch
-import com.valoser.futacha.shared.classic.classicDroppedReferencePreferenceDeletions
 import com.valoser.futacha.shared.classic.classicReferencedOwnPostTabKeys
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.delay
@@ -116,10 +116,12 @@ internal fun PruneCompatClosedTabSaveableState(
 }
 
 /**
- * Removes own-post markers of threads that are no longer open, undo-able or in
- * history, and catalog fetch counters of deleted boards.  Nothing else ever
- * deleted these preference rows.  Only references seen earlier in this
- * composition count as dropped, so an empty not-yet-loaded store is harmless.
+ * Removes own-post markers of threads that are no longer open, undo-able or in history, and catalog fetch counters of
+ * deleted boards. Nothing else ever deleted these preference rows. Only references seen earlier in this composition count
+ * as dropped, so an empty not-yet-loaded store is harmless. A dropped reference is a candidate, not a proof: the store
+ * removes its marks only if nothing references it in the transaction that removes them (a tab closed into the history,
+ * whose history row came more than the wait later, kept its marks), and a candidate stays until the store answered (a
+ * failed removal used to be forgotten, and the marks stayed for good).
  */
 @Composable
 internal fun ToshiakiDroppedReferencePruneEffect(
@@ -128,36 +130,75 @@ internal fun ToshiakiDroppedReferencePruneEffect(
     tabs: List<ClassicTab>,
     pendingClose: ClosedTabBatch?,
     histories: List<ClassicHistoryEntry>,
-    boards: List<ClassicBoard>,
-    preferences: Map<String, String>
+    boards: List<ClassicBoard>
 ) {
-    val latestPreferences by rememberUpdatedState(preferences)
     val seen = remember(store) { ToshiakiSeenReferences() }
     LaunchedEffect(store, active, tabs, pendingClose, histories, boards) {
         if (!active) return@LaunchedEffect
         // Tab, history and board emissions of one operation arrive separately.
         delay(1_000)
-        val (tabKeys, boardKeys) = withContext(AppDispatchers.parsing) {
-            classicReferencedOwnPostTabKeys(tabs, histories, pendingClose) to
-                boards.mapTo(HashSet(), ClassicBoard::key)
+        toshiakiRemoveDroppedMarkers(seen, store, tabs, pendingClose, histories, boards)
+    }
+}
+
+/** One look of [ToshiakiDroppedReferencePruneEffect]: what went since the last look is asked about, with what is still asked. */
+internal suspend fun toshiakiRemoveDroppedMarkers(
+    seen: ToshiakiSeenReferences,
+    store: ClassicStore,
+    tabs: List<ClassicTab>,
+    pendingClose: ClosedTabBatch?,
+    histories: List<ClassicHistoryEntry>,
+    boards: List<ClassicBoard>
+) {
+    val (tabKeys, boardKeys) = withContext(AppDispatchers.parsing) {
+        classicReferencedOwnPostTabKeys(tabs, histories, pendingClose) to
+            boards.mapTo(HashSet(), ClassicBoard::key)
+    }
+    seen.droppedTabKeys = toshiakiDroppedCandidates(seen.droppedTabKeys, seen.tabKeys, tabKeys)
+    seen.droppedBoardKeys = toshiakiDroppedCandidates(seen.droppedBoardKeys, seen.boardKeys, boardKeys)
+    seen.tabKeys = tabKeys
+    seen.boardKeys = boardKeys
+    val asked = seen.droppedTabKeys to seen.droppedBoardKeys
+    if (asked.first.isEmpty() && asked.second.isEmpty()) return
+    runSuspendCatchingPreservingCancellation { store.removeUnreferencedMarkers(asked.first, asked.second) }
+        .onSuccess {
+            // Answered: each was removed or is referenced again. Candidates found since stay.
+            seen.droppedTabKeys -= asked.first
+            seen.droppedBoardKeys -= asked.second
         }
-        val deletions = classicDroppedReferencePreferenceDeletions(
-            latestPreferences,
-            droppedTabKeys = seen.tabKeys - tabKeys,
-            droppedBoardKeys = seen.boardKeys - boardKeys
-        )
-        seen.tabKeys = tabKeys
-        seen.boardKeys = boardKeys
-        if (deletions.isNotEmpty()) {
-            runSuspendCatchingPreservingCancellation { store.savePreferences(deletions) }
-                .onFailure { Logger.e("CompatibilityApp", "Stale own-post marker cleanup failed", it) }
-        }
+        .onFailure { Logger.e("CompatibilityApp", "Stale own-post marker cleanup failed; tried again on the next change", it) }
+}
+
+/** The candidates after a look: those kept, plus what was referenced before and is not now, less what is referenced again. */
+internal fun toshiakiDroppedCandidates(kept: Set<String>, before: Set<String>, now: Set<String>): Set<String> =
+    (kept + (before - now)) - now
+
+/**
+ * The cache-server health check running in the app's scope, and the server it asks: one at a time; a check of another
+ * server is stopped when a new one starts. Used on the main thread only.
+ */
+internal class ToshiakiCacheHealthRun {
+    private var job: Job? = null
+    private var url: String? = null
+
+    fun isChecking(target: String): Boolean = job?.isActive == true && url == target
+
+    fun start(target: String, launch: () -> Job) {
+        job?.cancel()
+        url = target
+        job = launch()
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        url = null
     }
 }
 
 @Composable
 internal fun ToshiakiReferenceTimerEffect(
-    cacheStatusProbeJob: Array<Job?>,
+    cacheStatusProbeJob: ToshiakiCacheHealthRun,
     httpClient: FutachaHttp?,
     appNavigation: ToshiakiAppNavigationState,
     latestCompatPreferencesRef: StateRef<Map<String, String>>,
@@ -178,43 +219,30 @@ internal fun ToshiakiReferenceTimerEffect(
         isCompatHostForeground,
         state.host,
         referenceTimerHostActive,
-        preferencesLoaded
+        preferencesLoaded,
+        // A change of the switch or of the address is looked at at once (a check of the earlier server says nothing of
+        // the new one, and none runs while the switch is off).
+        latestCompatPreferences[TOSHIAKI_CACHE_ENABLED_KEY],
+        latestCompatPreferences[TOSHIAKI_CACHE_BASE_URL_KEY],
     ) {
         val client = httpClient ?: return@LaunchedEffect
         if (!isCompatHostForeground || !referenceTimerHostActive || !preferencesLoaded) {
             return@LaunchedEffect
         }
-        val currentPreferences = latestCompatPreferences
         val now = Clock.System.now().toEpochMilliseconds()
-        val available = currentPreferences[TOSHIAKI_CACHE_AVAILABLE_KEY] == "ON"
-        val checkTime = currentPreferences[TOSHIAKI_CACHE_CHECK_TIME_KEY]
-            ?.toLongOrNull()
-            ?.coerceAtLeast(0L)
-            ?: now
-        if (!shouldProbeCompatCacheServer(
-                nowEpochMillis = now,
-                storedStatusDate = currentPreferences[TOSHIAKI_CACHE_STATUS_DATE_KEY],
-                storedAvailable = available,
-                storedCheckTimeEpochMillis = checkTime
-            )
-        ) return@LaunchedEffect
-
-        if (cacheStatusProbeJob[0]?.isActive == true) return@LaunchedEffect
-        cacheStatusProbeJob[0] = scope.launch {
-            val result = probeCompatCacheServer(
-                client,
-                effectiveCompatCacheBaseUrl(currentPreferences[TOSHIAKI_CACHE_BASE_URL_KEY]),
-                now
-            )
-            val statusDate = formatCompatCacheStatusDate(result.checkedAtEpochMillis)
-            persistStoreSafely("cache-server status persistence") {
-                store.savePreference(TOSHIAKI_CACHE_AVAILABLE_KEY, if (result.available) "ON" else "OFF")
-                store.savePreference(TOSHIAKI_CACHE_CHECK_TIME_KEY, result.checkedAtEpochMillis.toString())
-                store.savePreference(TOSHIAKI_CACHE_STATUS_DATE_KEY, statusDate)
-                store.savePreference(
-                    TOSHIAKI_CACHE_STATUS_KEY,
-                    formatCompatCacheStatusSummary(statusDate, result.message)
-                )
+        val check = toshiakiCacheHealthCheckDue(latestCompatPreferences, now)
+        if (check == null) {
+            // Switched off: a check still running stops (its answer would not be stored anyway).
+            if (latestCompatPreferences[TOSHIAKI_CACHE_ENABLED_KEY] != "ON") cacheStatusProbeJob.stop()
+            return@LaunchedEffect
+        }
+        if (cacheStatusProbeJob.isChecking(check.url)) return@LaunchedEffect
+        cacheStatusProbeJob.start(check.url) {
+            scope.launch {
+                persistStoreSafely("cache-server status persistence") {
+                    // Not stored when the switch or the address changed meanwhile: not a failure.
+                    val _ = runToshiakiCacheHealthCheck(store, client, check, now)
+                }
             }
         }
     }
@@ -412,8 +440,11 @@ internal fun ToshiakiCatalogHost(
                                     if (current.key == tab.key) current.copy(title = resolvedTitle) else current
                                 }
                             )
-                            store.updateTabIfPresent(tab.key) { current ->
+                            when (store.updateTabIfPresent(tab.key) { current ->
                                 current.takeIf { it.title != resolvedTitle }?.copy(title = resolvedTitle)
+                            }) {
+                                // The history keeps its own row whether the tab is open or was closed meanwhile.
+                                TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
                             }
                             if (navigate) store.upsertHistory(entry.copy(title = resolvedTitle))
                         }
@@ -469,10 +500,10 @@ internal fun ToshiakiCatalogHost(
                 onBoardSelected = { selected ->
                     dispatch(ClassicEvent.OpenCatalog(selected.key))
                 },
-                onOpenDrawer = ::openPreferredDrawer,
+                onOpenDrawer = { openPreferredDrawer() },
                 onCloseDrawer = { dispatch(ClassicEvent.CloseDrawer) },
                 onOpenWatcher = { dispatch(ClassicEvent.OpenDrawer(ClassicDrawerPage.WATCHER)) },
-                onCheckUpdates = { repository?.let(::checkAllTabs) },
+                onCheckUpdates = { repository?.let { checkAllTabs(it) } },
                 onOpenSettings = {
                     closeDrawerForNavigation()
                     dispatch(ClassicEvent.OpenHost(ClassicHost.Settings(origin = host)))
@@ -581,6 +612,8 @@ internal fun ToshiakiThreadHost(
     val visitRecordSuppressed = remember(tab?.key) {
         tab != null && threadReturn.returnsWithoutOpening(tab.key)
     }
+    // Asked as the tab appears (the person's open): a deletion made in the AppState modes since then stays.
+    val visitRequest = remember(tab?.key) { stateStore?.askHistoryReopen() }
     LaunchedEffect(tab?.key) {
         tab?.takeUnless { visitRecordSuppressed }?.let { visibleTab ->
             val visit = visibleTab.toVisitedHistoryEntry(Clock.System.now().toEpochMilliseconds())
@@ -592,7 +625,7 @@ internal fun ToshiakiThreadHost(
                     val modernRows = com.valoser.futacha.shared.classic.mergeCompatibilityHistory(
                         emptyList(), listOf(visit), modern.boards.first()
                     ) + listOfNotNull(visit.toModernThreadHistoryEntry())
-                    modern.forgetHistoryTombstones(modernRows)
+                    modern.forgetHistoryTombstones(modernRows, requireNotNull(visitRequest))
                 }
                 store.recordHistoryVisit(visit)
             }
@@ -676,9 +709,9 @@ internal fun ToshiakiThreadHost(
                     onCloseTab = { selected ->
                         dispatch(ClassicEvent.CloseTab(selected.key, Clock.System.now().toEpochMilliseconds()))
                     },
-                    onOpenDrawer = ::openPreferredDrawer,
+                    onOpenDrawer = { openPreferredDrawer() },
                     onCloseDrawer = { dispatch(ClassicEvent.CloseDrawer) },
-                    onCheckUpdates = { threadRepository?.let(::checkAllTabs) },
+                    onCheckUpdates = { threadRepository?.let { checkAllTabs(it) } },
                     onOpenSettings = {
                         closeDrawerForNavigation()
                         dispatch(ClassicEvent.OpenHost(ClassicHost.Settings(origin = host)))
@@ -699,21 +732,13 @@ internal fun ToshiakiThreadHost(
                         )
                     },
                     onOpenPost = { dispatch(ClassicEvent.OpenHost(ClassicHost.Post(tab.key, host.origin))) },
-                    onOpenPostWithText = { text, append ->
+                    onOpenPostWithText = { text, placement ->
                     launchStoreSafely("reply draft persistence", "返信画面を開けませんでした") {
                         val old = store.loadDraft(tab.key)
-                        val merged = if (append && old?.comment?.isNotBlank() == true) {
-                            old.comment + "\n" + text
-                        } else {
-                            text
-                        }
                         store.saveDraft(
-                            old?.copy(comment = merged, updatedAtEpochMillis = Clock.System.now().toEpochMilliseconds())
-                                ?: ClassicReplyDraft(
-                                    tabKey = tab.key,
-                                    comment = merged,
-                                    updatedAtEpochMillis = Clock.System.now().toEpochMilliseconds()
-                                )
+                            com.valoser.futacha.shared.classic.classicDraftWithOpeningText(
+                                old, tab.key, text, placement, Clock.System.now().toEpochMilliseconds()
+                            )
                         )
                         dispatch(ClassicEvent.OpenHost(ClassicHost.Post(tab.key, host.origin)))
                     }
@@ -1265,7 +1290,7 @@ internal fun ToshiakiSavedThreadsHost(
         com.valoser.futacha.shared.ui.board.saved.SavedThreadsScreen(
             repository = savedRepository,
             recoverUnindexedThreads = true,
-            onThreadClick = ::openSavedThread,
+            onThreadClick = { openSavedThread(it) },
             extraContent = fileSystem?.let { fs ->
                 {
                     val mhtLibrary = remember(fs, httpClient) {
@@ -1273,7 +1298,7 @@ internal fun ToshiakiSavedThreadsHost(
                     }
                     com.valoser.futacha.shared.ui.board.FutachaMhtSection(
                         library = mhtLibrary,
-                        onOpened = ::openMhtThread,
+                        onOpened = { openMhtThread(it) },
                         // The tab's posts point at the pictures: they are kept in the folder that stays while the tab uses them.
                         keepMediaForTab = true
                     )

@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -36,7 +37,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.valoser.futacha.shared.ui.picker.FileManagerApp
-import com.valoser.futacha.shared.ui.picker.getAvailableFileManagers
+import com.valoser.futacha.shared.ui.picker.FileManagerListing
+import com.valoser.futacha.shared.ui.picker.listFileManagers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
@@ -51,7 +53,10 @@ fun FileManagerPickerDialog(
 ) {
     val context = LocalContext.current
     val packageManager = context.packageManager
-    val fileManagers by produceState<List<FileManagerApp>?>(initialValue = null, key1 = packageManager) {
+    // Asked again by the retry when the list could not be read.
+    var attempt by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
+    val fileManagers by produceState<FileManagerListing?>(initialValue = null, key1 = packageManager, key2 = attempt) {
+        value = null
         value = loadCachedFileManagers(packageManager)
     }
 
@@ -59,12 +64,19 @@ fun FileManagerPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text("ファイラーアプリを選択") },
         text = {
-            val resolvedFileManagers = fileManagers
+            val listing = fileManagers
+            val resolvedFileManagers = (listing as? FileManagerListing.Found)?.apps
             when {
-                resolvedFileManagers == null -> {
+                listing == null -> {
                     Text("ファイラーアプリを読み込み中...")
                 }
-                resolvedFileManagers.isEmpty() -> {
+                listing == FileManagerListing.Unavailable -> {
+                    Column {
+                        Text("ファイラーアプリの一覧を読めませんでした。")
+                        TextButton(onClick = { attempt++ }) { Text("もう一度読む") }
+                    }
+                }
+                resolvedFileManagers.isNullOrEmpty() -> {
                     Text("利用可能なファイラーアプリが見つかりませんでした。")
                 }
                 else -> {
@@ -92,23 +104,29 @@ fun FileManagerPickerDialog(
     ) }
 }
 
+/**
+ * The apps of [listing] to keep for the next openings: only a list read whole. A list that could not be read, or was
+ * read only in part (a query or a label failed), is shown but not kept, so the retry and the next opening ask again.
+ */
+internal fun fileManagerListToKeep(listing: FileManagerListing): List<com.valoser.futacha.shared.ui.picker.FileManagerApp>? =
+    (listing as? FileManagerListing.Found)?.takeIf { it.complete }?.apps
+
 private suspend fun loadCachedFileManagers(
     packageManager: android.content.pm.PackageManager
-): List<FileManagerApp> {
+): FileManagerListing {
     val nowMillis = Clock.System.now().toEpochMilliseconds()
     synchronized(fileManagerCacheLock) {
-        fileManagerPickerCachedValueOrNull(fileManagerCache, nowMillis)?.let { return it }
+        fileManagerPickerCachedValueOrNull(fileManagerCache, nowMillis)?.let { return FileManagerListing.Found(it, complete = true) }
     }
-    val resolved = withContext(Dispatchers.Default) {
-        getAvailableFileManagers(packageManager)
-    }
+    val listing = withContext(Dispatchers.Default) { listFileManagers(packageManager) }
+    val resolved = fileManagerListToKeep(listing) ?: return listing
     synchronized(fileManagerCacheLock) {
         fileManagerCache = FileManagerPickerCacheState(
             value = resolved,
             loadedAtMillis = Clock.System.now().toEpochMilliseconds()
         )
     }
-    return resolved
+    return listing
 }
 
 @Composable
@@ -169,7 +187,11 @@ private suspend fun loadCachedFileManagerIcon(
     packageName: String,
     sizePx: Int
 ): ImageBitmap? {
-    val cacheKey = "$packageName@$sizePx"
+    // The app's last update is part of the key: an app updated with a new icon of the same size shows the new one.
+    val updatedAt = withContext(Dispatchers.Default) {
+        runCatching { packageManager.getPackageInfo(packageName, 0).lastUpdateTime }.getOrNull()
+    } ?: return null
+    val cacheKey = fileManagerIconCacheKey(packageName, sizePx, updatedAt)
     synchronized(fileManagerIconCacheLock) {
         fileManagerIconCache[cacheKey]?.let { return it }
     }

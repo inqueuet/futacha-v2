@@ -12,7 +12,7 @@ internal class FtutterThreadSheetState {
     var filter by filterState
     val searchingState = mutableStateOf(false)
     var searching by searchingState
-    val highlightState = mutableStateOf<Int?>(null)
+    val highlightState = com.valoser.futacha.shared.ui.TimedShowState<Int>()
     var highlight by highlightState
     val idMenuState = mutableStateOf<String?>(null)
     var idMenu by idMenuState

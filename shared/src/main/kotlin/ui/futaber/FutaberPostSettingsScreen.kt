@@ -16,9 +16,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.toshiaki.applyCompatMailPreset
 import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostMailPresets
 import androidx.activity.compose.BackHandler
+import com.valoser.futacha.shared.util.visibleFieldEdit
 
 /** The sections of futaber's 書き込み設定 (`P/out-post/90-12`), then this app's own. */
 internal enum class FutaberPostSettingsSection { Writing, ImageQuality, Other, NameAndMail }
@@ -57,15 +59,16 @@ internal fun FutaberPostSettingsScreen(
     val colors = LocalFutaberColors.current
     var name by remember { mutableStateOf(settings.name) }
     var email by remember { mutableStateOf(settings.email) }
-    var key by remember { mutableStateOf(deleteKey) }
+    // The masked delete key: a refused paste keeps the saved key and is told under the field (MaskedInput).
+    val key = remember { com.valoser.futacha.shared.ui.MaskedInput(20, initial = deleteKey) }
     var confirmBeforeSend by remember { mutableStateOf(settings.confirmBeforeSend) }
     var quality by remember { mutableStateOf(settings.imageQuality) }
     val nameIme = com.valoser.futacha.shared.ui.board.rememberStableTextInputState(name, {
-        name = it.futaberTakeChars(60)
+        name = visibleFieldEdit(name, it, 60)
         onSettingsChange(name, email, confirmBeforeSend)
     })
     val emailIme = com.valoser.futacha.shared.ui.board.rememberStableTextInputState(email, {
-        email = it.futaberTakeChars(60)
+        email = visibleFieldEdit(email, it, 60)
         onSettingsChange(name, email, confirmBeforeSend)
     })
     BackHandler(enabled = true) { onDone() }
@@ -90,13 +93,17 @@ internal fun FutaberPostSettingsScreen(
                         onSettingsChange(name, email, confirmBeforeSend)
                     }
                     FutaberTableFieldRow(
-                        label = "削除キー", tag = "futaber-post-deletekey", value = key, secret = true, last = true,
+                        label = "削除キー", tag = "futaber-post-deletekey", value = key.shown, secret = true, last = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         onValueChange = {
-                            key = it.futaberTakeChars(20)
-                            onDeleteKeyChange(key)
+                            key.edit(it)
+                            if (!key.refused) onDeleteKeyChange(key.text)
                         }
                     )
+                    key.refusal?.let { refusal ->
+                        Text(refusal, color = colors.accent, fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("futaber-post-deletekey-refused"))
+                    }
                 }
                 FutaberPostSettingsSection.ImageQuality -> FutaberTableSection("画像の品質", tag = "futaber-post-settings-section-quality") {
                     FutaberImageQuality.entries.forEachIndexed { index, choice ->

@@ -2,6 +2,9 @@
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.ui.toshiaki.PatrolDeleteOutcome
+import com.valoser.futacha.shared.ui.toshiaki.PatrolResults
+import com.valoser.futacha.shared.ui.toshiaki.ShownPatrolResult
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,19 +49,22 @@ class FutaberExternalNotificationInstrumentedTest {
     private fun entry(key: String, word: String = "猫", thread: String = "1234", url: String? = null) =
         ToshiakiExternalWatcherEntry(key, true, "通知$thread", 12,
             url ?: "https://may.2chan.net/b/res/$thread.htm", extractedKeyword = word,
-            boardName = "may", insertedAtEpochMillis = 100, updatedAtEpochMillis = 200)
+            boardName = "may", insertedAtEpochMillis = 100, updatedAtEpochMillis = 200,
+            shown = key.takeIf { it.isNotEmpty() }?.let { ShownPatrolResult.InNijilog(it) })
 
     private class Provider(initial: List<ToshiakiExternalWatcherEntry>) : ToshiakiExternalWatcher {
         @Volatile var rows = initial
         val deleted = java.util.Collections.synchronizedList(mutableListOf<String>())
-        var clears = 0
-        override suspend fun load() = Result.success(ToshiakiExternalWatcherSnapshot(true, true, entries = rows))
-        override suspend fun delete(key: String): Result<Unit> {
-            deleted += key
-            rows = rows.filterNot { it.key == key }
-            return Result.success(Unit)
+        override fun observe() = kotlinx.coroutines.flow.flow {
+            emit(Result.success(ToshiakiExternalWatcherSnapshot(true, true, entries = rows, fromNijilog = true)))
         }
-        override suspend fun deleteAll(): Result<Unit> { clears++; rows = emptyList(); return Result.success(Unit) }
+        override suspend fun delete(shown: ShownPatrolResult) = deleteShown(listOf(shown))
+        override suspend fun deleteShown(shown: List<ShownPatrolResult>): Result<PatrolDeleteOutcome> {
+            val keys = shown.map { (it as ShownPatrolResult.InNijilog).providerKey }
+            deleted += keys
+            rows = rows.filterNot { it.key in keys }
+            return Result.success(PatrolDeleteOutcome.Deleted)
+        }
         override fun openManager() = Result.success(Unit)
     }
 
@@ -70,9 +76,10 @@ class FutaberExternalNotificationInstrumentedTest {
 
     private fun host(entries: List<ToshiakiExternalWatcherEntry>) {
         provider = Provider(entries)
-        external = FutaberExternalWatcher(provider, scope)
-        external.reload = { scope.launch { external.load(true) }; Unit }
-        runBlocking { external.load(true) }
+        val patrol = PatrolResults(provider)
+        scope.launch { patrol.show() }
+        external = FutaberExternalWatcher(provider, patrol, scope)
+        rule.waitUntil(5_000) { patrol.snapshot != null }
         val images = ImageLoader.Builder(rule.activity).memoryCache(null).diskCache(null).components {
             // Terminate every request in memory; the fixture can never reach a network fetcher.
             add(Interceptor { chain -> SuccessResult(ColorImage(android.graphics.Color.BLUE, 64, 64), chain.request) })
@@ -119,7 +126,6 @@ class FutaberExternalNotificationInstrumentedTest {
         rule.waitUntil(5_000) { provider.deleted.size == 2 }
         assertEquals(listOf("first", "second"), provider.deleted.toList())
         assertEquals(listOf("unrelated"), provider.rows.map { it.key })
-        assertEquals(0, provider.clears)
     }
 
     @Test fun identicalVisibleRowsWithDifferentOpaqueIdsRemainSeparateAndDeleteTheFirstId() {
@@ -130,7 +136,6 @@ class FutaberExternalNotificationInstrumentedTest {
         assertEquals(listOf("same:one"), provider.deleted.toList())
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("futaber-notification-row").fetchSemanticsNodes().size == 1 }
         assertEquals(listOf("same:two"), provider.rows.map { it.key })
-        assertEquals(0, provider.clears)
     }
 
     @Test fun missingAndNamespaceShapedProviderIdsDoNotCollideOrDeleteAnUnknownTarget() {
@@ -142,7 +147,6 @@ class FutaberExternalNotificationInstrumentedTest {
         rule.waitForIdle()
         assertTrue(provider.deleted.isEmpty())
         assertEquals(5, provider.rows.size)
-        assertEquals(0, provider.clears)
         rule.onAllNodesWithTag("futaber-notification-row").assertCountEquals(5)
     }
 }

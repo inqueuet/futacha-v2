@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.replaceNgRuleMerging
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -284,7 +285,7 @@ internal fun ToshiakiCatalogNgManagerHost(
                                 memo = when {
                                     isRegex -> ""
                                     kind == ClassicNgKind.CATALOG_EXTRACT ||
-                                        kind == ClassicNgKind.CATALOG_IGNORE -> value.trim().take(MAX_COMPAT_NG_MEMO_CHARS)
+                                        kind == ClassicNgKind.CATALOG_IGNORE -> value.trim().cutText(MAX_COMPAT_NG_MEMO_CHARS)
                                     else -> memo
                                 },
                                 createdAtEpochMillis = if (imageReferenceSource != null) {
@@ -322,7 +323,7 @@ internal fun ToshiakiCatalogNgManagerHost(
                                 memo = if (
                                     !isRegex && (kind == ClassicNgKind.CATALOG_EXTRACT ||
                                         kind == ClassicNgKind.CATALOG_IGNORE)
-                                ) value.trim().take(MAX_COMPAT_NG_MEMO_CHARS) else "",
+                                ) value.trim().cutText(MAX_COMPAT_NG_MEMO_CHARS) else "",
                                 createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
                             )
                         )

@@ -36,6 +36,19 @@ internal class FutachaAppLockHolder {
     private val state = MutableStateFlow(Snapshot())
     private val sessionState = MutableStateFlow(false)
 
+    init {
+        reportToWebViews()
+    }
+
+    /**
+     * Every page stops while the app is not shown unlocked (FutachaWebViews), and another app's command is refused
+     * ([AppShownUnlocked]); told on each change, synchronously.
+     */
+    private fun reportToWebViews() {
+        AppShownUnlocked.report(state.value.unlocked)
+        com.valoser.futacha.shared.web.FutachaWebViews.setAppLocked(!state.value.unlocked)
+    }
+
     @kotlin.concurrent.Volatile
     private var lastPasswordUnlockAt: ComparableTimeMark? = null
 
@@ -47,6 +60,7 @@ internal class FutachaAppLockHolder {
     fun lockSession() {
         sessionState.value = false
         state.update { it.copy(sessionUnlocked = false) }
+        reportToWebViews()
     }
 
     /** The user entered the password on the lock screen. */
@@ -64,6 +78,7 @@ internal class FutachaAppLockHolder {
     fun setContentVisible(visible: Boolean) {
         if (state.value.contentVisible == visible) return
         state.update { it.copy(contentVisible = visible) }
+        reportToWebViews()
     }
 
     suspend fun awaitUnlocked() {
@@ -82,6 +97,7 @@ internal class FutachaAppLockHolder {
     private fun openSession() {
         sessionState.value = true
         state.update { it.copy(sessionUnlocked = true) }
+        reportToWebViews()
     }
 }
 

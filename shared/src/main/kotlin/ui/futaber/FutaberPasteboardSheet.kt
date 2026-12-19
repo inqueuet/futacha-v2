@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +55,7 @@ import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.movedByKey
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import com.valoser.futacha.shared.util.fieldEdit
 
 /**
  * The "ペーストボード" over the writing, as the original's iOS table (M39, `P/out-post/90-06・90-07`): 閉じる / ペーストボード /
@@ -73,7 +75,7 @@ internal fun FutaberPasteboardSheet(
 ) {
     val colors = LocalFutaberColors.current
     var editing by rememberSaveable { mutableStateOf(false) }
-    var folder by rememberSaveable { mutableStateOf<String?>(null) }
+    var folder by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     var addSheet by remember { mutableStateOf(false) }
     var moveSheet by remember { mutableStateOf(false) }
@@ -85,21 +87,20 @@ internal fun FutaberPasteboardSheet(
     // Phase 14 stage 4 (11-4): the grip drag is Reorderable's. Each move is stored at once, as before; the order on
     // screen follows the finger until the stored list comes back with it.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    var dragRows by remember { mutableStateOf<List<FutaberPasteItem>?>(null) }
-    var dragging by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(rows) { if (!dragging) dragRows = null }
-    val shownRows = dragRows ?: rows
+    val dragOrder = remember { FutaberDragOrder() }
+    androidx.compose.runtime.LaunchedEffect(rows) { dragOrder.storedChanged() }
+    val shownRows = dragOrder.shown ?: rows
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
-        val current = dragRows ?: rows
+        val current = dragOrder.shown ?: rows
         val moving = current.firstOrNull { it.id == from.key }
         val target = current.firstOrNull { it.id == to.key }
         // On the top level the folders stay above the other rows: a folder moves among the folders and a row among
         // the rows (audit B5).
         if (moving == null || target == null || moving.isFolder != target.isFolder) return@rememberReorderableLazyListState
         val next = current.movedByKey(from.key, to.key) { it.id }
-        dragRows = next
+        val asked = dragOrder.moved(next)
         val ordered = futaberPasteboardDragLevel(next, moving)
-        link.onEdit { futaberPasteboardReordered(it, ordered) }
+        link.onEditOrElse({ futaberPasteboardReordered(it, ordered) }) { dragOrder.notSaved(asked) }
     }
     // Only the rows of the level on screen count as chosen (a row removed elsewhere drops out).
     val selected = chosen.filterTo(mutableSetOf()) { id -> rows.any { it.id == id } }
@@ -169,11 +170,8 @@ internal fun FutaberPasteboardSheet(
                         },
                         onReorder = { ordered -> link.onEdit { futaberPasteboardReordered(it, ordered) } },
                         gripModifier = Modifier.draggableHandle(
-                            onDragStarted = { dragging = true },
-                            onDragStopped = {
-                                dragging = false
-                                if (dragRows == rows) dragRows = null
-                            }
+                            onDragStarted = { dragOrder.started() },
+                            onDragStopped = { dragOrder.stopped(rows) }
                         )
                     )
                   }
@@ -188,12 +186,12 @@ internal fun FutaberPasteboardSheet(
                 }
             }
             if (editing) PasteboardEditBar(
-                rows = rows, selected = selected, inFolder = openFolder != null, choose = ::choose,
+                rows = rows, selected = selected, inFolder = openFolder != null, choose = { choose(it) },
                 onEdit = link.onEdit, onMove = { moveSheet = true }, onAdd = { addSheet = true }, onNewFolder = { newFolder = "" }
             )
         }
         PasteboardEditOverlays(
-            link = link, openFolder = openFolder, selected = selected, choose = ::choose,
+            link = link, openFolder = openFolder, selected = selected, choose = { choose(it) },
             addSheet = addSheet, onAddSheet = { addSheet = it }, moveSheet = moveSheet, onMoveSheet = { moveSheet = it },
             newFolder = newFolder, onNewFolder = { newFolder = it },
             canKeepText = canKeepText, canKeepImage = canKeepImage, onKeepText = onKeepText, onKeepImage = onKeepImage
@@ -393,7 +391,7 @@ private fun PasteboardEditOverlays(
         FutaberAlert(
             title = "新規フォルダ",
             message = "フォルダの名前を入れてください",
-            field = FutaberAlertField(name, { onNewFolder(it.take(FUTABER_PASTEBOARD_FOLDER_NAME_MAX_CHARS)) }),
+            field = FutaberAlertField(name, { onNewFolder(fieldEdit(name, it, FUTABER_PASTEBOARD_FOLDER_NAME_MAX_CHARS)) }),
             buttons = listOf(
                 FutaberAlertButton("folder-cancel", "キャンセル", FutaberAlertStyle.Cancel) { onNewFolder(null) },
                 FutaberAlertButton("folder-create", "作成", enabled = name.isNotBlank()) {
@@ -403,5 +401,48 @@ private fun PasteboardEditOverlays(
             ),
             onDismiss = { onNewFolder(null) }
         )
+    }
+}
+
+/**
+ * The order on screen while the grips move rows. Each move is stored at once, and the screen follows the finger until the
+ * stored list comes back with it. A move that was not stored puts the stored order back: at once, or when the finger is
+ * lifted. Only the latest move counts, since a later move stores the whole level's order. Before, a move that was not
+ * stored left the dragged order on screen for good (the stored list never came back with it). Main thread only.
+ */
+internal class FutaberDragOrder {
+    /** The order shown instead of the stored one, or null for the stored one. */
+    var shown by mutableStateOf<List<FutaberPasteItem>?>(null)
+        private set
+    private var dragging = false
+    private var asked = 0L
+    private var latestNotSaved = false
+
+    fun started() {
+        dragging = true
+    }
+
+    /** A move to [next]: the ticket of its save. */
+    fun moved(next: List<FutaberPasteItem>): Long {
+        shown = next
+        latestNotSaved = false
+        return ++asked
+    }
+
+    /** The save of the move [ticket] did not go through. */
+    fun notSaved(ticket: Long) {
+        if (ticket != asked) return
+        if (dragging) latestNotSaved = true else shown = null
+    }
+
+    fun stopped(stored: List<FutaberPasteItem>) {
+        dragging = false
+        if (latestNotSaved || shown == stored) shown = null
+        latestNotSaved = false
+    }
+
+    /** The stored list changed: shown as it is, unless a finger is still moving a row. */
+    fun storedChanged() {
+        if (!dragging) shown = null
     }
 }

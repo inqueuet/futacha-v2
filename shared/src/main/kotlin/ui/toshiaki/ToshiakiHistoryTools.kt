@@ -67,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 /*
  * としあき(仮)'s history tools (feature-parity batches 4, 6 and 8), behind one switch on the control page
@@ -217,7 +218,14 @@ internal class ToshiakiHistoryTools(
         internal set
     var ownPostTabKeys by mutableStateOf<Set<String>>(emptySet())
         internal set
-    var dialog by mutableStateOf<ToshiakiHistoryToolsDialog?>(null)
+    /**
+     * The open dialog and the load it waits for (the history for the export selection, the archive preview for the import
+     * selection), owned together: every change of the dialog cancels the load (see [DialogWithLoad]).
+     */
+    private val dialogs = com.valoser.futacha.shared.ui.board.boards.DialogWithLoad<ToshiakiHistoryToolsDialog>()
+    val dialog: ToshiakiHistoryToolsDialog? get() = dialogs.shown
+    fun show(dialog: ToshiakiHistoryToolsDialog) = dialogs.show(dialog)
+    fun dismiss() = dialogs.dismiss()
     /** ドロワーの表と絞り込みシートの行。ドロワー・シートより長く持つ（再監査M9・M11）。 */
     internal val viewMemo = com.valoser.futacha.shared.ui.OffMainMemo<List<Any?>, ToshiakiHistoryToolsView?>()
     internal val filterRowsMemo = com.valoser.futacha.shared.ui.OffMainMemo<List<Any?>, List<ThreadHistoryEntry>>()
@@ -232,29 +240,35 @@ internal class ToshiakiHistoryTools(
     internal var historyRefresher: HistoryRefresher? = null
     internal var appVersion: String? = null
     internal var onMessage: (String) -> Unit = {}
-    internal val importPreviewLoad = LatestOnlyLoad()
 
     val refreshAvailable: Boolean get() = historyRefresher != null
 
-    fun openFilter() { dialog = ToshiakiHistoryToolsDialog.Filter }
-    fun openArchive() { dialog = ToshiakiHistoryToolsDialog.ArchiveChooser }
+    fun openFilter() = dialogs.show(ToshiakiHistoryToolsDialog.Filter)
+    fun openArchive() = dialogs.show(ToshiakiHistoryToolsDialog.ArchiveChooser)
 
     fun exportAll() = runArchive("エクスポート") {
         exportAllFutachaHistoryArchive(stateStore, fileSystem, sourceRepositories, appVersion)
     }
 
+    /**
+     * Reads the history for the selection; the dialog pressed stays while it is read. Closing it, another press or
+     * turning the tools off meanwhile drops the read, so it never opens the selection afterwards.
+     */
     fun openExportSelection() {
-        scope.launch {
-            val history = try {
-                stateStore.readHistory()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                onMessage(buildBoardManagementHistoryArchiveFailureMessage("エクスポート", failure))
-                return@launch
+        dialogs.showAfter(
+            scope = scope,
+            waiting = dialogs.shown,
+            load = { com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { stateStore.readHistory() } },
+            result = { read ->
+                read.fold(
+                    onSuccess = { history -> ToshiakiHistoryToolsDialog.ExportSelection(history) },
+                    onFailure = { failure ->
+                        onMessage(buildBoardManagementHistoryArchiveFailureMessage("エクスポート", failure))
+                        null
+                    }
+                )
             }
-            dialog = ToshiakiHistoryToolsDialog.ExportSelection(history)
-        }
+        )
     }
 
     fun exportSelected(entries: List<ThreadHistoryEntry>) = runArchive("エクスポート") {
@@ -264,11 +278,11 @@ internal class ToshiakiHistoryTools(
     fun importAll() = runArchive("インポート") { toshiakiHistoryImportMessage(importLatest(null)) }
 
     fun openImportSelection() {
-        dialog = ToshiakiHistoryToolsDialog.Import(HistoryImportSelectionState.Loading)
-        importPreviewLoad.start(
+        dialogs.showAfter(
             scope = scope,
+            waiting = ToshiakiHistoryToolsDialog.Import(HistoryImportSelectionState.Loading),
             load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem, importPick) } },
-            onResult = { dialog = ToshiakiHistoryToolsDialog.Import(it) }
+            result = { ToshiakiHistoryToolsDialog.Import(it) }
         )
     }
 
@@ -290,7 +304,7 @@ internal class ToshiakiHistoryTools(
     // One export or import at a time, told as it starts, as the refresh below is (L60: each press started one more,
     // all writing at once, and nothing was shown until one ended).
     private fun runArchive(actionLabel: String, block: suspend () -> String) {
-        dialog = null
+        dialogs.dismiss()
         archiving?.let { running ->
             onMessage("履歴の${running}はすでに実行中です")
             return
@@ -323,7 +337,7 @@ internal class ToshiakiHistoryTools(
             return
         }
         refreshing = true
-        scope.launch {
+        scope.launchAlwaysCleaning(cleanUp = { refreshing = false }) {
             val startedAt = Clock.System.now().toEpochMilliseconds()
             val message = try {
                 val completed = withTimeoutOrNull(TOSHIAKI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
@@ -347,8 +361,6 @@ internal class ToshiakiHistoryTools(
                 throw cancelled
             } catch (failure: Exception) {
                 buildBoardManagementHistoryRefreshFailureMessage(failure)
-            } finally {
-                refreshing = false
             }
             onMessage(message)
         }
@@ -403,8 +415,9 @@ internal fun rememberCompatHistoryTools(
         store.history.collect { tools.appStateHistory = it }
     }
     LaunchedEffect(enabled) {
-        // Turned off: nothing of it stays open, and the drawer is back to its own order.
-        if (!enabled) tools?.dialog = null
+        // Turned off: nothing of it stays open and no load it waited for opens a dialog later; the drawer is back to its
+        // own order.
+        if (!enabled) tools?.dismiss()
     }
     return tools?.takeIf { enabled }
 }
@@ -486,20 +499,20 @@ internal fun ToshiakiHistoryToolsHost(
                 onReset = { draft = HistoryViewSettings.Default },
                 onApply = {
                     tools.settings = draft
-                    tools.dialog = null
+                    tools.dismiss()
                 },
-                onDismiss = { tools.dialog = null },
+                onDismiss = { tools.dismiss() },
                 sortOptions = TOSHIAKI_HISTORY_SORT_OPTIONS
             )
         }
         ToshiakiHistoryToolsDialog.ArchiveChooser -> ToshiakiHistoryArchiveChooserDialog(
-            onExport = { tools.dialog = ToshiakiHistoryToolsDialog.ArchiveAction(HistoryArchiveAction.Export) },
-            onImport = { tools.dialog = ToshiakiHistoryToolsDialog.ArchiveAction(HistoryArchiveAction.Import) },
-            onDismiss = { tools.dialog = null }
+            onExport = { tools.show(ToshiakiHistoryToolsDialog.ArchiveAction(HistoryArchiveAction.Export)) },
+            onImport = { tools.show(ToshiakiHistoryToolsDialog.ArchiveAction(HistoryArchiveAction.Import)) },
+            onDismiss = { tools.dismiss() }
         )
         is ToshiakiHistoryToolsDialog.ArchiveAction -> HistoryArchiveActionDialog(
             action = dialog.action,
-            onDismiss = { tools.dialog = null },
+            onDismiss = { tools.dismiss() },
             onAllClick = { if (dialog.action == HistoryArchiveAction.Export) tools.exportAll() else tools.importAll() },
             // Clearing the whole history from here is not offered: the drawer's own "全て削除する" does that.
             onExportThenClearClick = null,
@@ -509,23 +522,22 @@ internal fun ToshiakiHistoryToolsHost(
         )
         is ToshiakiHistoryToolsDialog.ExportSelection -> HistoryExportSelectionDialog(
             history = dialog.history,
-            onDismiss = { tools.dialog = null },
+            onDismiss = { tools.dismiss() },
             onExport = { selected -> tools.exportSelected(selected) }
         )
         is ToshiakiHistoryToolsDialog.Import -> when (val state = dialog.state) {
             HistoryImportSelectionState.Hidden -> Unit
             HistoryImportSelectionState.Loading -> HistoryImportLoadingDialog(onDismiss = {
                 // Closing the loading dialog abandons the load, so a late preview never reopens it.
-                tools.importPreviewLoad.cancel()
-                tools.dialog = null
+                tools.dismiss()
             })
             is HistoryImportSelectionState.Error -> HistoryImportErrorDialog(
                 message = state.message,
-                onDismiss = { tools.dialog = null }
+                onDismiss = { tools.dismiss() }
             )
             is HistoryImportSelectionState.Ready -> HistoryImportSelectionDialog(
                 preview = state.preview,
-                onDismiss = { tools.dialog = null },
+                onDismiss = { tools.dismiss() },
                 onImport = { ids -> tools.importSelected(ids) }
             )
         }

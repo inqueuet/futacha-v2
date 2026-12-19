@@ -1,8 +1,10 @@
 package com.valoser.futacha.shared.state.room
 
-import com.valoser.futacha.shared.util.readBytesWithin
+import com.valoser.futacha.shared.util.StoredRead
+import com.valoser.futacha.shared.util.StoredWrite
+import com.valoser.futacha.shared.util.readStoredFile
+import com.valoser.futacha.shared.util.replaceStoredFile
 import android.database.sqlite.SQLiteDatabase
-import android.util.AtomicFile
 import androidx.sqlite.db.SupportSQLiteDatabase
 import java.io.File
 import java.util.UUID
@@ -12,7 +14,7 @@ import java.util.UUID
  *
  * - In the database: a creation number written when the database file is made, a flag saying the number was
  *   copied to the file, and an "imported" mark written in the same transaction as the import.
- * - In a small file (noBackupFilesDir, [AtomicFile]): the same creation number.
+ * - In a small file (noBackupFilesDir, written whole through StoredFile): the same creation number.
  *
  * When they disagree - the database was set aside and made again, or the file was lost - the migration stops and
  * tells instead of importing again (an import into a new database would bring back history the user deleted).
@@ -138,19 +140,20 @@ object MigrationStamp {
 }
 
 /** The creation number's copy outside the database (noBackupFilesDir: never backed up, cleared with the app data). */
-class MigrationNumberFile(file: File) {
-    private val atomic = AtomicFile(file)
-
-    fun read(): String? = runCatching { atomic.openRead().use { it.readBytesWithin(com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES, "migration stamp") }.decodeToString().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+class MigrationNumberFile(private val file: File) {
+    /**
+     * The number; null only when the file is known not to be there (or holds nothing). A file that cannot be read throws:
+     * taken for "no number", a restore wrote another number over it and the opening decided on a guess.
+     */
+    fun read(): String? = when (val stored = readStoredFile(file, com.valoser.futacha.shared.util.SMALL_STATE_FILE_MAX_BYTES)) {
+        StoredRead.Missing -> null
+        StoredRead.TooLarge -> throw java.io.IOException("the migration number file is larger than it can be")
+        is StoredRead.Unreadable -> throw java.io.IOException("the migration number file cannot be read", stored.cause)
+        is StoredRead.Content -> stored.bytes.decodeToString().trim().takeIf { it.isNotEmpty() }
+    }
 
     fun write(number: String) {
-        val out = atomic.startWrite()
-        try {
-            out.write(number.encodeToByteArray())
-            atomic.finishWrite(out)
-        } catch (error: Throwable) {
-            atomic.failWrite(out)
-            throw error
-        }
+        val written = replaceStoredFile(file, number.encodeToByteArray())
+        if (written is StoredWrite.Failed) throw java.io.IOException("the migration number was not written (${written.stage})", written.cause)
     }
 }

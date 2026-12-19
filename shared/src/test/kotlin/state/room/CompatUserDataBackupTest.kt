@@ -89,7 +89,7 @@ class CompatUserDataBackupTest {
     }
 
     private fun opener(name: String, space: Long = Long.MAX_VALUE, backupDirectory: File? = null) = CompatDatabaseOpener(
-        context, name, null, preRoom, aside, usableSpace = { space }, nowMillis = { 1234L }, backupDirectory = backupDirectory,
+        context, name, null, preRoom, aside, usableSpace = { _, _ -> space }, nowMillis = { 1234L }, backupDirectory = backupDirectory,
     )
 
     private fun open(opener: CompatDatabaseOpener): CompatOpenedDatabase = offMain { opener.open() }.also { opened += it }
@@ -125,7 +125,7 @@ class CompatUserDataBackupTest {
             database.database.runInTransaction {
                 val dao = database.database.historyDao()
                 dao.insertEntries(listOf(historyRow))
-                dao.insertTombstones(listOf(HistoryTombstoneEntity(HistoryTables.SIDE_APP, "b::8", 5L, 4L)))
+                dao.insertTombstones(listOf(HistoryTombstoneEntity(HistoryTables.SIDE_APP, "b::8", 5L, 4L, null)))
                 dao.setMeta(HistoryMetaEntity(HistoryTables.META_CLEARED_AT, "3"))
                 dao.insertSkipped(listOf(HistorySkippedEntity(HistoryTables.SOURCE, "k", "undecodable", byteArrayOf(1, 2, 3))))
                 // 12-S2 (design part 2, 1-5): and the auto-save index tables.

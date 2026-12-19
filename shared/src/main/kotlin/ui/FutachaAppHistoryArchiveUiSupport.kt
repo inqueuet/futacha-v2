@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.HistoryArchiveManifest
@@ -391,8 +392,8 @@ private suspend fun loadBoundedHistoryArchiveManifest(
     json: Json
 ): HistoryArchiveManifest? {
     val path = "$archiveDirectory/manifest.json"
-    val size = runSuspendCatchingPreservingCancellation { fileSystem.getFileSize(path) }.getOrNull()
-        ?: return null
+    // Not known (-1) reads as no manifest: the archive is left out of the list shown, and nothing is written from it.
+    val size = fileSystem.getFileSizeOrUnknown(path)
     if (size !in 0L..MAX_HISTORY_ARCHIVE_MANIFEST_BYTES) return null
     val payload = fileSystem.readHistoryArchiveBytes(path, MAX_HISTORY_ARCHIVE_MANIFEST_BYTES).getOrNull()
         ?.decodeToString() ?: return null

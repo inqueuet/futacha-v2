@@ -22,17 +22,17 @@ class ArchiveReportOutboxCapacityTest {
             store.initialize()
             val now = 1_000_000L
             (1..ARCHIVE_REPORT_MAX_ROWS).forEach { number ->
-                assertTrue(store.enqueueArchiveReport("https://may.2chan.net/b/res/$number.htm", now + number).inserted)
+                assertTrue(store.noteViewed("https://may.2chan.net/b/res/$number.htm", now + number).inserted)
             }
             assertEquals(ARCHIVE_REPORT_MAX_ROWS, store.archiveReportOutboxStats().total)
 
-            val again = store.enqueueArchiveReport("https://may.2chan.net/b/res/2500.htm", now + 10_000)
+            val again = store.noteViewed("https://may.2chan.net/b/res/2500.htm", now + 10_000)
             assertFalse(again.inserted)
             assertFalse(again.droppedForCapacity)
             assertEquals(ARCHIVE_REPORT_MAX_ROWS, store.archiveReportOutboxStats().total)
 
             // A new thread still makes room by dropping the oldest unsent row.
-            assertTrue(store.enqueueArchiveReport("https://may.2chan.net/b/res/9999.htm", now + 10_001).inserted)
+            assertTrue(store.noteViewed("https://may.2chan.net/b/res/9999.htm", now + 10_001).inserted)
             assertEquals(ARCHIVE_REPORT_MAX_ROWS, store.archiveReportOutboxStats().total)
         } finally {
             store.close()
@@ -49,18 +49,18 @@ class ArchiveReportOutboxCapacityTest {
         try {
             store.initialize()
             val now = 1_000_000L
-            (1..19).forEach { store.enqueueArchiveReport("https://may.2chan.net/b/res/$it.htm", now) }
+            (1..19).forEach { store.noteViewed("https://may.2chan.net/b/res/$it.htm", now) }
             // Still in their first delay: none can be sent yet, though all twenty wait.
-            val fresh = store.enqueueArchiveReport("https://may.2chan.net/b/res/20.htm", now)
+            val fresh = store.noteViewed("https://may.2chan.net/b/res/20.htm", now)
             assertEquals(0, fresh.dueCount)
             assertEquals(20, fresh.sendableCount)
             // Once the delay has passed, they count (the row added now is still in its own delay).
             val later = now + ARCHIVE_REPORT_SEND_DELAY_MILLIS
-            assertEquals(20, store.enqueueArchiveReport("https://may.2chan.net/b/res/21.htm", later).dueCount)
+            assertEquals(20, store.noteViewed("https://may.2chan.net/b/res/21.htm", later).dueCount)
             // A batch sent and deferred by the server waits for its time again and stops counting.
             val batch = requireNotNull(store.claimArchiveReportBatch(later, "12345678-due"))
             store.markArchiveReportRetry(batch.payload.requestId, later + 3_600_000L, "http_503")
-            val afterRetry = store.enqueueArchiveReport("https://may.2chan.net/b/res/22.htm", later + ARCHIVE_REPORT_SEND_DELAY_MILLIS)
+            val afterRetry = store.noteViewed("https://may.2chan.net/b/res/22.htm", later + ARCHIVE_REPORT_SEND_DELAY_MILLIS)
             assertEquals(1, afterRetry.dueCount)
             assertEquals(22, afterRetry.sendableCount)
         } finally {
@@ -78,15 +78,15 @@ class ArchiveReportOutboxCapacityTest {
         try {
             store.initialize()
             val now = 1_000_000L
-            store.enqueueArchiveReport("https://may.2chan.net/b/res/1.htm", now)
-            store.enqueueArchiveReport("https://may.2chan.net/b/res/2.htm", now)
+            store.noteViewed("https://may.2chan.net/b/res/1.htm", now)
+            store.noteViewed("https://may.2chan.net/b/res/2.htm", now)
             val sentAt = now + ARCHIVE_REPORT_SEND_DELAY_MILLIS
             val batch = requireNotNull(store.claimArchiveReportBatch(sentAt, "12345678-sent"))
             store.markArchiveReportAccepted(batch.payload.requestId, sentAt)
-            assertFalse(store.enqueueArchiveReport("https://may.2chan.net/b/res/1.htm", sentAt + 1).inserted)
+            assertFalse(store.noteViewed("https://may.2chan.net/b/res/1.htm", sentAt + 1).inserted)
 
             val expired = sentAt + ARCHIVE_REPORT_RETENTION_MILLIS
-            assertTrue(store.enqueueArchiveReport("https://may.2chan.net/b/res/1.htm", expired).inserted)
+            assertTrue(store.noteViewed("https://may.2chan.net/b/res/1.htm", expired).inserted)
             assertEquals(1, store.archiveReportOutboxStats().total)
         } finally {
             store.close()
@@ -105,7 +105,7 @@ class ArchiveReportOutboxCapacityTest {
         try {
             store.initialize()
             val now = 1_000_000L
-            store.enqueueArchiveReport("https://may.2chan.net/b/res/1.htm", now)
+            store.noteViewed("https://may.2chan.net/b/res/1.htm", now)
             val sentAt = now + ARCHIVE_REPORT_SEND_DELAY_MILLIS
             requireNotNull(store.claimArchiveReportBatch(sentAt, "12345678-lost"))
             store.close()
@@ -124,4 +124,14 @@ class ArchiveReportOutboxCapacityTest {
             root.deleteRecursively()
         }
     }
+}
+
+/** Notes [url] as a view with the archive reports' switch on: the switch is turned on (when not yet) and its ticket taken. */
+private suspend fun com.valoser.futacha.shared.classic.ClassicStore.noteViewed(
+    url: String,
+    nowEpochMillis: Long,
+): com.valoser.futacha.shared.classic.ArchiveReportEnqueueResult {
+    val key = com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+    if (loadPreference(key) != "ON") savePreference(key, "ON")
+    return enqueueArchiveReport(url, nowEpochMillis, checkNotNull(archiveReportTicket()))
 }

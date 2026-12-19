@@ -65,7 +65,7 @@ internal fun BugReportDialog(version: String, theme: String, onDismiss: () -> Un
         if (shouldConfirmBugReportDiscard(steps)) discardConfirm = true else onDismiss()
     }
     FutachaAppLockAwareWindow { AlertDialog(
-        onDismissRequest = ::requestDismiss,
+        onDismissRequest = { requestDismiss() },
         title = { Text("不具合を報告") },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("版: ${version.ifBlank { "未確認" }}\nモード: $mode\n端末: $device\n配色: $theme")
@@ -88,7 +88,7 @@ internal fun BugReportDialog(version: String, theme: String, onDismiss: () -> Un
                 } else openUrl(plan.url)
             }) { Text("メールで報告") }
         } },
-        dismissButton = { TextButton(onClick = ::requestDismiss) { Text("閉じる") } }
+        dismissButton = { TextButton(onClick = { requestDismiss() }) { Text("閉じる") } }
     ) }
     oversizedMailPlan?.let { plan ->
         FutachaAppLockAwareWindow { AlertDialog(

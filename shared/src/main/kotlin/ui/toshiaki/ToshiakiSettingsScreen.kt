@@ -6,6 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.clearFutachaImageCaches
@@ -26,7 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.AlertDialog
@@ -50,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
@@ -80,6 +82,7 @@ import com.valoser.futacha.shared.mode.LocalExperienceProfileUiController
 import com.valoser.futacha.shared.classic.decodeCompatLegacyBackup
 import com.valoser.futacha.shared.classic.decodeCompatSettingsBackup
 import com.valoser.futacha.shared.classic.decodeCompatWatchNgBackup
+import com.valoser.futacha.shared.classic.SettingsBackupPart
 import com.valoser.futacha.shared.classic.encodeCompatSettingsBackup
 import com.valoser.futacha.shared.classic.encodeCompatWatchNgBackup
 import com.valoser.futacha.shared.classic.settingsOnly
@@ -106,10 +109,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.util.StateRef
+import com.valoser.futacha.shared.util.fieldEdit
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
+import com.valoser.futacha.shared.ui.board.FolderUse
 
 internal val SecondaryAccent: Color @Composable get() =
     toshiakiSettingsCategoryColor(LocalCompatibilityPalette.current)
@@ -287,11 +294,10 @@ private fun ToshiakiSettingsScreenBody(
     var archiveReportStats by settingsStorage.archiveReportStatsState
     val archiveReportSettingInProgress by ToshiakiSettingsWork.archiveReportSetting
     var confirmArchiveReportClear by settingsDialogs.confirmArchiveReportClearState
+    val archiveReportClearInProgress by ToshiakiSettingsWork.archiveReportClear
     var archiveReportInfoOpen by settingsDialogs.archiveReportInfoOpenState
     var backupMessage by settingsStorage.backupMessageState
     var backupInProgress by ToshiakiSettingsWork.backup
-    var restoreBackupKind by settingsDialogs.restoreBackupKindState
-    val restoreFileBackupKind by settingsDialogs.restoreFileBackupKindState
     var backupDates by remember(path, preferences) {
         mutableStateOf(
             listOfNotNull(
@@ -320,19 +326,49 @@ private fun ToshiakiSettingsScreenBody(
     fun tell(message: String, onScreen: (String) -> Unit) {
         if (screenPresent[0]) onScreen(message) else onLastingNotice(message)
     }
-    /** [running] (one of [ToshiakiSettingsWork]) is set while [block] runs, and always cleared after it (L165). */
+    /** [running] (one of [ToshiakiSettingsWork]) is set while [block] runs, and cleared however it ends ([launchMarkedWork]). */
     fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, block: suspend () -> Unit) {
-        running?.value = true
-        (lastingScope ?: scope).launch {
+        val _ = launchMarkedWork(lastingScope ?: scope, running, onFailure = { failure ->
+            Logger.e("CompatSettings", "Settings operation failed", failure)
+            tell("操作に失敗しました: ${failure.message.orEmpty()}") { transientNotice = it }
+        }, block = block)
+    }
+    val shownSaves = remember(path) { ToshiakiShownSettingSaves() }
+    val latestPreferences by rememberUpdatedState(preferences)
+    /**
+     * Saves a setting the person changed. [shown] says how the screen shows it; when the save fails and no later change
+     * of [keys] was asked meanwhile, a copy the screen holds goes back to the store's value, and the failure is said
+     * ([tellFailure], or the screen's notice). [keys] are the preference keys [save] writes.
+     */
+    fun saveShownSetting(
+        keys: Set<String>,
+        shown: ToshiakiShownSetting,
+        running: androidx.compose.runtime.MutableState<Boolean>? = null,
+        tellFailure: ((Throwable) -> Unit)? = null,
+        save: suspend () -> Unit,
+    ) {
+        val ticket = shownSaves.ask(keys)
+        launchSettingsSafely(running) {
             try {
-                block()
+                save()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                Logger.e("CompatSettings", "Settings operation failed", failure)
-                tell("操作に失敗しました: ${failure.message.orEmpty()}") { transientNotice = it }
-            } finally {
-                running?.value = false
+                val putsBack = shown is ToshiakiShownSetting.SavedValue || shown is ToshiakiShownSetting.Copy
+                if (putsBack && shownSaves.isLatest(keys, ticket)) {
+                    val committed = runSuspendCatchingPreservingCancellation { store.preferences.first() }
+                        .getOrElse { latestPreferences }
+                    when (shown) {
+                        ToshiakiShownSetting.FromStore, ToshiakiShownSetting.AfterSave -> Unit
+                        is ToshiakiShownSetting.SavedValue -> savedValues = toshiakiSavedValuesPutBack(
+                            savedValues, shown.displayKey, toshiakiSettingsSavedValues(path, groups, committed)
+                        )
+                        is ToshiakiShownSetting.Copy -> shown.putBack(committed)
+                    }
+                }
+                if (tellFailure == null) throw failure
+                Logger.e("CompatSettings", "Settings save failed", failure)
+                tellFailure(failure)
             }
         }
     }
@@ -342,12 +378,14 @@ private fun ToshiakiSettingsScreenBody(
     var cacheBaseUrl by remember(path, preferences[TOSHIAKI_CACHE_BASE_URL_KEY]) {
         mutableStateOf(preferences[TOSHIAKI_CACHE_BASE_URL_KEY].orEmpty())
     }
+    val cacheEnabledShown = ToshiakiShownSetting.Copy { committed -> cacheEnabled = committed[TOSHIAKI_CACHE_ENABLED_KEY] == "ON" }
     var cacheStatus by remember(path, preferences[TOSHIAKI_CACHE_STATUS_KEY]) {
         mutableStateOf(preferences[TOSHIAKI_CACHE_STATUS_KEY])
     }
     var cacheWarningOpen by settingsDialogs.cacheWarningOpenState
     var cacheEndpointDialogOpen by settingsDialogs.cacheEndpointDialogOpenState
     var cacheEndpointDraft by settingsDialogs.cacheEndpointDraftState
+    var cacheEndpointError by settingsDialogs.cacheEndpointErrorState
     var customFontDialogOpen by settingsDialogs.customFontDialogOpenState
     var customFontName by remember(path, preferences) {
         mutableStateOf(
@@ -387,17 +425,18 @@ private fun ToshiakiSettingsScreenBody(
     }
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val openUrl = rememberUrlLauncher()
-    val backupFilePicker = rememberAttachmentPickerLauncher(
+    val launchBackupFilePicker = com.valoser.futacha.shared.ui.board.rememberPurposeAttachmentPickerLauncher(
         preference = AttachmentPickerPreference.DOCUMENT,
         mimeType = "*/*",
         maxBytes = MAX_COMPAT_SETTINGS_BACKUP_BYTES.toLong(),
-        onImageSelected = { selected ->
-            if (backupInProgress) return@rememberAttachmentPickerLauncher
-            val backupKind = restoreFileBackupKind
+        onImageSelected = { selected, purpose ->
+            // What the picker was opened for came back with the file (saved with the wait, not screen state).
+            val backupKind = ToshiakiFileBackupPurpose.of(purpose)?.wire ?: return@rememberPurposeAttachmentPickerLauncher
+            if (backupInProgress) return@rememberPurposeAttachmentPickerLauncher
             val currentBoards = boards
-            backupInProgress = true
-            launchSettingsSafely {
-              try {
+            // On from now until the work ends however it ends, also when it is cancelled before it starts.
+            launchSettingsSafely(ToshiakiSettingsWork.backup) {
+              run {
                 // Decoding/validating a backup of up to 2MB and the restore
                 // itself must not run on the UI thread. The board synchronization waits for the restore and the
                 // boards it brings (D-B1), so a restored board is not deleted again in between (D1).
@@ -445,10 +484,6 @@ private fun ToshiakiSettingsScreenBody(
                 }
                 if (result.isSuccess) recordCompatBackupDate(backupKind)
                 tell(result.getOrElse { error -> toshiakiBackupFailureMessage(backupKind, error) }) { backupMessage = it }
-              } finally {
-                // A failure after the restore (e.g. saving the date) must not
-                // leave the restore buttons disabled.
-                backupInProgress = false
               }
             }
         }
@@ -463,7 +498,8 @@ private fun ToshiakiSettingsScreenBody(
                 Logger.e("CompatSettings", "Settings operation failed", failure)
                 tell("操作に失敗しました: ${failure.message.orEmpty()}") { transientNotice = it }
             }
-        }
+        },
+        use = FolderUse.SETTING,
     )
     val drawingDirectoryPicker = rememberDirectoryPickerLauncher(
         onDirectorySelected = { location ->
@@ -475,105 +511,54 @@ private fun ToshiakiSettingsScreenBody(
                 Logger.e("CompatSettings", "Settings operation failed", failure)
                 tell("操作に失敗しました: ${failure.message.orEmpty()}") { transientNotice = it }
             }
-        }
+        },
+        use = FolderUse.SETTING,
     )
-    val backupDirectoryPicker = rememberDirectoryPickerLauncher(
-        onDirectorySelected = { location ->
-            if (backupInProgress) return@rememberDirectoryPickerLauncher
-            val kind = restoreBackupKind
+    val launchBackupDirectoryPicker = com.valoser.futacha.shared.ui.board.rememberPurposeDirectoryPickerLauncher(
+        onDirectorySelected = { location, purpose ->
+            // What the picker was opened for came back with the folder (saved with the wait, not screen state): a
+            // folder chosen for a save is only ever written to.
+            val picked = ToshiakiFolderBackupPurpose.of(purpose) ?: return@rememberPurposeDirectoryPickerLauncher
+            if (backupInProgress) return@rememberPurposeDirectoryPickerLauncher
+            val kind = picked.wire
             val currentBoards = boards
-            backupInProgress = true
-            launchSettingsSafely {
-              try {
-                // Saving a backup restores nothing; every other kind (settings, NG, the old app's files) can bring
-                // boards, and the board synchronization waits for them (D-B1, see the file picker above).
-                val restoring = !kind.startsWith("save_")
-                var restoredHistoryUrls = emptySet<String>()
+            launchSettingsSafely(ToshiakiSettingsWork.backup) {
+              run {
+                // Saving a backup restores nothing; the old app's files can bring boards, and the board
+                // synchronization waits for them (D-B1, see the file picker above).
+                val restoring = picked == ToshiakiFolderBackupPurpose.LEGACY
                 val result = withSharedBoardsRestore(
-                    store, restoreBoardsInto.takeIf { modernPresentation && restoring }, keep = { restoring && kind != "ng" && it.isSuccess },
-                    historyStore = restoreBoardsInto ?: stateStore, restoredHistoryUrls = { restoredHistoryUrls }
+                    store, restoreBoardsInto.takeIf { modernPresentation && restoring }, keep = { restoring && it.isSuccess },
+                    historyStore = restoreBoardsInto ?: stateStore, restoredHistoryUrls = { emptySet() }
                 ) {
                   withContext(AppDispatchers.parsing) { runSuspendCatchingPreservingCancellation {
-                    val payload = if (kind == "save_settings") {
-                        encodeCompatSettingsBackup(
-                            decodeCompatSettingsBackup(store.exportSettingsBackup()).settingsOnly()
-                        )
-                    } else if (kind == "save_ng") {
-                        encodeCompatWatchNgBackup(
-                            decodeCompatSettingsBackup(store.exportSettingsBackup())
-                        )
-                    } else if (kind == "legacy") {
-                        importCompatLegacyBackup(store, fileSystem, location, currentBoards)
-                    } else {
-                        val fs = fileSystem ?: error("ファイルシステムを利用できません")
-                        val (raw, isDedicatedWordFile) = if (kind == "ng") {
-                            runSuspendCatchingPreservingCancellation {
-                                fs.readCompatBackupTextWithLimit(
-                                    location,
-                                    CLASSIC_WATCH_NG_BACKUP_FILE_NAME,
-                                    MAX_COMPAT_SETTINGS_BACKUP_BYTES.toLong()
-                                )
-                            }.fold(
-                                onSuccess = { it to true },
-                                onFailure = {
-                                    // Files made before the split remain usable,
-                                    // but only their word subset is ever applied.
-                                    fs.readCompatBackupTextWithLimit(
-                                        location,
-                                        CLASSIC_SETTINGS_BACKUP_FILE_NAME,
-                                        MAX_COMPAT_SETTINGS_BACKUP_BYTES.toLong()
-                                    ) to false
-                                }
+                    when (picked) {
+                        ToshiakiFolderBackupPurpose.LEGACY -> importCompatLegacyBackup(store, fileSystem, location, currentBoards)
+                        ToshiakiFolderBackupPurpose.SAVE_SETTINGS, ToshiakiFolderBackupPurpose.SAVE_NG -> {
+                            val payload = store.exportSettingsBackupPart(
+                                if (picked == ToshiakiFolderBackupPurpose.SAVE_SETTINGS) SettingsBackupPart.SETTINGS else SettingsBackupPart.WATCH_AND_NG
                             )
-                        } else {
-                            fs.readCompatBackupTextWithLimit(
-                                location,
-                                CLASSIC_SETTINGS_BACKUP_FILE_NAME,
-                                MAX_COMPAT_SETTINGS_BACKUP_BYTES.toLong()
-                            ) to false
+                            val name = if (picked == ToshiakiFolderBackupPurpose.SAVE_SETTINGS) CLASSIC_SETTINGS_BACKUP_FILE_NAME else CLASSIC_WATCH_NG_BACKUP_FILE_NAME
+                            // Written beside the earlier backup and swapped in only once whole: a write that fails keeps
+                            // the earlier backup (it was written over in place in a chosen folder, and lost when it failed).
+                            val written = toshiakiWriteBackupFile(fileSystem ?: error("ファイルシステムを利用できません"), location, name, payload)
+                            toshiakiBackupSuccessMessage(kind) + if (written != name) "\nファイル名: $written" else ""
                         }
-                        val importPayload = if (kind == "ng") {
-                            encodeCompatSettingsBackup(
-                                if (isDedicatedWordFile) {
-                                    decodeCompatWatchNgBackup(raw)
-                                } else {
-                                    decodeCompatSettingsBackup(raw).watchAndNgOnly()
-                                }
-                            )
-                        } else {
-                            val settings = decodeCompatSettingsBackup(raw).settingsOnly()
-                            restoredHistoryUrls = settings.history.mapTo(hashSetOf()) { it.canonicalUrl }
-                            encodeCompatSettingsBackup(settings)
-                        }
-                        val report = store.importSettingsBackup(
-                            importPayload,
-                            // The NG-only shape contains the watch-word
-                            // preference, but no board/tab/general settings.
-                            restoreUserSettings = true,
-                            restoreNgRules = kind == "ng"
-                        )
-                        toshiakiBackupSuccessMessage(kind, report)
                     }
-                    if (kind == "save_settings" || kind == "save_ng") {
-                        val name = if (kind == "save_settings") CLASSIC_SETTINGS_BACKUP_FILE_NAME else CLASSIC_WATCH_NG_BACKUP_FILE_NAME
-                        // Written beside the earlier backup and swapped in only once whole: a write that fails keeps the
-                        // earlier backup (it was written over in place in a chosen folder, and lost when it failed).
-                        val written = toshiakiWriteBackupFile(fileSystem ?: error("ファイルシステムを利用できません"), location, name, payload)
-                        toshiakiBackupSuccessMessage(kind) + if (written != name) "\nファイル名: $written" else ""
-                    } else if (kind == "legacy") {
-                        payload
-                    } else null
                   } }
                 }
                 if (result.isSuccess) recordCompatBackupDate(kind)
                 val message = result.getOrElse { error -> toshiakiBackupFailureMessage(kind, error) }
-                if (message == null) backupMessage = null else tell(message) { backupMessage = it }
-              } finally {
-                backupInProgress = false
+                tell(message) { backupMessage = it }
               }
             }
-        }
+        },
+        // A backup folder is used once: an old app's backup is only read (a write-protected card works), a save only
+        // written, and neither keeps a grant. A purpose that is not known is read-only, as nothing is done for it.
+        use = { purpose -> ToshiakiFolderBackupPurpose.of(purpose)?.use ?: FolderUse.READ_ONCE },
     )
+    val backupDirectoryPicker: (ToshiakiFolderBackupPurpose) -> Unit = { purpose -> launchBackupDirectoryPicker(purpose.wire) }
+    val backupFilePicker: (ToshiakiFileBackupPurpose) -> Unit = { purpose -> launchBackupFilePicker(purpose.wire) }
     val launchCustomFontPicker = rememberCompatFontPickerLauncher(
         onSelected = { selected, asked ->
             val extension = selected.fileName.substringAfterLast('.', "").lowercase()
@@ -587,13 +572,8 @@ private fun ToshiakiSettingsScreenBody(
                         // The new file is written first, so a failed copy keeps the old font; it is named
                         // before the other file goes (every mode loads the file its name points to). The file
                         // and its name together, even when the screen goes meanwhile.
-                        changeCompatCustomFont(fileSystem, asked) {
-                            replaceCompatCustomFontFile(fileSystem, extension, selected.bytes) {
-                                store.savePreference(
-                                    classicPreferenceStorageKey("design", "dummyCustomFont"),
-                                    selected.fileName
-                                )
-                            }
+                        changeCompatCustomFont(asked) {
+                            setCompatCustomFont(store, fileSystem, selected.fileName, selected.bytes)
                         }
                     }.onSuccess { made ->
                         // A newer change (another font, リセット) was asked for meanwhile: it decides.
@@ -693,7 +673,8 @@ private fun ToshiakiSettingsScreenBody(
         groups = groups,
         imageCacheClearInProgressRef = StateRef({ imageCacheClearInProgress }),
         isUpdateCheckEnabled = isUpdateCheckEnabled,
-        launchSettingsSafelyFn = ::launchSettingsSafely,
+        launchSettingsSafelyFn = { running, block -> launchSettingsSafely(running, block) },
+        saveShownSettingFn = { keys, shown, running, tellFailure, save -> saveShownSetting(keys, shown, running, tellFailure, save) },
         modeDialogRef = StateRef({ modeDialog }, { modeDialog = it }),
         modernPresentation = modernPresentation,
         onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
@@ -727,15 +708,10 @@ private fun ToshiakiSettingsScreenBody(
                     enabled = !threadCacheClearInProgress,
                     onClick = {
                         launchSettingsSafely(ToshiakiSettingsWork.threadCacheClear) {
-                            runSuspendCatchingPreservingCancellation {
-                                store.clearThreadSnapshotCache()
-                            }
-                                .onSuccess { threadCacheUsageBytes = 0L }
-                                .onFailure {
-                                    threadCacheUsageBytes = runSuspendCatchingPreservingCancellation {
-                                        store.threadSnapshotCacheUsageBytes()
-                                    }.getOrNull()
-                                }
+                            clearThenRecount(
+                                clear = { store.clearThreadSnapshotCache() },
+                                recount = { store.threadSnapshotCacheUsageBytes() },
+                            ) { threadCacheUsageBytes = it }
                             confirmThreadCacheClear = false
                         }
                     }
@@ -768,7 +744,8 @@ private fun ToshiakiSettingsScreenBody(
                     TextButton(onClick = {
                         savedValues = savedValues + (entry.preferenceKey to "")
                         directoryMenuEntry = null
-                        launchSettingsSafely {
+                        val stored = classicPreferenceStorageKey("storage", entry.preferenceKey)
+                        saveShownSetting(setOf(stored), ToshiakiShownSetting.SavedValue(entry.preferenceKey)) {
                             store.savePreference(
                                 classicPreferenceStorageKey("storage", entry.preferenceKey),
                                 ""
@@ -790,20 +767,18 @@ private fun ToshiakiSettingsScreenBody(
                     enabled = !imageCacheClearInProgress,
                     onClick = {
                         launchSettingsSafely(ToshiakiSettingsWork.imageCacheClear) {
-                            val usage = withContext(AppDispatchers.io) {
-                                // The sizes read next show what is left, so a clear that failed is seen.
-                                val _ = runSuspendCatchingPreservingCancellation {
-                                    clearFutachaImageCaches(imageLoader, catalogImageLoader)
-                                }
-                                runSuspendCatchingPreservingCancellation {
-                                    val normalBytes = imageLoader.originalMediaCacheSizeBytes() + (imageLoader.diskCache?.size ?: 0L)
-                                    val catalogBytes = if (catalogImageLoader === imageLoader) 0L else {
-                                        (catalogImageLoader.diskCache?.size ?: 0L)
+                            clearThenRecount(
+                                clear = { clearFutachaImageCaches(imageLoader, catalogImageLoader) },
+                                recount = {
+                                    withContext(AppDispatchers.io) {
+                                        val normalBytes = imageLoader.originalMediaCacheSizeBytes() + (imageLoader.diskCache?.size ?: 0L)
+                                        val catalogBytes = if (catalogImageLoader === imageLoader) 0L else {
+                                            (catalogImageLoader.diskCache?.size ?: 0L)
+                                        }
+                                        ClassicImageCacheUsage(normalBytes, catalogBytes)
                                     }
-                                    ClassicImageCacheUsage(normalBytes, catalogBytes)
-                                }.getOrNull()
-                            }
-                            imageCacheUsage = usage
+                                },
+                            ) { imageCacheUsage = it }
                             confirmImageCacheClear = false
                         }
                     }
@@ -827,11 +802,10 @@ private fun ToshiakiSettingsScreenBody(
                     enabled = !attachmentClearInProgress,
                     onClick = {
                         launchSettingsSafely(ToshiakiSettingsWork.attachmentClear) {
-                            // Not removed: thrown, so the screen says it failed instead of nothing.
-                            fileSystem?.deleteRecursively("private/compat_post_attachments")?.getOrThrow()
-                            attachmentCacheUsageBytes = runSuspendCatchingPreservingCancellation {
-                                toshiakiAttachmentCacheUsageBytes(fileSystem)
-                            }.getOrDefault(0L)
+                            clearThenRecount(
+                                clear = { clearToshiakiPostAttachments(fileSystem) },
+                                recount = { toshiakiAttachmentCacheUsageBytes(fileSystem) },
+                            ) { attachmentCacheUsageBytes = it }
                             confirmAttachmentClear = false
                         }
                     }
@@ -847,24 +821,27 @@ private fun ToshiakiSettingsScreenBody(
     }
     if (confirmArchiveReportClear) {
         FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = { confirmArchiveReportClear = false },
+            onDismissRequest = { if (!archiveReportClearInProgress) confirmArchiveReportClear = false },
             title = { Text("通知データを削除") },
             text = {
                 Text("未送信、再送待ち、受付済み、送信対象外の記録をすべて端末から削除します。この操作は元に戻せません。")
             },
             confirmButton = {
-                TextButton(onClick = {
-                    launchSettingsSafely {
-                        runSuspendCatchingPreservingCancellation {
-                            store.clearArchiveReportOutbox()
-                        }
-                            .onSuccess { archiveReportStats = ArchiveReportOutboxStats(0, 0) }
+                TextButton(enabled = !archiveReportClearInProgress, onClick = {
+                    launchSettingsSafely(ToshiakiSettingsWork.archiveReportClear) {
+                        clearThenRecount(
+                            clear = { store.clearArchiveReportOutbox() },
+                            recount = { store.archiveReportOutboxStats() },
+                        ) { archiveReportStats = it ?: archiveReportStats }
                         confirmArchiveReportClear = false
                     }
-                }) { Text("削除する") }
+                }) { Text(if (archiveReportClearInProgress) "削除中…" else "削除する") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmArchiveReportClear = false }) { Text("キャンセル") }
+                TextButton(
+                    enabled = !archiveReportClearInProgress,
+                    onClick = { confirmArchiveReportClear = false },
+                ) { Text("キャンセル") }
             }
         ) }
     }
@@ -888,17 +865,22 @@ private fun ToshiakiSettingsScreenBody(
     }
     if (cacheEndpointDialogOpen) {
         FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = { cacheEndpointDialogOpen = false },
+            onDismissRequest = { cacheEndpointDialogOpen = false; cacheEndpointError = null },
             title = { Text("キャッシュサーバー接続先") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("空欄なら板ごとの <server>.inqueuet.com を使用します。HTTPSのサーバーrootを入力してください。")
                     TextField(
                         value = cacheEndpointDraft,
-                        onValueChange = { cacheEndpointDraft = it.take(300) },
+                        onValueChange = {
+                            cacheEndpointDraft = fieldEdit(cacheEndpointDraft, it, 300)
+                            cacheEndpointError = null
+                        },
                         label = { Text("例: https://may.inqueuet.com") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        isError = cacheEndpointError != null,
+                        supportingText = cacheEndpointError?.let { message -> { Text(message) } },
+                        modifier = Modifier.fillMaxWidth().testTag("compat-cache-endpoint-field")
                     )
                 }
             },
@@ -906,10 +888,12 @@ private fun ToshiakiSettingsScreenBody(
                 TextButton(onClick = {
                     val normalized = normalizeCompatCacheBaseUrl(cacheEndpointDraft)
                     if (cacheEndpointDraft.isNotBlank() && normalized == null) {
-                        cacheStatus = "接続先URLが不正です"
+                        cacheEndpointError = "HTTPSのサーバーroot（https://ホスト名）を入力してください"
                     } else {
                         cacheBaseUrl = normalized.orEmpty()
-                        launchSettingsSafely {
+                        saveShownSetting(setOf(TOSHIAKI_CACHE_BASE_URL_KEY), ToshiakiShownSetting.Copy { committed ->
+                            cacheBaseUrl = committed[TOSHIAKI_CACHE_BASE_URL_KEY].orEmpty()
+                        }) {
                             store.savePreference(TOSHIAKI_CACHE_BASE_URL_KEY, normalized.orEmpty())
                         }
                         cacheEndpointDialogOpen = false
@@ -924,7 +908,9 @@ private fun ToshiakiSettingsScreenBody(
             onConfirm = {
                 cacheWarningOpen = false
                 cacheEnabled = true
-                launchSettingsSafely { store.savePreference(TOSHIAKI_CACHE_ENABLED_KEY, "ON") }
+                saveShownSetting(setOf(TOSHIAKI_CACHE_ENABLED_KEY), cacheEnabledShown) {
+                    store.savePreference(TOSHIAKI_CACHE_ENABLED_KEY, "ON")
+                }
             }
         )
     }
@@ -952,9 +938,8 @@ private fun ToshiakiSettingsScreenBody(
             initialEndpoint = toshiakiAscii2dEndpoint(preferences),
             onDismiss = { ascii2dEndpointDialog = false },
             onRegister = { endpoint ->
-                launchSettingsSafely {
-                    store.savePreference(TOSHIAKI_ASCII2D_ENDPOINT_KEY, endpoint)
-                    store.savePreference(TOSHIAKI_ASCII2D_ENABLED_KEY, "ON")
+                saveShownSetting(setOf(TOSHIAKI_ASCII2D_ENDPOINT_KEY, TOSHIAKI_ASCII2D_ENABLED_KEY), ToshiakiShownSetting.FromStore) {
+                    saveToshiakiAscii2dRegistration(store, endpoint)
                     ascii2dEndpointDialog = false
                 }
             },
@@ -1016,12 +1001,13 @@ private fun ToshiakiSettingsScreenBody(
         settingsDialogs = settingsDialogs,
         settingsStorage = settingsStorage,
         imageLoader = imageLoader,
-        launchSettingsSafelyFn = ::launchSettingsSafely,
+        launchSettingsSafelyFn = { running, block -> launchSettingsSafely(running, block) },
+        saveShownSettingFn = { keys, shown, running, tellFailure, save -> saveShownSetting(keys, shown, running, tellFailure, save) },
         path = path,
         removableCacheAvailable = removableCacheAvailable,
         savedValuesRef = StateRef({ savedValues }, { savedValues = it }),
         store = store,
-        tell = ::tell,
+        tell = { message, onScreen -> tell(message, onScreen) },
     )
     if (cacheLocationChangeInProgress) {
         FutachaAppLockAwareWindow { AlertDialog(
@@ -1041,7 +1027,7 @@ private fun ToshiakiSettingsScreenBody(
     }
     ToshiakiSettingsPtmtDialogHost(
         cookieRepository = cookieRepository,
-        launchSettingsSafelyFn = ::launchSettingsSafely,
+        launchSettingsSafelyFn = { running, block -> launchSettingsSafely(running, block) },
         settingsDialogs = settingsDialogs,
         settingsStorage = settingsStorage,
         path = path,
@@ -1084,13 +1070,8 @@ private fun ToshiakiSettingsScreenBody(
                         val asked = newSharedFontChange()
                         launchSettingsSafely {
                             runSuspendCatchingPreservingCancellation {
-                                changeCompatCustomFont(fileSystem, asked) {
-                                    fileSystem?.let { removeCompatCustomFontFiles(it) }
-                                    store.savePreference(
-                                        classicPreferenceStorageKey("design", "dummyCustomFont"),
-                                        "デフォルト"
-                                    )
-                                }
+                                // The name first, then the files: a failed save of the name keeps the font.
+                                changeCompatCustomFont(asked) { resetCompatCustomFont(store, fileSystem) }
                             }.onSuccess { made ->
                                 if (made == null) return@onSuccess
                                 customFontName = "デフォルト"
@@ -1106,11 +1087,7 @@ private fun ToshiakiSettingsScreenBody(
             }
         ) }
     }
-    LaunchedEffect(transientNotice) {
-        if (transientNotice == null) return@LaunchedEffect
-        delay(2_000)
-        transientNotice = null
-    }
+    with(settingsStorage.transientNoticeState) { EndsAfter { 2_000 } }
     transientNotice?.let { notice ->
         FutachaAppLockAwareWindow { Popup(
             alignment = Alignment.BottomCenter,
@@ -1193,7 +1170,7 @@ internal fun ToshiakiHelpScreen(
                 title = { Text(CLASSIC_REFERENCE_HELP_TITLE, modifier = Modifier.padding(start = 16.dp)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Filled.ArrowBack, contentDescription = "戻る")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
                     }
                 },
                 actions = {
@@ -1285,6 +1262,30 @@ internal fun ToshiakiPreferenceRow(
  * work a second time. Each is set when its work starts and cleared in its `finally`, so it is true only while the
  * work runs.
  */
+/**
+ * Runs [block] in [scope] with [running] on from this call until the work ends, however it ends: an answer, a failure
+ * ([onFailure], not thrown on), a cancel while it runs, or a cancel before it starts (a `finally` inside the block never
+ * runs then, and the flag, shared by every settings screen of the process, stayed on for good). The flag is cleared
+ * once, on the scope's dispatcher ([launchAlwaysCleaning]).
+ */
+internal fun launchMarkedWork(
+    scope: kotlinx.coroutines.CoroutineScope,
+    running: androidx.compose.runtime.MutableState<Boolean>?,
+    onFailure: (Throwable) -> Unit,
+    block: suspend () -> Unit,
+): kotlinx.coroutines.Job {
+    running?.value = true
+    return scope.launchAlwaysCleaning(cleanUp = { running?.value = false }) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            onFailure(failure)
+        }
+    }
+}
+
 internal object ToshiakiSettingsWork {
     val backup = mutableStateOf(false)
     val threadCacheClear = mutableStateOf(false)
@@ -1292,6 +1293,22 @@ internal object ToshiakiSettingsWork {
     val attachmentClear = mutableStateOf(false)
     val cacheLocationChange = mutableStateOf(false)
     val archiveReportSetting = mutableStateOf(false)
+    val archiveReportClear = mutableStateOf(false)
+}
+
+/**
+ * A clear the person asked for. Its failure goes on to the caller (the settings screen's safe launcher says it, and the
+ * dialog stays open to try again); what is left is read again whether the clear went through or not, and is null when
+ * it cannot be read (shown as 「使用量を計算できません」), so a clear that failed part way is never shown as done.
+ */
+internal suspend fun <T : Any> clearThenRecount(
+    clear: suspend () -> Unit,
+    recount: suspend () -> T,
+    shown: (T?) -> Unit,
+) {
+    val cleared = runSuspendCatchingPreservingCancellation { clear() }
+    shown(runSuspendCatchingPreservingCancellation { recount() }.getOrNull())
+    cleared.getOrThrow()
 }
 
 /**

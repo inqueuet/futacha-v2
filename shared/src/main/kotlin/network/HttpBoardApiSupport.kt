@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
@@ -7,8 +8,8 @@ import com.valoser.futacha.shared.util.stripHtmlTagsLinear
 import kotlin.text.RegexOption
 import kotlinx.serialization.json.*
 
-private val THREAD_ID_REGEX = """res/(\d+)\.html?""".toRegex(RegexOption.IGNORE_CASE)
-private val RES_QUERY_ID_REGEX = """\bres=(\d+)\b""".toRegex(RegexOption.IGNORE_CASE)
+private val THREAD_ID_REGEX = """res/(\p{Nd}+)\.html?""".toRegex(RegexOption.IGNORE_CASE)
+private val RES_QUERY_ID_REGEX = """(?<![A-Za-z0-9_])res=(\p{Nd}+)(?![A-Za-z0-9_])""".toRegex(RegexOption.IGNORE_CASE)
 private val SUCCESS_KEYWORDS = listOf("書き込みました", "書き込みました。", "書き込みが完了", "書きこみました")
 private val ERROR_KEYWORDS = listOf(
     "エラー",
@@ -124,25 +125,25 @@ private val POSTING_WAIT_CONTEXT_KEYWORDS = listOf(
     "retry"
 )
 private val POSTING_WAIT_HOUR_MINUTE_SECOND_REGEX =
-    Regex("""(\d{1,3})\s*時間(?:\s*(\d{1,2})\s*分)?(?:\s*(\d{1,2})\s*秒)?""")
+    Regex("""(\p{Nd}{1,3})\p{IsWhite_Space}*時間(?:\p{IsWhite_Space}*(\p{Nd}{1,2})\p{IsWhite_Space}*分)?(?:\p{IsWhite_Space}*(\p{Nd}{1,2})\p{IsWhite_Space}*秒)?""")
 private val POSTING_WAIT_MINUTE_SECOND_REGEX =
-    Regex("""(\d{1,4})\s*分(?:\s*(\d{1,2})\s*秒)?""")
+    Regex("""(\p{Nd}{1,4})\p{IsWhite_Space}*分(?:\p{IsWhite_Space}*(\p{Nd}{1,2})\p{IsWhite_Space}*秒)?""")
 private val POSTING_WAIT_DAY_REGEX =
-    Regex("""(\d{1,3})\s*日(?:後|ほど|程度|くらい|ぐらい)?""")
+    Regex("""(\p{Nd}{1,3})\p{IsWhite_Space}*日(?:後|ほど|程度|くらい|ぐらい)?""")
 private val POSTING_WAIT_SECOND_REGEX =
-    Regex("""(\d{1,7})\s*秒(?:後|ほど|程度|くらい|ぐらい)?""")
+    Regex("""(\p{Nd}{1,7})\p{IsWhite_Space}*秒(?:後|ほど|程度|くらい|ぐらい)?""")
 private val POSTING_WAIT_ENGLISH_HOUR_REGEX =
-    Regex("""(\d{1,3})\s*(?:hours?|hrs?|h)\b""", RegexOption.IGNORE_CASE)
+    Regex("""(\p{Nd}{1,3})\p{IsWhite_Space}*(?:hours?|hrs?|h)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
 private val POSTING_WAIT_ENGLISH_MINUTE_REGEX =
-    Regex("""(\d{1,4})\s*(?:minutes?|mins?|m)\b""", RegexOption.IGNORE_CASE)
+    Regex("""(\p{Nd}{1,4})\p{IsWhite_Space}*(?:minutes?|mins?|m)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
 private val POSTING_WAIT_ENGLISH_SECOND_REGEX =
-    Regex("""(\d{1,7})\s*(?:seconds?|secs?|s)\b""", RegexOption.IGNORE_CASE)
-private val JSON_STATUS_REGEX = """"status"\s*:\s*"([^"]+)"""".toRegex(RegexOption.IGNORE_CASE)
+    Regex("""(\p{Nd}{1,7})\p{IsWhite_Space}*(?:seconds?|secs?|s)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
+private val JSON_STATUS_REGEX = """"status"\p{IsWhite_Space}*:\p{IsWhite_Space}*"([^"]+)"""".toRegex(RegexOption.IGNORE_CASE)
 // The value may hold JSON escapes (\" \/ \uXXXX); match them whole and decode with [decodeHttpBoardApiJsonStringValue].
-private val JSON_MESSAGE_REGEX = """"(error|reason|message)"\s*:\s*"(?=[^"])([^"\\]*(?:\\.[^"\\]*)*)"""".toRegex(RegexOption.IGNORE_CASE)
-private val JSON_JUMPTO_REGEX = """"jumpto"\s*:\s*(\d+)""".toRegex()
-private val JSON_THISNO_REGEX = """"thisno"\s*:\s*(\d+)""".toRegex()
-private val HUMAN_READABLE_WHITESPACE_REGEX = Regex("""\s+""")
+private val JSON_MESSAGE_REGEX = """"(error|reason|message)"\p{IsWhite_Space}*:\p{IsWhite_Space}*"(?=[^"])([^"\\]*(?:\\.[^"\\]*)*)"""".toRegex(RegexOption.IGNORE_CASE)
+private val JSON_JUMPTO_REGEX = """"jumpto"\p{IsWhite_Space}*:\p{IsWhite_Space}*(\p{Nd}+)""".toRegex()
+private val JSON_THISNO_REGEX = """"thisno"\p{IsWhite_Space}*:\p{IsWhite_Space}*(\p{Nd}+)""".toRegex()
+private val HUMAN_READABLE_WHITESPACE_REGEX = Regex("""\p{IsWhite_Space}+""")
 private const val POSTING_FAILURE_SCAN_MAX_CHARS = 64 * 1024
 private const val POSTING_FAILURE_NORMALIZATION_MAX_CHARS = 8 * 1024
 private const val POSTING_FAILURE_DETAIL_MAX_CHARS = 300
@@ -174,7 +175,7 @@ internal enum class HttpBoardApiPostingFailureKind {
  */
 internal fun isHttpBoardApiClearSuccessPage(body: String): Boolean {
     if (body.isBlank() || looksLikeHttpBoardApiJson(body)) return false
-    val head = body.take(POSTING_FAILURE_SCAN_MAX_CHARS)
+    val head = body.cutText(POSTING_FAILURE_SCAN_MAX_CHARS)
     if (SUCCESS_KEYWORDS.none { head.contains(it) } && httpBoardApiSuccessRedirect(head) == null) return false
     return httpBoardApiHumanReadableLines(head.replace("\r\n", "\n")).none { line ->
         STRONG_ERROR_KEYWORDS.any { keyword -> line.contains(keyword, ignoreCase = true) }
@@ -209,7 +210,7 @@ internal fun isSuccessfulHttpBoardApiSaidaneResponse(body: String): Boolean {
 
 internal fun extractHttpBoardApiServerError(body: String): String? {
     val normalized = body
-        .take(POSTING_FAILURE_SCAN_MAX_CHARS)
+        .cutText(POSTING_FAILURE_SCAN_MAX_CHARS)
         .replace("\r\n", "\n")
     if (looksLikeHttpBoardApiJson(normalized)) {
         if (isHttpBoardApiJsonStatusOk(normalized)) {
@@ -218,10 +219,10 @@ internal fun extractHttpBoardApiServerError(body: String): String? {
         val message = JSON_MESSAGE_REGEX.find(normalized)?.groupValues?.getOrNull(2)
             ?.let(::decodeHttpBoardApiJsonStringValue)
         if (message != null) {
-            return message.take(POSTING_FAILURE_DETAIL_MAX_CHARS)
+            return message.cutText(POSTING_FAILURE_DETAIL_MAX_CHARS)
         }
         val status = JSON_STATUS_REGEX.find(normalized)?.groupValues?.getOrNull(1)
-        return status?.take(POSTING_FAILURE_DETAIL_MAX_CHARS)?.let { "status=$it" }
+        return status?.cutText(POSTING_FAILURE_DETAIL_MAX_CHARS)?.let { "status=$it" }
     }
     return extractHttpBoardApiHumanReadableErrorLine(normalized)
 }
@@ -253,7 +254,7 @@ private const val SHORT_FORM_FAILURE_SCAN_MAX_LINES = 20
  * "ok", JSON with an ok status, a thread page or unrecognised text is a success.
  */
 internal fun extractHttpBoardApiShortFormFailure(body: String?): String? {
-    val trimmed = body?.take(POSTING_FAILURE_SCAN_MAX_CHARS)?.trim().orEmpty()
+    val trimmed = body?.cutText(POSTING_FAILURE_SCAN_MAX_CHARS)?.trim().orEmpty()
     if (trimmed.isEmpty()) return null
     if (trimmed.lowercase() in SHORT_FORM_SUCCESS_BODIES) return null
     if (looksLikeHttpBoardApiJson(trimmed)) {
@@ -274,7 +275,7 @@ internal fun extractHttpBoardApiShortFormFailure(body: String?): String? {
     return lines.drop(failureIndex)
         .take(2)
         .joinToString(" ")
-        .take(POSTING_FAILURE_DETAIL_MAX_CHARS)
+        .cutText(POSTING_FAILURE_DETAIL_MAX_CHARS)
 }
 
 /** Decodes the raw text between the quotes of a JSON string (\uXXXX, \" and \/ included); the raw text when it is not valid. */
@@ -287,24 +288,24 @@ internal fun decodeHttpBoardApiJsonStringValue(raw: String): String {
 
 internal fun summarizeHttpBoardApiResponse(body: String): String {
     val normalized = body
-        .take(POSTING_FAILURE_SCAN_MAX_CHARS)
+        .cutText(POSTING_FAILURE_SCAN_MAX_CHARS)
         .replace("\r\n", "\n")
     if (looksLikeHttpBoardApiJson(normalized)) {
         val status = JSON_STATUS_REGEX.find(normalized)?.groupValues?.getOrNull(1)
         val message = JSON_MESSAGE_REGEX.find(normalized)?.groupValues?.getOrNull(2)
             ?.let(::decodeHttpBoardApiJsonStringValue)
         return buildString {
-            append("status=${status?.take(POSTING_FAILURE_DETAIL_MAX_CHARS) ?: "unknown"}")
+            append("status=${status?.cutText(POSTING_FAILURE_DETAIL_MAX_CHARS) ?: "unknown"}")
             if (!message.isNullOrBlank()) {
                 append(", message=")
-                append(message.take(POSTING_FAILURE_DETAIL_MAX_CHARS))
+                append(message.cutText(POSTING_FAILURE_DETAIL_MAX_CHARS))
             }
         }
     }
     return httpBoardApiHumanReadableLines(normalized)
         .firstOrNull()
-        ?.take(120)
-        ?: body.take(120)
+        ?.cutText(120)
+        ?: body.cutText(120)
 }
 
 private fun httpBoardApiHumanReadableLines(body: String): Sequence<String> {
@@ -327,7 +328,7 @@ private fun httpBoardApiHumanReadableLines(body: String): Sequence<String> {
         .lineSequence()
         .take(POSTING_FAILURE_SCAN_MAX_LINES)
         .map {
-            it.take(POSTING_FAILURE_LINE_MAX_CHARS)
+            it.cutText(POSTING_FAILURE_LINE_MAX_CHARS)
                 .trim()
                 .replace(HUMAN_READABLE_WHITESPACE_REGEX, " ")
         }
@@ -354,11 +355,11 @@ private fun extractHttpBoardApiHumanReadableErrorLine(body: String): String? {
                 extractHttpBoardApiPostingWaitSeconds(line) != null
         }
     if (tailLines.isEmpty()) {
-        return firstLine.take(POSTING_FAILURE_DETAIL_MAX_CHARS)
+        return firstLine.cutText(POSTING_FAILURE_DETAIL_MAX_CHARS)
     }
     return (listOf(firstLine) + tailLines)
         .joinToString(" ")
-        .take(POSTING_FAILURE_DETAIL_MAX_CHARS)
+        .cutText(POSTING_FAILURE_DETAIL_MAX_CHARS)
 }
 
 internal fun requiresHttpBoardApiCookieResetRecovery(detail: String): Boolean {
@@ -367,7 +368,7 @@ internal fun requiresHttpBoardApiCookieResetRecovery(detail: String): Boolean {
 
 internal fun extractHttpBoardApiPostingWaitSeconds(detail: String): Long? {
     val normalized = detail
-        .take(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
+        .cutText(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
         .trim()
         .replace('\u3000', ' ')
         .lowercase()
@@ -413,7 +414,7 @@ internal fun formatHttpBoardApiPostingWaitLabel(seconds: Long): String {
 
 internal fun classifyHttpBoardApiPostingFailure(detail: String): HttpBoardApiPostingFailureKind {
     val normalized = detail
-        .take(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
+        .cutText(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
         .trim()
         .replace('\u3000', ' ')
         .lowercase()
@@ -469,7 +470,7 @@ internal fun buildHttpBoardApiCookieResetRecoveryGuidance(detail: String): Strin
         return "今回の投稿試行で投稿用 Cookie が保存された可能性があります。Cookie を保持したまま約${waitLabel}後に再試行してください"
     }
     val normalized = detail
-        .take(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
+        .cutText(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
         .trim()
         .replace('\u3000', ' ')
         .lowercase()
@@ -492,7 +493,7 @@ internal fun buildHttpBoardApiPostingFailureGuidance(detail: String): String? {
                 return "約${formatHttpBoardApiPostingWaitLabel(waitSeconds)}後に再試行してください"
             }
             val normalized = detail
-                .take(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
+                .cutText(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
                 .trim()
                 .replace('\u3000', ' ')
                 .lowercase()
@@ -515,7 +516,7 @@ internal fun buildHttpBoardApiPostingFailureGuidance(detail: String): String? {
                 return "約${formatHttpBoardApiPostingWaitLabel(waitSeconds)}後に再試行してください"
             }
             val normalized = detail
-                .take(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
+                .cutText(POSTING_FAILURE_NORMALIZATION_MAX_CHARS)
                 .trim()
                 .replace('\u3000', ' ')
                 .lowercase()
@@ -539,7 +540,7 @@ internal fun buildHttpBoardApiPostingFailureGuidance(detail: String): String? {
 }
 
 internal fun buildHttpBoardApiPostingFailureMessage(prefix: String, detail: String): String {
-    val trimmed = detail.take(POSTING_FAILURE_DETAIL_MAX_CHARS).trim()
+    val trimmed = detail.cutText(POSTING_FAILURE_DETAIL_MAX_CHARS).trim()
     if (trimmed.isEmpty()) {
         return prefix
     }
@@ -556,13 +557,13 @@ internal fun logHttpBoardApiPostingFailureClassification(
     operation: String,
     detail: String
 ) {
-    val trimmed = detail.take(POSTING_FAILURE_DETAIL_MAX_CHARS).trim()
+    val trimmed = detail.cutText(POSTING_FAILURE_DETAIL_MAX_CHARS).trim()
     if (trimmed.isEmpty()) {
         Logger.w(logTag, "Posting failure classification for $operation: empty detail")
         return
     }
     val kind = classifyHttpBoardApiPostingFailure(trimmed)
-    val message = "Posting failure classified for $operation as $kind: ${trimmed.take(200)}"
+    val message = "Posting failure classified for $operation as $kind: ${trimmed.cutText(200)}"
     when (kind) {
         HttpBoardApiPostingFailureKind.UNKNOWN -> Logger.w(logTag, message)
         else -> Logger.i(logTag, message)
@@ -624,7 +625,7 @@ internal fun parseHttpBoardApiInputValue(
         nameIndex = html.indexOf(inputName, startIndex = end.coerceAtLeast(nameIndex + 1), ignoreCase = true)
     }
     if (scannedOccurrences > 0 && nameIndex < 0) return null
-    return findHttpBoardApiInputValueIn(html.take(fallbackScanMaxBytes), inputName)
+    return findHttpBoardApiInputValueIn(html.cutText(fallbackScanMaxBytes), inputName)
 }
 
 private fun findHttpBoardApiInputValueIn(scanTarget: String, inputName: String): String? {
@@ -750,5 +751,5 @@ private fun extractHttpBoardApiTagAttribute(tag: String, attributeName: String):
 
 /** Only a real meta refresh is a success redirect; ordinary thread/back links are not. */
 internal fun httpBoardApiSuccessRedirect(body: String): String? =
-    Regex("""<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>""", RegexOption.IGNORE_CASE)
+    Regex("""<meta(?![A-Za-z0-9_])[^>]*http-equiv\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?refresh["']?[^>]*>""", RegexOption.IGNORE_CASE)
         .findAll(body).mapNotNull { tryExtractHttpBoardApiThreadId(it.value) }.firstOrNull()

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
 import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.text.normalizeCompatSearchText
@@ -91,7 +93,7 @@ fun ClassicPostSnapshot.matchesCompatThreadNg(
     if (matchesCompatThreadNgWithoutText(index, imagePhash, imagePhashThreshold)) return true
     if (!index.hasTextWords()) return false
 
-    val rawText = messageHtml.toCompatPlainText()
+    val rawText = postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText()
     val plainText = normalizeCompatSearchText(rawText)
     return classicThreadNgTextMatches(index, plainText, { classicThreadNgHeaderText() }, { rawText }, { classicThreadNgRawHeaderFields() })
 }
@@ -222,10 +224,10 @@ fun filterCompatThreadPostsCached(
         val entry: ClassicThreadNgTextEntry = if (reusable != null && sameWords && reusable.matched != null) {
             reusable
         } else {
-            val plain = reusable?.plainText ?: normalizeCompatSearchText(post.messageHtml.toCompatPlainText())
+            val plain = reusable?.plainText ?: normalizeCompatSearchText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText())
             val header = reusable?.headerText ?: post.classicThreadNgHeaderText()
             val matched = classicThreadNgTextMatches(
-                index, plain, { header }, { post.messageHtml.toCompatPlainText() }, { post.classicThreadNgRawHeaderFields() }
+                index, plain, { header }, { postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText() }, { post.classicThreadNgRawHeaderFields() }
             )
             ClassicThreadNgTextEntry(post, plain, header, matched)
         }
@@ -294,10 +296,10 @@ fun extractCompatPosts(
             ClassicExtractionKind.MANY_REPLIES -> post.referencedCount >= quoteThreshold
             ClassicExtractionKind.DELETED -> post.isDeleted
             ClassicExtractionKind.CONTAINS_URL ->
-                CLASSIC_EXTRACTION_URL_REGEX.containsMatchIn(post.messageHtml.toCompatPlainText())
+                CLASSIC_EXTRACTION_URL_REGEX.containsMatchIn(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText())
             ClassicExtractionKind.HAS_IMAGE -> post.imageUrl != null || post.thumbnailUrl != null
             ClassicExtractionKind.KEYWORD -> keyword.isNotEmpty() && (
-                post.messageHtml.toCompatPlainText().contains(keyword) || post.mail.orEmpty().contains(keyword)
+                postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText().contains(keyword) || post.mail.orEmpty().contains(keyword)
             )
             ClassicExtractionKind.NG -> post.postNo in aiHiddenPostNos || post.matchesCompatThreadNg(checkNotNull(ngIndex))
         }

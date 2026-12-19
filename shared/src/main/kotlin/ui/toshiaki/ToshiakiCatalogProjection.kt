@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.CoroutineDispatcher
@@ -126,7 +127,7 @@ internal fun buildCompatCatalogProjection(
 internal fun truncateCompatCatalogSourceTitle(
     title: String?,
     sourceLimit: Int
-): String? = title?.take(sourceLimit.coerceIn(10, 30))
+): String? = title?.cutText(sourceLimit.coerceIn(10, 30))
 
 /**
  * Applies the final reference app CatalogLoader projection without replacing the

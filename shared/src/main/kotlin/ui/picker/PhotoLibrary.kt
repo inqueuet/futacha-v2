@@ -81,8 +81,15 @@ object AndroidPhotoLibrary {
     }
 
     /** Writes [source] as a pending row, then publishes it; a failed write removes the row. */
+    /** A picture's bytes and the size its source told (null when it told none). */
+    internal class Source(val input: InputStream, val knownBytes: Long?)
+
+    /**
+     * Writes [source] as a pending row, then publishes it; a failed write removes the row. A picture is never empty, and
+     * one shorter than its source told is not published ([copyCounted]).
+     */
     @RequiresApi(Build.VERSION_CODES.Q)
-    internal fun insert(resolver: ContentResolver, displayName: String, video: Boolean, source: () -> InputStream): Uri {
+    internal fun insert(resolver: ContentResolver, displayName: String, video: Boolean, source: () -> Source): Uri {
         val collection = if (video) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         } else {
@@ -90,8 +97,19 @@ object AndroidPhotoLibrary {
         }
         val uri = resolver.insert(collection, pendingValues(displayName, video)) ?: error("写真に保存できませんでした")
         try {
-            source().use { input ->
-                (resolver.openOutputStream(uri) ?: error("写真に保存できませんでした")).use { input.copyTo(it) }
+            val picture = source()
+            picture.input.use { input ->
+                (resolver.openOutputStream(uri) ?: error("写真に保存できませんでした")).use {
+                    try {
+                        val _ = com.valoser.futacha.shared.util.copyCounted(
+                            input, it, com.valoser.futacha.shared.util.CopyExpectation(picture.knownBytes, emptyIsWhole = false)
+                        )
+                    } catch (short: com.valoser.futacha.shared.util.ShortCopyException) {
+                        // Shown to the person as it is (the save's message).
+                        throw com.valoser.futacha.shared.util.ShortCopyException("写真に保存できませんでした（ファイルが空か、途中で切れています）")
+                            .apply { initCause(short) }
+                    }
+                }
             }
             // Audit 74: a publish that changed no row left the picture pending (hidden, and removed by the system
             // later) while the save was reported as done.
@@ -122,19 +140,23 @@ internal suspend fun saveFileToPhotoLibrary(path: String, video: Boolean) {
             val uri = path.toUri()
             val name = AndroidPhotoLibrary.contentDisplayName(
                 uri.lastPathSegment,
-                runCatching { resolver.getType(uri) }.getOrNull(),
+                com.valoser.futacha.shared.util.outsideType(resolver, uri),
                 video
             )
             // The copy ends before the caller goes on; a cancel still stops the other app's open and ends the read by
             // closing the stream (OutsideDocuments).
             com.valoser.futacha.shared.util.outsideWork {
                 AndroidPhotoLibrary.insert(resolver, name, video) {
-                    open(resolver, uri) ?: error("保存したファイルが見つかりません")
+                    val asset = openAsset(resolver, uri) ?: error("保存したファイルが見つかりません")
+                    AndroidPhotoLibrary.Source(asset.createInputStream(), asset.length.takeIf { it >= 0 })
                 }
             }.getOrThrow()
         } else {
             val file = File(path)
-            AndroidPhotoLibrary.insert(resolver, AndroidPhotoLibrary.fileDisplayName(file, video), video) { file.inputStream() }
+            AndroidPhotoLibrary.insert(resolver, AndroidPhotoLibrary.fileDisplayName(file, video), video) {
+                val size = file.length()
+                AndroidPhotoLibrary.Source(file.inputStream(), size)
+            }
         }
     }
 }

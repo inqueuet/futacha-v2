@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogNavEntryConfig
 import com.valoser.futacha.shared.model.CatalogMode
@@ -330,7 +331,7 @@ internal suspend fun buildAppStateSeedPayload(
             defaultThreadDisplayMode = com.valoser.futacha.shared.model.ThreadDisplayMode.Flat.name,
             defaultThreadBodyTextSize = com.valoser.futacha.shared.model.ThreadBodyTextSize.Standard.name,
             defaultThreadPostImageSize = com.valoser.futacha.shared.model.ThreadPostImageSize.Small.name,
-            defaultLastUsedDeleteKey = inputs.defaults.lastUsedDeleteKey.take(8),
+            defaultLastUsedDeleteKey = inputs.defaults.lastUsedDeleteKey.cutText(8),
             defaultThreadMenuConfigJson = inputs.json.encodeToString(
                 ListSerializer(ThreadMenuItemConfig.serializer()),
                 inputs.normalizedThreadMenuConfig

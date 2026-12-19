@@ -1,83 +1,40 @@
 package com.valoser.futacha.compat
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.model.AppIconVariant
+import com.valoser.futacha.shared.util.AndroidLauncherComponents
+import com.valoser.futacha.shared.util.LauncherAliasChange
+import com.valoser.futacha.shared.util.LauncherAliases
 
 fun interface AndroidLauncherAliasReconciler {
     fun reconcile(profile: ExperienceProfile, preferredFutachaIcon: AppIconVariant)
 }
 
+/** The mode switch's view of the launcher entries, through [LauncherAliases] (the one part that changes them). */
 class AndroidLauncherAliasManager(context: Context) : AndroidLauncherAliasReconciler {
-    private val context = context.applicationContext
-    private val packageManager = context.packageManager
+    private val components = context.applicationContext.let { AndroidLauncherComponents(it.packageManager, it.packageName) }
 
+    /** Every mode shows the user's chosen icon. A change that fails throws, as the switch expects. */
     override fun reconcile(profile: ExperienceProfile, preferredFutachaIcon: AppIconVariant) {
-        // Both experiences use the user's selected Futacha icon. Retain the old
-        // alias in ALL_ALIASES only to disable it for existing installations.
         val target = when (preferredFutachaIcon) {
             AppIconVariant.Current -> CURRENT_ALIAS
             AppIconVariant.Classic -> CLASSIC_ALIAS
             AppIconVariant.Midnight -> MIDNIGHT_ALIAS
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val needsUpdate = ALL_ALIASES.any { alias ->
-                val state = packageManager.getComponentEnabledSetting(
-                    ComponentName(context.packageName, alias)
-                )
-                if (alias == target) {
-                    state != PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
-                        !(state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias == CURRENT_ALIAS)
-                } else {
-                    state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
-                        !(state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT && alias != CURRENT_ALIAS)
-                }
-            }
-            if (!needsUpdate) return
-            val settings = ALL_ALIASES.map { alias ->
-                PackageManager.ComponentEnabledSetting(
-                    ComponentName(context.packageName, alias),
-                    if (alias == target) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                    else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
-                )
-            }
-            packageManager.setComponentEnabledSettings(settings)
-        } else {
-            setAliasState(target, enabled = true)
-            ALL_ALIASES.filterNot { it == target }.forEach { setAliasState(it, enabled = false) }
+        when (val change = LauncherAliases.show(components, target)) {
+            LauncherAliasChange.Applied, LauncherAliasChange.Unchanged -> Unit
+            is LauncherAliasChange.Failed -> throw change.reason
         }
     }
 
-    fun enabledAliases(): Set<String> = ALL_ALIASES.filterTo(mutableSetOf()) { alias ->
-        val state = packageManager.getComponentEnabledSetting(ComponentName(context.packageName, alias))
-        when (state) {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
-            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT -> alias == CURRENT_ALIAS
-            else -> false
-        }
-    }
-
-    private fun setAliasState(alias: String, enabled: Boolean) {
-        val component = ComponentName(context.packageName, alias)
-        val targetState = if (enabled) {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        } else {
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        }
-        if (packageManager.getComponentEnabledSetting(component) != targetState) {
-            packageManager.setComponentEnabledSetting(component, targetState, PackageManager.DONT_KILL_APP)
-        }
-    }
+    fun enabledAliases(): Set<String> = LauncherAliases.shown(components)
 
     companion object {
-        const val CURRENT_ALIAS = "com.valoser.futacha.MainActivityAliasCurrent"
-        const val CLASSIC_ALIAS = "com.valoser.futacha.MainActivityAliasClassic"
-        const val MIDNIGHT_ALIAS = "com.valoser.futacha.MainActivityAliasMidnight"
-        const val TOSHIAKI_COMPAT_ALIAS = "com.valoser.futacha.MainActivityAliasToshiakiCompat"
-        val ALL_ALIASES = listOf(CURRENT_ALIAS, CLASSIC_ALIAS, MIDNIGHT_ALIAS, TOSHIAKI_COMPAT_ALIAS)
+        const val CURRENT_ALIAS = LauncherAliases.CURRENT
+        const val CLASSIC_ALIAS = LauncherAliases.CLASSIC
+        const val MIDNIGHT_ALIAS = LauncherAliases.MIDNIGHT
+        const val TOSHIAKI_COMPAT_ALIAS = LauncherAliases.TOSHIAKI_COMPAT
+        val ALL_ALIASES = LauncherAliases.ALL
     }
 }

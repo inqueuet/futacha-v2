@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.classic.ClassicReplyDraft
 import com.valoser.futacha.shared.classic.ClassicTab
@@ -54,7 +54,7 @@ class FutachaDraftLeaveWhileLoadingTest {
 
             var fields by mutableStateOf(FutachaDraftFields())
             var shown by mutableStateOf(true)
-            val form = FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it })
+            val form = FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { null })
             compose.setContent {
                 if (shown) {
                     FutachaDraftPersistenceEffect(

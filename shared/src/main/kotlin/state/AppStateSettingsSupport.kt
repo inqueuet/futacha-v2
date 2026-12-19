@@ -78,15 +78,28 @@ internal fun decodeCatalogFetchRowsValue(raw: String?): Int {
     return normalizeCatalogFetchRows(parsed)
 }
 
-internal fun decodeCatalogModeMapValue(raw: String?): Map<String, CatalogMode> {
-    if (raw.isNullOrBlank() || raw.length > APP_STATE_SETTINGS_JSON_MAX_CHARS) return emptyMap()
-    return runCatching {
+internal fun decodeCatalogModeMapValue(raw: String?): Map<String, CatalogMode> =
+    readStoredCatalogModeMapValue(raw).getOrDefault(emptyMap())
+
+/**
+ * The stored catalog modes, or a failure when a map is stored but cannot be read (shown as empty, never edited as empty:
+ * see [UnreadableStoredListException]); nothing stored is empty.
+ */
+internal fun readStoredCatalogModeMapValue(raw: String?): Result<Map<String, CatalogMode>> {
+    if (raw.isNullOrBlank()) return Result.success(emptyMap())
+    if (raw.length > APP_STATE_SETTINGS_JSON_MAX_CHARS) {
+        return Result.failure(UnreadableStoredListException("Stored catalog modes are too large (${raw.length} chars)"))
+    }
+    return try {
         val decoded = catalogModeMapJson.decodeFromString(catalogModeMapSerializer, raw)
-        decoded.mapNotNull { (boardId, modeName) ->
-            val mode = CatalogMode.entries.firstOrNull { it.name == modeName }
-            mode?.let { boardId to it }
-        }.toMap()
-    }.getOrDefault(emptyMap())
+        Result.success(
+            decoded.mapNotNull { (boardId, modeName) ->
+                CatalogMode.entries.firstOrNull { it.name == modeName }?.let { boardId to it }
+            }.toMap()
+        )
+    } catch (@Suppress("TooGenericExceptionCaught") error: Exception) { // any decoding failure: unreadable
+        Result.failure(UnreadableStoredListException("Stored catalog modes could not be read", error))
+    }
 }
 
 internal fun encodeCatalogModeMapValue(map: Map<String, CatalogMode>): Map<String, String> {

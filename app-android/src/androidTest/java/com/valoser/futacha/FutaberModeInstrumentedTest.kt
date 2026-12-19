@@ -126,9 +126,8 @@ class FutaberModeInstrumentedTest {
         val store = app.experienceProfileStore
         val current = store.readActiveProfile()
         if (current == target) return
-        store.readJournal()?.let(store::completeSwitch)
-        val journal = store.beginSwitch(current, target)
-        store.completeSwitch(store.persistRequestedProfile(journal))
+        kotlinx.coroutines.runBlocking { store.readJournal()?.let { store.completeSwitch(it) } }
+        kotlinx.coroutines.runBlocking { store.completeSwitch(store.persistRequestedProfile(store.beginSwitch(current, target))) }
     }
 
     /** L-B9 (C45): an NG list's entries get their ⊖ under 「編集」 at the top right, as futaber's table. */
@@ -1397,7 +1396,7 @@ class FutaberModeInstrumentedTest {
                             boardName = "チュートリアル＠ふたちゃ", threadNo = "1364612020", title = "巡回で見つけたスレ",
                             replyCount = 21, contentUpdatedAtEpochMillis = now
                         ),
-                        isNew = true, keyword = "テスト"
+                        isNew = true, words = listOf("テスト")
                     )
                 )
             )

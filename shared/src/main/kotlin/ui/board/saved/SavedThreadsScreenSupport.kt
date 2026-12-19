@@ -41,6 +41,7 @@ internal suspend fun loadSavedThreadsSnapshot(
     }
 }
 
+@com.valoser.futacha.shared.util.OutcomeOfARequest
 internal suspend fun deleteSavedThreadAndReload(
     repository: SavedThreadRepository,
     thread: SavedThread,

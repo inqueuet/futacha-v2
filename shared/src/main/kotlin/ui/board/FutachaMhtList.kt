@@ -43,7 +43,7 @@ import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtOpened
 import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtDetail
 import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtSummary
-import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtThumbnailUri
+import com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtThumbnailUri
 import com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtPickerLauncher
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
@@ -139,7 +139,7 @@ internal fun FutachaMhtSection(
                         ) {
                             Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small)) {
                                 CatalogPreviewImage(
-                                    thumbnailUrl = futaberMhtThumbnailUri(entry).ifBlank { null },
+                                    thumbnailUrl = rememberFutaberMhtThumbnailUri(entry),
                                     fullImageUrl = null,
                                     targetSizePx = 150,
                                     contentDescription = "",

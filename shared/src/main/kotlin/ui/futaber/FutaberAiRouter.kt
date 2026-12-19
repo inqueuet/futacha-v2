@@ -432,7 +432,7 @@ internal sealed interface FutaberAiThreadTarget {
     data object Missing : FutaberAiThreadTarget
 }
 
-private val FUTABER_AI_RES_URL_REGEX = Regex("""/res/(\d+)(?:\.html?)?(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
+private val FUTABER_AI_RES_URL_REGEX = Regex("""/res/(\p{Nd}+)(?:\.html?)?(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
 
 /** The thread number a command names (its thread keys, or its URL); null when it names none. */
 internal fun futaberAiExplicitThreadId(command: FutachaAiCommand): String? =

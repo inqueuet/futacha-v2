@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.DiskSpace
+import com.valoser.futacha.shared.util.moveStoredFileOrThrow
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
@@ -129,7 +131,8 @@ internal class CompatDatabaseOpener(
     private val numberFile: MigrationNumberFile?,
     private val preRoomDirectory: File,
     private val asideDirectory: File,
-    private val usableSpace: (File) -> Long = { it.usableSpace },
+    /** The free bytes for a write of the given size on the folder's volume (DiskSpace; tests give their own). */
+    private val usableSpace: (File, Long) -> Long = { folder, required -> DiskSpace.freeFor(context, folder, required) },
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val forceHelperForTest: Boolean = false,
     private val onSetAside: (File) -> Unit = {},
@@ -207,14 +210,17 @@ internal class CompatDatabaseOpener(
         val leftovers = CompatDatabaseRestore.companions(file).drop(1).filter(File::exists)
         if (leftovers.isNotEmpty()) {
             check(asideDirectory.isDirectory || asideDirectory.mkdirs()) { "could not make $asideDirectory" }
-            val asideName = "${file.name}-before-restore-${nowMillis()}"
+            // Never over an earlier set of the same time (a clock set back): the move renames over a file that is there.
+            val asideName = com.valoser.futacha.shared.util.LocalNewFile.freePrefix(
+                asideDirectory, "${file.name}-before-restore-${nowMillis()}", leftovers.map { it.name.removePrefix(file.name) },
+            )
             leftovers.forEach { leftover ->
-                check(leftover.renameTo(File(asideDirectory, asideName + leftover.name.removePrefix(file.name)))) {
+                moveStoredFileOrThrow(leftover, File(asideDirectory, asideName + leftover.name.removePrefix(file.name))) {
                     "could not set ${leftover.name} aside"
                 }
             }
         }
-        check(restoring.renameTo(file)) { "could not put the restored file in place" }
+        moveStoredFileOrThrow(restoring, file) { "could not put the restored file in place" }
         if (numberFile != null && numberFile.read() == null) {
             connection(readOnly = true).use(MigrationStamp::read)?.creationNumber?.let(numberFile::write)
         }
@@ -313,7 +319,7 @@ internal class CompatDatabaseOpener(
             onProgress(null)
             throw failure
         }
-        val usable = usableSpace(generateSequence(preRoomDirectory) { it.parentFile }.first(File::exists))
+        val usable = usableSpace(generateSequence(preRoomDirectory) { it.parentFile }.first(File::exists), required)
         if (usable < required) {
             onProgress(null)
             Logger.i(TAG, "Not enough space for the move: $required bytes needed, $usable usable; the file stays at 14")
@@ -362,7 +368,7 @@ internal class CompatDatabaseOpener(
             check(companion.delete()) { "could not delete ${companion.name}" }
         }
         checkpoint(Point.COPY_WRITTEN)
-        check(partial.renameTo(copy)) { "could not rename the copy" }
+        moveStoredFileOrThrow(partial, copy) { "could not rename the copy" }
     }
 
     /** Design 1-3 step 4 and 1-2 step 5, in one transaction on our own connection. */
@@ -373,7 +379,7 @@ internal class CompatDatabaseOpener(
             val before = foreignKeyViolations(db)
             db.beginTransaction()
             try {
-                CompatSchema15.migration14To17.forEach(db::execSQL)
+                CompatSchema15.migration14To18.forEach(db::execSQL)
                 db.version = FutachaDatabase.VERSION
                 checkpoint(Point.INSIDE_SCHEMA_CHANGE)
                 insideSchemaChangeForTest(db)
@@ -431,7 +437,7 @@ internal class CompatDatabaseOpener(
 
     companion object {
         private const val TAG = "CompatDatabaseOpener"
-        const val FUTURE_VERSION = 18
+        const val FUTURE_VERSION = 19
         const val MAX_SCHEMA_FAILURES = 10
 
         /** Emptied in the copies (design 1-3 step 3 and 1-5) and not counted in the space check. */
@@ -456,7 +462,7 @@ internal class CompatDatabaseOpener(
                         onSetAside = onSetAside,
                     )
                 )
-                .addMigrations(MIGRATION_15_16, MIGRATION_16_17)
+                .addMigrations(MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18)
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         throw IllegalStateException("Room must not create $databaseName (design part 2, 1-2)")
@@ -482,6 +488,16 @@ internal class CompatDatabaseOpener(
         val MIGRATION_16_17: Migration = object : Migration(16, 17) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 CompatSchema15.migration16To17.forEach(db::execSQL)
+            }
+        }
+
+        /**
+         * The deletions' thread URL column on a file at 17 (frozen, quality/identifiers/schema.txt). Additive, in Room's
+         * transaction; Room checks the result against schemas/18.json.
+         */
+        val MIGRATION_17_18: Migration = object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                CompatSchema15.migration17To18.forEach(db::execSQL)
             }
         }
 

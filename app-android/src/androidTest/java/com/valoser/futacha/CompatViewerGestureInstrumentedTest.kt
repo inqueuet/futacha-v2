@@ -103,7 +103,7 @@ class CompatViewerGestureInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -197,7 +197,7 @@ class CompatViewerGestureInstrumentedTest {
         val thumbnailUrl = "test://compat-thread/thumbnail"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
@@ -304,7 +304,7 @@ class CompatViewerGestureInstrumentedTest {
         val thumbnailUrl = "test://compat-thread/thumbnail"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
@@ -375,7 +375,7 @@ class CompatViewerGestureInstrumentedTest {
         runBlocking {
             store.savePreference("compat.thread.threadUpsThumbMethod", "表示する")
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
@@ -438,7 +438,7 @@ class CompatViewerGestureInstrumentedTest {
         val sourceUrl = "https://dec.2chan.net/up2/src/fu7189334.png"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
@@ -527,7 +527,7 @@ class CompatViewerGestureInstrumentedTest {
         val imageUrl = "test://compat-thread/delayed"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
@@ -762,7 +762,7 @@ class CompatViewerGestureInstrumentedTest {
         val imagePrefix = "test://compat-large/"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
@@ -833,7 +833,7 @@ class CompatViewerGestureInstrumentedTest {
         val thumbnailUrl = "test://compat-viewer/thumbnail"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 2L,
@@ -1052,7 +1052,7 @@ class CompatViewerGestureInstrumentedTest {
         val secondUrl = "https://example.invalid/2.jpg"
         runBlocking {
             val tabKey = compatTabKey(canonicalizeThreadUrl(threadUrl)!!.canonicalUrl)
-            store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey = tabKey, revision = 2L,
+            store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey = tabKey, revision = 2L,
                 fetchedAtEpochMillis = 2L, posts = listOf(
                     post(0, "1", firstUrl).copy(thumbnailUrl = "test://thumb/1"),
                     post(1, "2", secondUrl).copy(thumbnailUrl = "test://thumb/2")

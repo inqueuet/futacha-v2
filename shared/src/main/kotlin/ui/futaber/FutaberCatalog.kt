@@ -277,19 +277,13 @@ internal fun FutaberCatalogScreen(
             return@produceState
         }
         val candidates = futaberCatalogPhashCandidates(load.items)
-        val stored = try {
-            phashStore?.loadImagePhashes(candidates.map { classicImagePhashCachePreferenceKey(it.second) }).orEmpty()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            Logger.e("FutaberCatalog", "Failed to load image hashes", error)
-            emptyMap()
-        }
-        val known = candidates.mapNotNull { (id, url) ->
-            stored[classicImagePhashCachePreferenceKey(url)]?.takeIf(::isValidCompatImagePhash)?.let { id to it }
-        }.toMap()
+        // Known hashes for every picture; the 256 fetches are only for the unknown ones.
+        val lookups = com.valoser.futacha.shared.ui.toshiaki.lookUpImagePhashes(
+            candidates, com.valoser.futacha.shared.ui.toshiaki.storedImagePhashReader(phashStore, "FutaberCatalog")
+        )
+        val known = lookups.known
         value = futaberPhashHiddenIds(known, phashRules, phashThreshold)
-        val missing = candidates.filterNot { it.first in known }
+        val missing = lookups.toFetch
         if (missing.isEmpty()) return@produceState
         val computed = linkedMapOf<String, String>()
         try {

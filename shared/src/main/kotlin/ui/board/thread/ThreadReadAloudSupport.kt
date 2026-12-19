@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_CLASS
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.CLASSIC_URL_BODY_CHAR_CLASS
 import com.valoser.futacha.shared.model.Post
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
 import kotlin.coroutines.coroutineContext
 import com.valoser.futacha.shared.parser.messageHtmlToLines
-import com.valoser.futacha.shared.ui.board.aimogeHtmlForSpeech
 import com.valoser.futacha.shared.watch.WatchReadAloudPlaybackState
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatusStore
@@ -43,9 +45,9 @@ private val READ_ALOUD_SKIPPED_PHRASES = listOf(
 )
 // ASCII URL characters only, so the Japanese text after "https://x/y.jpg　これ" is still read.
 private val READ_ALOUD_URL_REGEX = Regex(
-    "(?i)\\b(?:https?|ftp)://$CLASSIC_URL_BODY_CHAR_CLASS+|\\bttps?://$CLASSIC_URL_BODY_CHAR_CLASS+|\\bttp://$CLASSIC_URL_BODY_CHAR_CLASS+"
+    "(?iu)(?<![A-Za-z0-9_])(?:https?|ftp)://$CLASSIC_URL_BODY_CHAR_CLASS+|(?<![A-Za-z0-9_])ttps?://$CLASSIC_URL_BODY_CHAR_CLASS+|(?<![A-Za-z0-9_])ttp://$CLASSIC_URL_BODY_CHAR_CLASS+"
 )
-private val READ_ALOUD_WHITESPACE_REGEX = Regex("\\s{2,}")
+private val READ_ALOUD_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}{2,}")
 
 internal suspend fun buildReadAloudSegments(
     posts: List<Post>,
@@ -65,7 +67,7 @@ internal suspend fun buildReadAloudSegments(
             yield()
         }
         if (post.isDeleted || post.id in skippedPostIds) return@forEachIndexed
-        val lines = (if (post.messageHtml.contains(com.valoser.futacha.shared.network.aimoge.AIMOGE_SPOILER_CLASS)) messageHtmlToLines(aimogeHtmlForSpeech(post.messageHtml)) else textCache?.get(post)?.lines ?: messageHtmlToLines(post.messageHtml))
+        val lines = (if (post.messageHtml.contains(POST_HIDDEN_TEXT_CLASS)) messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.SPOKEN)) else textCache?.get(post)?.lines ?: messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.SPOKEN)))
             .map { stripUrlsForReadAloud(it).trim() }
             .filter { it.isNotBlank() }
             .mapNotNull { line ->

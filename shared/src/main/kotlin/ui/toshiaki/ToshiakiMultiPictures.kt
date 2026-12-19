@@ -181,7 +181,7 @@ private suspend fun <T> applyPictures(
         var unprepared = 0
         // F-5: a post sent while these are still being prepared waits for them (AimogePendingExtras.captureForPost).
         val preparingFor = owner?.takeIf { first != null && split.aimogeExtras.isNotEmpty() }
-        preparingFor?.let { AimogePendingExtras.beginPreparing(it, boardUrl) }
+        preparingFor?.let { AimogePendingExtras.beginPreparing(it, boardUrl, checkNotNull(first)) }
         try {
             val extras = if (first == null) emptyList() else split.aimogeExtras.mapNotNull { image ->
                 try {
@@ -197,7 +197,7 @@ private suspend fun <T> applyPictures(
                 val kept = if (split.attachment != null) emptyList() else AimogePendingExtras.of(boardUrl, owner)
                 AimogePendingExtras.set(boardUrl, kept + extras, owner, first)
                 parts += "ほか${extras.size}枚をあいもげへ一緒に送ります（合わせて${1 + AimogePendingExtras.of(boardUrl).size}枚）"
-            } else if (split.attachment != null) AimogePendingExtras.clear()
+            } else if (split.attachment != null) AimogePendingExtras.clearFor(owner)
         } finally {
             preparingFor?.let(AimogePendingExtras::endPreparing)
         }

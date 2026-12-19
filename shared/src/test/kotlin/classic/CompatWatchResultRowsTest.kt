@@ -49,7 +49,7 @@ class CompatWatchResultRowsTest {
     private fun match(id: Int, now: Long = NOW - 1_000L * id, keyword: String = "猫") = ClassicWatchMatch(
         ClassicHistoryEntry("https://may.2chan.net/b/res/$id.htm", "https://may.2chan.net/b/res/$id.htm",
             board.key, board.name, "$id", "猫 $id", replyCount = id, contentUpdatedAtEpochMillis = now),
-        isNew = false, keyword = keyword
+        isNew = false, words = listOf(keyword)
     )
 
     private suspend fun seed(store: AndroidCompatibilityStore) {
@@ -63,7 +63,7 @@ class CompatWatchResultRowsTest {
         val watcher = ClassicWatcherRepository(store)
         watcher.saveRules(listOf(ClassicWatchRule("猫", board.key), ClassicWatchRule("犬", enabled = false)))
         watcher.recordAll((1..12).map { match(it) })
-        watcher.delete(match(3).history.canonicalUrl, NOW)
+        watcher.deleteShown(match(3).history.canonicalUrl, shownAt = NOW)
     }
 
     private suspend fun <T> onDatabase(name: String, block: (com.valoser.futacha.shared.state.classicstore.ClassicSql) -> T): T {
@@ -134,7 +134,7 @@ class CompatWatchResultRowsTest {
         suspend fun play(store: AndroidCompatibilityStore) {
             val watcher = ClassicWatcherRepository(store)
             watcher.recordAll(listOf(match(20), match(4, now = NOW)))
-            watcher.delete(match(5).history.canonicalUrl, NOW)
+            watcher.deleteShown(match(5).history.canonicalUrl, shownAt = NOW)
             watcher.markCheckedAll(mapOf(watcher.load(NOW).first() to true), NOW)
             // A row expired seven days after its first detection is deleted by the next load.
             watcher.recordAll(listOf(match(30, now = NOW - CLASSIC_WATCH_RETENTION_MILLIS - 10)))

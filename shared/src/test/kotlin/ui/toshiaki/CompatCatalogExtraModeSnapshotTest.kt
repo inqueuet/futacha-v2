@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
@@ -57,7 +58,7 @@ class CompatCatalogExtraModeSnapshotTest {
         requestedThreadCount = 300,
         probeMaxItems = 64,
         probeTimeoutMillis = 5_000L,
-        probe = { probed += it.id; false }
+        probe = { probed += it.id; ThreadPresence.UNKNOWN }
     )
 
     @Test
@@ -83,6 +84,34 @@ class CompatCatalogExtraModeSnapshotTest {
         assertEquals(listOf("1", "3"), store.loadCatalogSnapshot(key, ClassicCatalogSort.CATALOG)?.items?.map { it.id })
         assertEquals(listOf("2"), probed)
         assertEquals(listOf("2"), store.loadDroppedCatalogItems(key).map { it.item.id })
+    }
+
+    /**
+     * 70 threads leave the list at once (2..71, with 1 and 200 still there): the newest 64 are probed. Only a thread a
+     * probe found gone is recorded as deleted; one past the 64th, or whose probe met a busy server, is not.
+     */
+    @Test
+    fun onlyThreadsAProbeFoundGoneAreRecordedAsDeleted() {
+        for (answer in listOf(ThreadPresence.GONE, ThreadPresence.UNKNOWN, ThreadPresence.ALIVE)) withStore { store, key ->
+            val probed = mutableListOf<String>()
+            val before = listOf(item("200")) + (71 downTo 2).map { item("$it") } + item("1")
+            assertTrue(commitCompatCatalogRefresh(
+                store = store, snapshot = ClassicCatalogSnapshot(key, ClassicCatalogSort.CATALOG, 10L, 10L, before),
+                extraMode = null, previousSnapshot = null, trackDropped = true, requestedThreadCount = 300,
+                probeMaxItems = 64, probeTimeoutMillis = 5_000L, probe = { probed += it.id; answer },
+            ))
+            assertTrue(commitCompatCatalogRefresh(
+                store = store, snapshot = ClassicCatalogSnapshot(key, ClassicCatalogSort.CATALOG, 20L, 20L, listOf(item("200"), item("1"))),
+                extraMode = null, previousSnapshot = store.loadCatalogSnapshot(key, ClassicCatalogSort.CATALOG), trackDropped = true,
+                requestedThreadCount = 300, probeMaxItems = 64, probeTimeoutMillis = 5_000L, probe = { probed += it.id; answer },
+            ))
+            assertEquals((71 downTo 8).map { "$it" }, probed, "$answer: the newest 64 are probed")
+            val classes = store.loadDroppedCatalogItems(key).associate { it.item.id to it.classification }
+            assertEquals(70, classes.size, "$answer")
+            val deleted = classes.filterValues { it == com.valoser.futacha.shared.classic.ClassicCatalogDroppedClass.DELETED }.keys
+            val expected = if (answer == ThreadPresence.GONE) (71 downTo 8).map { "$it" }.toSet() else emptySet()
+            assertEquals(expected, deleted, "$answer")
+        }
     }
 
     @Test

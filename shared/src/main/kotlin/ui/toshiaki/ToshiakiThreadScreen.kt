@@ -7,6 +7,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
+import com.valoser.futacha.shared.ui.TabStripScale
+import com.valoser.futacha.shared.util.CuttableSavedText
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.WindowInsets
@@ -215,7 +218,7 @@ private fun ToshiakiThreadScreenContent(
     onOpenHelp: () -> Unit,
     onToolbarEdit: () -> Unit,
     onOpenPost: () -> Unit,
-    onOpenPostWithText: (String, Boolean) -> Unit,
+    onOpenPostWithText: (String, com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement) -> Unit,
     onOpenGallery: () -> Unit,
     onOpenViewer: (Int, String?) -> Unit,
     onOpenSingleViewer: (String, String, Int) -> Unit,
@@ -357,6 +360,7 @@ private fun ToshiakiThreadScreenContent(
     val selectorLongTapAction = preferences.classicPreferenceValue(
         "control", "controlTabSelectorLongTap", "タブ一覧のロングタップ"
     )?.let { toshiakiPreferenceDisplayValue("controlTabSelectorLongTap", it) } ?: "選択メニュー"
+    val selectorScale = TabStripScale.of(preferences.classicPreferenceValue("design", TOSHIAKI_TAB_SELECTOR_SCALE_KEY))
     val autoScrollPixel = preferences.classicPreferenceValue("thread", "autoScrollPixel", "自動スクロール量")
         ?.filter(Char::isDigit)?.toIntOrNull()?.coerceIn(1, 30) ?: 5
     val autoScrollSpeedMillis = preferences.classicPreferenceValue("thread", "autoScrollSpeed", "自動スクロール速度")
@@ -395,7 +399,7 @@ private fun ToshiakiThreadScreenContent(
             val entry = stateStore?.observedHistory?.first()?.firstOrNull {
                 com.valoser.futacha.shared.ui.board.thread.matchesViewedThread(it, tab.boardKey, tab.threadNo, BoardUrlResolver.resolveBoardBaseUrl(tab.originalUrl))
             }
-            openingVisit.initialize(entry?.lastViewedSnapshot?.postCount, entry?.lastViewedSnapshot?.lastPostId)
+            openingVisit.initialize(entry?.lastViewedSnapshot?.postCount) { entry?.lastViewedSnapshot?.lastPostId }
         }
     }
     val openingTracker = openingVisit.tracker
@@ -429,9 +433,7 @@ private fun ToshiakiThreadScreenContent(
     var error by errorState
     // The notice gives way to an error in the middle of the screen; its 5 seconds only run while it is shown.
     val openingNoticeShown = openingNotice != null && error == null
-    LaunchedEffect(openingNotice, openingNoticeShown) {
-        if (openingNoticeShown) { delay(5000); openingNotice = null }
-    }
+    with(opening.openingNoticeState) { EndsAfter(running = openingNoticeShown) { 5_000 } }
     // audit2 S17C-02: 削除, del, そうだね and NG registration outlive this screen (they ran in its scope, so Back right
     // after 送信 cancelled them part way); their result goes to this screen while it is shown, else to a notice.
     val outlivingWork = remember(tab.key, longRunningScope) {
@@ -451,7 +453,7 @@ private fun ToshiakiThreadScreenContent(
     val searchActiveState = rememberSaveable(tab.key) { mutableStateOf(false) }
     var searchActive by searchActiveState
     val searchActiveRef = StateRef({ searchActive }, { searchActive = it })
-    var searchQuery by rememberSaveable(tab.key) { mutableStateOf("") }
+    var searchQuery by rememberSaveable(tab.key, stateSaver = CuttableSavedText) { mutableStateOf("") }
     val searchQueryRef = StateRef({ searchQuery }, { searchQuery = it })
     var searchMatchIndex by rememberSaveable(tab.key) { mutableIntStateOf(0) }
     val searchMatchIndexRef = StateRef({ searchMatchIndex }, { searchMatchIndex = it })
@@ -513,7 +515,6 @@ private fun ToshiakiThreadScreenContent(
     var ascii2dRegisterPost by ascii2dRegisterPostState
     val ascii2dRegistrationUrlState = dialogs.ascii2dRegistrationUrlState
     var ascii2dRegistrationUrl by ascii2dRegistrationUrlState
-    var reverseSearchResult by dialogs.reverseSearchResultState
     val archiveSearchOpenState = dialogs.archiveSearchOpenState
     var archiveSearchOpen by archiveSearchOpenState
     val toolbarItems = rememberCompatThreadToolbarItems(
@@ -599,12 +600,9 @@ private fun ToshiakiThreadScreenContent(
     val imageZipSaver = remember(httpClient, fileSystem) {
         if (httpClient != null && fileSystem != null) ImageZipSaveService(httpClient, fileSystem) else null
     }
-    fun openSearchResult(url: String, title: String) {
-        if (isCompatReverseSearchBrowserUrl(url)) {
-            reverseSearchResult = ToshiakiImageSearchResult.RemoteUrl(title, url)
-        } else {
-            error = "画像検索結果のURLが不正です"
-        }
+    /** A configured search target whose result address is built here: shown at once, ending the search under way. */
+    fun searchUrlTarget(post: ClassicPostSnapshot, target: ToshiakiImageSearchTarget) {
+        searchToshiakiUrlTargetImage(target, resolveCompatViewerMediaUrl(post), opening.imageSearches) { error = it }
     }
     fun searchAscii2d(post: ClassicPostSnapshot) {
         searchToshiakiAscii2d(
@@ -612,7 +610,6 @@ private fun ToshiakiThreadScreenContent(
             dialogs = dialogs,
             opening = opening,
             httpClient = httpClient,
-            openSearchResult = ::openSearchResult,
             preferences = preferences,
             scope = scope,
         )
@@ -625,7 +622,6 @@ private fun ToshiakiThreadScreenContent(
             post = post,
             mode = mode,
             httpClient = httpClient,
-            openSearchResultFn = ::openSearchResult,
             opening = opening,
             scope = scope,
         )
@@ -636,7 +632,6 @@ private fun ToshiakiThreadScreenContent(
             target = target,
             opening = opening,
             httpClient = httpClient,
-            dialogs = dialogs,
             scope = scope,
         )
     }
@@ -679,7 +674,7 @@ private fun ToshiakiThreadScreenContent(
             httpClient = httpClient,
             opening = opening,
             pageSave = pageSave,
-            saveCompatPageNowFn = ::saveCompatPageNow,
+            saveCompatPageNowFn = { mode, selectedLocation -> saveCompatPageNow(mode, selectedLocation) },
             savingPage = savingPage,
             tab = tab,
             withSaveDestination = withSaveDestination,
@@ -756,9 +751,9 @@ private fun ToshiakiThreadScreenContent(
     fun startReadAloud(startPostIndex: Int = if (readAloudCursor < 0) visibleReadAloudIndex() else readAloudCursor) {
         startToshiakiReadAloud(
             startPostIndex = startPostIndex,
-            ensureTextSpeaker = ::ensureTextSpeaker,
+            ensureTextSpeaker = { ensureTextSpeaker() },
             opening = opening,
-            loadFn = ::load,
+            loadFn = { manual, refreshOnActivation, bypassCache -> load(manual, refreshOnActivation, bypassCache) },
             readAloud = readAloud,
             scope = scope,
             textSpeakerRef = StateRef({ textSpeaker }, { textSpeaker = it }),
@@ -769,14 +764,14 @@ private fun ToshiakiThreadScreenContent(
         seekToshiakiReadAloudCursor(
             index = index,
             autoPlay = autoPlay,
-            cancelReadAloudFn = ::cancelReadAloud,
+            cancelReadAloudFn = { message, keepModel -> cancelReadAloud(message, keepModel) },
             listState = listState,
             readAloud = readAloud,
             scope = scope,
             opening = opening,
-            startReadAloudFn = ::startReadAloud,
+            startReadAloudFn = { startReadAloud(it) },
             threadHeaderCount = threadHeaderCount,
-            visibleReadAloudIndex = ::visibleReadAloudIndex,
+            visibleReadAloudIndex = { visibleReadAloudIndex() },
         )
     }
     fun moveReadAloudCursor(delta: Int) = seekReadAloudCursor(readAloudCursor + delta, autoPlay = true)
@@ -794,14 +789,14 @@ private fun ToshiakiThreadScreenContent(
     }
     // 9-4: the media session's buttons reach this thread while it reads or is paused.
     ToshiakiThreadReadAloudMediaEffect(
-        moveReadAloudCursor = ::moveReadAloudCursor,
-        pauseReadAloud = ::pauseReadAloud,
+        moveReadAloudCursor = { moveReadAloudCursor(it) },
+        pauseReadAloud = { pauseReadAloud() },
         readAloud = readAloud,
         opening = opening,
-        startReadAloudFn = ::startReadAloud,
-        stopReadAloudByUserFn = ::stopReadAloudByUser,
+        startReadAloudFn = { startReadAloud(it) },
+        stopReadAloudByUserFn = { stopReadAloudByUser(it) },
         tab = tab,
-        visibleReadAloudIndex = ::visibleReadAloudIndex,
+        visibleReadAloudIndex = { visibleReadAloudIndex() },
     )
     val appUnlocked = com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
     LaunchedEffect(appUnlocked) { if (!appUnlocked) stopReadAloud() }
@@ -897,9 +892,9 @@ private fun ToshiakiThreadScreenContent(
     fun persistCurrentScrollAndSelect(target: ClassicTab) {
         persistToshiakiScrollAndSelect(
             target = target,
-            buildCurrentScrollAnchor = ::buildCurrentScrollAnchor,
+            buildCurrentScrollAnchor = { posts, currentSnapshot -> buildCurrentScrollAnchor(posts, currentSnapshot) },
             onSelectTab = onSelectTab,
-            persistScrollAnchor = ::persistScrollAnchor,
+            persistScrollAnchor = { persistScrollAnchor(it) },
             scope = scope,
             viewerPosts = viewerPosts,
             opening = opening,
@@ -913,7 +908,7 @@ private fun ToshiakiThreadScreenContent(
             latestPreviousTab = latestPreviousTab,
             pager = pager,
             pagerOffset = pagerOffset,
-            persistCurrentScrollAndSelect = ::persistCurrentScrollAndSelect,
+            persistCurrentScrollAndSelect = { persistCurrentScrollAndSelect(it) },
             scope = scope,
         )
     }
@@ -954,7 +949,7 @@ private fun ToshiakiThreadScreenContent(
             listState = listState,
             onOpenViewer = onOpenViewer,
             opening = opening,
-            persistScrollAnchorFn = ::persistScrollAnchor,
+            persistScrollAnchorFn = { persistScrollAnchor(it) },
             scope = scope,
             tab = tab,
             threadHeaderCount = threadHeaderCount,
@@ -973,12 +968,12 @@ private fun ToshiakiThreadScreenContent(
         return toshiakiOpenViewerFromMediaUrl(
             url = url,
             fallbackPost = fallbackPost,
-            launchThreadViewerFn = ::launchThreadViewer,
+            launchThreadViewerFn = { index, mediaIdentity -> launchThreadViewer(index, mediaIdentity) },
             listState = listState,
             onOpenSingleViewer = onOpenSingleViewer,
-            openViewerFromThreadFn = ::openViewerFromThread,
+            openViewerFromThreadFn = { openViewerFromThread(it) },
             opening = opening,
-            persistScrollAnchorFn = ::persistScrollAnchor,
+            persistScrollAnchorFn = { persistScrollAnchor(it) },
             scope = scope,
             tab = tab,
             threadHeaderCount = threadHeaderCount,
@@ -1024,7 +1019,7 @@ private fun ToshiakiThreadScreenContent(
     ToshiakiThreadVolumeKeyEffect(
         listState = listState,
         nextTab = nextTab,
-        persistCurrentScrollAndSelect = ::persistCurrentScrollAndSelect,
+        persistCurrentScrollAndSelect = { persistCurrentScrollAndSelect(it) },
         previousTab = previousTab,
         scope = scope,
         tab = tab,
@@ -1071,7 +1066,7 @@ private fun ToshiakiThreadScreenContent(
             sourcePosition = sourcePosition,
             query = query,
             opening = opening,
-            quotePopupAnchorY = ::quotePopupAnchorY,
+            quotePopupAnchorY = { quotePopupAnchorY(it) },
             dialogs = dialogs,
             scope = scope,
         )
@@ -1099,7 +1094,7 @@ private fun ToshiakiThreadScreenContent(
             post = post,
             opening = opening,
             dialogs = dialogs,
-            openHeaderExtraction = ::openHeaderExtraction,
+            openHeaderExtraction = { post, kind -> openHeaderExtraction(post, kind) },
             scope = scope,
         )
     }
@@ -1120,13 +1115,15 @@ private fun ToshiakiThreadScreenContent(
     val reloadOnOpen = preferences.threadReloadOnOpenEnabled()
     val searchJumpState = com.valoser.futacha.shared.ui.board.LocalThreadSearchJumpState.current
     LaunchedEffect(tab.key, repository, threadRefreshToken, reloadOnOpen) {
-        load(
-            manual = false,
-            // A successful post forces one refresh even when automatic reopening is OFF.
-            // Consume it first so ON does not leave the request pending through short-circuiting.
-            refreshOnActivation = consumePostRefreshRequest() || searchJumpState?.pending?.matches(tab.canonicalUrl) == true ||
-                (reloadOnOpen && !reloadOnOpenSuppressed)
+        // A successful post forces one refresh even when automatic reopening is OFF, and from the live board: the cache
+        // server has not seen the post yet, and a copy with the old count was taken as fresh (the post did not show).
+        // Consume it first so ON does not leave the request pending through short-circuiting.
+        val open = toshiakiOpenLoad(
+            afterPost = consumePostRefreshRequest(),
+            searchJump = searchJumpState?.pending?.matches(tab.canonicalUrl) == true,
+            reloadOnOpen = reloadOnOpen && !reloadOnOpenSuppressed
         )
+        load(manual = false, refreshOnActivation = open.refresh, bypassCache = open.bypassCache)
     }
     // Not keyed on the post count or on `loading` once a snapshot exists: a
     // refresh must not cancel and re-run a command. The guard keeps any other
@@ -1140,9 +1137,9 @@ private fun ToshiakiThreadScreenContent(
         autoScrollingState = autoScrollingState,
         opening = opening,
         listState = listState,
-        loadFn = ::load,
-        markReadAloudPaused = ::markReadAloudPaused,
-        moveReadAloudCursor = ::moveReadAloudCursor,
+        loadFn = { manual, refreshOnActivation, bypassCache -> load(manual, refreshOnActivation, bypassCache) },
+        markReadAloudPaused = { markReadAloudPaused() },
+        moveReadAloudCursor = { moveReadAloudCursor(it) },
         onOpenGallery = onOpenGallery,
         onOpenPost = onOpenPost,
         onOpenSettings = onOpenSettings,
@@ -1151,7 +1148,7 @@ private fun ToshiakiThreadScreenContent(
         platformAiCommand = platformAiCommand,
         platformAiGuard = platformAiGuard,
         platformAiLock = platformAiLock,
-        saveCompatPage = ::saveCompatPage,
+        saveCompatPage = { saveCompatPage(it) },
         scope = scope,
         scrollToBottomRequest = scrollToBottomRequest,
         searchActiveRef = searchActiveRef,
@@ -1159,15 +1156,15 @@ private fun ToshiakiThreadScreenContent(
         searchMatchIndexRef = searchMatchIndexRef,
         searchMatches = searchMatches,
         searchQueryRef = searchQueryRef,
-        startReadAloudFn = ::startReadAloud,
-        stopReadAloudFn = ::stopReadAloud,
-        stopReadAloudByUserFn = ::stopReadAloudByUser,
+        startReadAloudFn = { startReadAloud(it) },
+        stopReadAloudFn = { stopReadAloud(it) },
+        stopReadAloudByUserFn = { stopReadAloudByUser(it) },
         store = store,
         tab = tab,
         threadFooterLabel = threadFooterLabel,
         threadHeaderCount = threadHeaderCount,
         threadListLastIndex = threadListLastIndex,
-        visibleReadAloudIndex = ::visibleReadAloudIndex,
+        visibleReadAloudIndex = { visibleReadAloudIndex() },
     )
     // Android 8/10 IME may consume the first back event without invoking the
     // Compose BackHandler.  Track the visible-to-hidden transition so the
@@ -1219,12 +1216,12 @@ private fun ToshiakiThreadScreenContent(
     val threadCommands = toshiakiThreadCommandList(
         readAloud = readAloud,
         canUndoClose = canUndoClose,
-        closeCurrentThreadFn = ::closeCurrentThread,
+        closeCurrentThreadFn = { closeCurrentThread() },
         opening = opening,
         dialogs = dialogs,
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
+        launchThreadStoreSafelyFn = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
         listState = listState,
-        loadFn = ::load,
+        loadFn = { manual, refreshOnActivation, bypassCache -> load(manual, refreshOnActivation, bypassCache) },
         onCheckUpdates = onCheckUpdates,
         onOpenDrawer = onOpenDrawer,
         onOpenGallery = onOpenGallery,
@@ -1233,7 +1230,7 @@ private fun ToshiakiThreadScreenContent(
         onUndoClose = onUndoClose,
         preferences = preferences,
         scope = scope,
-        scrollToNewRepliesOrBottomFn = ::scrollToNewRepliesOrBottom,
+        scrollToNewRepliesOrBottomFn = { scrollToNewRepliesOrBottom() },
         searchActiveState = searchActiveState,
         searchBackDismissStagesState = searchBackDismissStagesState,
         store = store,
@@ -1259,7 +1256,7 @@ private fun ToshiakiThreadScreenContent(
         latestPreviousTab = latestPreviousTab,
         latestSettlePagerSwipe = latestSettlePagerSwipe,
         listState = listState,
-        loadFn = ::load,
+        loadFn = { manual, refreshOnActivation, bypassCache -> load(manual, refreshOnActivation, bypassCache) },
         manuallyMarkedNos = manuallyMarkedNos,
         newReplyMarkerPostNo = newReplyMarkerPostNo,
         ngRules = ngRules,
@@ -1267,8 +1264,8 @@ private fun ToshiakiThreadScreenContent(
         onCheckUpdates = onCheckUpdates,
         onCloseDrawer = onCloseDrawer,
         onCloseTab = onCloseTab,
-        onHeaderClick = ::onHeaderClick,
-        onHeaderLongClick = ::onHeaderLongClick,
+        onHeaderClick = { onHeaderClick(it) },
+        onHeaderLongClick = { onHeaderLongClick(it) },
         onOpenDisplayOptions = onOpenDisplayOptions,
         onOpenDrawer = onOpenDrawer,
         onOpenHelp = onOpenHelp,
@@ -1276,10 +1273,10 @@ private fun ToshiakiThreadScreenContent(
         onOpenSettings = onOpenSettings,
         onToolbarEdit = onToolbarEdit,
         openDrawerOnPostTap = openDrawerOnPostTap,
-        openQuotePopup = ::openQuotePopup,
+        openQuotePopup = { sourcePosition, query -> openQuotePopup(sourcePosition, query) },
         openUrl = openUrl,
-        openViewerFromMediaUrl = ::openViewerFromMediaUrl,
-        openViewerFromThread = ::openViewerFromThread,
+        openViewerFromMediaUrl = { url, fallbackPost -> openViewerFromMediaUrl(url, fallbackPost) },
+        openViewerFromThread = { openViewerFromThread(it) },
         otherMenuRouteRef = StateRef({ otherMenuRoute }, { otherMenuRoute = it }),
         ownPostNos = ownPostNos,
         pager = pager,
@@ -1288,7 +1285,7 @@ private fun ToshiakiThreadScreenContent(
         pagerNeighborSnapshot = pagerNeighborSnapshot,
         pagerOffset = pagerOffset,
         pagerTouchSlopPx = pagerTouchSlopPx,
-        persistCurrentScrollAndSelectFn = ::persistCurrentScrollAndSelect,
+        persistCurrentScrollAndSelectFn = { persistCurrentScrollAndSelect(it) },
         posterIdentityProgressRef = StateRef({ posterIdentityProgress }, { posterIdentityProgress = it }),
         preferences = preferences,
         saidaneDisplayMode = saidaneDisplayMode,
@@ -1304,11 +1301,12 @@ private fun ToshiakiThreadScreenContent(
         searchMatches = searchMatches,
         searchQueryRef = StateRef({ searchQuery }, { searchQuery = it }),
         selectorLongTapAction = selectorLongTapAction,
+        selectorScale = selectorScale,
         selectorOpen = selectorOpen,
         selectorPresentation = selectorPresentation,
         showDeletedPosts = showDeletedPosts,
         simpleQuoteCount = simpleQuoteCount,
-        stopReadAloudByUserFn = ::stopReadAloudByUser,
+        stopReadAloudByUserFn = { stopReadAloudByUser(it) },
         store = store,
         tab = tab,
         tabs = tabs,
@@ -1347,16 +1345,16 @@ private fun ToshiakiThreadScreenContent(
         }
     }
     ToshiakiReadAloudDialogHost(
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
-        pauseReadAloudFn = ::pauseReadAloud,
+        launchThreadStoreSafelyFn = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
+        pauseReadAloudFn = { pauseReadAloud() },
         readAloud = readAloud,
-        seekReadAloudCursorFn = ::seekReadAloudCursor,
+        seekReadAloudCursorFn = { index, autoPlay -> seekReadAloudCursor(index, autoPlay) },
         opening = opening,
-        startReadAloudFn = ::startReadAloud,
-        stopReadAloudByUserFn = ::stopReadAloudByUser,
+        startReadAloudFn = { startReadAloud(it) },
+        stopReadAloudByUserFn = { stopReadAloudByUser(it) },
         store = store,
         threadFontSize = threadFontSize,
-        visibleReadAloudIndex = ::visibleReadAloudIndex,
+        visibleReadAloudIndex = { visibleReadAloudIndex() },
     )
     if (runningPageSave != null && visiblePageSaveProgress != null) {
         ToshiakiThreadSaveProgressDialog(
@@ -1386,13 +1384,13 @@ private fun ToshiakiThreadScreenContent(
         autoScrollingState = autoScrollingState,
         canUndoClose = canUndoClose,
         clipboard = clipboard,
-        closeCurrentThreadFn = ::closeCurrentThread,
+        closeCurrentThreadFn = { closeCurrentThread() },
         errorState = errorState,
         extractionKeywordOpenState = extractionKeywordOpenState,
         extractionKeywordState = extractionKeywordState,
         extractionMenuOpenState = extractionMenuOpenState,
         httpClient = httpClient,
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
+        launchThreadStoreSafelyFn = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
         listState = listState,
         managedNgKindsState = managedNgKindsState,
         ngRules = ngRules,
@@ -1409,15 +1407,15 @@ private fun ToshiakiThreadScreenContent(
         readingAloudState = readingAloudState,
         replyPopupPostsState = replyPopupPostsState,
         saidaneExtractThreshold = saidaneExtractThreshold,
-        saveCompatPageFn = ::saveCompatPage,
+        saveCompatPageFn = { saveCompatPage(it) },
         scope = scope,
-        scrollToNewRepliesOrBottomFn = ::scrollToNewRepliesOrBottom,
+        scrollToNewRepliesOrBottomFn = { scrollToNewRepliesOrBottom() },
         searchActiveState = searchActiveState,
         searchBackDismissStagesState = searchBackDismissStagesState,
         share = share,
         snapshotState = snapshotState,
-        startReadAloudFn = ::startReadAloud,
-        stopReadAloudByUserFn = ::stopReadAloudByUser,
+        startReadAloudFn = { startReadAloud(it) },
+        stopReadAloudByUserFn = { stopReadAloudByUser(it) },
         store = store,
         tab = tab,
         threadAi = threadAi,
@@ -1425,7 +1423,7 @@ private fun ToshiakiThreadScreenContent(
         threadNgEnabled = threadNgEnabled,
         toolbarItems = toolbarItems,
         readAloud = readAloud,
-        visibleReadAloudIndex = ::visibleReadAloudIndex,
+        visibleReadAloudIndex = { visibleReadAloudIndex() },
     )
     managedNgKinds?.let { kinds ->
         ToshiakiThreadNgManagementDialog(
@@ -1436,7 +1434,7 @@ private fun ToshiakiThreadScreenContent(
             imageNgPhashThreshold = imageNgPhashThreshold,
             errorState = errorState,
             managedNgKindsState = managedNgKindsState,
-            launchStore = ::launchThreadStoreSafely
+            launchStore = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) }
         )
     }
     ToshiakiThreadArchiveSearchHost(
@@ -1445,7 +1443,7 @@ private fun ToshiakiThreadScreenContent(
         archiveSearchNoticeHidden = archiveSearchNoticeHidden,
         dialogs = dialogs,
         httpClient = httpClient,
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
+        launchThreadStoreSafelyFn = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
         localHistory = localHistory,
         onOpenArchiveItem = onOpenArchiveItem,
         store = store,
@@ -1453,7 +1451,7 @@ private fun ToshiakiThreadScreenContent(
     )
     ToshiakiHeaderExtractionHost(
         dialogs = dialogs,
-        openHeaderExtraction = ::openHeaderExtraction,
+        openHeaderExtraction = { post, kind -> openHeaderExtraction(post, kind) },
     )
 
     ToshiakiThreadQuotePopups(
@@ -1473,11 +1471,11 @@ private fun ToshiakiThreadScreenContent(
         preferences = preferences,
         storedPostDeleteKey = storedPostDeleteKey,
         openUrl = openUrl,
-        openQuotePopup = ::openQuotePopup,
-        openViewerFromMediaUrl = ::openViewerFromMediaUrl,
-        openViewerFromThread = ::openViewerFromThread,
-        onHeaderClick = ::onHeaderClick,
-        onHeaderLongClick = ::onHeaderLongClick,
+        openQuotePopup = { sourcePosition, query -> openQuotePopup(sourcePosition, query) },
+        openViewerFromMediaUrl = { url, fallbackPost -> openViewerFromMediaUrl(url, fallbackPost) },
+        openViewerFromThread = { openViewerFromThread(it) },
+        onHeaderClick = { onHeaderClick(it) },
+        onHeaderLongClick = { onHeaderLongClick(it) },
         replyPopupPostsState = replyPopupPostsState,
         replyPopupAnchorYState = replyPopupAnchorYState,
         threadContentTopPxState = threadContentTopPxState,
@@ -1502,7 +1500,7 @@ private fun ToshiakiThreadScreenContent(
         opening = opening,
         listState = listState,
         ngPostState = ngPostState,
-        onHeaderLongClickFn = ::onHeaderLongClick,
+        onHeaderLongClickFn = { onHeaderLongClick(it) },
         onOpenPostWithText = onOpenPostWithText,
         outlivingWork = outlivingWork,
         preferences = preferences,
@@ -1519,7 +1517,7 @@ private fun ToshiakiThreadScreenContent(
     )
     ToshiakiDelReportHost(
         dialogs = dialogs,
-        sendPostReportFn = ::sendPostReport,
+        sendPostReportFn = { post, alsoNg -> sendPostReport(post, alsoNg) },
     )
     selectionState?.let { selection ->
         ToshiakiThreadPostSelectionDialog(
@@ -1532,7 +1530,7 @@ private fun ToshiakiThreadScreenContent(
         )
     }
     ToshiakiPostNgHost(
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
+        launchThreadStoreSafelyFn = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
         dialogs = dialogs,
         outlivingWork = outlivingWork,
         store = store,
@@ -1541,8 +1539,8 @@ private fun ToshiakiThreadScreenContent(
     ToshiakiThreadDeleteDialogHost(
         dialogs = dialogs,
         deleteKeyBoardUrl = deleteKeyBoardUrl,
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
-        loadFn = ::load,
+        launchThreadStoreSafelyFn = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
+        loadFn = { manual, refreshOnActivation, bypassCache -> load(manual, refreshOnActivation, bypassCache) },
         outlivingWork = outlivingWork,
         repository = repository,
         scope = scope,
@@ -1578,13 +1576,13 @@ private fun ToshiakiThreadScreenContent(
         mediaContextPostState = mediaContextPostState,
         mediaSaver = mediaSaver,
         onSaveNotice = onSaveNotice,
-        openSearchResultFn = ::openSearchResult,
+        searchUrlTargetFn = { post, target -> searchUrlTarget(post, target) },
         openUrl = openUrl,
         preferences = preferences,
         scope = scope,
-        searchAscii2dFn = ::searchAscii2d,
-        searchFileTargetFn = ::searchFileTarget,
-        searchGoogleFn = ::searchGoogle,
+        searchAscii2dFn = { searchAscii2d(it) },
+        searchFileTargetFn = { post, target -> searchFileTarget(post, target) },
+        searchGoogleFn = { post, mode -> searchGoogle(post, mode) },
         share = share,
         tab = tab,
         thumbnailReloadTokensState = thumbnailReloadTokensState,
@@ -1594,7 +1592,7 @@ private fun ToshiakiThreadScreenContent(
         opening = opening,
         httpClient = httpClient,
         dialogs = dialogs,
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
+        launchThreadStoreSafelyFn = { operation, userMessage, block -> launchThreadStoreSafely(operation, userMessage, block) },
         outlivingWork = outlivingWork,
         store = store,
         tab = tab,
@@ -1602,14 +1600,13 @@ private fun ToshiakiThreadScreenContent(
     ToshiakiAscii2dRegisterHost(
         dialogs = dialogs,
         opening = opening,
-        launchThreadStoreSafelyFn = ::launchThreadStoreSafely,
         store = store,
     )
-    reverseSearchResult?.let { result ->
+    opening.imageSearches.shown?.let { result ->
         ToshiakiReverseImageSearchScreen(
             result = result,
             cookieRepository = cookieRepository,
-            onClose = { reverseSearchResult = null },
+            onClose = { opening.imageSearches.close() },
             onOpenExternal = openUrl
         )
     }

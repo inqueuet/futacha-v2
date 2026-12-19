@@ -89,6 +89,7 @@ interface ClassicStore {
         boards.forEach { board -> upsertBoard(board) }
     }
     suspend fun reorderBoards(orderedKeys: List<String>)
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteBoard(boardKey: String)
 
     /**
@@ -116,12 +117,11 @@ interface ClassicStore {
      * Stores override this to run inside their write lock; this default is for
      * test doubles only.
      */
-    @IgnorableReturnValue // false only means the tab is gone (closed meanwhile); a failure throws
-    suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean {
-        val current = tabs.first().firstOrNull { it.key == tabKey } ?: return false
-        val next = transform(current)?.pinnedTo(current) ?: return false
+    suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): TabUpdate {
+        val current = tabs.first().firstOrNull { it.key == tabKey } ?: return TabUpdate.Gone
+        val next = transform(current)?.pinnedTo(current) ?: return TabUpdate.Unchanged
         updateTab(next)
-        return true
+        return TabUpdate.Written
     }
     suspend fun selectTab(tabKey: String?)
     /**
@@ -213,11 +213,13 @@ interface ClassicStore {
         applyCatalogReplyCountsOneByOne(updates)
     /** Called on thread activation, before any network request completes. */
     suspend fun recordHistoryVisit(entry: ClassicHistoryEntry)
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteHistory(canonicalUrl: String)
     /**
      * Several rows in one change (re-audit M27: one by one, each row re-read and published the whole history). Stores
      * override it with one write; this default keeps other stores working.
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteHistories(canonicalUrls: Collection<String>) {
         canonicalUrls.forEach { deleteHistory(it) }
     }
@@ -233,48 +235,80 @@ interface ClassicStore {
      * forgets the mode's. Test doubles that never trim ignore it.
      */
     fun setScreenHeldTabs(profile: ExperienceProfile, keys: Set<String>) {}
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearHistory()
 
     suspend fun saveDraft(draft: ClassicReplyDraft)
     suspend fun loadDraft(tabKey: String): ClassicReplyDraft?
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteDraft(tabKey: String)
+
+    /**
+     * Copies the own drafts of [profile] (ふたばー風) into the shared reply drafts, deciding each tab from the store's
+     * record of what the mode wrote, in one change with the writes ([classicDraftMirrorStep]). [drafts] maps a tab key to
+     * the mode's draft (null: none, sent or thrown away); with [complete] it holds every draft of the mode and a recorded
+     * tab missing from it counts as none. [claims] take over rows the mode opened its writing with, while they stay as seen.
+     * A failure throws and changes nothing.
+     */
+    suspend fun mirrorModeDrafts(
+        profile: String,
+        drafts: Map<String, ModeDraftText?>,
+        complete: Boolean,
+        claims: List<DraftMirrorClaim> = emptyList()
+    ) {}
 
     suspend fun saveBuildDraft(draft: ClassicBuildDraft)
     suspend fun loadBuildDraft(boardKey: String): ClassicBuildDraft?
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteBuildDraft(boardKey: String)
 
-    /** Returns false when a newer or equal revision is already committed. */
-    @IgnorableReturnValue // false only means a newer copy is already stored; a failure throws
-    suspend fun saveThreadSnapshot(snapshot: ClassicThreadSnapshot): Boolean
+    /** Saves the body unless an equal or newer revision is stored; the tab gets the revision kept and [replyCount]. */
+    suspend fun saveThreadSnapshot(snapshot: ClassicThreadSnapshot, replyCount: TabReplyCount): ThreadSnapshotSave
     suspend fun loadThreadSnapshot(tabKey: String): ClassicThreadSnapshot?
     /** Read a cached body by canonical Futaba URL so both UIs share it. */
     suspend fun loadThreadSnapshotByCanonicalUrl(canonicalUrl: String): ClassicThreadSnapshot? = null
-    /** Store a modern-mode response in the shared compatibility body cache. */
-    @IgnorableReturnValue // false only means a newer copy is already stored; a failure throws
+    /** Store a modern-mode response in the shared compatibility body cache; an open tab gets [replyCount]. */
     suspend fun saveSharedThreadSnapshot(
         canonicalUrl: String,
         originalUrl: String,
         boardName: String,
         title: String,
         thumbnailUrl: String?,
-        snapshot: ClassicThreadSnapshot
-    ): Boolean = false
+        snapshot: ClassicThreadSnapshot,
+        replyCount: TabReplyCount,
+    ): SharedThreadSnapshotSave
     suspend fun threadSnapshotCacheUsageBytes(): Long
-    /** Clears cached thread bodies only. Tabs, history, drafts, and closed Undo payloads remain. */
+    /**
+     * The person's clear of cached thread bodies only (tabs, history, drafts and closed Undo payloads remain). Gives the
+     * bytes it removed; a failure is thrown.
+     */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @IgnorableReturnValue
     suspend fun clearThreadSnapshotCache(): Long
     suspend fun updateScrollAnchor(tabKey: String, anchor: ScrollAnchor)
     suspend fun updateWorkspace(record: ClassicWorkspaceRecord)
 
     suspend fun loadCatalogPreference(boardKey: String): ClassicCatalogPreference
     suspend fun saveCatalogPreference(preference: ClassicCatalogPreference)
-    /** Returns false when an equal or newer snapshot already exists for this board/sort. */
-    @IgnorableReturnValue // false only means a newer copy is already stored; a failure throws
+    /**
+     * Stale when an equal or newer snapshot already exists for this board/sort. With [dropped] on, the threads that left
+     * the list are recorded (see [CatalogDroppedTracking.On]).
+     */
     suspend fun saveCatalogSnapshot(
         snapshot: ClassicCatalogSnapshot,
-        trackDropped: Boolean = false,
-        requestedThreadCount: Int = snapshot.items.size,
-        activeDroppedThreadIds: Set<String> = emptySet()
-    ): Boolean
+        dropped: CatalogDroppedTracking = CatalogDroppedTracking.Off,
+    ): CatalogSnapshotSave
+
+    /**
+     * Saves [snapshot] as the next generation only when the stored one is still the one read ([readRevision], null when
+     * none was stored), at a revision the store gives after it ([snapshot]'s revision when that is later). A catalog
+     * computed from an older generation (the reply marks, the threads that left) is refused, to be read again.
+     */
+    suspend fun saveCatalogSnapshotAfter(
+        readRevision: Long?,
+        snapshot: ClassicCatalogSnapshot,
+        dropped: CatalogDroppedTracking,
+    ): CatalogSaveAfterRead
     /**
      * Loads a catalog generation in newest-first order. `generation = 0` is
      * the current snapshot, `1` is the state before the last reload, and so
@@ -287,6 +321,8 @@ interface ClassicStore {
         generation: Int = 0
     ): ClassicCatalogSnapshot?
     suspend fun loadDroppedCatalogItems(boardKey: String): List<ClassicDroppedCatalogItem>
+    /** The person's delete of the dropped threads of one class; the screen says a failure. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     @IgnorableReturnValue // the count is for reports; a failure throws
     suspend fun deleteDroppedCatalogItems(
         boardKey: String,
@@ -338,10 +374,36 @@ interface ClassicStore {
     }
 
     /**
+     * Removes the own-post marks of the threads [tabKeys] and the catalog counts of the boards [boardKeys] that nothing
+     * references any more: no open tab, no closed tab that can come back, no history row, no board. The check and the
+     * removal are one transaction, so a reference that moved (a tab closed into the history) or came back in between keeps
+     * its marks. Gives the keys removed. This default is for test doubles.
+     */
+    suspend fun removeUnreferencedMarkers(tabKeys: Set<String>, boardKeys: Set<String>): Set<String> {
+        if (tabKeys.isEmpty() && boardKeys.isEmpty()) return emptySet()
+        val referencedTabs = classicReferencedOwnPostTabKeys(tabs.first(), history.first(), pendingClose = null)
+        val referencedBoards = boards.first().mapTo(HashSet(), ClassicBoard::key)
+        val deletions = classicDroppedReferencePreferenceDeletions(preferences.first(), tabKeys - referencedTabs, boardKeys - referencedBoards)
+        if (deletions.isNotEmpty()) savePreferences(deletions)
+        return deletions.keys
+    }
+
+    /**
      * Removes each key of [expected] only while it still holds the value given for it (a value shown to the user and
      * confirmed: one that changed meanwhile is not theirs to remove). Gives the keys removed. Stores check and remove
      * in one transaction; this default is for test doubles.
      */
+    /**
+     * Writes [values] as one change, only while each key of [expected] still holds the value given for it (null and
+     * empty both mean "not set"), checked in the same transaction as the write. Gives whether it wrote. Stores check
+     * and write in one transaction; this default is for test doubles.
+     */
+    suspend fun savePreferencesIfUnchanged(expected: Map<String, String?>, values: Map<String, String?>): Boolean {
+        if (expected.any { (key, value) -> loadPreference(key).orEmpty() != value.orEmpty() }) return false
+        savePreferences(values)
+        return true
+    }
+
     suspend fun removePreferencesIfUnchanged(expected: Map<String, String>): Set<String> {
         val same = expected.filter { (key, value) -> loadPreference(key) == value }
         if (same.isNotEmpty()) savePreferences(same.mapValues { null })
@@ -367,6 +429,10 @@ interface ClassicStore {
     suspend fun exportSettingsBackup(): String =
         error("互換モードのバックアップはこのプラットフォームでは利用できません")
 
+    /** One of the two files the person saves on their own, read in one transaction and size-checked alone. */
+    suspend fun exportSettingsBackupPart(part: SettingsBackupPart): String =
+        error("互換モードのバックアップはこのプラットフォームでは利用できません")
+
     suspend fun importSettingsBackup(
         payload: String,
         restoreUserSettings: Boolean = true,
@@ -374,7 +440,21 @@ interface ClassicStore {
     ): ClassicSettingsBackupImportReport =
         error("互換モードの復元はこのプラットフォームでは利用できません")
 
-    suspend fun enqueueArchiveReport(rawThreadUrl: String, nowEpochMillis: Long): ArchiveReportEnqueueResult
+    /** The switch's ticket while it is "ON", null while it is off. Taken when a view or a run starts; a failure throws. */
+    suspend fun archiveReportTicket(): ArchiveReportTicket?
+
+    /** Whether [ticket] is still the switch's current one: read right before each send. A failure throws. */
+    suspend fun archiveReportTicketCurrent(ticket: ArchiveReportTicket): Boolean
+
+    /**
+     * Notes a viewed thread, in the same transaction that checks [ticket] is still the switch's current one; with a stale
+     * ticket nothing is noted (inserted false, nothing counted).
+     */
+    suspend fun enqueueArchiveReport(
+        rawThreadUrl: String,
+        nowEpochMillis: Long,
+        ticket: ArchiveReportTicket,
+    ): ArchiveReportEnqueueResult
     /** Runs the bounded 4,500 -> 4,000 outbox cleanup from a background worker. */
     suspend fun maintainArchiveReportOutbox(nowEpochMillis: Long): Int
     @IgnorableReturnValue // the count is for reports; a failure throws
@@ -396,10 +476,20 @@ interface ClassicStore {
     @IgnorableReturnValue // the count of rows changed (0: the row is gone); a failure throws
     suspend fun markArchiveReportRetry(requestId: String, nextAttemptAt: Long, errorCode: String): Int
     suspend fun markArchiveReportBatchForSplit(requestId: String, nowEpochMillis: Long): Int
+
+    /**
+     * Puts a claimed batch back, unsent and not counted as an attempt, to go first when the switch is on again (the run
+     * found the switch turned off before sending it).
+     */
+    @IgnorableReturnValue // the count of rows changed (0: the row is gone); a failure throws
+    suspend fun releaseArchiveReportBatch(requestId: String, nowEpochMillis: Long): Int
     @IgnorableReturnValue // the count of rows changed (0: the row is gone); a failure throws
     suspend fun markArchiveReportAbandoned(requestId: String, nowEpochMillis: Long, errorCode: String): Int
     suspend fun archiveReportOutboxStats(): ArchiveReportOutboxStats
     suspend fun archiveReportNextAttemptAt(): Long?
+    /** The person's erase of every archive-report row, unsent ones too. Gives the rows removed; a failure is thrown. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @IgnorableReturnValue
     suspend fun clearArchiveReportOutbox(): Int
 
     suspend fun loadToolbar(surface: ClassicToolbarSurface): List<ClassicToolbarItem>
@@ -409,9 +499,11 @@ interface ClassicStore {
     suspend fun upsertNgRule(rule: ClassicNgRule): Boolean
     /** Replaces one existing rule atomically, preserving it on invalid scope, collision or write failure. */
     suspend fun replaceNgRule(previousRuleId: String, rule: ClassicNgRule): Boolean
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteNgRule(ruleId: String)
 
     /** Deletes a set of NG rules as one logical user action. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteNgRules(ruleIds: Collection<String>) {
         for (ruleId in ruleIds) deleteNgRule(ruleId)
     }
@@ -451,3 +543,17 @@ internal fun List<ClassicHistoryEntry>.withCompatHistoryScrollAnchor(
 }
 
 private val CLASSIC_ALWAYS_SETTLED: StateFlow<Boolean> = MutableStateFlow(true)
+
+/** Whether a catalog save records the threads that left the list, and what is known about them. */
+sealed interface CatalogDroppedTracking {
+    /** Nothing is recorded. */
+    data object Off : CatalogDroppedTracking
+
+    /**
+     * Threads that left the list are recorded; one that left within [requestedThreadCount] is recorded as deleted only
+     * when it is in [probedGoneThreadIds] (a probe found it gone), every other one as still there. Turning tracking on
+     * takes what the probes found, with no default: before, the store was told which were alive and took every other
+     * one, never probed or probed during a 503, as deleted.
+     */
+    data class On(val requestedThreadCount: Int, val probedGoneThreadIds: Set<String>) : CatalogDroppedTracking
+}

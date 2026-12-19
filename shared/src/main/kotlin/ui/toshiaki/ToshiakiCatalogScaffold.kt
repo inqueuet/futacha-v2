@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -117,6 +118,7 @@ internal fun ToshiakiCatalogScaffold(
     searchActiveRef: StateRef<Boolean>,
     searchQueryRef: StateRef<String>,
     selectorLongTapAction: String,
+    selectorScale: TabStripScale,
     selectorOpen: Boolean,
     selectorPresentation: SelectorPresentation,
     showReplyCountOnThumbnail: Boolean,
@@ -185,6 +187,7 @@ internal fun ToshiakiCatalogScaffold(
                     onClose = onCloseTab,
                     onCheckUpdates = onCheckUpdates,
                     onReload = { scope.launch { refresh(manual = true) } },
+                    scale = selectorScale,
                     longTapAction = selectorLongTapAction
                 )
                 ToshiakiToolbar(
@@ -378,6 +381,7 @@ internal fun ToshiakiCatalogScaffold(
                     onClose = onCloseTab,
                     onCheckUpdates = onCheckUpdates,
                     onReload = { scope.launch { refresh(manual = true) } },
+                    scale = selectorScale,
                     longTapAction = selectorLongTapAction,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )

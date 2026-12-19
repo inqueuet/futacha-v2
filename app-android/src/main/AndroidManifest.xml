@@ -108,6 +108,11 @@
              IO-scoped configuration jobs instead. -->
         <!-- WorkManager is initialized on demand from FutachaApplication (Configuration.Provider with
              HiltWorkerFactory, Phase 10 10-11), not by App Startup. -->
+        <!-- The main process tells the saved-HTML process whether the app lock is set. -->
+        <provider
+            android:name=".AppLockSetAnswerProvider"
+            android:authorities="${applicationId}.applockset"
+            android:exported="false" />
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
@@ -217,10 +222,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Another app's HTML is drawn in a process of its own: its WebView keeps its own data folder (no cookie of the
+             app's pages), and the app's settings and database are never opened there (SavedHtmlProcessTest). -->
         <activity
             android:name=".SavedHtmlViewerActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|fontScale|density|locale|layoutDirection"
             android:exported="true"
+            android:process=":saved_html"
             android:label="保存済みスレ"
             android:theme="@style/Theme.Futacha">
             <intent-filter>
@@ -366,6 +374,14 @@
                 <data
                     android:host="*"
                     android:path="/futacha/command"
+                    android:scheme="wear" />
+            </intent-filter>
+            <!-- A watch shows the watch-word alert it was sent (the phone's alert stays off that watch). -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:path="/futacha/watch_alert_shown"
                     android:scheme="wear" />
             </intent-filter>
             <intent-filter>

@@ -29,8 +29,7 @@ internal object BoardUrlResolver {
             val parsed = Url(normalized)
             ensureHttpScheme(parsed)
             requireUnambiguousAuthority(parsed)
-            URLBuilder().apply {
-                takeFrom(parsed)
+            URLBuilder(parsed).apply {
                 encodedPath = when {
                     encodedPath.endsWith("/futaba.htm", ignoreCase = true) ->
                         encodedPath.dropLast("futaba.htm".length) + "futaba.php"

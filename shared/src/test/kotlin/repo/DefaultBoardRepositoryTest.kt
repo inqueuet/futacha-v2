@@ -47,7 +47,7 @@ class DefaultBoardRepositoryTest {
             }
         }
         val repository = DefaultBoardRepository(api = api, parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage))
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies))
         repository.getThread(board, "123")
         assertTrue(refreshed)
         assertEquals(1, delegate.fetchCatalogSetupCalls)
@@ -69,7 +69,7 @@ class DefaultBoardRepositoryTest {
             }
         }
         val repository = DefaultBoardRepository(api = api, parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage))
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies))
 
         repeat(3) { assertFailsWith<NetworkException> { repository.getThread(board, "123") } }
         // One fresh setup that did not help; later refreshes report the 403 directly.
@@ -104,7 +104,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage),
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies),
             catalogFetchSettingsProvider = { CatalogFetchSettings(rows = 60) }
         )
 
@@ -155,7 +155,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage)
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         repository.getCatalog(boardUrl, CatalogMode.Catalog)
@@ -176,7 +176,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage)
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         repository.getCatalog(boardUrl, CatalogMode.Catalog)
@@ -208,7 +208,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage)
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         repository.getCatalog(boardUrl, CatalogMode.Catalog)
@@ -236,7 +236,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage)
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         repository.getCatalog(boardUrl, CatalogMode.Catalog)
@@ -295,7 +295,7 @@ class DefaultBoardRepositoryTest {
                 )
             }
         )
-        val repository = DefaultBoardRepository(api = api, parser = FakeHtmlParser(), cookieRepository = CookieRepository(storage))
+        val repository = DefaultBoardRepository(api = api, parser = FakeHtmlParser(), cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies))
 
         coroutineScope {
             listOf(60, 100, 60, 100).map { rows ->
@@ -326,7 +326,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage),
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies),
             catalogFetchSettingsProvider = { CatalogFetchSettings(rows = 60) }
         )
 
@@ -356,7 +356,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage),
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies),
             catalogFetchSettingsProvider = { settings }
         )
 
@@ -383,7 +383,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage),
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies),
             catalogFetchSettingsProvider = { CatalogFetchSettings(rows = 60) }
         )
 
@@ -436,7 +436,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = com.valoser.futacha.shared.network.HttpBoardApi(client.http),
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage),
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies),
             // ふたちゃ's layout: the saved rows, the default 16-letter titles.
             catalogFetchSettingsProvider = { CatalogFetchSettings(rows = 60) }
         )
@@ -483,7 +483,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage)
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         (1..8)
@@ -505,7 +505,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH))
+            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH), com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         repository.getCatalog(boardUrl, CatalogMode.Catalog)
@@ -726,7 +726,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage)
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         repository.voteSaidane(boardUrl, "123", "10")
@@ -765,7 +765,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(storage)
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
         val imageBytes = byteArrayOf(1, 2, 3)
 
@@ -832,7 +832,7 @@ class DefaultBoardRepositoryTest {
         val repository = DefaultBoardRepository(
             api = api,
             parser = FakeHtmlParser(),
-            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH))
+            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH), com.valoser.futacha.shared.repository.NoWebViewCookies)
         )
 
         repository.voteSaidane(boardUrl, "1", "10")
@@ -848,7 +848,7 @@ class DefaultBoardRepositoryTest {
     fun defaultBoardRepositorySupport_handlesCookieStateAndOpImageCache() = runBlocking {
         val boardUrl = "https://dec.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val cookieRepository = CookieRepository(storage)
+        val cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         val initializedBoards = mutableSetOf<String>()
         val boardInitMutex = Mutex()
 
@@ -970,7 +970,7 @@ class DefaultBoardRepositoryTest {
             board = "https://dec.2chan.net/b/",
             logTag = "DefaultBoardRepositoryTest",
             initializedBoards = mutableSetOf(),
-            cookieRepository = CookieRepository(storageWithCookie),
+            cookieRepository = CookieRepository(storageWithCookie, com.valoser.futacha.shared.repository.NoWebViewCookies),
             boardInitMutex = Mutex(),
             fetchCatalogSetup = { setupCalls += 1 }
         )
@@ -1007,7 +1007,7 @@ class DefaultBoardRepositoryTest {
 
         var commitCalls = 0
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val cookieRepository = CookieRepository(storage)
+        val cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         val wrapped = runDefaultBoardRepositoryWithInitializedCookies(
             board = "https://dec.2chan.net/b/",
             cookieRepository = cookieRepository,
@@ -1020,7 +1020,7 @@ class DefaultBoardRepositoryTest {
         assertEquals(1, commitCalls)
 
         val postingStorage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val postingCookieRepository = CookieRepository(postingStorage)
+        val postingCookieRepository = CookieRepository(postingStorage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         val boardUrl = "https://dec.2chan.net/b/"
         val postingSuccess = runDefaultBoardRepositoryPostingWithInitializedCookies(
             board = boardUrl,
@@ -1039,7 +1039,7 @@ class DefaultBoardRepositoryTest {
         assertTrue(postingCookieRepository.hasValidCookieFor(boardUrl, preferredNames = setOf("posttime")))
 
         val failedPostingStorage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val failedPostingCookieRepository = CookieRepository(failedPostingStorage)
+        val failedPostingCookieRepository = CookieRepository(failedPostingStorage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         try {
             runDefaultBoardRepositoryPostingWithInitializedCookies(
                 board = boardUrl,
@@ -1095,7 +1095,7 @@ class DefaultBoardRepositoryTest {
     fun defaultBoardRepositoryExecutionSupport_preservesIpRestrictionAndAppendsEstimatedWaitFromPosttime() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val cookieRepository = CookieRepository(storage)
+        val cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         storage.addCookie(
             com.valoser.futacha.shared.network.url.Url(boardUrl),
             com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
@@ -1119,7 +1119,7 @@ class DefaultBoardRepositoryTest {
     fun defaultBoardRepositoryExecutionSupport_doesNotAppendEstimateWhenServerProvidesWaitSeconds() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val cookieRepository = CookieRepository(storage)
+        val cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         storage.addCookie(
             com.valoser.futacha.shared.network.url.Url(boardUrl),
             com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
@@ -1140,7 +1140,7 @@ class DefaultBoardRepositoryTest {
     fun defaultBoardRepositoryExecutionSupport_preservesServerErrorAfterEstimatedWaitWithoutCookieDeletionGuidance() = runBlocking {
         val boardUrl = "https://may.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val cookieRepository = CookieRepository(storage)
+        val cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         storage.addCookie(
             com.valoser.futacha.shared.network.url.Url(boardUrl),
             com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1000000000", domain = ".2chan.net", path = "/")
@@ -1187,7 +1187,7 @@ class DefaultBoardRepositoryTest {
                 board = board,
                 logTag = "DefaultBoardRepositoryTest",
                 initializedBoards = initializedBoards,
-                cookieRepository = CookieRepository(storage),
+                cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies),
                 boardInitMutex = globalLock,
                 boardInitializationMutexes = boardLocks,
                 cookieSetupFailures = failures,
@@ -1216,7 +1216,7 @@ class DefaultBoardRepositoryTest {
         }
 
         // Existing cookies: proceeds at once. Without them: waits only briefly.
-        independentRequest(CookieRepository(storage))
+        independentRequest(CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies))
         globalLock.withLock { initializedBoards.remove(board) }
         independentRequest(cookieRepository = null)
         assertEquals(0, independentSetups)
@@ -1272,7 +1272,7 @@ class DefaultBoardRepositoryTest {
                 com.valoser.futacha.shared.network.cookie.Cookie(name = "ptmt", value = "token", domain = ".2chan.net", path = "/")
             )
         }
-        initialize(nowMillis = 10_000_001L, fail = true, cookieRepository = CookieRepository(storageWithCookie))
+        initialize(nowMillis = 10_000_001L, fail = true, cookieRepository = CookieRepository(storageWithCookie, com.valoser.futacha.shared.repository.NoWebViewCookies))
 
         assertTrue(failures.accesses >= 4, "accesses=${failures.accesses}")
         assertEquals(emptyList(), failures.unlockedAccesses)
@@ -1286,7 +1286,7 @@ class DefaultBoardRepositoryTest {
         var fetchCalls = 0
         val fetched: String? = runDefaultBoardRepositoryWithInitializedCookies(
             board = boardUrl,
-            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)),
+            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH), com.valoser.futacha.shared.repository.NoWebViewCookies),
             ensureCookiesInitialized = { _, _ -> }
         ) {
             fetchCalls += 1
@@ -1298,7 +1298,7 @@ class DefaultBoardRepositoryTest {
         var postCalls = 0
         val posted: String? = runDefaultBoardRepositoryPostingWithInitializedCookies(
             board = boardUrl,
-            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)),
+            cookieRepository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH), com.valoser.futacha.shared.repository.NoWebViewCookies),
             ensureCookiesInitialized = { _, _ -> }
         ) {
             postCalls += 1

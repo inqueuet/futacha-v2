@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.CuttableSavedText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.network.offersOtherArchives
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.network.extractArchiveSearchScope
@@ -44,10 +46,13 @@ import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import com.valoser.futacha.shared.util.searchWordEdit
+import com.valoser.futacha.shared.util.AppDispatchers
 
 private enum class ToshiakiArchiveSearchMode { OR, AND }
-private val toshiakiArchiveWhitespaceRegex = Regex("\\s+")
+private val toshiakiArchiveWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
 private val toshiakiArchiveServerRegex = Regex("[a-z0-9-]+")
 private val toshiakiArchiveBoardRegex = Regex("[a-z0-9_-]+")
 private val toshiakiArchiveThreadIdRegex = Regex("[0-9]+")
@@ -78,11 +83,24 @@ internal fun filterCompatArchiveSearchItems(
     }
 }
 
+/** The key of a found thread, the same for an archive's row and this device's history row of it. */
+internal fun toshiakiArchiveRowKey(item: ArchiveSearchItem): String = "${item.server.lowercase()}/${item.board.lowercase()}/${item.threadId}"
+
+/**
+ * The merged rows, and which of them this device's history has ([onDevice], by [toshiakiArchiveRowKey]). It is kept
+ * apart from the shown status: a thread both in an archive and in the history is shown with the archive's row, and
+ * before it lost its history mark (the status said only the archive's text), so changing the words of an あいもげ
+ * search hid a thread this device has.
+ */
+internal data class ToshiakiArchiveRows(val items: List<ArchiveSearchItem>, val onDevice: Set<String>) {
+    companion object { val None = ToshiakiArchiveRows(emptyList(), emptySet()) }
+}
+
 internal fun mergeCompatArchiveSearchItems(
     remote: List<ArchiveSearchItem>,
     localHistory: List<ClassicHistoryEntry>,
     scope: ArchiveSearchScope?
-): List<ArchiveSearchItem> {
+): ToshiakiArchiveRows {
     val local = localHistory.mapNotNull { entry ->
         val entryScope = com.valoser.futacha.shared.network.extractPastSearchScope(entry.originalUrl) ?: return@mapNotNull null
         if (scope != null && entryScope != scope) return@mapNotNull null
@@ -100,10 +118,47 @@ internal fun mergeCompatArchiveSearchItems(
     val merged = ArrayList<ArchiveSearchItem>(remote.size + local.size)
     val seen = mutableSetOf<String>()
     (remote + local).forEach { item ->
-        val key = "${item.server.lowercase()}/${item.board.lowercase()}/${item.threadId}"
-        if (seen.add(key)) merged += item
+        if (seen.add(toshiakiArchiveRowKey(item))) merged += item
     }
-    return merged
+    return ToshiakiArchiveRows(merged, local.mapTo(HashSet(), ::toshiakiArchiveRowKey))
+}
+
+/**
+ * What the archive search's rows come from: the fetched rows, the words in the field, AND or OR, the words searched,
+ * and the words each あいもげ thread was found by. Equal inputs give equal rows (lists compare as the same list first).
+ */
+internal data class ToshiakiArchiveSearchInputs(
+    val fetched: List<ArchiveSearchItem>,
+    /** The keys of the fetched rows this device's history has ([ToshiakiArchiveRows.onDevice]). */
+    val onDevice: Set<String>,
+    val query: String,
+    val mode: String,
+    val searchedQuery: String,
+    val remoteTermsByThread: Map<String, Set<String>>,
+    val aimoge: Boolean,
+) {
+    private val searchedWordsInTheField: Boolean get() = query == searchedQuery
+
+    /** The rows to show; a whole pass over the fetched rows, so it runs off the main thread. */
+    fun archiveSearchRows(): List<ArchiveSearchItem> {
+        // あいもげ's rows were found for the searched words; other words show only this device's history.
+        val source = if (!aimoge || searchedWordsInTheField) fetched else fetched.filter { toshiakiArchiveRowKey(it) in onDevice }
+        return filterCompatArchiveSearchItems(source, query, mode, remoteTermsByThread.takeIf { searchedWordsInTheField }.orEmpty())
+    }
+}
+
+/** Rows worked out for [inputs]. */
+internal class ToshiakiArchiveSearchShown(val inputs: ToshiakiArchiveSearchInputs, val rows: List<ArchiveSearchItem>) {
+    /**
+     * The rows to show for [current]: these when they are for it; while the rows for new words in the field are being
+     * worked out, these as well when they came from the same fetched rows (the list follows the typing a frame late
+     * instead of blinking); none when the fetched rows changed (a new search's rows are not the old one's).
+     */
+    fun rowsFor(current: ToshiakiArchiveSearchInputs): List<ArchiveSearchItem>? = when {
+        inputs == current -> rows
+        inputs.fetched === current.fetched && inputs.remoteTermsByThread === current.remoteTermsByThread -> rows
+        else -> null
+    }
 }
 
 /** Converts a trusted archive search result back to the original Futaba thread URL. */
@@ -134,29 +189,35 @@ internal fun ToshiakiArchiveSearchDialog(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val archiveSearchJson = remember { Json { ignoreUnknownKeys = true } }
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable(stateSaver = CuttableSavedText) { mutableStateOf("") }
     var mode by remember { mutableStateOf(ToshiakiArchiveSearchMode.OR) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var sourceFailures by remember { mutableStateOf<List<String>>(emptyList()) }
-    var fetchedResults by remember { mutableStateOf<List<ArchiveSearchItem>>(emptyList()) }
+    var fetchedResults by remember { mutableStateOf(ToshiakiArchiveRows.None) }
     var searchHistory by remember { mutableStateOf(initialSearchHistory.distinct().take(20)) }
     var queryFocused by remember { mutableStateOf(false) }
     var noticeVisible by remember { mutableStateOf(!noticeHidden) }
     var hideNoticeNextTime by rememberSaveable { mutableStateOf(false) }
 
     var searchedQuery by remember { mutableStateOf("") }
-    val visibleSource = if (archiveScope?.aimogeSlug == null || query.trim() == searchedQuery) fetchedResults
-        else fetchedResults.filter { it.status == "端末履歴" }
     var remoteTermsByThread by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
-    val results = filterCompatArchiveSearchItems(visibleSource, query, mode.name, remoteTermsByThread.takeIf { query.trim() == searchedQuery }.orEmpty())
+    // The rows for the words in the field are worked out off the main thread, once per change of what they come from
+    // (not on each recomposition: a focus or a suggestion change filtered the whole list again).
+    val inputs = ToshiakiArchiveSearchInputs(fetchedResults.items, fetchedResults.onDevice, query.trim(), mode.name, searchedQuery, remoteTermsByThread, archiveScope?.aimogeSlug != null)
+    var shown by remember { mutableStateOf<ToshiakiArchiveSearchShown?>(null) }
+    LaunchedEffect(inputs) {
+        val rows = withContext(AppDispatchers.parsing) { inputs.archiveSearchRows() }
+        shown = ToshiakiArchiveSearchShown(inputs, rows)
+    }
+    val results = shown?.rowsFor(inputs)
 
     fun search(includeAllSources: Boolean = false) {
         if (loading) return
         val normalized = query.trim()
         if (normalized.isBlank()) {
             error = "検索語を入力してください"
-            fetchedResults = emptyList()
+            fetchedResults = ToshiakiArchiveRows.None
             return
         }
         val client = httpClient
@@ -185,7 +246,7 @@ internal fun ToshiakiArchiveSearchDialog(
                     archiveBaseUrl = archiveBaseUrl,
                     onSourceFailure = { failure -> sourceFailures = (sourceFailures + failure).distinct() }
                 )
-                val merged = mergeCompatArchiveSearchItems(fetched, localHistory, archiveScope)
+                val merged = withContext(AppDispatchers.parsing) { mergeCompatArchiveSearchItems(fetched, localHistory, archiveScope) }
                 if (aimogeMatches?.failure != null) {
                     sourceFailures += "一部の検索に失敗しました。結果をすべて確認できませんでした"
                 }
@@ -199,11 +260,11 @@ internal fun ToshiakiArchiveSearchDialog(
                 val timeout = cancellation.toshiakiTimeoutFailureOrThrow("過去ログ検索がタイムアウトしました")
                 error = timeout.message
                 remoteTermsByThread = emptyMap()
-                fetchedResults = mergeCompatArchiveSearchItems(emptyList(), localHistory, archiveScope)
+                fetchedResults = withContext(AppDispatchers.parsing) { mergeCompatArchiveSearchItems(emptyList(), localHistory, archiveScope) }
             } catch (failure: Throwable) {
                 error = failure.message ?: "過去ログ検索に失敗しました"
                 remoteTermsByThread = emptyMap()
-                fetchedResults = mergeCompatArchiveSearchItems(emptyList(), localHistory, archiveScope)
+                fetchedResults = withContext(AppDispatchers.parsing) { mergeCompatArchiveSearchItems(emptyList(), localHistory, archiveScope) }
             } finally {
                 loading = false
             }
@@ -251,10 +312,10 @@ internal fun ToshiakiArchiveSearchDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (archiveScope?.aimogeSlug == null) TextButton(enabled = !loading && query.isNotBlank(), onClick = { search(true) }) { Text("他の保存先も検索") }
+                if (archiveScope.offersOtherArchives()) TextButton(enabled = !loading && query.isNotBlank(), onClick = { search(true) }) { Text("他の保存先も検索") }
                 TextField(
                     value = query,
-                    onValueChange = { query = it.take(200); error = null },
+                    onValueChange = { query = searchWordEdit(it, 200); error = null },
                     singleLine = true,
                     label = { Text("スレタイまたはスレNo.") },
                     trailingIcon = {
@@ -322,7 +383,7 @@ internal fun ToshiakiArchiveSearchDialog(
                         )
                         Text("AND", Modifier.toshiakiLabelReadByControl())
                     }
-                    TextButton(onClick = ::search, enabled = !loading) { Text("検索") }
+                    TextButton(onClick = { search() }, enabled = !loading) { Text("検索") }
                 }
                 if (!loading && sourceFailures.isNotEmpty()) {
                     Text(sourceFailures.joinToString("\n"), color = MaterialTheme.colorScheme.onSurface,
@@ -338,7 +399,7 @@ internal fun ToshiakiArchiveSearchDialog(
                         CircularProgressIndicator(modifier = Modifier.padding(2.dp))
                         Text("検索中…")
                     }
-                    results.isNotEmpty() -> LazyColumn(
+                    !results.isNullOrEmpty() -> LazyColumn(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -357,7 +418,7 @@ internal fun ToshiakiArchiveSearchDialog(
                             }
                         }
                     }
-                    error == null && sourceFailures.isEmpty() && searchedQuery.isNotEmpty() &&
+                    results != null && error == null && sourceFailures.isEmpty() && searchedQuery.isNotEmpty() &&
                         query.trim() == searchedQuery -> Text("一致する過去スレが見つかりません")
                 }
             }

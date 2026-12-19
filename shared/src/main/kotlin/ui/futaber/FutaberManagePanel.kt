@@ -66,7 +66,7 @@ import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtBox
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtEntry
 import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtDetail
 import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtSummary
-import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtThumbnailUri
+import com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtThumbnailUri
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
@@ -343,7 +343,7 @@ private fun FutaberSavedBoxBody(
                 items(mht.entries, key = { "mht:" + it.fileName }) { entry ->
                     ManageRow(
                         title = entry.title,
-                        thumbnail = futaberMhtThumbnailUri(entry),
+                        thumbnail = rememberFutaberMhtThumbnailUri(entry).orEmpty(),
                         subtitle = entry.boardName.ifBlank { "MHT" },
                         trailing = futaberMhtDetail(entry),
                         count = entry.postCount,

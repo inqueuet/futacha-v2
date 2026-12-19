@@ -14,8 +14,8 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun SpeechNoticeHost(runtime: SpeechRuntime) {
     val notice by runtime.notice.collectAsState()
-    LaunchedEffect(notice) { if (notice != null) { delay(5000); runtime.clearNotice() } }
-    notice?.let { message ->
+    LaunchedEffect(notice) { notice?.let { shown -> delay(5000); runtime.clearNotice(shown) } }
+    notice?.text?.let { message ->
         Popup(alignment = Alignment.BottomCenter) {
             Surface(modifier = Modifier.padding(24.dp), shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.inverseSurface) {

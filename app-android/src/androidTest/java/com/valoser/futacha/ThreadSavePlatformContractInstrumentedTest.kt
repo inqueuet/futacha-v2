@@ -12,6 +12,7 @@ import android.util.Log
 import android.webkit.WebView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.service.AndroidThreadSaveForegroundService
@@ -106,26 +107,18 @@ class ThreadSavePlatformContractInstrumentedTest {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        ActivityScenario.launch<SavedHtmlViewerActivity>(intent).use { scenario ->
-            val renderedBody = AtomicReference("")
-            for (attempt in 0 until 20) {
-                val evaluated = CountDownLatch(1)
-                scenario.onActivity { activity ->
-                    val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content)
-                    val webView = content.getChildAt(0) as WebView
-                    webView.settings.javaScriptEnabled = true
-                    webView.evaluateJavascript("document.body.innerText") { value ->
-                        renderedBody.set(value.orEmpty())
-                        webView.settings.javaScriptEnabled = false
-                        evaluated.countDown()
-                    }
-                }
-                assertTrue(evaluated.await(2, TimeUnit.SECONDS))
-                if (renderedBody.get().contains("保存本文")) break
-                SystemClock.sleep(100L)
-            }
-            assertTrue(renderedBody.get().contains("保存本文"))
-            assertFalse(renderedBody.get().contains("[見る]"))
+        // The viewer runs in a process of its own: started as another app starts it, read from the screen.
+        val device = androidx.test.uiautomator.UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val activities = context.getSystemService(android.app.ActivityManager::class.java)
+        try {
+            context.startActivity(intent)
+            assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.textContains("保存本文")), 10_000))
+            assertFalse(device.hasObject(androidx.test.uiautomator.By.textContains("[見る]")))
+        } finally {
+            activities.appTasks.filter {
+                runCatching { it.taskInfo?.topActivity?.className }.getOrNull() == SavedHtmlViewerActivity::class.java.name
+            }.forEach { runCatching { it.finishAndRemoveTask() } }
+            htmlFile.delete()
         }
     }
 

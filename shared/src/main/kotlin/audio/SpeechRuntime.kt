@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.audio
 
+import com.valoser.futacha.shared.util.closeEach
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.*
@@ -68,7 +69,7 @@ internal class SpeechRuntime(context: android.content.Context?, val platform: Vo
     }
     fun clearVoiceDeletionError() { mutableDeletion.update { it.copy(error = null) } }
     private val engines = MutableStateFlow<Set<VoicevoxSpeechEngine>>(emptySet())
-    private val mutableNotice = MutableStateFlow<String?>(null)
+    private val mutableNotice = MutableStateFlow<SpeechNotice?>(null)
     private val unavailableFallbackNotified = MutableStateFlow(false)
     val notice = mutableNotice.asStateFlow()
     fun createEngine(): VoicevoxSpeechEngine {
@@ -81,11 +82,25 @@ internal class SpeechRuntime(context: android.content.Context?, val platform: Vo
     fun remove(engine: VoicevoxSpeechEngine) { engines.update { it - engine } }
     fun notifyFallback() {
         if (!platform.available && !unavailableFallbackNotified.compareAndSet(false, true)) return
-        mutableNotice.value = if (!platform.available) "ずんだもんはこの端末では利用できないため、端末の音声で読み上げます。"
-        else "ずんだもんの音声データが未準備のため、端末の音声で読み上げます。設定から追加できます。"
+        mutableNotice.value = SpeechNotice(
+            if (!platform.available) "ずんだもんはこの端末では利用できないため、端末の音声で読み上げます。"
+            else "ずんだもんの音声データが未準備のため、端末の音声で読み上げます。設定から追加できます。"
+        )
     }
     fun resetUnavailableFallbackNotice() { unavailableFallbackNotified.value = false }
-    fun clearNotice() { mutableNotice.value = null }
+    /** Ends [shown], unless a later notice came since. */
+    fun clearNotice(shown: SpeechNotice) { mutableNotice.compareAndSet(shown, null) }
     fun stop() { engines.value.forEach { it.stop() } }
-    fun close() { closed.value = true; assetTasks.cancel(); engines.value.toList().forEach { it.close() } }
+    fun close() {
+        closed.value = true
+        assetTasks.cancel()
+        closeEach(*engines.value.toList().map { engine -> { engine.close() } }.toTypedArray())
+    }
 }
+
+/**
+ * One showing of a speech notice. Equal only to itself (not a data class): the same text shown again is a new notice,
+ * so the flow gives it and its time starts again, where a text would have been dropped as unchanged and ended by the
+ * first showing's timer.
+ */
+internal class SpeechNotice(val text: String)

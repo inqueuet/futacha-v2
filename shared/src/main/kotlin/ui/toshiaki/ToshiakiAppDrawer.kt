@@ -7,6 +7,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.TabUpdate
+import com.valoser.futacha.shared.model.ThreadPresence
+import com.valoser.futacha.shared.ui.rememberCallback
 import com.valoser.futacha.shared.classic.classicTabProtectionKey
 import com.valoser.futacha.shared.classic.isCompatTabProtected
 import androidx.compose.foundation.layout.size
@@ -50,11 +53,11 @@ internal fun toshiakiEdgeDrawerModifier(
     drawerState: DrawerState,
     drawerSwipeTriggerPx: Float,
     drawerTouchSlopPx: Float,
-    settleDrawerPreviewFn: (Float, Boolean) -> Unit,
+    /** Called by a gesture that outlives compositions: the caller passes one that reads its newest state. */
+    latestSettleDrawerPreview: (Float, Boolean) -> Unit,
 ) = run {
     var drawerPreviewAnimationJob by appNavigation.drawerPreviewAnimationJobState
     var drawerPreviewOffsetPx by appNavigation.drawerPreviewOffsetPxState
-    fun settleDrawerPreview(targetPx: Float, openAfter: Boolean = false): Unit = settleDrawerPreviewFn(targetPx, openAfter)
     Modifier.pointerInput(
         drawerState.isOpen,
         drawerState.targetValue,
@@ -116,9 +119,9 @@ internal fun toshiakiEdgeDrawerModifier(
                 }
                 if (draggingDrawer) {
                     if (drawerPreviewOffsetPx >= drawerSwipeTriggerPx) {
-                        settleDrawerPreview(drawerPreviewWidthPx, openAfter = true)
+                        latestSettleDrawerPreview(drawerPreviewWidthPx, true)
                     } else {
-                        settleDrawerPreview(0f)
+                        latestSettleDrawerPreview(0f, false)
                     }
                 }
             }
@@ -133,7 +136,7 @@ internal fun ToshiakiAppDrawer(
     closeDrawerForNavigation: () -> Unit,
     deleteCompatHistoryRows: suspend (List<ClassicHistoryEntry>) -> Unit,
     dispatchFn: (ClassicEvent, Boolean) -> Unit,
-    externalWatcher: ToshiakiExternalWatcher,
+    patrolResults: PatrolResults,
     appDialogs: ToshiakiAppDialogState,
     historiesRef: StateRef<List<ClassicHistoryEntry>>,
     historyAutoSavedThreadRepository: SavedThreadRepository?,
@@ -196,14 +199,17 @@ internal fun ToshiakiAppDrawer(
             closeDrawerForNavigation()
             dispatch(ClassicEvent.OpenThread(tab.key, origin), keepMixReturn = state.host is ClassicHost.ThreadWorkspace)
         },
-        onHistorySelected = ::openHistory,
+        onHistorySelected = rememberCallback { entry: ClassicHistoryEntry -> openHistory(entry) },
         onTabFavoriteToggle = { tab ->
             launchStoreSafely("favorite tab update") {
                 // Only the flag: a whole-tab copy reverts concurrent changes
                 // and re-adds a tab closed in the meantime.
                 val favorite = !tab.favorite
-                store.updateTabIfPresent(tab.key) { current ->
+                when (store.updateTabIfPresent(tab.key) { current ->
                     current.takeIf { it.favorite != favorite }?.copy(favorite = favorite)
+                }) {
+                    // Closed meanwhile: the drawer follows the store and no longer shows it.
+                    TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
                 }
             }
         },
@@ -215,7 +221,7 @@ internal fun ToshiakiAppDrawer(
                 tabs = store.tabs.first().filterNot { preferences.isCompatTabProtected(it.key) },
                 protectFavorites = protectFavorites,
                 currentTabs = { store.tabs.first().filterNot { preferences.isCompatTabProtected(it.key) } },
-                probeGone = { url -> repository?.probeThreadGone(url) == true }
+                probeGone = { url -> repository?.probeThread(url) == ThreadPresence.GONE }
             )
         },
         onHistoryDeleted = { entry ->
@@ -247,25 +253,21 @@ internal fun ToshiakiAppDrawer(
                 }
             }
         },
-        onExternalWatcherSelected = ::openExternalWatcherEntry,
+        onExternalWatcherSelected = rememberCallback { entry: ToshiakiExternalWatcherEntry -> openExternalWatcherEntry(entry) },
+        // Each names the rows the drawer showed; the answer is the patrol results' notice, shown by the app frame.
         onExternalWatcherDelete = { entry ->
-            launchStoreSafely("watcher result deletion", "巡回結果を削除できませんでした") {
-                externalWatcher.delete(entry.key).getOrThrow()
-                refreshExternalWatcher()
-            }
+            entry.shown?.let { shown -> launchStoreSafely("watcher result deletion") { patrolResults.delete(shown) } }
         },
         onExternalWatcherDeleteAll = {
-            launchStoreSafely("watcher result clear", "巡回結果をすべて削除できませんでした") {
-                externalWatcher.deleteAll().getOrThrow()
-                refreshExternalWatcher()
-            }
+            val shown = patrolResults.deletable
+            launchStoreSafely("watcher result clear") { patrolResults.deleteShown(shown) }
         },
         onOpenExternalWatcherManager = { watcherManagerOpen = true },
-        onRefreshExternalWatcher = ::refreshExternalWatcher,
+        onRefreshExternalWatcher = rememberCallback { -> refreshExternalWatcher() },
         historyTools = historyTools,
         historyClearReachesEveryMode = stateStore != null,
         historyClearCount = stateStore?.let { shared -> { shared.readHistory().size } },
-        onRefreshAllTabs = { repository?.let(::checkAllTabs) },
+        onRefreshAllTabs = { repository?.let { checkAllTabs(it) } },
         onOpenSettings = {
             val origin = state.host
             closeDrawerForNavigation()

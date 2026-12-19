@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.source
 
+import com.valoser.futacha.shared.network.http.retryAfterMillis
 import coil3.network.HttpException
 import coil3.network.NetworkHeaders
 import coil3.network.NetworkResponse
@@ -31,8 +32,11 @@ class HttpOriginalMediaDownloader(
     private val transport: FutachaHttp,
     private val maxBytes: Long,
     private val waitBeforeRetry: suspend (Int, Throwable) -> Unit = { retry, failure ->
-        val serverDelay = (failure as? HttpException)?.response?.headers?.get(HttpHeaders.RetryAfter)
-            ?.toLongOrNull()?.coerceIn(0, 90)?.times(1000)
+        val serverDelay = retryAfterMillis(
+            (failure as? HttpException)?.response?.headers?.get(HttpHeaders.RetryAfter),
+            kotlin.time.Clock.System.now().toEpochMilliseconds(),
+            capMillis = 90_000,
+        )
         delay(maxOf(serverDelay ?: 0, (1000L shl retry) + Random.nextLong(1000)))
     },
     private val onClose: () -> Unit = {},

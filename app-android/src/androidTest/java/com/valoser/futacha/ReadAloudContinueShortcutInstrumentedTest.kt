@@ -98,16 +98,20 @@ class ReadAloudContinueShortcutInstrumentedTest {
         onMain { registration!!.publish(state.copy(isPlaying = false)) }
         waitFor { dynamic().isNotEmpty() }
 
-        val left = kotlinx.coroutines.channels.Channel<Set<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        // What the histories hold now, each time they change (spelled as the histories key it: the canonical URL).
+        val histories = kotlinx.coroutines.channels.Channel<Set<String>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val other = url.replace("123", "456")
         val following = launch(kotlinx.coroutines.Dispatchers.Default) {
-            ReadAloudContinueShortcuts.followHistory(context, left.receiveAsFlow())
+            ReadAloudContinueShortcuts.followHistory(context, histories.receiveAsFlow())
         }
         try {
-            left.send(setOf(url.replace("123", "456")))
+            histories.send(setOf(url, other))
+            // Seen in a history: the launcher's shortcut carries the mark, so its leaving is told also after a restart.
+            waitFor { dynamic().singleOrNull()?.intent?.getBooleanExtra(EXTRA_CONTINUE_IN_HISTORY, false) == true }
+            histories.send(setOf(url))
             Thread.sleep(500)
             assertEquals(url, dynamic().single().intent.dataString)
-            // Spelled as the histories key it (the canonical URL); the shortcut holds the same thread.
-            left.send(setOf(url))
+            histories.send(emptySet())
             waitFor { dynamic().isEmpty() }
         } finally {
             following.cancel()

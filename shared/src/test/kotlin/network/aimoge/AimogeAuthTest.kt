@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -37,7 +39,13 @@ class AimogeAuthTest {
     private var revokeThrows = false
     private val credentialValue = "C".repeat(52)
 
+    /** A path whose answer waits for [heldRelease]; [heldReached] is completed when its request arrived. */
+    @Volatile private var heldPath: String? = null
+    private var heldReached = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private var heldRelease = kotlinx.coroutines.CompletableDeferred<Unit>()
+
     private fun client() = FakeHttp(HttpStack.OkHttp) { request ->
+        if (request.encodedPath == heldPath) { heldReached.complete(Unit); heldRelease.await() }
         requests += request
         bodies += request.bodyText
         val json = mapOf("Content-Type" to "application/json")
@@ -438,5 +446,53 @@ class AimogeAuthTest {
         val result = a.revoke()
         assertFalse(result == AimogeRevokeResult.Revoked, "$result")
         assertEquals(0, requests.count { it.encodedPath == "/app-credentials/current" })
+    }
+
+    /**
+     * The server is asked outside the store's lock: while it is slow to answer a start, an exchange or a revoke, the
+     * store is used at once (a post asks for its credential). Each request is held in turn.
+     */
+    @Test fun aSlowServerDoesNotHoldTheStore() = kotlinx.coroutines.runBlocking {
+        val storage = MemorySecrets()
+        val a = auth(storage)
+        suspend fun whileHeld(path: String, step: suspend () -> Unit) {
+            heldPath = path
+            heldReached = kotlinx.coroutines.CompletableDeferred()
+            heldRelease = kotlinx.coroutines.CompletableDeferred()
+            val running = launch(kotlinx.coroutines.Dispatchers.Default) { step() }
+            kotlinx.coroutines.withTimeout(10_000) { heldReached.await() }
+            val used = kotlinx.coroutines.withTimeoutOrNull(2_000) { a.credentialForWrite(); a.refresh(); true }
+            heldRelease.complete(Unit)
+            running.join()
+            heldPath = null
+            assertEquals(true, used, "the store was held while $path was out")
+        }
+        lateinit var state: String
+        whileHeld("/app-authorizations") { state = beginAndState(a, storage) }
+        whileHeld("/app-credentials") { assertEquals(AimogeReturnResult.Approved, a.handleReturn(returnUrl(state))) }
+        assertEquals(credentialValue, a.credentialForWrite())
+        whileHeld("/app-credentials/current") { assertEquals(AimogeRevokeResult.Revoked, a.revoke()) }
+        assertNull(a.credentialForWrite())
+    }
+
+    /** A reset while a start was out leaves no waiting approval of the store that was there. */
+    @Test fun aStartOutDuringAResetIsNotKept() = kotlinx.coroutines.runBlocking {
+        // A store that cannot be read until it is reset (a key lost while the start was out).
+        val storage = object : AimogeSecretStorage {
+            @Volatile var broken = false
+            @Volatile var value: String? = null
+            override fun read(): String? { if (broken) throw IllegalStateException("locked"); return value }
+            override fun write(value: String) { this.value = value }
+            override fun reset() { broken = false; value = null }
+        }
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        heldPath = "/app-authorizations"
+        val begun = async(kotlinx.coroutines.Dispatchers.Default) { a.begin("aimg") }
+        kotlinx.coroutines.withTimeout(10_000) { heldReached.await() }
+        storage.broken = true
+        assertTrue(a.resetUnreadable())
+        heldRelease.complete(Unit)
+        assertIs<AimogeBeginResult.Failed>(begun.await())
+        assertFalse(storage.value.orEmpty().contains("pending\":{"), "no waiting approval was written")
     }
 }

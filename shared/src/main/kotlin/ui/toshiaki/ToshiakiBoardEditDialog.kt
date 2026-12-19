@@ -92,7 +92,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -463,6 +462,7 @@ import kotlin.time.Instant
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import com.valoser.futacha.shared.util.fieldEdit
 
 private const val TOSHIAKI_BOARD_NAME_MAX_CHARS = 200
 private const val TOSHIAKI_BOARD_URL_MAX_CHARS = 8_192
@@ -559,14 +559,14 @@ internal fun ToshiakiBoardEditDialog(
                     Column(modifier = Modifier.padding(start = 16.dp)) {
                 TextField(
                     value = name,
-                    onValueChange = { name = it.take(TOSHIAKI_BOARD_NAME_MAX_CHARS) },
+                    onValueChange = { name = fieldEdit(name, it, TOSHIAKI_BOARD_NAME_MAX_CHARS) },
                     modifier = Modifier.testTag("compat-board-name-input"),
                     label = { Text("表示名") },
                     singleLine = true
                 )
                 TextField(
                     value = url,
-                    onValueChange = { if (urlEditable) url = it.take(TOSHIAKI_BOARD_URL_MAX_CHARS) },
+                    onValueChange = { if (urlEditable) url = fieldEdit(url, it, TOSHIAKI_BOARD_URL_MAX_CHARS) },
                     modifier = Modifier.testTag("compat-board-url-input"),
                     enabled = urlEditable,
                     label = { Text("URL") },

@@ -79,13 +79,42 @@ class FutaberMhtThumbnailUriCacheTest {
         assertNull(cache.uriOf(entry(thumbnail = null)))
         assertEquals(0, counter.calls)
         assertEquals(0, cache.sizeForTest())
-        assertEquals("", futaberMhtThumbnailUri(entry(thumbnail = null)))
+        assertEquals("", kotlinx.coroutines.runBlocking { futaberMhtThumbnailUri(entry(thumbnail = null)) })
     }
 
     @Test
-    fun publicFunctionMatchesTheDirectEncoding() {
+    fun publicFunctionMatchesTheDirectEncoding() = kotlinx.coroutines.runBlocking {
         val e = entry("direct.mht", thumbnail = jpeg(9))
         assertEquals(futaberMhtEncodeThumbnailUri(e.thumbnail!!), futaberMhtThumbnailUri(e))
         assertEquals(futaberMhtThumbnailUri(e), futaberMhtThumbnailUri(e))
+    }
+
+    /**
+     * Two thumbnails of the same file, time and size whose 32-bit hashes are the same ([0, 31] and [1, 0] both hash to 992):
+     * each gets the address of its own bytes. Before, the second got the first one's picture.
+     */
+    @Test
+    fun thumbnailsWithTheSameHashEachGetTheirOwnPicture() {
+        val first = byteArrayOf(0, 31)
+        val second = byteArrayOf(1, 0)
+        assertEquals(first.contentHashCode(), second.contentHashCode(), "the case needs the same hash")
+        val counter = Counter()
+        val cache = FutaberMhtThumbnailUriCache(encode = counter.encode)
+        assertEquals(futaberMhtEncodeThumbnailUri(first), cache.uriOf(entry(thumbnail = first)))
+        assertEquals(futaberMhtEncodeThumbnailUri(second), cache.uriOf(entry(thumbnail = second)))
+        assertEquals(futaberMhtEncodeThumbnailUri(first), cache.uriOf(entry(thumbnail = first)))
+        assertEquals(3, counter.calls)
+        assertEquals(futaberMhtEncodeThumbnailUri(first), cache.uriOf(entry(thumbnail = first.copyOf())), "equal bytes: a hit")
+        assertEquals(3, counter.calls)
+    }
+
+    /** The address is made on a background thread, never on the caller's (a row drawn on the main thread called it). */
+    @Test
+    fun theAddressIsMadeOffTheCallersThread() = kotlinx.coroutines.runBlocking {
+        val caller = Thread.currentThread()
+        val madeOn = java.util.concurrent.atomic.AtomicReference<Thread>()
+        val probe = FutaberMhtThumbnailUriCache(encode = { madeOn.set(Thread.currentThread()); "data:x" })
+        assertEquals("data:x", futaberMhtThumbnailUri(entry(), probe))
+        assertNotEquals(caller, madeOn.get())
     }
 }

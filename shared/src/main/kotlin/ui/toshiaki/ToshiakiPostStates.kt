@@ -17,6 +17,25 @@ internal class ToshiakiPostDraftState(
     var subject by subjectState
     val deleteKeyState = mutableStateOf("")
     var deleteKey by deleteKeyState
+    /** A refused edit of the masked delete key: told under the field, and the post is not sent until it is entered again. */
+    val deleteKeyRefusedState = mutableStateOf(false)
+
+    /** An edit of the masked delete key: taken within the limit, else refused whole and told ([deleteKeyRefusal]). */
+    fun editDeleteKey(edited: String) {
+        val answer = com.valoser.futacha.shared.ui.maskedEdit(deleteKey, edited, TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH)
+        deleteKey = answer.text
+        deleteKeyRefusedState.value = answer.refused
+    }
+
+    /** What the delete key field shows: empty while its last edit is refused (see `MaskedInput.shown`). */
+    val deleteKeyShown: String get() = com.valoser.futacha.shared.ui.maskedShown(deleteKey, deleteKeyRefusedState.value)
+
+    /** What to show under the delete key while its last edit is refused; the post is not sent meanwhile. */
+    val deleteKeyRefusal: String?
+        get() = if (deleteKeyRefusedState.value) com.valoser.futacha.shared.ui.maskedInputRefusal(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH) else null
+
+    /** Why the post cannot be sent now: a refused delete key first (the field holds what was there before), then [other]. */
+    fun whyNotSendable(other: () -> String?): String? = deleteKeyRefusal ?: other()
     val attachmentState = mutableStateOf<SanitizedAttachment?>(null)
     var attachment by attachmentState
     val attachmentLocatorState = mutableStateOf<String?>(null)
@@ -37,7 +56,7 @@ internal class ToshiakiPostDraftState(
 internal class ToshiakiPostSendState {
     val sendingState = mutableStateOf(false)
     var sending by sendingState
-    val messageState = mutableStateOf<String?>(null)
+    val messageState = com.valoser.futacha.shared.ui.TimedShowState<String>()
     var message by messageState
     val postFailureMessageState = mutableStateOf<String?>(null)
     var postFailureMessage by postFailureMessageState

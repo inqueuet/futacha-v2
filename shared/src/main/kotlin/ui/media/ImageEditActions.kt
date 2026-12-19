@@ -14,12 +14,14 @@ import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.board.rememberDirectoryPickerLauncher
 import com.valoser.futacha.shared.ui.board.requiresVisibleManualSaveDestination
+import com.valoser.futacha.shared.ui.toshiaki.ShareOutcome
 import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import kotlinx.coroutines.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import com.valoser.futacha.shared.ui.board.FolderUse
 
 internal data class ImageEditHost(val fileSystem: FileSystem, val stateStore: AppStateStore)
 internal val LocalLaunchDeviceImageEditor = staticCompositionLocalOf<(() -> Unit)?> { null }
@@ -29,26 +31,32 @@ internal val LocalLaunchDeviceImageEditor = staticCompositionLocalOf<(() -> Unit
 internal fun DeviceImageEditingHost(fileSystem: FileSystem?, stateStore: AppStateStore, content: @Composable () -> Unit) {
     val gate = LocalMediaFeatureGate.current
     val enabled = LocalMediaFeatureSettings.current.imageEditorEnabled
-    var pendingPermit by remember { mutableStateOf<com.valoser.futacha.shared.media.MediaFeaturePermit?>(null) }
+    // The pick waited for is saved with the screen (the permit's generation): a screen remade while the picker is open
+    // still takes the picture the person chose, while the editor has not been turned off or changed since. Kept in plain
+    // remember, the remade screen dropped it.
+    var pendingGeneration by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     var picked by remember { mutableStateOf<ImageData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Each callback reads the waited pick itself, where ResultWaitArchitectureTest sees the read.
     val picker = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
         maxBytes = 32L * 1024 * 1024,
         onImageSelected = { image ->
-            val permit = pendingPermit
-            if (permit != null && gate?.isCurrent(permit) == true) picked = image
-            pendingPermit = null
+            val waited = pendingGeneration
+            if (waited != null && gate?.permit(MediaFeature.IMAGE_EDITOR)?.generation == waited) picked = image
+            pendingGeneration = null
         },
         onSelectionError = { message ->
-            if (pendingPermit?.let { gate?.isCurrent(it) } == true) error = message
-            pendingPermit = null
+            val waited = pendingGeneration
+            if (waited != null && gate?.permit(MediaFeature.IMAGE_EDITOR)?.generation == waited) error = message
+            pendingGeneration = null
         }
     )
-    LaunchedEffect(enabled) { if (!enabled) { pendingPermit = null; picked = null; error = null } }
+    LaunchedEffect(enabled) { if (!enabled) { pendingGeneration = null; picked = null; error = null } }
     val launch: (() -> Unit)? = if (enabled && fileSystem != null && gate != null) {
         {
-            pendingPermit = gate.permit(MediaFeature.IMAGE_EDITOR)
-            if (pendingPermit != null) picker()
+            val permit = gate.permit(MediaFeature.IMAGE_EDITOR)
+            pendingGeneration = permit?.generation
+            if (permit != null) picker()
         }
     } else null
     CompositionLocalProvider(LocalLaunchDeviceImageEditor provides launch) {
@@ -112,7 +120,7 @@ private fun ImageEditSaveDialog(input: ImageEditInput, host: ImageEditHost, onDi
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { locationError = "保存先を設定に記録できませんでした。今回の保存には選んだ場所を使います。" }
         }
-    })
+    }, use = FolderUse.SETTING)
     var saved by remember { mutableStateOf<Pair<SaveLocation, String>?>(null) }
     var shareError by remember { mutableStateOf<String?>(null) }
     val share = rememberCompatShareLauncher()
@@ -138,7 +146,13 @@ private fun ImageEditSaveDialog(input: ImageEditInput, host: ImageEditHost, onDi
         FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("編集した画像を保存しました") },
             text = { Text(shareError ?: path) }, confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
             dismissButton = { TextButton(onClick = { scope.launch {
-                try { share("", "image/jpeg", host.fileSystem.resolveSavedFile(target, path).getOrThrow()) }
+                try {
+                    shareError = when (share.share("", "image/jpeg", host.fileSystem.resolveSavedFile(target, path).getOrThrow())) {
+                        ShareOutcome.Started -> null
+                        ShareOutcome.Refused -> "このファイルは共有できません"
+                        ShareOutcome.NotStarted -> "共有を始められませんでした"
+                    }
+                }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { shareError = failure.message ?: "共有できませんでした" }
             } }) { Text("共有") } }) }

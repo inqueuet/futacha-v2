@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.site.boardSiteOf
 import com.valoser.futacha.shared.network.BoardPostingCapabilities
@@ -67,9 +68,7 @@ class RoutingBoardRepository(
     override suspend fun getArchivedThreadContent(board: String, threadId: String): ThreadPageContent? =
         of(board).getArchivedThreadContent(board, threadId)
 
-    override suspend fun probeThreadExists(threadUrl: String): Boolean = of(threadUrl).probeThreadExists(threadUrl)
-
-    override suspend fun probeThreadGone(threadUrl: String): Boolean = of(threadUrl).probeThreadGone(threadUrl)
+    override suspend fun probeThread(threadUrl: String): ThreadPresence = of(threadUrl).probeThread(threadUrl)
 
     override suspend fun getThreadSummaries(board: String, threadIds: List<String>): List<SiteThreadSummary>? =
         of(board).getThreadSummaries(board, threadIds)
@@ -84,6 +83,7 @@ class RoutingBoardRepository(
     override suspend fun requestDeletion(board: String, threadId: String, postId: String, reasonCode: String) =
         of(board).requestDeletion(board, threadId, postId, reasonCode)
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteByUser(board: String, threadId: String, postId: String, password: String, imageOnly: Boolean) =
         of(board).deleteByUser(board, threadId, postId, password, imageOnly)
 

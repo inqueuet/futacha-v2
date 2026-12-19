@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
@@ -180,7 +182,7 @@ internal fun buildMediaPreviewIndexByKey(entries: List<MediaPreviewEntry>): Map<
 }
 
 internal fun resolveMediaPreviewDisplayTitle(entry: MediaPreviewEntry): String {
-    val firstLine = messageHtmlToLines(entry.messageHtml).firstOrNull()?.trim()
+    val firstLine = messageHtmlToLines(postBodyHtmlFor(entry.messageHtml, PostTextUse.LEAVES_THE_SCREEN)).firstOrNull()?.trim()
     if (!firstLine.isNullOrBlank()) return firstLine
     return entry.title
 }

@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.media.FutabaMediaKind
@@ -14,6 +15,7 @@ import com.valoser.futacha.shared.network.http.MimeType
 import com.valoser.futacha.shared.network.http.HttpHeaders
 import com.valoser.futacha.shared.network.url.Url
 import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.resolveUrlReference
 import com.valoser.futacha.shared.network.url.encodeURLParameter
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.cancellation.CancellationException
@@ -326,7 +328,7 @@ private suspend fun fetchCompatSearchImageBytes(
     val declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
     require(declaredSize == null || declaredSize in 1L..maxBytes.toLong()) { tooLargeMessage }
     ToshiakiStreamedSearchImage(
-        bytes = readBoundedHttpResponseBytes(response, maxBytes, timeoutMillis),
+        bytes = readBoundedHttpResponseBytes(response, BodyStatuses.SuccessOnly, maxBytes, timeoutMillis),
         contentType = response.headers[HttpHeaders.ContentType]
     )
 }
@@ -394,7 +396,7 @@ private suspend fun searchCompatMultipartHtmlProvider(
                     return@execute ToshiakiImageSearchResult.RemoteUrl(title, finalUrl)
                 }
                 val html = readBoundedHttpResponseText(
-                    response, TOSHIAKI_FILE_SEARCH_MAX_RESPONSE_BYTES, TOSHIAKI_FILE_SEARCH_TIMEOUT_MILLIS
+                    response, BodyStatuses.SuccessOnly, TOSHIAKI_FILE_SEARCH_MAX_RESPONSE_BYTES, TOSHIAKI_FILE_SEARCH_TIMEOUT_MILLIS
                 )
                 require(html.isNotBlank()) { "${title}検索の結果が空です" }
                 ToshiakiImageSearchResult.InlineHtml(title, html, baseUrl)
@@ -420,7 +422,7 @@ private const val TOSHIAKI_SEARCH_MAX_REDIRECTS = 4
 internal fun toshiakiSearchRedirectTarget(status: Int, location: String?, requestUrl: String): String? {
     if (status !in setOf(301, 302, 303)) return null
     val raw = location?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    return runCatching { URLBuilder(requestUrl).takeFrom(raw).buildString() }.getOrNull()
+    return runCatching { resolveUrlReference(requestUrl, raw).buildString() }.getOrNull()
 }
 
 private suspend fun searchCompatYandexFile(
@@ -442,7 +444,7 @@ private suspend fun searchCompatYandexFile(
     )) { response ->
         require(response.isSuccess) { "Yandex画像検索に失敗しました (${response.status})" }
         readBoundedHttpResponseText(
-            response, TOSHIAKI_FILE_SEARCH_MAX_RESPONSE_BYTES, TOSHIAKI_FILE_SEARCH_TIMEOUT_MILLIS
+            response, BodyStatuses.SuccessOnly, TOSHIAKI_FILE_SEARCH_MAX_RESPONSE_BYTES, TOSHIAKI_FILE_SEARCH_TIMEOUT_MILLIS
         )
     } }
     val json = Json.parseToJsonElement(body).jsonObject
@@ -473,12 +475,12 @@ private const val ASCII2D_RESPONSE_TIMEOUT_MILLIS = 20_000L
 private const val ASCII2D_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 
 private val ASCII2D_RESULT_REGEX = Regex(
-    """https?://(?:[A-Za-z0-9-]+\.)*ascii2d\.net/(?:search|details)/[^"'<>\s]+""",
+    """https?://(?:[A-Za-z0-9-]+\.)*ascii2d\.net/(?:search|details)/[^"'<>\p{IsWhite_Space}]+""",
     RegexOption.IGNORE_CASE
 )
 
 private val ASCII2D_RELATIVE_RESULT_REGEX = Regex(
-    """/(?:search|details)/[^"'<>\s]+""",
+    """/(?:search|details)/[^"'<>\p{IsWhite_Space}]+""",
     RegexOption.IGNORE_CASE
 )
 
@@ -519,7 +521,7 @@ internal suspend fun searchCompatAscii2d(
                     "検索結果が大きすぎます"
                 }
                 val body = readBoundedHttpResponseText(
-                    response,
+                    response, BodyStatuses.AnyStatus("a redirect whose Location is not a result page may name the result in its body"),
                     ASCII2D_RESPONSE_MAX_BYTES,
                     ASCII2D_RESPONSE_TIMEOUT_MILLIS
                 )
@@ -565,7 +567,7 @@ private const val GOOGLE_LENS_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 private const val GOOGLE_LENS_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 
 private val toshiakiGoogleLensHtmlResultRegex = Regex(
-    """(?i)(?:canonical|og:url)[^>]+(?:href|content)=['\"]([^'\"]+)['\"]"""
+    """(?iu)(?:canonical|og:url)[^>]+(?:href|content)=['\"]([^'\"]+)['\"]"""
 )
 
 private const val GOOGLE_LENS_UPLOAD_ENDPOINT = "https://lens.google.com/v3/upload"
@@ -612,7 +614,7 @@ internal suspend fun searchCompatGoogleLensFile(
                 require(responseLength == null || responseLength <= GOOGLE_LENS_RESPONSE_MAX_BYTES) {
                     "Lensの応答が大きすぎます"
                 }
-                val body = readBoundedHttpResponseText(response, GOOGLE_LENS_RESPONSE_MAX_BYTES, 30_000L)
+                val body = readBoundedHttpResponseText(response, BodyStatuses.AnyStatus("a redirect whose Location is not a result page may name the result in its body"), GOOGLE_LENS_RESPONSE_MAX_BYTES, 30_000L)
                 val htmlUrl = toshiakiGoogleLensHtmlResultRegex.find(body)?.groupValues?.getOrNull(1)
                     ?.replace("&amp;", "&")
                 normalizeCompatGoogleResultUrl(htmlUrl)

@@ -63,7 +63,7 @@ internal class ToshiakiCatalogLoadState(
     var catalogHistoryGeneration by catalogHistoryGenerationState
     val catalogRefreshGenerationState = mutableIntStateOf(0)
     var catalogRefreshGeneration by catalogRefreshGenerationState
-    val errorState = mutableStateOf<String?>(null)
+    val errorState = com.valoser.futacha.shared.ui.TimedShowState<String>()
     var error by errorState
     val preferenceState = mutableStateOf(preferenceInitial)
     var preference by preferenceState

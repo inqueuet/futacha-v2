@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_VIDEO_EXTENSIONS
@@ -58,14 +60,14 @@ private val classicSchemelessUrlRegex = Regex(
     RegexOption.IGNORE_CASE
 )
 private val classicBareApuSmallFileRegex = Regex(
-    "(?:^|[^A-Za-z0-9])((?:fu\\d+|f\\d+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?![A-Za-z0-9])",
+    "(?:^|[^A-Za-z0-9])((?:fu\\p{Nd}+|f\\p{Nd}+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?![A-Za-z0-9])",
     RegexOption.IGNORE_CASE
 )
 // あぷ・あぷ小 also hold text, archives, music and documents (`fu1234567.txt`, `f123456.zip`): their bare names open the
 // file itself (in the browser), as the media names do. A file number of 4+ digits and an extension starting with a
 // letter keep ordinary text such as "f2.50" out.
 private val classicBareApuFileRegex = Regex(
-    "(?:^|[^A-Za-z0-9])((?:fu\\d{4,}|f\\d{4,})\\.[a-z][0-9a-z]{1,4})(?![A-Za-z0-9])",
+    "(?:^|[^A-Za-z0-9])((?:fu\\p{Nd}{4,}|f\\p{Nd}{4,})\\.[a-z][0-9a-z]{1,4})(?![A-Za-z0-9])",
     RegexOption.IGNORE_CASE
 )
 
@@ -82,15 +84,15 @@ fun classicBareApuFileLinks(plainText: String): List<ClassicInlineLink> =
     }.toList()
 
 private val classicBareSioFileRegex = Regex(
-    "(?:^|[^A-Za-z0-9])(s[apusqz]\\d{5,10}(?:\\.[0-9a-z]{2,4})?)(?![A-Za-z0-9])",
+    "(?:^|[^A-Za-z0-9])(s[apusqz]\\p{Nd}{5,10}(?:\\.[0-9a-z]{2,4})?)(?![A-Za-z0-9])",
     RegexOption.IGNORE_CASE
 )
 private val classicBareVoirodaFileRegex = Regex(
-    "(?:^|[^A-Za-z0-9])(vo\\d{1,6}\\.(?:mp3|wav|webm|mp4|ccs))(?![A-Za-z0-9])",
+    "(?:^|[^A-Za-z0-9])(vo\\p{Nd}{1,6}\\.(?:mp3|wav|webm|mp4|ccs))(?![A-Za-z0-9])",
     RegexOption.IGNORE_CASE
 )
 private val classicAnchorRegex = Regex(
-    """(?is)<a\b[^>]*\bhref\s*=\s*(['\"])(.*?)\1[^>]*>(.*?)</a\s*>"""
+    """(?ius)<a(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])href\p{IsWhite_Space}*=\p{IsWhite_Space}*(['\"])(.*?)\1[^>]*>(.*?)</a\p{IsWhite_Space}*>"""
 )
 private val classicInlineUrlSchemes = setOf("http://", "https://")
 private const val CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN = 256
@@ -102,7 +104,7 @@ private const val CLASSIC_INLINE_LINK_MAX_RESULTS = 512
  * offsets in [String.toCompatPlainText], which is the text shown by Compose.
  */
 fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
-    val plainText = messageHtml.toCompatPlainTextCached()
+    val plainText = postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached()
     if (plainText.isBlank()) return emptyList()
 
     val links = mutableListOf<ClassicInlineLink>()
@@ -159,15 +161,22 @@ fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
         if (url.startsWith(com.valoser.futacha.shared.network.aimoge.AIMOGE_POLL_LINK_PREFIX)) return@forEach
         val label = match.groupValues[3].toCompatPlainText().trim()
         if (label.isBlank()) return@forEach
-        val labelStart = plainText.indexOf(label, labelSearchStart)
+        // The label is looked for only from where the text before this anchor ends: the same words earlier in the body
+        // are not the anchor's (they took its link before). Where the shown text rewrites across the anchor (an あぷ
+        // label), the search starts where the two still agree.
+        val before = postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN).substring(0, match.range.first).toCompatPlainText()
+        val agreed = before.commonPrefixWith(plainText).length
+        val labelStart = plainText.indexOf(label, maxOf(labelSearchStart, agreed))
         if (labelStart < 0) return@forEach
         labelSearchStart = labelStart + label.length
         links += ClassicInlineLink(labelStart, labelStart + label.length, url)
     }
 
-    com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks(messageHtml, plainText).forEach { (range, url) ->
-        links += ClassicInlineLink(range.first, range.last + 1, url)
-    }
+    // A poll option keeps its characters over an address its label may look like: pressing it answers the poll.
+    val pollOptions = com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks(messageHtml, plainText)
+    val polls = com.valoser.futacha.shared.util.TakenRanges.covering(pollOptions.map { it.first }, Unit)
+    links.removeAll { polls.touches(it.start, it.endExclusive) }
+    pollOptions.forEach { (range, url) -> links += ClassicInlineLink(range.first, range.last + 1, url) }
 
     val sorted = links
         .distinct()

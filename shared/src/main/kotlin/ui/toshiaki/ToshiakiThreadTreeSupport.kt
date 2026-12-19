@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.ClassicQuoteIndex
 import com.valoser.futacha.shared.classic.classicQuoteQueryForLine
@@ -31,7 +33,7 @@ internal suspend fun buildCompatThreadDisplay(posts: List<ClassicPostSnapshot>, 
         // Older saved snapshots lack parsed references. Resolve their first usable
         // quote through the same resolver as the compatibility quote popup.
         val references = if (post.quoteReferences.isNotEmpty() || post.isContentRedacted) post.quoteReferences else {
-            post.messageHtml.toCompatPlainText().lineSequence()
+            postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText().lineSequence()
                 .mapNotNull(::classicQuoteQueryForLine)
                 .mapNotNull { query ->
                     quoteIndex.resolveFirst(post.position, query)
@@ -59,7 +61,7 @@ internal suspend fun relatedCompatPostsIndexed(postNo: String, posts: List<Class
     fun targets(post: ClassicPostSnapshot): Set<String> {
         if (post.isContentRedacted) return emptySet()
         if (post.quoteReferences.isNotEmpty()) return post.quoteReferences.flatMap { it.replyTargetPostIds }.toSet()
-        return post.messageHtml.toCompatPlainText().lineSequence().mapNotNull(::classicQuoteQueryForLine)
+        return postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText().lineSequence().mapNotNull(::classicQuoteQueryForLine)
             .flatMap { quoteIndex.resolve(post.position, it).asSequence().map { match -> match.postNo } }.toSet()
     }
     val parents = targets(selected)

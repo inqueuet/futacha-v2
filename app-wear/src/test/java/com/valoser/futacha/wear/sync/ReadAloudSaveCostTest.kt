@@ -38,8 +38,11 @@ class ReadAloudSaveCostTest {
     @Before
     fun reset() {
         resetMemory()
+        // As a new process with nothing stored, the order of the read-aloud updates included.
+        WatchSnapshotStoreAccess.forget()
         prefs.edit().clear().commit()
         readAloudPrefs.edit().clear().commit()
+        context.getSharedPreferences("futacha_watch_read_aloud_order", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     /** A full-size snapshot: 20 threads with 5 long previews each. */
@@ -104,7 +107,8 @@ class ReadAloudSaveCostTest {
         assertEquals(true, readAloudPrefs.contains("read_aloud_overlay_json"))
         assertEquals(false, prefs.contains("read_aloud_overlay_json"))
 
-        val next = base.copy(generatedAtMillis = base.generatedAtMillis + 1)
+        // The phone's next snapshot, made after the update it sent (one made before it has the update laid over it again).
+        val next = base.copy(generatedAtMillis = now + 1)
         WatchSnapshotStore.save(context, next)
         assertEquals(false, readAloudPrefs.contains("read_aloud_overlay_json"))
         assertEquals(false, readAloudPrefs.contains("read_aloud_overlay_generated_at"))

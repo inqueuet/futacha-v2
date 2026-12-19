@@ -47,7 +47,8 @@ class ProfileActivityResultGateTestActivity : ComponentActivity() {
                     finish()
                 }
                 LaunchedEffect(Unit) {
-                    launcher.launch(
+                    // ALREADY_WAITING after a recreation: the first launch's result is still waited for.
+                    val _ = launcher.launch(
                         Intent(
                             this@ProfileActivityResultGateTestActivity,
                             ProfileResultEchoActivity::class.java

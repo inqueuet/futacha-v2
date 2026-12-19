@@ -85,12 +85,46 @@ class FileSystemArchitectureTest {
                 val after = text.substring(end + 1, minOf(text.length, end + 40)).trimStart()
                 // Sizes and listings too (a failed listing read as an empty folder rebuilt the history from nothing):
                 // where nothing is the safe reading, listFilesOrNothing / getFileSizeOrUnknown say so by name.
+                // Every way of giving the failure an answer: a default, null (read as nothing), or one made in place.
+                // A getOrElse that leaves (its last line returns or throws) keeps the failure a case of its own.
                 file.nameWithExtension.takeIf {
-                    Regex("""\b(exists|listFiles|getFileSize)\s*\(""").containsMatchIn(body) && after.startsWith(".getOrDefault(")
+                    Regex("""\b(exists|listFiles|getFileSize)\s*\(""").containsMatchIn(body) &&
+                        Regex("""^\.(getOrDefault\(|getOrNull\(\)|getOrElse\s*[({])""").containsMatchIn(after) &&
+                        !leaves(text, end + 1)
                 }
             }.toList()
         }
         assertEquals("lookups whose failure is given a default answer", emptyList<String>(), found)
+    }
+
+    /** Whether the `.getOrElse { ... }` right after [from] ends by leaving: its last statement returns or throws. */
+    private fun leaves(text: String, from: Int): Boolean {
+        val handler = Regex("""^\s*\.getOrElse\s*\{""").find(text.substring(from)) ?: return false
+        val open = from + handler.range.last
+        var depth = 0
+        var end = open
+        while (end < text.length) {
+            when (text[end]) { '{' -> depth++; '}' -> if (--depth == 0) break }
+            end++
+        }
+        val last = text.substring(open + 1, end).trim().lines().last().trim()
+        return Regex("""^(return|throw)\b""").containsMatchIn(last)
+    }
+
+    @Test fun theFailedLookupRuleTellsALeavingHandlerFromADefault() {
+        val code = blankCommentsAndStrings(
+            """
+            suspend fun f() {
+                val a = runSuspendCatchingPreservingCancellation { fs.listFiles(d) }.getOrElse { emptyList() }
+                val b = runSuspendCatchingPreservingCancellation { fs.listFiles(d) }.getOrElse { error ->
+                    Logger.w(tag, "no")
+                    return null
+                }
+            }
+            """.trimIndent()
+        )
+        val ends = Regex("""\}\.getOrElse""").findAll(code).map { it.range.first }.toList()
+        assertEquals(listOf(false, true), ends.map { leaves(code, it + 1) })
     }
 
     /**

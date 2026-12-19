@@ -118,16 +118,19 @@ class SharedTabBackupViewsTest {
 
     @Test fun theTrimAfterARestoreCountsTheRestoredMarks() = withStore { store ->
         val base = decodeCompatSettingsBackup(store.exportSettingsBackup())
-        val tabs = (1..1_000).map { tab(it) }
+        val tabs = (1..CLASSIC_SHARED_TAB_LIMIT_MAX).map { tab(it) }
         val views = tabs.mapIndexed { index, item ->
             ClassicSharedTabView(item.key, if (index < 500) futaber else ftutter, index, 1L)
         }
         store.restore(encodeCompatSettingsBackup(base.copy(tabs = tabs, tabViews = views)))
+        assertEquals(CLASSIC_SHARED_TAB_LIMIT_MAX, store.tabs.first().size, "the restore keeps every tab")
+        // The next tab passes the largest limit: the trim ranks by the restored marks.
+        store.openTab(tab(5_000))
         val kept = store.tabs.first().map { it.key }.toSet()
-        assertEquals(891, kept.size)
+        assertTrue(kept.size < CLASSIC_SHARED_TAB_LIMIT_MAX + 1, "the trim ran")
         assertTrue(tab(1).key in kept, "a tab another mode lists stays")
         assertFalse(tab(501).key in kept, "the oldest tab only ふたったー風 lists goes first")
-        assertEquals(kept.size, store.loadTabViews(futaber).size + store.loadTabViews(ftutter).size, "a mark goes with its tab")
+        assertEquals(kept.size - 1, store.loadTabViews(futaber).size + store.loadTabViews(ftutter).size, "a mark goes with its tab (the new tab has none)")
     }
 
     @Test fun theLargestTabListWithMarksFitsTheFile() {

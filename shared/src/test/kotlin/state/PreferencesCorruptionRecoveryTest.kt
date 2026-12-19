@@ -32,7 +32,7 @@ class PreferencesCorruptionRecoveryTest {
 
     @AfterTest
     fun tearDown() {
-        SettingsRecoveryNotices.acknowledge()
+        SettingsRecoveryNotices.notice.value?.let(SettingsRecoveryNotices::acknowledge)
         directory.deleteRecursively()
     }
 
@@ -74,7 +74,7 @@ class PreferencesCorruptionRecoveryTest {
 
         val marker = File(directory, "settings.preferences_pb.recovery-notice.txt")
         assertTrue(marker.isFile)
-        SettingsRecoveryNotices.acknowledge()
+        SettingsRecoveryNotices.notice.value?.let(SettingsRecoveryNotices::acknowledge)
         assertNull(SettingsRecoveryNotices.message.value)
         assertFalse(marker.isFile)
     }
@@ -139,7 +139,7 @@ class PreferencesCorruptionRecoveryTest {
         // A new process: the in-memory notice is gone, the marker brings it back.
         val message = SettingsRecoveryNotices.message.value
         SettingsRecoveryNotices.post("stale") {}
-        SettingsRecoveryNotices.acknowledge()
+        SettingsRecoveryNotices.notice.value?.let(SettingsRecoveryNotices::acknowledge)
         restorePendingSettingsRecoveryNotice(file)
         assertEquals(message, SettingsRecoveryNotices.message.value)
     }

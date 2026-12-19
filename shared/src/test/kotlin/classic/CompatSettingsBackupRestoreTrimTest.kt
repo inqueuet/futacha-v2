@@ -11,12 +11,14 @@ import kotlin.test.assertTrue
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class CompatSettingsBackupRestoreTrimTest {
+    /** A tab's key is its thread's, as every tab the app writes has it. */
+    private fun tabKeyOf(no: Int) = com.valoser.futacha.shared.site.compatTabKey("https://may.2chan.net/b/res/$no.htm")
     private val board = ClassicBoard("may-b", "虹裏", "https://may.2chan.net/b/", "https://may.2chan.net/b/", 0)
 
     private fun tab(no: Int, favorite: Boolean = false): ClassicTab {
         val url = "https://may.2chan.net/b/res/$no.htm"
         return ClassicTab(
-            key = "tab-$no",
+            key = tabKeyOf(no),
             canonicalUrl = url,
             originalUrl = url,
             boardKey = board.key,
@@ -42,16 +44,20 @@ class CompatSettingsBackupRestoreTrimTest {
                 exportedAtEpochMillis = 1_000L,
                 boards = listOf(board),
                 tabs = (11..1_000).map(::tab),
-                workspace = ClassicWorkspaceRecord(activeTabKey = "tab-2")
+                workspace = ClassicWorkspaceRecord(activeTabKey = tabKeyOf(2))
             )
-            store.importSettingsBackup(encodeCompatSettingsBackup(backup), restoreUserSettings = true, restoreNgRules = false)
+            val activeBefore = store.workspace.first().activeTabKey
+            // Past the largest limit some tabs would close at once: the restore is refused whole (it trimmed 109 and
+            // said it restored the rest).
+            kotlin.test.assertFailsWith<ClassicRestoreRefusedException> {
+                store.importSettingsBackup(encodeCompatSettingsBackup(backup), restoreUserSettings = true, restoreNgRules = false)
+            }
 
             val keys = store.tabs.first().map(ClassicTab::key)
-            assertEquals(891, keys.size, "past the largest limit the restore still trims, keeping the star and the active tab")
-            assertTrue("tab-1" in keys, "favourite tab must survive the trim")
-            assertTrue("tab-2" in keys, "restored active tab must survive the trim")
-            assertFalse("tab-3" in keys)
-            assertEquals("tab-2", store.workspace.first().activeTabKey)
+            assertEquals((1..10).map(::tabKeyOf).toSet(), keys.toSet(), "the device's tabs stay and none of the file's went in")
+            assertTrue(tabKeyOf(1) in keys, "favourite tab stays")
+            assertFalse(tabKeyOf(11) in keys)
+            assertEquals(activeBefore, store.workspace.first().activeTabKey, "nor did the file's selection")
         } finally {
             store.close()
             directory.deleteRecursively()

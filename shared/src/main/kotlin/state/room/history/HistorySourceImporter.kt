@@ -1,8 +1,10 @@
 package com.valoser.futacha.shared.state.room.history
 
+import com.valoser.futacha.shared.util.moveStoredFileOrThrow
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.state.AppStateHistoryFileStore
 import com.valoser.futacha.shared.state.PersistedHistoryTombstones
+import com.valoser.futacha.shared.util.CopiedFile
 import com.valoser.futacha.shared.util.Logger
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
@@ -91,6 +93,8 @@ internal class HistorySourceImporter(
             throw HistoryImportException("history_json could not be written into the split store; it is not moved yet")
         }
         val deletions = fileStore.tombstonePersistence().read()
+        // The opens kept for としあき(仮)'s store move with them: left behind, they would never be applied.
+        val opens = fileStore.tombstonePersistence().readOtherModeOpens()
         val now = nowMillis()
         tables.inTransaction {
             // 12-S7 (design 3-1): the import replaces the whole table, so it only runs before としあき(仮)'s list is
@@ -103,6 +107,7 @@ internal class HistorySourceImporter(
                 tables.dao.insertEntries(source.rows.mapIndexed { index, (identity, entry) -> entry.toHistoryRow(identity, index.toLong(), json) })
             }
             RoomHistoryTombstones.writeNow(tables, deletions)
+            RoomHistoryTombstones.writeOpensNow(tables, opens)
             if (source.skipped.isNotEmpty()) {
                 tables.dao.insertSkipped(source.skipped.map { HistorySkippedEntity(HistoryTables.SOURCE, it.name, it.reason, it.raw) })
             }
@@ -112,6 +117,7 @@ internal class HistorySourceImporter(
             if (normalized(RoomHistoryTombstones.readNow(tables)) != normalized(deletions)) {
                 throw HistoryImportException("the deletions read back differ from the file's")
             }
+            if (RoomHistoryTombstones.readOpensNow(tables) != opens) throw HistoryImportException("the kept opens read back differ from the file's")
             tables.dao.deleteMeta(HistoryTables.META_IMPORT_FAILURES)
         }
         Logger.i(TAG, "Moved ${source.rows.size} history entries (${source.skipped.size} kept as unreadable) and ${deletions.entries.size} deletions to the tables in ${(System.nanoTime() - startedNanos) / 1_000_000} ms")
@@ -140,10 +146,10 @@ internal class HistorySourceImporter(
         throw HistoryImportException("the tables read back differ from the old reader at row $at of ${expected.size} (read back ${actual.size})")
     }
 
-    private fun normalized(tombstones: PersistedHistoryTombstones): Pair<Long, Map<String, Pair<Long, Long>>> =
-        tombstones.clearedAtMillis to LinkedHashMap<String, Pair<Long, Long>>().also { map ->
-            tombstones.entries.forEach { map[it.key] = it.atMillis to it.lastVisitedEpochMillis }
-        }.toSortedMap()
+    private fun normalized(tombstones: PersistedHistoryTombstones): Triple<Long, Long, Map<String, Triple<Long, Long, String?>>> =
+        Triple(tombstones.clearedAtMillis, tombstones.droppedBeforeMillis, LinkedHashMap<String, Triple<Long, Long, String?>>().also { map ->
+            tombstones.entries.forEach { map[it.key] = Triple(it.atMillis, it.lastVisitedEpochMillis, it.threadUrl) }
+        }.toSortedMap())
 
     companion object {
         private const val TAG = "HistorySourceImporter"
@@ -156,9 +162,12 @@ class HistoryImportException(message: String) : IllegalStateException(message)
 /** Tests: a checkpoint that stops the run as a killed process would (not swallowed by the best-effort steps). */
 open class CheckpointStop(message: String) : RuntimeException(message)
 
-/** Moves the history's source files aside after the import (design 1-3 step 7). Does nothing for files not there. */
-internal fun interface HistorySourceMover {
-    fun moveAside(creationNumber: String)
+/**
+ * Moves the history's source files aside after the import (design 1-3 step 7). Does nothing for files not there. Not a
+ * `fun interface`: a lambda made into a suspend one fails at its call (AbstractMethodError) with this build's lambdas.
+ */
+internal interface HistorySourceMover {
+    suspend fun moveAside(creationNumber: String)
 }
 
 /**
@@ -177,21 +186,23 @@ internal class FileHistorySourceMover(
     /** 12-S2: sources found only when moving (the delete operations' backups of the auto-save index). */
     private val moreSources: () -> List<File> = { emptyList() },
 ) : HistorySourceMover {
-    // Gemini 12-07 M-05: under the lock "clear all history" deletes pre-room/ with, so a move is never cut by it (a
+    // Gemini 12-07 M-05: on the copies' queue "clear all history" deletes pre-room/ on, so a move is never cut by it (a
     // folder deleted between its making and the rename) and never lands after it. File work only, no database.
-    override fun moveAside(creationNumber: String) = com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopiesLock {
+    override suspend fun moveAside(creationNumber: String) = com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopies {
         val root = File(preRoomDirectory, "$creationNumber/$sourceName")
         (sources + moreSources()).filter(File::exists).forEach { source ->
             var target = File(root, source.relativeTo(dataDirectory).path)
             if (target.exists()) target = File(target.path + "-" + nowMillis())
             val parent = checkNotNull(target.parentFile)
             check(parent.isDirectory || parent.mkdirs()) { "could not make $parent" }
-            check(source.renameTo(target)) { "could not move ${source.name} aside" }
+            moveStoredFileOrThrow(source, target) { "could not move ${source.name} aside" }
         }
     }
 
     companion object {
         /** The history's files under [AppStateHistoryFileStore]'s paths ("private/..." is the app's files directory). */
-        val RELATIVE_PATHS = listOf("private/history_store", "private/history_tombstones.json", "private/history_tombstones.json.backup")
+        // The copies set aside as unreadable go with the rest: they are kept for the person, not left behind.
+        val RELATIVE_PATHS = listOf("private/history_store") +
+            CopiedFile.pathsOf("private/history_tombstones.json") + CopiedFile.pathsOf("private/history_other_mode_opens.json")
     }
 }

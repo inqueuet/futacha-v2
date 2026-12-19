@@ -19,7 +19,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.AtomicFile
+import com.valoser.futacha.shared.util.StoredRead
+import com.valoser.futacha.shared.util.StoredWrite
+import com.valoser.futacha.shared.util.deleteStoredFile
+import com.valoser.futacha.shared.util.readStoredFile
+import com.valoser.futacha.shared.util.replaceStoredFile
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -268,6 +272,7 @@ class AimogeAuth(
             return@withLock true
         }
         memoryPending = null
+        resets++
         try { store.reset() } catch (e: Exception) { return@withLock false }
         val secrets = load()
         if (unreadable) return@withLock false
@@ -278,20 +283,31 @@ class AimogeAuth(
     /** Recomputes the expiry state (the settings page calls this when it opens). */
     suspend fun refresh() = mutex.withLock { refreshStatus(load()) }
 
-    /** Starts an approval for [boardSlug]. On success the pending state is written before the browser opens. */
-    suspend fun begin(boardSlug: String): AimogeBeginResult = mutex.withLock {
-        if (storage == null) return@withLock AimogeBeginResult.Failed(AIMOGE_UNSUPPORTED_MESSAGE)
-        var secrets = load()
-        val installationId = secrets.installationId ?: newAimogeInstallationId().also {
-            secrets = secrets.copy(installationId = it)
-            if (!trySave(secrets)) return@withLock AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
-        }
+    /** How many times [resetUnreadable] started the store over; an approval begun before one is not kept. */
+    private var resets = 0
+
+    /**
+     * Starts an approval for [boardSlug]. On success the pending state is written before the browser opens.
+     * The store is read and written under the lock; the request to the server is made outside it, as in [handleReturn]
+     * and [revoke] (a slow or silent server held every other use of the store, the credential of a post included).
+     */
+    suspend fun begin(boardSlug: String): AimogeBeginResult {
+        if (storage == null) return AimogeBeginResult.Failed(AIMOGE_UNSUPPORTED_MESSAGE)
+        val prepared = mutex.withLock {
+            var secrets = load()
+            val installationId = secrets.installationId ?: newAimogeInstallationId().also {
+                secrets = secrets.copy(installationId = it)
+                if (!trySave(secrets)) return@withLock null
+            }
+            installationId to resets
+        } ?: return AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+        val (installationId, resetsAtStart) = prepared
         val state = newAimogeState()
         val verifier = newAimogeCodeVerifier()
         val started = try {
             api.start(boardSlug, installationId, state, aimogeCodeChallenge(verifier))
         } catch (e: AimogeAuthException) {
-            return@withLock AimogeBeginResult.Failed(
+            return AimogeBeginResult.Failed(
                 when {
                     e.status == 503 && e.code == "APP_AUTH_DISABLED" -> AIMOGE_AUTH_DISABLED_MESSAGE
                     else -> when (e.status) {
@@ -302,11 +318,16 @@ class AimogeAuth(
                 }
             )
         }
-        val pending = AimogePendingAuthorization(state, verifier, boardSlug, installationId, nowMillis())
-        if (persistPending) {
-            if (!trySave(secrets.copy(pending = pending))) return@withLock AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
-        } else memoryPending = pending
-        AimogeBeginResult.Open(started.authorizationUrl)
+        return mutex.withLock {
+            // The store was started over while the request was out: the approval belonged to what was there.
+            if (resets != resetsAtStart) return@withLock AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+            val pending = AimogePendingAuthorization(state, verifier, boardSlug, installationId, nowMillis())
+            if (persistPending) {
+                val secrets = load()
+                if (unreadable || !trySave(secrets.copy(pending = pending))) return@withLock AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+            } else memoryPending = pending
+            AimogeBeginResult.Open(started.authorizationUrl)
+        }
     }
 
     /**
@@ -326,58 +347,82 @@ class AimogeAuth(
      * second delivery of the same address (a recreated Activity, a repeated tap) is ignored and the code is sent
      * once. Every exchange failure asks for a new approval; the code is never sent again.
      */
-    suspend fun handleReturn(url: String): AimogeReturnResult = mutex.withLock {
+    suspend fun handleReturn(url: String): AimogeReturnResult {
+        val taken = mutex.withLock { takeReturn(url) }
+        val exchange = when (taken) {
+            is TakenReturn.Done -> return taken.result
+            is TakenReturn.Exchange -> taken
+        }
+        val pending = exchange.pending
+        // The exchange is made outside the lock; the waiting state is gone already, so the code is sent once.
+        val credential = try {
+            api.exchange(pending.boardSlug, exchange.code, pending.codeVerifier)
+        } catch (e: AimogeAuthException) {
+            return AimogeReturnResult.Failed(
+                if (e.status == 503 && e.code == "APP_AUTH_DISABLED") AIMOGE_AUTH_DISABLED_MESSAGE else AIMOGE_RETRY_APPROVAL_MESSAGE
+            )
+        }
+        return mutex.withLock {
+            val stored = AimogeStoredCredential(credential.credential, credential.credentialId, credential.expiresAtMillis, pending.boardSlug)
+            if (!trySave(load().copy(credential = stored))) AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+            else AimogeReturnResult.Approved
+        }
+    }
+
+    /** What the lock's part of a return decided: told now, or a code to exchange. */
+    private sealed interface TakenReturn {
+        class Done(val result: AimogeReturnResult) : TakenReturn
+        class Exchange(val pending: AimogePendingAuthorization, val code: String) : TakenReturn
+    }
+
+    /** Under the lock: the return is checked against the waiting approval, which is removed before any exchange. */
+    private fun takeReturn(url: String): TakenReturn = run done@{
+        fun done(result: AimogeReturnResult) = TakenReturn.Done(result)
         val refusal = parseAimogeAuthErrorReturn(url)
         if (refusal != null) {
             // access_denied / cancelled: the waiting approval is dropped and the person is told once.
             val secrets = load()
-            val pending = (if (persistPending) secrets.pending else memoryPending) ?: return@withLock AimogeReturnResult.Ignored
+            val pending = (if (persistPending) secrets.pending else memoryPending) ?: return@done done(AimogeReturnResult.Ignored)
             // A refusal without our state (missing or malformed) could come from anyone: the wait is kept.
-            if (refusal.state != pending.state) return@withLock AimogeReturnResult.Ignored
+            if (refusal.state != pending.state) return@done done(AimogeReturnResult.Ignored)
             // Audit 45: a refusal whose removal could not be saved is not finished as done; the wait still stands.
             if (persistPending && !trySave(secrets.copy(pending = null))) {
-                return@withLock AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+                return@done done(AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE))
             }
             memoryPending = null
-            return@withLock AimogeReturnResult.Failed(
+            return@done done(AimogeReturnResult.Failed(
                 if (refusal.cancelled) AIMOGE_APPROVAL_CANCELLED_MESSAGE else AIMOGE_APPROVAL_DENIED_MESSAGE
-            )
+            ))
         }
-        val received = parseAimogeAuthReturn(url) ?: return@withLock AimogeReturnResult.Ignored
+        val received = parseAimogeAuthReturn(url) ?: return@done done(AimogeReturnResult.Ignored)
         var secrets = load()
-        val pending = (if (persistPending) secrets.pending else memoryPending) ?: return@withLock AimogeReturnResult.Ignored
-        if (pending.state != received.state) return@withLock AimogeReturnResult.Ignored
+        val pending = (if (persistPending) secrets.pending else memoryPending) ?: return@done done(AimogeReturnResult.Ignored)
+        if (pending.state != received.state) return@done done(AimogeReturnResult.Ignored)
         memoryPending = null
         if (persistPending) {
             secrets = secrets.copy(pending = null)
             // The code is never exchanged unless the waiting state is gone (a second delivery must not send it again).
-            if (!trySave(secrets)) return@withLock AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+            if (!trySave(secrets)) return@done done(AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE))
         }
         if (aimogePendingExpired(pending.createdAtMillis, nowMillis())) {
-            return@withLock AimogeReturnResult.Failed(AIMOGE_PENDING_EXPIRED_MESSAGE)
+            return@done done(AimogeReturnResult.Failed(AIMOGE_PENDING_EXPIRED_MESSAGE))
         }
-        val credential = try {
-            api.exchange(pending.boardSlug, received.code, pending.codeVerifier)
-        } catch (e: AimogeAuthException) {
-            return@withLock AimogeReturnResult.Failed(
-                if (e.status == 503 && e.code == "APP_AUTH_DISABLED") AIMOGE_AUTH_DISABLED_MESSAGE else AIMOGE_RETRY_APPROVAL_MESSAGE
-            )
-        }
-        if (!trySave(load().copy(credential = AimogeStoredCredential(credential.credential, credential.credentialId, credential.expiresAtMillis, pending.boardSlug)))) {
-            return@withLock AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
-        }
-        AimogeReturnResult.Approved
+        TakenReturn.Exchange(pending, received.code)
     }
 
     /** Revokes on the server; the local credential is removed whatever the server answers. */
-    suspend fun revoke(): AimogeRevokeResult = mutex.withLock {
-        val secrets = load()
-        // Audit 44: a store that could not be read is not "nothing to revoke".
-        if (unreadable) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
-        val credential = secrets.credential ?: return@withLock AimogeRevokeResult.Revoked
-        val removedHere = trySave(secrets.copy(credential = null))
-        if (!removedHere) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
-        try {
+    suspend fun revoke(): AimogeRevokeResult {
+        val removed: Any = mutex.withLock {
+            val secrets = load()
+            // Audit 44: a store that could not be read is not "nothing to revoke".
+            if (unreadable) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
+            val credential = secrets.credential ?: return@withLock AimogeRevokeResult.Revoked
+            if (!trySave(secrets.copy(credential = null))) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
+            credential
+        }
+        // Removed here first; the server is told outside the lock.
+        val credential = removed as? AimogeStoredCredential ?: return removed as AimogeRevokeResult
+        return try {
             api.revoke(credential.boardSlug, credential.credential)
             AimogeRevokeResult.Revoked
         } catch (_: AimogeAuthException) {
@@ -512,45 +557,26 @@ internal class AndroidAimogeSecretStorage(
     private val sharedKeyFiles: List<String> = emptyList(),
     private val deleteKeyEntry: (String) -> Unit = { alias ->
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
-    }
+    },
+    /** The key the secrets are encrypted with (tests give one of their own: Robolectric has no Android Keystore). */
+    private val keyOf: () -> SecretKey = ::keystoreKey,
 ) : AimogeSecretStorage {
     private val directory = context.noBackupFilesDir
-    private val file = AtomicFile(File(directory, fileName))
-
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()
-            )
-        }.generateKey()
-    }
+    private val file = File(directory, fileName)
 
     @Synchronized
     override fun read(): String? {
-        if (!file.baseFile.exists()) return null
-        // Audit 47: the size is checked before the file is read, and no more than the limit is ever read.
-        val limit = FILE_LIMIT_BYTES
-        check(fitsOnDisk(file.baseFile.length())) { "The secret file is larger than it can be" }
-        val bytes = file.openRead().use { input ->
-            val buffer = ByteArray(limit + 1)
-            var total = 0
-            while (total < buffer.size) {
-                val count = input.read(buffer, total, buffer.size - total)
-                if (count < 0) break
-                total += count
-            }
-            check(total <= limit) { "The secret file is larger than it can be" }
-            buffer.copyOf(total)
+        // Audit 47: no more than the limit is ever read. A .bak left by AtomicFile is put back first (StoredFile).
+        val bytes = when (val stored = readStoredFile(file, FILE_LIMIT_BYTES.toLong())) {
+            StoredRead.Missing -> return null
+            StoredRead.TooLarge -> error("The secret file is larger than it can be")
+            is StoredRead.Unreadable -> throw stored.cause
+            is StoredRead.Content -> stored.bytes
         }
-        check(bytes.size in 29..limit)
-        return run {
-            Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-                doFinal(bytes.copyOfRange(12, bytes.size)).decodeToString()
-            }
+        check(bytes.size in 29..FILE_LIMIT_BYTES)
+        return Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, keyOf(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+            doFinal(bytes.copyOfRange(12, bytes.size)).decodeToString()
         }
     }
 
@@ -558,17 +584,16 @@ internal class AndroidAimogeSecretStorage(
     override fun write(value: String) {
         val plain = value.encodeToByteArray()
         check(plain.size <= MAX_BYTES)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val out = cipher.iv + cipher.doFinal(plain)
-        val stream = file.startWrite()
-        try { stream.write(out); file.finishWrite(stream) } catch (e: Exception) { file.failWrite(stream); throw e }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, keyOf()) }
+        val written = replaceStoredFile(file, cipher.iv + cipher.doFinal(plain))
+        if (written is StoredWrite.Failed) throw java.io.IOException("${file.name}: ${written.stage} failed", written.cause)
     }
 
     @Synchronized
     override fun reset() {
-        file.delete()
-        sharedKeyFiles.forEach { AtomicFile(File(directory, it)).delete() }
+        val deleted = (listOf(file) + sharedKeyFiles.map { File(directory, it) }).map(::deleteStoredFile).all { it }
         deleteKeyEntry(ALIAS)
+        check(deleted) { "あいもげの認証ファイルを消せませんでした。" }
     }
 
     internal companion object {
@@ -580,6 +605,17 @@ internal class AndroidAimogeSecretStorage(
 
         /** Whether a file of [length] bytes may be read (a length past Int's range included). */
         fun fitsOnDisk(length: Long): Boolean = length <= FILE_LIMIT_BYTES
+
+        fun keystoreKey(): SecretKey {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(
+                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()
+                )
+            }.generateKey()
+        }
     }
 }
 

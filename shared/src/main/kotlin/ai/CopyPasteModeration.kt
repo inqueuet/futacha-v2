@@ -2,11 +2,14 @@ package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
 
-/** Local repetition signals only. Quoted replies are exempt; no topic/intent inference. */
+/**
+ * Local repetition signals only. Quoted replies are exempt; no topic/intent inference. Only [moderationTargetPosts] are
+ * read, as the model's judge reads them: a deleted post is neither judged nor the first of a repeat.
+ */
 internal fun detectCopyPastePosts(posts: List<Post>): List<PostModerationResult> {
     val firstByBody = mutableMapOf<String, String>()
     return buildList {
-        for (post in posts) {
+        for (post in moderationTargetPosts(posts)) {
             val text = openAiPostText(post)
             // Preserve normal quote-and-reply conversations, including escaped HTML quotes.
             if (text.lineSequence().any { it.trimStart().startsWith('>') || it.trimStart().startsWith('＞') }) continue

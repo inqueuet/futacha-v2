@@ -27,11 +27,12 @@ class NotificationPrivacyTest {
         assertTrue(service.contains(".setVisibility(Notification.VISIBILITY_PRIVATE)"))
         assertTrue(service.contains(".setContentText(if (detailsHidden) null else title"))
         val app = read("src/main/java/com/valoser/futacha/FutachaApplication.kt")
-        assertTrue(app.contains("AndroidThreadSaveForegroundService.detailsHidden = hash != null"))
+        assertTrue(app.contains("TitlesOutsideTheApp.setLockSet(hash != null)"))
         // Gemini 12-07 M-10: hidden until the lock's state is read.
         // Audit 2026-12-08 G27: the flag is a flow now (the shown notification follows it), still true until read.
-        assertTrue(service.contains("private val detailsHiddenState = MutableStateFlow(true)"))
-        assertTrue(service.contains("get() = detailsHiddenState.value"))
+        val titles = read("../shared/src/main/kotlin/service/TitlesOutsideTheApp.kt")
+        assertTrue(titles.contains("private val hiddenState = MutableStateFlow(true)"))
+        assertTrue(service.contains("get() = TitlesOutsideTheApp.hidden.value"))
     }
 
     @Test fun theWatchsAlertIsPrivate() {

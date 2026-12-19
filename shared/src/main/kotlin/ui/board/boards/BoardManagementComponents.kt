@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.boards
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
+import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,6 +98,7 @@ import com.valoser.futacha.shared.ui.board.preferencesCallbacks
 import com.valoser.futacha.shared.ui.board.preferencesState
 import com.valoser.futacha.shared.ui.board.rememberImeClauseHighlight
 import com.valoser.futacha.shared.ui.board.rememberSyncedTextInput
+import com.valoser.futacha.shared.util.fieldEdit
 
 @Composable
 internal fun AddBoardDialog(
@@ -107,8 +110,8 @@ internal fun AddBoardDialog(
     loadAimogeBoards: (suspend () -> List<com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo>)? = null
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var name by rememberSaveable { mutableStateOf("") }
-    var url by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
+    var url by rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
     var bulkMode by rememberSaveable { mutableStateOf(false) }
     var bulkLoading by remember { mutableStateOf(false) }
     var bulkError by remember { mutableStateOf<String?>(null) }
@@ -120,11 +123,11 @@ internal fun AddBoardDialog(
     )
     val nameInputState = rememberSyncedTextInput(
         text = name,
-        onTextChange = { name = it.take(BOARD_MANAGEMENT_NAME_MAX_CHARS) }
+        onTextChange = { name = fieldEdit(name, it, BOARD_MANAGEMENT_NAME_MAX_CHARS) }
     )
     val urlInputState = rememberSyncedTextInput(
         text = url,
-        onTextChange = { url = it.take(BOARD_MANAGEMENT_URL_MAX_CHARS) }
+        onTextChange = { url = fieldEdit(url, it, BOARD_MANAGEMENT_URL_MAX_CHARS) }
     )
     val aimogeInput = remember(url) { com.valoser.futacha.shared.ui.aimoge.classifyAimogeBoardUrlInput(url) }
     val validationState = remember(name, url, existingBoards, aimogeInput) {
@@ -388,8 +391,8 @@ internal fun BoardManagementBoardList(
         if (!dragging) dragOrder = null
     }
     val displayedBoards = remember(dragOrder, boards) { distinctBoardsById(dragOrder ?: boards) }
-    var renamingBoardId by rememberSaveable { mutableStateOf<String?>(null) }
-    var renamedBoardName by rememberSaveable { mutableStateOf("") }
+    var renamingBoardId by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
+    var renamedBoardName by rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
     val currentBoards = rememberUpdatedState(boards)
     val currentBoardListCallbacks = rememberUpdatedState(boardListCallbacks)
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
@@ -467,7 +470,7 @@ internal fun BoardManagementBoardList(
             text = {
                 OutlinedTextField(
                     value = renamedBoardName,
-                    onValueChange = { renamedBoardName = it.take(BOARD_MANAGEMENT_NAME_MAX_CHARS) },
+                    onValueChange = { renamedBoardName = fieldEdit(renamedBoardName, it, BOARD_MANAGEMENT_NAME_MAX_CHARS) },
                     label = { Text("板の名前") },
                     singleLine = true
                 )
@@ -613,7 +616,8 @@ internal fun BoardManagementOverlayHost(
     if (bindings.overlayState.isCookieManagementVisible && bindings.cookieRepository != null) {
         CookieManagementScreen(
             onBack = bindings.onCookieManagementBack,
-            repository = bindings.cookieRepository
+            repository = bindings.cookieRepository,
+            clearAll = com.valoser.futacha.shared.ui.board.CookieClearAll.Always,
         )
     }
 }

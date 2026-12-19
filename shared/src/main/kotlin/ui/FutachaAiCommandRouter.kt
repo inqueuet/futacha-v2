@@ -277,33 +277,23 @@ internal suspend fun executeFutachaAiCommand(
         FutachaAiAction.AddWatchWord -> {
             val word = command.wordParameter()
                 ?: return FutachaAiCommandOutcome.Failed("追加する監視ワードがありません")
-            val words = inputs.stateStore.watchWords.first().appendDistinct(word)
-            inputs.stateStore.setWatchWords(words)
-            val targetBoard = currentOrRequestedBoard(command, inputs)
-            if (targetBoard != null) {
-                val boardKeys = boardSettingKeys(targetBoard)
-                val boardWatchWords = inputs.stateStore.boardWatchWords.first()
-                if (boardKeys != null && boardWatchWords.hasBoardSetting(boardKeys)) {
-                    inputs.stateStore.setBoardWatchWords(
-                        boardKeys,
-                        boardWatchWords.boardSetting(boardKeys).orEmpty().appendDistinct(word)
-                    )
-                }
+            inputs.stateStore.updateWatchWords { it.appendDistinct(word) }
+            // A board with its own watch words gets it too.
+            currentOrRequestedBoard(command, inputs)?.let(::boardSettingKeys)?.let { boardKeys ->
+                inputs.stateStore.updateOwnBoardWatchWords(boardKeys) { it.appendDistinct(word) }
             }
             FutachaAiCommandOutcome.Completed("監視ワードに「$word」を追加しました")
         }
         FutachaAiAction.AddNgWord -> {
             val word = command.wordParameter()
                 ?: return FutachaAiCommandOutcome.Failed("追加するNGワードがありません")
-            val words = inputs.stateStore.ngWords.first().appendDistinct(word)
-            inputs.stateStore.setNgWords(words)
+            inputs.stateStore.updateNgWords { it.appendDistinct(word) }
             FutachaAiCommandOutcome.Completed("NGワードに「$word」を追加しました")
         }
         FutachaAiAction.AddNgHeader -> {
             val header = command.parameter("header") ?: command.wordParameter()
                 ?: return FutachaAiCommandOutcome.Failed("追加するNGヘッダーがありません")
-            val headers = inputs.stateStore.ngHeaders.first().appendDistinct(header)
-            inputs.stateStore.setNgHeaders(headers)
+            inputs.stateStore.updateNgHeaders { it.appendDistinct(header) }
             FutachaAiCommandOutcome.Completed("NGヘッダーに「$header」を追加しました")
         }
         FutachaAiAction.DeleteHistoryEntry -> {
@@ -766,9 +756,9 @@ private fun resolveCatalogMode(command: FutachaAiCommand): CatalogMode? {
     }
 }
 
-private val AI_THREAD_HTM_URL_REGEX = Regex("""/res/(\d+)\.htm""")
-private val AI_THREAD_RES_URL_REGEX = Regex("""/res/(\d+)(?:[/?#]|$)""")
-private val AI_THREAD_QUERY_URL_REGEX = Regex("""[?&]thread(?:Id|_id)?=(\d+)""")
+private val AI_THREAD_HTM_URL_REGEX = Regex("""/res/(\p{Nd}+)\.htm""")
+private val AI_THREAD_RES_URL_REGEX = Regex("""/res/(\p{Nd}+)(?:[/?#]|$)""")
+private val AI_THREAD_QUERY_URL_REGEX = Regex("""[?&]thread(?:Id|_id)?=(\p{Nd}+)""")
 private val AI_THREAD_BOARD_KEY_URL_REGEX = Regex("""https?://[^/]+/([^/?#]+)/?""")
 
 private fun parseThreadFromUrl(url: String): Pair<String?, String>? {

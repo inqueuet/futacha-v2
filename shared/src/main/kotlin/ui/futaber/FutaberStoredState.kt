@@ -133,6 +133,11 @@ internal fun futaberDraftsWithText(
     nowEpochMillis: Long
 ): List<FutaberDraft> {
     val existing = futaberDraftForTarget(drafts, target, boards)
+    // Opening the writing, or a save of the same text, changes nothing, not even the time: a newer draft another mode
+    // left must not lose to this one only because the form was opened here.
+    if (existing != null && existing.key == futaberDraftStoreKey(target, boards) && existing.subject == subject && existing.comment == comment) {
+        return drafts
+    }
     val draft = FutaberDraft(
         key = futaberDraftStoreKey(target, boards),
         subject = subject,
@@ -188,24 +193,36 @@ internal fun futaberDroppedDraftLocators(before: List<FutaberDraft>, after: List
 }
 
 /**
+ * The stored drafts would pass [FUTABER_DRAFT_STORE_MAX_CHARS]: the change is refused whole, the editor tells the person
+ * ([FUTABER_DRAFT_NOT_SAVED_NOTICE]) and calls its not-saved action. A change that makes them smaller still goes.
+ */
+internal class FutaberDraftsFullException : IllegalStateException("the stored drafts are full")
+
+/**
  * Changes the stored drafts by [transform] (applied to the value stored at that moment) and deletes the files of the
  * drafts that no longer note them. Nothing is written when nothing changed. The files go only once the drafts are saved
  * ([editPreference] calls its last argument then): if the save fails, the drafts still note them (audit M14; they used to
  * be deleted before the save, and a failed save left drafts pointing at files that were gone).
  */
 internal fun futaberEditDrafts(
-    editPreference: (key: String, transform: (String?) -> String?, afterSaved: () -> Unit, afterNotSaved: () -> Unit) -> Unit,
+    editPreference: (key: String, transform: com.valoser.futacha.shared.classic.StoredEdit, afterSaved: () -> Unit, afterNotSaved: () -> Unit) -> Unit,
     onDropped: (Set<String>) -> Unit,
     onNotSaved: () -> Unit = {},
     transform: (List<FutaberDraft>) -> List<FutaberDraft>
 ) {
     var dropped: Set<String> = emptySet()
     editPreference(FutaberPreferenceKeys.DRAFTS, { stored ->
-        val before = decodeFutaberDrafts(stored)
+        val read = readFutaberDrafts(stored)
+        val before = read.items
         val after = transform(before)
         if (after == before) return@editPreference null
+        val encoded = encodeFutaberDrafts(after)
+        // Past the limit the whole change is refused (nothing cut, nothing pushed out) and the caller is told.
+        if (encoded.length > FUTABER_DRAFT_STORE_MAX_CHARS && encoded.length > encodeFutaberDrafts(before).length) {
+            throw FutaberDraftsFullException()
+        }
         dropped = futaberDroppedDraftLocators(before, after)
-        encodeFutaberDrafts(after)
+        com.valoser.futacha.shared.classic.StoredRewrite.from(read, encoded)
     }, { if (dropped.isNotEmpty()) onDropped(dropped) }, onNotSaved)
 }
 
@@ -215,7 +232,7 @@ internal fun futaberEditDrafts(
  * stale; the files stay until the drafts kept aside are gone.
  */
 internal suspend fun futaberDraftSweepAllowed(stored: String?, load: suspend (String) -> String?): Boolean =
-    futaberDraftsReadWhole(stored) &&
+    readFutaberDrafts(stored) is com.valoser.futacha.shared.classic.StoredListRead.Whole &&
         !com.valoser.futacha.shared.classic.classicHasUnreadableAside(FutaberPreferenceKeys.DRAFTS, load)
 
 /**

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state.room.history
 
+import com.valoser.futacha.shared.state.openNow
+
 import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadStatus
@@ -142,9 +144,9 @@ class RoomHistoryStoreTest {
         val setAgainAt by lazy { now() }
         val steps: List<Pair<String, suspend (AppStateStore) -> Unit>> = listOf(
             "set" to { s -> s.setHistory(listOf(entry(1, 10), entry(2, 20))) },
-            "prepend" to { s -> s.prependOrReplaceHistoryEntry(entry(3, 30)) },
-            "reopen first" to { s -> s.prependOrReplaceHistoryEntry(entry(1, 40)) },
-            "add beyond the limit" to { s -> s.prependOrReplaceHistoryEntry(entry(4, 50)) },
+            "prepend" to { s -> s.openNow(entry(3, 30)) },
+            "reopen first" to { s -> s.openNow(entry(1, 40)) },
+            "add beyond the limit" to { s -> s.openNow(entry(4, 50)) },
             "upsert" to { s -> s.upsertHistoryEntry(entry(3, 30).copy(replyCount = 12)) },
             "scroll" to { s ->
                 s.updateHistoryScrollPositionImmediately(AppStateHistoryScrollUpdateRequest(

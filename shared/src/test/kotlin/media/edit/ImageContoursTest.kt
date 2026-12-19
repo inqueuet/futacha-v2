@@ -44,8 +44,8 @@ class ImageContoursTest {
     }
     @Test fun contourGestureIsOneUndoAndAnyContourEditRevokesReview() {
         val history = ImageEditHistory()
-        history.change { it.copy(regions = listOf(box), analysed = true, reviewed = true) }
-        history.change { it.copy(reviewed = true) }
+        history.change { it.copy(regions = listOf(box), analysed = true) }
+        assertTrue(history.review(history.document.value.pixels))
         val approved = history.document.value
         repeat(4) { index -> history.preview { it.copy(regions = listOf(it.regions.single().paintContour(
             EditPoint(.3f + .1f * index, .5f), EditPoint(.4f + .1f * index, .5f), 128, 64, .1f, false))) } }

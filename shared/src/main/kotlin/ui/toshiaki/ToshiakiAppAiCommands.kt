@@ -203,10 +203,9 @@ internal fun runToshiakiPlatformAiCommand(
             val word = command.wordParameter()
             if (word.isNullOrBlank()) deepLinkError = "追加する監視ワードを指定してください"
             else launchStoreSafely("AI command", "操作に失敗しました") {
-                val existing = com.valoser.futacha.shared.classic.classicWatchRules(preferences)
-                ClassicWatcherRepository(store).saveRules(
+                ClassicWatcherRepository(store).editRules { existing ->
                     (existing + com.valoser.futacha.shared.classic.ClassicWatchRule(word.trim())).distinct()
-                )
+                }
             }
         }
         FutachaAiAction.AddNgWord,

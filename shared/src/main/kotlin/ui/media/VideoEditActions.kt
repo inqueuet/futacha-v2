@@ -14,7 +14,6 @@ import com.valoser.futacha.shared.ui.image.*
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.picker.VideoPickRequest
 import com.valoser.futacha.shared.ui.picker.rememberDeviceVideoPicker
 
 internal val LocalLaunchDeviceVideoEditor = staticCompositionLocalOf<(() -> Unit)?> { null }
@@ -28,7 +27,7 @@ internal fun DeviceVideoEditingHost(fileSystem: FileSystem?, stateStore: AppStat
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     fun close() { active?.finished?.complete(Unit); active = null }
-    val picker = rememberDeviceVideoPicker(onSelected = { source ->
+    val picker = rememberDeviceVideoPicker(fileSystem, gate, onSelected = { source ->
         val editor = ActiveVideoEditor(source, CompletableDeferred())
         active = editor
         try { editor.finished.await() } finally { if (active === editor) active = null }
@@ -36,7 +35,7 @@ internal fun DeviceVideoEditingHost(fileSystem: FileSystem?, stateStore: AppStat
     LaunchedEffect(enabled) { if (!enabled) { close(); error = null } }
     DisposableEffect(Unit) { onDispose { active?.finished?.complete(Unit) } }
     val launch: (() -> Unit)? = if (enabled && fileSystem != null && gate != null) {
-        { if (!busy && active == null) gate.permit(MediaFeature.VIDEO_EDITOR)?.let { picker.launch(VideoPickRequest(fileSystem, gate, it)) } }
+        { if (!busy && active == null) gate.permit(MediaFeature.VIDEO_EDITOR)?.let(picker.launch) }
     } else null
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalLaunchDeviceVideoEditor provides launch, content = content)
@@ -48,7 +47,7 @@ internal fun DeviceVideoEditingHost(fileSystem: FileSystem?, stateStore: AppStat
         }
     }
     if (enabled && fileSystem != null) active?.let { editor ->
-        key(editor) { VideoEditorDialog(editor.source, fileSystem, stateStore, ::close) }
+        key(editor) { VideoEditorDialog(editor.source, fileSystem, stateStore, { close() }) }
     }
     if (enabled) error?.let { message -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { error = null }, title = { Text("動画を開けませんでした") },
         text = { Text(message) }, confirmButton = { TextButton(onClick = { error = null }) { Text("閉じる") } }) } }

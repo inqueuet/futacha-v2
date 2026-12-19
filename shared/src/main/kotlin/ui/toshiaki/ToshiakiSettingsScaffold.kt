@@ -20,9 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BusinessCenter
-import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,8 +64,8 @@ internal fun ToshiakiSettingsScaffold(
     settingsStorage: ToshiakiSettingsStorageState,
     attachmentClearInProgressRef: StateRef<Boolean>,
     backupDatesRef: StateRef<Map<String, String>>,
-    backupDirectoryPicker: () -> Unit,
-    backupFilePicker: () -> Unit,
+    backupDirectoryPicker: (ToshiakiFolderBackupPurpose) -> Unit,
+    backupFilePicker: (ToshiakiFileBackupPurpose) -> Unit,
     backupInProgressRef: StateRef<Boolean>,
     cacheBaseUrlRef: StateRef<String>,
     cacheEnabledRef: StateRef<Boolean>,
@@ -77,6 +77,7 @@ internal fun ToshiakiSettingsScaffold(
     imageCacheClearInProgressRef: StateRef<Boolean>,
     isUpdateCheckEnabled: Boolean,
     launchSettingsSafelyFn: (androidx.compose.runtime.MutableState<Boolean>?, suspend () -> Unit) -> Unit,
+    saveShownSettingFn: (Set<String>, ToshiakiShownSetting, androidx.compose.runtime.MutableState<Boolean>?, ((Throwable) -> Unit)?, suspend () -> Unit) -> Unit,
     modeDialogRef: StateRef<Boolean>,
     modernPresentation: Boolean,
     onArchiveReportEnabledChanged: (Boolean) -> Unit,
@@ -112,6 +113,7 @@ internal fun ToshiakiSettingsScaffold(
     var backupInProgress by backupInProgressRef
     var cacheBaseUrl by cacheBaseUrlRef
     var cacheEnabled by cacheEnabledRef
+    val cacheEnabledShown = ToshiakiShownSetting.Copy { committed -> cacheEnabled = committed[TOSHIAKI_CACHE_ENABLED_KEY] == "ON" }
     var cacheEndpointDialogOpen by settingsDialogs.cacheEndpointDialogOpenState
     var cacheEndpointDraft by settingsDialogs.cacheEndpointDraftState
     var cacheStatus by cacheStatusRef
@@ -134,21 +136,27 @@ internal fun ToshiakiSettingsScaffold(
     var ptmtMessage by settingsDialogs.ptmtMessageState
     var ptmtValue by settingsDialogs.ptmtValueState
     var referenceVersionMessage by settingsStorage.referenceVersionMessageState
-    var restoreBackupKind by settingsDialogs.restoreBackupKindState
-    var restoreFileBackupKind by settingsDialogs.restoreFileBackupKindState
     var savedValues by savedValuesRef
     var selectedCustomSearchEngines by selectedCustomSearchEnginesRef
     val threadCacheClearInProgress by threadCacheClearInProgressRef
     var threadCacheUsageBytes by settingsStorage.threadCacheUsageBytesState
     var transientNotice by settingsStorage.transientNoticeState
     fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, block: suspend () -> Unit): Unit = launchSettingsSafelyFn(running, block)
+    /** Saves a setting the person changed; [shown] says how the screen shows it (see the settings screen). */
+    fun saveShownSetting(
+        keys: Set<String>,
+        shown: ToshiakiShownSetting,
+        running: androidx.compose.runtime.MutableState<Boolean>? = null,
+        tellFailure: ((Throwable) -> Unit)? = null,
+        save: suspend () -> Unit,
+    ): Unit = saveShownSettingFn(keys, shown, running, tellFailure, save)
     Scaffold(
         containerColor = SecondaryBackground,
         topBar = {
             TopAppBar(
                 expandedHeight = 56.dp,
                 title = { Text(if (path == "root") "設定" else if (path == "backup") "バックアップ・復元" else if (path == "design" && modernPresentation) "フォント・タブ一覧" else path.toshiakiSettingsTitle(), modifier = Modifier.padding(start = 16.dp)) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "戻る") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") } },
                 actions = {
                     if (path == "root") {
                         Row {
@@ -166,7 +174,7 @@ internal fun ToshiakiSettingsScaffold(
                             }
                             Box(Modifier.width(56.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                                 IconButton(onClick = onOpenHelp) {
-                                    Icon(Icons.Filled.HelpOutline, contentDescription = "ヘルプ", tint = SecondaryChromeContent)
+                                    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "ヘルプ", tint = SecondaryChromeContent)
                                 }
                             }
                         }
@@ -227,7 +235,7 @@ internal fun ToshiakiSettingsScaffold(
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(label, Modifier.weight(1f).toshiakiLabelReadByControl())
                     androidx.compose.material3.Switch(preferences[key] == "ON", onCheckedChange = { enabled ->
-                        launchSettingsSafely { store.savePreference(key, if (enabled) "ON" else "OFF") }
+                        saveShownSetting(setOf(key), ToshiakiShownSetting.FromStore) { store.savePreference(key, if (enabled) "ON" else "OFF") }
                     }, Modifier.toshiakiControlLabel(label))
                 }
             }
@@ -236,7 +244,7 @@ internal fun ToshiakiSettingsScaffold(
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("板一覧を下寄せ", Modifier.weight(1f).toshiakiLabelReadByControl())
                     androidx.compose.material3.Switch(com.valoser.futacha.shared.ui.board.boards.boardsFromBottom(preferences), onCheckedChange = { enabled ->
-                        launchSettingsSafely { store.savePreference(key, enabled.toString()) }
+                        saveShownSetting(setOf(key), ToshiakiShownSetting.FromStore) { store.savePreference(key, enabled.toString()) }
                     }, Modifier.toshiakiControlLabel("板一覧を下寄せ"))
                 }
                 Text(com.valoser.futacha.shared.ui.board.boards.BOARDS_FROM_BOTTOM_NOTE, Modifier.padding(horizontal = 16.dp))
@@ -250,18 +258,20 @@ internal fun ToshiakiSettingsScaffold(
                         Text("画面の右側に、今の位置を示す細いバーを出します（スクロール中と止まった少しの間）。出ている間は右端を縦に引くと、その位置へ移動します。高速スクロールバーがONの時はそちらを出します。")
                     }
                     androidx.compose.material3.Switch(preferences[stored] == "ON", onCheckedChange = { enabled ->
-                        launchSettingsSafely { store.savePreference(stored, if (enabled) "ON" else "OFF") }
+                        saveShownSetting(setOf(stored), ToshiakiShownSetting.FromStore) { store.savePreference(stored, if (enabled) "ON" else "OFF") }
                     }, Modifier.toshiakiControlLabel("スクロールバーを表示"))
                 }
             }
             if (path == "design") item(key = "settings-font-scale") {
                 com.valoser.futacha.shared.ui.board.settings.SettingsFontScaleSetting(preferences) { value ->
-                    launchSettingsSafely { store.savePreference(com.valoser.futacha.shared.ui.board.settings.SETTINGS_FONT_SCALE_KEY, value) }
+                    val key = com.valoser.futacha.shared.ui.board.settings.SETTINGS_FONT_SCALE_KEY
+                    saveShownSetting(setOf(key), ToshiakiShownSetting.FromStore) { store.savePreference(key, value) }
                 }
             }
             if (path == "thread") item(key = "dice-color") {
                 com.valoser.futacha.shared.ui.board.DiceColorSetting(preferences) { value ->
-                    launchSettingsSafely { store.savePreference(com.valoser.futacha.shared.ui.board.DICE_COLOR_KEY, value) }
+                    val key = com.valoser.futacha.shared.ui.board.DICE_COLOR_KEY
+                    saveShownSetting(setOf(key), ToshiakiShownSetting.FromStore) { store.savePreference(key, value) }
                 }
             }
             if (path == "thread") item(key = "thread-opening-summary") {
@@ -269,7 +279,7 @@ internal fun ToshiakiSettingsScaffold(
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("開いた時の新着・自分への返信件数", Modifier.weight(1f).toshiakiLabelReadByControl())
                     androidx.compose.material3.Switch(preferences[key] != "OFF", onCheckedChange = { enabled ->
-                        launchSettingsSafely { store.savePreference(key, if (enabled) "ON" else "OFF") }
+                        saveShownSetting(setOf(key), ToshiakiShownSetting.FromStore) { store.savePreference(key, if (enabled) "ON" else "OFF") }
                     }, Modifier.toshiakiControlLabel("開いた時の新着・自分への返信件数"))
                 }
             }
@@ -360,7 +370,9 @@ internal fun ToshiakiSettingsScaffold(
                                 selectedCustomSearchEngines - target
                             }
                             selectedCustomSearchEngines = next
-                            launchSettingsSafely {
+                            saveShownSetting(setOf(TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY), ToshiakiShownSetting.Copy { committed ->
+                                selectedCustomSearchEngines = parseCompatImageSearchTargets(committed[TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY]).toSet()
+                            }) {
                                 store.savePreference(
                                     TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY,
                                     serializeCompatImageSearchTargets(next)
@@ -373,16 +385,15 @@ internal fun ToshiakiSettingsScaffold(
                             isMode -> modeDialog = true
                             isUpdateCheckToggle -> onUpdateCheckChanged(next)
                             isArchiveReportToggle && !archiveReportSettingInProgress -> {
-                                launchSettingsSafely(ToshiakiSettingsWork.archiveReportSetting) {
-                                    runSuspendCatchingPreservingCancellation {
-                                        store.savePreference(
-                                            ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY,
-                                            if (next) "ON" else "OFF"
-                                        )
-                                    }.onSuccess {
-                                        archiveReportEnabled = next
-                                        onArchiveReportEnabledChanged(next)
-                                    }
+                                saveShownSetting(
+                                    setOf(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY),
+                                    ToshiakiShownSetting.AfterSave,
+                                    running = ToshiakiSettingsWork.archiveReportSetting,
+                                ) {
+                                    // A save that failed is said; the switch stays as stored.
+                                    store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, if (next) "ON" else "OFF")
+                                    archiveReportEnabled = next
+                                    onArchiveReportEnabledChanged(next)
                                 }
                             }
                             isCacheToggle -> {
@@ -390,7 +401,9 @@ internal fun ToshiakiSettingsScaffold(
                                     cacheWarningOpen = true
                                 } else {
                                     cacheEnabled = false
-                                    launchSettingsSafely { store.savePreference(TOSHIAKI_CACHE_ENABLED_KEY, "OFF") }
+                                    saveShownSetting(setOf(TOSHIAKI_CACHE_ENABLED_KEY), cacheEnabledShown) {
+                                        store.savePreference(TOSHIAKI_CACHE_ENABLED_KEY, "OFF")
+                                    }
                                 }
                             }
                             else -> {
@@ -398,7 +411,10 @@ internal fun ToshiakiSettingsScaffold(
                                 if (path == "design" && entry.preferenceKey == "designNavigationBar") {
                                     transientNotice = "画面の再描画時に反映されます"
                                 }
-                                launchSettingsSafely {
+                                saveShownSetting(
+                                    setOf(classicPreferenceStorageKey(path, entry.preferenceKey)),
+                                    ToshiakiShownSetting.SavedValue(entry.preferenceKey),
+                                ) {
                                     store.savePreference(
                                         classicPreferenceStorageKey(path, entry.preferenceKey),
                                         if (next) "ON" else "OFF"
@@ -535,7 +551,7 @@ internal fun ToshiakiSettingsScaffold(
                             else if (isCacheToggle) {
                                 if (cacheEnabled) {
                                     cacheEnabled = false
-                                    launchSettingsSafely {
+                                    saveShownSetting(setOf(TOSHIAKI_CACHE_ENABLED_KEY), cacheEnabledShown) {
                                         store.savePreference(TOSHIAKI_CACHE_ENABLED_KEY, "OFF")
                                     }
                                 } else {
@@ -547,6 +563,7 @@ internal fun ToshiakiSettingsScaffold(
                             }
                             else if (isCacheEndpoint) {
                                 cacheEndpointDraft = cacheBaseUrl
+                                settingsDialogs.cacheEndpointErrorState.value = null
                                 cacheEndpointDialogOpen = true
                             }
                             // The reference status row is read-only. Main,
@@ -556,16 +573,15 @@ internal fun ToshiakiSettingsScaffold(
                                 applyCustomImageSearch(!customImageSearchChecked)
                             }
                             else if ((isSettingsRestore || isNgRestore) && !backupInProgress) {
-                                restoreFileBackupKind = if (isSettingsRestore) "settings" else "ng"
-                                backupFilePicker()
+                                backupFilePicker(if (isSettingsRestore) ToshiakiFileBackupPurpose.SETTINGS else ToshiakiFileBackupPurpose.NG)
                             }
                             else if (isLegacyRestore && !backupInProgress) {
-                                restoreBackupKind = "legacy"
-                                backupDirectoryPicker()
+                                backupDirectoryPicker(ToshiakiFolderBackupPurpose.LEGACY)
                             }
                             else if ((isSettingsSave || isNgSave) && !backupInProgress) {
-                                restoreBackupKind = if (isSettingsSave) "save_settings" else "save_ng"
-                                backupDirectoryPicker()
+                                backupDirectoryPicker(
+                                    if (isSettingsSave) ToshiakiFolderBackupPurpose.SAVE_SETTINGS else ToshiakiFolderBackupPurpose.SAVE_NG
+                                )
                             }
                             else if (infoAction) {
                                 when (entry.title) {

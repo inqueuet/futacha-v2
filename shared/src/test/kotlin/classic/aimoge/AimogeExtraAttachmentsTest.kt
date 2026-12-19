@@ -81,7 +81,7 @@ class AimogeExtraAttachmentsTest {
             threadId = "t", boardId = "aimoge-aimg", boardName = "a", boardUrl = "https://nijiurachan.net/b/aimg/",
             title = "t", savedAt = 0L, expiresAtLabel = null, posts = listOf(saved, futaba), totalSize = 0L
         )
-        val page = metadata.toThreadPage(InMemoryFileSystem(), baseDirectory = "/save")
+        val page = kotlinx.coroutines.runBlocking { metadata.toThreadPage(InMemoryFileSystem(), baseDirectory = "/save") }
         assertEquals(3, page.posts[0].attachments.size)
         assertEquals(true, page.posts[0].attachments[2].url.endsWith("b/c.png"))
         assertEquals(emptyList(), page.posts[1].attachments)

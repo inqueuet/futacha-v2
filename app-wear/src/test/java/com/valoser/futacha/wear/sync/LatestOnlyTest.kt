@@ -19,11 +19,14 @@ class LatestOnlyTest {
         assertFalse("the first lookup is older than the notices", notices.isCurrent(beforeFirstLookup))
     }
 
+    // The notices are kept by the watch's runs (PhoneWatchRuns), so an answer of a run that ended is not current either.
     @Test fun theWatchAppliesOnlyTheLatestAnswer() {
         val source = listOf("src/main/java/com/valoser/futacha/wear/WearViewModel.kt", "app-wear/src/main/java/com/valoser/futacha/wear/WearViewModel.kt")
             .map(::File).first { it.isFile }.readText()
-        assertTrue(source.contains("if (reachabilityNotices.isCurrent(notice)) onConnectedNodes(nodes.isNotEmpty(), reachable)"))
-        assertTrue(source.contains("if (reachabilityNotices.isCurrent(notice)) _peer.update { it.copy(hasConnectedNode = false) }"))
-        assertTrue(source.contains("if (!reachabilityNotices.isCurrent(beforeFirstLookup)) return@addOnFailureListener"))
+        assertTrue(source.contains("if (phoneWatchRuns.isCurrentNotice(run, notice)) onConnectedNodes(nodes.isNotEmpty(), reachable)"))
+        assertTrue(source.contains("if (phoneWatchRuns.isCurrentNotice(run, notice)) _peer.update { it.copy(hasConnectedNode = false) }"))
+        // The first lookup is taken with its run, registration and notice all current (PhoneWatchRunsTest sweeps the orders).
+        assertTrue(source.contains("if (phoneWatchRuns.takesFirstLookup(subscription)) onPhoneNodes(info.nodes)"))
+        assertTrue(source.contains("if (!phoneWatchRuns.firstLookupFailed(subscription)) return@addOnFailureListener"))
     }
 }

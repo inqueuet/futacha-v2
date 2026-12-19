@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.audio
 
+import com.valoser.futacha.shared.util.closeEach
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -107,9 +108,28 @@ class AndroidSpeechPlaybackService : Service() {
             }
             startLeases()
         } catch (failure: Exception) {
+            // A failure before startForeground (the channel, the session) still keeps the promise of
+            // startForegroundService before the service stops: unkept, Android 12+ ends the app for it.
+            if (!inForeground) keepForegroundPromise()
             failLeases(failure)
         }
         return START_NOT_STICKY
+    }
+
+    /** The plainest foreground notification (no media session), so a failed start still fulfils startForegroundService. */
+    private fun keepForegroundPromise() {
+        try {
+            val notification = NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(com.valoser.futacha.shared.R.drawable.ic_read_aloud_notification)
+                .setContentTitle("ふたちゃ 読み上げ")
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .build()
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            else startForeground(NOTIFICATION_ID, notification)
+            inForeground = true
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // nothing more can be done; the stop follows
+            com.valoser.futacha.shared.util.Logger.w("SpeechPlayback", "The read-aloud service could not enter the foreground after a failed start: ${failure.javaClass.simpleName}")
+        }
     }
 
     /** Takes the focus, the noisy receiver and the wake lock for the current leases and lets their readers start. */
@@ -126,8 +146,8 @@ class AndroidSpeechPlaybackService : Service() {
                 }
             }
             val filter = android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
-            // A protected broadcast: only the system sends it.
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            // A protected broadcast: only the system sends it, and a receiver not exported still gets the system's.
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             else registerReceiver(receiver, filter)
             noisyReceiver = receiver
         }
@@ -150,6 +170,19 @@ class AndroidSpeechPlaybackService : Service() {
         finishPlayback()
     }
 
+    private val notifications by lazy { com.valoser.futacha.shared.notification.AppNotifications.of(this) }
+
+    /**
+     * 読み上げ中 / 一時停止中 on the notification. It carries no thread's text, so a refusal is logged and the reading goes
+     * on (thrown, it failed the reading); the next change of state posts it again.
+     */
+    private fun postStateNotification(paused: Boolean) {
+        val answer = notifications.post(NOTIFICATION_ID, buildNotification(paused = paused))
+        if (answer is com.valoser.futacha.shared.notification.NotificationPost.Refused) {
+            com.valoser.futacha.shared.util.Logger.w("SpeechPlayback", "The reading notification could not be posted: ${answer.kind}")
+        }
+    }
+
     /**
      * Phase 9 audit 4: a lease taken while this service is already in the foreground (a resume from the paused hold,
      * often from the watch or the notification with the app in the background) starts here, without
@@ -158,7 +191,7 @@ class AndroidSpeechPlaybackService : Service() {
     private fun resumeInForeground() {
         try {
             leavePausedHold()
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(paused = false))
+            postStateNotification(paused = false)
             startLeases()
         } catch (failure: Exception) {
             failLeases(failure)
@@ -234,7 +267,7 @@ class AndroidSpeechPlaybackService : Service() {
             wakeLock?.let { if (it.isHeld) it.release() }
             focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
             focus = null
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(paused = true))
+            postStateNotification(paused = true)
         }
         mainHandler.removeCallbacks(endPausedHold)
         mainHandler.postDelayed(endPausedHold, PAUSED_HOLD_MILLIS)
@@ -369,23 +402,21 @@ class AndroidSpeechPlaybackService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
-    private fun releaseResources() {
-        mainHandler.removeCallbacks(endPausedHold)
-        mainHandler.removeCallbacks(endWithoutPause)
-        clearFocusPause()
-        pausedForAppVideo = false
-        noisyReceiver?.let { val _ = runCatching { unregisterReceiver(it) } }
-        noisyReceiver = null
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
-        focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
-        focus = null
-        player?.setActive(false)
-        mediaSession?.release()
-        mediaSession = null
-        player?.release()
-        player = null
-    }
+    // Every step runs even when one before it fails (a wake lock already let go, a focus the system dropped): written
+    // one after another, a failure left the session and the player held.
+    private fun releaseResources() = closeEach(
+        { mainHandler.removeCallbacks(endPausedHold) },
+        { mainHandler.removeCallbacks(endWithoutPause) },
+        { clearFocusPause() },
+        { pausedForAppVideo = false },
+        // Not registered (already let go) is no failure, as before.
+        { noisyReceiver?.let { receiver -> noisyReceiver = null; val _ = runCatching { unregisterReceiver(receiver) } } },
+        { wakeLock?.let { lock -> wakeLock = null; if (lock.isHeld) lock.release() } },
+        { focus?.let { request -> focus = null; getSystemService(AudioManager::class.java).abandonAudioFocusRequest(request) } },
+        { player?.setActive(false) },
+        { mediaSession?.let { session -> mediaSession = null; session.release() } },
+        { player?.let { made -> player = null; made.release() } },
+    )
 
     companion object {
         internal const val ACTION_STOP = "com.valoser.futacha.STOP_READ_ALOUD"
@@ -478,7 +509,10 @@ class AndroidSpeechPlaybackService : Service() {
         }
 
         /** Main thread only, like the service's own callbacks. */
-        private var appVideoHolds = 0
+        private val appVideoHolds = AppVideoHolds(
+            onFirst = { instance?.pauseForAppVideo() },
+            onLast = { instance?.resumeAfterAppVideo() },
+        )
 
         /** Called by the speakers before each utterance, and on each reader move: keeps the CPU awake a while longer. */
         internal fun keepAwake() {
@@ -516,17 +550,9 @@ class AndroidSpeechPlaybackService : Service() {
          */
         internal fun holdForAppVideo(): AutoCloseable {
             check(Looper.myLooper() == Looper.getMainLooper()) { "holdForAppVideo must be called on the main thread" }
-            appVideoHolds += 1
-            if (appVideoHolds == 1) instance?.pauseForAppVideo()
-            var closed = false
+            val hold = appVideoHolds.hold()
             return AutoCloseable {
-                val close = Runnable {
-                    if (!closed) {
-                        closed = true
-                        appVideoHolds -= 1
-                        if (appVideoHolds == 0) instance?.resumeAfterAppVideo()
-                    }
-                }
+                val close = Runnable { hold.close() }
                 if (Looper.myLooper() == Looper.getMainLooper()) close.run() else mainHandler.post(close)
             }
         }
@@ -575,3 +601,37 @@ internal fun buildSpeechFocusRequest(listener: (Int) -> Unit): AudioFocusRequest
 
 internal fun speechAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
     .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+/**
+ * The video players heard at once (main thread only): [onFirst] when the first is held, [onLast] when the last is let
+ * go. Each hold is let go once however often it is closed. The hold is counted only together with the means to let it
+ * go: when [onFirst] fails, the hold is let go before the failure goes on (counted first and paused after, a failing
+ * pause left the count at 1 with nothing to close it, and the reading never came back after any later video).
+ */
+internal class AppVideoHolds(private val onFirst: () -> Unit, private val onLast: () -> Unit) {
+    private var held = 0
+
+    val count: Int get() = held
+
+    fun hold(): AutoCloseable {
+        held += 1
+        var closed = false
+        val hold = AutoCloseable {
+            if (!closed) {
+                closed = true
+                held -= 1
+                if (held == 0) onLast()
+            }
+        }
+        if (held == 1) {
+            try {
+                onFirst()
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+                closed = true
+                held -= 1
+                throw failure
+            }
+        }
+        return hold
+    }
+}

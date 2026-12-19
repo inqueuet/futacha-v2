@@ -12,12 +12,17 @@ import com.valoser.futacha.shared.text.normalizeCompatCatalogMatchText
  * One catalog item which matched the compatibility profile's watch words.
  * [isNew] is true only when the item was not already present in compatibility
  * history before this catalog pass.
+ *
+ * [words] are the watch words it matched, each whole: what a delete compares by. [keyword] is only their text to show
+ * (joined, it cannot tell the word "a / b" from the two words "a" and "b").
  */
 data class ClassicWatchMatch(
     val history: ClassicHistoryEntry,
     val isNew: Boolean,
-    val keyword: String = ""
-)
+    val words: List<String>,
+) {
+    val keyword: String get() = words.joinToString(CLASSIC_WATCH_KEYWORD_SEPARATOR)
+}
 
 /**
  * Parse the legacy setting without changing the stored text.  The target reference app
@@ -37,20 +42,36 @@ fun collectCompatWatchMatches(
     watchWords: List<String>,
     existingHistory: List<ClassicHistoryEntry>,
     nowEpochMillis: Long
+): List<ClassicWatchMatch> = collectCompatWatchMatches(
+    board, items, watchWords, existingHistory, nowEpochMillis, ::normalizeCompatCatalogMatchText
+)
+
+/**
+ * [normalize] runs once for each word and once for each title (a catalog of 3,000 threads and 500 words is 3,500
+ * conversions, never one per word and title). It is a parameter only so a test can count it.
+ */
+internal fun collectCompatWatchMatches(
+    board: ClassicBoard,
+    items: List<CatalogItem>,
+    watchWords: List<String>,
+    existingHistory: List<ClassicHistoryEntry>,
+    nowEpochMillis: Long,
+    normalize: (String) -> String
 ): List<ClassicWatchMatch> {
-    val normalizedWords = watchWords.map(::normalizeCompatCatalogMatchText).filter(String::isNotBlank).distinct()
+    // Each word with its normalized form, converted once; a word that normalizes to nothing matches nothing.
+    val normalizedWords = watchWords.map { it to normalize(it) }.filter { it.second.isNotBlank() }
     if (normalizedWords.isEmpty()) return emptyList()
 
     val existingByUrl = existingHistory.associateBy(ClassicHistoryEntry::canonicalUrl)
     val seen = mutableSetOf<String>()
     return items.asSequence()
         .distinctBy { it.id.ifBlank { it.threadUrl } }
-        .filter { item ->
-            val title = item.title.orEmpty()
-            val normalizedTitle = normalizeCompatCatalogMatchText(title)
-            normalizedWords.any { normalizedTitle.contains(it) }
-        }
         .mapNotNull { item ->
+            val normalizedTitle = normalize(item.title.orEmpty())
+            val matched = normalizedWords.filter { (_, word) -> normalizedTitle.contains(word) }.map { it.first }
+            if (matched.isEmpty()) null else item to matched
+        }
+        .mapNotNull { (item, matchedWords) ->
             // An あいもげ thread (UUID) too while あいもげ is on; a Futaba thread exactly as before.
             val parsed = canonicalizeSiteThreadUrlAsLegacy(item.threadUrl) ?: return@mapNotNull null
             if (!seen.add(parsed.canonicalUrl)) return@mapNotNull null
@@ -69,9 +90,7 @@ fun collectCompatWatchMatches(
                     scrollAnchor = previous?.scrollAnchor ?: ScrollAnchor()
                 ),
                 isNew = previous == null,
-                keyword = watchWords.filter { word ->
-                    normalizeCompatCatalogMatchText(word).let { it.isNotBlank() && normalizeCompatCatalogMatchText(item.title.orEmpty()).contains(it) }
-                }.joinToString(CLASSIC_WATCH_KEYWORD_SEPARATOR)
+                words = matchedWords
             )
         }
         .toList()
@@ -82,8 +101,10 @@ fun collectCompatWatchMatches(
  * (as before), the canonical board for an あいもげ thread.
  */
 fun watchMatchBoardUrlOf(threadUrl: String): String =
-    canonicalizeSiteThreadUrl(threadUrl)?.takeIf { it.site == BoardSite.AIMOGE }?.canonicalBoardUrl
-        ?: threadUrl.substringBefore("/res/")
+    com.valoser.futacha.shared.site.aimogeThreadShapeOf(threadUrl)?.canonicalBoardUrl
+        // A Futaba board keeps the form it always had here (no slash at the end).
+        ?: com.valoser.futacha.shared.site.canonicalizeThreadUrl(threadUrl)?.canonicalBoardUrl?.removeSuffix("/")
+        ?: threadUrl
 
 /** The あいもげ thread a watch notification opens; null for a Futaba board (its own path builds the link). */
 fun aimogeWatchThreadUrlOf(boardUrl: String, threadId: String): String? = siteThreadUrlOf(boardUrl, threadId)

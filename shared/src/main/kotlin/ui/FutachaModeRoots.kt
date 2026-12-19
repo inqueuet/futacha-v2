@@ -150,7 +150,7 @@ internal fun FutaberFtutterModeRoot(
             promptPrivacyEnabled = promptPrivacyEnabled,
             devicePerformanceProfile = devicePerformanceProfile,
             platformContext = platformContext,
-            appVersion = remember(versionChecker) { versionChecker?.getCurrentVersion() ?: "1.0" },
+            appVersion = versionChecker?.currentVersion ?: "1.0",
             // External links are opened here too (and consumed): a link left pending would be replayed by a later mode switch.
             initialThreadDeepLink = platformThreadDeepLink.takeIf { isAppUnlocked },
             onThreadDeepLinkConsumed = onPlatformThreadDeepLinkConsumed,
@@ -188,7 +188,7 @@ internal fun FutaberFtutterModeRoot(
         promptPrivacyEnabled = promptPrivacyEnabled,
         devicePerformanceProfile = devicePerformanceProfile,
         platformContext = platformContext,
-        appVersion = remember(versionChecker) { versionChecker?.getCurrentVersion() ?: "1.0" },
+        appVersion = versionChecker?.currentVersion ?: "1.0",
         // External links are opened here too (and consumed): a link left pending would be replayed by a later mode switch.
         initialThreadDeepLink = platformThreadDeepLink.takeIf { isAppUnlocked },
         onThreadDeepLinkConsumed = onPlatformThreadDeepLinkConsumed,
@@ -396,7 +396,7 @@ internal fun ToshiakiModeRoot(
             savedThreadRepository = compatibilitySavedThreadRepository,
             compatibilityHistoryRefresh = compatibilityHistoryRefresh,
             historyRefresher = sharedHistoryRefresher,
-            appVersion = remember(versionChecker) { versionChecker?.getCurrentVersion() ?: "1.0" },
+            appVersion = versionChecker?.currentVersion ?: "1.0",
             imageLoader = compatibilityImageLoader,
             catalogImageLoader = compatibilityCatalogImageLoader,
             initialThreadDeepLink = platformThreadDeepLink.takeIf { isAppUnlocked },

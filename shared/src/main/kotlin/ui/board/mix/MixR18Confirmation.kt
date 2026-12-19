@@ -6,7 +6,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.site.aimogeBoardShapeOf
-import com.valoser.futacha.shared.ui.aimoge.lookupAimogeBoard
+import com.valoser.futacha.shared.classic.AimogeBoardIcons
+import com.valoser.futacha.shared.ui.aimoge.AimogeAgeRating
+import com.valoser.futacha.shared.ui.aimoge.AimogeBoardLookup
+import com.valoser.futacha.shared.ui.aimoge.findAimogeBoard
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.repo.aimoge.loadAimogeBoardsShared
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -55,12 +59,24 @@ internal fun rememberMixR18Confirmation(
                 error = "あいもげの板の情報を確認できません。通信を確認して、もう一度追加してください。"
                 return@confirm false
             }
-            val r18 = urls.map { lookupAimogeBoard(it, loadBoards = { boards }, store = store) }.filter { it.r18 }
-            if (r18.isEmpty()) return@confirm true
+            // The list is learned once, however many boards are asked about (it was saved once per board).
+            val _ = runSuspendCatchingPreservingCancellation { AimogeBoardIcons.learnAndSave(store, boards) }
+            val asked = mixBoardsToAsk(boards, urls)
+            if (asked.isEmpty()) return@confirm true
             if (prompt != null) return@confirm false
-            val question = MixR18Prompt(r18.map { it.name }, CompletableDeferred())
+            val question = MixR18Prompt(asked.map(::mixConfirmName), CompletableDeferred())
             prompt = question
             try { question.answer.await() } finally { if (prompt === question) prompt = null }
         }
     }
 }
+
+/** A board's line in the question: its name, and a note when its rating could not be confirmed. */
+internal fun mixConfirmName(board: AimogeBoardLookup): String = when (board.rating) {
+    AimogeAgeRating.R18, AimogeAgeRating.AllAges -> board.name
+    AimogeAgeRating.Unconfirmed -> board.name + "（成人向けかどうか確認できませんでした）"
+}
+
+/** The boards among [urls] the person is asked about before a MIX keeps them, read from the board list [boards]. */
+internal fun mixBoardsToAsk(boards: List<com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo>, urls: List<String>): List<AimogeBoardLookup> =
+    urls.map { findAimogeBoard(boards, it) }.filter { it.asksFirst }

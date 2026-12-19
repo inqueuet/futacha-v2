@@ -22,12 +22,12 @@ class WatchAlertLockReadMeasureInstrumentedTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         fun millis(block: () -> Unit): Double { val t = System.nanoTime(); block(); return (System.nanoTime() - t) / 1e6 }
         val plain = WatchAlertNotifier(context) // its default check reads the lock as the worker's alerts do
-        val first = millis { plain.hidesDetails() }
-        val next = (1..8).map { millis { plain.hidesDetails() } }
+        val first = millis { val _ = plain.hidesDetails() }
+        val next = (1..8).map { millis { val _ = plain.hidesDetails() } }
         val matches = (1..8).map { CatalogWatchAlertMatch("$it", "b", "may/b", "https://may.2chan.net/b/", "スレ $it", "", 1, 0L) }
         var reads = 0
         val counting = WatchAlertNotifier(context) { reads++; plain.hidesDetails() }
-        val alert = millis { counting.notifyMatches(matches) }
+        val alert = millis { val _ = kotlinx.coroutines.runBlocking { counting.notifyMatches(matches) } }
         val line = "MEASURE|12-B5|first=%.2fms|next8=%s|next8sum=%.2fms|alert8=%.2fms|readsPerAlert=%d".format(
             first, next.joinToString(",") { "%.2f".format(it) }, next.sum(), alert, reads)
         Log.i("MEASURE", line)

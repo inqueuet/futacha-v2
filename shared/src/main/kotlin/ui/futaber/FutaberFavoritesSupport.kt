@@ -69,19 +69,34 @@ internal fun encodeFutaberFavorites(favorites: List<FutaberFavorite>): String {
 }
 
 /** A damaged or unknown stored value reads as no favourites rather than failing. */
-internal fun decodeFutaberFavorites(stored: String?): List<FutaberFavorite> {
-    if (stored.isNullOrBlank()) return emptyList()
+internal fun decodeFutaberFavorites(stored: String?): List<FutaberFavorite> = readFutaberFavorites(stored).items
+
+/** The stored favorites and whether every row was kept: a row that does not read, a repeat or a row past the count is not. */
+internal fun readFutaberFavorites(stored: String?): com.valoser.futacha.shared.classic.StoredListRead<FutaberFavorite> {
+    if (stored.isNullOrBlank()) return com.valoser.futacha.shared.classic.StoredListRead.Whole(emptyList())
     val raw = runCatching { Json.decodeFromString(ListSerializer(String.serializer()), stored) }
-        .getOrNull() ?: return emptyList()
-    return raw.mapNotNull { entry ->
+        .getOrNull() ?: return com.valoser.futacha.shared.classic.StoredListRead.Unreadable
+    // A count or a time that is not a number the writer writes (blank, "?", negative, too long) is shown as 0, and the read
+    // is not whole: the next change keeps the stored list aside (it was read as a plain 0, and the next change wrote that
+    // 0 over the stored value). A stored 0 is a 0.
+    var changed = 0
+    val decoded = raw.mapNotNull { entry ->
         val parts = entry.split(FIELD_SEPARATOR)
         if (parts.size != 7 || parts[0].isBlank() || parts[1].isBlank()) null
-        else FutaberFavorite(
-            boardId = parts[0], threadId = parts[1], title = parts[2], thumbnailUrl = parts[3],
-            boardName = parts[4], replyCount = parts[5].toIntOrNull() ?: 0,
-            addedAtEpochMillis = parts[6].toLongOrNull() ?: 0L
-        )
-    }.distinctBy { it.key }.take(FUTABER_MAX_FAVORITES)
+        else {
+            val replies = parts[5].toIntOrNull()?.takeIf { it >= 0 }
+            val addedAt = parts[6].toLongOrNull()?.takeIf { it >= 0L }
+            if (replies == null || addedAt == null) changed++
+            FutaberFavorite(
+                boardId = parts[0], threadId = parts[1], title = parts[2], thumbnailUrl = parts[3],
+                boardName = parts[4], replyCount = replies ?: 0, addedAtEpochMillis = addedAt ?: 0L
+            )
+        }
+    }
+    val read = com.valoser.futacha.shared.classic.storedListRead(raw.size, decoded, decoded.distinctBy { it.key }.take(FUTABER_MAX_FAVORITES))
+    return if (changed > 0 && read is com.valoser.futacha.shared.classic.StoredListRead.Whole) {
+        com.valoser.futacha.shared.classic.StoredListRead.Partial(read.items, leftOut = changed)
+    } else read
 }
 
 internal fun futaberIsFavorite(favorites: List<FutaberFavorite>, key: FutaberTabKey): Boolean =

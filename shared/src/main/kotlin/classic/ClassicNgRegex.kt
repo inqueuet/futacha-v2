@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_MATCH_LIMIT
 import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_STEP_LIMIT
 import com.valoser.futacha.shared.classic.ftutter.FtutterDeadlineCharSequence
@@ -74,7 +75,7 @@ class ClassicNgRegexWord(val pattern: String, val regex: Regex) {
         if (ftutterIsSlowNgPattern(pattern)) return null
         // Android cannot stop a running match, so every pattern is probed once before use.
         if (!ftutterRegexIsSafe(pattern, regex)) return null
-        val target = if (text.length > CLASSIC_NG_REGEX_MAX_TEXT_CHARS) text.take(CLASSIC_NG_REGEX_MAX_TEXT_CHARS) else text
+        val target = if (text.length > CLASSIC_NG_REGEX_MAX_TEXT_CHARS) text.cutText(CLASSIC_NG_REGEX_MAX_TEXT_CHARS) else text
         if (target.length > CLASSIC_NG_REGEX_SHORT_PROBE_CHARS && !classicRegexIsSafeForLongText(pattern, regex)) return null
         val started = TimeSource.Monotonic.markNow()
         return try {

@@ -1,8 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
-import com.valoser.futacha.shared.util.readTextWithin
-import android.util.AtomicFile
-import androidx.core.util.writeText
+import com.valoser.futacha.shared.util.replaceStoredFileOrThrow
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -30,59 +28,72 @@ internal class AppBoardsSource(
     private val movedMarker: File,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
-    private val restored = File(dataDirectory, RELATIVE_COPY)
+    private val copies = KeptCopies(RELATIVE_COPY, decodes = { decodeOrNull(it) != null }, maxBytes = com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L, nowMillis = nowMillis)
 
     @Serializable
     internal data class Copy(val present: Boolean, val boards_json: String? = null)
 
-    fun inPlace(): Boolean = restored.exists() || !movedMarker.exists()
+    fun inPlace(): Boolean = copies.candidates(dataDirectory).isNotEmpty() || !movedMarker.exists()
 
-    /** `boards_json` for the import (null: no key), the restored copy taken into it first. */
+    /**
+     * `boards_json` for the import (null: no key), the restored copy taken into it first. The copy is read only when it is
+     * needed: a damaged one no longer stops a usable value from being read (audit 2026-12-08 G04). Restored copies that
+     * hold different values are not chosen between: the read fails (counted by the import) and nothing is taken.
+     */
     suspend fun read(): String? {
-        if (restored.exists()) {
-            val current = readValue()
-            // The copy is read only when it is needed: a damaged one no longer stops a usable value from being read
-            // (audit 2026-12-08 G04).
-            if (current == null || current == MOVED) {
-                val copy = decode(restored.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L))
-                if (copy.present) writeValue(checkNotNull(copy.boards_json)) else clearValue()
+        val current = readValue()
+        if (current == null || current == MOVED) {
+            when (val kept = copies.choose(dataDirectory)) {
+                KeptCopies.Choice.None -> Unit
+                is KeptCopies.Choice.One -> {
+                    val copy = checkNotNull(decodeOrNull(kept.text))
+                    if (copy.present) writeValue(checkNotNull(copy.boards_json)) else clearValue()
+                }
+                is KeptCopies.Choice.Several -> throw UndecidableCopyException("the restored board copies differ: ${kept.names}")
+                is KeptCopies.Choice.Unknown -> throw UndecidableCopyException("the restored board copy ${kept.name} cannot be read: ${kept.cause.message}")
             }
         }
         return readValue()
     }
 
+    /**
+     * Keeps the value under `pre-room/<creationNumber>/app_boards/` and then sets it to [MOVED]. The value is moved only
+     * once a copy that reads back as it is was written whole (StoredFile, folder synced): "[]" is also an empty list, so
+     * it never proves the copy is there. What is there and the value together decide (KeptCopies' rule):
+     *
+     * | value | copies under pre-room | what is done |
+     * |---|---|---|
+     * | anything | put back by a restore | moved back aside as they are |
+     * | not moved | one, holding this value | kept (a kill after the copy) |
+     * | not moved | none, another value, several, damaged | the others set aside, this value written |
+     * | moved | one | kept (a kill after the value was moved, before the mark) |
+     * | moved | none at all | the value is the person's own empty list: written |
+     * | moved | several, or only damaged or unreadable ones | undecidable: nothing touched, no mark (the source stays in place, so PreRoomCleanup keeps pre-room/) |
+     */
     suspend fun moveAside(creationNumber: String, afterCopy: () -> Unit = {}) {
         val value = readValue()
         // Done already (every start after the import comes here): nothing to keep.
-        if (!restored.exists() && movedMarker.exists() && value == MOVED) return
+        if (copies.candidates(dataDirectory).isEmpty() && movedMarker.exists() && value == MOVED) return
         val root = File(preRoomDirectory, "$creationNumber/$SOURCE")
-        CompatDatabases.withCopiesLock {
-            // A copy cut short before its rename (audit 2026-12-08 G03): may be truncated and is never read back, so it
-            // is not the copy. It goes and the copy is made again (the value is still the original one: MOVED is
-            // written only after the copy). `.new` is AtomicFile's; `.partial` is what 15.0 internal builds left.
-            root.walkTopDown().filter { it.isFile && it.isUnfinishedCopy() }.toList().forEach { it.delete() }
-            var target = File(root, RELATIVE_COPY)
-            if (target.exists()) target = File(target.path + "-" + nowMillis())
-            val parent = checkNotNull(target.parentFile)
-            check(parent.isDirectory || parent.mkdirs()) { "could not make $parent" }
-            when {
-                restored.exists() -> check(restored.renameTo(target)) { "could not move ${restored.name} aside" }
-                // Cut short after the copy (before or after the value was set to "[]"): the copy is already there and
-                // is not made again (design §5-5).
-                root.walkTopDown().any { it.isFile && !it.isUnfinishedCopy() } -> Unit
-                else -> {
-                    // Phase 14 stage 4 (11-4): AtomicFile writes `<copy>.new`, syncs it to storage, then renames it, so
-                    // a power cut can no longer leave an empty copy that the next start takes as done.
-                    AtomicFile(target).writeText(encode(Copy(present = value != null, boards_json = value)))
-                    check(target.isFile) { "could not keep boards_json" }
+        CompatDatabases.withCopies {
+            copies.dropUnfinished(root)
+            if (copies.candidates(dataDirectory).isNotEmpty()) {
+                copies.moveBack(dataDirectory, root)
+            } else {
+                val expected = encode(Copy(present = value != null, boards_json = value))
+                val kept = copies.choose(root)
+                when {
+                    value != MOVED && kept == KeptCopies.Choice.One(expected) -> Unit
+                    value != MOVED -> copies.write(root, expected)
+                    kept is KeptCopies.Choice.One -> Unit
+                    kept == KeptCopies.Choice.None && copies.candidates(root).isEmpty() -> copies.write(root, expected)
+                    else -> throw UndecidableCopyException("boards_json is already \"[]\" and the copy under pre-room cannot be told ($kept)")
                 }
             }
         }
         afterCopy()
         if (value != MOVED) writeValue(MOVED)
-        val markerParent = checkNotNull(movedMarker.parentFile)
-        check(markerParent.isDirectory || markerParent.mkdirs()) { "could not make $markerParent" }
-        if (!movedMarker.exists()) movedMarker.writeText(creationNumber)
+        if (!movedMarker.exists()) replaceStoredFileOrThrow(movedMarker, creationNumber.encodeToByteArray()) { "could not mark boards_json moved" }
     }
 
     companion object {
@@ -90,10 +101,6 @@ internal class AppBoardsSource(
         const val SOURCE = "app_boards"
         /** Under the app's data directory (`filesDir`'s parent), where a restore puts the kept value back. */
         const val RELATIVE_COPY = "files/room-import/boards.json"
-        private const val PARTIAL = ".partial"
-        private const val ATOMIC_NEW = ".new"
-
-        private fun File.isUnfinishedCopy() = name.endsWith(PARTIAL) || name.endsWith(ATOMIC_NEW)
         /** What `boards_json` holds once moved. */
         const val MOVED = "[]"
         /** Under noBackupFilesDir, as own_post's. */
@@ -113,10 +120,14 @@ internal class AppBoardsSource(
 
         /** For [CompatDatabases.userDatabaseSources]: the kept value put back by a restore, or not moved yet. */
         fun inPlace(app: android.content.Context): Boolean =
-            File(checkNotNull(app.filesDir.parentFile), RELATIVE_COPY).exists() || !movedMarker(app).exists()
+            KeptCopies(RELATIVE_COPY, decodes = { true }, maxBytes = 0).candidates(checkNotNull(app.filesDir.parentFile)).isNotEmpty() ||
+                !movedMarker(app).exists()
 
         private val json = Json { ignoreUnknownKeys = true }
         fun encode(copy: Copy): String = json.encodeToString(Copy.serializer(), copy)
         fun decode(raw: String): Copy = json.decodeFromString(Copy.serializer(), raw)
+
+        /** A copy that says what it holds: a value when present, none when not. Anything else is not a copy. */
+        fun decodeOrNull(raw: String): Copy? = runCatching { decode(raw) }.getOrNull()?.takeIf { it.present == (it.boards_json != null) }
     }
 }

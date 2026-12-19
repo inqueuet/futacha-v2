@@ -24,13 +24,15 @@ class FtutterPreferenceWriterTest {
 
     @Test
     fun twoQuickUnhidesBothCount() {
+        // Thread addresses: the hidden list keeps only those (a row of anything else is not a thread).
+        val (a, b, c) = listOf(1, 2, 3).map { "https://may.2chan.net/b/res/10000$it.htm" }
         val store = SlowStore()
-        store.values[FtutterKeys.HIDDEN_THREADS] = encodeFtutterList(listOf("a", "b", "c"))
+        store.values[FtutterKeys.HIDDEN_THREADS] = encodeFtutterList(listOf(a, b, c))
         store.writing { writer ->
-            writer.edit(FtutterKeys.HIDDEN_THREADS) { encodeFtutterList(parseFtutterHiddenThreads(it) - "a") }
-            writer.edit(FtutterKeys.HIDDEN_THREADS) { encodeFtutterList(parseFtutterHiddenThreads(it) - "b") }
+            writer.edit(FtutterKeys.HIDDEN_THREADS) { com.valoser.futacha.shared.classic.StoredRewrite.from(readFtutterHiddenThreads(it), encodeFtutterList(parseFtutterHiddenThreads(it) - a)) }
+            writer.edit(FtutterKeys.HIDDEN_THREADS) { com.valoser.futacha.shared.classic.StoredRewrite.from(readFtutterHiddenThreads(it), encodeFtutterList(parseFtutterHiddenThreads(it) - b)) }
         }
-        assertEquals(listOf("c"), parseFtutterHiddenThreads(store.values[FtutterKeys.HIDDEN_THREADS]))
+        assertEquals(listOf(c), parseFtutterHiddenThreads(store.values[FtutterKeys.HIDDEN_THREADS]))
     }
 
     @Test
@@ -38,7 +40,7 @@ class FtutterPreferenceWriterTest {
         val store = SlowStore()
         store.writing { writer ->
             writer.save(FtutterKeys.STATS_OPENED, "5")
-            repeat(3) { writer.edit(FtutterKeys.STATS_OPENED, ::ftutterIncrementedCount) }
+            repeat(3) { writer.edit(FtutterKeys.STATS_OPENED) { com.valoser.futacha.shared.classic.StoredRewrite.replacing(ftutterIncrementedCount(it)) } }
         }
         assertEquals("8", store.values[FtutterKeys.STATS_OPENED])
     }
@@ -51,7 +53,7 @@ class FtutterPreferenceWriterTest {
         val host = kotlinx.coroutines.Job()
         val writer = FtutterPreferenceWriter(CoroutineScope(host), store::load, store::save) { _, e -> throw e }
         writer.save(FtutterKeys.READ_COUNTS, "read")
-        writer.edit(FtutterKeys.STATS_OPENED, ::ftutterIncrementedCount)
+        writer.edit(FtutterKeys.STATS_OPENED) { com.valoser.futacha.shared.classic.StoredRewrite.replacing(ftutterIncrementedCount(it)) }
         host.cancel()
         host.join()
         assertEquals("read", store.values[FtutterKeys.READ_COUNTS])
@@ -97,7 +99,7 @@ class FtutterPreferenceWriterTest {
         // A read count is being written when the import (planned before it) comes.
         writer.save(FtutterKeys.READ_COUNTS, encodeFtutterReadCounts(mapOf(b to 9)))
         val planned = encodeFtutterReadCounts(mapOf(a to 3))
-        writer.editAllNow(mapOf(FtutterKeys.READ_COUNTS to { stored: String? -> ftutterMergeImportedReadCounts(planned, stored, setOf(a)) })) { values ->
+        writer.editAllNow(mapOf(FtutterKeys.READ_COUNTS to { stored: String? -> com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(ftutterMergeImportedReadCounts(planned, stored, setOf(a)), "test") })) { values ->
             values.forEach { (k, v) -> store.save(k, v) }
         }
         assertEquals(mapOf(a to 3, b to 9), parseFtutterReadCounts(store.values[FtutterKeys.READ_COUNTS]))

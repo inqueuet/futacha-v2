@@ -2,6 +2,7 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha.memory
 
+import com.valoser.futacha.saveThreadSnapshotCountingPosts
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -90,7 +91,7 @@ class MemoryRecordInstrumentedTest {
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
             store.initialize(); store.upsertBoard(ClassicBoard(boardKey, "test board", boardUrl, boardUrl, 0)); store.openTab(tab)
-            store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..10).map { number ->
+            store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..10).map { number ->
                 ClassicPostSnapshot(number - 1, "$number", timestamp = "", messageHtml = "body-$number",
                     imageUrl = "https://may.2chan.net/b/src/$number.jpg", thumbnailUrl = "https://may.2chan.net/b/thumb/${number}s.jpg")
             }))

@@ -34,6 +34,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -170,15 +171,19 @@ internal fun FutaberViewerScreen(
         val mediaUrl = current?.let(::resolveCompatViewerMediaUrl) ?: return
         mediaSaver.saveOrShare(mediaUrl, shareAfterSave)
     }
+    fun export(mediaUrl: String) = mediaSaver.exportToProvider(mediaUrl)
     // C27・F15: the control chosen on the viewer page hands the picture to the storage-provider picker instead of its own action.
     val storageButton = FutaberDisplaySettings.from(preferences).viewerStorageButton
     fun exportCurrent() {
         val mediaUrl = current?.let(::resolveCompatViewerMediaUrl) ?: return
-        mediaSaver.exportToProvider(mediaUrl)
+        export(mediaUrl)
     }
     fun onSavePressed() = if (storageButton == FutaberStorageButton.Save) exportCurrent() else saveCurrent(false)
     fun onSharePressed() = if (storageButton == FutaberStorageButton.Action) exportCurrent() else saveCurrent(true)
-    fun onPictureLongPressed() = if (storageButton == FutaberStorageButton.LongPress) exportCurrent() else saveCurrent(true)
+    // A long press acts on the page pressed, never on the page that was current when its gesture began (a page next to
+    // the current one is composed, with its gesture, before it is swiped to).
+    fun onPictureLongPressed(mediaUrl: String) =
+        if (storageButton == FutaberStorageButton.LongPress) export(mediaUrl) else mediaSaver.saveOrShare(mediaUrl, true)
     // G27: how far the finger has moved since it went down; a slow swipe is not a long press.
     val touchSlop = androidx.compose.ui.platform.LocalViewConfiguration.current.touchSlop
     val movedPx = remember { FloatArray(1) }
@@ -194,9 +199,12 @@ internal fun FutaberViewerScreen(
             }
         }
     }
-    fun longPressWhereTheFingerStayed() {
-        if (futaberLongPressAllowed(movedPx[0], touchSlop)) { longPressHaptic(); onPictureLongPressed() }
+    fun longPressWhereTheFingerStayed(mediaUrl: String) {
+        if (futaberLongPressAllowed(movedPx[0], touchSlop)) { longPressHaptic(); onPictureLongPressed(mediaUrl) }
     }
+    // A gesture keeps running across compositions: it calls the newest functions, never the ones of its first composition.
+    val latestLongPress by rememberUpdatedState { mediaUrl: String -> longPressWhereTheFingerStayed(mediaUrl) }
+    val latestOnClose by rememberUpdatedState(onClose)
     // G37: the top bar, the caption and the bottom bar take their own taps and long presses (nothing reaches the picture).
     val barTaps = Modifier.pointerInput(Unit) { detectTapGestures(onTap = {}, onLongPress = {}) }
 
@@ -221,7 +229,7 @@ internal fun FutaberViewerScreen(
                     dy += change.positionChange().y
                     if (kotlin.math.abs(dx) > 48.dp.toPx() && kotlin.math.abs(dx) > kotlin.math.abs(dy)) return@awaitEachGesture
                     if (dy > triggerPx && dy > kotlin.math.abs(dx) * 1.5f) {
-                        onClose()
+                        latestOnClose()
                         return@awaitEachGesture
                     }
                 }
@@ -250,7 +258,7 @@ internal fun FutaberViewerScreen(
                     FutaberVideoPoster(post.thumbnailUrl, Modifier.fillMaxSize().pointerInput(mediaUrl) {
                         detectTapGestures(
                             onTap = { chromeVisible = !chromeVisible },
-                            onLongPress = { if (page == pagerState.currentPage) longPressWhereTheFingerStayed() }
+                            onLongPress = { if (page == pagerState.currentPage) latestLongPress(mediaUrl) }
                         )
                     })
                 } else {
@@ -266,7 +274,7 @@ internal fun FutaberViewerScreen(
                         onDimensionsKnown = { _, _ -> },
                         onClick = { chromeVisible = !chromeVisible },
                         // A long press on the image opens the share sheet at once, as in the original (where the finger stayed: G27).
-                        onLongClick = { if (page == pagerState.currentPage) longPressWhereTheFingerStayed() },
+                        onLongClick = { if (page == pagerState.currentPage && mediaUrl != null) latestLongPress(mediaUrl) },
                         // G26: a double tap zooms in around the tapped point and the bars go; another one brings both back.
                         onDoubleTapZoom = { zoomedIn -> chromeVisible = !zoomedIn }
                     )

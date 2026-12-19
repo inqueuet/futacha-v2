@@ -192,8 +192,9 @@ class FutaberDialogScopeInstrumentedTest {
         rule.onNodeWithTag("futaber-settings-row-custom-font").performScrollTo().performClick()
         waitForTag("futaber-custom-font-reset")
         rule.onNodeWithTag("futaber-custom-font-reset").performClick()
+        // The name is saved first, and the files go after it (a failed save of the name keeps the font).
         rule.waitUntil(10_000) { runBlocking { store.loadPreference("compat.design.dummyCustomFont") } == "デフォルト" }
-        assertFalse(runBlocking { fs.exists("private/compat_font/font.ttf") })
+        rule.waitUntil(10_000) { !runBlocking { fs.exists("private/compat_font/font.ttf") } }
         assertTrue(rule.onAllNodesWithTag("futaber-custom-font-dialog").fetchSemanticsNodes().isEmpty())
     }
 

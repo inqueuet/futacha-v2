@@ -1,0 +1,51 @@
+package com.valoser.futacha.shared.media
+
+import com.valoser.futacha.shared.util.LatestChanges
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/**
+ * What a picker is for, kept in saved state as its purpose (2026-12-15): a permit or a change number comes back only to
+ * the holder that made it, and only while it still holds. A holder of an ended process starts its numbers over, so a
+ * saved number equal to a new one is not the new one.
+ */
+class SavedPickPurposeTest {
+    private val on = MediaFeatureSettings(videoEditorEnabled = true)
+
+    @Test fun aPermitComesBackToItsGateWhileItIsCurrent() {
+        val gate = MediaFeatureGate().apply { update(on) }
+        val permit = assertNotNull(gate.permit(MediaFeature.VIDEO_EDITOR))
+        val back = assertNotNull(gate.decode(gate.encode(permit)))
+        assertEquals(MediaFeature.VIDEO_EDITOR, back.feature)
+        // Turned off and on again meanwhile: the saved permit is stale.
+        gate.update(MediaFeatureSettings.Disabled)
+        gate.update(on)
+        assertNull(gate.decode(gate.encode(permit)))
+    }
+
+    @Test fun aPermitOfAnotherGateIsNotTakenEvenWithTheSameGeneration() {
+        val ended = MediaFeatureGate().apply { update(on) }
+        val now = MediaFeatureGate().apply { update(on) }
+        val saved = ended.encode(assertNotNull(ended.permit(MediaFeature.VIDEO_EDITOR)))
+        assertNull(now.decode(saved))
+        listOf(null, "", "x", "a:b", "${saved}:1", saved.replace("VIDEO_EDITOR", "NOPE")).forEach { assertNull(now.decode(it), it) }
+    }
+
+    @Test fun aChangeNumberComesBackOnlyToItsHolder() {
+        val ended = LatestChanges<String>()
+        val now = LatestChanges<String>()
+        val asked = ended.ask("font")
+        // The same number (the first of each holder), made by the other holder.
+        assertNull(now.decode("font", ended.encode(asked)))
+        val mine = now.ask("font")
+        assertEquals(ended.encode(asked).substringAfterLast(':'), now.encode(mine).substringAfterLast(':'))
+        val back = assertNotNull(now.decode("font", now.encode(mine)))
+        assertEquals(true, now.isLatest(back))
+        // A later ask makes the saved one stale, as any earlier request.
+        val _ = now.ask("font")
+        assertEquals(false, now.isLatest(assertNotNull(now.decode("font", now.encode(mine)))))
+        listOf(null, "", ":", "x:1", now.encode(mine).substringBefore(':') + ":x").forEach { assertNull(now.decode("font", it), it) }
+    }
+}

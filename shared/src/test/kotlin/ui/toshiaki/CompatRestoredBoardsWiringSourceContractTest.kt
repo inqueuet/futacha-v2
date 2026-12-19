@@ -27,8 +27,10 @@ class CompatRestoredBoardsWiringSourceContractTest {
         assertEquals(2, restores.size, "the file picker and the folder picker both restore")
         assertTrue(text.contains("""store, restoreBoardsInto.takeIf { modernPresentation }, keep = { it.isSuccess && backupKind != "ng" }"""))
         // Saving a backup restores nothing, so it neither merges nor keeps anything.
-        assertTrue(text.contains("""val restoring = !kind.startsWith("save_")"""))
-        assertTrue(text.contains("""restoreBoardsInto.takeIf { modernPresentation && restoring }, keep = { restoring && kind != "ng" && it.isSuccess }"""))
+        assertTrue(text.contains("""val restoring = picked == ToshiakiFolderBackupPurpose.LEGACY"""))
+        // The folder picker restores only an old app's files (its purposes have no watch/NG-only restore), so it keeps
+        // the restored boards whenever the restore succeeded.
+        assertTrue(text.contains("""restoreBoardsInto.takeIf { modernPresentation && restoring }, keep = { restoring && it.isSuccess }"""))
         assertFalse(text.contains("mergeRestoredBoardsIntoAppState("), "the merge is the wrapper's, not the screen's")
         assertTrue(source("../state/shareddata/SharedBoards.kt").contains("mergeRestoredBoardsIntoAppState(compat, appStateStore)"))
         // Plan B3: the restored history reaches the AppState history in every mode (としあき(仮)'s own store included).

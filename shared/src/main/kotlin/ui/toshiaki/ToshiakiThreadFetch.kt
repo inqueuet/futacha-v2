@@ -8,12 +8,15 @@ import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.buildInqueuetArchiveThreadUrlFromUrl
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS = 4_000L
-private val toshiakiThreadGoneHttpRegex = Regex("HTTP(?: error)?\\s+(?:404|410)\\b", RegexOption.IGNORE_CASE)
-private val toshiakiSourceThreadIdRegex = Regex("""/res/(\d+)\.html?""", RegexOption.IGNORE_CASE)
+internal const val TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS = 4_000L
+private val toshiakiThreadGoneHttpRegex = Regex("HTTP(?: error)?\\p{IsWhite_Space}+(?:404|410)(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
+private val toshiakiSourceThreadIdRegex = Regex("""/res/(\p{Nd}+)\.html?""", RegexOption.IGNORE_CASE)
 
 /** Identifies which network tier supplied a compatibility thread page. */
 internal enum class ToshiakiThreadFetchSource {
@@ -118,15 +121,16 @@ internal suspend fun loadCompatThreadWithFallback(
             IllegalStateException("キャッシュサーバーの応答がありません")
         ) }
     val cachedPage = cacheResult?.getOrNull()
-    // A cache copy behind the count the catalog shows is stale: ask the live board as well and keep the
-    // longer one. Before, the stale copy was used every time and the thread never got its new replies
-    // although the catalog's count went up (ふたばスレ 1447418590 No.1447421274).
-    val livePageForStaleCache = if (cachedPage != null && expectedReplyCount != null &&
+    // A cache copy behind the count the catalog shows is stale: ask the live board as well (ふたばスレ 1447418590
+    // No.1447421274), and keep what it says (toshiakiLiveOverStaleCache).
+    val liveOverStaleCache = if (cachedPage != null && expectedReplyCount != null &&
         cachedPage.posts.size < expectedReplyCount + 1
-    ) attempt(sourceUrl).getOrNull()?.takeIf { !it.isFallenSitePage() && it.posts.size > cachedPage.posts.size } else null
-    if (livePageForStaleCache != null) {
-        return Result.success(ToshiakiThreadFetchResult(livePageForStaleCache, ToshiakiThreadFetchSource.PRIMARY))
+    ) toshiakiLiveOverStaleCache(cachedPage, attempt(sourceUrl)) else null
+    when (liveOverStaleCache) {
+        is ToshiakiStaleCacheAnswer.Live -> return Result.success(liveOverStaleCache.result)
+        is ToshiakiStaleCacheAnswer.Cache, null -> Unit
     }
+    val cacheLiveness = (liveOverStaleCache as? ToshiakiStaleCacheAnswer.Cache)
     if (cachedPage != null) {
         val expectedPostCount = expectedReplyCount?.plus(1)
         val needsArchiveSupplement = archiveLoader != null && (
@@ -141,10 +145,18 @@ internal suspend fun loadCompatThreadWithFallback(
             if (merged.posts.size > cachedPage.posts.size ||
                 (cachedPage.isTruncated && !merged.isTruncated)
             ) {
-                return Result.success(ToshiakiThreadFetchResult(merged, ToshiakiThreadFetchSource.MERGED))
+                return Result.success(ToshiakiThreadFetchResult(
+                    merged, ToshiakiThreadFetchSource.MERGED,
+                    primaryThreadGone = cacheLiveness?.gone == true,
+                    primaryThreadConfirmedAlive = cacheLiveness?.alive == true
+                ))
             }
         }
-        return Result.success(ToshiakiThreadFetchResult(cachedPage, ToshiakiThreadFetchSource.CACHE))
+        return Result.success(ToshiakiThreadFetchResult(
+            cachedPage, ToshiakiThreadFetchSource.CACHE,
+            primaryThreadGone = cacheLiveness?.gone == true,
+            primaryThreadConfirmedAlive = cacheLiveness?.alive == true
+        ))
     }
 
     val primaryResult = attempt(sourceUrl)
@@ -230,6 +242,31 @@ internal suspend fun loadCompatThreadWithFallback(
     )
 }
 
+/** What the live board said when it was asked because the cache's copy was behind the known count. */
+internal sealed interface ToshiakiStaleCacheAnswer {
+    /** The live page is shown: it has at least the cache's posts (newer deletions and bodies than the copy). */
+    data class Live(val result: ToshiakiThreadFetchResult) : ToshiakiStaleCacheAnswer
+
+    /** The cache's copy is shown, with what the live board said of the thread: gone (404/410, fallen) or alive. */
+    data class Cache(val gone: Boolean, val alive: Boolean) : ToshiakiStaleCacheAnswer
+}
+
+/**
+ * The live board's answer to a stale cache copy, never thrown away: a live page with at least the copy's posts is shown
+ * (an equal count with a deletion is the live one); a shorter live page still says the thread is alive; 404/410 or a
+ * fallen page says it is gone (the read-aloud stops); another failure says nothing. Before, only a longer live page was
+ * kept: a gone thread stayed alive and a dead tab never came back.
+ */
+internal fun toshiakiLiveOverStaleCache(cached: ThreadPage, live: Result<ThreadPage>): ToshiakiStaleCacheAnswer {
+    val page = live.getOrNull()
+        ?: return ToshiakiStaleCacheAnswer.Cache(gone = isCompatThreadGoneFailure(live.exceptionOrNull()), alive = false)
+    if (page.isFallenSitePage()) return ToshiakiStaleCacheAnswer.Cache(gone = true, alive = false)
+    if (page.posts.size >= cached.posts.size) {
+        return ToshiakiStaleCacheAnswer.Live(ToshiakiThreadFetchResult(page, ToshiakiThreadFetchSource.PRIMARY))
+    }
+    return ToshiakiStaleCacheAnswer.Cache(gone = false, alive = true)
+}
+
 /**
  * Archive pages used to supplement a cached/live page. An archive answer for a different
  * thread (redirect, wrong mapping) must never be merged into the source thread (C7),
@@ -253,19 +290,41 @@ private fun validateCompatArchiveThreadPage(sourceUrl: String, page: ThreadPage)
     return page
 }
 
+/**
+ * Every archive candidate's answer, in the candidates' order. They are asked at the same time under one deadline for all
+ * ([TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS]), so the whole wait is that deadline whatever the number of candidates.
+ * Before, each was waited for in turn (four candidates of may: up to 16 s, 12 s after the first had answered).
+ */
 private suspend fun loadArchivePagesWithResults(
     sourceUrl: String,
     archiveLoader: suspend (String) -> ThreadPage
-): List<Pair<String, Result<ThreadPage>>> {
-    return buildCompatArchiveThreadCandidates(sourceUrl).map { archiveUrl ->
-        archiveUrl to try {
-            withTimeoutOrNull(TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS) {
-                Result.success(validateCompatArchiveThreadPage(sourceUrl, archiveLoader(archiveUrl)))
-            } ?: Result.failure(IllegalStateException("archive candidate timeout"))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Throwable) {
-            Result.failure(failure)
-        }
+): List<Pair<String, Result<ThreadPage>>> = coroutineScope {
+    val candidates = buildCompatArchiveThreadCandidates(sourceUrl)
+    val answers = arrayOfNulls<Result<ThreadPage>>(candidates.size)
+    withTimeoutOrNull(TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS) {
+        candidates.mapIndexed { index, archiveUrl ->
+            launch {
+                answers[index] = try {
+                    Result.success(validateCompatArchiveThreadPage(sourceUrl, archiveLoader(archiveUrl)))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    Result.failure(failure)
+                }
+            }
+        }.joinAll()
+    }
+    candidates.mapIndexed { index, archiveUrl ->
+        archiveUrl to (answers[index] ?: Result.failure(IllegalStateException("archive candidate timeout")))
     }
 }
+
+/** How a thread screen loads as it opens: refreshed or not, and whether the cache server is passed by. */
+internal data class ToshiakiOpenLoad(val refresh: Boolean, val bypassCache: Boolean)
+
+/**
+ * The load as a thread screen opens. After the person's own post it is refreshed from the live board: the cache server
+ * has not seen the post, and its copy with the old count was taken as fresh (the post did not show).
+ */
+internal fun toshiakiOpenLoad(afterPost: Boolean, searchJump: Boolean, reloadOnOpen: Boolean): ToshiakiOpenLoad =
+    ToshiakiOpenLoad(refresh = afterPost || searchJump || reloadOnOpen, bypassCache = afterPost)

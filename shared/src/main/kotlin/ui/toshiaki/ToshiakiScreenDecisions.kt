@@ -8,23 +8,16 @@ import com.valoser.futacha.shared.util.shouldResolveCatalogItemTitleFromHead
 // Phase 14 stage 5 (7-2 B): decisions ToshiakiCatalogScreen's and ToshiakiThreadScreen's LaunchedEffects made inline, as plain functions with
 // table tests (CompatScreenDecisionsTest). Where the state lives and when the effects run did not change.
 
-/** The most catalog images image NG hashes in one pass. */
-internal const val TOSHIAKI_CATALOG_PHASH_CANDIDATE_LIMIT = 256
-
 /** The most catalog titles looked up from the thread heads in one pass (#32). */
 internal const val TOSHIAKI_CATALOG_TITLE_LOOKUP_LIMIT = 12
 
-/** The (thread id, image URL) pairs image NG hashes: each image once, in catalog order, at most [TOSHIAKI_CATALOG_PHASH_CANDIDATE_LIMIT]. */
+/**
+ * The (thread id, image URL) pairs image NG hashes: each image once, in catalog order, all of them. The limit on fetches
+ * is applied after the known hashes are found (`lookUpImagePhashes`).
+ */
 internal fun toshiakiCatalogPhashCandidates(items: List<CatalogItem>): List<Pair<String, String>> =
     items.mapNotNull { item -> toshiakiCatalogPhashRequestUrl(item)?.let { item.id to it } }
         .distinctBy { it.second }
-        .take(TOSHIAKI_CATALOG_PHASH_CANDIDATE_LIMIT)
-
-/** The stored hashes that are still valid, by thread id; [stored] is keyed by [classicImagePhashCachePreferenceKey]. */
-internal fun toshiakiCatalogCachedPhashes(candidates: List<Pair<String, String>>, stored: Map<String, String>): Map<String, String> =
-    candidates.mapNotNull { (itemId, url) ->
-        stored[classicImagePhashCachePreferenceKey(url)]?.takeIf(::isValidCompatImagePhash)?.let { itemId to it }
-    }.toMap()
 
 /** The threads whose shown title is only the reply count and that have no looked-up title yet, at most [TOSHIAKI_CATALOG_TITLE_LOOKUP_LIMIT]. */
 internal fun toshiakiCatalogTitleLookupCandidates(items: List<CatalogItem>, resolved: Map<String, String>): List<CatalogItem> =

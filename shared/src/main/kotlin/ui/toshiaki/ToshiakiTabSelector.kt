@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.ScaledTabCell
+import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.ui.unit.Density
 import androidx.compose.foundation.layout.widthIn
 
@@ -96,7 +98,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -520,7 +521,27 @@ internal suspend fun toshiakiNeighborPreviewVisiblePosts(
 }
 
 /** Identity holder so list-state keys do not compare whole post lists. */
-private class ToshiakiNeighborVisiblePosts(val posts: List<ClassicPostSnapshot>)
+/**
+ * What the next tab's list is filtered with. A list is shown only with the conditions it was made for: when one changes
+ * (an NG rule added, the AI hiding more posts, deleted posts turned off) the older list, which may show posts now hidden,
+ * is not drawn while the new one is made (re-audit: it stayed on screen until the new list was ready).
+ */
+internal data class ToshiakiNeighborFilter(
+    val tabKey: String,
+    val revision: Long?,
+    val showDeletedPosts: Boolean,
+    val ngEnabled: Boolean,
+    val ngRules: List<ClassicNgRule>,
+    val imagePhashes: Map<String, String>?,
+    val aiHiddenPostNos: Set<String>,
+    val imageNgPhashThreshold: Int,
+)
+
+/** The next tab's filtered list and the conditions it was made with. */
+internal class ToshiakiNeighborVisiblePosts(private val filter: ToshiakiNeighborFilter, private val posts: List<ClassicPostSnapshot>) {
+    /** The list when it was made with [now], else null (shown as loading). */
+    fun postsFor(now: ToshiakiNeighborFilter): List<ClassicPostSnapshot>? = posts.takeIf { filter == now }
+}
 
 /**
  * Adjacent-page surface used while the pager is being dragged.  It must use
@@ -556,19 +577,14 @@ internal fun ToshiakiThreadPagerNeighborPreview(
     var visiblePosts by remember(tab.key, snapshot?.revision) {
         mutableStateOf<ToshiakiNeighborVisiblePosts?>(null)
     }
-    LaunchedEffect(
-        tab.key,
-        snapshot?.revision,
-        showDeletedPosts,
-        ngEnabled,
-        ngRules,
-        imagePhashes,
-        aiHiddenPostNos,
-        imageNgPhashThreshold
-    ) {
+    val filter = ToshiakiNeighborFilter(
+        tab.key, snapshot?.revision, showDeletedPosts, ngEnabled, ngRules, imagePhashes, aiHiddenPostNos, imageNgPhashThreshold
+    )
+    LaunchedEffect(filter) {
         val posts = snapshot?.posts ?: return@LaunchedEffect
         val readyHashes = imagePhashes ?: return@LaunchedEffect
         visiblePosts = ToshiakiNeighborVisiblePosts(
+            filter,
             toshiakiNeighborPreviewVisiblePosts(
                 posts = posts,
                 tabKey = tab.key,
@@ -594,7 +610,7 @@ internal fun ToshiakiThreadPagerNeighborPreview(
         }
     }
     Column(modifier = modifier.background(palette.background)) {
-        val visible = visiblePosts
+        val visible = visiblePosts?.postsFor(filter)
         if (snapshot == null || visible == null || imagePhashes == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("読み込み中…", color = palette.uiPrimaryText)
@@ -613,7 +629,7 @@ internal fun ToshiakiThreadPagerNeighborPreview(
                 tab.scrollAnchor.fallbackIndex
             ) {
                 val scrollPosition = resolveCompatScrollPosition(
-                    snapshot.copy(posts = visible.posts),
+                    snapshot.copy(posts = visible),
                     tab.scrollAnchor
                 )
                 rememberLazyListState(
@@ -627,7 +643,7 @@ internal fun ToshiakiThreadPagerNeighborPreview(
                 // from postNo crashes during the catalog -> thread transition
                 // (#29); position keeps each rendered row unique while the
                 // post number remains the semantic identity everywhere else.
-                items(visible.posts, key = { "${it.postNo}:${it.position}" }) { post ->
+                items(visible, key = { "${it.postNo}:${it.position}" }) { post ->
                     ToshiakiPostRow(
                         post = post,
                         fontSize = fontSize,
@@ -655,6 +671,8 @@ internal fun ToshiakiTabSelector(
     threadContext: Boolean,
     onSelect: (ClassicTab) -> Unit,
     onClose: (ClassicTab) -> Unit,
+    /** タブの大きさ (design/designTabSelectorScale, shared by futacha and toshiaki); standard is the 60x40dp cell. */
+    scale: TabStripScale,
     modifier: Modifier = Modifier,
     onReply: () -> Unit = {},
     onCheckUpdates: () -> Unit = {},
@@ -676,8 +694,8 @@ internal fun ToshiakiTabSelector(
     val closeTab by rememberUpdatedState(onClose)
     val palette = LocalCompatibilityPalette.current
     val windowSize = LocalWindowInfo.current.containerSize
-    val previewWidthPx = with(LocalDensity.current) { 60.dp.roundToPx() }
-    val previewHeightPx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val previewWidthPx = with(LocalDensity.current) { scale.dp(TOSHIAKI_TAB_CELL_WIDTH_DP).roundToPx() }
+    val previewHeightPx = with(LocalDensity.current) { scale.dp(TOSHIAKI_TAB_CELL_HEIGHT_DP).roundToPx() }
 
     fun dispatchSelectorEffect(effect: ClassicSelectorActionEffect, tab: ClassicTab) {
         when (effect) {
@@ -699,6 +717,8 @@ internal fun ToshiakiTabSelector(
         ),
         tab = tab
     )
+    // A gesture outlives a composition: it calls the newest runLongTapAction, not the one of its first composition.
+    val latestRunLongTapAction by androidx.compose.runtime.rememberUpdatedState { tab: ClassicTab -> runLongTapAction(tab) }
 
     // aimg seq45: coming back from another screen recreated the row at the first tab, so the thread being read
     // could sit off screen. Bring the current tab into view whenever it is not (and only then).
@@ -722,7 +742,7 @@ internal fun ToshiakiTabSelector(
         state = selectorListState,
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(scale.dp(TOSHIAKI_TAB_CELL_HEIGHT_DP))
             .background(palette.chrome)
             // OVER selectors sit on top of the thread's media. Keep the
             // selector in the hit-test front as well as the draw front;
@@ -751,8 +771,8 @@ internal fun ToshiakiTabSelector(
             val transform = toshiakiSelectorCloseTransform(closeProgress)
             Box(
                 modifier = Modifier
-                    .width(60.dp)
-                    .height(40.dp)
+                    .width(scale.dp(TOSHIAKI_TAB_CELL_WIDTH_DP))
+                    .height(scale.dp(TOSHIAKI_TAB_CELL_HEIGHT_DP))
                     .zIndex(if (closing) 1f else 0f)
                     .graphicsLayer {
                         scaleX = if (closing) transform.scale else 1f
@@ -815,7 +835,7 @@ internal fun ToshiakiTabSelector(
                                 dragState = null
                                 when {
                                     armed -> closingTabKey = tab.key
-                                    endedInsideItem -> runLongTapAction(tab)
+                                    endedInsideItem -> latestRunLongTapAction(tab)
                                 }
                             },
                             onDragCancel = { dragState = null }
@@ -831,7 +851,7 @@ internal fun ToshiakiTabSelector(
                     }
                     .testTag("compat-selector-tab-${tab.key}")
             ) {
-                ToshiakiTabSelectorCell(tab, tab.key == currentTabKey, threadContext, privacyAlpha)
+                ToshiakiTabSelectorCell(tab, tab.key == currentTabKey, threadContext, scale, privacyAlpha)
             }
         }
     }
@@ -870,9 +890,10 @@ internal fun ToshiakiTabSelector(
                 Box(
                     Modifier.offset {
                         IntOffset(previewOffset.x, previewOffset.y)
-                    }.size(60.dp, 40.dp).testTag("compat-selector-drag-preview")
+                    }.size(scale.dp(TOSHIAKI_TAB_CELL_WIDTH_DP), scale.dp(TOSHIAKI_TAB_CELL_HEIGHT_DP))
+                        .testTag("compat-selector-drag-preview")
                 ) {
-                    ToshiakiTabSelectorCell(drag.tab, drag.tab.key == currentTabKey, threadContext, privacyAlpha)
+                    ToshiakiTabSelectorCell(drag.tab, drag.tab.key == currentTabKey, threadContext, scale, privacyAlpha)
                 }
             }
         } }
@@ -905,16 +926,24 @@ private val ToshiakiAccelerateDecelerateEasing = Easing { fraction ->
 }
 
 @Composable
-private fun ToshiakiTabSelectorCell(tab: ClassicTab, active: Boolean, threadContext: Boolean, privacyAlpha: Float = 1f) {
-    // The cell is a fixed 60x40dp picture with a 16dp title band.  With the
+private fun ToshiakiTabSelectorCell(
+    tab: ClassicTab, active: Boolean, threadContext: Boolean, scale: TabStripScale, privacyAlpha: Float = 1f
+) {
+    // The cell is a 60x40dp picture with a 16dp title band, drawn at the chosen tab size as a whole.  With the
     // system text size at its largest the labels outgrew the band and were
     // cut off (aimg 01a1ec77 seq16).  The title stays readable through the
     // semantics below, so the drawn labels keep their own size here.
-    val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+    ScaledTabCell(scale, systemFontScale = false) {
         ToshiakiTabSelectorCellContent(tab, active, threadContext, privacyAlpha)
     }
 }
+
+/** The tab cell at the standard size (reference app's selector). */
+internal const val TOSHIAKI_TAB_CELL_WIDTH_DP = 60f
+internal const val TOSHIAKI_TAB_CELL_HEIGHT_DP = 40f
+
+/** タブの大きさ: design/designTabSelectorScale. */
+internal const val TOSHIAKI_TAB_SELECTOR_SCALE_KEY = "designTabSelectorScale"
 
 @Composable
 private fun ToshiakiTabSelectorCellContent(tab: ClassicTab, active: Boolean, threadContext: Boolean, privacyAlpha: Float) {

@@ -55,6 +55,11 @@ class DeviceVideoEditorInstrumentedTest {
         runBlocking { models?.closeAndAwait() }
         modelDirectory.deleteRecursively()
     }
+    /** The node with [tag] once the frame on screen is drawn with the masks as they are now (the confirm waits for it). */
+    private fun shown(tag: String): SemanticsNodeInteraction {
+        rule.waitUntil(15_000) { rule.onAllNodesWithTag("video-editor-shown-older").fetchSemanticsNodes().isEmpty() }
+        return rule.onNodeWithTag(tag)
+    }
     private fun show(fixture: String = "portrait") {
         sourceFile.parentFile!!.mkdirs(); sourceFile.writeBytes(VideoEditFixtures.bytes(fixture))
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", sourceFile)
@@ -100,7 +105,11 @@ class DeviceVideoEditorInstrumentedTest {
     @Test fun deviceUriStreamsToEditorAndBlackVideoCanBeReviewed() {
         settings.value = MediaFeatureSettings(videoEditorEnabled = true); show()
         rule.onNodeWithTag("device-video-editor-menu").performClick()
-        rule.waitUntil(15_000) { rule.onAllNodesWithTag("video-editor-add").fetchSemanticsNodes().isNotEmpty() }
+        // A region is added only on the frame shown: the button is enabled once that frame is drawn.
+        rule.waitUntil(15_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasTestTag("video-editor-add") and androidx.compose.ui.test.isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithTag("video-editor-add").performScrollTo().performClick()
         rule.onNodeWithTag("video-region-controls").performScrollTo()
         rule.onNodeWithText("黒塗り").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
@@ -182,20 +191,20 @@ class DeviceVideoEditorInstrumentedTest {
         rule.onNodeWithTag("video-editor-export").assertIsNotEnabled()
         rule.onNodeWithTag("video-editor-region-2").performScrollTo().performClick()
         rule.onNodeWithTag("video-contour-margin").assertExists()
-        rule.onNodeWithTag("video-review-confirm").performScrollTo().performClick()
+        shown("video-review-confirm").performScrollTo().performClick()
         rule.onNodeWithTag("video-editor-export").assertIsEnabled()
         rule.onNodeWithTag("video-track-forward").performScrollTo().performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("video-review-confirm").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("video-editor-export").assertIsNotEnabled()
         rule.onNodeWithTag("video-contour-frame").performScrollTo().performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("video-editor-progress").fetchSemanticsNodes().isEmpty() }
-        rule.onNodeWithTag("video-review-confirm").performScrollTo().performClick()
+        shown("video-review-confirm").performScrollTo().performClick()
         rule.onNodeWithTag("video-contour-tool-erase").performScrollTo().performClick()
         rule.onNodeWithTag("video-editor-canvas").performTouchInput { click(center) }
         rule.onNodeWithTag("video-editor-export").assertIsNotEnabled()
         rule.onNodeWithTag("video-region-controls").performScrollTo()
         rule.onNodeWithText("黒塗り").performScrollTo().assertIsDisplayed().performClick().assertIsSelected()
-        rule.onNodeWithTag("video-review-confirm").performScrollTo().performClick()
+        shown("video-review-confirm").performScrollTo().performClick()
         rule.onNodeWithTag("video-editor-export").performClick()
         rule.waitUntil(60_000) { rule.onAllNodesWithTag("video-editor-save").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("video-editor-error").assertDoesNotExist()

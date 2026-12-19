@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.SavedTextFiles
 import com.valoser.futacha.shared.model.CatalogMode
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -33,6 +34,7 @@ import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.classic.ClassicWatchResult
 import com.valoser.futacha.shared.classic.ClassicWatcherRepository
+import com.valoser.futacha.shared.classic.found
 import kotlinx.coroutines.flow.map
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtBox
@@ -92,7 +94,7 @@ internal fun FutaberMainLayout(
     editDrafts: ((List<FutaberDraft>) -> List<FutaberDraft>) -> Unit,
     editFavorites: ((List<FutaberFavorite>) -> List<FutaberFavorite>) -> Unit,
     editFavoritesThen: ((List<FutaberFavorite>) -> List<FutaberFavorite>, () -> Unit) -> Unit,
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     externalWatcher: FutaberExternalWatcher?,
     favoriteViews: List<FutaberFavoriteView>,
     favorites: List<FutaberFavorite>,
@@ -430,7 +432,7 @@ internal fun FutaberMainLayout(
                             stateStore.updateHistory { futaberHistoryMarkAlive(it, board.id, thread.threadId, now) }
                         }
                         scope.launch {
-                            futaberNoteViewedThread(mediaServices?.store, preferences, board, thread.threadId, onArchiveReportEnqueued)
+                            futaberNoteViewedThread(mediaServices?.store, board, thread.threadId, onArchiveReportEnqueued)
                         }
                     },
                     onScrollSettled = { index, offset, postId, total ->
@@ -439,6 +441,7 @@ internal fun FutaberMainLayout(
                         // (A value that is already stored is not written again.)
                         editPreference(FutaberPreferenceKeys.SEEN) { stored ->
                             futaberSeenCountsAfterForBoard(stored, board, thread.threadId, total, viewedLastPostIds[openKey]?.takeIf { it.first == total }?.second)
+                                ?.let { com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(it, com.valoser.futacha.shared.classic.FUTABER_SEEN_DISPOSABLE) }
                         }
                         launchStore("save reading position") {
                             stateStore.updateHistoryScrollPositionImmediately(
@@ -499,7 +502,10 @@ internal fun FutaberMainLayout(
                         if (displaySettings.extSortByBoard) {
                             val boardIds = boards.map { it.id } + boards.map(::futaberStoredBoardId)
                             editPreference(FutaberPreferenceKeys.CATALOG_SORT_BY_BOARD) { stored ->
-                                futaberSortByBoardAfter(stored, board.id, mode, boardIds, futaberStoredBoardId(board))
+                                com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(
+                                    futaberSortByBoardAfter(stored, board.id, mode, boardIds, futaberStoredBoardId(board)),
+                                    com.valoser.futacha.shared.classic.FUTABER_SORT_BY_BOARD_DISPOSABLE,
+                                )
                             }
                         } else writePreference(FutaberPreferenceKeys.CATALOG_SORT, mode.name)
                     },
@@ -621,12 +627,21 @@ internal fun FutaberMainLayout(
                             }
                         },
                         onRemoveNotification = { result ->
+                            // The shown result itself (address and when it was found): a result found again since stays.
                             if (externalWatcher?.results != null) externalWatcher.remove(result)
-                            else launchStore("remove a patrol result") { watcher?.delete(result.history.canonicalUrl) }
+                            else launchStore("remove a patrol result") {
+                                watcher?.deleteEachFound(listOf(result.found), Clock.System.now().toEpochMilliseconds())
+                            }
                         },
                         onClearNotifications = {
                             if (externalWatcher?.results != null) externalWatcher.clear()
-                            else launchStore("clear the patrol results") { watcher?.deleteAll() }
+                            else {
+                                // The results shown, and no more.
+                                val shown = watchResults.map { it.found }
+                                launchStore("clear the patrol results") {
+                                    watcher?.deleteEachFound(shown, Clock.System.now().toEpochMilliseconds())
+                                }
+                            }
                         },
                         onOpenWatcherManager = { watcherOpen = true },
                         favorites = favoriteViews,
@@ -757,10 +772,12 @@ internal fun FutaberMainLayout(
                             onSent = { posted ->
                                 // What was typed names a new thread until the thread itself is read.
                                 val sentSubject = postSubject
+                                SavedTextFiles.forget(postSubject, postComment) // sent: long texts kept apart for the saved state go
                                 postSubject = ""
                                 postComment = ""
                                 postAttachment.clear()
                                 editDrafts { futaberDiscardDraft(it, target, boards) }
+                                futaberWithdrawSharedDraft(mediaServices?.store, target, boards)
                                 postTarget = null
                                 when (target) {
                                     is FutaberPostTarget.Reply -> threadRefreshSignal += 1

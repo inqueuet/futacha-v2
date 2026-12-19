@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -69,7 +71,7 @@ internal data class FutaberPostAction(
 
 /** The post's text as plain lines, for the clipboard. */
 internal fun futaberPostPlainText(post: com.valoser.futacha.shared.model.Post): String =
-    com.valoser.futacha.shared.parser.messageHtmlToPlainText(post.messageHtml)
+    com.valoser.futacha.shared.parser.messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
 
 // ---- The measurements of the original's action sheet (iPhone SE 3, P/out-press/60-01-sheet.txt) ----
 

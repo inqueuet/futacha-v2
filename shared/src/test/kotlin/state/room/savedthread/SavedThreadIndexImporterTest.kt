@@ -53,11 +53,14 @@ class SavedThreadIndexImporterTest {
     )
 
     /** A mover that takes the index files out, as the real one moves them aside. */
-    private val mover = HistorySourceMover { number ->
-        moved += number
-        runBlocking {
-            files.delete(index)
-            files.delete("$index.backup")
+    private val mover = object : HistorySourceMover {
+        override suspend fun moveAside(creationNumber: String) {
+            val number = creationNumber
+            moved += number
+            runBlocking {
+                files.delete(index)
+                files.delete("$index.backup")
+            }
         }
     }
 
@@ -80,7 +83,7 @@ class SavedThreadIndexImporterTest {
     /** index.json as today's writer leaves it. */
     private suspend fun seed(vararg threads: SavedThread) {
         val repository = repository()
-        threads.forEach { repository.addThreadToIndex(it).getOrThrow() }
+        threads.forEach { repository.addThreadToIndex(it, startedAtMillis = Long.MAX_VALUE).getOrThrow() }
     }
 
     private suspend fun writeIndex(path: String, value: SavedThreadIndex) {

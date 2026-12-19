@@ -19,7 +19,7 @@ class SavedThreadHistoryThumbnailSupportTest {
         val fs = InMemoryFileSystem()
         val repo = SavedThreadRepository(fs, "history")
         val saved = saved("b", "generation-new")
-        repo.addThreadToIndex(saved).getOrThrow()
+        repo.addThreadToIndex(saved, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fs.writeBytes("history/generation-new/thumb/1.jpg", byteArrayOf(1)).getOrThrow()
         assertEquals("/virtual/history/generation-new/thumb/1.jpg", repo.historyThumbnailPath("123", "b", boardUrl))
         fs.delete("history/generation-new/thumb/1.jpg").getOrThrow()
@@ -30,7 +30,7 @@ class SavedThreadHistoryThumbnailSupportTest {
     fun matchesDifferentModeBoardIdsOnlyAfterVerifyingBoardUrl() = runBlocking {
         val fs = InMemoryFileSystem()
         val repo = SavedThreadRepository(fs, "history")
-        repo.addThreadToIndex(saved("legacy-id", "generation")).getOrThrow()
+        repo.addThreadToIndex(saved("legacy-id", "generation"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fs.writeBytes("history/generation/thumb/1.jpg", byteArrayOf(1)).getOrThrow()
         val metadata = SavedThreadMetadata(
             threadId = "123", boardId = "legacy-id", boardName = "b", boardUrl = "https://may.2chan.net/b/",
@@ -46,7 +46,7 @@ class SavedThreadHistoryThumbnailSupportTest {
     fun missingIndexOrThumbnailNeverInventsALocalPath() = runBlocking {
         val repo = SavedThreadRepository(InMemoryFileSystem(), "history")
         assertNull(repo.historyThumbnailPath("123", "b", boardUrl))
-        repo.addThreadToIndex(saved("b", "generation").copy(thumbnailPath = null)).getOrThrow()
+        repo.addThreadToIndex(saved("b", "generation").copy(thumbnailPath = null), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertNull(repo.historyThumbnailPath("123", "b", boardUrl))
     }
 
@@ -55,7 +55,7 @@ class SavedThreadHistoryThumbnailSupportTest {
         val fs = InMemoryFileSystem()
         val repo = SavedThreadRepository(fs, "history")
         fs.writeBytes("history/secret.jpg", byteArrayOf(1)).getOrThrow()
-        repo.addThreadToIndex(saved("b", "generation").copy(thumbnailPath = "../secret.jpg")).getOrThrow()
+        repo.addThreadToIndex(saved("b", "generation").copy(thumbnailPath = "../secret.jpg"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertNull(repo.historyThumbnailPath("123", "b", boardUrl))
     }
 
@@ -78,7 +78,7 @@ class SavedThreadHistoryThumbnailSupportTest {
             title = "title", storageId = generation, savedAt = 1, expiresAtLabel = null,
             posts = listOf(post), totalSize = 1
         )
-        repo.addThreadToIndex(saved("aimoge-news", generation).copy(threadId = threadId, thumbnailPath = null)).getOrThrow()
+        repo.addThreadToIndex(saved("aimoge-news", generation).copy(threadId = threadId, thumbnailPath = null), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fs.writeBytes("history/$generation/$local", byteArrayOf(1)).getOrThrow()
         fs.writeString("history/$generation/metadata.json", Json.encodeToString(metadata)).getOrThrow()
 
@@ -92,7 +92,7 @@ class SavedThreadHistoryThumbnailSupportTest {
         val olderGeneration = "generation-with-missing-thumb"
         repo.addThreadToIndex(saved("aimoge-news", olderGeneration).copy(
             threadId = threadId, thumbnailPath = "news/thumb/missing.jpg", savedAt = 2
-        )).getOrThrow()
+        ), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fs.writeString("history/$olderGeneration/metadata.json", Json.encodeToString(metadata.copy(
             storageId = olderGeneration, savedAt = 2, posts = listOf(post.copy(localThumbnailPath = "news/thumb/missing.jpg"))
         ))).getOrThrow()

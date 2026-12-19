@@ -192,6 +192,7 @@ class FutachaThreadScreenRegressionTest {
     @Test
     fun theNewerOfTheSavedCopyAndTheSharedSnapshotWins() {
         fun candidate(label: String, at: Long) = OfflineThreadPageCandidate(
+            savedFileByOriginalUrl = emptyMap(),
             page = ThreadPage(
                 threadId = label,
                 boardTitle = null,
@@ -209,29 +210,50 @@ class FutachaThreadScreenRegressionTest {
         assertNull(chooseNewestOfflineThreadPage(null, null))
     }
 
-    // 監査M18（2026-10-14）：共有のスナップショットの方が新しくても、自動保存のコピーにある画像（端末内のファイル）は使う。
+    // A newer shared snapshot shows the saved copy's files for the addresses it still has (every file of a post), and
+    // nothing from the older save where the newer copy has no picture (a post deleted since).
     @Test
-    fun aNewerSharedSnapshotKeepsTheSavedCopysLocalPictures() {
-        fun post(id: String, image: String?, thumb: String?, body: String = "本文$id") = com.valoser.futacha.shared.model.Post(
+    fun aNewerSharedSnapshotTakesTheSavedFilesOnlyForTheAddressesItShows() {
+        fun post(id: String, image: String?, thumb: String?, body: String = "本文$id", deleted: Boolean = false,
+                 attachments: List<com.valoser.futacha.shared.model.PostAttachment> = emptyList()) = com.valoser.futacha.shared.model.Post(
             id = id, author = null, subject = null, timestamp = "", posterId = null, messageHtml = body,
-            imageUrl = image, thumbnailUrl = thumb, isDeleted = false, saidaneLabel = null, quoteReferences = emptyList()
+            imageUrl = image, thumbnailUrl = thumb, isDeleted = deleted, saidaneLabel = null, quoteReferences = emptyList(),
+            attachments = attachments
         )
-        fun candidate(at: Long, vararg posts: com.valoser.futacha.shared.model.Post) = OfflineThreadPageCandidate(
-            page = ThreadPage(threadId = "1", boardTitle = null, expiresAtLabel = null, deletedNotice = null, posts = posts.toList()),
-            storedAtEpochMillis = at
+        fun page(vararg posts: com.valoser.futacha.shared.model.Post) =
+            ThreadPage(threadId = "1", boardTitle = null, expiresAtLabel = null, deletedNotice = null, posts = posts.toList())
+        val web = "https://may.2chan.net/b"
+        val saved = OfflineThreadPageCandidate(
+            page = page(post("1", "file:///saved/1.jpg", "file:///saved/1s.jpg"), post("4", "file:///saved/4.jpg", null)),
+            storedAtEpochMillis = 100,
+            savedFileByOriginalUrl = mapOf(
+                "$web/src/1.jpg" to "file:///saved/1.jpg", "$web/thumb/1s.jpg" to "file:///saved/1s.jpg",
+                "$web/src/4.jpg" to "file:///saved/4.jpg",
+                "$web/src/5b.png" to "file:///saved/5b.png", "$web/src/5c.mp4" to "file:///saved/5c.mp4"
+            )
         )
-        val saved = candidate(100, post("1", "file:///saved/1.jpg", "file:///saved/1s.jpg"), post("2", null, null))
-        val shared = candidate(
-            200,
-            post("1", "https://may.2chan.net/b/src/1.jpg", "https://may.2chan.net/b/thumb/1s.jpg", body = "新しい本文"),
-            post("2", null, null),
-            post("3", "https://may.2chan.net/b/src/3.jpg", null)
+        val shared = OfflineThreadPageCandidate(
+            page = page(
+                post("1", "$web/src/1.jpg", "$web/thumb/1s.jpg", body = "新しい本文"),
+                post("2", null, null),
+                post("3", "$web/src/3.jpg", null),
+                post("4", null, null, body = "削除されました", deleted = true),
+                post("5", "$web/src/5a.png", null, attachments = listOf(
+                    com.valoser.futacha.shared.model.PostAttachment("$web/src/5a.png"),
+                    com.valoser.futacha.shared.model.PostAttachment("$web/src/5b.png"),
+                    com.valoser.futacha.shared.model.PostAttachment("$web/src/5c.mp4")
+                ))
+            ),
+            storedAtEpochMillis = 200,
+            savedFileByOriginalUrl = emptyMap()
         )
         val shown = chooseNewestOfflineThreadPage(saved, shared)!!
         assertEquals("新しい本文", shown.posts[0].messageHtml)
         assertEquals("file:///saved/1.jpg", shown.posts[0].imageUrl)
         assertEquals("file:///saved/1s.jpg", shown.posts[0].thumbnailUrl)
-        assertEquals("https://may.2chan.net/b/src/3.jpg", shown.posts[2].imageUrl)
-        assertEquals(3, shown.posts.size)
+        assertEquals("$web/src/3.jpg", shown.posts[2].imageUrl)
+        assertEquals(null, shown.posts[3].imageUrl, "a post deleted since gets no picture back from the older save")
+        assertEquals(listOf("$web/src/5a.png", "file:///saved/5b.png", "file:///saved/5c.mp4"), shown.posts[4].attachments.map { it.url })
+        assertEquals(5, shown.posts.size)
     }
 }

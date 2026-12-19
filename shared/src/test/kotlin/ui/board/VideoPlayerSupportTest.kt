@@ -6,14 +6,15 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VideoPlayerSupportTest {
-    /** Audit 63: a decoder retry of a paused video stays paused even with auto-play on. */
+    /** A decoder retry of a paused video stays paused even with auto-play on; auto-play applies to a first start only. */
     @Test
     fun softwareDecoderRetryKeepsThePausedState() {
-        assertFalse(resolveVideoPlayWhenReady(editing = false, autoPlay = true, retryWasPlaying = false))
-        assertTrue(resolveVideoPlayWhenReady(editing = false, autoPlay = false, retryWasPlaying = true))
-        assertTrue(resolveVideoPlayWhenReady(editing = false, autoPlay = true, retryWasPlaying = null))
-        assertFalse(resolveVideoPlayWhenReady(editing = false, autoPlay = false, retryWasPlaying = null))
-        assertTrue(resolveVideoPlayWhenReady(editing = true, autoPlay = false, retryWasPlaying = false))
+        fun plays(autoPlay: Boolean, retryWasPlaying: Boolean?) =
+            videoStartOf(null, retryWasPlaying?.let { 1_000L }, retryWasPlaying, autoPlay, screenShown = true).playWhenReady
+        assertFalse(plays(autoPlay = true, retryWasPlaying = false))
+        assertTrue(plays(autoPlay = false, retryWasPlaying = true))
+        assertTrue(plays(autoPlay = true, retryWasPlaying = null))
+        assertFalse(plays(autoPlay = false, retryWasPlaying = null))
     }
 
     @Test
@@ -149,8 +150,8 @@ class VideoPlayerSupportTest {
 
     @Test
     fun resolveReadyVideoPlayerState_and_normalizeVolume_match_expected_behavior() {
-        assertEquals(VideoPlayerState.Ready, resolveReadyVideoPlayerState(true))
-        assertEquals(VideoPlayerState.Idle, resolveReadyVideoPlayerState(false))
+        assertEquals(VideoPlayerState.Ready, videoPlayerStateOf(androidx.media3.common.Player.STATE_READY, true))
+        assertEquals(VideoPlayerState.Idle, videoPlayerStateOf(androidx.media3.common.Player.STATE_READY, false))
 
         assertEquals(0f, normalizeVideoPlayerVolume(0.8f, isMuted = true))
         assertEquals(0f, normalizeVideoPlayerVolume(-1f, isMuted = false))
@@ -232,5 +233,27 @@ class VideoPlayerSupportTest {
         assertTrue("v.loop=false;" in buildWebVideoSyncJavaScript(resolveVideoPlayerWebSyncState(0.5f, false, true)))
         assertTrue("v.play()" in buildWebVideoStartJavaScript(loop = false, autoPlay = true))
         assertFalse("v.play()" in buildWebVideoStartJavaScript(loop = true, autoPlay = false))
+    }
+
+    /**
+     * The state is the same whatever order the playback state and the playing flag change in: a playing video that
+     * runs out of buffer is Buffering, not Idle, and an error's idle changes nothing (the error callback tells it).
+     * Before, the playing flag's own callback came after the buffering one and said Idle.
+     */
+    @Test
+    fun aStateReadTogetherDoesNotDependOnTheOrderOfItsChanges() {
+        val player = androidx.media3.common.Player::class.java
+        val states = listOf("STATE_IDLE", "STATE_BUFFERING", "STATE_READY", "STATE_ENDED").map { player.getField(it).getInt(null) }
+        for (state in states) for (playing in listOf(true, false)) {
+            val expected = when (state) {
+                androidx.media3.common.Player.STATE_BUFFERING -> VideoPlayerState.Buffering
+                androidx.media3.common.Player.STATE_READY -> if (playing) VideoPlayerState.Ready else VideoPlayerState.Idle
+                androidx.media3.common.Player.STATE_ENDED -> VideoPlayerState.Idle
+                else -> null
+            }
+            assertEquals(expected, videoPlayerStateOf(state, playing), "$state $playing")
+        }
+        // Playing, then out of buffer: the batch is BUFFERING with isPlaying false, in either order.
+        assertEquals(VideoPlayerState.Buffering, videoPlayerStateOf(androidx.media3.common.Player.STATE_BUFFERING, false))
     }
 }

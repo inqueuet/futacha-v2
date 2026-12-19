@@ -175,7 +175,7 @@ class WatchCrossVersionTest {
 
     @Test
     fun commandsCrossInBothDirections() {
-        for (type in WatchCommandType.entries) {
+        for (type in WatchCommandType.entries.filter { it.readByEveryPhone }) {
             val sent = WatchCommand(type, "may-b", "https://may.2chan.net/b/", "1", "c-$type", WATCH_PROTOCOL_VERSION)
             val old = json.decodeFromString(Phase10Command.serializer(), json.encodeToString(WatchCommand.serializer(), sent))
             assertEquals(type.name, old.type.name)
@@ -184,6 +184,6 @@ class WatchCrossVersionTest {
             val back = json.decodeFromString(WatchCommand.serializer(), json.encodeToString(Phase10Command.serializer(), old))
             assertEquals(sent, back)
         }
-        assertEquals(WatchCommandType.entries.map { it.name }, Phase10CommandType.entries.map { it.name })
+        assertEquals(WatchCommandType.entries.filter { it.readByEveryPhone }.map { it.name }, Phase10CommandType.entries.map { it.name })
     }
 }

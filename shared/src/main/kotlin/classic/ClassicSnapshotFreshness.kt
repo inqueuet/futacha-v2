@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+
 internal fun classicCatalogCachedAtForSession(
     snapshotRevision: Long,
     fetchedAtEpochMillis: Long,
@@ -116,6 +119,6 @@ internal fun keepSeenRemovedCompatContent(
 }
 
 private fun ClassicPostSnapshot.hasOnlyDeletionNotice(): Boolean {
-    val text = messageHtml.toCompatPlainText().trim()
+    val text = postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText().trim()
     return text.isBlank() || com.valoser.futacha.shared.model.PostDeletionKind.entries.any { it.notice == text }
 }

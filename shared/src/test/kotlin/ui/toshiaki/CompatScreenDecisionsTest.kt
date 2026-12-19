@@ -34,11 +34,13 @@ class CompatScreenDecisionsTest {
         )
     }
 
-    @Test fun phashCandidatesStopAt256() {
+    @Test fun everyThreadIsAPhashCandidateAndOnly256AreFetched() = kotlinx.coroutines.runBlocking {
         val items = (1..300).map { item("$it", full = "https://img.2chan.net/b/src/$it.jpg") }
         val candidates = toshiakiCatalogPhashCandidates(items)
-        assertEquals(256, candidates.size)
-        assertEquals("256", candidates.last().first)
+        assertEquals(300, candidates.size)
+        val lookups = lookUpImagePhashes(candidates, { emptyMap() })
+        assertEquals(256, lookups.toFetch.size)
+        assertEquals("256", lookups.toFetch.last().first)
     }
 
     @Test fun onlyValidStoredHashesCount() {
@@ -49,7 +51,8 @@ class CompatScreenDecisionsTest {
             classicImagePhashCachePreferenceKey(" https://a/3.jpg ") to "FEDCBA9876543210", // the key trims the URL
             classicImagePhashCachePreferenceKey("https://a/4.jpg") to "0123456789abcdeg",
         )
-        assertEquals(mapOf("1" to "0123456789abcdef", "3" to "FEDCBA9876543210"), toshiakiCatalogCachedPhashes(candidates, stored))
+        val known = kotlinx.coroutines.runBlocking { lookUpImagePhashes(candidates, { keys -> stored.filterKeys { it in keys } }).known }
+        assertEquals(mapOf("1" to "0123456789abcdef", "3" to "FEDCBA9876543210"), known)
     }
 
     @Test fun titleLookupTakesReplyCountTitlesNotYetLookedUp() {

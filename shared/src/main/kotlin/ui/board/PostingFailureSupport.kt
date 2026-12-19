@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.site.boardSiteOf
 import com.valoser.futacha.shared.network.aimoge.aimogeApiException
@@ -22,13 +23,13 @@ internal fun buildPostingAwareFailureMessage(
     fallbackDetail: String? = null
 ): String {
     if (error.message?.contains(com.valoser.futacha.shared.network.HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED) == true) {
-        return error.message.orEmpty().take(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
+        return error.message.orEmpty().cutText(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
     }
     val detail = error.message
-        ?.take(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
+        ?.cutText(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
         ?.trim()
         .takeUnless { it.isNullOrEmpty() }
-        ?: fallbackDetail.orEmpty().take(POSTING_FAILURE_UI_DETAIL_MAX_CHARS).trim()
+        ?: fallbackDetail.orEmpty().cutText(POSTING_FAILURE_UI_DETAIL_MAX_CHARS).trim()
     if (detail.isEmpty()) {
         return failurePrefix
     }
@@ -43,11 +44,13 @@ internal fun buildPostingAwareFailureMessage(
 }
 
 internal fun shouldOfferCookieManagerForPostingFailure(error: Throwable, boardUrl: String? = null): Boolean {
+    // A post whose result is not known was not refused: nothing to set right in the cookies.
+    if (postFailureOf(error) is PostFailure.Unknown) return false
     // あいもげ has no Futaba cookies: its failures never lead to the cookie screen, whatever words they use (AM-B4).
     if (error.aimogeApiException() != null) return false
     if (boardUrl != null && boardSiteOf(boardUrl) == BoardSite.AIMOGE) return false
     val detail = error.message
-        ?.take(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
+        ?.cutText(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
         ?.trim()
         .orEmpty()
     if (detail.isEmpty()) {
@@ -65,6 +68,11 @@ internal suspend fun showPostingFailureSnackbar(
     error: Throwable,
     onOpenCookieManager: (() -> Unit)?
 ) {
+    // A post whose result is not known decides whether the person sends again: it stays until they close it.
+    if (postFailureOf(error) is PostFailure.Unknown) {
+        val _ = snackbarHostState.showSnackbar(message = message, withDismissAction = true, duration = SnackbarDuration.Long)
+        return
+    }
     if (onOpenCookieManager == null || !shouldOfferCookieManagerForPostingFailure(error)) {
         snackbarHostState.showSnackbar(message)
         return

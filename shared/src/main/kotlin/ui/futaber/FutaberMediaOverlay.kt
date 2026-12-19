@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -84,7 +85,7 @@ internal fun FutaberMediaOverlay(
     // The picture the viewer showed when its "画像一覧" was pressed: the list shows it (scrolled to it when it is not on screen).
     var galleryFocus by remember { mutableStateOf<Int?>(null) }
     var viewerIndex by rememberSaveable { mutableStateOf<Int?>(null) }
-    var viewerPostNo by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewerPostNo by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     var toolbarEditorOpen by rememberSaveable { mutableStateOf(false) }
     var toolbarRevision by rememberSaveable { mutableLongStateOf(0L) }
     // Shared settings pages opened from the overflow menus ("viewer", pages they lead to, "help").

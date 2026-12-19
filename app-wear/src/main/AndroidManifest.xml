@@ -75,6 +75,7 @@
                 <data android:scheme="wear" android:host="*" />
                 <data android:path="/futacha/phone_status" />
                 <data android:path="/futacha/watch_alert" />
+                <data android:path="/futacha/titles_hidden" />
             </intent-filter>
         </service>
 

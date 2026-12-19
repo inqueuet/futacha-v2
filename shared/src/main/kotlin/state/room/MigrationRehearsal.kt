@@ -83,7 +83,7 @@ class MigrationRehearsal(
         listOf("", "-journal", "-wal", "-shm").forEach { File(partial.path + it).delete() }
         val required = PreRoomCopy.requiredBytes(source)
         copyDirectory.mkdirs()
-        check(PreRoomCopy.hasSpace(copyDirectory, required)) { "not enough space for the copy ($required bytes)" }
+        check(PreRoomCopy.hasSpace(context, copyDirectory, required)) { "not enough space for the copy ($required bytes)" }
         PreRoomCopy.copyKeepingRowids(source, partial)
         // On a device the default journal mode is TRUNCATE, so the closed copy keeps an empty -journal beside it (12-S0,
         // the real device; Robolectric deletes it). An empty one is dropped; a non-empty one means the copy did not close.

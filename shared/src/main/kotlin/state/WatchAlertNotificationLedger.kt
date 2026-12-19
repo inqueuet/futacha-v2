@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.cutText
+
 
 data class WatchAlertNotificationLedgerEntry(
     val key: String,
@@ -48,15 +50,16 @@ object WatchAlertNotificationLedger {
         legacyKeys: Set<String> = emptySet()
     ): List<WatchAlertNotificationLedgerEntry> {
         if (!serializedEntries.isNullOrBlank()) {
+            // Whole lines only: a line cut at the limit would read as a different, shorter key.
             return serializedEntries
-                .take(MAX_SERIALIZED_CHARS)
+                .wholeLinesWithin(MAX_SERIALIZED_CHARS)
                 .lineSequence()
                 .take(MAX_PARSED_ENTRIES)
                 .mapNotNull { line ->
                     val timestamp = line.substringBefore('\t').toLongOrNull() ?: return@mapNotNull null
+                    // A key is never cut (a cut one is another alert's key): one over the limit is left out.
                     val key = line.substringAfter('\t', missingDelimiterValue = "")
-                        .take(MAX_KEY_CHARS)
-                        .takeIf { it.isNotBlank() }
+                        .takeIf { it.isNotBlank() && it.length <= MAX_KEY_CHARS }
                         ?: return@mapNotNull null
                     WatchAlertNotificationLedgerEntry(key, timestamp)
                 }
@@ -66,9 +69,9 @@ object WatchAlertNotificationLedger {
         return legacyKeys
             .asSequence()
             .take(MAX_PARSED_ENTRIES)
-            .filter(String::isNotBlank)
+            .filter { it.isNotBlank() && it.length <= MAX_KEY_CHARS }
             .distinct()
-            .map { key -> WatchAlertNotificationLedgerEntry(key.take(MAX_KEY_CHARS), 0L) }
+            .map { key -> WatchAlertNotificationLedgerEntry(key, 0L) }
             .toList()
     }
 
@@ -96,7 +99,8 @@ object WatchAlertNotificationLedger {
         var retainedChars = 0
         val retainedNewestFirst = buildList {
             for (entry in entries.asReversed()) {
-                val line = "${entry.notifiedAtEpochMillis}\t${entry.key.take(MAX_KEY_CHARS)}"
+                if (entry.key.length > MAX_KEY_CHARS) continue // never cut: a cut key is another alert's
+                val line = "${entry.notifiedAtEpochMillis}\t${entry.key}"
                 val separatorChars = if (isEmpty()) 0 else 1
                 if (line.length + separatorChars > MAX_SERIALIZED_CHARS - retainedChars) continue
                 add(line)
@@ -105,6 +109,13 @@ object WatchAlertNotificationLedger {
         }
         return retainedNewestFirst.asReversed().joinToString("\n")
     }
+}
+
+/** The longest text up to [maxChars] that ends at a line's end (no line is cut). */
+private fun String.wholeLinesWithin(maxChars: Int): String {
+    if (length <= maxChars) return this
+    val end = lastIndexOf('\n', maxChars)
+    return if (end < 0) "" else substring(0, end)
 }
 
 data class CatalogWatchAlertMatch(
@@ -119,4 +130,42 @@ data class CatalogWatchAlertMatch(
 ) {
     val identityKey: String
         get() = "${boardId.ifBlank { boardUrl }}::$threadId"
+
+    companion object {
+        const val THREAD_ID_MAX_CHARS = 128
+        const val BOARD_ID_MAX_CHARS = 256
+        const val BOARD_NAME_MAX_CHARS = 256
+        const val TITLE_MAX_CHARS = 1_000
+        const val URL_MAX_CHARS = 8_192
+
+        /**
+         * The one way an alert is made from what the phone found. An id or a URL is never cut (2026-12-15: a cut one
+         * named another thread or board, and the watch opened it): one over its limit refuses the alert, and an image
+         * address over it leaves the image out. Only the title and the board name, shown, are cut (never inside a
+         * character).
+         */
+        fun of(
+            threadId: String,
+            boardId: String,
+            boardName: String,
+            boardUrl: String,
+            title: String,
+            titleImageUrl: String,
+            replyCount: Int,
+            detectedAtEpochMillis: Long,
+        ): CatalogWatchAlertMatch? {
+            if (threadId.isBlank() || threadId.length > THREAD_ID_MAX_CHARS) return null
+            if (boardId.length > BOARD_ID_MAX_CHARS || boardUrl.length > URL_MAX_CHARS) return null
+            return CatalogWatchAlertMatch(
+                threadId = threadId,
+                boardId = boardId,
+                boardName = boardName.cutText(BOARD_NAME_MAX_CHARS),
+                boardUrl = boardUrl,
+                title = title.cutText(TITLE_MAX_CHARS),
+                titleImageUrl = titleImageUrl.takeIf { it.length <= URL_MAX_CHARS }.orEmpty(),
+                replyCount = replyCount,
+                detectedAtEpochMillis = detectedAtEpochMillis,
+            )
+        }
+    }
 }

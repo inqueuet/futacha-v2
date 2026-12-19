@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import android.app.Application
@@ -14,7 +15,6 @@ import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.StrictMode
-import androidx.work.WorkManager
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.compat.AndroidExperienceProfileStore
 import com.valoser.futacha.compat.AndroidModeSwitchCoordinator
@@ -31,7 +31,6 @@ import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.ui.board.AndroidVideoPlaybackCache
-import com.valoser.futacha.shared.version.initializeVersionCheckerContext
 import kotlinx.coroutines.CoroutineScope
 import com.valoser.futacha.shared.util.finishInterruptedWrites
 import kotlinx.coroutines.Dispatchers
@@ -194,11 +193,18 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
     }
 
     override fun onCreate() {
+        // Before anything can make a WebView: the saved-HTML process keeps a WebView data folder of its own (two
+        // processes on one folder is refused by WebView, and another app's page gets none of the app's cookies).
+        val processSuffix = savedHtmlWebViewSuffix(packageName, currentProcessName())
+        if (processSuffix != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            android.webkit.WebView.setDataDirectorySuffix(processSuffix)
+        }
         // The shared module's bundled files (licenses, tutorial image) are read from the assets through this.
         com.valoser.futacha.shared.util.SharedResourceFiles.install(this)
         com.valoser.futacha.shared.ui.initializeFutachaPointerDispatch()
         // Read once for every use below (audit 69: it was read twice, also in the light AI process).
-        val versionName = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+        // The build's own constant: no PackageManager query on the main thread at every start.
+        val versionName = BuildConfig.VERSION_NAME
         // あいもげ clients made by screens get no version; they send this one (they sent "futacha/unknown").
         com.valoser.futacha.shared.network.aimoge.AimogeAppVersion.value = versionName
         super.onCreate()
@@ -216,6 +222,11 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         com.valoser.futacha.shared.site.AimogeAvailability.unverifiedDelEnabled = true
         // The shared module's application-context holders, in every process (12-6: handed over by Hilt).
         platformContextInstallsProvider.get().installAll()
+        if (processSuffix != null) {
+            // The saved-HTML process opens no setting of the app's, not even the mode's (SavedHtmlProcessTest).
+            configureDebugStrictMode()
+            return
+        }
         experienceProfileStore = experienceProfileStoreProvider.get()
         registerActivityLifecycleCallbacks(MainActivityStartTracker(startedMainActivitiesValue))
         if (isLightweightWorkerProcess()) {
@@ -223,6 +234,9 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
             configureDebugStrictMode()
             return
         }
+        // The whole of a long draft saved with the screen's state (never cut): an app-private, no-backup folder. The path is
+        // made without touching the disk (noBackupFilesDir would make the folder on the main thread at every start).
+        com.valoser.futacha.shared.util.SavedTextFiles.install(java.io.File(applicationInfo.dataDir, "no_backup/saved-texts"))
         // 11-6 (S-3): the launcher's "読み上げの続き" shortcut follows the reader in every mode.
         ReadAloudContinueShortcuts.install(this)
         // 11-8: fetching the AI editors' runtime (:feature_ai) from Play when this build does not carry it.
@@ -238,7 +252,7 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         // debug-policy bookkeeping cost.  Install the same diagnostics after
         // the startup window so it cannot turn a cold start into a frame stall.
         applicationScope.launch {
-            val _ = runCatching { com.valoser.futacha.shared.network.aimoge.AimogeAuthRegistry.auth?.discardExpired() }
+            val _ = runSuspendCatchingPreservingCancellation { com.valoser.futacha.shared.network.aimoge.AimogeAuthRegistry.auth?.discardExpired() }
         }
         if (strictModeFromStartRequested()) {
             // The device check of startup reads (tools/dev/strict-start.sh) asks for it from the very start.
@@ -251,7 +265,6 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                 }
             }
         }
-        initializeVersionCheckerContext(applicationContext)
         // SimpleCache scans and exclusively locks its index. Warm that process-wide
         // owner off-main so opening the first video keeps the existing interaction feel.
         applicationScope.launch {
@@ -277,8 +290,24 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         applicationScope.launch {
             appStateStore.appLockPasswordHash.collect { hash ->
                 ReadAloudContinueShortcuts.setTitleHidden(this@FutachaApplication, hidden = hash != null)
-                // P12-14: the save's progress notification likewise.
-                com.valoser.futacha.shared.service.AndroidThreadSaveForegroundService.detailsHidden = hash != null
+                // P12-14: the save's progress notification and the read-aloud media controls likewise.
+                com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(hash != null)
+                // Watch-word alerts posted before the lock was set (or by a run before this start) lose their titles too.
+                if (hash != null) launch(Dispatchers.IO) {
+                    val done = WatchAlertNotifier(this@FutachaApplication, detailsHidden = {
+                        com.valoser.futacha.shared.service.TitlesOutsideTheApp.hidden.value
+                    }).hideShownDetails()
+                    if (done.reposted > 0 || done.removed > 0) {
+                        com.valoser.futacha.shared.util.Logger.i("FutachaApplication", "Watch alerts now without titles: ${done.reposted}, removed: ${done.removed}")
+                    }
+                    if (done.listUnreadable) {
+                        com.valoser.futacha.shared.util.Logger.w("FutachaApplication", "The shown watch alerts could not be listed; earlier ones may keep their titles")
+                    }
+                }
+                // The watch's own alerts too: it is told, and makes those it shows count-only.
+                if (hash != null) {
+                    watchSyncManager.tellWatchesTitlesHiddenInBackground { com.valoser.futacha.shared.service.TitlesOutsideTheApp.hidden.value }
+                }
             }
         }
         compatibilityStore = compatibilityStoreProvider.get()
@@ -309,7 +338,7 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
             // compact devices, so leave the UI a quiet startup window.
             delay(STARTUP_ARCHIVE_REPORT_DELAY_MILLIS)
             if (compatibilityStore.loadPreference(com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY) == "ON") {
-                ArchiveReportWorker.enqueueStartup(applicationContext)
+                ArchiveReportWorker.enqueueStartup(BackgroundWork.of(applicationContext)).logIfNotStored("archive reports at start")
             }
         }
 
@@ -351,7 +380,7 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
             compatibilityStore.isLoaded.first { it }
             ReadAloudContinueShortcuts.followHistory(
                 this@FutachaApplication,
-                com.valoser.futacha.shared.state.ThreadHistoryPresence.of(appStateStore, compatibilityStore).leftEveryHistory
+                com.valoser.futacha.shared.state.ThreadHistoryPresence.of(appStateStore, compatibilityStore).threadUrls
             )
         }
 
@@ -369,6 +398,8 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                         com.valoser.futacha.shared.util.Logger.i("FutachaApplication", "Cleaned up $count temp files")
                     }
                 }
+                // The next start cleans up again.
+                ?.onFailure { com.valoser.futacha.shared.util.Logger.w("FutachaApplication", "temp files not cleaned up: ${it::class.simpleName}") }
             // A write to a document the person chose that a killed process left half way is settled (never by
             // writing the document; its earlier content is rescued). One that fails is tried again at the next start.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -414,13 +445,23 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
             // Waits through a failure: a later 再試行 that succeeds starts it then (L125).
             networkServicesReady.first { it }
             // Initialize WorkManager off the Application.onCreate() critical path.
-            val workManager = WorkManager.getInstance(applicationContext)
-            StorageMaintenanceWorker.enqueuePeriodic(workManager)
+            val work = BackgroundWork.of(applicationContext)
+            when (val maintenance = StorageMaintenanceWorker.enqueuePeriodic(work)) {
+                WorkRequestOutcome.Stored -> Unit
+                // Registered again at the next start (KEEP): the clean-up waits one more start.
+                is WorkRequestOutcome.Refused, WorkRequestOutcome.Unknown ->
+                    com.valoser.futacha.shared.util.Logger.w("FutachaApplication", "Storage maintenance not scheduled: $maintenance")
+            }
             val schedulerPrefs = applicationContext.getSharedPreferences(
                 BACKGROUND_REFRESH_SCHEDULER_PREFS,
                 Context.MODE_PRIVATE
             )
-            var hasObservedBackgroundToggle = false
+            val scheduler = BackgroundRefreshScheduler(
+                work,
+                lastImmediateEpochMillis = { schedulerPrefs.getLong(LAST_IMMEDIATE_BACKGROUND_REFRESH_ENQUEUE_MILLIS, 0L) },
+                recordImmediate = { millis -> schedulerPrefs.edit { putLong(LAST_IMMEDIATE_BACKGROUND_REFRESH_ENQUEUE_MILLIS, millis) } },
+                nowEpochMillis = System::currentTimeMillis,
+            )
             // The compatibility preferences read before the store has loaded
             // are an empty placeholder: evaluating them disabled the refresh,
             // cancelled the running worker and then re-enqueued it with an
@@ -458,30 +499,7 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                 }
                     .distinctUntilChanged()
                     .onEach { (_, _, enabled, unmeteredOnly) ->
-                        if (enabled) {
-                            val profileGeneration = experienceProfileStore.readGeneration()
-                            HistoryRefreshWorker.enqueuePeriodic(workManager, profileGeneration, unmeteredOnly)
-                            val nowMillis = System.currentTimeMillis()
-                            if (
-                                shouldEnqueueImmediateBackgroundRefresh(
-                                    enabled = true,
-                                    hasObservedBackgroundToggle = hasObservedBackgroundToggle,
-                                    lastImmediateEnqueueEpochMillis = schedulerPrefs.getLong(
-                                        LAST_IMMEDIATE_BACKGROUND_REFRESH_ENQUEUE_MILLIS,
-                                        0L
-                                    ),
-                                    nowEpochMillis = nowMillis
-                                )
-                            ) {
-                                HistoryRefreshWorker.enqueueImmediate(workManager, profileGeneration, unmeteredOnly)
-                                schedulerPrefs.edit {
-                                    putLong(LAST_IMMEDIATE_BACKGROUND_REFRESH_ENQUEUE_MILLIS, nowMillis)
-                                }
-                            }
-                        } else {
-                            HistoryRefreshWorker.cancel(workManager)
-                        }
-                        hasObservedBackgroundToggle = true
+                        scheduler.apply(enabled, experienceProfileStore.readGeneration(), unmeteredOnly)
                     }
                     .retryWhen { cause, attempt ->
                         if (cause is CancellationException) throw cause
@@ -649,14 +667,13 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         )
     }
 
-    private fun isLightweightWorkerProcess(): Boolean {
-        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            getProcessName()
-        } else {
-            currentProcessNameCompat()
-        }
-        return isLightweightWorkerProcessName(packageName, processName)
+    private fun currentProcessName(): String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        getProcessName()
+    } else {
+        currentProcessNameCompat()
     }
+
+    private fun isLightweightWorkerProcess(): Boolean = isLightweightWorkerProcessName(packageName, currentProcessName())
 
     @Suppress("DEPRECATION")
     private fun currentProcessNameCompat(): String? {
@@ -669,11 +686,13 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
 }
 
 /**
- * The processes that skip the app-wide start: the AI worker and the debug-only fault injectors, which must not open
- * the user's database (A-3: `:migration_kill_test`, 12-S0, uses only throwaway files and MigrationRehearsal).
+ * The processes that skip the app-wide start: the AI worker, the saved-HTML viewer (another app's page) and the
+ * debug-only fault injectors, which must not open the user's database (A-3: `:migration_kill_test`, 12-S0, uses only
+ * throwaway files and MigrationRehearsal).
  */
 internal fun isLightweightWorkerProcessName(packageName: String, processName: String?): Boolean =
     processName == "$packageName:ai" ||
+        processName == "$packageName$SAVED_HTML_PROCESS" ||
         processName == "$packageName:compat_snapshot_crash_test" ||
         processName == "$packageName:profile_switch_crash_test" ||
         processName == "$packageName:migration_kill_test"
@@ -702,3 +721,10 @@ private data class BackgroundRefreshSchedule(
     val enabled: Boolean,
     val unmeteredOnly: Boolean
 )
+
+/** The saved-HTML viewer's process (its manifest entry). */
+internal const val SAVED_HTML_PROCESS = ":saved_html"
+
+/** The WebView data folder suffix of [processName], or null for the main process's own folder. */
+internal fun savedHtmlWebViewSuffix(packageName: String, processName: String?): String? =
+    if (processName == "$packageName$SAVED_HTML_PROCESS") "saved_html" else null

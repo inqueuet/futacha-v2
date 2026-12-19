@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.network
 
 import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.resolveUrlReference
 import java.io.IOException
 
 /** A request URL whose host other URL parsers would read differently; refused before sending. */
@@ -31,7 +32,7 @@ internal fun isAmbiguousRequestUrl(url: URLBuilder): Boolean =
  * transport (10-4) can use the same rule. An unparsable Location is refused.
  */
 internal fun shouldRefuseRedirectHop(from: String, location: String): Boolean {
-    val next = runCatching { URLBuilder(from).takeFrom(location) }.getOrElse { return true }
+    val next = runCatching { resolveUrlReference(from, location) }.getOrElse { return true }
     return isAmbiguousRedirectTarget(next)
 }
 

@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.ui.screenshot
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.ui.board.BugReportDialog
 import com.valoser.futacha.shared.ui.board.ModeOperationGuideDialog
@@ -33,19 +33,24 @@ class CommonScreenshotTest {
         val open = androidx.compose.runtime.mutableStateOf(false)
         compose.setContent { MaterialTheme { if (open.value) content() } }
         compose.mainClock.autoAdvance = false
-        open.value = true
+        // On the UI thread with the apply notice sent, as a press would: under the queued test dispatcher a write from
+        // the test thread waits for a frame nobody asks for.
+        compose.runOnUiThread {
+            open.value = true
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        }
         compose.shootWindow(MODE, name)
     }
 
     @Test fun bugReport() = window("bug-report") { BugReportDialog("15.0", "標準", onDismiss = {}) }
 
-    @Test fun saveResult() = window("save-result") { SaveResultDialog("画像を保存しました\nPictures/futacha/410000.jpg", onDismiss = {}) }
+    @Test fun saveResult() = window("save-result") { SaveResultDialog("画像を保存しました\nPictures/futacha/410000.jpg", show = 1, onDismiss = {}) }
 
     @Test fun saveResultWithShare() =
-        window("save-result-share") { SaveResultDialog("画像を保存しました", onDismiss = {}, onShare = {}) }
+        window("save-result-share") { SaveResultDialog("画像を保存しました", show = 1, onDismiss = {}, onShare = {}) }
 
     @Test fun saveNotice() =
-        window("save-notice") { SaveResultDialog("保存しました", onDismiss = {}, onShare = {}, transientSuccess = true) }
+        window("save-notice") { SaveResultDialog("保存しました", show = 1, onDismiss = {}, onShare = {}, transientSuccess = true) }
 
     @Test fun guideToshiaki() = window("guide-toshiaki") { ModeOperationGuideDialog(ExperienceProfile.TOSHIAKI_COMPAT, onDismiss = {}) }
     @Test fun guideFutaber() = window("guide-futaber") { ModeOperationGuideDialog(ExperienceProfile.FUTABER, onDismiss = {}) }

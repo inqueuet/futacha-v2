@@ -74,9 +74,11 @@ class DesktopCompatibilityThreadScopedNgTest {
             assertTrue(store.upsertNgRule(rule("other", ClassicNgKind.THREAD_WORD, otherBoard.key)))
             assertTrue(store.upsertNgRule(rule("board", ClassicNgKind.CATALOG_WORD, compatBoardKey(mayUrl))))
             assertTrue(store.upsertNgRule(rule("everywhere", ClassicNgKind.THREAD_WORD, "*")))
-            // The history row stays after its tab closes; the second close replaces the pending batch.
-            assertNotNull(store.closeTabs(setOf(inHistory.key), nowEpochMillis = ++clock))
-            assertNotNull(store.closeTabs(setOf(justClosed.key), nowEpochMillis = ++clock))
+            // The history row stays after its tab closes; the second close replaces the pending batch. Times of their
+            // own: the store's closed-batch job reads `clock` once or not before here, which moved the batch ids (and the
+            // statement log compared between runs).
+            assertNotNull(store.closeTabs(setOf(inHistory.key), nowEpochMillis = CLOSED_AT))
+            assertNotNull(store.closeTabs(setOf(justClosed.key), nowEpochMillis = CLOSED_AT + 1))
 
             store.deleteBoard(compatBoardKey(mayUrl))
             assertEquals(setOf("other", "everywhere"), store.ngRules.first().mapTo(mutableSetOf(), ClassicNgRule::id))
@@ -116,4 +118,9 @@ class DesktopCompatibilityThreadScopedNgTest {
         createdAtEpochMillis = ++clock,
         imageUrl = if (kind == ClassicNgKind.THREAD_IMAGE_PHASH) "0123456789abcdef" else null
     )
+
+    private companion object {
+        /** Past any time the store reads from `clock` in this test. */
+        const val CLOSED_AT = 50_000L
+    }
 }

@@ -17,17 +17,23 @@ interface ChangeCommit {
     /** [block]'s answer, or null when a newer change of the same data was started (nothing is done then). */
     suspend fun <T> ifLatest(block: suspend () -> T): T?
 
-    /** A change that is always the newest (one with no other change of its data, as in a test). */
-    object Always : ChangeCommit {
-        override suspend fun <T> ifLatest(block: suspend () -> T): T = block()
-    }
 }
 
 /**
  * One change a person asked for, numbered when they asked ([LatestChanges.ask]): as the picker opened or the button
- * was pressed, not when the file was read or the save began. Only [LatestChanges.ask] makes one.
+ * was pressed, not when the file was read or the save began. Only [LatestChanges.ask] makes one (or gives one back from
+ * saved state, [LatestChanges.decode]). It is its holder's only, and starts its change once.
  */
-class ChangeRequest<K : Any> internal constructor(val key: K, internal val number: Long)
+class ChangeRequest<K : Any> internal constructor(
+    val key: K,
+    internal val number: Long,
+    internal val holder: LatestChanges<K>,
+) {
+    private val started = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** True the first time only. */
+    internal fun markStarted(): Boolean = started.compareAndSet(false, true)
+}
 
 /**
  * The saves, changes and clears of pieces of data, each piece by its [K], newest asked for first.
@@ -45,6 +51,8 @@ class ChangeRequest<K : Any> internal constructor(val key: K, internal val numbe
  * Asked for and started on the main thread; the commits run one at a time.
  */
 class LatestChanges<K : Any> {
+    /** This holder's own mark: a number saved by another holder (one of an ended process) is never taken for its own. */
+    private val issuer = java.util.UUID.randomUUID().toString()
     private val asked = ConcurrentHashMap<K, Long>()
     private val running = ConcurrentHashMap<K, Job>()
     private val numbers = java.util.concurrent.atomic.AtomicLong()
@@ -52,21 +60,37 @@ class LatestChanges<K : Any> {
 
     /** A new change of [key], asked for now: every earlier request of [key] is stale and its change under way stops. */
     fun ask(key: K): ChangeRequest<K> {
-        val request = ChangeRequest(key, numbers.incrementAndGet())
+        val request = ChangeRequest(key, numbers.incrementAndGet(), this)
         asked[key] = request.number
         running.remove(key)?.cancel()
         return request
     }
 
-    /** Whether [request] is still the newest change asked for its piece. */
-    fun isLatest(request: ChangeRequest<K>): Boolean = asked[request.key] == request.number
+    /** [request] as text to keep in saved state (a picker's purpose), for [decode]. */
+    fun encode(request: ChangeRequest<K>): String {
+        require(request.holder === this) { "a request of another holder" }
+        return "$issuer:${request.number}"
+    }
 
     /**
-     * Runs [change] on [scope] for [request], or does nothing (null) when a newer change was asked for. [change] commits
-     * through the [ChangeCommit] it is given.
+     * The request [text] ([encode]) was, for [key]: null when another holder made it (the process ended since: its
+     * numbers start over, so a saved one could match a new request), or when it is not one.
+     */
+    fun decode(key: K, text: String?): ChangeRequest<K>? {
+        val separator = text?.lastIndexOf(':')?.takeIf { it > 0 } ?: return null
+        if (text.substring(0, separator) != issuer) return null
+        return text.substring(separator + 1).toLongOrNull()?.let { ChangeRequest(key, it, this) }
+    }
+
+    /** Whether [request] is this holder's and still the newest change asked for its piece. */
+    fun isLatest(request: ChangeRequest<K>): Boolean = request.holder === this && asked[request.key] == request.number
+
+    /**
+     * Runs [change] on [scope] for [request], or does nothing (null) when a newer change was asked for, the request is
+     * another holder's, or it was started already. [change] commits through the [ChangeCommit] it is given.
      */
     fun start(scope: CoroutineScope, request: ChangeRequest<K>, change: suspend (ChangeCommit) -> Unit): Job? {
-        if (!isLatest(request)) return null
+        if (!isLatest(request) || !request.markStarted()) return null
         running[request.key]?.cancel()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             change(object : ChangeCommit {

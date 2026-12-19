@@ -18,6 +18,8 @@ import com.google.common.util.concurrent.SettableFuture
  * - [active] is true while the service protects a reading (a lease is held). Otherwise the player is idle and empty.
  * - With a reader registered in [ReadAloudMediaControl], play / pause / stop / next / previous go to that reader and
  *   the item shows its thread title, board and position ("12／80"). One item for the whole thread, not one per post.
+ *   While the app lock is set ([com.valoser.futacha.shared.service.TitlesOutsideTheApp]) the title and board stay
+ *   out: the item is "読み上げ" with the position.
  * - Without one, the item is "読み上げ" and only pause and stop are offered, both of which end the reading through
  *   [onStopWithoutReader] (what the session did before 9-4).
  *
@@ -41,6 +43,9 @@ internal class ReadAloudPlayer(
             invalidateState()
         }
     }
+
+    /** The title and board leave the controls while the app lock is set, and come back when it is taken off. */
+    private val removeTitlesListener = com.valoser.futacha.shared.service.TitlesOutsideTheApp.addListener { post { invalidateState() } }
 
     private fun completePendingPlayWhenReady(onlyIfReached: Boolean) {
         val (target, future) = pendingPlayWhenReady ?: return
@@ -72,10 +77,13 @@ internal class ReadAloudPlayer(
             return builder.setPlaybackState(Player.STATE_IDLE)
                 .setPlayWhenReady(false, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).build()
         }
+        // With the app lock set, the lock screen, the shade, Bluetooth and a car show "読み上げ" and the position only.
+        val titlesHidden = com.valoser.futacha.shared.service.TitlesOutsideTheApp.hidden.value
+        val title = reader?.title?.takeUnless { titlesHidden } ?: DEFAULT_TITLE
         val metadata = MediaMetadata.Builder()
-            .setTitle(reader?.title ?: DEFAULT_TITLE)
-            .setDisplayTitle(reader?.title ?: DEFAULT_TITLE)
-            .setArtist(reader?.boardName)
+            .setTitle(title)
+            .setDisplayTitle(title)
+            .setArtist(reader?.boardName?.takeUnless { titlesHidden })
             .setSubtitle(reader?.positionText)
             .build()
         val item = MediaItemData.Builder(ITEM_UID)
@@ -136,6 +144,7 @@ internal class ReadAloudPlayer(
 
     override fun handleRelease(): ListenableFuture<*> {
         removeListener()
+        removeTitlesListener()
         handler.removeCallbacksAndMessages(null)
         // The posts that would have completed older requests are gone with the callbacks (audit 3).
         queuedCompletions.toList().also { queuedCompletions.clear() }.forEach { it.set(Unit) }

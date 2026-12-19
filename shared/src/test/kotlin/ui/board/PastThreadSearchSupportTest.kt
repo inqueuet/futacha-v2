@@ -81,7 +81,7 @@ class PastThreadSearchSupportTest {
                 "保存時刻や反映時間は保証されません。",
                 "見つからない場合は未保存または未対応の可能性があります。"
             ),
-            buildPastThreadSearchNoticeMessages()
+            pastThreadSearchNoticeMessages(com.valoser.futacha.shared.network.ArchiveSearchScope("may", "b"))
         )
     }
 

@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.cookie.WebViewCookieOut
+import com.valoser.futacha.shared.network.cookie.WebViewSetCookie
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -61,15 +63,8 @@ internal data class ToshiakiBrowserState(
     val canGoForward: Boolean = false
 )
 
-internal data class ToshiakiBrowserCookie(
-    val name: String,
-    val value: String,
-    val path: String = "/",
-    val secure: Boolean = false
-)
-
 private val toshiakiReverseSearchAbsoluteHttpUrl = Regex(
-    "^https?://[^/?#\\s]+(?:[/?#]|$)",
+    "^https?://[^/?#\\p{IsWhite_Space}]+(?:[/?#]|$)",
     RegexOption.IGNORE_CASE
 )
 
@@ -169,7 +164,7 @@ private fun ToshiakiReverseImageSearchScreenContent(
         isCompatReverseSearchBrowserUrl(baseUrl)
     val initialCurrentUrl = initialUrl ?: baseUrl
     var initialCookies by remember(initialCurrentUrl, cookieRepository) {
-        mutableStateOf<List<ToshiakiBrowserCookie>?>(if (cookieRepository == null) emptyList() else null)
+        mutableStateOf<List<WebViewSetCookie>?>(if (cookieRepository == null) emptyList() else null)
     }
     var state by remember(initialUrl, initialHtml, baseUrl) {
         mutableStateOf(ToshiakiBrowserState(currentUrl = initialCurrentUrl))
@@ -184,16 +179,10 @@ private fun ToshiakiReverseImageSearchScreenContent(
         initialCookies = if (cookieRepository == null || !isCompatReverseSearchBrowserUrl(initialCurrentUrl)) {
             emptyList()
         } else {
-            runSuspendCatchingPreservingCancellation { cookieRepository.getCookiesFor(requireNotNull(initialCurrentUrl)) }
+            // A cookie refused here (expired, unsafe text) is one the page goes without.
+            runSuspendCatchingPreservingCancellation { cookieRepository.webViewCookiesFor(requireNotNull(initialCurrentUrl)) }
                 .getOrDefault(emptyList())
-                .map { cookie ->
-                    ToshiakiBrowserCookie(
-                        name = cookie.name,
-                        value = cookie.value,
-                        path = cookie.path ?: "/",
-                        secure = cookie.secure
-                    )
-                }
+                .mapNotNull { (it as? WebViewCookieOut.Accepted)?.cookie }
         }
     }
     fun navigate(action: ToshiakiBrowserNavigation) {
@@ -300,11 +289,13 @@ private fun ToshiakiReverseImageSearchScreenContent(
                         onLinkLongPressed = { value ->
                             longPressedLink = normalizeCompatReverseSearchLongPressedLink(value)
                         },
+                        // Not under the app lock: the page and its sound stop while the lock covers the screen.
+                        paused = !com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current,
                         onCookiesChanged = { url, header ->
                             if (cookieRepository != null && isCompatReverseSearchBrowserUrl(url)) {
                                 scope.launch {
                                     // Cookies not kept only mean the site asks again.
-                                    val _ = runSuspendCatchingPreservingCancellation { cookieRepository.importCookieHeader(url, header) }
+                                    val _ = runSuspendCatchingPreservingCancellation { cookieRepository.importWebViewCookies(url, header) }
                                 }
                             }
                         }

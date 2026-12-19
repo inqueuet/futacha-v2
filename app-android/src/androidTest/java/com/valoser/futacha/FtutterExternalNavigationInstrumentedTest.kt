@@ -93,7 +93,7 @@ class FtutterExternalNavigationInstrumentedTest {
                         onArchiveReportEnabledChanged = {},
                         onRefreshHistory = {},
                         savePreference = { key, value -> preferences = preferences + (key to value) },
-                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } },
+                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value) } },
                     ),
                     parts = FtutterAppParts(
                         repository = repository,

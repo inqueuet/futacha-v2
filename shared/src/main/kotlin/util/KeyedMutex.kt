@@ -4,7 +4,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * One [Mutex] per key (Phase 14 stage 4, 11-S7: in place of seven hand-written tables, four of which never let a key
@@ -30,12 +29,12 @@ internal class KeyedMutex<K : Any> {
     /** Runs [block] holding [key]'s lock if it can be had within [timeoutMillis] (at least 1); null otherwise. */
     suspend fun <T> withLockOrNull(key: K, timeoutMillis: Long, block: suspend () -> T): T? {
         val entry = enter(key)
-        var locked = false
         try {
-            locked = withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) { entry.mutex.lock(); true } == true
-            return if (locked) block() else null
+            return when (val waited = entry.mutex.withLockWithin(timeoutMillis) { block() }) {
+                is Waited.Ran -> waited.value
+                Waited.GaveUp -> null
+            }
         } finally {
-            if (locked) entry.mutex.unlock()
             leave(key, entry)
         }
     }

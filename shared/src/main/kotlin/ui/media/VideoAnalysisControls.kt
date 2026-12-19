@@ -42,7 +42,7 @@ internal fun VideoAnalysisControls(info: VideoEditInfo, time: Long, start: Long,
 
 @Composable
 internal fun VideoReviewControls(document: MosaicDocument, info: VideoEditInfo, selectedId: String?, time: Long,
-    enabled: Boolean, onSeek: (Long) -> Unit, onConfirm: () -> Unit) {
+    enabled: Boolean, confirmable: Boolean, onSeek: (Long) -> Unit, onConfirm: () -> Unit) {
     val review = document.review ?: return
     var filter by remember { mutableStateOf(MosaicReviewFilter.DETECTED) }
     var issueFilter by remember { mutableStateOf(MosaicIssueFilter.ATTENTION) }
@@ -83,7 +83,8 @@ internal fun VideoReviewControls(document: MosaicDocument, info: VideoEditInfo, 
                 }
             }
         }
-        if (!review.confirmed) TextButton(enabled = enabled && document.regions.none { it.hasEmptyActiveMask() },
+        // Confirmed only while the frame on screen is the one edited (seeking stays [enabled]).
+        if (!review.confirmed) TextButton(enabled = confirmable && document.regions.none { it.hasEmptyActiveMask() },
             onClick = onConfirm, modifier = Modifier.testTag("video-review-confirm")) { Text("区間全体の隠す範囲を確認した") }
     }
 }

@@ -6,11 +6,11 @@ import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogPageContent
 import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.network.buildDirectArchiveSearchItems
-import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
+import com.valoser.futacha.shared.network.ArchiveSources
+import com.valoser.futacha.shared.network.searchPastThreads
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
-import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
@@ -21,7 +21,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
@@ -83,49 +82,25 @@ internal fun buildCatalogPersistenceBindings(
 ): CatalogPersistenceBindings {
     return CatalogPersistenceBindings(
         persistCatalogNgWords = AtomicStringListPersister(
-            replace = { updated ->
-                if (stateStore != null) {
-                    coroutineScope.launch {
-                        stateStore.setCatalogNgWords(updated)
-                    }
-                } else {
-                    onFallbackCatalogNgWordsChanged(updated)
-                }
-            },
+            // With a store every edit is re-applied to the latest list (atomicEdit); a whole list is written only
+            // where there is no store.
+            replace = { updated -> if (stateStore == null) onFallbackCatalogNgWordsChanged(updated) },
             atomicEdit = stateStore?.let { store ->
                 { edit -> coroutineScope.launch { store.updateCatalogNgWords(edit) } }
             }
         ),
         persistGlobalWatchWords = AtomicStringListPersister(
-            replace = { updated ->
-                if (stateStore != null) {
-                    coroutineScope.launch {
-                        stateStore.setWatchWords(updated)
-                    }
-                } else {
-                    onFallbackWatchWordsChanged(updated)
-                }
-            },
+            // With a store every edit is re-applied to the latest list (atomicEdit); a whole list is written only
+            // where there is no store.
+            replace = { updated -> if (stateStore == null) onFallbackWatchWordsChanged(updated) },
             atomicEdit = stateStore?.let { store ->
                 { edit -> coroutineScope.launch { store.updateWatchWords(edit) } }
             }
         ),
         persistBoardWatchWords = AtomicStringListPersister(
-            replace = { updated ->
-                if (stateStore != null) {
-                    coroutineScope.launch {
-                        // The board's own words go under its shared key (D-B1).
-                        val boardKeys = currentBoardSettingKeys()
-                        if (boardKeys != null) {
-                            stateStore.setBoardWatchWords(boardKeys, updated)
-                        } else {
-                            stateStore.setWatchWords(updated)
-                        }
-                    }
-                } else {
-                    onFallbackWatchWordsChanged(updated)
-                }
-            },
+            // With a store every edit is re-applied to the latest list (atomicEdit); a whole list is written only
+            // where there is no store.
+            replace = { updated -> if (stateStore == null) onFallbackWatchWordsChanged(updated) },
             atomicEdit = stateStore?.let { store ->
                 { edit ->
                     coroutineScope.launch {
@@ -263,6 +238,8 @@ internal fun buildCatalogCreateThreadBindings(
     currentPendingImage: () -> ImageData? = { null },
     currentIsSubmitting: () -> Boolean,
     setIsSubmitting: (Boolean) -> Unit,
+    /** The send in flight (what it took from the form) from just before its request, null once it ended. No default. */
+    setSendAttempt: (com.valoser.futacha.shared.ui.board.FutachaSendAttempt?) -> Unit,
     setCreateThreadDraft: (CreateThreadDraft) -> Unit,
     setCreateThreadImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
     setCreateThreadPendingImage: (ImageData?) -> Unit = {},
@@ -275,6 +252,8 @@ internal fun buildCatalogCreateThreadBindings(
     performRefresh: () -> Unit
 ): CatalogCreateThreadBindings {
     val resetDraft: () -> Unit = {
+        // Long texts kept apart for the saved state go with them (sent or cleared).
+        currentDraft().let { com.valoser.futacha.shared.util.SavedTextFiles.forget(it.name, it.email, it.title, it.comment) }
         setCreateThreadDraft(emptyCreateThreadDraft())
         setCreateThreadImage(null)
         // Design 4-2 (e): the restored picture the form has not taken yet goes too.
@@ -305,8 +284,9 @@ internal fun buildCatalogCreateThreadBindings(
                 updateLastUsedDeleteKey(trimmedPassword)
             }
             val imageData = currentImage()
+            val sent = createThreadSentContent(draft, imageData, currentPendingImage())
             // F-1: the あいもげ 2nd and 3rd pictures are taken now, while the form still shows them; it closes first.
-            val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.url)
+            val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.url, imageData)
             setIsSubmitting(true)
             coroutineScope.launch {
                 try {
@@ -315,6 +295,14 @@ internal fun buildCatalogCreateThreadBindings(
                         stateStore.setHasShownPostingNotice(true)
                     }
                     setShowCreateThreadDialog(false)
+                    // What this send takes (fixed at the press); a later edit of the form opened again is a draft of its own.
+                    setSendAttempt(
+                        com.valoser.futacha.shared.ui.board.FutachaSendAttempt(
+                            com.valoser.futacha.shared.ui.board.FutachaDraftFields(
+                                draft.name, draft.email, draft.title, draft.comment, imageData?.image,
+                            ),
+                        ),
+                    )
                     val threadId = run {
                         com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) { activeRepository.createThread(
                             board = board.url,
@@ -330,7 +318,27 @@ internal fun buildCatalogCreateThreadBindings(
                     // showSnackbar suspends until the snackbar is dismissed;
                     // clear the posted draft and refresh first, otherwise
                     // leaving the screen meanwhile kept the draft (re-post risk).
-                    resetDraft()
+                    // Only while the form still shows what was sent: the form opened again and written on while sending
+                    // keeps what was written (as a reply's does).
+                    val shown = currentDraft()
+                    val now = createThreadSentContent(shown, currentImage(), currentPendingImage())
+                    if (sent.isStillShownBy(now)) {
+                        val still = sent.stillSent(now)
+                        // A name, a mail or a delete key changed while sending keeps its new value (and its long text
+                        // kept apart for the saved state); the rest goes as a reset does.
+                        com.valoser.futacha.shared.util.SavedTextFiles.forget(
+                            *listOfNotNull(shown.name.takeIf { still.name }, shown.email.takeIf { still.email }, shown.title, shown.comment).toTypedArray()
+                        )
+                        setCreateThreadDraft(
+                            emptyCreateThreadDraft().copy(
+                                name = if (still.name) "" else shown.name,
+                                email = if (still.email) "" else shown.email,
+                                password = if (still.password) "" else shown.password,
+                            )
+                        )
+                        setCreateThreadImage(null)
+                        setCreateThreadPendingImage(null)
+                    }
                     performRefresh()
                     coroutineScope.launch {
                         showSnackbar(buildCreateThreadSuccessMessage(threadId))
@@ -340,6 +348,7 @@ internal fun buildCatalogCreateThreadBindings(
                 } catch (e: Exception) {
                     showCreateThreadFailure(e)
                 } finally {
+                    setSendAttempt(null)
                     setIsSubmitting(false)
                 }
             }
@@ -474,17 +483,14 @@ internal fun buildCatalogExecutionBindings(
                 coroutineScope.launch {
                     val runningJob = coroutineContext[Job]
                     try {
-                        val items = run {
+                        val shown = run {
                             val directItems = buildDirectArchiveSearchItems(normalizedQuery, scope)
                             when {
-                                normalizedQuery.isBlank() -> emptyList()
-                                httpClient != null -> searchInqueuetArchiveThreads(
-                                    httpClient = httpClient,
-                                    archiveSearchJson = archiveSearchJson,
-                                    query = normalizedQuery,
-                                    scope = scope
-                                )
-                                directItems.isNotEmpty() -> directItems
+                                normalizedQuery.isBlank() -> ArchiveSearchState.Success(emptyList(), null)
+                                httpClient != null -> catalogArchiveSearchStateOf(searchPastThreads(
+                                    httpClient, archiveSearchJson, normalizedQuery, scope, ArchiveSources.Usual
+                                ))
+                                directItems.isNotEmpty() -> ArchiveSearchState.Success(directItems, null)
                                 else -> throw IllegalStateException(
                                     buildCatalogPastThreadSearchClientUnavailableMessage()
                                 )
@@ -493,9 +499,7 @@ internal fun buildCatalogExecutionBindings(
                         if (!shouldApplyCatalogRequestResult(isActive, currentPastSearchRuntimeState().generation, requestGeneration)) {
                             return@launch
                         }
-                        setPastSearchRuntimeState(
-                            currentPastSearchRuntimeState().copy(state = ArchiveSearchState.Success(items))
-                        )
+                        setPastSearchRuntimeState(currentPastSearchRuntimeState().copy(state = shown))
                     } catch (error: Throwable) {
                         // A timeout inside the search (withTimeout, a client
                         // timeout surfacing as CancellationException) must end
@@ -536,3 +540,10 @@ internal fun buildCatalogExecutionBindings(
     )
 }
 
+/** Every field of the new-thread form, for [com.valoser.futacha.shared.ui.board.SentPostContent]. */
+internal fun createThreadSentContent(
+    draft: CreateThreadDraft,
+    image: com.valoser.futacha.shared.util.SanitizedAttachment?,
+    pending: ImageData?,
+): com.valoser.futacha.shared.ui.board.SentPostContent =
+    com.valoser.futacha.shared.ui.board.SentPostContent(draft.name, draft.email, draft.title, draft.comment, draft.password, image?.image, pending)

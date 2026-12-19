@@ -482,7 +482,13 @@ internal fun buildThreadScreenAutoSaveBindings(
                         applyState.indexFailureMessage
                     )
                     if (applyState.savedThread != null && indexResult?.isSuccess != false) {
-                        stateBindings.setLastAutoSavePosts(postsFingerprint)
+                        stateBindings.setLastAutoSavePosts(
+                            threadAutoSaveMemory(
+                                previous = stateBindings.currentLastAutoSavePosts(),
+                                fingerprint = postsFingerprint,
+                                savedIncompleteMediaCount = applyState.savedThread.incompleteMediaCount
+                            )
+                        )
                     }
                     if (applyState.failureMessage != null && applyState.failure != null) {
                         dependencies.onFailureLog(applyState.failureMessage, applyState.failure)

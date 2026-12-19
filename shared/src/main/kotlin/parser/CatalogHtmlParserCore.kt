@@ -42,34 +42,36 @@ internal object CatalogHtmlParserCore {
     private const val MAX_CHUNK_SIZE = 100_000 // Process HTML in chunks to prevent ReDoS
     private const val MAX_ANCHORS_PER_CATALOG_CELL = 128
 
+    // The value quoted or not, with spaces around `=` (HTML allows both): a link written so was skipped, and its thread
+    // left the list without a warning.
     private val anchorRegex = Regex(
-        pattern = "<a\\b[^>]{0,700}\\bhref=['\"]([^'\"]+)['\"][^>]{0,700}>",
+        pattern = "<a(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])href\\p{IsWhite_Space}*=\\p{IsWhite_Space}*(?:['\"]([^'\"]+)['\"]|([^\\p{IsWhite_Space}'\">]+))[^>]{0,700}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val imageRegex = Regex(
-        pattern = "<img\\b[^>]{0,700}\\bsrc=['\"]([^'\"]+)['\"][^>]{0,700}>",
+        pattern = "<img(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])src\\p{IsWhite_Space}*=\\p{IsWhite_Space}*(?:['\"]([^'\"]+)['\"]|([^\\p{IsWhite_Space}'\">]+))[^>]{0,700}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val widthAttrRegex = Regex(
-        pattern = "width\\s*=\\s*['\"]?(\\d+)['\"]?",
+        pattern = "width\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val heightAttrRegex = Regex(
-        pattern = "height\\s*=\\s*['\"]?(\\d+)['\"]?",
+        pattern = "height\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val catalogTableRegex = Regex(
-        "<table\\b[^>]{0,700}\\bid\\s*=\\s*['\"]?cattable['\"]?",
+        "<table(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])id\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?cattable['\"]?",
         RegexOption.IGNORE_CASE
     )
-    private val threadIdRegex = Regex("(?:^|/)res/(\\d+)\\.html?", RegexOption.IGNORE_CASE)
+    private val threadIdRegex = Regex("(?:^|/)res/(\\p{Nd}+)\\.html?", RegexOption.IGNORE_CASE)
     // What a real Futaba catalog page always carries even when it lists no thread (navigation to
     // futaba.php / mode=cat, or links to threads). A maintenance, congestion or captive-portal page has none.
     private val catalogPageMarkerRegex = Regex(
-        "cattable|mode=cat|futaba\\.php|res/\\d+\\.html?",
+        "cattable|mode=cat|futaba\\.php|res/\\p{Nd}+\\.html?",
         RegexOption.IGNORE_CASE
     )
-    private val trailingSRegex = Regex("(?i)s(\\.[a-zA-Z0-9]+)$")
+    private val trailingSRegex = Regex("(?iu)s(\\.[a-zA-Z0-9]+)$")
     private val supportedMediaExtensions = FUTABA_COMPAT_MEDIA_EXTENSIONS
     private val knownTitles = mapOf(
         "1364612020" to "チュートリアル",
@@ -193,10 +195,19 @@ internal object CatalogHtmlParserCore {
                 if (cellStartIndex == -1 || cellStartIndex >= tableEndIndex) break
                 
                 val cellContentStart = normalized.indexOf(">", cellStartIndex) + 1
-                if (cellContentStart == 0) break // ">" not found
+                if (cellContentStart == 0 || cellContentStart > tableEndIndex) {
+                    markTruncated("A catalog cell's start tag never ended")
+                    break
+                }
                 
-                val cellEndIndex = normalized.indexOf(tdEnd, cellContentStart, ignoreCase = true)
-                if (cellEndIndex == -1) break
+                // A cell ends at its </td>, or where the next cell or row starts (HTML lets the close tag be left out), and
+                // never past the table. Only </td> before: a cell without one took the next cells in with it, and only its
+                // first thread was kept, with no warning.
+                val closeIndex = normalized.indexOf(tdEnd, cellContentStart, ignoreCase = true).takeIf { it != -1 } ?: tableEndIndex
+                val nextCellIndex = normalized.indexOf(tdStart, cellContentStart, ignoreCase = true).takeIf { it != -1 } ?: tableEndIndex
+                val rowEndIndex = normalized.indexOf("</tr", cellContentStart, ignoreCase = true).takeIf { it != -1 } ?: tableEndIndex
+                val cellEndIndex = minOf(closeIndex, nextCellIndex, rowEndIndex, tableEndIndex)
+                val nextSearchStart = if (cellEndIndex == closeIndex) cellEndIndex + tdEnd.length else cellEndIndex
 
                 val cellSize = cellEndIndex - cellContentStart
                 if (cellSize > MAX_CHUNK_SIZE) {
@@ -207,7 +218,7 @@ internal object CatalogHtmlParserCore {
                     skippedItemCount += 1
                     oversizedBlockCount += 1
                     markTruncated("Skipped oversized catalog cell ($cellSize bytes > $MAX_CHUNK_SIZE)")
-                    searchStart = cellEndIndex + tdEnd.length
+                    searchStart = nextSearchStart
                     continue
                 }
 
@@ -216,11 +227,16 @@ internal object CatalogHtmlParserCore {
 
                 // Parse cell content
                 val allHrefs = anchorRegex.findAll(cell)
-                    .mapNotNull { it.groupValues.getOrNull(1) }
+                    .mapNotNull { match -> match.groupValues.drop(1).firstOrNull { it.isNotEmpty() } }
                     .take(MAX_ANCHORS_PER_CATALOG_CELL)
                     .toList()
                 val threadHref = allHrefs.find { threadIdRegex.containsMatchIn(it) }
                 val threadId = threadHref?.let { threadIdRegex.find(it)?.groupValues?.getOrNull(1) }
+                // One cell is one thread. A cell naming more than one keeps the first and says the rest were not read.
+                if (allHrefs.mapNotNullTo(HashSet()) { threadIdRegex.find(it)?.groupValues?.getOrNull(1) }.size > 1) {
+                    skippedItemCount += 1
+                    markTruncated("A catalog cell named more than one thread")
+                }
 
                 if (threadId != null) {
                     val fullImageUrlHref = allHrefs.find {
@@ -230,7 +246,8 @@ internal object CatalogHtmlParserCore {
                     val imageMatch = imageRegex.find(cell)
                     val rawThumbnail = imageMatch
                         ?.groupValues
-                        ?.getOrNull(1)
+                        ?.drop(1)
+                        ?.firstOrNull { it.isNotEmpty() }
                         ?.let { resolveUrl(it, resolvedBaseUrl) }
                     
                     // Use /thumb/ instead of /cat/ for higher quality thumbnails.
@@ -287,7 +304,7 @@ internal object CatalogHtmlParserCore {
                 }
 
                 // Advance search position
-                searchStart = cellEndIndex + tdEnd.length
+                searchStart = nextSearchStart
             }
 
             if (items.size >= maxCatalogItems) {

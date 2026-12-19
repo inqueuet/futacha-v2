@@ -7,6 +7,12 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.EndsAfter
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.ui.TabStripScale
+import com.valoser.futacha.shared.ui.keptWhileEqual
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
+import com.valoser.futacha.shared.util.CuttableSavedText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -305,10 +311,10 @@ private fun ToshiakiCatalogScreenContent(
     }
     val viewedFirstKey = com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.originalUrl)
     val viewedFirstEnabled = preferences[viewedFirstKey] == "ON"
-    var viewedFirstId by rememberSaveable(board.key) { mutableStateOf<String?>(null) }
+    var viewedFirstId by rememberSaveable(board.key, stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     // The order and the created-thread count the placement was made under; another order or a created thread drops it
     // (L37: it stayed first after the order changed, and above a thread just created).
-    var viewedFirstTag by rememberSaveable(board.key) { mutableStateOf<String?>(null) }
+    var viewedFirstTag by rememberSaveable(board.key, stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     LaunchedEffect(viewedFirstEnabled) { if (!viewedFirstEnabled) viewedFirstId = null }
     val latestViewedHistory by rememberUpdatedState(localHistory)
     val catalogLoad = remember(board.key) {
@@ -342,7 +348,7 @@ private fun ToshiakiCatalogScreenContent(
     var catalogRefreshGeneration by catalogLoad.catalogRefreshGenerationState
     var error by catalogLoad.errorState
     var searchActive by rememberSaveable(board.key) { mutableStateOf(false) }
-    var searchQuery by rememberSaveable(board.key) { mutableStateOf("") }
+    var searchQuery by rememberSaveable(board.key, stateSaver = CuttableSavedText) { mutableStateOf("") }
     var sortDialogOpen by remember { mutableStateOf(false) }
     // State, so a refresh started right after the choice reads it before the stored value comes back.
     var catalogExtraMode by remember(board.key, catalogExtraModesEnabled, preferences[toshiakiCatalogExtraModeKey(board.key)]) {
@@ -358,7 +364,8 @@ private fun ToshiakiCatalogScreenContent(
     var pendingDroppedUndoIds by catalogDialogs.pendingDroppedUndoIdsState
     var pendingDelete by remember { mutableStateOf<ToshiakiCatalogDeleteRequest?>(null) }
     var deleting by remember { mutableStateOf(false) }
-    var transientMessage by remember { mutableStateOf<String?>(null) }
+    val transientMessageState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var transientMessage by transientMessageState
     fun launchCatalogStoreSafely(
         operation: String,
         userMessage: String = "設定の保存に失敗しました",
@@ -628,7 +635,7 @@ private fun ToshiakiCatalogScreenContent(
                 dropped.item.id.contains(searchQuery, ignoreCase = true)
         }
     }
-    val displayedCatalogItems = remember(
+    val displayedCatalogItems = keptWhileEqual(remember(
         visibleItems,
         filteredDroppedCatalogItems,
         catalogAppendDroppedEnabled,
@@ -647,7 +654,7 @@ private fun ToshiakiCatalogScreenContent(
             suppressedThreadIds = suppressedDroppedThreadIds,
             extraOrder = itemsExtraMode != null
         )
-    }
+    })
     val droppedClassByThreadId = remember(filteredDroppedCatalogItems, items) {
         val liveIds = items.mapTo(mutableSetOf()) { it.id }
         filteredDroppedCatalogItems
@@ -663,6 +670,7 @@ private fun ToshiakiCatalogScreenContent(
     val selectorLongTapAction = preferences.classicPreferenceValue(
         "control", "controlTabSelectorLongTap", "タブ一覧のロングタップ"
     )?.let { toshiakiPreferenceDisplayValue("controlTabSelectorLongTap", it) } ?: "選択メニュー"
+    val selectorScale = TabStripScale.of(preferences.classicPreferenceValue("design", TOSHIAKI_TAB_SELECTOR_SCALE_KEY))
     val selectorPresentation = if (
         preferences.classicPreferenceValue(
             "design", "designTabSelectorLocation", "タブ一覧の表示位置"
@@ -684,7 +692,7 @@ private fun ToshiakiCatalogScreenContent(
                 }
             }
             if (word && item.title.orEmpty().isNotBlank()) {
-                val displayedWord = item.title.orEmpty().take(100)
+                val displayedWord = item.title.orEmpty().cutText(100)
                 add(Triple(displayedWord.normalizeCompatNgValue(), ClassicNgKind.CATALOG_IGNORE, displayedWord))
             }
             if (image) listOfNotNull(item.fullImageUrl, item.thumbnailUrl).firstOrNull()?.let {
@@ -701,7 +709,7 @@ private fun ToshiakiCatalogScreenContent(
                         scopeKey = board.key,
                         normalizedValue = value,
                         imageUrl = value.takeIf { kind == ClassicNgKind.CATALOG_IMAGE },
-                        memo = displayValue.take(MAX_COMPAT_NG_MEMO_CHARS),
+                        memo = displayValue.cutText(MAX_COMPAT_NG_MEMO_CHARS),
                         createdAtEpochMillis = now
                     )
                 )) { "the NG rule was not saved" }
@@ -734,7 +742,7 @@ private fun ToshiakiCatalogScreenContent(
                     memo = when (kind) {
                         ClassicNgKind.CATALOG_REFUSE -> toshiakiTakeCharacters(item.title, 4)
                         ClassicNgKind.CATALOG_IGNORE,
-                        ClassicNgKind.CATALOG_EXTRACT -> raw.take(MAX_COMPAT_NG_MEMO_CHARS)
+                        ClassicNgKind.CATALOG_EXTRACT -> raw.cutText(MAX_COMPAT_NG_MEMO_CHARS)
                         else -> ""
                     },
                     createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
@@ -775,7 +783,7 @@ private fun ToshiakiCatalogScreenContent(
                             scopeKey = scopeKey,
                             normalizedValue = phash,
                             imageUrl = item.thumbnailUrl ?: url,
-                            memo = memo.take(MAX_COMPAT_NG_MEMO_CHARS),
+                            memo = memo.cutText(MAX_COMPAT_NG_MEMO_CHARS),
                             createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
                         )
                     )) { "the NG rule was not saved" }
@@ -811,7 +819,7 @@ private fun ToshiakiCatalogScreenContent(
             effectiveRepository = effectiveRepository,
             latestCatalogBoardKeyRef = StateRef({ latestCatalogBoardKey }),
             latestViewedHistoryRef = StateRef({ latestViewedHistory }),
-            launchCatalogStoreSafelyFn = ::launchCatalogStoreSafely,
+            launchCatalogStoreSafelyFn = { operation, userMessage, block -> launchCatalogStoreSafely(operation, userMessage, block) },
             localHistory = localHistory,
             onFreshSnapshotCommitted = onFreshSnapshotCommitted,
             preferences = preferences,
@@ -824,7 +832,7 @@ private fun ToshiakiCatalogScreenContent(
             viewedFirstIdRef = StateRef({ viewedFirstId }, { viewedFirstId = it }),
             viewedFirstTagRef = StateRef({ viewedFirstTag }, { viewedFirstTag = it }),
             watchWords = watchWords,
-            refreshFn = ::refresh,
+            refreshFn = { sort, manual -> refresh(sort, manual) },
         )
     }
     suspend fun showCachedThenRefresh(sort: ClassicCatalogSort, forceRefresh: Boolean = false) {
@@ -999,18 +1007,8 @@ private fun ToshiakiCatalogScreenContent(
         searchActive = false
         searchQuery = ""
     }
-    LaunchedEffect(error) {
-        if (error != null) {
-            delay(3_000)
-            error = null
-        }
-    }
-    LaunchedEffect(transientMessage) {
-        if (transientMessage != null) {
-            delay(2_000)
-            transientMessage = null
-        }
-    }
+    with(catalogLoad.errorState) { EndsAfter { 3_000 } }
+    with(transientMessageState) { EndsAfter { 2_000 } }
     LaunchedEffect(pendingDroppedUndoIds) {
         if (pendingDroppedUndoIds.isNotEmpty()) {
             delay(7_000)
@@ -1137,7 +1135,7 @@ private fun ToshiakiCatalogScreenContent(
         droppedClassByThreadId = droppedClassByThreadId,
         gridFontSize = gridFontSize,
         gridTitleLength = gridTitleLength,
-        handleCatalogLongTap = ::handleCatalogLongTap,
+        handleCatalogLongTap = { handleCatalogLongTap(it) },
         isDrawerOpen = isDrawerOpen,
         landscapeColumns = landscapeColumns,
         listFontSize = listFontSize,
@@ -1158,11 +1156,12 @@ private fun ToshiakiCatalogScreenContent(
         portraitColumns = portraitColumns,
         preferences = preferences,
         privacyAlpha = privacyAlpha,
-        refreshFn = ::refresh,
+        refreshFn = { sort, manual -> refresh(sort, manual) },
         scope = scope,
         searchActiveRef = StateRef({ searchActive }, { searchActive = it }),
         searchQueryRef = StateRef({ searchQuery }, { searchQuery = it }),
         selectorLongTapAction = selectorLongTapAction,
+        selectorScale = selectorScale,
         selectorOpen = selectorOpen,
         selectorPresentation = selectorPresentation,
         showReplyCountOnThumbnail = showReplyCountOnThumbnail,
@@ -1217,7 +1216,7 @@ private fun ToshiakiCatalogScreenContent(
         catalogListState = catalogListState,
         catalogNgEnabled = catalogNgEnabled,
         catalogPrivacyEnabled = catalogPrivacyEnabled,
-        launchCatalogStoreSafelyFn = ::launchCatalogStoreSafely,
+        launchCatalogStoreSafelyFn = { operation, userMessage, block -> launchCatalogStoreSafely(operation, userMessage, block) },
         catalogLoad = catalogLoad,
         managedNgKindRef = StateRef({ managedNgKind }, { managedNgKind = it }),
         onCheckUpdates = onCheckUpdates,
@@ -1226,7 +1225,7 @@ private fun ToshiakiCatalogScreenContent(
         onUndoClose = onUndoClose,
         openUrl = openUrl,
         otherMenuRouteRef = StateRef({ otherMenuRoute }, { otherMenuRoute = it }),
-        persistPreferenceFn = ::persistPreference,
+        persistPreferenceFn = { next, reload -> persistPreference(next, reload) },
         preferences = preferences,
         scope = scope,
         serverSearchAvailable = serverSearchAvailable,
@@ -1238,7 +1237,7 @@ private fun ToshiakiCatalogScreenContent(
         board = board,
         catalogImageNgPhashThreshold = catalogImageNgPhashThreshold,
         catalogRules = catalogRules,
-        launchCatalogStoreSafelyFn = ::launchCatalogStoreSafely,
+        launchCatalogStoreSafelyFn = { operation, userMessage, block -> launchCatalogStoreSafely(operation, userMessage, block) },
         managedNgKindRef = StateRef({ managedNgKind }, { managedNgKind = it }),
         ngRules = ngRules,
         store = store,
@@ -1258,7 +1257,7 @@ private fun ToshiakiCatalogScreenContent(
         catalogDialogs = catalogDialogs,
         board = board,
         httpClient = httpClient,
-        launchCatalogStoreSafelyFn = ::launchCatalogStoreSafely,
+        launchCatalogStoreSafelyFn = { operation, userMessage, block -> launchCatalogStoreSafely(operation, userMessage, block) },
         localHistory = localHistory,
         onOpenThread = onOpenThread,
         store = store,
@@ -1355,7 +1354,7 @@ private fun ToshiakiCatalogScreenContent(
     catalogImageNgRegistrationItem?.let { item ->
         ToshiakiImageNgRegistrationDialog(
             imageUrl = item.thumbnailUrl ?: item.fullImageUrl.orEmpty(),
-            initialMemo = item.title.orEmpty().take(MAX_COMPAT_NG_MEMO_CHARS),
+            initialMemo = item.title.orEmpty().cutText(MAX_COMPAT_NG_MEMO_CHARS),
             onDismiss = { catalogImageNgRegistrationItem = null },
             onRegister = { memo, localOnly ->
                 catalogImageNgRegistrationItem = null

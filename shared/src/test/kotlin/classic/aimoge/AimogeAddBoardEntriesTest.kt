@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
 import com.valoser.futacha.shared.ui.aimoge.AIMOGE_BOARD_URL_DISABLED_MESSAGE
+import com.valoser.futacha.shared.ui.aimoge.AimogeAgeRating
 import com.valoser.futacha.shared.ui.aimoge.AimogeBoardLookup
 import com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput
 import com.valoser.futacha.shared.ui.aimoge.aimogeBoardUrlOfInput
@@ -105,9 +106,9 @@ class AimogeAddBoardEntriesTest {
 
     @Test
     fun theNameComesFromTheListOrTheSlug() = runTest {
-        assertEquals(AimogeBoardLookup(aUrl, "二次元裏", r18 = true), lookupAimogeBoard(aUrl, { listOf(info) }))
-        assertEquals(AimogeBoardLookup(aUrl, "aimg", r18 = false), lookupAimogeBoard(aUrl, { error("offline") }))
-        assertEquals(AimogeBoardLookup(aUrl, "aimg", r18 = false), lookupAimogeBoard(aUrl, { emptyList() }))
+        assertEquals(AimogeBoardLookup(aUrl, "二次元裏", AimogeAgeRating.R18), lookupAimogeBoard(aUrl, { listOf(info) }))
+        assertEquals(AimogeBoardLookup(aUrl, "aimg", AimogeAgeRating.Unconfirmed), lookupAimogeBoard(aUrl, { error("offline") }))
+        assertEquals(AimogeBoardLookup(aUrl, "aimg", AimogeAgeRating.Unconfirmed), lookupAimogeBoard(aUrl, { emptyList() }))
     }
 
     @Test

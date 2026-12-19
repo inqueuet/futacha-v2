@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.decodeStored
+import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.FilePresence
 import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.util.readStringWithin
@@ -163,7 +165,7 @@ class ThreadSaveService(
         onInitialSavedThread: suspend (SavedThread) -> Unit = {},
         additionalMediaUrls: List<String> = emptyList(),
         onMediaPathsSaved: (Set<String>) -> Unit = {}
-    ): Result<SavedThread> = withContext(AppDispatchers.io + fileSystem.saveBatchContext()) {
+    ): Result<SavedThread> = withContext(AppDispatchers.io + fileSystem.saveBatchContext()) { com.valoser.futacha.shared.util.resultCatching {
         val effectiveLimits = limits.copy(
             maxMediaItems = limits.maxMediaItems.coerceAtLeast(0),
             maxSaveDurationMs = limits.maxSaveDurationMs.coerceAtLeast(1L),
@@ -250,7 +252,10 @@ class ThreadSaveService(
                             strippedExternalResources = rawHtmlOptions.stripExternalResources,
                             isTruncated = isTruncated,
                             truncationReason = truncationReason,
-                            baseTotalSize = 0L
+                            baseTotalSize = 0L,
+                            // Nothing fetched yet: a save cut short here is counted from its posts by the rebuild.
+                            mediaOutcome = null,
+                            contentFingerprint = null
                         ),
                         encodeMetadata = json::encodeToString
                     )
@@ -475,7 +480,16 @@ class ThreadSaveService(
                         isTruncated = isTruncated,
                         truncationReason = truncationReason,
                         baseTotalSize = totalSize,
-                        isHtmlMissing = rawHtmlOptions.enable && rawHtmlRelativePath == null && !threadGone
+                        isHtmlMissing = rawHtmlOptions.enable && rawHtmlRelativePath == null && !threadGone,
+                        mediaOutcome = com.valoser.futacha.shared.model.SavedMediaOutcome(
+                            imageCount = mediaCounts.imageCount,
+                            videoCount = mediaCounts.videoCount,
+                            downloadFailureCount = downloadFailureCount,
+                            skippedMediaCount = skippedMediaCount,
+                            totalMediaCount = totalMediaCount,
+                            goneFailureCount = mediaDownloadResult.goneFailureCount
+                        ),
+                        contentFingerprint = threadContentFingerprint(posts)
                     ),
                     encodeMetadata = json::encodeToString
                 )
@@ -515,7 +529,7 @@ class ThreadSaveService(
         } catch (e: CancellationException) {
             if (!hasWrittenInitialMetadata && storageOptions.clearExistingOutput) {
                 withContext(NonCancellable) {
-                    runCatching {
+                    runSuspendCatchingPreservingCancellation {
                         cleanupThreadSaveFailedOutput(
                             fileSystem = fileSystem,
                             target = storageTarget
@@ -531,7 +545,7 @@ class ThreadSaveService(
             throw e
         } catch (t: Throwable) {
             if (!hasWrittenInitialMetadata && storageOptions.clearExistingOutput) {
-                runCatching {
+                runSuspendCatchingPreservingCancellation {
                     cleanupThreadSaveFailedOutput(
                         fileSystem = fileSystem,
                         target = storageTarget
@@ -542,7 +556,7 @@ class ThreadSaveService(
             }
             Result.failure(t)
         }
-    }
+    }}
 
     private data class ExistingThreadSaveMedia(
         val relativePath: String,
@@ -602,7 +616,7 @@ class ThreadSaveService(
             withContext(AppDispatchers.parsing) {
                 ExistingThreadSaveMetadata(
                     metadata = requireSavedThreadMetadataWithinLimits(
-                        json.decodeFromString<SavedThreadMetadata>(payload)
+                        json.decodeStored<SavedThreadMetadata>(payload)
                     ),
                     payload = payload
                 )
@@ -867,20 +881,14 @@ class ThreadSaveService(
         target: ThreadSaveStorageTarget,
         relativePath: String
     ): Long? {
-        return runSuspendCatchingPreservingCancellation {
-            val exists = if (target.saveLocation != null) {
-                fileSystem.exists(target.saveLocation, target.relativeStoragePath(relativePath))
-            } else {
-                fileSystem.exists(target.absoluteStoragePath(relativePath))
-            }
-            if (!exists) return@runSuspendCatchingPreservingCancellation null
-            val size = if (target.saveLocation != null) {
-                fileSystem.getFileSize(target.saveLocation, target.relativeStoragePath(relativePath))
-            } else {
-                fileSystem.getFileSize(target.absoluteStoragePath(relativePath))
-            }
-            size.takeIf { it > 0L }
-        }.getOrNull()
+        // A size is a hint for reusing the earlier file: a lookup that fails reads as nothing to reuse, and the media
+        // is fetched again, as when the file is missing.
+        val size = if (target.saveLocation != null) {
+            fileSystem.getFileSizeOrUnknown(target.saveLocation, target.relativeStoragePath(relativePath))
+        } else {
+            fileSystem.getFileSizeOrUnknown(target.absoluteStoragePath(relativePath))
+        }
+        return size.takeIf { it > 0L }
     }
 
     /**

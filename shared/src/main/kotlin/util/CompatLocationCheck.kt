@@ -66,7 +66,8 @@ internal suspend fun ensureNoCompatLocation(image: ImageData): Result<ImageData>
 internal suspend fun ensureNoCompatLocationReporting(image: ImageData): Result<Pair<ImageData, Boolean>> =
     // The whole of it off the caller's thread: the checks after the strip and after the redraw ran on the form's Main
     // coroutine (audit 2026-12-08 G20 / S09-03).
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { ensureNoCompatLocationReportingHere(image) }
+    // A reader or redraw that throws is a failure like the others (it went past the callers' onFailure).
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { resultCatching { ensureNoCompatLocationReportingHere(image) } }
 
 private suspend fun ensureNoCompatLocationReportingHere(image: ImageData): Result<Pair<ImageData, Boolean>> {
     when (compatLocationCheck(image)) {
@@ -90,12 +91,14 @@ private suspend fun ensureNoCompatLocationReportingHere(image: ImageData): Resul
 }
 
 /** The location-only strip (としあき(仮), the futacha draft's restore, handwriting) ending with [ensureNoCompatLocation]. */
-internal suspend fun stripCompatLocationChecked(image: ImageData): Result<ImageData> =
+internal suspend fun stripCompatLocationChecked(image: ImageData): Result<ImageData> = resultCatching {
     compatStripHeadroomFailure(image.bytes)?.let { Result.failure(it) } ?: ensureNoCompatLocation(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatLocationOnly(image) })
+}
 
 /** The video strip (a video's own boxes; a picture named like a video goes to the picture strip) and the same check. */
-internal suspend fun stripCompatVideoChecked(video: ImageData): Result<ImageData> =
+internal suspend fun stripCompatVideoChecked(video: ImageData): Result<ImageData> = resultCatching {
     compatStripHeadroomFailure(video.bytes)?.let { Result.failure(it) } ?: ensureNoCompatLocation(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { stripCompatVideoLocation(video) })
+}
 
 // --- the readers -------------------------------------------------------------------------------------------------
 

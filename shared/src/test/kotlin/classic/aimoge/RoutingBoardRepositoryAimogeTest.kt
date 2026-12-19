@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic.aimoge
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
 import com.valoser.futacha.shared.classic.close
 
@@ -54,7 +55,7 @@ class RoutingBoardRepositoryAimogeTest {
         override suspend fun getCatalogPage(board: String, mode: CatalogMode) = inner.getCatalogPage(board, mode).also { calls += "catalog $board" }
         override suspend fun getCatalog(board: String, mode: CatalogMode) = inner.getCatalog(board, mode).also { calls += "catalogList $board" }
         override suspend fun getArchivedThreadContent(board: String, threadId: String): ThreadPageContent? { calls += "archive $board"; return null }
-        override suspend fun probeThreadGone(threadUrl: String): Boolean { calls += "gone $threadUrl"; return false }
+        override suspend fun probeThread(threadUrl: String): ThreadPresence { calls += "gone $threadUrl"; return ThreadPresence.ALIVE }
         var closed = 0
         override fun close() { closed++ }
     }
@@ -77,7 +78,7 @@ class RoutingBoardRepositoryAimogeTest {
             routing.getThreadContent(A_BOARD, UUID)
             routing.getThreadContentByUrl(A_THREAD)
             routing.getArchivedThreadContent(A_BOARD, UUID)
-            routing.probeThreadGone(A_THREAD)
+            routing.probeThread(A_THREAD)
             routing.getThreadContent(F_BOARD, "1")
             routing.getArchivedThreadContent(F_BOARD, "1")
             assertEquals(listOf("thread $A_BOARD", "url $A_THREAD", "archive $A_BOARD", "gone $A_THREAD"), aimoge.calls)
@@ -136,6 +137,8 @@ class RoutingBoardRepositoryAimogeTest {
                 store.initialize()
                 store.savePreference(TOSHIAKI_CACHE_ENABLED_KEY, "ON")
                 store.savePreference(TOSHIAKI_CACHE_AVAILABLE_KEY, "ON")
+                // The record names the server it speaks for (the default one here).
+                store.savePreference(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CACHE_STATUS_URL_KEY, com.valoser.futacha.shared.ui.toshiaki.effectiveCompatCacheBaseUrl(null))
                 val delegate = Counting()
                 val shared = FutachaSharedBoardRepository(delegate, store, client.http)
                 shared.getThreadContent(A_BOARD, UUID)

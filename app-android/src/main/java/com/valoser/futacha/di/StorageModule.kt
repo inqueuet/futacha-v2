@@ -75,7 +75,7 @@ object StorageModule {
 
     @Provides
     @Singleton
-    fun cookieRepository(cookieStorage: PersistentCookieStorage): CookieRepository = CookieRepository(cookieStorage)
+    fun cookieRepository(cookieStorage: PersistentCookieStorage): CookieRepository = CookieRepository(cookieStorage, com.valoser.futacha.shared.ui.web.androidWebViewCookies())
 
     @Provides
     @Singleton

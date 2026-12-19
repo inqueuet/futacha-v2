@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.currentThreadName
 import com.valoser.futacha.shared.util.ImageData
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlin.test.Test
@@ -340,7 +341,7 @@ class CompatLocationOnlyStripTest {
         try {
             val seen = mutableListOf<String>()
             kotlinx.coroutines.runBlocking(caller.asCoroutineDispatcher()) {
-                compatLocationCheckThreadProbe = { seen += Thread.currentThread().name }
+                compatLocationCheckThreadProbe = { seen += currentThreadName() }
                 try { assertTrue(ensureNoCompatLocationReporting(ImageData(jpeg(), "a.jpg")).isSuccess) } finally { compatLocationCheckThreadProbe = null }
             }
             assertTrue(seen.size >= 2, seen.toString())

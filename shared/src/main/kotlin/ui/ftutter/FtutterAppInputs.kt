@@ -40,9 +40,9 @@ internal data class FtutterAppActions(
     val onRefreshHistory: suspend () -> Unit,
     val savePreference: (String, String) -> Unit,
     /** 保存されている値に変更を当てる（監査M2）。変換が null なら書かない。 */
-    val editPreference: (String, (String?) -> String?) -> Unit,
+    val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     /** Writes an import's settings in turn with the other writes (re-audit L28); null writes them directly as before. */
-    val importPreferences: (suspend (Map<String, (String?) -> String?>) -> Unit)? = null,
+    val importPreferences: (suspend (Map<String, com.valoser.futacha.shared.classic.StoredEdit>) -> Unit)? = null,
 )
 
 /** The parts the screen borrows from the runtime. */

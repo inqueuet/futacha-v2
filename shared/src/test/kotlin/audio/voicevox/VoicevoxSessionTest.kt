@@ -231,7 +231,7 @@ class VoicevoxSessionTest {
             override val available = true
             override val unavailableReason = ""
             override fun directory() = "/unused-session-fixture".toPath()
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack): VoiceNativeSession {
                 created.update { it + 1 }
                 return object : VoiceNativeSession {

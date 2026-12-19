@@ -13,12 +13,11 @@ import java.nio.FloatBuffer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-private object CpuOrtEnvironment {
-    // No reference to this object is made when the optional editors are disabled.
-    val value: OrtEnvironment = run {
-        preloadOrtCore()
-        OrtEnvironment.getEnvironment("futacha-offline-editing").apply { setTelemetry(false) }
-    }
+// Made on the first use (none when the optional editors are disabled), and made again after a failure: the AI feature
+// module may be installed into the running app after a first try found no library.
+private val cpuOrtEnvironment = com.valoser.futacha.shared.util.NativeOnce {
+    preloadOrtCore()
+    OrtEnvironment.getEnvironment("futacha-offline-editing").apply { setTelemetry(false) }
 }
 
 /**
@@ -29,13 +28,13 @@ private object CpuOrtEnvironment {
  * ordinary one and this changes nothing.
  */
 private fun preloadOrtCore() {
-    val loader = CpuOrtEnvironment::class.java.classLoader as? dalvik.system.BaseDexClassLoader ?: return
+    val loader = OrtCpuInferenceBackend::class.java.classLoader as? dalvik.system.BaseDexClassLoader ?: return
     loader.findLibrary("onnxruntime")?.let(System::load)
 }
 
 // A missing or unloadable ONNX Runtime is a LinkageError (UnsatisfiedLinkError, then
 // ExceptionInInitializerError/NoClassDefFoundError), which callers catching Exception never saw (B-13).
-private fun ortEnvironment(): OrtEnvironment = try { CpuOrtEnvironment.value }
+private fun ortEnvironment(): OrtEnvironment = try { cpuOrtEnvironment.get() }
     catch (failure: LinkageError) { throw IllegalStateException("解析ライブラリを読み込めません", failure) }
 
 

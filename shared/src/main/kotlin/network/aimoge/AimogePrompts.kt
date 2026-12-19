@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -20,8 +21,14 @@ sealed interface AimogePromptRequest {
 
 /**
  * The questions a write asks while it waits (AM-B10). One host per mode root ([com.valoser.futacha.shared.ui.aimoge.AimogeWritePromptHost])
- * shows [current] and answers it. With no host on screen (tests, the background) every question is answered "no",
- * so nothing is sent without the person.
+ * shows [current] and answers it. With no host on screen (tests, the background) every question is answered "no" or
+ * cancelled, whatever it asks, so nothing is sent without the person: no question takes a default answer of its own.
+ * Before, the first post's close-or-delete choice and the del-or-report choice answered themselves with delete and del
+ * when no host was there.
+ *
+ * A question is published first and the hosts are counted after ([question]): a host leaving at any moment either
+ * sees the question (and answers it no as the last one goes) or is seen gone by the count. Before, the count came
+ * first, and a host leaving between it and the publishing left a question no one answered, holding [one] for good.
  */
 object AimogePrompts {
     private val _current = MutableStateFlow<Pair<AimogePromptRequest, CompletableDeferred<Boolean>>?>(null)
@@ -59,31 +66,48 @@ object AimogePrompts {
     private val _choice = MutableStateFlow<Pair<AimogeChoiceRequest, CompletableDeferred<Int?>>?>(null)
     val choice: StateFlow<Pair<AimogeChoiceRequest, CompletableDeferred<Int?>>?> = _choice.asStateFlow()
 
-    /** One of [AimogeChoiceRequest.options] (its index), or null when cancelled; with no host, [whenNoHost]. */
-    suspend fun askChoice(request: AimogeChoiceRequest, whenNoHost: Int?): Int? = one.withLock {
-        if (hosts == 0) return whenNoHost
+    /** One of [AimogeChoiceRequest.options] (its index), or null when cancelled or no one is there to ask. */
+    suspend fun askChoice(request: AimogeChoiceRequest): Int? {
         val answer = CompletableDeferred<Int?>()
-        _choice.value = request to answer
-        try { answer.await() } finally { _choice.value = null }
+        return question(no = null, answer = answer, slot = _choice, shown = request to answer)
     }
 
     /** What the del button chose on あいもげ: null = cancelled, [AimogeDelChoice.Del] or a report with its reason. */
     private val _delChoice = MutableStateFlow<CompletableDeferred<AimogeDelChoice?>?>(null)
     val delChoice: StateFlow<CompletableDeferred<AimogeDelChoice?>?> = _delChoice.asStateFlow()
 
-    suspend fun askDelOrReport(): AimogeDelChoice? = one.withLock {
-        if (hosts == 0) return AimogeDelChoice.Del
+    /** Del or a report, or null when cancelled or no one is there to ask. */
+    suspend fun askDelOrReport(): AimogeDelChoice? {
         val answer = CompletableDeferred<AimogeDelChoice?>()
-        _delChoice.value = answer
-        try { answer.await() } finally { _delChoice.value = null }
+        return question(no = null, answer = answer, slot = _delChoice, shown = answer)
     }
 
-    suspend fun ask(request: AimogePromptRequest): Boolean = one.withLock {
-        if (hosts == 0) return false
+    /** Yes, or false when declined or no one is there to ask. */
+    suspend fun ask(request: AimogePromptRequest): Boolean {
         val answer = CompletableDeferred<Boolean>()
-        _current.value = request to answer
-        try { answer.await() } finally { _current.value = null }
+        return question(no = false, answer = answer, slot = _current, shown = request to answer)
     }
+
+    /** Test hook: a host leaves between a question's publishing and the count of the hosts. */
+    @Volatile internal var aHostLeavesAfterPublishForTest: Boolean = false
+
+    /**
+     * Publishes one question at a time ([shown] in its [slot]) and waits for its answer; [no] when no host is there to
+     * answer it. Nothing passed in runs under the lock: only the slot is written. The answer is
+     * a CompletableDeferred the host completes once; a later completion (the host's, or [answerOpenQuestionsNo]'s) is
+     * ignored.
+     */
+    private suspend fun <T, S : Any> question(no: T, answer: CompletableDeferred<T>, slot: MutableStateFlow<S?>, shown: S): T =
+        one.withLock {
+            slot.value = shown
+            try {
+                if (aHostLeavesAfterPublishForTest) detachHost()
+                if (hosts == 0) answer.complete(no)
+                answer.await()
+            } finally {
+                slot.value = null
+            }
+        }
 }
 
 /** A choice asked at the tap: a new thread's lifetime, or closing the person's own thread. */
@@ -141,12 +165,38 @@ object AimogePollLinks {
     }
 }
 
-/** A short message to show after an in-app あいもげ action (a poll answer); the host shows and clears it. */
+/** One message to show, with a number of its own: closing it closes only it. */
+class AimogeNotice internal constructor(val number: Long, val text: String)
+
+/**
+ * Short messages to show after in-app あいもげ actions (a poll answer, a held post), in the order they came. Actions of
+ * the app's life run side by side: each message waits its turn under a number of its own, and the dialog closes only
+ * the number it shows (one text slot let a second answer replace the first before it was seen, and the first dialog's
+ * close clear the second). The same text twice is two messages.
+ */
 object AimogeNotices {
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
-    fun show(text: String) { _message.value = text }
-    fun clear() { _message.value = null }
+    /** At most this many wait; past it the oldest goes (the messages only tell: what they tell of is kept elsewhere). */
+    internal const val MAX_WAITING = 16
+
+    private val numbers = java.util.concurrent.atomic.AtomicLong()
+    private val waiting = MutableStateFlow<List<AimogeNotice>>(emptyList())
+
+    /** The messages waiting to be shown, the oldest first; the host shows the first. */
+    val queue: StateFlow<List<AimogeNotice>> = waiting.asStateFlow()
+
+    fun show(text: String) {
+        val notice = AimogeNotice(numbers.incrementAndGet(), text)
+        waiting.update { (it + notice).takeLast(MAX_WAITING) }
+    }
+
+    /** Closes the message [number], and only it: a message come since stays. */
+    fun close(number: Long) {
+        waiting.update { list -> list.filterNot { it.number == number } }
+    }
+
+    /** A test's start: nothing waits. */
+    @androidx.annotation.VisibleForTesting
+    fun closeAll() { waiting.value = emptyList() }
 }
 
 /** Answers an in-app あいもげ link (a poll option); false for every other address, which the launcher opens. */

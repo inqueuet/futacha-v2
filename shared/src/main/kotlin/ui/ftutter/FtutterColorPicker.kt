@@ -28,7 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +39,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -78,6 +87,22 @@ internal fun ftutterRgbaLabels(argb: Long): List<String> = listOf(
     "${(((argb ushr 24) and 0xFF) * 100 / 255.0).roundToInt()}%"
 )
 
+/** The picked colour across the screen being made again: four numbers (a fixed size); anything else is no colour. */
+private val FtutterHsvSaver = com.valoser.futacha.shared.util.boundedListSaver<FtutterHsv>(
+    save = { listOf(it.hue, it.saturation, it.value, it.alpha) },
+    restore = { saved ->
+        val numbers = saved.filterIsInstance<Float>()
+        if (numbers.size == 4 && saved.size == 4) FtutterHsv(numbers[0], numbers[1], numbers[2], numbers[3]) else null
+    }
+)
+
+/** A colour as it is read out: `#RRGGBB`, with the alpha in front (`#AARRGGBB`) when it is not opaque. */
+internal fun ftutterColorText(argb: Long): String {
+    val alpha = (argb ushr 24) and 0xFF
+    val rgb = (argb and 0xFFFFFF).toString(16).uppercase().padStart(6, '0')
+    return if (alpha == 0xFFL) "#$rgb" else "#${alpha.toString(16).uppercase().padStart(2, '0')}$rgb"
+}
+
 /**
  * M51：原作の色個別設定の色を選ぶダイアログ。題と「RGB」「テーマカラー」の切り替え、
  * RGB は色の面・色相の帯・透明度の帯・選んだ色の丸と R・G・B・A の数、テーマカラーは今の配色の19色。
@@ -85,8 +110,10 @@ internal fun ftutterRgbaLabels(argb: Long): List<String> = listOf(
  */
 @Composable
 internal fun FtutterColorPickerDialog(title: String, initial: Color, onReset: () -> Unit, onOk: (Long) -> Unit, onDismiss: () -> Unit) {
-    var hsv by remember { mutableStateOf(ftutterHsvOf(initial.toArgb().toLong() and 0xFFFFFFFFL)) }
-    var themeTab by remember { mutableStateOf(false) }
+    // Kept across the screen being made again (a rotation, a theme change, the process reclaimed), so the colour being
+    // chosen and its tab are still there; before, both went back to the start.
+    var hsv by rememberSaveable(stateSaver = FtutterHsvSaver) { mutableStateOf(ftutterHsvOf(initial.toArgb().toLong() and 0xFFFFFFFFL)) }
+    var themeTab by rememberSaveable { mutableStateOf(false) }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -94,7 +121,7 @@ internal fun FtutterColorPickerDialog(title: String, initial: Color, onReset: ()
             Column(Modifier.testTag("ftutter-color-picker"), horizontalAlignment = Alignment.CenterHorizontally) {
                 FtutterPickerTabs(themeTab) { themeTab = it }
                 Spacer(Modifier.height(16.dp))
-                if (themeTab) FtutterThemeColorSwatches { hsv = ftutterHsvOf(it) }
+                if (themeTab) FtutterThemeColorSwatches(hsv.toArgb()) { hsv = ftutterHsvOf(it) }
                 else FtutterRgbPicker(hsv) { hsv = it }
             }
         },
@@ -115,7 +142,7 @@ private fun FtutterPickerTabs(themeTab: Boolean, onSelect: (Boolean) -> Unit) {
             val selected = theme == themeTab
             Box(
                 Modifier.width(110.dp).background(if (selected) scheme.surface else Color.Transparent, RoundedCornerShape(8.dp))
-                    .clickable { onSelect(theme) }.padding(vertical = 6.dp)
+                    .clickable { onSelect(theme) }.semantics { role = Role.Tab; this.selected = selected }.padding(vertical = 6.dp)
                     .testTag(if (theme) "ftutter-color-tab-theme" else "ftutter-color-tab-rgb"),
                 contentAlignment = Alignment.Center
             ) { Text(label, color = scheme.onSurface, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) }
@@ -132,9 +159,17 @@ private fun FtutterRgbPicker(hsv: FtutterHsv, onChange: (FtutterHsv) -> Unit) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
         fun pick(p: Offset) = onChange(hsv.copy(saturation = ftutterPickerFraction(p.x, w), value = 1f - ftutterPickerFraction(p.y, h)))
+        // The taps and drags outlive a composition: they pick through the newest size and colour.
+        val latestPick by androidx.compose.runtime.rememberUpdatedState { p: Offset -> pick(p) }
         Canvas(Modifier.matchParentSize()
-            .pointerInput(hsv.hue, hsv.alpha) { detectTapGestures { pick(it) } }
-            .pointerInput(hsv.hue, hsv.alpha) { detectDragGestures { change, _ -> pick(change.position) } }) {
+            .pointerInput(hsv.hue, hsv.alpha) { detectTapGestures { latestPick(it) } }
+            .pointerInput(hsv.hue, hsv.alpha) { detectDragGestures { change, _ -> latestPick(change.position) } }
+            // Without touch (a screen reader, a switch): each axis of the square steps up and down by actions.
+            .semantics {
+                contentDescription = "色の面"
+                stateDescription = "彩度 ${ftutterPercent(hsv.saturation)}%、明度 ${ftutterPercent(hsv.value)}%"
+                customActions = ftutterPlaneActions(hsv, onChange)
+            }) {
             drawRect(Brush.horizontalGradient(listOf(Color.White, Color.hsv(hsv.hue % 360f, 1f, 1f))))
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
             drawCircle(Color.Black, radius = 14.dp.toPx(), center = Offset(hsv.saturation * size.width, (1f - hsv.value) * size.height),
@@ -147,10 +182,10 @@ private fun FtutterRgbPicker(hsv: FtutterHsv, onChange: (FtutterHsv) -> Unit) {
             .testTag("ftutter-color-preview"))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            FtutterPickerBar("ftutter-color-hue", hsv.hue / 360f,
+            FtutterPickerBar("ftutter-color-hue", "色相", "${hsv.hue.roundToInt()}度", hsv.hue / 360f,
                 Brush.horizontalGradient((0..6).map { Color.hsv((it * 60f) % 360f, 1f, 1f) })) { onChange(hsv.copy(hue = it * 360f)) }
             Spacer(Modifier.height(16.dp))
-            FtutterPickerBar("ftutter-color-alpha", hsv.alpha,
+            FtutterPickerBar("ftutter-color-alpha", "透明度", "${ftutterPercent(hsv.alpha)}%", hsv.alpha,
                 Brush.horizontalGradient(listOf(Color(current.toInt()).copy(alpha = 0f), Color(current.toInt()).copy(alpha = 1f))), checker = true) {
                 onChange(hsv.copy(alpha = it))
             }
@@ -170,7 +205,15 @@ private fun FtutterRgbPicker(hsv: FtutterHsv, onChange: (FtutterHsv) -> Unit) {
 
 /** 色相・透明度の帯。押した所・動かした所の割合（0〜1）を返す。 */
 @Composable
-private fun FtutterPickerBar(tag: String, fraction: Float, brush: Brush, checker: Boolean = false, onChange: (Float) -> Unit) {
+private fun FtutterPickerBar(
+    tag: String,
+    label: String,
+    state: String,
+    fraction: Float,
+    brush: Brush,
+    checker: Boolean = false,
+    onChange: (Float) -> Unit,
+) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(28.dp).testTag(tag)) {
         val w = constraints.maxWidth.toFloat()
         // The gestures outlive this composition: they call the latest onChange (which holds the latest saturation and
@@ -179,7 +222,18 @@ private fun FtutterPickerBar(tag: String, fraction: Float, brush: Brush, checker
         val latestWidth by androidx.compose.runtime.rememberUpdatedState(w)
         Canvas(Modifier.matchParentSize()
             .pointerInput(Unit) { detectTapGestures { latestOnChange(ftutterPickerFraction(it.x, latestWidth)) } }
-            .pointerInput(Unit) { detectDragGestures { change, _ -> latestOnChange(ftutterPickerFraction(change.position.x, latestWidth)) } }) {
+            .pointerInput(Unit) { detectDragGestures { change, _ -> latestOnChange(ftutterPickerFraction(change.position.x, latestWidth)) } }
+            // Without touch: a slider a screen reader sets and steps, and the same steps as actions.
+            .semantics {
+                contentDescription = label
+                stateDescription = state
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                setProgress { latestOnChange(it.coerceIn(0f, 1f)); true }
+                customActions = listOf(
+                    CustomAccessibilityAction("${label}を上げる") { latestOnChange(ftutterStep(fraction, +1)); true },
+                    CustomAccessibilityAction("${label}を下げる") { latestOnChange(ftutterStep(fraction, -1)); true },
+                )
+            }) {
             val barHeight = 10.dp.toPx()
             val top = (size.height - barHeight) / 2
             if (checker) {
@@ -201,28 +255,38 @@ private fun FtutterPickerBar(tag: String, fraction: Float, brush: Brush, checker
     }
 }
 
-/** 原作の「テーマカラー」：今の配色の役割の19色（4列、最後の行は左が空き）。 */
+/**
+ * 原作の「テーマカラー」：今の配色の役割の19色（4列、最後の行は左が空き）。読み上げは役割の名前、色の値、選んでいるか
+ * （同じ色の別の役割も名前で分かる）。前は位置の番号だけで、17 が欠けていた。
+ */
 @Composable
-private fun FtutterThemeColorSwatches(onPick: (Long) -> Unit) {
+private fun FtutterThemeColorSwatches(current: Long, onPick: (Long) -> Unit) {
     val s = MaterialTheme.colorScheme
     val rows = listOf(
-        listOf(s.primary, s.onPrimary, s.primaryContainer, s.onPrimaryContainer),
-        listOf(s.secondary, s.onSecondary, s.secondaryContainer, s.onSecondaryContainer),
-        listOf(s.tertiary, s.onTertiary, s.tertiaryContainer, s.onTertiaryContainer),
-        listOf(s.surface, s.onSurface, s.surfaceVariant, s.onSurfaceVariant),
-        listOf(null, s.outline, s.outlineVariant, s.inversePrimary)
+        listOf("主色" to s.primary, "主色の上の文字" to s.onPrimary, "主色の入れ物" to s.primaryContainer, "主色の入れ物の上の文字" to s.onPrimaryContainer),
+        listOf("副色" to s.secondary, "副色の上の文字" to s.onSecondary, "副色の入れ物" to s.secondaryContainer, "副色の入れ物の上の文字" to s.onSecondaryContainer),
+        listOf("第三の色" to s.tertiary, "第三の色の上の文字" to s.onTertiary, "第三の色の入れ物" to s.tertiaryContainer, "第三の色の入れ物の上の文字" to s.onTertiaryContainer),
+        listOf("面" to s.surface, "面の上の文字" to s.onSurface, "面の別の色" to s.surfaceVariant, "面の別の色の上の文字" to s.onSurfaceVariant),
+        listOf(null, "輪郭" to s.outline, "輪郭の別の色" to s.outlineVariant, "反転した主色" to s.inversePrimary)
     )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         rows.forEachIndexed { r, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEachIndexed { c, color ->
-                    if (color == null) Spacer(Modifier.size(56.dp))
-                    else Box(
-                        Modifier.size(56.dp).background(color, RoundedCornerShape(10.dp))
-                            .clickable { onPick(color.toArgb().toLong() and 0xFFFFFFFFL) }
-                            .semantics { contentDescription = "テーマカラー ${r * 4 + c + 1}" }
-                            .testTag("ftutter-theme-color-${r * 4 + c}")
-                    )
+                row.forEachIndexed { c, swatch ->
+                    if (swatch == null) Spacer(Modifier.size(56.dp))
+                    else {
+                        val (role, color) = swatch
+                        val argb = color.toArgb().toLong() and 0xFFFFFFFFL
+                        Box(
+                            Modifier.size(56.dp).background(color, RoundedCornerShape(10.dp))
+                                .clickable { onPick(argb) }
+                                .semantics {
+                                    contentDescription = "テーマカラー $role ${ftutterColorText(argb)}"
+                                    selected = argb == current
+                                }
+                                .testTag("ftutter-theme-color-${r * 4 + c}")
+                        )
+                    }
                 }
             }
         }
@@ -232,3 +296,18 @@ private fun FtutterThemeColorSwatches(onPick: (Long) -> Unit) {
 /** The share of [length] that [position] is at, 0 to 1. A bar of no width gives 0, not NaN (audit C3). */
 internal fun ftutterPickerFraction(position: Float, length: Float): Float =
     if (length <= 0f || position.isNaN()) 0f else (position / length).coerceIn(0f, 1f)
+
+/** One step of a picker's value without touch: a twentieth of the range, kept in 0 to 1. */
+internal const val FTUTTER_PICKER_STEP = 0.05f
+
+internal fun ftutterStep(fraction: Float, direction: Int): Float = (fraction + direction * FTUTTER_PICKER_STEP).coerceIn(0f, 1f)
+
+private fun ftutterPercent(fraction: Float): Int = (fraction.coerceIn(0f, 1f) * 100).roundToInt()
+
+/** The square's two axes as actions: saturation across, brightness down. */
+private fun ftutterPlaneActions(hsv: FtutterHsv, onChange: (FtutterHsv) -> Unit): List<CustomAccessibilityAction> = listOf(
+    CustomAccessibilityAction("彩度を上げる") { onChange(hsv.copy(saturation = ftutterStep(hsv.saturation, +1))); true },
+    CustomAccessibilityAction("彩度を下げる") { onChange(hsv.copy(saturation = ftutterStep(hsv.saturation, -1))); true },
+    CustomAccessibilityAction("明度を上げる") { onChange(hsv.copy(value = ftutterStep(hsv.value, +1))); true },
+    CustomAccessibilityAction("明度を下げる") { onChange(hsv.copy(value = ftutterStep(hsv.value, -1))); true },
+)

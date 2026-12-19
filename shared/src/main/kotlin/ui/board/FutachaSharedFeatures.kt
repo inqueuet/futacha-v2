@@ -289,25 +289,20 @@ internal fun ProvideFutachaSharedFeatures(
         derivedStateOf(structuralEqualityPolicy()) { preferencesState.value[TOSHIAKI_CACHE_ENABLED_KEY] }
     }
     val context = coil3.compose.LocalPlatformContext.current
-    LaunchedEffect(httpClient, cacheEnabled, foreground) {
-        val preferences = preferencesState.value
+    val cacheBaseUrl by remember(preferencesState) {
+        derivedStateOf(structuralEqualityPolicy()) { preferencesState.value[TOSHIAKI_CACHE_BASE_URL_KEY] }
+    }
+    // Keyed by the switch and the address: a change stops a check of the earlier server and looks again at once.
+    LaunchedEffect(httpClient, cacheEnabled, cacheBaseUrl, foreground) {
         val client = httpClient ?: return@LaunchedEffect
-        if (!foreground || preferences[TOSHIAKI_CACHE_ENABLED_KEY] != "ON") return@LaunchedEffect
+        if (!foreground) return@LaunchedEffect
         val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
-        if (shouldProbeCompatCacheServer(now, preferences[TOSHIAKI_CACHE_STATUS_DATE_KEY],
-                preferences[TOSHIAKI_CACHE_AVAILABLE_KEY] == "ON", preferences[TOSHIAKI_CACHE_CHECK_TIME_KEY]?.toLongOrNull() ?: 0)) {
-            try {
-                val result = probeCompatCacheServer(client, effectiveCompatCacheBaseUrl(preferences[TOSHIAKI_CACHE_BASE_URL_KEY]), now)
-                val date = formatCompatCacheStatusDate(result.checkedAtEpochMillis)
-                store.savePreferences(mapOf(
-                    TOSHIAKI_CACHE_AVAILABLE_KEY to if (result.available) "ON" else "OFF",
-                    TOSHIAKI_CACHE_CHECK_TIME_KEY to result.checkedAtEpochMillis.toString(),
-                    TOSHIAKI_CACHE_STATUS_DATE_KEY to date,
-                    TOSHIAKI_CACHE_STATUS_KEY to formatCompatCacheStatusSummary(date, result.message)
-                ))
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { com.valoser.futacha.shared.util.Logger.e("FutachaSharedFeatures", "Cache status check failed", failure) }
-        }
+        val check = toshiakiCacheHealthCheckDue(preferencesState.value, now) ?: return@LaunchedEffect
+        try {
+            // Not stored when the switch or the address changed meanwhile: not a failure.
+            val _ = runToshiakiCacheHealthCheck(store, client, check, now)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { com.valoser.futacha.shared.util.Logger.e("FutachaSharedFeatures", "Cache status check failed", failure) }
     }
     LaunchedEffect(store, activeRepository, foreground, refreshEnabled) {
         if (!foreground || !refreshEnabled || activeRepository == null) return@LaunchedEffect

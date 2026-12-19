@@ -1,9 +1,5 @@
 package com.valoser.futacha.wear
 
-import androidx.core.content.edit
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,8 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,37 +22,10 @@ import com.valoser.futacha.wear.sync.LegacyDataItemCleanup
 class WearMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestNotificationPermissionIfNeeded()
         LegacyDataItemCleanup.runOnce(this)
         setContent {
             FutachaWearApp()
         }
-    }
-
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        if (preferences.getBoolean(KEY_NOTIFICATION_PERMISSION_REQUESTED, false)) return
-        preferences.edit {
-            putBoolean(KEY_NOTIFICATION_PERMISSION_REQUESTED, true)
-        }
-        ActivityCompat.requestPermissions(
-            this,
-            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-            REQUEST_POST_NOTIFICATIONS
-        )
-    }
-
-    private companion object {
-        private const val PREFS_NAME = "futacha_wear_permissions"
-        private const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
-        private const val REQUEST_POST_NOTIFICATIONS = 37
     }
 }
 
@@ -70,6 +37,7 @@ private fun FutachaWearApp(viewModel: WearViewModel = viewModel()) {
     val phoneProtocolVersion by viewModel.phoneProtocolVersion.collectAsStateWithLifecycle()
     val peer by viewModel.peer.collectAsStateWithLifecycle()
     val nowMillis by viewModel.nowMillis.collectAsStateWithLifecycle()
+    val removingFromWatchList by viewModel.removingFromWatchList.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(viewModel, lifecycleOwner) {
@@ -86,10 +54,14 @@ private fun FutachaWearApp(viewModel: WearViewModel = viewModel()) {
             onPauseReadAloud = viewModel::pauseReadAloud,
             onStopReadAloud = viewModel::stopReadAloud,
             onNextReadAloud = viewModel::nextReadAloud,
-            onPreviousReadAloud = viewModel::previousReadAloud
+            onPreviousReadAloud = viewModel::previousReadAloud,
+            onOpenWatchListItemOnPhone = viewModel::openWatchListItemOnPhone,
+            onRemoveFromWatchList = viewModel::removeFromWatchList,
         )
     }
 
+    // The permission request explains itself on the home screen; the plain "通知がオフ" line then says nothing more.
+    val notificationAsk = rememberNotificationAsk()
     MaterialTheme {
         WearNavigation(
             snapshot = snapshot,
@@ -98,11 +70,13 @@ private fun FutachaWearApp(viewModel: WearViewModel = viewModel()) {
             statusMessage = buildWatchStatusNotice(
                 statusMessage = statusMessage,
                 isPhoneUnsupported = isPhoneUnsupported,
-                areNotificationsBlocked = peer.notificationsBlocked,
+                areNotificationsBlocked = peer.notificationsBlocked && notificationAsk.ui == null,
                 peerState = viewModel.peerState(peer, phoneProtocolVersion),
                 blockedChannels = peer.blockedNotificationChannels
             ),
-            actions = actions
+            actions = actions,
+            notificationAsk = notificationAsk,
+            removingFromWatchList = removingFromWatchList,
         )
     }
 }

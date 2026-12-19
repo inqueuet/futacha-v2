@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.model.ThreadPresence
+import com.valoser.futacha.shared.classic.CatalogDroppedTracking
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
@@ -223,7 +225,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -557,8 +559,12 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-license-apache-license-2.0").assertIsDisplayed()
     }
 
+    /** Clients a test made, closed after it (also when it fails). */
+    private val closeAfter = mutableListOf<() -> Unit>()
+
     @After
     fun cleanUp() {
+        closeAfter.forEach { it() }
         if (::imageLoader.isInitialized) imageLoader.shutdown()
         if (::store.isInitialized) runBlocking { store.closeForTest() }
         context.deleteDatabase(databaseName)
@@ -1071,7 +1077,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 811L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 811L,
@@ -1205,7 +1211,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -1369,14 +1375,15 @@ class CompatSettingsSchemaInstrumentedTest {
         val history = ClassicHistoryEntry(url, url, "watch-board", "虹裏", "123456", "巡回テスト", contentUpdatedAtEpochMillis = System.currentTimeMillis())
         store.upsertHistory(history)
         com.valoser.futacha.shared.classic.ClassicWatcherRepository(store).record(
-            com.valoser.futacha.shared.classic.ClassicWatchMatch(history, true, "テスト")
+            com.valoser.futacha.shared.classic.ClassicWatchMatch(history, true, listOf("テスト"))
         )
         store.closeForTest()
         store = AndroidCompatibilityStore(context, databaseName = databaseName)
         store.initialize()
         val watcher = com.valoser.futacha.shared.classic.ClassicWatcherRepository(store)
-        assertEquals("テスト", watcher.load(System.currentTimeMillis()).single().keyword)
-        watcher.deleteAll()
+        val shown = watcher.load(System.currentTimeMillis())
+        assertEquals("テスト", shown.single().keyword)
+        watcher.deleteEachFound(shown.map { com.valoser.futacha.shared.classic.FoundPatrolResult(it.history.canonicalUrl, it.insertedAtEpochMillis) }, System.currentTimeMillis())
         assertTrue(watcher.load(System.currentTimeMillis()).isEmpty())
         assertEquals(url, store.history.first().single().canonicalUrl)
     }
@@ -1395,7 +1402,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("追加").performScrollTo().performClick()
         rule.waitUntil(5_000) {
             runBlocking {
-                com.valoser.futacha.shared.classic.classicWatchRules(store.preferences.first()).any { it.word == "内蔵巡回テスト" }
+                com.valoser.futacha.shared.classic.watchRulesToShow(store.preferences.first()).any { it.word == "内蔵巡回テスト" }
             }
         }
         rule.onNodeWithText("閉じる").performClick()
@@ -1648,7 +1655,7 @@ class CompatSettingsSchemaInstrumentedTest {
         runBlocking {
             store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(tab)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tab.key,
                     revision = 1L,
@@ -1741,9 +1748,9 @@ class CompatSettingsSchemaInstrumentedTest {
         runBlocking {
             store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(target)
-            store.saveThreadSnapshot(snapshot(target, "TARGET-INTERNAL-BODY"))
+            store.saveThreadSnapshotCountingPosts(snapshot(target, "TARGET-INTERNAL-BODY"))
             store.openTab(source)
-            store.saveThreadSnapshot(snapshot(source, target.canonicalUrl))
+            store.saveThreadSnapshotCountingPosts(snapshot(source, target.canonicalUrl))
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
@@ -1795,7 +1802,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     "iqdb.file|iqdb.url|saucenao.file|saucenao.url|yandex.file|yandex.url|bing.url"
             )
             store.openTab(tab)
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tab.key,
                     revision = 1L,
@@ -1917,7 +1924,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -2263,7 +2270,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -2692,7 +2699,7 @@ class CompatSettingsSchemaInstrumentedTest {
         runBlocking {
             // "閲覧スレ通知" is opt-in (only a stored "ON" enables it), so the switch starts on here and the tap turns it off.
             store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "ON")
-            store.enqueueArchiveReport("https://may.2chan.net/b/res/123.htm", 1_000L)
+            store.noteViewed("https://may.2chan.net/b/res/123.htm", 1_000L)
         }
         var lastEnabledCallback: Boolean? = null
         rule.setContent {
@@ -2913,9 +2920,9 @@ class CompatSettingsSchemaInstrumentedTest {
                 )
             }
 
-            override suspend fun probeThreadGone(threadUrl: String): Boolean {
+            override suspend fun probeThread(threadUrl: String): ThreadPresence {
                 existenceChecks.incrementAndGet()
-                return false
+                return ThreadPresence.ALIVE
             }
         }
         rule.setContent {
@@ -2992,6 +2999,37 @@ class CompatSettingsSchemaInstrumentedTest {
 
     @Test
     fun networkStatusIsProbedOnReferenceHostStartupAndPersistedWithHour() {
+        // Checked only while the cache switch is on: nothing connects to the cache server while it is off, not even to
+        // check it (the switch's own test is the next one).
+        runBlocking { store.savePreference("compat.network.cache.enabled", "ON") }
+        val requests = startToshiakiAnsweringTheCacheHealth()
+
+        rule.waitUntil(5_000) {
+            runBlocking {
+                store.loadPreference("compat.network.cache.available") == "ON" &&
+                    store.loadPreference("compat.network.cache.status_date")
+                        ?.matches(Regex("[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:00")) == true &&
+                    store.loadPreference("compat.network.cache.status")?.contains(" - ") == true &&
+                    // The record names the server it speaks for.
+                    store.loadPreference("compat.network.cache.status_url")?.startsWith("https://") == true
+            }
+        }
+        assertEquals(listOf("/health/search"), requests.toList())
+    }
+
+    @Test
+    fun theCacheServerIsNeverAskedWhileTheCacheSwitchIsOff() {
+        runBlocking { store.savePreference("compat.network.cache.enabled", "OFF") }
+        val requests = startToshiakiAnsweringTheCacheHealth()
+        rule.waitForIdle()
+        // The screen is up and idle; a check, if any, would have been asked by now (the on case asks within 5 s).
+        runCatching { rule.waitUntil(5_000) { requests.isNotEmpty() } }
+        assertEquals(emptyList<String>(), requests.toList())
+        assertEquals(null, runBlocking { store.loadPreference("compat.network.cache.available") })
+    }
+
+    /** Starts toshiaki with a client that answers only the cache server's health check, and gives the paths asked. */
+    private fun startToshiakiAnsweringTheCacheHealth(): CopyOnWriteArrayList<String> {
         val requests = CopyOnWriteArrayList<String>()
         val httpClient = FakeHttp(HttpStack.OkHttp) { request ->
             requests += request.encodedPath
@@ -3004,29 +3042,20 @@ class CompatSettingsSchemaInstrumentedTest {
                 else -> error("Unexpected cache status request: ${request.url}")
             }
         }
+        closeAfter += { httpClient.close() }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                 MaterialTheme {
                     ToshiakiApp(
                         store = store,
                         repository = null,
-                        httpClient = httpClient?.http,
+                        httpClient = httpClient.http,
                         onExitApplication = {}
                     )
                 }
             }
         }
-
-        rule.waitUntil(5_000) {
-            runBlocking {
-                store.loadPreference("compat.network.cache.available") == "ON" &&
-                    store.loadPreference("compat.network.cache.status_date")
-                        ?.matches(Regex("[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:00")) == true &&
-                    store.loadPreference("compat.network.cache.status")?.contains(" - ") == true
-            }
-        }
-        assertEquals(listOf("/health/search"), requests.toList())
-        httpClient.close()
+        return requests
     }
 
     @Test
@@ -3754,7 +3783,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -4241,7 +4270,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -4337,7 +4366,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -4598,7 +4627,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     snapshotRevision = 1L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 1L,
@@ -5287,7 +5316,7 @@ class CompatSettingsSchemaInstrumentedTest {
                 return listOf(item)
             }
 
-            override suspend fun probeThreadGone(threadUrl: String): Boolean = false
+            override suspend fun probeThread(threadUrl: String): ThreadPresence = ThreadPresence.ALIVE
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
@@ -5376,7 +5405,7 @@ class CompatSettingsSchemaInstrumentedTest {
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             tabs.take(4).forEach { tab ->
                 store.openTab(tab)
-                store.saveThreadSnapshot(snapshot(tab))
+                store.saveThreadSnapshotCountingPosts(snapshot(tab))
             }
         }
         rule.setContent {
@@ -5406,7 +5435,7 @@ class CompatSettingsSchemaInstrumentedTest {
         runBlocking {
             tabs.drop(4).forEach { tab ->
                 store.openTab(tab)
-                store.saveThreadSnapshot(snapshot(tab))
+                store.saveThreadSnapshotCountingPosts(snapshot(tab))
             }
         }
         rule.waitUntil(5_000) { runBlocking { store.tabs.first().size == tabs.size } }
@@ -5465,9 +5494,9 @@ class CompatSettingsSchemaInstrumentedTest {
             store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             store.openTab(tab(firstKey, firstUrl, "701", "最初のスレ", 701L))
-            store.saveThreadSnapshot(snapshot(firstKey, 701L, "最初の本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(firstKey, 701L, "最初の本文"))
             store.openTab(tab(secondKey, secondUrl, "702", "現在のスレ", 702L))
-            store.saveThreadSnapshot(snapshot(secondKey, 702L, "現在の本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(secondKey, 702L, "現在の本文"))
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
@@ -5588,7 +5617,7 @@ class CompatSettingsSchemaInstrumentedTest {
             )
             tabs.forEach { tab ->
                 store.openTab(tab)
-                store.saveThreadSnapshot(snapshot(tab))
+                store.saveThreadSnapshotCountingPosts(snapshot(tab))
             }
         }
         rule.setContent {
@@ -5654,9 +5683,9 @@ class CompatSettingsSchemaInstrumentedTest {
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             store.savePreference("compat.design.designTabSelectorLocation", "ツールバーの上に重ねる")
             store.openTab(tab(firstKey, firstUrl, "711", "前のスレ", 711L))
-            store.saveThreadSnapshot(snapshot(firstKey, 711L, "前の本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(firstKey, 711L, "前の本文"))
             store.openTab(tab(secondKey, secondUrl, "712", "現在のスレ", 712L))
-            store.saveThreadSnapshot(snapshot(secondKey, 712L, "現在の本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(secondKey, 712L, "現在の本文"))
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
@@ -5723,9 +5752,9 @@ class CompatSettingsSchemaInstrumentedTest {
         runBlocking {
             store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(tab(firstUrl, "721", 721L))
-            store.saveThreadSnapshot(snapshot(firstUrl, 721L, "いまの本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(firstUrl, 721L, "いまの本文"))
             store.openTab(tab(secondUrl, "722", 722L))
-            store.saveThreadSnapshot(snapshot(secondUrl, 722L, "となりの本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(secondUrl, 722L, "となりの本文"))
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
@@ -5784,9 +5813,9 @@ class CompatSettingsSchemaInstrumentedTest {
         runBlocking {
             store.upsertBoard(ClassicBoard(boardKey, "mayb", boardUrl, boardUrl, 0))
             store.openTab(tab(firstKey, firstUrl, "731", "前のスレ", 731L))
-            store.saveThreadSnapshot(snapshot(firstKey, 731L, "前の本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(firstKey, 731L, "前の本文"))
             store.openTab(tab(secondKey, secondUrl, "732", "現在のスレ", 732L))
-            store.saveThreadSnapshot(snapshot(secondKey, 732L, "現在の本文"))
+            store.saveThreadSnapshotCountingPosts(snapshot(secondKey, 732L, "現在の本文"))
         }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
@@ -5852,7 +5881,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     contentUpdatedAtEpochMillis = 721L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 721L,
@@ -5941,7 +5970,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     contentUpdatedAtEpochMillis = 722L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 722L,
@@ -6170,7 +6199,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     contentUpdatedAtEpochMillis = 731L
                 )
             )
-            store.saveThreadSnapshot(
+            store.saveThreadSnapshotCountingPosts(
                 ClassicThreadSnapshot(
                     tabKey = tabKey,
                     revision = 731L,
@@ -6237,7 +6266,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     1_000L,
                     listOf(item("1", "消えた対象"), item("2", "現在の対象"))
                 ),
-                trackDropped = true
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 2, probedGoneThreadIds = emptySet())
             )
             store.saveCatalogSnapshot(
                 ClassicCatalogSnapshot(
@@ -6247,8 +6276,7 @@ class CompatSettingsSchemaInstrumentedTest {
                     2_000L,
                     listOf(item("2", "現在の対象"))
                 ),
-                trackDropped = true,
-                requestedThreadCount = 2
+                dropped = CatalogDroppedTracking.On(requestedThreadCount = 2, probedGoneThreadIds = setOf("1"))
             )
         }
         val blockedRepository = object : BoardRepository by FakeBoardRepository() {
@@ -6400,7 +6428,9 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("追加する").performClick()
         rule.onNodeWithText("単語を入力して下さい").assertIsDisplayed()
         val addWord = rule.onNodeWithTag("compat-catalog-extract-add-word", useUnmergedTree = true)
-        addWord.performTextInput("12345678901")
+        // An edit past the limit is refused whole (the text stays as it was), not cut.
+        addWord.performTextInput("1234567890")
+        addWord.performTextInput("1")
         addWord.assert(hasTextExactly("1234567890"))
         rule.onNodeWithText("キャンセル").performClick()
 
@@ -6501,7 +6531,9 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("追加する").performClick()
         rule.onNodeWithText("単語を入力して下さい").assertIsDisplayed()
         val addWord = rule.onNodeWithTag("compat-catalog-ignore-add-word", useUnmergedTree = true)
-        addWord.performTextInput("12345678901")
+        // An edit past the limit is refused whole (the text stays as it was), not cut.
+        addWord.performTextInput("1234567890")
+        addWord.performTextInput("1")
         addWord.assert(hasTextExactly("1234567890"))
         addWord.performTextReplacement("追加犬")
         rule.onNodeWithText("追加する").performClick()
@@ -6973,7 +7005,9 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("このスレッドのみ").assertIsDisplayed()
         rule.onNodeWithText("・読み込みが長くなります", substring = true).assertIsDisplayed()
         val headerInput = rule.onNodeWithTag("compat-thread-refuse-add-word", useUnmergedTree = true)
-        headerInput.performTextInput("123456789012345678901")
+        // An edit past the limit is refused whole (the text stays as it was), not cut.
+        headerInput.performTextInput("12345678901234567890")
+        headerInput.performTextInput("1")
         headerInput.assert(hasTextExactly("12345678901234567890"))
         headerInput.performTextReplacement("無題")
         rule.onNodeWithText("追加する").performClick()
@@ -7227,4 +7261,14 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onAllNodesWithTag("compat-thread-extraction-keyword", useUnmergedTree = true)
             .assertCountEquals(0)
     }
+}
+
+/** Notes [url] as a view with the archive reports' switch on: the switch is turned on (when not yet) and its ticket taken. */
+private suspend fun com.valoser.futacha.shared.classic.ClassicStore.noteViewed(
+    url: String,
+    nowEpochMillis: Long,
+): com.valoser.futacha.shared.classic.ArchiveReportEnqueueResult {
+    val key = com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+    if (loadPreference(key) != "ON") savePreference(key, "ON")
+    return enqueueArchiveReport(url, nowEpochMillis, checkNotNull(archiveReportTicket()))
 }

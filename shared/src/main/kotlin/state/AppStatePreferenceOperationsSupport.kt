@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
 import com.valoser.futacha.shared.model.CatalogMode
@@ -109,7 +110,7 @@ internal class AppStatePreferenceOperations(
     }
 
     suspend fun setLastUsedDeleteKey(deleteKey: String) {
-        val sanitized = deleteKey.trim().take(8)
+        val sanitized = deleteKey.trim().cutText(8)
         setSimple(sanitized, storage::updateLastUsedDeleteKey, "last used delete key")
     }
 
@@ -154,6 +155,7 @@ internal class AppStatePreferenceOperations(
     }
 
     /** Whether the password hash was written blank; a failure is logged, never thrown. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearAppLockPassword(): Boolean {
         // The removed 「生体認証でも解除する」 (owner 2026-12-08): an old "on" is cleared with the lock.
         setSimple(false, storage::updateAppLockBiometricEnabled, "app lock biometric state")

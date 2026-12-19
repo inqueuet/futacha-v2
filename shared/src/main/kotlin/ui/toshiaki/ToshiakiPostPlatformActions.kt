@@ -3,6 +3,8 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
 
+import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.util.cutText
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.FUTABA_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.util.FUTABA_VIDEO_EXTENSIONS
@@ -38,7 +40,6 @@ import android.os.Build
 import android.speech.RecognizerIntent
 import android.telephony.TelephonyManager
 import android.view.WindowManager
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -82,7 +83,7 @@ internal suspend fun fetchCompatPostNetworkInfo(
     val hostname = TOSHIAKI_NETWORK_INFO_ENDPOINTS.firstNotNullOfOrNull { endpoint ->
         runSuspendCatchingPreservingCancellation {
             httpClient?.get(endpoint, listOf(HttpHeaders.UserAgent to userAgent)) {
-                readBoundedHttpResponseText(it, TOSHIAKI_NETWORK_INFO_RESPONSE_MAX_BYTES)
+                readBoundedHttpResponseText(it, BodyStatuses.SuccessOnly, TOSHIAKI_NETWORK_INFO_RESPONSE_MAX_BYTES)
             }?.trim()
                 ?.takeIf { it.length <= 255 && TOSHIAKI_NETWORK_IDENTIFIER_REGEX.matches(it) }
         }.getOrNull()
@@ -367,6 +368,7 @@ internal fun decideCompatPostAttachment(
 
 private val toshiakiAndroidPreviewUnsafeFileNameRegex = Regex("[^A-Za-z0-9._-]")
 private const val TOSHIAKI_ANDROID_PREVIEW_MAX_FILES = 16
+private const val TOSHIAKI_ANDROID_PREVIEW_NAME_MAX_CHARS = 120
 private const val TOSHIAKI_ANDROID_DRAWING_MAX_PNG_BYTES = 32 * 1024 * 1024
 
 @Composable
@@ -378,12 +380,11 @@ internal fun rememberCompatSpeechRecognizer(
     val currentOnResult by rememberUpdatedState(onResult)
     val currentOnError by rememberUpdatedState(onError)
     val launcher = rememberExperienceProfileActivityResultLauncher(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result, _ ->
-        if (result.resultCode != Activity.RESULT_OK) return@rememberExperienceProfileActivityResultLauncher
-        val candidate = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull()
+        com.valoser.futacha.shared.util.StartForOkResult()
+    ) { data, _ ->
+        // The recognizer is another app: a result that does not unparcel reads as nothing heard, not a crash.
+        val candidate = runCatching { data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() }
+            .getOrNull()
             .orEmpty()
         if (candidate.isNotBlank()) currentOnResult(candidate)
     }
@@ -394,7 +395,8 @@ internal fun rememberCompatSpeechRecognizer(
             putExtra(RecognizerIntent.EXTRA_PROMPT, "コメントを入力")
         }
         try {
-            launcher.launch(intent)
+            // ALREADY_WAITING: the recognizer shows already; nothing of this screen was set.
+            val _ = launcher.launch(intent)
         } catch (_: ActivityNotFoundException) {
             currentOnError("音声入力を利用できません。Googleアプリをインストールしてください")
             val market = Intent(
@@ -579,27 +581,11 @@ internal fun rememberCompatVideoAttachmentPreviewLauncher(
     return { attachment ->
         scope.launch {
             runSuspendCatchingPreservingCancellation {
-                val safeName = attachment.fileName.replace(toshiakiAndroidPreviewUnsafeFileNameRegex, "_")
-                    .ifBlank { "video.bin" }
-                    .take(120)
                 val target = withContext(Dispatchers.IO) {
-                    val previewDirectory = File(context.cacheDir, "compat_post_preview")
-                    if (!previewDirectory.exists() && !previewDirectory.mkdirs() && !previewDirectory.isDirectory) {
-                        error("動画の一時保存先を作成できませんでした")
-                    }
-                    File(previewDirectory, "${attachment.bytes.contentHashCode()}-$safeName")
-                        .also {
-                            it.writeBytes(attachment.bytes)
-                            pruneCompatAndroidPreviewFiles(previewDirectory, it)
-                        }
+                    writeCompatPreviewFile(File(context.cacheDir, "compat_post_preview"), attachment.fileName, attachment.bytes)
                 }
                 val uri = futachaShareUri(context, target)
-                val mime = when (target.extension.lowercase()) {
-                    "webm" -> "video/webm"
-                    "mp4" -> "video/mp4"
-                    "mov" -> "video/quicktime"
-                    else -> "video/*"
-                }
+                val mime = videoPreviewMimeType(target.name)
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(uri, mime)
@@ -611,13 +597,60 @@ internal fun rememberCompatVideoAttachmentPreviewLauncher(
     }
 }
 
-private fun pruneCompatAndroidPreviewFiles(directory: File, activeFile: File) {
+/**
+ * The name a previewed video goes to the player under: the attachment's own name made safe (ASCII only), at most
+ * [TOSHIAKI_ANDROID_PREVIEW_NAME_MAX_CHARS] long, its extension kept when it is one the player is told the type of.
+ * Before, the whole name was cut to 120 units and a long one lost its extension, so the player was given another type.
+ */
+internal fun videoPreviewFileName(original: String): String {
+    val safe = original.replace(toshiakiAndroidPreviewUnsafeFileNameRegex, "_").ifBlank { "video.bin" }
+    val extension = safe.substringAfterLast('.', missingDelimiterValue = "")
+    if (extension.lowercase() !in COMPAT_PREVIEW_VIDEO_TYPES || safe.length == extension.length + 1) {
+        return safe.cutText(TOSHIAKI_ANDROID_PREVIEW_NAME_MAX_CHARS)
+    }
+    val base = safe.removeSuffix(".$extension")
+    return base.cutText(TOSHIAKI_ANDROID_PREVIEW_NAME_MAX_CHARS - extension.length - 1) + "." + extension
+}
+
+/** The type the player is told for a preview's name. */
+internal fun videoPreviewMimeType(name: String): String =
+    COMPAT_PREVIEW_VIDEO_TYPES[name.substringAfterLast('.', missingDelimiterValue = "").lowercase()] ?: "video/*"
+
+private val COMPAT_PREVIEW_VIDEO_TYPES = mapOf("webm" to "video/webm", "mp4" to "video/mp4", "mov" to "video/quicktime")
+
+/**
+ * Writes one preview of [bytes] and gives the file the player is handed: each preview in a folder of its own, written
+ * under a hidden name and named once complete, so a second preview of the same video never truncates the file a
+ * player is still reading (before, both went to one name made from the bytes' hash, written over in place). The
+ * previews past the newest [TOSHIAKI_ANDROID_PREVIEW_MAX_FILES] are removed, the earlier versions' loose files too.
+ */
+internal fun writeCompatPreviewFile(previewDirectory: File, originalName: String, bytes: ByteArray): File {
+    if (!previewDirectory.exists() && !previewDirectory.mkdirs() && !previewDirectory.isDirectory) {
+        error("動画の一時保存先を作成できませんでした")
+    }
+    val folder = File(previewDirectory, java.util.UUID.randomUUID().toString())
+    check(folder.mkdir()) { "動画の一時保存先を作成できませんでした" }
+    val writing = File(folder, ".writing")
+    val target = File(folder, videoPreviewFileName(originalName))
+    try {
+        writing.writeBytes(bytes)
+        check(writing.renameTo(target)) { "動画の一時ファイルを作成できませんでした" }
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // any write failure, thrown on as it was
+        // Nothing half written is left: the folder is this preview's own.
+        val _ = folder.deleteRecursively() // a leftover is removed with the oldest previews later
+        throw failure
+    }
+    pruneCompatAndroidPreviewFiles(previewDirectory, folder)
+    return target
+}
+
+private fun pruneCompatAndroidPreviewFiles(directory: File, active: File) {
     directory.listFiles()
         ?.asSequence()
-        ?.filter { it.isFile && it != activeFile }
+        ?.filter { it != active }
         ?.sortedByDescending(File::lastModified)
         ?.drop(TOSHIAKI_ANDROID_PREVIEW_MAX_FILES - 1)
-        ?.forEach { stale -> stale.delete() }
+        ?.forEach { stale -> val _ = stale.deleteRecursively() } // the oldest previews: a leftover is tried again next time
 }
 
 @Composable

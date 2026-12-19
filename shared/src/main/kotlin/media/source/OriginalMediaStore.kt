@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.media.source
 
+import com.valoser.futacha.shared.util.keepOpened
+import com.valoser.futacha.shared.util.awaitResult
 import coil3.disk.DiskCache
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
@@ -233,18 +235,22 @@ class OriginalMediaStore(
          */
         suspend fun <T> withReader(block: suspend (readAt: suspend (Long, Int) -> ByteArray) -> T): T {
             check(!closed.value) { "Original media lease is closed" }
-            val handle = withContext(dispatcher) { fileSystem.openReadOnly(file) }
+            val handle = checkNotNull(keepOpened<FileHandle>(close = { opened -> withContext(dispatcher) { closeReader(opened) } }) {
+                withContext(dispatcher) { keep(fileSystem.openReadOnly(file)) }
+            })
             try {
                 return block { offset, length ->
                     check(!closed.value) { "Original media lease is closed" }
                     withContext(dispatcher) { readFrom(handle, offset, length) }
                 }
             } finally {
-                withContext(NonCancellable + dispatcher) {
-                    try { handle.close() } catch (failure: IOException) {
-                        Logger.w("OriginalMediaStore", "Failed to close original media reader: ${failure.message}")
-                    }
-                }
+                withContext(NonCancellable + dispatcher) { closeReader(handle) }
+            }
+        }
+
+        private fun closeReader(handle: FileHandle) {
+            try { handle.close() } catch (failure: IOException) {
+                Logger.w("OriginalMediaStore", "Failed to close original media reader: ${failure.message}")
             }
         }
 
@@ -665,7 +671,10 @@ class OriginalMediaStore(
         cacheClosed = true
         cleanupScope.launch {
             try {
-                if (cache.isActive || cache.isCompleted) { val _ = runCatching { cache.await().shutdown() } }
+                // A cache whose start was cancelled has nothing to shut down (its cancel is not this clean-up's).
+                // A cache that cannot shut down is left as it is: the store is closing either way (as before).
+                // A cache that failed to start has nothing to shut down: its failure was the start's to tell.
+                if (cache.isActive || cache.isCompleted) { val _ = cache.awaitResult().onSuccess { val _ = runCatching { it.shutdown() } } }
             } finally {
                 scope.cancel()
                 shutdown.complete(Unit)

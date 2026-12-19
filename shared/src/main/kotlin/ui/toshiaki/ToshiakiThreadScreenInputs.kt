@@ -71,7 +71,7 @@ internal data class ToshiakiThreadScreenActions(
     val onOpenHelp: () -> Unit,
     val onToolbarEdit: () -> Unit,
     val onOpenPost: () -> Unit,
-    val onOpenPostWithText: (String, Boolean) -> Unit,
+    val onOpenPostWithText: (String, com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement) -> Unit,
     val onOpenGallery: () -> Unit,
     val onOpenViewer: (Int, String?) -> Unit,
     val onOpenSingleViewer: (String, String, Int) -> Unit,

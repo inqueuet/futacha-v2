@@ -11,16 +11,17 @@ import com.valoser.futacha.shared.network.http.MultipartPart
 import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlin.coroutines.cancellation.CancellationException
 
-internal enum class HttpBoardApiPostResponseMode {
-    CREATE_THREAD,
-    REPLY
+internal enum class HttpBoardApiPostResponseMode(val kind: PostKind) {
+    CREATE_THREAD(PostKind.NewThread),
+    REPLY(PostKind.Reply)
 }
 
 internal data class HttpBoardApiBinarySubmitRequest(
     val url: String,
     val referer: String,
     val formData: List<MultipartPart>,
-    val failureMessage: String
+    val failureMessage: String,
+    val kind: PostKind,
 )
 
 /**
@@ -65,12 +66,12 @@ internal suspend fun <T> submitHttpBoardApiBinaryForm(
         // Explicit HTTP/server refusals keep their own message. A failure to
         // read the body is classified as unconfirmed by the response handler.
         if (responseReceived) throw e
-        throw unconfirmedHttpBoardApiPostResult(request.failureMessage, e)
+        throw unconfirmedHttpBoardApiPostResult(request.kind, request.failureMessage, e)
     }
 }
 
-internal fun unconfirmedHttpBoardApiPostResult(failureMessage: String, cause: Exception): NetworkException =
-    NetworkException("送信結果を確認できませんでした。スレッドを確認してから再送してください。$failureMessage: ${cause.message}", cause = cause)
+internal fun unconfirmedHttpBoardApiPostResult(kind: PostKind, failureMessage: String, cause: Exception): PostResultUnknownException =
+    PostResultUnknownException(kind, "送信結果を確認できませんでした。スレッドを確認してから再送してください。$failureMessage: ${cause.message}", cause = cause)
 
 internal fun resolveHttpBoardApiPostResponseOrThrow(
     mode: HttpBoardApiPostResponseMode,
@@ -81,7 +82,7 @@ internal fun resolveHttpBoardApiPostResponseOrThrow(
     // A followed 302/303 leading to an actual thread page is success. Its user-written
     // posts and form help may contain error words; never interpret those as a refusal.
     val redirectedId = redirectedRequestUrl?.let(::tryExtractHttpBoardApiThreadId)
-    val isThreadPage = Regex("""<div\b[^>]*class\s*=\s*(?:"thre"|'thre'|thre(?:\s|>))""", RegexOption.IGNORE_CASE).containsMatchIn(responseBody)
+    val isThreadPage = Regex("""<div(?![A-Za-z0-9_])[^>]*class\p{IsWhite_Space}*=\p{IsWhite_Space}*(?:"thre"|'thre'|thre(?:\p{IsWhite_Space}|>))""", RegexOption.IGNORE_CASE).containsMatchIn(responseBody)
     if (redirectedId != null && isThreadPage) {
         return if (mode == HttpBoardApiPostResponseMode.CREATE_THREAD) redirectedId else null
     }
@@ -130,7 +131,9 @@ internal fun resolveHttpBoardApiPostResponseOrThrow(
                     operation = "create-thread-id-resolution",
                     detail = summary
                 )
-                throw NetworkException(
+                // Neither a success nor a refusal: the thread may have been made.
+                throw PostResultUnknownException(
+                    PostKind.NewThread,
                     buildHttpBoardApiPostingFailureMessage(
                         prefix = "スレッドIDの取得に失敗しました",
                         detail = summary
@@ -150,13 +153,11 @@ internal fun resolveHttpBoardApiPostResponseOrThrow(
                     operation = "reply",
                     detail = detail
                 )
-                throw NetworkException(
-                    buildHttpBoardApiPostingFailureMessage(
-                        prefix = "返信に失敗しました",
-                        detail = detail
-                    ),
-                    serverBody = responseBody
-                )
+                val message = buildHttpBoardApiPostingFailureMessage(prefix = "返信に失敗しました", detail = detail)
+                // A refusal the page says; a page that says neither a success nor a refusal leaves the result unknown
+                // (the reply may have been taken).
+                if (errorDetail != null) throw NetworkException(message, serverBody = responseBody)
+                throw PostResultUnknownException(PostKind.Reply, message, serverBody = responseBody)
             }
             tryExtractHttpBoardApiThisNo(responseBody)
         }

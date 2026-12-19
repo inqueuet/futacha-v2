@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
@@ -59,14 +62,23 @@ private val ngJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 private val ngListSerializer = ListSerializer(FtutterNgRule.serializer())
 
 /** 保存値を読む。原作の StringList（1行に1件のJSON）も読める。type 0〜3 以外は取り込まない。 */
-internal fun parseFtutterNgList(raw: String?): List<FtutterNgRule> {
-    val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyList()
-    val rules = if (text.startsWith("[")) {
-        runCatching { ngJson.decodeFromString(ngListSerializer, text) }.getOrDefault(emptyList())
+internal fun parseFtutterNgList(raw: String?): List<FtutterNgRule> = readFtutterNgList(raw).items
+
+/**
+ * The NG rules and whether every stored one read. A list that does not decode as a whole is read rule by rule, so one
+ * bad rule no longer reads as no rules (the next change then wrote that over the list); a rule left out is not whole.
+ */
+internal fun readFtutterNgList(raw: String?): com.valoser.futacha.shared.classic.StoredListRead<FtutterNgRule> {
+    val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return com.valoser.futacha.shared.classic.StoredListRead.Whole(emptyList())
+    val rows: List<String> = if (text.startsWith("[")) {
+        val array = runCatching { ngJson.parseToJsonElement(text) as? kotlinx.serialization.json.JsonArray }.getOrNull()
+            ?: return com.valoser.futacha.shared.classic.StoredListRead.Unreadable
+        array.map { it.toString() }
     } else {
-        text.lines().mapNotNull { line -> line.trim().takeIf { it.isNotEmpty() }?.let { runCatching { ngJson.decodeFromString(FtutterNgRule.serializer(), it) }.getOrNull() } }
+        text.lines().filter { it.isNotBlank() }
     }
-    return rules.filter { it.type in 0..3 && it.text.isNotEmpty() }
+    val decoded = rows.mapNotNull { row -> row.trim().let { runCatching { ngJson.decodeFromString(FtutterNgRule.serializer(), it) }.getOrNull() } }
+    return com.valoser.futacha.shared.classic.storedListRead(rows.size, decoded, decoded.filter { it.type in 0..3 && it.text.isNotEmpty() })
 }
 
 internal fun encodeFtutterNgList(rules: List<FtutterNgRule>): String = ngJson.encodeToString(ngListSerializer, rules)
@@ -223,7 +235,7 @@ internal class FtutterNgMatcher(
     fun hidesPost(post: Post, ensureActive: () -> Unit = {}): Boolean {
         if (ids.isNotEmpty() && ftutterPosterIdentities(post).any { identity -> ids.any { it.rule.text == identity.display } }) return true
         if (words.isEmpty()) return false
-        val body = messageHtmlToPlainText(post.messageHtml)
+        val body = messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN))
         val normalized by lazy { canonicalThreadSearchText(body.lowercase()) }
         return words.any { matches(it, body, ensureActive) { normalized } }
     }
@@ -231,7 +243,7 @@ internal class FtutterNgMatcher(
 
 /** 照合の時に時間切れで使わなくなったルールを知らせる文。無ければ null。 */
 internal fun ftutterSlowNgNotice(rules: List<FtutterNgRule>): String? =
-    rules.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "NGの正規表現「", postfix = "」は照合に時間がかかるため使っていません") { it.text.take(30) }
+    rules.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "NGの正規表現「", postfix = "」は照合に時間がかかるため使っていません") { it.text.cutText(30) }
 
 /** スレッドでNGに当たったレス（連鎖がONなら、それを引用した返信を段ごとに）。 */
 internal fun ftutterNgHiddenPosts(posts: List<Post>, matcher: FtutterNgMatcher, chain: Boolean, ensureActive: () -> Unit = {}): Set<Int> {

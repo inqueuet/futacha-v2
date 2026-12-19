@@ -1,7 +1,9 @@
 @file:OptIn(kotlin.time.ExperimentalTime::class)
+@file:MustUseReturnValues
 
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -12,7 +14,13 @@ import com.valoser.futacha.shared.network.cookie.CookieEncoding
 import com.valoser.futacha.shared.network.url.Url
 import com.valoser.futacha.shared.network.cookie.parseServerSetCookieHeader
 import com.valoser.futacha.shared.network.cookie.GMTDate
+import com.valoser.futacha.shared.util.CopiedDecode
+import com.valoser.futacha.shared.util.CopiedFile
+import com.valoser.futacha.shared.util.CopiedRead
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,13 +79,51 @@ class PersistentCookieStorage(
     private val fileSystem: FileSystem,
     private val storagePath: String = "private/cookies/cookies.json"
 ) : CookieStore {
+    /** Per transaction, the keys whose only change is a value from [updateHeldValues] (applied while unchanged). */
+    private val heldOnlyChanges = HashMap<Long, MutableSet<CookieKey>>()
     private val transactionCoordinator =
         PersistentCookieTransactionCoordinator<CookieKey, StoredCookie>("PersistentCookieStorage")
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false; encodeDefaults = true }
     private val mutex = Mutex()
     private val persistMutex = Mutex()
     private val cookies = mutableMapOf<CookieKey, StoredCookie>()
-    private var isLoaded = false
+    /** Set under [mutex] once the file's cookies are in [cookies]; read outside it to skip the file read. */
+    @Volatile private var isLoaded = false
+
+    /**
+     * The file, kept as two copies by [CopiedFile]: every write puts the same cookies in both, so a damaged file can never
+     * bring back a cookie deleted before (the backup used to hold the cookies from before each write).
+     */
+    private val file = CopiedFile(
+        fileSystem, storagePath, MAX_COOKIE_FILE_BYTES, "PersistentCookieStorage",
+        decode = { text ->
+            when (val read = decodePersistentCookieSnapshotOrNull(json, text, storagePath, isBackup = false, logTag = "PersistentCookieStorage")) {
+                null -> CopiedDecode.Bad
+                else -> if (read.version > PERSISTENT_COOKIE_FILE_VERSION) {
+                    CopiedDecode.Newer(read.version)
+                } else {
+                    CopiedDecode.Ok(StoredCookieFile(version = read.version, revision = read.revision, cookies = read.cookies))
+                }
+            }
+        },
+        encode = { snapshot -> encodeSnapshot(snapshot) },
+    )
+
+    /** The one read of the file shared by the callers that need it; null again after a failed read (tried again). */
+    private val readingLock = Any()
+    @Volatile private var reading: CompletableDeferred<Result<CopiedRead<StoredCookieFile>>>? = null
+
+    /** For the tests only: called with whether the read went through, after it and before [mutex] is taken. */
+    internal var afterReadForTest: (suspend (read: Boolean) -> Unit)? = null
+
+    /** The read handed to [ensureLoadedLocked] by [locked] (read under [mutex] only). */
+    private var fileRead: Result<CopiedRead<StoredCookieFile>>? = null
+
+    /**
+     * While the file could not be read: the deletions made meanwhile ([reset]), applied to its cookies when it is read
+     * (what was added meanwhile is in [cookies] and wins over the file's).
+     */
+    private val resetsWhileUnread = ArrayList<(CookieKey) -> Boolean>()
     private var nextSnapshotRevision = 0L
     private var persistedSnapshotRevision = 0L
     // FIX: パフォーマンス最適化 - 期限切れCookieの削除頻度を制限
@@ -91,12 +137,48 @@ class PersistentCookieStorage(
     @Volatile
     private var memoryView: List<StoredCookie> = emptyList()
 
-    /** [mutex] around [block], then publishes [memoryView]. */
-    private suspend inline fun <T> locked(crossinline block: suspend () -> T): T = mutex.withLock {
-        try {
-            block()
-        } finally {
-            memoryView = cookies.values.toList()
+    /**
+     * [mutex] around [block], then publishes [memoryView]. Until the file was read, it is read first, outside [mutex]
+     * (no file work under the lock), and handed to [ensureLoadedLocked].
+     */
+    private suspend inline fun <T> locked(crossinline block: suspend () -> T): T {
+        val read = if (isLoaded) null else readFileOnce()
+        read?.let { afterReadForTest?.invoke(it.isSuccess) }
+        return mutex.withLock {
+            fileRead = read
+            try {
+                block()
+            } finally {
+                fileRead = null
+                memoryView = cookies.values.toList()
+            }
+        }
+    }
+
+    /**
+     * The file's read, shared by every caller that comes before it is loaded: one read however many wait. A cancelled
+     * reader ends its own call only; the others waiting on it read again.
+     */
+    private suspend fun readFileOnce(): Result<CopiedRead<StoredCookieFile>> {
+        while (true) {
+            val (mine, shared) = synchronized(readingLock) {
+                reading?.let { false to it } ?: (true to CompletableDeferred<Result<CopiedRead<StoredCookieFile>>>().also { reading = it })
+            }
+            if (mine) {
+                val read = try {
+                    withContext(AppDispatchers.io) { file.read() }
+                } catch (cancelled: CancellationException) {
+                    synchronized(readingLock) { if (reading === shared) reading = null }
+                    shared.complete(Result.failure(cancelled))
+                    throw cancelled
+                }
+                if (read.isFailure) synchronized(readingLock) { if (reading === shared) reading = null }
+                shared.complete(read)
+                return read
+            }
+            val read = shared.await()
+            if (read.exceptionOrNull() !is CancellationException) return read
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -130,7 +212,7 @@ class PersistentCookieStorage(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Logger.w("PersistentCookieStorage", "Ignored an unparsable Set-Cookie header for host=${url.host.take(255)}")
+                Logger.w("PersistentCookieStorage", "Ignored an unparsable Set-Cookie header for host=${url.host.cutText(255)}")
                 return@forEach
             }
             storeCookie(url, cookie, false, transaction)?.let { latest = it }
@@ -155,14 +237,14 @@ class PersistentCookieStorage(
                 if (domain == null) {
                     Logger.w(
                         "PersistentCookieStorage",
-                        "Rejected cookie with invalid domain for host=${requestUrl.host.take(255)}"
+                        "Rejected cookie with invalid domain for host=${requestUrl.host.cutText(255)}"
                     )
                     return@locked
                 }
                 if (!isPersistentCookieNameAllowed(cookie.name) || !isPersistentCookieValueAllowed(cookie.value)) {
                     Logger.w(
                         "PersistentCookieStorage",
-                        "Rejected cookie due to invalid size/format for host=${requestUrl.host.take(255)}"
+                        "Rejected cookie due to invalid size/format for host=${requestUrl.host.cutText(255)}"
                     )
                     return@locked
                 }
@@ -170,7 +252,7 @@ class PersistentCookieStorage(
                 if (!isPersistentCookiePathAllowed(path)) {
                     Logger.w(
                         "PersistentCookieStorage",
-                        "Rejected cookie due to invalid path for host=${requestUrl.host.take(255)}"
+                        "Rejected cookie due to invalid path for host=${requestUrl.host.cutText(255)}"
                     )
                     return@locked
                 }
@@ -216,6 +298,8 @@ class PersistentCookieStorage(
                     return@locked
                 }
                 targetCookies[key] = stored
+                // A server's cookie in the same transaction is applied as a server's, not only while unchanged.
+                transactionId?.let { heldOnlyChanges[it]?.remove(key) }
                 enforceCookieCapacityLocked(targetCookies, now)
                 saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies)
             }
@@ -280,6 +364,41 @@ class PersistentCookieStorage(
     }
 
     /**
+     * Gives cookies the jar holds for [requestUrl] the new values [decide] picks from them, reading and changing in one
+     * locked step, so a delete or a clear that came first leaves nothing to change and nothing comes back. A pick that
+     * is not one of the cookies [decide] was given changes nothing (it cannot add a cookie). Inside a transaction the
+     * change is applied at its commit only while the jar still holds the very cookie the transaction began with: a
+     * delete, a clear or a newer cookie since then wins (a WebView's value is no reason to bring a cookie back, while a
+     * server's new Set-Cookie in a transaction is applied as before). The number of cookies changed.
+     */
+    suspend fun updateHeldValues(requestUrl: Url, decide: (List<StoredCookie>) -> Map<StoredCookie, String>): Int {
+        var saveSnapshot: StoredCookieFile? = null
+        var changed = 0
+        withMutationSerialization {
+            locked {
+                saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
+                val transactionId = coroutineContext[CookieTransactionContext]?.id
+                val targetCookies = mutableCookiesForTransactionLocked(transactionId)
+                val now = currentTimeMillis()
+                val held = targetCookies.entries.filter { (_, stored) -> matches(stored, requestUrl, now) }
+                val picks = decide(held.map { it.value })
+                held.forEach { (key, stored) ->
+                    val value = picks.entries.firstOrNull { it.key === stored }?.value ?: return@forEach
+                    if (value == stored.value || !isPersistentCookieValueAllowed(value)) return@forEach
+                    targetCookies[key] = stored.copy(value = value)
+                    if (!transactionCoordinator.shouldPersistImmediately(transactionId)) {
+                        heldOnlyChanges.getOrPut(checkNotNull(transactionId)) { HashSet() } += key
+                    }
+                    changed++
+                }
+                if (changed > 0) saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies) ?: saveSnapshot
+            }
+        }
+        saveSnapshot?.let { persistSnapshotBestEffort(it, "updating cookies a WebView changed") }
+        return changed
+    }
+
+    /**
      * Checks whether there is at least one valid (non-expired, domain/path/secure matching) cookie
      * for the given URL. If [preferredNames] is provided, only those cookie names will be considered.
      */
@@ -319,16 +438,28 @@ class PersistentCookieStorage(
     /** Explicit local imports need a durable result; received network cookies remain best effort. */
     suspend fun flushPendingChanges() {
         val snapshot = locked {
-            ensureLoadedLocked()
-            if (hasUnpersistedSnapshotLocked()) createSnapshotLocked(cookies) else null
+            ensureLoadedLocked() ?: if (hasUnpersistedSnapshotLocked()) createSnapshotLocked(cookies) else null
         }
         snapshot?.let { persistSnapshot(it) }
     }
 
-    suspend fun listCookies(): List<StoredCookie> {
+    /**
+     * Every cookie of the jar, for the person to see. Fails while the file cannot be read: the list would lack its
+     * cookies, and "no cookies" would be untrue.
+     */
+    suspend fun listCookies(): List<StoredCookie> = cookieList(requireRead = true)
+
+    /**
+     * The cookies a request would carry, for the code that picks or sets them: while the file cannot be read, the ones
+     * of this run (as [get] gives), as a request does.
+     */
+    suspend fun requestCookies(): List<StoredCookie> = cookieList(requireRead = false)
+
+    private suspend fun cookieList(requireRead: Boolean): List<StoredCookie> {
         var saveSnapshot: StoredCookieFile? = null
         val result = locked {
             saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
+            if (requireRead && !isLoaded) throw fileRead?.exceptionOrNull() ?: IllegalStateException("The cookie file could not be read yet")
             if (purgeExpiredLocked(cookies, currentTimeMillis())) {
                 saveSnapshot = createSnapshotLocked(cookies)
             }
@@ -338,29 +469,30 @@ class PersistentCookieStorage(
         return result
     }
 
+    /** Deletes one cookie at once, from the jar and from every open transaction (see [reset]). */
     suspend fun removeCookie(domain: String, path: String, name: String) {
-        var saveSnapshot: StoredCookieFile? = null
-        withMutationSerialization {
-            locked {
-                saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
-                val transactionId = coroutineContext[CookieTransactionContext]?.id
-                val targetCookies = mutableCookiesForTransactionLocked(transactionId)
-                targetCookies.remove(CookieKey(domain.lowercase(), normalizePersistentCookiePath(path), name))
-                saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies)
-            }
-        }
-        saveSnapshot?.let { persistSnapshot(it) }
+        val key = CookieKey(domain.lowercase(), normalizePersistentCookiePath(path), name)
+        reset { it == key }
     }
 
-    suspend fun clearAll() {
+    /** Deletes every cookie at once, from the jar and from every open transaction (see [reset]). */
+    suspend fun clearAll() = reset { true }
+
+    /**
+     * A reset is the person's (or a caller's) decision about the cookies as they are now, so it applies at once, inside
+     * a transaction or not: the jar and its file lose the [matches] keys, and every open transaction forgets them too,
+     * so no transaction begun before can bring one back at its commit. A server's cookie that comes after it is kept.
+     */
+    private suspend fun reset(matches: (CookieKey) -> Boolean) {
         var saveSnapshot: StoredCookieFile? = null
         withMutationSerialization {
             locked {
                 saveSnapshot = ensureLoadedLocked() ?: saveSnapshot
-                val transactionId = coroutineContext[CookieTransactionContext]?.id
-                val targetCookies = mutableCookiesForTransactionLocked(transactionId)
-                targetCookies.clear()
-                saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies)
+                cookies.keys.removeAll(matches)
+                if (!isLoaded) resetsWhileUnread += matches
+                transactionCoordinator.erase(matches)
+                heldOnlyChanges.values.forEach { it.removeAll(matches) }
+                saveSnapshot = createSnapshotLocked(cookies)
             }
         }
         saveSnapshot?.let { persistSnapshot(it) }
@@ -437,74 +569,74 @@ class PersistentCookieStorage(
             // disk failure into an operation failure can cause callers to retry
             // non-idempotent votes, deletions, or posts. Keep the committed
             // in-memory cookie state and let a later mutation retry persistence.
-            Logger.e(
-                "PersistentCookieStorage",
-                "Failed to persist cookies after $context; retaining in-memory state",
-                error
-            )
+            Logger.secretFailure("PersistentCookieStorage", "Persisting the cookies after $context (kept in memory)", error)
         }
     }
 
     private suspend fun persistTransaction(transactionId: Long?) {
         var saveSnapshot: StoredCookieFile? = null
-        locked {
+        locked<Unit> {
             saveSnapshot = transactionCoordinator.commit(
                 transactionId = transactionId,
                 applyChanges = { baseSnapshot, stagedSnapshot ->
                     applyTransactionChangesLocked(
                         baseSnapshot = baseSnapshot,
-                        stagedSnapshot = stagedSnapshot
+                        stagedSnapshot = stagedSnapshot,
+                        heldOnly = transactionId?.let(heldOnlyChanges::get).orEmpty(),
                     )
                 },
                 createSnapshot = { createSnapshotLocked(cookies) }
             ) ?: if (hasUnpersistedSnapshotLocked()) createSnapshotLocked(cookies) else null
+            transactionId?.let(heldOnlyChanges::remove)
         }
         saveSnapshot?.let { persistSnapshot(it) }
     }
 
     private suspend fun rollbackTransaction(transactionId: Long?) {
-        locked {
+        locked<Unit> {
             transactionCoordinator.rollback(transactionId)
+            transactionId?.let(heldOnlyChanges::remove)
         }
     }
 
-    private suspend fun ensureLoadedLocked(): StoredCookieFile? {
+    /**
+     * Puts the file's cookies in [cookies] once ([locked] read it): a failed read leaves the jar unloaded, so nothing is
+     * written over the file (see [persistSnapshot]) and the next use reads again; the changes made meanwhile are kept
+     * and laid over the file's cookies when it is read. A file set aside (damaged, or of a newer version) starts empty.
+     */
+    private fun ensureLoadedLocked(): StoredCookieFile? {
         if (isLoaded) return null
-        if (!fileSystem.exists(storagePath)) {
-            isLoaded = true
+        val read = fileRead?.getOrElse { failure ->
+            if (failure !is CancellationException) Logger.secretFailure("PersistentCookieStorage", "Reading the cookie file (kept in memory until it can be read)", failure, warning = true)
             return null
-        }
-        loadPersistentCookieSnapshot(
-            fileSystem = fileSystem,
-            storagePath = storagePath,
-            json = json,
-            maxCookieFileBytes = MAX_COOKIE_FILE_BYTES,
-            logTag = "PersistentCookieStorage"
-        )?.let { loadResult ->
-            cookies.clear()
-            nextSnapshotRevision = maxOf(nextSnapshotRevision, loadResult.revision)
-            persistedSnapshotRevision = maxOf(persistedSnapshotRevision, loadResult.revision)
-            loadResult.cookies.forEach { stored ->
-                if (!isStoredPersistentCookieAllowed(stored)) return@forEach
-                val key = CookieKey(
-                    stored.domain.lowercase(),
-                    normalizePersistentCookiePath(stored.path),
-                    stored.name
-                )
-                cookies[key] = stored
-            }
-            enforceCookieCapacityLocked(cookies, currentTimeMillis())
-            if (loadResult.restoredFromBackup) {
-                Logger.i("PersistentCookieStorage", "Successfully restored from backup")
+        } ?: return null
+        val meanwhile = cookies.toMap()
+        val hadChanges = meanwhile.isNotEmpty() || resetsWhileUnread.isNotEmpty()
+        cookies.clear()
+        when (read) {
+            CopiedRead.Missing, is CopiedRead.SetAside -> Unit
+            is CopiedRead.Read -> {
+                val loadResult = read.value
+                nextSnapshotRevision = maxOf(nextSnapshotRevision, loadResult.revision)
+                persistedSnapshotRevision = maxOf(persistedSnapshotRevision, loadResult.revision)
+                loadResult.cookies.forEach { stored ->
+                    if (!isStoredPersistentCookieAllowed(stored)) return@forEach
+                    val key = CookieKey(
+                        stored.domain.lowercase(),
+                        normalizePersistentCookiePath(stored.path),
+                        stored.name
+                    )
+                    if (resetsWhileUnread.none { it(key) }) cookies[key] = stored
+                }
             }
         }
-        val saveSnapshot = if (purgeExpiredLocked(cookies, currentTimeMillis(), force = true)) {
-            createSnapshotLocked(cookies)
-        } else {
-            null
-        }
+        cookies.putAll(meanwhile)
+        resetsWhileUnread.clear()
+        enforceCookieCapacityLocked(cookies, currentTimeMillis())
         isLoaded = true
-        return saveSnapshot
+        synchronized(readingLock) { reading = null } // the read's cookies are in the jar now
+        val purged = purgeExpiredLocked(cookies, currentTimeMillis(), force = true)
+        return if (purged || hadChanges || read is CopiedRead.SetAside) createSnapshotLocked(cookies) else null
     }
 
     private fun mutableCookiesForTransactionLocked(transactionId: Long?): MutableMap<CookieKey, StoredCookie> {
@@ -524,7 +656,8 @@ class PersistentCookieStorage(
 
     private fun applyTransactionChangesLocked(
         baseSnapshot: Map<CookieKey, StoredCookie>,
-        stagedSnapshot: Map<CookieKey, StoredCookie>
+        stagedSnapshot: Map<CookieKey, StoredCookie>,
+        heldOnly: Set<CookieKey>,
     ) {
         val changedKeys = LinkedHashSet<CookieKey>().apply {
             addAll(baseSnapshot.keys)
@@ -541,6 +674,10 @@ class PersistentCookieStorage(
                 if (current == null || current == baseValue) {
                     cookies.remove(key)
                 }
+            } else if (key in heldOnly && (baseValue == null || cookies[key] !== baseValue)) {
+                // Only a new value for the cookie the transaction began with (updateHeldValues): it went or changed
+                // meanwhile, and the later state wins.
+                return@forEach
             } else {
                 cookies[key] = stagedValue
             }
@@ -576,16 +713,15 @@ class PersistentCookieStorage(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            Logger.e(
-                "PersistentCookieStorage",
-                "Failed to persist cookies after $context; retaining in-memory state",
-                error
-            )
+            Logger.secretFailure("PersistentCookieStorage", "Persisting the cookies after $context (kept in memory)", error)
         }
     }
 
+    /**
+     * Writes [snapshot] unless a newer one was written. [persistMutex] only orders the writers of this file (a write
+     * waits for the one before it); no reader of the cookies waits on it.
+     */
     private suspend fun persistSnapshot(snapshot: StoredCookieFile) {
-        val content = encodeSnapshot(snapshot)
         persistMutex.withLock {
             if (!shouldPersistCookieSnapshotRevision(
                     persistedRevision = persistedSnapshotRevision,
@@ -594,13 +730,12 @@ class PersistentCookieStorage(
             ) {
                 return
             }
-            persistPersistentCookieSnapshot(
-                fileSystem = fileSystem,
-                storagePath = storagePath,
-                content = content,
-                maxCookieFileBytes = MAX_COOKIE_FILE_BYTES,
-                logTag = "PersistentCookieStorage"
-            )
+            // Unread: what is written would lack the file's cookies (the next use reads it, then writes).
+            if (!isLoaded) throw IllegalStateException("The cookie file could not be read yet; the change is kept in memory")
+            file.write(snapshot).getOrElse { error ->
+                Logger.secretFailure("PersistentCookieStorage", "Writing the cookie file", error)
+                throw error
+            }
             persistedSnapshotRevision = snapshot.revision
         }
     }
@@ -639,7 +774,8 @@ class PersistentCookieStorage(
     }
 
     private fun enforceCookieCapacityLocked(targetCookies: MutableMap<CookieKey, StoredCookie>, now: Long) {
-        purgeExpiredLocked(targetCookies, now, force = true)
+        // Only to make room: whether any went is told by the caller's own snapshot.
+        val _ = purgeExpiredLocked(targetCookies, now, force = true)
         while (targetCookies.size > MAX_COOKIES_TOTAL) {
             evictOldestCookieLocked(targetCookies)
         }

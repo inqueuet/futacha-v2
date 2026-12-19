@@ -63,7 +63,12 @@ class ThreadSaveForegroundRefusedTest {
         val looper = shadowOf(android.os.Looper.getMainLooper())
         try {
             var refused = 0
-            service.postNotification = { _, _ -> refused++; throw SecurityException("refused by the system") }
+            service.notifications = com.valoser.futacha.shared.notification.AppNotifications(
+                notify = { _, _ -> refused++; throw SecurityException("refused by the system") },
+                cancelId = {},
+                shown = { emptyMap<Int, com.valoser.futacha.shared.notification.ShownNotification<android.app.Notification>>() },
+                mark = { notification, _ -> notification },
+            )
             service.onStartCommand(
                 Intent(service, AndroidThreadSaveForegroundService::class.java)
                     .setAction(AndroidThreadSaveForegroundService.ACTION_START)

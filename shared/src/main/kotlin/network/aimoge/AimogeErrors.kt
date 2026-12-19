@@ -57,7 +57,7 @@ private const val NSFW_FIXED = "この画像は現在のR18設定では投稿で
 private const val NSFW_SUFFIX = "画像を変更してお試しください"
 const val AIMOGE_UPDATE_REQUIRED_MESSAGE = "あいもげの新しい形に合わせるため、アプリの更新が要ります"
 private val genericEnglish = setOf("Bad Request", "Unprocessable Entity", "Forbidden", "Not Found", "Internal Server Error", "Service Unavailable")
-private val httpOnly = Regex("^HTTP \\d+$")
+private val httpOnly = Regex("^HTTP \\p{Nd}+$")
 
 /** The Web client's `hu`: the server's text when it says something real, else null. */
 private fun usableServerText(message: String?, default: String): String? {
@@ -107,7 +107,8 @@ fun aimogeNetworkException(status: Int, body: String?, retryAfterSeconds: Long? 
 /** The あいもげ details of [error] when it came from the あいもげ client, else null. */
 fun Throwable.aimogeApiException(): AimogeApiException? = (this as? NetworkException)?.cause as? AimogeApiException
 
-internal fun parseRetryAfterSeconds(value: String?): Long? = value?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+/** The longest wait an あいもげ Retry-After is taken for. */
+internal const val AIMOGE_RETRY_AFTER_CAP_SECONDS = 7L * 24 * 60 * 60
 
 @Suppress("unused")
 private fun JsonObject.debugCode(): String? = this["code"]?.jsonPrimitive?.contentOrNull

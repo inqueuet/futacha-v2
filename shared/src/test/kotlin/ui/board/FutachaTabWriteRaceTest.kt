@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
@@ -33,7 +34,7 @@ class FutachaTabWriteRaceTest {
         var beforeWrite: (suspend () -> Unit)? = null
         private suspend fun race() { beforeWrite?.let { beforeWrite = null; it() } }
         override suspend fun updateTab(tab: ClassicTab) { race(); inner.updateTab(tab) }
-        override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): Boolean {
+        override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): TabUpdate {
             race(); return inner.updateTabIfPresent(tabKey, transform)
         }
     }
@@ -51,7 +52,7 @@ class FutachaTabWriteRaceTest {
 
     private fun pageWrite(replyCount: Int, now: Long = 50) = FutachaThreadTabWrite(
         tabKey = tab.key, sourceUrl = url, boardKey = boardKey, boardName = "may", threadId = "100", title = "title",
-        replyCount = replyCount, thumbnailUrl = null, snapshotChanged = true, snapshotRevision = 8, storedSnapshotRevision = 7,
+        replyCount = replyCount, thumbnailUrl = null, body = FutachaTabBody.Written(8),
         confirmedGone = false, confirmedStatus = ClassicThreadStatusFlags(), nowEpochMillis = now
     )
 
@@ -114,7 +115,7 @@ class FutachaTabWriteRaceTest {
         assertEquals(60, updated.insertedAtEpochMillis, "the tab keeps its place")
         // A device copy keeps the stored state and the stored revision when its text did not change.
         writeFutachaThreadTab(store, pageWrite(replyCount = 20, now = 80).copy(
-            snapshotChanged = false, storedSnapshotRevision = 8, confirmedStatus = null))
+            body = FutachaTabBody.Stored(8), confirmedStatus = null))
         val kept = store.tabs.first().single()
         assertTrue(kept.isDead)
         assertEquals(70, kept.contentUpdatedAtEpochMillis)

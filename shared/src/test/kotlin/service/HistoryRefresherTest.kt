@@ -915,7 +915,7 @@ class HistoryRefresherTest {
             status = SaveStatus.PARTIAL,
             incompleteMediaCount = 1
         )
-        autoSaves.addThreadToIndex(partial).getOrThrow()
+        autoSaves.addThreadToIndex(partial, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val continuedEntry = historyEntry(threadId = continuedId).copy(hasAutoSave = true)
         val repliedEntry = historyEntry(threadId = repliedId)
         val store = AppStateStore(FakePlatformStateStorage())
@@ -1062,6 +1062,92 @@ class HistoryRefresherTest {
         assertTrue(updated.hasAutoSave)
         assertEquals("auto saved title", updated.title)
         assertEquals(1, storage.historyWriteCount)
+    }
+
+    private enum class Deletion { ROW, CLEAR }
+    private enum class DeletedWhen { BEFORE_THE_RUN, DURING_THE_FETCH, AT_THE_INDEX_COMMIT }
+    private enum class HistoryGiven { PASSED_IN, READ_BY_THE_RUN }
+
+    /**
+     * A row deleted (or the history cleared) before the run with a list read earlier, while its thread is fetched, or
+     * just before its save is indexed, never comes back as an auto-save: no index entry, no folder, no history row.
+     * Each delete is followed by a pause, so the save begins on a later millisecond than the deletion.
+     */
+    @Test
+    fun refresh_neverIndexesAnAutoSaveOfARowDeletedAfterTheRunLearnedOfIt() = runBlocking {
+        val problems = mutableListOf<String>()
+        for (deletion in Deletion.entries) for (moment in DeletedWhen.entries) for (given in HistoryGiven.entries) {
+            if (moment == DeletedWhen.BEFORE_THE_RUN && given == HistoryGiven.READ_BY_THE_RUN) continue // nothing to read
+            val case = "$deletion $moment, history $given"
+            val board = boardSummary()
+            val entry = historyEntry(threadId = "779")
+            val fileSystem = InMemoryFileSystem()
+            val autoSavedRepository = SavedThreadRepository(fileSystem = fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+            val store = AppStateStore(FakePlatformStateStorage())
+            store.setHistory(listOf(entry))
+            val delete: suspend () -> Unit = {
+                when (deletion) {
+                    Deletion.ROW -> com.valoser.futacha.shared.ui.dismissHistoryEntry(store, autoSavedRepository, entry = entry)
+                    Deletion.CLEAR -> com.valoser.futacha.shared.ui.clearHistory(store, autoSavedRepository, onSkippedThreadsCleared = {})
+                }
+                delay(5)
+            }
+            val repository = FakeHistoryBoardRepository().apply {
+                threadPages[board.url to "779"] = threadPage(
+                    threadId = "779", boardTitle = "board-auto", titleLine = "deleted meanwhile", thumbnailUrl = "thumb-auto", replyCount = 1
+                )
+                if (moment == DeletedWhen.DURING_THE_FETCH) onGetThread = delete
+            }
+            val refresher = HistoryRefresher(
+                stateStore = store, repository = repository, dispatcher = Dispatchers.Default,
+                autoSavedThreadRepository = autoSavedRepository,
+                httpClient = createThreadHtmlClient("<html><body>thread html</body></html>"),
+                fileSystem = fileSystem, maxConcurrency = 1, autoSaveMaxConcurrency = 1, maxAutoSavesPerRefresh = 1
+            )
+            if (moment == DeletedWhen.BEFORE_THE_RUN) delete()
+            refresher.refresh(
+                boardsSnapshot = listOf(board),
+                historySnapshot = if (given == HistoryGiven.PASSED_IN) listOf(entry) else null,
+                autoSaveCommitGate = { commit ->
+                    if (moment == DeletedWhen.AT_THE_INDEX_COMMIT) delete()
+                    commit()
+                    true
+                }
+            )
+            val indexed = autoSavedRepository.getAllThreads().map { it.threadId }
+            if (indexed.isNotEmpty()) problems += "$case: indexed $indexed"
+            val folders = fileSystem.listFiles(AUTO_SAVE_DIRECTORY).filter { "779" in it }
+            if (folders.isNotEmpty()) problems += "$case: folders $folders"
+            val rows = store.history.first().map { it.threadId }
+            if (rows.isNotEmpty()) problems += "$case: history $rows"
+        }
+        assertEquals(emptyList<String>(), problems)
+    }
+
+    /** A row still there after the run is auto-saved as before, whether the history was passed in or read. */
+    @Test
+    fun refresh_stillAutoSavesARowNobodyDeleted() = runBlocking {
+        for (given in HistoryGiven.entries) {
+            val board = boardSummary()
+            val entry = historyEntry(threadId = "780")
+            val fileSystem = InMemoryFileSystem()
+            val autoSavedRepository = SavedThreadRepository(fileSystem = fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+            val store = AppStateStore(FakePlatformStateStorage())
+            store.setHistory(listOf(entry))
+            val repository = FakeHistoryBoardRepository().apply {
+                threadPages[board.url to "780"] = threadPage(
+                    threadId = "780", boardTitle = "board-auto", titleLine = "kept", thumbnailUrl = "thumb-auto", replyCount = 1
+                )
+                onGetThread = { delay(5) }
+            }
+            HistoryRefresher(
+                stateStore = store, repository = repository, dispatcher = Dispatchers.Default,
+                autoSavedThreadRepository = autoSavedRepository,
+                httpClient = createThreadHtmlClient("<html><body>thread html</body></html>"),
+                fileSystem = fileSystem, maxConcurrency = 1, autoSaveMaxConcurrency = 1, maxAutoSavesPerRefresh = 1
+            ).refresh(boardsSnapshot = listOf(board), historySnapshot = if (given == HistoryGiven.PASSED_IN) listOf(entry) else null)
+            assertEquals(listOf("780"), autoSavedRepository.getAllThreads().map { it.threadId }, "$given")
+        }
     }
 
     @Test
@@ -1296,6 +1382,98 @@ class HistoryRefresherTest {
         val error = refresher.lastRefreshError.first()
         assertEquals(1, error?.stageCounts?.get("archive_lookup"))
         assertEquals("404", error?.errors?.single()?.threadId)
+    }
+
+    /**
+     * A save owed for a page is owed until it is indexed: three threads with saved generations get a new reply, each
+     * run has one slot, and the threads left without one are saved by the next runs though their pages are the same and
+     * the server answers 304 to validators it sent. Before, the row's count went ahead and the next run compared with it (no
+     * save), and the validators were kept before the save (a 304 skipped it for good).
+     */
+    @Test
+    fun refresh_aSaveThatFoundNoSlotIsStillOwedByTheNextRun() = runBlocking {
+        val board = boardSummary()
+        val ids = listOf("701", "702", "703")
+        val fileSystem = InMemoryFileSystem()
+        val saves = SavedThreadRepository(fileSystem = fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+        val store = AppStateStore(FakePlatformStateStorage())
+        val etag = HttpConditionalValidators(etag = "\"same\"", lastModified = null)
+        val repository = FakeHistoryBoardRepository().apply { responseValidators = etag }
+        fun pages(replies: Int) = ids.forEach { id ->
+            // Text only: a saved generation owes no pictures, so no continuation fetches the whole page anyway.
+            repository.threadPages[board.url to id] = threadPage(id, "board", "title-$id", "thumb-$id", replyCount = replies)
+                .let { page -> page.copy(posts = page.posts.map { it.copy(imageUrl = null, thumbnailUrl = null) }) }
+        }
+        fun refresher() = HistoryRefresher(
+            stateStore = store, repository = repository, dispatcher = Dispatchers.Default,
+            autoSavedThreadRepository = saves, httpClient = createThreadHtmlClient("<html><body>t</body></html>"),
+            fileSystem = fileSystem, maxConcurrency = 1, autoSaveMaxConcurrency = 1, maxAutoSavesPerRefresh = 1
+        )
+        suspend fun HistoryRefresher.run() = refresh(boardsSnapshot = listOf(board), historySnapshot = store.history.first())
+        store.setHistory(ids.map { historyEntry(threadId = it) })
+        pages(1)
+        repeat(ids.size) { refresher().run() }
+        assertEquals(ids.toSet(), saves.getAllThreads().map { it.threadId }.toSet(), "each thread has a saved generation")
+        pages(2)
+        // One slot a run, one refresher (its validators kept between runs): each run saves one thread, and the rows of
+        // the others already show the new count.
+        val same = refresher()
+        repeat(ids.size) { same.run() }
+        val newest = saves.getAllThreads().groupBy { it.threadId }.mapValues { (_, g) -> g.maxByOrNull { it.savedAt }!!.postCount }
+        assertEquals(ids.associateWith { 2 }, newest, "every thread's newest save holds the new reply")
+    }
+
+    /**
+     * A post deleted and a body replaced with the count unchanged (あいもげ keeps its highest number after a deletion)
+     * is saved again: compared with the saved generation's fingerprint, not the count.
+     */
+    @Test
+    fun refresh_aChangeWithTheCountUnchangedIsSavedAgain() = runBlocking {
+        val board = boardSummary()
+        val fileSystem = InMemoryFileSystem()
+        val saves = SavedThreadRepository(fileSystem = fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+        val store = AppStateStore(FakePlatformStateStorage())
+        val repository = FakeHistoryBoardRepository()
+        val page = threadPage("801", "board", "title", "thumb", replyCount = 3)
+        repository.threadPages[board.url to "801"] = page
+        suspend fun run() = HistoryRefresher(
+            stateStore = store, repository = repository, dispatcher = Dispatchers.Default,
+            autoSavedThreadRepository = saves, httpClient = createThreadHtmlClient("<html><body>t</body></html>"),
+            fileSystem = fileSystem, maxConcurrency = 1, autoSaveMaxConcurrency = 1, maxAutoSavesPerRefresh = 1
+        ).refresh(boardsSnapshot = listOf(board), historySnapshot = store.history.first())
+        store.setHistory(listOf(historyEntry(threadId = "801")))
+        run()
+        val first = saves.getAllThreads().single().savedAt
+        run()
+        assertEquals(1, saves.getAllThreads().size, "the same page is not saved again")
+        repository.threadPages[board.url to "801"] = page.copy(posts = page.posts.mapIndexed { i, post ->
+            if (i == 1) post.copy(messageHtml = "削除されました", isDeleted = true) else post
+        })
+        Thread.sleep(5)
+        run()
+        val newest = saves.getAllThreads().maxByOrNull { it.savedAt }!!
+        assertTrue(newest.savedAt > first, "the change is saved")
+        val metadata = saves.loadThreadMetadata("801", newest.boardId).getOrThrow()
+        assertTrue(metadata.posts[1].isDeleted)
+    }
+
+    /** あいもげ answers a fallen thread with its posts: the row takes them but is not alive, and its refresh stops. */
+    @Test
+    fun refresh_aFallenPageWithItsPostsIsNotAlive() = runBlocking {
+        val board = boardSummary()
+        val store = AppStateStore(FakePlatformStateStorage())
+        val repository = FakeHistoryBoardRepository().apply {
+            threadPages[board.url to "901"] = threadPage("901", "board", "title", "thumb", replyCount = 4).copy(archived = true)
+        }
+        val entry = historyEntry(threadId = "901")
+        store.setHistory(listOf(entry))
+        HistoryRefresher(stateStore = store, repository = repository, dispatcher = Dispatchers.Default, maxConcurrency = 1)
+            .refresh(boardsSnapshot = listOf(board), historySnapshot = listOf(entry))
+        val after = store.history.first().single()
+        assertEquals(4, after.replyCount)
+        assertTrue(after.isAutoRefreshDisabled)
+        assertEquals(true, after.threadStatus?.isDead)
+        assertEquals(entry.lastConfirmedAliveEpochMillis, after.lastConfirmedAliveEpochMillis)
     }
 }
 

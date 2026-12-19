@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.CuttableSavedText
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -7,10 +8,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.valoser.futacha.shared.util.searchWordEdit
 
 @Composable
 internal fun SearchableHelpContent(html: String, modifier: Modifier = Modifier, onLinkClicked: (String) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable(stateSaver = CuttableSavedText) { mutableStateOf("") }
     val result by produceState(Triple("", emptyList<HelpSearchSection>(), html), html, query) {
         if (query.isNotBlank()) kotlinx.coroutines.delay(180)
         value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
@@ -22,7 +24,7 @@ internal fun SearchableHelpContent(html: String, modifier: Modifier = Modifier, 
     val palette = LocalCompatibilityPalette.current
     Column(modifier) {
         OutlinedTextField(
-            value = query, onValueChange = { query = it.take(100) },
+            value = query, onValueChange = { query = searchWordEdit(it, 100) },
             label = { Text("ヘルプ内を検索") }, singleLine = true,
             trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("クリア") } },
             colors = OutlinedTextFieldDefaults.colors(

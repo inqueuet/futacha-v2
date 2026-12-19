@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
 import com.valoser.futacha.shared.parser.messageHtmlToPlainText
@@ -57,14 +59,14 @@ internal fun futaberMatchesExtract(
     FutaberExtract.Saidane -> (futaberSaidaneCount(post.saidaneLabel) ?: 0) >= saidaneThreshold
     FutaberExtract.Popular -> post.id in popular
     FutaberExtract.Deleted -> post.isDeleted || post.isIsolated
-    FutaberExtract.Url -> hasUrl ?: FUTABER_URL_PATTERN.containsMatchIn(messageHtmlToPlainText(post.messageHtml))
+    FutaberExtract.Url -> hasUrl ?: FUTABER_URL_PATTERN.containsMatchIn(messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)))
     FutaberExtract.Image -> !post.imageUrl.isNullOrBlank() || !post.thumbnailUrl.isNullOrBlank()
     // Decided by futaberVisibleRows from the NG result, which a single post does not know.
     FutaberExtract.NgHidden -> false
 }
 
 /** Everything a person could search a post by: body text, subject, name, ID and number. */
-internal fun futaberPostSearchText(post: Post): String = futaberPostSearchText(post, messageHtmlToPlainText(post.messageHtml))
+internal fun futaberPostSearchText(post: Post): String = futaberPostSearchText(post, messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)))
 
 /** [futaberPostSearchText] with the body text already taken out of the post. */
 private fun futaberPostSearchText(post: Post, plainBody: String): String = buildString {
@@ -79,7 +81,7 @@ private fun futaberPostSearchText(post: Post, plainBody: String): String = build
 internal class FutaberPostSearchEntry(val normalized: String, val hasUrl: Boolean)
 
 internal fun futaberPostSearchEntry(post: Post): FutaberPostSearchEntry {
-    val plainBody = messageHtmlToPlainText(post.messageHtml)
+    val plainBody = messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN))
     return FutaberPostSearchEntry(
         normalized = normalizeCatalogSearchText(futaberPostSearchText(post, plainBody)),
         hasUrl = FUTABER_URL_PATTERN.containsMatchIn(plainBody)

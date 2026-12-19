@@ -19,7 +19,8 @@ class LegacyDataItemCleanupTest {
             .substringAfter("fun runOnce(")
         val thread = runOnce.indexOf("single.run {")
         org.junit.Assert.assertTrue(thread >= 0)
-        org.junit.Assert.assertTrue(runOnce.indexOf("getSharedPreferences(") > thread)
+        // Opened through WatchPreferences, which also refuses the main thread at run time (2026-12-15).
+        org.junit.Assert.assertTrue(runOnce.indexOf("WatchPreferences.open(") > thread)
     }
 
     // Audit 82: an Activity re-created while the deletes waited started a second thread doing the same deletes.

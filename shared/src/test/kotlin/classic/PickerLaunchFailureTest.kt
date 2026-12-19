@@ -29,7 +29,8 @@ class PickerLaunchFailureTest {
     private fun pick(token: androidx.compose.runtime.MutableState<String?>, errors: MutableList<String>, failure: Throwable?) {
         val gate = SavedExperienceProfileResultGate(token)
         launchPickerOrReport({ errors += it }) {
-            launchThroughResultGate(gate, controller) { failure?.let { throw it } }
+            // A launch that does not throw starts the picker: the gate was empty before each pick.
+            assertEquals(com.valoser.futacha.shared.mode.ResultLaunch.STARTED, launchThroughResultGate(gate, controller, null) { failure?.let { throw it } })
         }
     }
 

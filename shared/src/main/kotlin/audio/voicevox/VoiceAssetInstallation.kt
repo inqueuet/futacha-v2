@@ -13,7 +13,7 @@ internal fun recoverInterruptedVoicePack(fileSystem: FileSystem, model: Path, st
     val previous = requireNotNull(current.parent).resolve("${current.name}.previous")
     if (fileSystem.exists(stagedModel) && !fileSystem.exists(model)) fileSystem.atomicMove(stagedModel, model)
     if (!fileSystem.exists(current) && fileSystem.exists(previous)) fileSystem.atomicMove(previous, current)
-    // The new pack was published but the former one was not removed (audit 35): only the leftover goes.
+    // The new pack was published but the former one was not removed: only the leftover goes.
     if (fileSystem.exists(current) && fileSystem.exists(previous)) {
         val _ = runCatching { fileSystem.deleteRecursively(previous, mustExist = false) }
     }
@@ -47,7 +47,7 @@ internal suspend fun promoteVerifiedVoicePack(fileSystem: FileSystem, model: Pat
         }
         throw failure
     }
-    // Published: a failure to remove the former pack must not fail the install (audit 35); the next recovery
-    // removes the leftover.
+    // Published: a failure to remove the former pack must not fail the install; the next recovery removes the
+    // leftover.
     val _ = runCatching { fileSystem.deleteRecursively(previous, mustExist = false) }
 }

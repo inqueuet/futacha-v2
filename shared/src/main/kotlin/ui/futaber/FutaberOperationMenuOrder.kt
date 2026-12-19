@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -168,7 +170,7 @@ internal fun futaberManyRepliesPosts(
 
 /** A found post's line in the search list: the first line of its body with text (futaber lists the first lines, 40-02). */
 internal fun futaberSearchMatchLine(post: Post): String =
-    messageHtmlToLines(post.messageHtml).map { it.trim() }.firstOrNull { it.isNotEmpty() }
+    messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN)).map { it.trim() }.firstOrNull { it.isNotEmpty() }
         ?: post.subject?.takeIf { it.isNotBlank() } ?: "No.${post.id}"
 
 /**

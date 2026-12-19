@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
 import com.valoser.futacha.shared.classic.toCompatPlainText
@@ -35,7 +37,7 @@ internal fun toshiakiThreadDeletionSummary(snapshot: ClassicThreadSnapshot): Str
 internal fun toshiakiPostDeletionKind(post: ClassicPostSnapshot): PostDeletionKind? = when {
     post.isIsolated -> PostDeletionKind.ISOLATED
     !post.isDeleted -> null
-    else -> postDeletionKind(post.messageHtml.toCompatPlainText(), isDeleted = true, isIsolated = false)
+    else -> postDeletionKind(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText(), isDeleted = true, isIsolated = false)
 }
 
 /**

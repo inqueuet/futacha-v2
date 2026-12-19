@@ -44,8 +44,9 @@ internal fun FutaberAppLockDialog(
     onDismiss: () -> Unit
 ) {
     val colors = LocalFutaberColors.current
-    var password by remember { mutableStateOf("") }
-    var confirmation by remember { mutableStateOf("") }
+    // A refused paste is told under its field, and nothing is set until it is entered again (MaskedInput).
+    val password = remember { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
+    val confirmation = remember { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
     var error by remember { mutableStateOf<String?>(null) }
     FutachaAppLockAwareWindow {
         AlertDialog(
@@ -61,21 +62,23 @@ internal fun FutaberAppLockDialog(
                         color = colors.meta, fontSize = 13.sp
                     )
                     OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it.futaberTakeChars(APP_LOCK_PASSWORD_MAX_LENGTH); error = null },
+                        value = password.shown,
+                        onValueChange = { password.edit(it); error = null },
                         label = { Text(if (enabled) "新しいパスワード" else "パスワード") },
                         singleLine = true,
+                        isError = password.refused,
+                        supportingText = password.refusal?.let { refusal -> { Text(refusal) } },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("futaber-lock-password")
                     )
                     OutlinedTextField(
-                        value = confirmation,
-                        onValueChange = { confirmation = it.futaberTakeChars(APP_LOCK_PASSWORD_MAX_LENGTH); error = null },
+                        value = confirmation.shown,
+                        onValueChange = { confirmation.edit(it); error = null },
                         label = { Text("確認") },
                         singleLine = true,
-                        isError = error != null,
-                        supportingText = error?.let { message -> { Text(message) } },
+                        isError = confirmation.refused || error != null,
+                        supportingText = (confirmation.refusal ?: error)?.let { message -> { Text(message) } },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("futaber-lock-confirmation")
@@ -85,8 +88,12 @@ internal fun FutaberAppLockDialog(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val problem = futaberAppLockPasswordError(password, confirmation)
-                        if (problem != null) error = problem else { onSetPassword(password); onDismiss() }
+                        val problem = if (password.refused || confirmation.refused) {
+                            com.valoser.futacha.shared.ui.maskedInputRefusal(APP_LOCK_PASSWORD_MAX_LENGTH)
+                        } else {
+                            futaberAppLockPasswordError(password.text, confirmation.text)
+                        }
+                        if (problem != null) error = problem else { onSetPassword(password.text); onDismiss() }
                     },
                     modifier = Modifier.testTag("futaber-lock-save")
                 ) { Text(if (enabled) "変更" else "有効にする", color = colors.link) }

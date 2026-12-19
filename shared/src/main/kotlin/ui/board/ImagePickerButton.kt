@@ -41,9 +41,11 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.compressCompatPostImage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.valoser.futacha.shared.util.AndroidGrantSystem
+import com.valoser.futacha.shared.util.StartForOkResult
+import com.valoser.futacha.shared.util.appGrants
 
 private const val COMPAT_PICKER_PREFERENCES = "compat_reference_file_picker"
 
@@ -96,10 +98,13 @@ private fun <I> launchPickerOrNotify(
     launcher: ExperienceProfileActivityResultLauncher<I>,
     input: I,
     logLabel: String,
-    userMessage: String
+    userMessage: String,
+    purpose: String? = null,
 ): Boolean = try {
-    launcher.launch(input)
-    true
+    when (launcher.launch(input, purpose)) {
+        // Either way a picker of this launcher shows.
+        com.valoser.futacha.shared.mode.ResultLaunch.STARTED, com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> true
+    }
 } catch (error: Exception) {
     Logger.e("ImagePicker", "Failed to launch $logLabel", error)
     android.widget.Toast.makeText(context, userMessage, android.widget.Toast.LENGTH_LONG).show()
@@ -241,12 +246,43 @@ fun rememberAttachmentPickerLauncher(
     onImageSelected: suspend (com.valoser.futacha.shared.util.ImageData) -> Unit,
     preferredFileManagerPackage: String? = null,
     onSelectionError: (String) -> Unit = {},
+    onPasteImage: (() -> Unit)? = null
+): () -> Unit {
+    val launch = rememberPurposeAttachmentPickerLauncher(
+        preference = preference,
+        mimeType = mimeType,
+        maxBytes = maxBytes,
+        onImageSelected = { image, _ -> onImageSelected(image) },
+        preferredFileManagerPackage = preferredFileManagerPackage,
+        onSelectionError = onSelectionError,
+        onPasteImage = onPasteImage,
+    )
+    return remember(launch) { { launch(null) } }
+}
+
+/**
+ * As [rememberAttachmentPickerLauncher], opened with what it is for: the purpose is saved with the wait for the other
+ * app (it outlives the screen being made again and the process ending) and comes back with the file. A second opening
+ * while one is waited for keeps the first one's purpose. What a pick is for is never kept in screen state.
+ */
+@Composable
+fun rememberPurposeAttachmentPickerLauncher(
+    preference: AttachmentPickerPreference = AttachmentPickerPreference.MEDIA,
+    mimeType: String = "image/*",
+    maxBytes: Long = MAX_PICKED_IMAGE_BYTES,
+    /**
+     * Run inside the pick's own read: a follow-up it awaits (a strip, a shrink) is cancelled with it when the picker
+     * opens again, so an older pick never lands after a newer one (PickerReadArchitectureTest).
+     */
+    onImageSelected: suspend (com.valoser.futacha.shared.util.ImageData, purpose: String?) -> Unit,
+    preferredFileManagerPackage: String? = null,
+    onSelectionError: (String) -> Unit = {},
     /**
      * Offered as a third choice where the platform asks where to pick from (iOS 「添付ファイルを選択」, may 1447450917:
      * the paste was only under その他). Ignored where no such question is asked.
      */
     onPasteImage: (() -> Unit)? = null
-): () -> Unit {
+): (purpose: String?) -> Unit {
     val context = pickerHostContext(LocalContext.current)
     val coroutineScope = rememberCoroutineScope()
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
@@ -254,7 +290,7 @@ fun rememberAttachmentPickerLauncher(
     val currentOnImageSelected by rememberUpdatedState(onImageSelected)
     val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
     if (context !is Activity) {
-        return {
+        return { _ ->
             Logger.w("ImagePicker", "ActivityResultRegistryOwner is unavailable; attachment picker is disabled")
             currentOnSelectionError(ATTACHMENT_LOAD_FAILURE_MESSAGE)
             android.widget.Toast.makeText(
@@ -264,7 +300,7 @@ fun rememberAttachmentPickerLauncher(
             ).show()
         }
     }
-    fun handleImageUri(uri: Uri, session: ExperienceProfileSessionToken) {
+    fun handleImageUri(uri: Uri, session: ExperienceProfileSessionToken, purpose: String?) {
         if (isActivityUnavailable(context)) {
             Logger.w("ImagePicker", "Ignoring picker result because Activity is unavailable")
             return
@@ -288,35 +324,35 @@ fun rememberAttachmentPickerLauncher(
                 } else imageData
                 // Decoding may suspend while the user switches profiles.
                 if (!isLatest() || !isExperienceProfileSessionCurrent(session, profileController)) return@start
-                if (normalized != null) currentOnImageSelected(normalized)
+                if (normalized != null) currentOnImageSelected(normalized, purpose)
                 else currentOnSelectionError(ATTACHMENT_LOAD_FAILURE_MESSAGE)
             } else {
                 currentOnSelectionError(ATTACHMENT_LOAD_FAILURE_MESSAGE)
             }
         }
     }
-    val getContentLauncher = rememberExperienceProfileActivityResultLauncher(
+    val getContentLauncher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
         contract = GetContentWithMimeList()
-    ) { uri, session ->
+    ) { uri, session, purpose ->
         uri?.let {
-            handleImageUri(it, session)
+            handleImageUri(it, session, purpose)
         }
     }
-    val openDocumentLauncher = rememberExperienceProfileActivityResultLauncher(
+    val openDocumentLauncher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri, session ->
+    ) { uri, session, purpose ->
         uri?.let {
-            handleImageUri(it, session)
+            handleImageUri(it, session, purpose)
         }
     }
-    val packageAwareLauncher = rememberExperienceProfileActivityResultLauncher(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result, session ->
-        val uri = result.data?.data ?: return@rememberExperienceProfileActivityResultLauncher
-        handleImageUri(uri, session)
+    val packageAwareLauncher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
+        contract = StartForOkResult()
+    ) { data, session, purpose ->
+        val uri = data?.data ?: return@rememberPurposeResultLauncher
+        handleImageUri(uri, session, purpose)
     }
 
-    return {
+    return { purpose ->
         reads.cancel()
         when (preference) {
             AttachmentPickerPreference.MEDIA -> {
@@ -328,7 +364,8 @@ fun rememberAttachmentPickerLauncher(
                         setPackage(preferredPackage)
                     }
                     try {
-                        packageAwareLauncher.launch(intent)
+                        // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
+                        val _ = packageAwareLauncher.launch(intent, purpose)
                     } catch (e: Exception) {
                         Logger.e("ImagePicker", "Failed to launch preferred file manager for GET_CONTENT", e)
                         launchPickerOrNotify(
@@ -336,7 +373,8 @@ fun rememberAttachmentPickerLauncher(
                             getContentLauncher,
                             mimeType,
                             "fallback GET_CONTENT picker",
-                            "ファイル選択に対応したアプリがありません"
+                            "ファイル選択に対応したアプリがありません",
+                            purpose = purpose
                         )
                     }
                 } else {
@@ -345,7 +383,8 @@ fun rememberAttachmentPickerLauncher(
                         getContentLauncher,
                         mimeType,
                         "GET_CONTENT picker",
-                        "ファイル選択に対応したアプリがありません"
+                        "ファイル選択に対応したアプリがありません",
+                        purpose = purpose
                     )
                 }
             }
@@ -357,7 +396,8 @@ fun rememberAttachmentPickerLauncher(
                         getContentLauncher,
                         mimeType,
                         "compatibility GET_CONTENT picker",
-                        "ファイル選択に対応したアプリがありません"
+                        "ファイル選択に対応したアプリがありません",
+                        purpose = purpose
                     )
                 } else {
                     val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -366,7 +406,8 @@ fun rememberAttachmentPickerLauncher(
                         component = rememberedComponent
                     }
                     try {
-                        packageAwareLauncher.launch(intent)
+                        // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
+                        val _ = packageAwareLauncher.launch(intent, purpose)
                     } catch (e: Exception) {
                         Logger.e("ImagePicker", "Failed to launch remembered compatibility picker", e)
                         launchPickerOrNotify(
@@ -374,7 +415,8 @@ fun rememberAttachmentPickerLauncher(
                             getContentLauncher,
                             mimeType,
                             "fallback compatibility GET_CONTENT picker",
-                            "ファイル選択に対応したアプリがありません"
+                            "ファイル選択に対応したアプリがありません",
+                            purpose = purpose
                         )
                     }
                 }
@@ -388,7 +430,8 @@ fun rememberAttachmentPickerLauncher(
                         setPackage(preferredPackage)
                     }
                     try {
-                        packageAwareLauncher.launch(intent)
+                        // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
+                        val _ = packageAwareLauncher.launch(intent, purpose)
                     } catch (e: Exception) {
                         Logger.e("ImagePicker", "Failed to launch preferred file manager for OPEN_DOCUMENT", e)
                         launchPickerOrNotify(
@@ -396,7 +439,8 @@ fun rememberAttachmentPickerLauncher(
                             openDocumentLauncher,
                             pickerMimeTypes(mimeType).let { (type, list) -> list ?: arrayOf(type) },
                             "fallback OPEN_DOCUMENT picker",
-                            "ファイル選択に対応したアプリがありません"
+                            "ファイル選択に対応したアプリがありません",
+                            purpose = purpose
                         )
                     }
                 } else {
@@ -405,7 +449,8 @@ fun rememberAttachmentPickerLauncher(
                         openDocumentLauncher,
                         pickerMimeTypes(mimeType).let { (type, list) -> list ?: arrayOf(type) },
                         "OPEN_DOCUMENT picker",
-                        "ファイル選択に対応したアプリがありません"
+                        "ファイル選択に対応したアプリがありません",
+                        purpose = purpose
                     )
                 }
             }
@@ -444,8 +489,10 @@ fun rememberAttachmentPickerLauncher(
                             )
                             rememberCompatPickerComponent(context, component)
                             try {
-                                packageAwareLauncher.launch(
-                                    Intent(getContentIntent).setComponent(component)
+                                // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
+                                val _ = packageAwareLauncher.launch(
+                                    Intent(getContentIntent).setComponent(component),
+                                    purpose
                                 )
                             } catch (e: Exception) {
                                 Logger.e("ImagePicker", "Failed to launch selected GET_CONTENT picker", e)
@@ -454,7 +501,8 @@ fun rememberAttachmentPickerLauncher(
                                     getContentLauncher,
                                     mimeType,
                                     "fallback selected GET_CONTENT picker",
-                                    "ファイル選択に対応したアプリがありません"
+                                    "ファイル選択に対応したアプリがありません",
+                                    purpose = purpose
                                 )
                             }
                         }
@@ -464,7 +512,8 @@ fun rememberAttachmentPickerLauncher(
             AttachmentPickerPreference.LEGACY_GET_CONTENT -> {
                 val intent = Intent(Intent.ACTION_GET_CONTENT).apply { setPickerMimeTypes(mimeType) }
                 try {
-                    packageAwareLauncher.launch(intent)
+                    // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
+                    val _ = packageAwareLauncher.launch(intent, purpose)
                 } catch (e: Exception) {
                     Logger.e("ImagePicker", "Failed to launch legacy GET_CONTENT picker", e)
                     launchPickerOrNotify(
@@ -472,7 +521,8 @@ fun rememberAttachmentPickerLauncher(
                         getContentLauncher,
                         mimeType,
                         "fallback legacy GET_CONTENT picker",
-                        "ファイル選択に対応したアプリがありません"
+                        "ファイル選択に対応したアプリがありません",
+                        purpose = purpose
                     )
                 }
             }
@@ -518,14 +568,37 @@ fun rememberDirectoryPickerLauncher(
      * picker opens again, so an older folder is never recorded after a newer one (PickerReadArchitectureTest).
      */
     onDirectorySelected: suspend (SaveLocation) -> Unit,
+    /** What the folder is for: whether it must take a write and whether its grant is kept (no default). */
+    use: FolderUse,
     preferredFileManagerPackage: String? = null
 ): () -> Unit {
+    val launch = rememberPurposeDirectoryPickerLauncher(
+        onDirectorySelected = { location, _ -> onDirectorySelected(location) },
+        use = { use },
+        preferredFileManagerPackage = preferredFileManagerPackage,
+    )
+    return remember(launch) { { launch(null) } }
+}
+
+/**
+ * As [rememberDirectoryPickerLauncher], opened with what it is for: the purpose is saved with the wait for the other
+ * app (it outlives the screen being made again and the process ending) and comes back with the folder. A second
+ * opening while one is waited for keeps the first one's purpose. What a pick is for is never kept in screen state.
+ */
+@Composable
+fun rememberPurposeDirectoryPickerLauncher(
+    /** As [rememberDirectoryPickerLauncher]'s, with the purpose the picker was opened with. */
+    onDirectorySelected: suspend (SaveLocation, purpose: String?) -> Unit,
+    /** What the folder is for, from the purpose it came back with (no default; see [FolderUse]). */
+    use: (purpose: String?) -> FolderUse,
+    preferredFileManagerPackage: String? = null
+): (purpose: String?) -> Unit {
     val context = pickerHostContext(LocalContext.current)
     val coroutineScope = rememberCoroutineScope()
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
     val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
     if (context !is Activity) {
-        return {
+        return { _ ->
             Logger.w("DirectoryPicker", "ActivityResultRegistryOwner is unavailable; directory picker is disabled")
             android.widget.Toast.makeText(
                 context,
@@ -535,137 +608,41 @@ fun rememberDirectoryPickerLauncher(
         }
     }
 
-    val customLauncher = rememberExperienceProfileActivityResultLauncher(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result, session ->
+    fun handlePickedFolder(uri: android.net.Uri, session: ExperienceProfileSessionToken, purpose: String?) {
         if (isActivityUnavailable(context)) {
             Logger.w("DirectoryPicker", "Ignoring picker result because Activity is unavailable")
-            return@rememberExperienceProfileActivityResultLauncher
-        }
-        val uri = result.data?.data ?: return@rememberExperienceProfileActivityResultLauncher
-        val permissionFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        // Keep grants still used by another mode, drawing, or backup settings.
-        val hadPermission = context.contentResolver.persistedUriPermissions.any { it.uri == uri }
-        try {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                permissionFlags
-            )
-        } catch (e: Exception) {
-            Logger.e("DirectoryPicker", "Failed to persist URI permission for $uri", e)
-            // FIX: ユーザーにエラーフィードバックを表示
-            android.widget.Toast.makeText(
-                context,
-                "フォルダへのアクセス権限を保存できませんでした",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-            return@rememberExperienceProfileActivityResultLauncher
+            return
         }
         reads.start { isLatest ->
-            // A persisted grant counts against the per-app cap. Release it on
-            // every path that does not hand the folder to the caller, including
-            // the screen being disposed while the write probe runs.
-            var selectionAccepted = false
-            try {
-                if (isActivityUnavailable(context)) {
-                    Logger.w("DirectoryPicker", "Skipping URI permission check because Activity is unavailable")
-                    return@start
-                }
-                val canWrite = withContext(Dispatchers.IO) {
-                    canWriteToDocumentTree(context, uri)
-                }
-                if (!canWrite) {
-                    Logger.w("DirectoryPicker", "Cannot write to selected URI: $uri")
-                    android.widget.Toast.makeText(
-                        context,
-                        "選択したフォルダに書き込み権限がありません",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                    return@start
-                }
-                if (isActivityUnavailable(context)) {
-                    Logger.w("DirectoryPicker", "Skipping directory selection callback because Activity is unavailable")
-                    return@start
-                }
-                if (!isExperienceProfileSessionCurrent(session, profileController)) {
-                    Logger.w("DirectoryPicker", "Dropping directory result because the experience profile session changed")
-                    return@start
-                }
-                val treeUri = SaveLocation.TreeUri(uri.toString())
-                if (!isLatest()) return@start
-                selectionAccepted = true
-                onDirectorySelected(treeUri)
-            } finally {
-                if (!selectionAccepted && !hadPermission) {
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        releasePersistedUriPermission(context, uri, permissionFlags)
-                    }
-                }
-            }
+            val pick = acceptPickedFolder(
+                uri = uri.toString(),
+                isTree = android.provider.DocumentsContract.isTreeUri(uri),
+                use = use(purpose),
+                grants = appGrants,
+                system = AndroidGrantSystem(context.contentResolver),
+                probe = { folderWriteCheck(context, uri) },
+                stillWanted = {
+                    !isActivityUnavailable(context) && isExperienceProfileSessionCurrent(session, profileController) && isLatest()
+                },
+                record = { location -> onDirectorySelected(location, purpose) },
+            )
+            if (pick is FolderPick.GrantNotKept) Logger.e("DirectoryPicker", "Failed to keep the folder's grant", pick.error)
+            folderPickMessage(pick)?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
         }
     }
 
-    val defaultLauncher = rememberExperienceProfileActivityResultLauncher(OpenDocumentTree()) { uri, session ->
-        if (isActivityUnavailable(context)) {
-            Logger.w("DirectoryPicker", "Ignoring default picker result because Activity is unavailable")
-            return@rememberExperienceProfileActivityResultLauncher
-        }
-        if (uri != null) {
-            val permissionFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            // Keep grants still used by another mode, drawing, or backup settings.
-            val hadPermission = context.contentResolver.persistedUriPermissions.any { it.uri == uri }
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    permissionFlags
-                )
-            } catch (e: Exception) {
-                Logger.e("DirectoryPicker", "Failed to persist URI permission for $uri", e)
-                android.widget.Toast.makeText(context, "フォルダへのアクセス権限を保存できませんでした。別のフォルダを選択してください。", android.widget.Toast.LENGTH_LONG).show()
-                return@rememberExperienceProfileActivityResultLauncher
-            }
-            reads.start { isLatest ->
-                // A persisted grant counts against the per-app cap. Release it on
-                // every path that does not hand the folder to the caller, including
-                // the screen being disposed while the write probe runs.
-                var selectionAccepted = false
-                try {
-                    if (isActivityUnavailable(context)) {
-                        Logger.w("DirectoryPicker", "Skipping URI permission check because Activity is unavailable")
-                        return@start
-                    }
-                    val canWrite = withContext(Dispatchers.IO) {
-                        canWriteToDocumentTree(context, uri)
-                    }
-                    if (!canWrite) {
-                        Logger.w("DirectoryPicker", "Cannot write to selected URI: $uri")
-                        android.widget.Toast.makeText(context, "選択したフォルダに書き込みできません。別のフォルダを選択してください。", android.widget.Toast.LENGTH_LONG).show()
-                        return@start
-                    }
-                    if (isActivityUnavailable(context)) {
-                        Logger.w("DirectoryPicker", "Skipping directory selection callback because Activity is unavailable")
-                        return@start
-                    }
-                    if (!isExperienceProfileSessionCurrent(session, profileController)) {
-                        Logger.w("DirectoryPicker", "Dropping default directory result because the experience profile session changed")
-                        return@start
-                    }
-                    val treeUri = SaveLocation.TreeUri(uri.toString())
-                    if (!isLatest()) return@start
-                    selectionAccepted = true
-                    onDirectorySelected(treeUri)
-                } finally {
-                    if (!selectionAccepted && !hadPermission) {
-                        withContext(NonCancellable + Dispatchers.IO) {
-                            releasePersistedUriPermission(context, uri, permissionFlags)
-                        }
-                    }
-                }
-            }
-        }
+    val customLauncher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
+        contract = StartForOkResult()
+    ) { data, session, purpose ->
+        val uri = data?.data ?: return@rememberPurposeResultLauncher
+        handlePickedFolder(uri, session, purpose)
     }
 
-    return {
+    val defaultLauncher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(OpenDocumentTree()) { uri, session, purpose ->
+        if (uri != null) handlePickedFolder(uri, session, purpose)
+    }
+
+    return { purpose ->
         reads.cancel()
         if (preferredFileManagerPackage != null) {
             // 端末によっては OPEN_DOCUMENT_TREE を持たず、OPEN_DOCUMENT でディレクトリを返すファイラーもあるため二段階で試す
@@ -692,8 +669,10 @@ fun rememberDirectoryPickerLauncher(
             intents.forEach { intent ->
                 if (launched) return@forEach
                 try {
-                    customLauncher.launch(intent)
-                    launched = true
+                    launched = when (customLauncher.launch(intent, purpose)) {
+                        // Either way a picker of this launcher shows: no other is tried.
+                        com.valoser.futacha.shared.mode.ResultLaunch.STARTED, com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> true
+                    }
                 } catch (e: Exception) {
                     Logger.e("DirectoryPicker", "Failed to launch preferred file manager: $preferredFileManagerPackage with ${intent.action}", e)
                 }
@@ -705,7 +684,8 @@ fun rememberDirectoryPickerLauncher(
                     defaultLauncher,
                     null,
                     "fallback directory picker",
-                    "フォルダ選択に対応したアプリがありません"
+                    "フォルダ選択に対応したアプリがありません",
+                    purpose = purpose
                 )
             }
         } else {
@@ -714,7 +694,8 @@ fun rememberDirectoryPickerLauncher(
                 defaultLauncher,
                 null,
                 "directory picker",
-                "フォルダ選択に対応したアプリがありません"
+                "フォルダ選択に対応したアプリがありません",
+                purpose = purpose
             )
         }
     }
@@ -737,6 +718,10 @@ internal tailrec fun pickerHostContext(context: Context): Context = when (contex
 private fun isActivityUnavailable(activity: Activity): Boolean {
     return activity.isFinishing || activity.isDestroyed
 }
+
+/** The picked folder's write check, as [boundedFolderProbe] runs it. */
+private suspend fun folderWriteCheck(context: android.content.Context, treeUri: android.net.Uri): Boolean? =
+    boundedFolderProbe { canWriteToDocumentTree(context, treeUri) }
 
 /**
  * DocumentTree URI に書き込み可能かテスト
@@ -771,14 +756,3 @@ private fun canWriteToDocumentTree(context: android.content.Context, treeUri: an
     }
 }
 
-private fun releasePersistedUriPermission(
-    context: android.content.Context,
-    uri: android.net.Uri,
-    permissionFlags: Int
-) {
-    runCatching {
-        context.contentResolver.releasePersistableUriPermission(uri, permissionFlags)
-    }.onFailure { e ->
-        Logger.w("DirectoryPicker", "Failed to release persisted URI permission for $uri: ${e.message}")
-    }
-}

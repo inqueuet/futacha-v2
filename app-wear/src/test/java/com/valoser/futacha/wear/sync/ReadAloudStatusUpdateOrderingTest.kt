@@ -22,7 +22,7 @@ class ReadAloudStatusUpdateOrderingTest {
         val afterStop = ordering.apply(snapshot(), stopped, now)!!
         assertNull(afterStop.threads.single().readAloudStatus)
         // Control: without ordering the late "speaking" copy resurrects the stopped status.
-        assertNotNull(afterStop.withReadAloudStatusUpdate(speaking, now).threads.single().readAloudStatus)
+        assertNotNull(afterStop.withReadAloudStatusUpdate(speaking, now, byNumber = false).threads.single().readAloudStatus)
         assertNull(ordering.apply(afterStop, speaking, now))
     }
 
@@ -136,4 +136,34 @@ class ReadAloudStatusUpdateOrderingTest {
         unreadTotal = 0,
         watchMatchTotal = 0
     )
+
+    @Test
+    fun aFullSnapshotOfBeforeTheLastUpdateHasItLaidOverAgain() {
+        val ordering = ReadAloudStatusUpdateOrdering()
+        val stopAt = now - 1_000L
+        ordering.apply(snapshot(), WatchReadAloudStatusUpdate(status = null, updatedAtMillis = stopAt, sessionId = 3L, sequence = 2L), now)
+        val sentBefore = snapshot().copy(generatedAtMillis = stopAt - 500L)
+        val speakingBefore = sentBefore.withReadAloudStatusUpdate(speaking, now, byNumber = false)
+        assertNull(ordering.overFullSnapshot(speakingBefore, now).threads.single().readAloudStatus)
+        // A snapshot made after the update carries the reading as it is then.
+        val laterStatus = status(WatchReadAloudPlaybackState.Speaking, now - 200L)
+        val madeAfter = snapshot().copy(generatedAtMillis = now - 100L)
+            .withReadAloudStatusUpdate(WatchReadAloudStatusUpdate(laterStatus, now - 200L), now, byNumber = false)
+        assertEquals(madeAfter, ordering.overFullSnapshot(madeAfter, now))
+    }
+
+    @Test
+    fun aNumberedUpdateIsTakenWhateverTheClocks() {
+        val ordering = ReadAloudStatusUpdateOrdering()
+        val started = ordering.apply(snapshot(), WatchReadAloudStatusUpdate(status(WatchReadAloudPlaybackState.Speaking, now - 1_000L),
+            now - 1_000L, sessionId = 5L, sequence = 1L), now)!!
+        // The phone clock went back a little: a higher number with an earlier time.
+        val stopped = ordering.apply(started, WatchReadAloudStatusUpdate(status = null, updatedAtMillis = now - 1_500L,
+            sessionId = 5L, sequence = 2L), now)!!
+        assertNull(stopped.threads.single().readAloudStatus)
+        val paused = ordering.apply(stopped, WatchReadAloudStatusUpdate(status(WatchReadAloudPlaybackState.Paused, now - 1_600L),
+            now - 1_600L, sessionId = 5L, sequence = 3L), now)!!
+        assertEquals(WatchReadAloudPlaybackState.Paused, paused.threads.single().readAloudStatus?.state)
+    }
+
 }

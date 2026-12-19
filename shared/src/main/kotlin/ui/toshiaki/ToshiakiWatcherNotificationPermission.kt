@@ -16,7 +16,8 @@ internal fun rememberCompatWatcherNotificationPermission(onResult: (Boolean) -> 
     return {
         if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context,
                 Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) onResult(true)
-        else launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // ALREADY_WAITING: the permission dialog shows already, and its answer comes to onResult.
+        else { val _ = launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
 }
 

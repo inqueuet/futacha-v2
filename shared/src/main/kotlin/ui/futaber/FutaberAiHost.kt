@@ -18,6 +18,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.valoser.futacha.shared.ai.FutachaAiAction
+import com.valoser.futacha.shared.ai.FutachaAiCommandId
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.searchQueryParameter
 import com.valoser.futacha.shared.model.BoardSummary
@@ -52,7 +53,6 @@ import kotlin.time.TimeSource
 // screen, which plans them (FutaberAiRouter.kt) and carries them out with the calls its own buttons make. No analytics.
 
 private const val FUTABER_AI_TAG = "FutaberAi"
-private const val FUTABER_AI_COMMAND_ID_MAX_BYTES = 128
 private const val FUTABER_AI_HANDLED_COMMAND_ID_MAX_COUNT = 128
 
 /**
@@ -266,12 +266,8 @@ internal fun FutaberAiCommandHost(
             is FutaberAiEffect.AddWatchWord -> {
                 stateStore.updateWatchWords { it.futaberAppendDistinct(effect.word) }
                 // A board with its own watch words gets it too, as ふたちゃ's command does.
-                effect.board?.let { target ->
-                    val keys = boardSettingKeys(target)
-                    val perBoard = stateStore.boardWatchWords.first()
-                    if (keys != null && perBoard.hasBoardSetting(keys)) {
-                        stateStore.setBoardWatchWords(keys, perBoard.boardSetting(keys).orEmpty().futaberAppendDistinct(effect.word))
-                    }
+                effect.board?.let(::boardSettingKeys)?.let { keys ->
+                    stateStore.updateOwnBoardWatchWords(keys) { it.futaberAppendDistinct(effect.word) }
                 }
             }
             is FutaberAiEffect.DeleteHistory -> a.deleteHistory(effect.entry)
@@ -380,7 +376,7 @@ internal fun FutaberAiCommandHost(
         }
         FutachaAppLockAwareWindow {
             AlertDialog(
-                onDismissRequest = ::dismiss,
+                onDismissRequest = { dismiss() },
                 containerColor = colors.bar,
                 titleContentColor = colors.body,
                 textContentColor = colors.body,
@@ -397,7 +393,7 @@ internal fun FutaberAiCommandHost(
                     ) { Text(request.confirmLabel, color = colors.link) }
                 },
                 dismissButton = {
-                    TextButton(onClick = ::dismiss, modifier = Modifier.testTag("futaber-ai-cancel")) {
+                    TextButton(onClick = { dismiss() }, modifier = Modifier.testTag("futaber-ai-cancel")) {
                         Text("キャンセル", color = colors.link)
                     }
                 }
@@ -428,9 +424,12 @@ internal fun futaberAiCommandIsForBoard(command: FutachaAiCommand, boardId: Stri
 
 /** The same id that came before (a Shortcut delivered twice) is not run again; ids are remembered up to a bound. */
 internal fun futaberIsDuplicateAiCommand(handled: LinkedHashSet<String>, command: FutachaAiCommand): Boolean {
-    val id = command.parameters["commandId"]
-        ?.takeIf { it.isNotBlank() && it.encodeToByteArray().size <= FUTABER_AI_COMMAND_ID_MAX_BYTES }
-        ?: return false
+    val id = when (val commandId = command.id()) {
+        FutachaAiCommandId.None -> return false
+        // An id that cannot be remembered is not run: it could not be told from the same command delivered again.
+        FutachaAiCommandId.Unusable -> return true
+        is FutachaAiCommandId.Id -> commandId.value
+    }
     if (!handled.add(id)) return true
     while (handled.size > FUTABER_AI_HANDLED_COMMAND_ID_MAX_COUNT) handled.remove(handled.first())
     return false

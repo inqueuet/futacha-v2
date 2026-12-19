@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.state.WatchAlertNotificationLedger
 import com.valoser.futacha.shared.state.room.history.CheckpointStop
 import com.valoser.futacha.shared.state.room.history.HistorySourceMover
 import com.valoser.futacha.shared.util.Logger
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * 12-S4 (design part 2, 1-3 steps 5-7 and 5-2): what the background work already notified moves from SharedPreferences
@@ -18,7 +19,8 @@ import com.valoser.futacha.shared.util.Logger
  *    leaves the mark: the table is used, and the next run moves it again.
  *
  * A failure is counted (row_set_meta) and the ledger stays in SharedPreferences; [MAX_FAILURES] stop the automatic tries.
- * Blocking: the worker runs it on its own thread before it delivers anything.
+ * On the database's thread: the worker runs it before it delivers anything. The move aside waits for the copies' queue
+ * without holding the thread.
  */
 internal class WatchAlertLedgerImporter(
     private val tables: RowSetTablesAccess,
@@ -37,7 +39,7 @@ internal class WatchAlertLedgerImporter(
         data class GaveUp(val failures: Int) : Outcome { override val onTables = false }
     }
 
-    fun run(): Outcome {
+    suspend fun run(): Outcome {
         if (tables.importMark(RowSetTables.SOURCE_WATCH_ALERT_LEDGER) != null) {
             finishMovingAside()
             return Outcome.AlreadyImported
@@ -79,11 +81,13 @@ internal class WatchAlertLedgerImporter(
         return Outcome.Imported(expected.size)
     }
 
-    private fun finishMovingAside() {
+    private suspend fun finishMovingAside() {
         try {
             val number = tables.creationNumber() ?: throw IllegalStateException("no creation number")
             mover.moveAside(number)
             checkpoint(Point.MOVED_ASIDE)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             if (failure is CheckpointStop) throw failure
             Logger.w(TAG, "Moving the notified ledger aside failed; the next run tries again: ${failure.message}")

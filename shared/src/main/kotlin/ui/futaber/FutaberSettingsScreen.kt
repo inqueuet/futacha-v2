@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.TabStripScale
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -184,7 +186,7 @@ internal fun FutaberSettingsScreen(
     // The alert of a list (「すべて削除しますか？」, the field of 「新規キーワード」), over the whole screen.
     var alertRequest by remember { mutableStateOf<FutaberSettingsAlertRequest?>(null) }
     // The shared settings page (or help / change log / licence / cookies) shown over this screen; null = none.
-    var sharedPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var sharedPath by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     // Writes and the font's copy / reset go on in the app's scope: pressing "完了" at once closes this screen and its own
     // scope would cancel them half way (re-audit L4).
     val screenScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -517,6 +519,17 @@ private fun FutaberSettingsTopRowItem(
                 onSettingChange(FutaberSettingKeys.FONT_SIZE, futaberStep(settings.fontSize, 1, FUTABER_FONT_SIZE_MIN, FUTABER_FONT_SIZE_MAX).toString())
             }
         )
+        FutaberSettingsRow.TabScale -> {
+            val steps = TabStripScale.ALL
+            val at = steps.indexOf(settings.tabScale)
+            StepperRow(
+                label = "タブの大きさ = ${settings.tabScale.label}", tag = row.id, last = last,
+                canDecrease = at > 0,
+                canIncrease = at < steps.lastIndex,
+                onDecrease = { onSettingChange(FutaberSettingKeys.TAB_SCALE, steps[(at - 1).coerceAtLeast(0)].stored) },
+                onIncrease = { onSettingChange(FutaberSettingKeys.TAB_SCALE, steps[(at + 1).coerceAtMost(steps.lastIndex)].stored) }
+            )
+        }
         FutaberSettingsRow.PatrolEnabled -> SwitchRow(row.label, row.id, settings.patrolEnabled, last) { onSwitch(row, it) }
         FutaberSettingsRow.UpdateCheck -> SwitchRow(row.label, row.id, values.updateCheck, last) { onSwitch(row, it) }
         FutaberSettingsRow.BackgroundRefresh -> SwitchRow(row.label, row.id, values.backgroundRefresh, last) { onSwitch(row, it) }
@@ -1382,7 +1395,7 @@ internal fun FutaberSharedSettingsHost(
                             onOpenHelp = { paths = paths + "help" }, onBack = back
                         )
                         "license" -> ToshiakiLicenseScreen(onBack = back)
-                        "cookies" -> services.cookieRepository?.let { CookieManagementScreen(onBack = back, repository = it) }
+                        "cookies" -> services.cookieRepository?.let { CookieManagementScreen(onBack = back, repository = it, clearAll = com.valoser.futacha.shared.ui.board.CookieClearAll.WhileListed) }
                             ?: ToshiakiHelpScreen(appVersion = appVersion, onBack = back)
                         "aimoge" -> com.valoser.futacha.shared.ui.aimoge.AimogeSettingsDialog(services.store, onDismiss = back)
                         // L-B11 (M34・C04): futaber's 「画像ビューア」 page; its last row opens the shared columns / preloading page.

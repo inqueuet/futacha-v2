@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.prompt
 
+import com.valoser.futacha.shared.util.decodeStored
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Required
@@ -51,7 +52,7 @@ internal data class PreservedImageMetadata(
                 }
             }
             if (quoted || depth != 0) throw InvalidMetadata()
-            return try { codec.decodeFromString(serializer(), text).also { it.validate() } }
+            return try { codec.decodeStored(serializer(), text).also { it.validate() } }
             catch (_: IllegalArgumentException) { throw InvalidMetadata() }
         }
 

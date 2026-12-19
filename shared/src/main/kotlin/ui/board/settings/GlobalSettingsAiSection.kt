@@ -167,7 +167,7 @@ private fun GlobalSettingsAiControls(
         headlineContent = { Text("本文の処理先") },
         supportingContent = {
             Text(
-                text = if (aiAvailability.isExternalService) "外部サービスを選んだ機能は本文をOpenAIへ送信します。端末内AIを選んだ機能は端末内で処理します。"
+                text = if (aiAvailability.isExternalService) "外部サービスを選んだ機能は本文をOpenAIへ送信します（表示中の本文だけを送ります。NGで隠したレスと隠し文字は送りません）。端末内AIを選んだ機能は端末内で処理します。"
                     else aiLocalProcessingDescription(aiAvailability.providerLabel),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

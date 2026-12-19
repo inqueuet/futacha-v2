@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.mix
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -38,6 +40,7 @@ import com.valoser.futacha.shared.ui.board.fileSystem
 import com.valoser.futacha.shared.ui.board.httpClient
 import com.valoser.futacha.shared.ui.board.stateStore
 import com.valoser.futacha.shared.ui.board.collectPreferenceAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** A MIX's session cache lives as long as the process: coming back from a thread does not fetch again. */
 internal val futachaMixSessionCache = MixCatalogSessionCache()
@@ -118,7 +121,8 @@ internal fun FutachaMixScreen(
     val globalWatchWords by (stateStore?.observedWatchWords?.collectPreferenceAsState(initial = emptyList()) ?: remember { mutableStateOf(emptyList<String>()) })
     val boardWatchWordMap by (stateStore?.observedBoardWatchWords?.collectPreferenceAsState(initial = null) ?: remember { mutableStateOf<Map<String, List<String>>?>(null) })
     val catalogNgWords by (stateStore?.observedCatalogNgWords?.collectPreferenceAsState(initial = emptyList()) ?: remember { mutableStateOf(emptyList<String>()) })
-    val compatPrefs by store.preferences.collectAsState(initial = emptyMap<String, String>())
+    // Followed only while the screen is shown (started): the rows below read single keys of it.
+    val compatPrefs by store.preferences.collectAsStateWithLifecycle(initialValue = emptyMap<String, String>())
     var rowMenu by remember { mutableStateOf<MixEntry?>(null) }
     val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = com.valoser.futacha.shared.ui.rememberUrlLauncher()
@@ -127,14 +131,10 @@ internal fun FutachaMixScreen(
     var searchActive by remember(definition.id) { mutableStateOf(false) }
     var searchQuery by remember(definition.id) { mutableStateOf("") }
     androidx.activity.compose.BackHandler(enabled = searchActive) { searchActive = false; searchQuery = "" }
-    val allMixes by produceState<List<MixDefinition>>(emptyList(), store) {
-        store.preferences.collect { prefs ->
-            value = when (val r = decodeMixDefinitions(prefs[MIX_DEFINITIONS_KEY])) {
-                is MixLoadResult.Ok -> r.mixes
-                is MixLoadResult.ReadOnly -> r.mixes
-            }
-        }
-    }
+    val loadedMixes = rememberMixDefinitionsWhileShown(store)
+    val allMixes = loadedMixes.orEmpty()
+    // A MIX deleted in any mode or screen leaves nothing in the process's cache (only once the list is read).
+    LaunchedEffect(loadedMixes) { loadedMixes?.let { mixes -> futachaMixSessionCache.retain(mixes.mapTo(HashSet()) { it.id }) } }
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     val session = remember(repository, store, fileSystem, scope, modePolicy) {
@@ -167,18 +167,18 @@ internal fun FutachaMixScreen(
         com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow {
             AlertDialog(
                 onDismissRequest = { rowMenu = null },
-                title = { Text(entry.item.title?.take(40).orEmpty().ifBlank { "スレッド" }, maxLines = 1) },
+                title = { Text(entry.item.title?.cutText(40).orEmpty().ifBlank { "スレッド" }, maxLines = 1) },
                 text = {
                     Column {
                         TextButton(onClick = { rowMenu = null; clipboard.setText(threadUrl) }) { Text("URLをコピー") }
                         TextButton(onClick = { rowMenu = null; openUrl(threadUrl) }) { Text("ブラウザで開く") }
                         TextButton(onClick = {
                             rowMenu = null
-                            scope.launch { runCatching { addFutachaCatalogTab(store, entry.board, boardKey, entry.item, entry.replyCountOrNull) }.onFailure { message = it.message } }
+                            scope.launch { runSuspendCatchingPreservingCancellation { addFutachaCatalogTab(store, entry.board, boardKey, entry.item, entry.replyCountOrNull) }.onFailure { message = it.message } }
                         }) { Text("タブに追加") }
                         TextButton(onClick = {
                             rowMenu = null
-                            scope.launch { runCatching { registerFutachaCatalogNgThread(store, boardKey, entry.item) }.onFailure { message = it.message } }
+                            scope.launch { runSuspendCatchingPreservingCancellation { registerFutachaCatalogNgThread(store, boardKey, entry.item) }.onFailure { message = it.message } }
                         }) { Text("スレッドをNGに登録") }
                     }
                 },
@@ -237,8 +237,8 @@ internal fun FutachaMixScreen(
                                             val members = registeredBoards.map { it.url }.filter { !it.contains("example.com") }.take(MAX_MIX_MEMBERS)
                                             if (confirmMixMembers(members)) {
                                                 when (val r = MixStore(store).create("まとめ${allMixes.size + 1}", members, MixOrderKind.ALTERNATE, Clock.System.now().toEpochMilliseconds())) {
-                                                    MixWriteResult.Ok -> (MixStore(store).load() as? MixLoadResult.Ok)?.mixes?.lastOrNull()?.let { onSwitch(it.id) }
-                                                    is MixWriteResult.Refused -> message = r.message
+                                                    is MixCreateResult.Created -> onSwitch(r.id)
+                                                    is MixCreateResult.Refused -> message = r.message
                                                 }
                                             }
                                         } finally { creating = false }
@@ -282,7 +282,7 @@ internal fun FutachaMixScreen(
                 "${names.joinToString("、")}：先頭80件まで表示しています"
             }
             listOfNotNull(message, sessionState.message, resultMessage, limitMessage).distinct().joinToString("\n").takeIf { it.isNotEmpty() }?.let { Text(it, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall) }
-            val allRules by store.ngRules.collectAsState(initial = emptyList<com.valoser.futacha.shared.classic.ClassicNgRule>())
+            val allRules by store.ngRules.collectAsStateWithLifecycle(initialValue = emptyList<com.valoser.futacha.shared.classic.ClassicNgRule>())
             var displayedEntries by remember(definition.id) { mutableStateOf(emptyList<MixEntry>()) }
             val titles = rememberMixHeadMetadataTitles(result?.entries.orEmpty(), repository,
                 CatalogDisplayStyle.Grid, gridState, listState, modePolicy.completeTitles,
@@ -309,20 +309,20 @@ internal fun FutachaMixScreen(
             val phashThreshold = mixImageNgThreshold(compatPrefs, modePolicy)
             val phashRules = remember(allRules, ngEnabled) { if (!ngEnabled) emptyList() else allRules.filter { it.kind == com.valoser.futacha.shared.classic.ClassicNgKind.CATALOG_IMAGE_PHASH } }
             val cachedImageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
-            // At most 256 pictures for the whole MIX, three at a time, 15 s (the same bounds as one board's catalog).
+            // At most 256 new fetches for the whole MIX (known hashes apply to every row), three at a time, 15 s (the same bounds as one board's catalog).
             val phashes by produceState(emptyMap<String, String>(), ruleFiltered, phashRules, httpClient, definition.members) {
                 val client = httpClient
                 if (phashRules.isEmpty() || client == null) { value = emptyMap(); return@produceState }
-                val candidates = planMixImageNgCandidates(ruleFiltered, phashRules, definition.members)
-                val stored = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
-                    store.loadImagePhashes(candidates.map { com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey(it.second) })
-                }.getOrDefault(emptyMap())
-                val cached = candidates.mapNotNull { (id, url) ->
-                    stored[com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey(url)]
-                        ?.takeIf { h -> com.valoser.futacha.shared.classic.isValidCompatImagePhash(h) }?.let { id to it }
-                }.toMap()
+                val candidates = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+                    // Every eligible picture, round-robin by board; the 256 fetches are only for the unknown ones.
+                    planMixImageNgCandidates(ruleFiltered, phashRules, definition.members)
+                }
+                val lookups = com.valoser.futacha.shared.ui.toshiaki.lookUpImagePhashes(
+                    candidates, com.valoser.futacha.shared.ui.toshiaki.storedImagePhashReader(store, "FutachaMix")
+                )
+                val cached = lookups.known
                 value = cached
-                val missing = candidates.filterNot { it.first in cached }
+                val missing = lookups.toFetch
                 if (missing.isEmpty()) return@produceState
                 val byKey = ruleFiltered.associateBy { it.key.asString() }
                 val computed = com.valoser.futacha.shared.ui.toshiaki.collectCompatImagePhashes(
@@ -351,9 +351,7 @@ internal fun FutachaMixScreen(
                 value = filtered
                 entriesFor.definitionId = definition.id
             }
-            val shownEntries = remember(entries, searchQuery, modePolicy, resolvedTitles) {
-                filterMixEntriesByQuery(entries, searchQuery, modePolicy, resolvedTitles)
-            }
+            val shownEntries = rememberMixSearch(entries, searchQuery, modePolicy, resolvedTitles)
             SideEffect { displayedEntries = shownEntries }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {

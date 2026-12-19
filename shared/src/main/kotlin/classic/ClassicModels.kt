@@ -102,6 +102,18 @@ data class ClassicReplyDraft(
 )
 
 /**
+ * Whether the draft holds something the person wrote and has not sent: a subject, a body or a picture. Such a draft is
+ * never lost with its tab unless the person closed the tab, and then the closed-tab record keeps it ([ClosedCompatTab]).
+ * The name, the mail and the delete key alone do not count: they are filled in from the settings.
+ * [UNSENT_REPLY_DRAFT_SQL] is the same rule in SQL; a test keeps the two equal.
+ */
+val ClassicReplyDraft.holdsUnsentContent: Boolean
+    get() = subject.isNotEmpty() || comment.isNotEmpty() || attachmentUri != null
+
+/** [holdsUnsentContent] as a condition on compat_reply_draft's columns. */
+const val UNSENT_REPLY_DRAFT_SQL = "(subject<>'' OR comment<>'' OR attachment_uri IS NOT NULL)"
+
+/**
  * PostBuild owns a board-scoped draft rather than a thread-tab draft.
  * Keeping the two records distinct mirrors the target Activity lifetime and
  * prevents opening a reply form from accidentally inheriting a thread build.

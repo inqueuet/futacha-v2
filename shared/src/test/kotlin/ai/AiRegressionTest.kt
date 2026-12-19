@@ -134,7 +134,7 @@ class AiRegressionTest {
         val cache = OpenAiAnalysisCache(storage)
         cache.flush()
         assertEquals(0, writes)
-        assertNotNull(cache.get("k"))
+        assertNotNull(cache.read("k") { it })
         cache.flush()
         assertEquals(0, writes)
         cache.put("n", JsonPrimitive(2))
@@ -145,7 +145,7 @@ class AiRegressionTest {
         second.put("m", JsonPrimitive(3))
         second.flush()
         assertEquals(2, writes)
-        assertNotNull(second.get("k")); assertNotNull(second.get("n"))
+        assertNotNull(second.read("k") { it }); assertNotNull(second.read("n") { it })
         Unit
     }
 

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
+import kotlinx.coroutines.runBlocking
 
 /**
  * Phase 12, 12-1 (journey 8): posts one watch-word match through the real [WatchAlertNotifier], as the background
@@ -15,8 +16,17 @@ import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 class BenchmarkWatchAlertReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
-        val posted = runCatching {
-            WatchAlertNotifier(context).notifyMatches(
+        val pending = goAsync()
+        // The alert's id is kept on disk before it is used, so the post is a suspending call: off the receiver's thread.
+        Thread {
+            pending.resultCode = if (post(context, intent)) Activity.RESULT_OK else Activity.RESULT_CANCELED
+            pending.finish()
+        }.start()
+    }
+
+    private fun post(context: Context, intent: Intent): Boolean =
+        runCatching {
+            runBlocking { WatchAlertNotifier(context).notifyMatches(
                 listOf(
                     CatalogWatchAlertMatch(
                         threadId = "1364612020",
@@ -30,10 +40,8 @@ class BenchmarkWatchAlertReceiver : BroadcastReceiver() {
                         detectedAtEpochMillis = System.currentTimeMillis()
                     )
                 )
-            )
+            ) }
         }.onFailure { Log.e(TAG, "Failed to post the benchmark watch alert", it) }.getOrDefault(false)
-        resultCode = if (posted) Activity.RESULT_OK else Activity.RESULT_CANCELED
-    }
 
     private companion object {
         const val TAG = "BenchmarkWatchAlert"

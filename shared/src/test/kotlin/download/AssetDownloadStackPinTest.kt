@@ -53,6 +53,19 @@ class AssetDownloadStackPinTest(stack: HttpStack) : BothStacksTest(stack) {
         }
     }
 
+    /** A Location that cannot be read, or that leaves https or carries a password, fails as a download (IOException). */
+    @Test fun anUnusableRedirectIsAFailedDownload() {
+        for (location in listOf("https://cdn.test:99999999/file", "http://cdn.test/file", "https://user:pw@cdn.test/file")) {
+            run({ r ->
+                if (r.url.endsWith("/model")) respondHeaders("", 302, listOf("Location" to location)) else respond("model")
+            }) { d, fake ->
+                val failure = assertFailsWith<IOException>(location) { d.download(spec, Buffer()) }
+                assertEquals("モデル配布先の転送先が不正です", failure.message, location)
+                assertEquals(1, fake.requests.size, location)
+            }
+        }
+    }
+
     @Test fun aBodyLongerThanTheAssetIsStoppedWhileReading() = run({ respond("model and more") }) { d, _ ->
         val sink = Buffer()
         assertFailsWith<IOException> { d.download(spec, sink) }

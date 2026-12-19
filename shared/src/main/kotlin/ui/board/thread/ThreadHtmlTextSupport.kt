@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,9 +27,13 @@ internal class ThreadPostTextCache(
     private val maxBytes: Int = THREAD_POST_TEXT_CACHE_MAX_BYTES
 ) {
     private val mutex = Mutex()
-    private val entries = LinkedHashMap<ThreadPostTextCacheKey, ThreadPostTextData>()
-    private val entrySizes = mutableMapOf<ThreadPostTextCacheKey, Int>()
-    private var totalBytes = 0L
+    // Oversized posts remain usable but are not retained as four separate String/List representations, and push no
+    // other post out (SizedLru checks the one item first).
+    private val entries = com.valoser.futacha.shared.util.SizedLru<ThreadPostTextCacheKey, ThreadPostTextData>(
+        maxEntries, maxBytes.toLong()
+    ) { key, value -> estimateThreadPostTextCacheBytes(key, value).toLong() }
+
+    internal val sizeForTest: Int get() = entries.size
 
     suspend fun get(post: Post): ThreadPostTextData {
         val key = ThreadPostTextCacheKey(
@@ -35,28 +41,11 @@ internal class ThreadPostTextCache(
             messageHtml = post.messageHtml
         )
         mutex.withLock {
-            entries[key]?.let { return it }
+            entries.get(key)?.let { return it }
         }
         val value = buildThreadPostTextData(post.messageHtml)
         return mutex.withLock {
-            entries[key]?.let { existing -> existing } ?: value.also {
-                val entryBytes = estimateThreadPostTextCacheBytes(key, value)
-                while (entries.isNotEmpty() && (entries.size >= maxEntries || totalBytes + entryBytes > maxBytes)) {
-                    val iterator = entries.entries.iterator()
-                    if (iterator.hasNext()) {
-                        val removedKey = iterator.next().key
-                        iterator.remove()
-                        totalBytes = (totalBytes - (entrySizes.remove(removedKey) ?: 0)).coerceAtLeast(0L)
-                    }
-                }
-                // Oversized posts remain usable but are not retained as four
-                // separate String/List representations in the thread cache.
-                if (entryBytes <= maxBytes && maxEntries > 0) {
-                    entries[key] = it
-                    entrySizes[key] = entryBytes
-                    totalBytes += entryBytes
-                }
-            }
+            entries.get(key) ?: value.also { val _ = entries.put(key, it) } // false: too large to keep, used once
         }
     }
 }
@@ -72,7 +61,7 @@ private fun estimateThreadPostTextCacheBytes(
 }
 
 internal fun buildThreadPostTextData(messageHtml: String): ThreadPostTextData {
-    val lines = messageHtmlToLines(messageHtml)
+    val lines = messageHtmlToLines(postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN))
     val plainText = lines
         .joinToString("\n") { it.trimEnd() }
     return ThreadPostTextData(

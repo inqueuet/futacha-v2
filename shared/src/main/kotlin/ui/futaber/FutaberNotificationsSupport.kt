@@ -2,24 +2,16 @@ package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.classic.CLASSIC_WATCH_ENABLED_KEY
 import com.valoser.futacha.shared.classic.ClassicWatchResult
-import com.valoser.futacha.shared.classic.classicWatchRules
+import com.valoser.futacha.shared.classic.watchRulesToShow
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 
 /** Keys under which the shared patrol keeps its results (one row per slot). */
-internal const val FUTABER_WATCH_RESULT_PREFIX = "compat.watcher.result."
-
-/**
- * Only the result rows of the stored preferences. The list is rebuilt when these change,
- * not when an unrelated setting does.
- */
-internal fun futaberWatchResultSlots(preferences: Map<String, String>): Map<String, String> =
-    preferences.filterKeys { it.startsWith(FUTABER_WATCH_RESULT_PREFIX) }
 
 /** Why the list may stay empty: patrol switched off, no keyword yet, or running. */
 internal fun futaberNotificationsStatus(preferences: Map<String, String>): String = when {
     preferences[CLASSIC_WATCH_ENABLED_KEY] == "OFF" -> "自動巡回が無効です。キーワード管理で有効にできます"
-    classicWatchRules(preferences).none { it.enabled && it.word.isNotBlank() } ->
+    watchRulesToShow(preferences).none { it.enabled && it.word.isNotBlank() } ->
         "キーワードが登録されていません。キーワード管理で追加できます"
     else -> "キーワードに一致したスレッド"
 }

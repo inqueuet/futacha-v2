@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.isFallenSitePage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -554,7 +556,7 @@ internal fun FtutterThreadPostMenuHost(
                 onReorder = { reorderMenu = true },
                 onItem = { item ->
                     menuPost = null
-                    val lines = com.valoser.futacha.shared.parser.messageHtmlToLines(post.messageHtml)
+                    val lines = com.valoser.futacha.shared.parser.messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
                     when (item) {
                         FtutterPostMenuItem.QUOTE -> onReply(ftutterQuoteLines(lines))
                         FtutterPostMenuItem.QUOTE_NO -> onReply(">No.${post.id}\n")

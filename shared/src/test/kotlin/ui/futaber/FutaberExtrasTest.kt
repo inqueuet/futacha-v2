@@ -184,7 +184,7 @@ class FutaberExtrasTest {
         assertEquals("150レス　available", futaberArchiveItemLine(item))
         assertEquals("80レス", futaberArchiveItemLine(item.copy(replyCount = 80, status = " ")))
         assertEquals("0レス", futaberArchiveItemLine(item.copy(replyCount = 0, status = null)))
-        assertTrue(futaberArchiveNotice().isNotEmpty())
+        assertTrue(futaberArchiveNotice(com.valoser.futacha.shared.network.ArchiveSearchScope("may", "b")).isNotEmpty())
     }
 
     @Test fun theIconsAreLineGlyphsAndThisModesOwnIconsAreKept() {

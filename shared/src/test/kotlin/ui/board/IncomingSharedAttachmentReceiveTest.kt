@@ -20,7 +20,7 @@ class IncomingSharedAttachmentReceiveTest {
     @Test fun theEarlierPictureIsGoneWhileTheNewShareLoads() = runBlocking {
         IncomingSharedAttachment.offer(earlier)
         var offeredWhileLoading: ImageData? = earlier
-        val message = IncomingSharedAttachment.receive(allowed = { true }, read = {
+        val message = IncomingSharedAttachment.receive(untilShownUnlocked = {}, allowed = { true }, read = {
             offeredWhileLoading = IncomingSharedAttachment.pending.value
             later
         })
@@ -31,11 +31,11 @@ class IncomingSharedAttachmentReceiveTest {
 
     @Test fun aFailedShareStillSaysTheEarlierPictureWasTakenBack() = runBlocking {
         IncomingSharedAttachment.offer(earlier)
-        val message = IncomingSharedAttachment.receive(allowed = { true }, read = { null })
+        val message = IncomingSharedAttachment.receive(untilShownUnlocked = {}, allowed = { true }, read = { null })
         assertNull(IncomingSharedAttachment.pending.value)
         assertEquals("共有された画像を読み込めませんでした（上限32MB）。前に共有された画像も取り消しました", message)
 
-        val notMedia = IncomingSharedAttachment.receive(allowed = { false }, read = { error("never read") })
+        val notMedia = IncomingSharedAttachment.receive(untilShownUnlocked = {}, allowed = { false }, read = { error("never read") })
         assertEquals("共有されたファイルは画像・動画ではありません", notMedia)
     }
 }

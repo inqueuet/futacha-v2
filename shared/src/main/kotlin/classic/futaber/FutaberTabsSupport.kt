@@ -13,15 +13,19 @@ import kotlinx.serialization.json.Json
 internal data class FutaberTabKey(val boardId: String, val threadId: String)
 
 /** A damaged or unknown stored value reads as no tabs rather than failing. */
-internal fun decodeFutaberTabs(stored: String?): List<FutaberTabKey> {
-    if (stored.isNullOrBlank()) return emptyList()
+internal fun decodeFutaberTabs(stored: String?): List<FutaberTabKey> = readFutaberTabs(stored).items
+
+/** The stored tabs and whether every row was kept: a row that does not read or a repeat is not. */
+internal fun readFutaberTabs(stored: String?): com.valoser.futacha.shared.classic.StoredListRead<FutaberTabKey> {
+    if (stored.isNullOrBlank()) return com.valoser.futacha.shared.classic.StoredListRead.Whole(emptyList())
     val raw = runCatching { Json.decodeFromString(ListSerializer(String.serializer()), stored) }
-        .getOrNull() ?: return emptyList()
-    return raw.mapNotNull { entry ->
+        .getOrNull() ?: return com.valoser.futacha.shared.classic.StoredListRead.Unreadable
+    val decoded = raw.mapNotNull { entry ->
         val parts = entry.split(KEY_SEPARATOR)
         if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) null
         else FutaberTabKey(parts[0], parts[1])
-    }.distinct()
+    }
+    return com.valoser.futacha.shared.classic.storedListRead(raw.size, decoded, decoded.distinct())
 }
 
 /**

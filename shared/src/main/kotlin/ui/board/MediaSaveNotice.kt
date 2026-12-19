@@ -27,9 +27,10 @@ private object SaveNoticePosition : PopupPositionProvider {
 
 /** A non-focusable window stays above media dialogs without interrupting browsing. */
 @Composable
-internal fun MediaSaveNotice(message: String, onDismiss: () -> Unit, onShare: (() -> Unit)? = null) {
+internal fun MediaSaveNotice(message: String, show: Long, onDismiss: () -> Unit, onShare: (() -> Unit)? = null) {
     val dismiss by rememberUpdatedState(onDismiss)
-    LaunchedEffect(message) { delay(5_000); dismiss() }
+    // Keyed by the show, not the text: the same result saved again shows its full time.
+    LaunchedEffect(show) { delay(5_000); dismiss() }
     com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow { Popup(popupPositionProvider = SaveNoticePosition, properties = PopupProperties(focusable = false)) {
         Snackbar(
             modifier = Modifier.navigationBarsPadding().padding(12.dp).testTag("media-save-notice"),

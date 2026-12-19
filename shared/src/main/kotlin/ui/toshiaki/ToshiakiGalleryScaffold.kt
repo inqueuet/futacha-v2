@@ -18,7 +18,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
@@ -110,7 +110,7 @@ internal fun ToshiakiGalleryScaffold(
                             saveMode = false
                             selectedMediaKeys = emptySet()
                         } else onBack()
-                    }) { Icon(Icons.Filled.ArrowBack, contentDescription = "戻る") }
+                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る") }
                 },
                 actions = {
                     if (saveMode) {

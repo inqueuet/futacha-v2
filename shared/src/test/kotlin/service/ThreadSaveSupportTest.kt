@@ -449,7 +449,9 @@ class ThreadSaveSupportTest {
                 strippedExternalResources = true,
                 isTruncated = false,
                 truncationReason = null,
-                baseTotalSize = 100L
+                baseTotalSize = 100L,
+                mediaOutcome = null,
+                contentFingerprint = null
             ),
             encodeMetadata = {
                 kotlinx.serialization.json.Json.encodeToString(SavedThreadMetadata.serializer(), it)

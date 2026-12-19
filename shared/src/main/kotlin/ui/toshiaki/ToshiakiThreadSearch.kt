@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.toCompatPlainText
 
@@ -26,7 +28,7 @@ internal fun findCompatThreadSearchHits(
 ): List<ToshiakiThreadSearchHit> {
     if (query.isEmpty()) return emptyList()
     return posts.mapIndexedNotNull { index, post ->
-        val ranges = findCompatOverlappingRanges(post.messageHtml.toCompatPlainText(), query)
+        val ranges = findCompatOverlappingRanges(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText(), query)
         val mailMatches = post.mail.orEmpty().indexOf(query) >= 0
         if (ranges.isEmpty() && !mailMatches) null else ToshiakiThreadSearchHit(index, ranges)
     }

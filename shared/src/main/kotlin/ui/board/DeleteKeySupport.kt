@@ -1,9 +1,11 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.cutText
+
 private const val MAX_STORED_DELETE_KEY_LENGTH = 8
 
 internal fun sanitizeStoredDeleteKey(value: String): String {
-    return value.trim().take(MAX_STORED_DELETE_KEY_LENGTH)
+    return value.trim().cutText(MAX_STORED_DELETE_KEY_LENGTH)
 }
 
 internal fun normalizeDeleteKeyForSubmit(value: String): String {

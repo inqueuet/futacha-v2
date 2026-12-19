@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Looper
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
+import com.google.firebase.remoteconfig.FirebaseRemoteConfig
 import com.google.firebase.remoteconfig.RemoteConfigComponent
 import com.valoser.futacha.shared.util.Logger
 
@@ -57,9 +58,14 @@ internal fun startedFirebaseApp(context: Context): FirebaseApp? = runCatching {
 }.getOrNull()
 
 /** The Remote Config namespaces of the app's Firebase parts: Crashlytics' rollouts and Performance's settings. */
-internal val FIREBASE_REMOTE_CONFIG_NAMESPACES = listOf(RemoteConfigComponent.DEFAULT_NAMESPACE, "fireperf")
+internal const val FIREPERF_REMOTE_CONFIG_NAMESPACE = "fireperf"
+internal val FIREBASE_REMOTE_CONFIG_NAMESPACES = listOf("firebase", FIREPERF_REMOTE_CONFIG_NAMESPACE)
 
 internal fun makeRemoteConfigInstances(app: FirebaseApp) {
-    val remoteConfig = app.get(RemoteConfigComponent::class.java)
-    FIREBASE_REMOTE_CONFIG_NAMESPACES.forEach { remoteConfig.get(it) }
+    // The default namespace (Crashlytics' rollouts) through the public way in.
+    val _ = FirebaseRemoteConfig.getInstance(app) // made now, so no Firebase thread adds it later; not used here
+    // Performance's own namespace has no public way in: the component's get is marked for tests, and it is how
+    // Performance makes the instance itself. It is made here for the reason above (the start's lock order).
+    @Suppress("VisibleForTests")
+    val _ = app.get(RemoteConfigComponent::class.java).get(FIREPERF_REMOTE_CONFIG_NAMESPACE)
 }

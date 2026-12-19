@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.ImageData
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -42,17 +43,21 @@ private val pasteboardJson = Json { ignoreUnknownKeys = true }
 
 /**
  * Each row is read on its own: one that does not read is left out and the others kept (one bad row used to read as an
- * empty list, and the next change wrote that over every row). [futaberPasteboardReadsWhole] tells whether any was left.
+ * empty list, and the next change wrote that over every row). [readFutaberPasteboard] tells whether any was left.
  */
-internal fun decodeFutaberPasteboard(stored: String?): List<FutaberPasteItem> {
-    if (stored.isNullOrBlank()) return emptyList()
+internal fun decodeFutaberPasteboard(stored: String?): List<FutaberPasteItem> = readFutaberPasteboard(stored).items
+
+/**
+ * The stored rows and whether every one was kept as it was: a repeat, a blank id, a row past the count, a picture whose
+ * file is not this mode's, or a folder reference cleared on the way in is not whole.
+ */
+internal fun readFutaberPasteboard(stored: String?): com.valoser.futacha.shared.classic.StoredListRead<FutaberPasteItem> {
+    if (stored.isNullOrBlank()) return com.valoser.futacha.shared.classic.StoredListRead.Whole(emptyList())
     val rows = runCatching { pasteboardJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
-        ?: return emptyList()
-    return rows.mapNotNull { runCatching { pasteboardJson.decodeFromJsonElement(FutaberPasteItem.serializer(), it) }.getOrNull() }
-        .filter { item ->
-            item.id.isNotBlank() &&
-                (!item.folderName.isNullOrBlank() || item.text.isNotEmpty() || futaberOwnsPasteboardFile(item.imageLocator))
-        }
+        ?: return com.valoser.futacha.shared.classic.StoredListRead.Unreadable
+    val decoded = rows.mapNotNull { runCatching { pasteboardJson.decodeFromJsonElement(FutaberPasteItem.serializer(), it) }.getOrNull() }
+    val kept = decoded
+        .filter { item -> item.id.isNotBlank() && futaberPasteItemKind(item) != null }
         .distinctBy { it.id }
         .take(FUTABER_PASTEBOARD_MAX_ITEMS)
         .let { kept ->
@@ -60,33 +65,69 @@ internal fun decodeFutaberPasteboard(stored: String?): List<FutaberPasteItem> {
             val folders = kept.filter { it.isFolder }.map { it.id }.toSet()
             kept.map { item -> if (item.folder != null && (item.isFolder || item.folder !in folders)) item.copy(folder = null) else item }
         }
+    return com.valoser.futacha.shared.classic.storedListRead(rows.size, decoded, kept)
 }
 
-/** Whether every stored row reads (nothing stored reads whole too). */
-internal fun futaberPasteboardReadsWhole(stored: String?): Boolean {
-    if (stored.isNullOrBlank()) return true
-    val rows = runCatching { pasteboardJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
-        ?: return false
-    return rows.all { row ->
-        runCatching { pasteboardJson.decodeFromJsonElement(FutaberPasteItem.serializer(), row) }.getOrNull()?.id?.isNotBlank() == true
-    }
+/** What one row is: exactly one of a text, a picture of this mode, or a folder. */
+internal enum class FutaberPasteKind { TEXT, IMAGE, FOLDER }
+
+/**
+ * The row's kind, or null when it is none or more than one (a text with a picture's file that is not this mode's read
+ * whole and showed as a picture; an empty folder name with a text read as a folder in one place and a text in another).
+ */
+internal fun futaberPasteItemKind(item: FutaberPasteItem): FutaberPasteKind? = when {
+    item.folderName != null ->
+        if (item.folderName.isNotBlank() && item.text.isEmpty() && item.imageLocator == null) FutaberPasteKind.FOLDER else null
+    item.imageLocator != null -> if (item.text.isEmpty() && futaberOwnsPasteboardFile(item.imageLocator)) FutaberPasteKind.IMAGE else null
+    item.text.isNotEmpty() -> FutaberPasteKind.TEXT
+    else -> null
 }
 
-/** The newest first; the oldest go when the list would not fit the stored value (the files they name are returned). */
+/**
+ * The newest first; the oldest go when the list would not fit the count or the stored value (the rows that went are
+ * returned, for their files). Only a row nothing in the list needs goes: a folder stays while one of its rows is kept, so
+ * what is written reads back whole. Cutting from the end took a folder that was older than its rows, and they came back at
+ * the top with no folder.
+ */
 internal fun encodeFutaberPasteboard(items: List<FutaberPasteItem>): Pair<String, List<FutaberPasteItem>> {
-    var kept = items.take(FUTABER_PASTEBOARD_MAX_ITEMS)
+    var kept = items
+    while (kept.size > FUTABER_PASTEBOARD_MAX_ITEMS) kept = kept.withoutLastLeaf()
     while (true) {
         val encoded = pasteboardJson.encodeToString(ListSerializer(FutaberPasteItem.serializer()), kept)
         if (encoded.length <= FUTABER_PASTEBOARD_STORE_MAX_CHARS || kept.size <= 1) {
-            return encoded to items.filterNot { item -> kept.any { it.id == item.id } }
+            val keptIds = kept.mapTo(HashSet()) { it.id }
+            return encoded to items.filterNot { it.id in keptIds }
         }
-        kept = kept.dropLast(1)
+        kept = kept.withoutLastLeaf()
     }
+}
+
+/** Without the last row that no other row is in (a folder with a row in it is not such a row). */
+private fun List<FutaberPasteItem>.withoutLastLeaf(): List<FutaberPasteItem> {
+    val holding = mapNotNullTo(HashSet()) { it.folder }
+    val last = indexOfLast { !(it.isFolder && it.id in holding) }
+    return if (last < 0) dropLast(1) else filterIndexed { index, _ -> index != last }
+}
+
+/**
+ * The pictures to remove once [gone] rows left the list: only those no [kept] row still names (two rows of one picture
+ * took the file from the row that stayed). None while [read] left rows out: a row that did not read stays in the copy kept
+ * aside and may name the same picture.
+ */
+internal fun futaberPasteboardPicturesToDelete(
+    read: com.valoser.futacha.shared.classic.StoredListRead<FutaberPasteItem>,
+    gone: List<FutaberPasteItem>,
+    kept: List<FutaberPasteItem>,
+): List<String> {
+    if (read !is com.valoser.futacha.shared.classic.StoredListRead.Whole) return emptyList()
+    fun same(locator: String) = locator.replace('\\', '/')
+    val stillNamed = kept.mapNotNullTo(HashSet()) { it.imageLocator?.let(::same) }
+    return gone.mapNotNull { it.imageLocator }.filter(::futaberOwnsPasteboardFile).filter { same(it) !in stillNamed }.distinctBy(::same)
 }
 
 /** [text] kept at the top (one already kept moves up instead of being kept twice). Blank text changes nothing. */
 internal fun futaberPasteboardWithText(items: List<FutaberPasteItem>, text: String, id: String, folder: String? = null): List<FutaberPasteItem> {
-    val kept = text.take(FUTABER_PASTEBOARD_MAX_TEXT_CHARS)
+    val kept = text.cutText(FUTABER_PASTEBOARD_MAX_TEXT_CHARS)
     if (kept.isBlank()) return items
     val existing = items.firstOrNull { !it.isImage && !it.isFolder && it.text == kept }
     return listOf((existing ?: FutaberPasteItem(id = id, text = kept)).copy(folder = folder)) + items.filterNot { it === existing }
@@ -111,7 +152,7 @@ internal fun futaberPasteboardLevel(items: List<FutaberPasteItem>, folder: Strin
 
 /** A new folder at the top of the list ([name] blank = nothing). Folders are not put in folders. */
 internal fun futaberPasteboardWithFolder(items: List<FutaberPasteItem>, name: String, id: String): List<FutaberPasteItem> {
-    val trimmed = name.trim().take(FUTABER_PASTEBOARD_FOLDER_NAME_MAX_CHARS)
+    val trimmed = name.trim().cutText(FUTABER_PASTEBOARD_FOLDER_NAME_MAX_CHARS)
     if (trimmed.isEmpty()) return items
     return listOf(FutaberPasteItem(id = id, folderName = trimmed)) + items
 }
@@ -154,7 +195,7 @@ internal const val FUTABER_PASTEBOARD_FOLDER_NAME_MAX_CHARS = 40
 
 /** Where a kept picture goes: one file per item, named after the item so two pictures never share a file. */
 internal fun futaberPasteboardImageLocator(id: String, fileName: String): String {
-    val extension = fileName.substringAfterLast('.', "").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.take(5)
+    val extension = fileName.substringAfterLast('.', "").lowercase().filter { it in 'a'..'z' || it in '0'..'9' }.cutText(5)
     val safeId = id.filter { it in 'a'..'z' || it in '0'..'9' || it == '-' }.ifEmpty { "item" }
     return "$FUTABER_PASTEBOARD_DIRECTORY/$safeId" + if (extension.isNotEmpty()) ".$extension" else ""
 }
@@ -190,6 +231,11 @@ internal class FutaberPasteboardLink(
     val onRemove: (FutaberPasteItem) -> Unit,
     /** The edit mode's 削除・移動・新規フォルダ・並べ替え: a change to the stored list (the pictures of the rows that go are deleted). */
     val onEdit: ((List<FutaberPasteItem>) -> List<FutaberPasteItem>) -> Unit,
+    /**
+     * [onEdit] for a change the screen shows before it is stored (the grip drag): [afterNotSaved] runs (once, on the
+     * caller's scope) when the change was not stored, so the screen can go back to the stored list.
+     */
+    val onEditOrElse: ((List<FutaberPasteItem>) -> List<FutaberPasteItem>, afterNotSaved: () -> Unit) -> Unit,
     /** Reads a kept picture (for the thumbnail of a row on screen, and to attach it). */
     val loadImage: suspend (FutaberPasteItem) -> Result<ImageData>
 )

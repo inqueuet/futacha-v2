@@ -40,6 +40,7 @@ import com.valoser.futacha.shared.network.aimoge.aimogeExpiryText
 import com.valoser.futacha.shared.network.aimoge.newAimogeDeleteKey
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.util.fieldEdit
 
 /** The entry row's label in the 4 modes' settings. */
 const val AIMOGE_SETTINGS_TITLE = "あいもげ"
@@ -181,7 +182,7 @@ internal fun AimogeSettingsContent(
                 if (editing != null) {
                     OutlinedTextField(
                         value = editing,
-                        onValueChange = { editingKey = it.take(AIMOGE_DELETE_KEY_MAX) },
+                        onValueChange = { editingKey = fieldEdit(editing, it, AIMOGE_DELETE_KEY_MAX) },
                         singleLine = true,
                         label = { Text("削除キー（64字まで）") },
                         modifier = Modifier.fillMaxWidth().testTag("aimoge-settings-key-field")

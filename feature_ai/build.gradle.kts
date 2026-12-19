@@ -6,6 +6,9 @@
 plugins {
     alias(libs.plugins.android.dynamic.feature)
     id("futacha.android.base")
+    // The ONNX Runtime is packaged here in release: its licence is checked and listed as the apps' are.
+    alias(libs.plugins.licensee)
+    id("futacha.licenses")
 }
 
 android {

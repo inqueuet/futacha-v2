@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 internal data class MixCatalogState(
     val result: MixFetchResult? = null,
@@ -71,13 +72,22 @@ internal class MixCatalogSession(
         job?.cancel()
         activeRequest = request
         mutableState.value = MixCatalogState(result = state.value.result.takeIf { keepResult }, running = true)
-        job = scope.launch {
+        // Cleaned up however the job ends, also when it is cancelled before it starts (a newer start cancels it).
+        job = scope.launchAlwaysCleaning(cleanUp = {
+            if (token == generation) {
+                activeRequest = null
+                job = null
+                val next = pendingOrder
+                pendingOrder = null
+                if (next != null && isEnabled()) start(next, MixRefreshTrigger.ORDER_CHANGED, keepResult = false)
+                else mutableState.value = mutableState.value.copy(running = false)
+            }
+        }) {
             try {
                 // The resolver loads persisted pauses first and checks their current expiry on EVERY request.
                 val resolved = resolve(request.definition, request.boards)
-                if (!isEnabled()) return@launch
-                val key = MixCacheKey(request.definition.id, request.definition.order,
-                    resolved.boards.joinToString("|") { it.url }.hashCode(), cacheNamespace)
+                if (!isEnabled()) return@launchAlwaysCleaning
+                val key = MixCacheKey(request.definition.id, request.definition.order, resolved.boards.map { it.url }, cacheNamespace)
                 val cached = cache.get(key)
                 val reuse = mixRefreshDecision(trigger, false, cached?.fetchedAt, null, nowMillis()) == MixRefreshDecision.USE_CACHED
                 val result = if (reuse) {
@@ -89,7 +99,7 @@ internal class MixCatalogSession(
                         boardsByUrl[entry.key.boardUrl]?.let { entry.copy(board = it) }
                     })
                 } else fetch(resolved, token)
-                if (token != generation || pendingOrder != null || !isEnabled()) return@launch
+                if (token != generation || pendingOrder != null || !isEnabled()) return@launchAlwaysCleaning
                 if (!reuse) {
                     cache.put(key, result)
                     cache.markFinished(request.definition.id, nowMillis())
@@ -100,15 +110,6 @@ internal class MixCatalogSession(
             } catch (_: Exception) {
                 if (token == generation && pendingOrder == null) mutableState.value = mutableState.value.copy(
                     running = false, message = "まとめカタログを読み込めませんでした")
-            } finally {
-                if (token == generation) {
-                    activeRequest = null
-                    job = null
-                    val next = pendingOrder
-                    pendingOrder = null
-                    if (next != null && isEnabled()) start(next, MixRefreshTrigger.ORDER_CHANGED, keepResult = false)
-                    else mutableState.value = mutableState.value.copy(running = false)
-                }
             }
         }
     }

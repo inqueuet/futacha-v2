@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.readStringWithin
@@ -198,8 +199,17 @@ internal class FutaberMhtLibrary(
         fullImages: Boolean,
         nowMillis: Long,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
-    ): Result<FutaberMhtSaveResult> = runCatchingMht {
-        withContext(AppDispatchers.parsing) { saveNow(request, fullImages, nowMillis, onProgress) }
+    ): Result<FutaberMhtSaveResult> {
+        // Set once the file is in place: from then on the save says it saved, also when the caller was cancelled
+        // meanwhile (withContext would otherwise drop the answer on its way back and say "cancelled" of a saved file).
+        var committed: FutaberMhtSaveResult? = null
+        return try {
+            runCatchingMht {
+                withContext(AppDispatchers.parsing) { saveNow(request, fullImages, nowMillis, onProgress) { committed = it } }
+            }
+        } catch (cancelled: CancellationException) {
+            committed?.let { Result.success(it) } ?: throw cancelled
+        }
     }
 
     // The file is fetched and written outside the lock, under a temporary name of this save's own (a picture that is
@@ -210,14 +220,16 @@ internal class FutaberMhtLibrary(
         request: FutaberMhtSaveRequest,
         fullImages: Boolean,
         nowMillis: Long,
-        onProgress: (done: Int, total: Int) -> Unit
-    ): FutaberMhtSaveResult = saveNamed(request, fullImages, nowMillis, onProgress)
+        onProgress: (done: Int, total: Int) -> Unit,
+        onCommitted: (FutaberMhtSaveResult) -> Unit,
+    ): FutaberMhtSaveResult = saveNamed(request, fullImages, nowMillis, onProgress, onCommitted)
 
     private suspend fun saveNamed(
         request: FutaberMhtSaveRequest,
         fullImages: Boolean,
         nowMillis: Long,
-        onProgress: (done: Int, total: Int) -> Unit
+        onProgress: (done: Int, total: Int) -> Unit,
+        onCommitted: (FutaberMhtSaveResult) -> Unit,
     ): FutaberMhtSaveResult {
         val client = httpClient ?: error("通信を初期化できませんでした")
         fileSystem.createDirectory(FUTABER_MHT_DIRECTORY).getOrThrow()
@@ -298,20 +310,46 @@ internal class FutaberMhtLibrary(
             }
             put(endBytes)
         }
-        onProgress(addresses.size, addresses.size)
+        // The file is in place: the save is done, and nothing after this changes that.
         val finalName = writtenPath.substringAfterLast('/')
-        clearCaches(finalName)
-        // Only shown in the list: a size that cannot be read shows as 0.
-        val size = fileSystem.getFileSizeOrUnknown(writtenPath).coerceAtLeast(0L)
-        return FutaberMhtSaveResult(
-            entry = FutaberMhtEntry(
-                fileName = finalName, relativePath = writtenPath, sizeBytes = size, title = title, boardName = request.boardName,
-                boardKey = request.boardKey, boardUrl = request.boardUrl, threadId = request.threadId,
-                savedAtMillis = nowMillis, postCount = posts.size, withFullImages = fullImages, thumbnail = thumbForList
-            ),
-            pictureCount = pictureCount,
-            missingPictures = missing
-        )
+        return afterCommit {
+            // Only shown in the list: a size that cannot be read shows as 0.
+            val size = fileSystem.getFileSizeOrUnknown(writtenPath).coerceAtLeast(0L)
+            val result = FutaberMhtSaveResult(
+                entry = FutaberMhtEntry(
+                    fileName = finalName, relativePath = writtenPath, sizeBytes = size, title = title, boardName = request.boardName,
+                    boardKey = request.boardKey, boardUrl = request.boardUrl, threadId = request.threadId,
+                    savedAtMillis = nowMillis, postCount = posts.size, withFullImages = fullImages, thumbnail = thumbForList
+                ),
+                pictureCount = pictureCount,
+                missingPictures = missing
+            )
+            onCommitted(result)
+            afterCommitStep { onProgress(addresses.size, addresses.size) }
+            afterCommitStep { clearCaches(finalName) }
+            result
+        }
+    }
+
+    /**
+     * The steps after a save or a delete is done (the file placed, or removed): they run to their end also when the
+     * caller is cancelled meanwhile, and they cannot turn the done save or delete into a failure.
+     */
+    private suspend fun <T> afterCommit(block: suspend () -> T): T = withContext(NonCancellable) { block() }
+
+    /**
+     * One step after the commit that may fail without changing the answer: the last progress (a screen's callback),
+     * removing the viewer's pictures of the replaced or removed file. Pictures left behind are never shown for another
+     * version (an open empties a folder marked for another version first, and refuses one it cannot empty), and an
+     * open's trim removes the folders of files that are gone.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever the step throws, the save or delete is done; it is said as done.
+    private suspend fun afterCommitStep(step: suspend () -> Unit) {
+        try {
+            step()
+        } catch (_: Exception) {
+            // Left undone: see above.
+        }
     }
 
     /**
@@ -330,15 +368,18 @@ internal class FutaberMhtLibrary(
             // In place: a hidden temporary name in the app's own folder, swept when stale.
             fileSystem.writeByteStream(base, temp, block).getOrThrow()
             placed = mhtNameLock.withLock {
+                // The rename is the commit: once asked, it runs to its end and its answer is kept (a cancel during it
+                // would otherwise lose the answer of a rename that happened, and the save would say "cancelled").
                 // This thread's earlier file is replaced (only by a whole one); otherwise a new file never goes over another.
                 when (val target = chooseFileName(boardUrl, threadId)) {
                     is MhtTarget.Replace -> {
                         val path = "$FUTABER_MHT_DIRECTORY/${target.name}"
-                        fileSystem.replaceAtomically(base, temp, path).getOrThrow()
+                        withContext(NonCancellable) { fileSystem.replaceAtomically(base, temp, path) }.getOrThrow()
                         path
                     }
                     is MhtTarget.New -> target.names.firstNotNullOfOrNull { name ->
-                        when (val renamed = fileSystem.renameIfAbsent(base, temp, "$FUTABER_MHT_DIRECTORY/$name").getOrThrow()) {
+                        val outcome = withContext(NonCancellable) { fileSystem.renameIfAbsent(base, temp, "$FUTABER_MHT_DIRECTORY/$name") }
+                        when (val renamed = outcome.getOrThrow()) {
                             is com.valoser.futacha.shared.util.RenameOutcome.Renamed -> renamed.path
                             com.valoser.futacha.shared.util.RenameOutcome.Taken -> null
                             com.valoser.futacha.shared.util.RenameOutcome.Unsupported ->
@@ -355,7 +396,8 @@ internal class FutaberMhtLibrary(
 
     /** A save killed mid-write leaves its temporary file; those over an hour old are removed. */
     private suspend fun sweepStaleMhtTemps(nowMillis: Long) {
-        val names = runCatching { fileSystem.listFiles(FUTABER_MHT_DIRECTORY) }.getOrNull().orEmpty()
+        // A sweep: a folder that cannot be listed leaves its leftovers for the next save (a cancel goes on).
+        val names = fileSystem.listFilesOrNothing(FUTABER_MHT_DIRECTORY)
             .map { it.trimEnd('/').substringAfterLast('/') }
             .filter { isStalePartialFile(it, MHT_TEMP_NAME, nowMillis) }
             .take(MAX_STALE_TEMPS_SWEPT)
@@ -485,9 +527,14 @@ internal class FutaberMhtLibrary(
             }
         }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun delete(entry: FutaberMhtEntry): Result<Unit> = runCatchingMht {
-        fileSystem.delete(entry.relativePath).getOrThrow()
-        clearCaches(entry.fileName)
+        // Once asked, the removal and what follows it run to their end: a cancel during it would lose the answer of a
+        // removal that happened. A picture folder left behind does not make the delete a failure.
+        afterCommit {
+            fileSystem.delete(entry.relativePath).getOrThrow()
+            afterCommitStep { clearCaches(entry.fileName) }
+        }
     }
 
     /** The absolute path, for the share sheet. */
@@ -622,7 +669,7 @@ internal class FutaberMhtLibrary(
     private suspend fun clearCaches(fileName: String) {
         val stem = fileName.removeSuffix(".mht")
         listOf("$FUTABER_MHT_CACHE_DIRECTORY/$stem", "$LEGACY_CACHE_DIRECTORY/$stem").forEach { folder ->
-            if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder)
+            if (fileSystem.exists(folder)) fileSystem.deleteRecursively(folder).getOrThrow()
         }
     }
 
@@ -667,8 +714,8 @@ internal class FutaberMhtLibrary(
             val address = boardUrl.substringBefore('?').substringAfter("://", boardUrl).trimEnd('/')
             val host = address.substringBefore('/').substringAfterLast('@').lowercase()
             val path = address.substringAfter('/', "").substringBefore('/')
-            val board = sanitize(listOf(host, path).filter { it.isNotBlank() }.joinToString("-")).take(60)
-            return board + "-" + sanitize(threadId).take(24) + ".mht"
+            val board = sanitize(listOf(host, path).filter { it.isNotBlank() }.joinToString("-")).cutText(60)
+            return board + "-" + sanitize(threadId).cutText(24) + ".mht"
         }
 
         /** The name before the whole host was used (`may-27-324989.mht`): files saved so are still listed, opened and deleted. */
@@ -682,7 +729,7 @@ internal class FutaberMhtLibrary(
         private fun normalizeBoardUrl(url: String): String = url.trim().substringAfter("://").trimEnd('/').lowercase()
 
         internal fun sanitize(text: String): String =
-            text.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("").take(80).ifEmpty { "thread" }
+            text.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }.joinToString("").cutText(80).ifEmpty { "thread" }
 
         /** True for an address of the Futaba hosts (a picture there may be shown); false for any other host or a local path. */
         internal fun isOfficialMediaUrl(url: String): Boolean = canonicalizeBoardUrl(url) != null

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.network.http.retryAfterSeconds
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.imageSignatureOf
 import com.valoser.futacha.shared.util.ImageSignature
 import com.valoser.futacha.shared.util.KeyedMutex
@@ -171,7 +173,7 @@ data class AimogeThreadRequest(
  * あいもげにはメール欄が無いので、ふたばと同じ画面のまま選べるようにする。
  */
 fun aimogeMailRequestsR18(mail: String): Boolean =
-    mail.split(Regex("[\\s　]+")).any { it.replace("-", "").equals("r18", ignoreCase = true) }
+    mail.split(Regex("[\\p{IsWhite_Space}　]+")).any { it.replace("-", "").equals("r18", ignoreCase = true) }
 
 /**
  * The `moderation` of an R18 thread. Leaving it out keeps the server's default that forbids everything, so only the
@@ -229,28 +231,57 @@ sealed interface AimogeActionOutcome {
     data class Unconfirmed(val message: String) : AimogeActionOutcome
 }
 
-/** A poll as the viewer sees it (`PollState`). [counts] is empty while the results are hidden. */
+/** A poll as the viewer sees it (`PollState`). [results] is null while they are hidden, or when the answer's were unsound. */
 data class AimogePollState(
     val isClosed: Boolean,
     val selectedOptionId: String?,
-    val totalVotes: Int?,
-    val counts: Map<String, Int>
+    val results: AimogePollResults?
 )
+
+/**
+ * A poll's counts, sound by construction ([of]): the total and each count are whole numbers from 0 up, no option is
+ * counted twice, and the counts add up to no more than the total. One type for the fetched state and a vote's answer:
+ * the answer was read as Int, so 2,147,483,648 votes became negative and were then shown as 0.
+ */
+class AimogePollResults private constructor(val totalVotes: Long, val counts: Map<String, Long>) {
+    override fun equals(other: Any?): Boolean = other is AimogePollResults && totalVotes == other.totalVotes && counts == other.counts
+    override fun hashCode(): Int = 31 * totalVotes.hashCode() + counts.hashCode()
+    override fun toString(): String = "AimogePollResults(totalVotes=$totalVotes, counts=$counts)"
+
+    companion object {
+        /** The results, or null when any part is unsound (a whole answer is refused, never a part of it taken). */
+        fun of(totalVotes: Long?, counts: List<Pair<String?, Long?>>): AimogePollResults? {
+            if (totalVotes == null || totalVotes < 0) return null
+            val byId = LinkedHashMap<String, Long>()
+            var sum = 0L
+            for ((id, n) in counts) {
+                if (id.isNullOrEmpty() || n == null || n < 0 || n > totalVotes || id in byId) return null
+                sum += n
+                if (sum > totalVotes) return null
+                byId[id] = n
+            }
+            return AimogePollResults(totalVotes, byId)
+        }
+    }
+}
 
 fun parseAimogePollState(element: JsonElement?): AimogePollState? {
     val obj = element as? JsonObject ?: return null
     val results = obj["results"] as? JsonObject
-    val counts = (results?.get("options") as? JsonArray)?.mapNotNull { o ->
-        val item = o as? JsonObject ?: return@mapNotNull null
-        val id = (item["optionId"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-        val n = (item["voteCount"] as? JsonPrimitive)?.longOrNull?.toInt() ?: return@mapNotNull null
-        id to n
-    }?.toMap().orEmpty()
     return AimogePollState(
         isClosed = (obj["isClosed"] as? JsonPrimitive)?.booleanOrNull == true,
         selectedOptionId = (obj["selectedOptionId"] as? JsonPrimitive)?.contentOrNull,
-        totalVotes = (results?.get("totalVotes") as? JsonPrimitive)?.longOrNull?.toInt(),
-        counts = counts
+        results = results?.let { r ->
+            val options = r["options"] as? JsonArray
+            AimogePollResults.of(
+                (r["totalVotes"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull,
+                options?.map { o ->
+                    val item = o as? JsonObject
+                    (item?.get("optionId") as? JsonPrimitive)?.contentOrNull to
+                        (item?.get("voteCount") as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+                } ?: listOf(null to null)
+            )
+        }
     )
 }
 
@@ -312,6 +343,7 @@ class AimogeWriteApi(private val http: FutachaHttp, private val uploadHttp: Futa
             boardSlug, token(token) + deleteKeyHeader(deleteKey)
         ))
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     internal suspend fun deleteOwn(boardSlug: String, postId: String, token: String, deleteKey: String): AimogeWriteAnswer =
         send(aimogeRequest(
             HttpMethodName.DELETE, "$AIMOGE_API_BASE/posts/${postId.encodeURLPathPart()}", boardSlug, token(token),
@@ -359,7 +391,7 @@ class AimogeWriteApi(private val http: FutachaHttp, private val uploadHttp: Futa
         } catch (_: Exception) {
             null
         }
-        return AimogeWriteAnswer(response.status, text, parseRetryAfterSeconds(response.headers[HttpHeaders.RetryAfter]))
+        return AimogeWriteAnswer(response.status, text, retryAfterSeconds(response.headers[HttpHeaders.RetryAfter], kotlin.time.Clock.System.now().toEpochMilliseconds(), AIMOGE_RETRY_AFTER_CAP_SECONDS))
     }
 }
 
@@ -716,6 +748,7 @@ class AimogeWriteRepository(
     }
 
     /** Deletes the person's own post with [deleteKey] (or, with null, the stored あいもげ key). No consent is needed. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun deleteOwn(boardSlug: String, postId: String, deleteKey: String? = null): AimogeActionOutcome {
         if (!AimogeAvailability.sitesEnabled) return AimogeActionOutcome.Refused(AIMOGE_SITES_OFF_MESSAGE)
         val authNow = auth() ?: return AimogeActionOutcome.NeedsApproval
@@ -775,7 +808,7 @@ class AimogeWriteRepository(
         }
         val body = buildJsonObject {
             put("fromSeq", fromSeq); put("toSeq", toSeq); put("reason", reason.wire)
-            detail.trim().take(AIMOGE_REPORT_DETAIL_MAX).takeIf { it.isNotEmpty() }?.let { put("detail", it) }
+            detail.trim().cutText(AIMOGE_REPORT_DETAIL_MAX).takeIf { it.isNotEmpty() }?.let { put("detail", it) }
         }
         return appScope.async {
             val answer = try {

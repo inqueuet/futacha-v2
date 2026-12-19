@@ -1,5 +1,7 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.watch.keepCountsOfAbsentThreads
 import com.valoser.futacha.shared.watch.WATCH_PHONE_STATUS_PATH
 import android.content.Context
 import android.content.Intent
@@ -22,6 +24,7 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.watch.WATCH_ALERT_PATH
+import com.valoser.futacha.shared.watch.WATCH_TITLES_HIDDEN_PATH
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_KEY
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_PATH
 import com.valoser.futacha.shared.watch.WATCH_SNAPSHOT_ACK_KEY
@@ -33,12 +36,16 @@ import com.valoser.futacha.shared.watch.WATCH_UPDATED_AT_KEY
 import com.valoser.futacha.shared.watch.WATCH_WATCH_CAPABILITY
 import com.valoser.futacha.shared.watch.WatchAlert
 import com.valoser.futacha.shared.watch.WatchAlertMatch
+import com.valoser.futacha.shared.watch.ReceivedWatchCommand
 import com.valoser.futacha.shared.watch.WatchCommand
-import com.valoser.futacha.shared.watch.WatchCommandType
+import com.valoser.futacha.shared.watch.WatchCommandReceipt
+import com.valoser.futacha.shared.watch.receiveWatchCommand
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatusStore
 import com.valoser.futacha.shared.watch.WatchReadAloudStatusUpdate
 import com.valoser.futacha.shared.watch.WatchSnapshot
+import com.valoser.futacha.shared.service.TitlesOutsideTheApp
+import com.valoser.futacha.shared.watch.asAllowedNow
 import com.valoser.futacha.shared.watch.withoutFieldsTheWatchDoesNotShow
 import com.valoser.futacha.shared.watch.WatchSnapshotBuilder
 import com.valoser.futacha.shared.watch.WatchThreadKey
@@ -100,7 +107,9 @@ class WatchSyncManager(
         }
     },
     /** Number of started MainActivity instances; null keeps the old "queue immediately" behavior. */
-    private val startedMainActivities: kotlinx.coroutines.flow.StateFlow<Int>? = null
+    private val startedMainActivities: kotlinx.coroutines.flow.StateFlow<Int>? = null,
+    /** What the watch's list is made of; null sends no list (the watch then offers no deletes). */
+    private val watchList: WatchListSources? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val snapshotBuilder = WatchSnapshotBuilder()
@@ -108,6 +117,23 @@ class WatchSyncManager(
     private val previousReplyCounts = mutableMapOf<WatchThreadKey, Int>()
     private val snapshotAckOrder = WatchSnapshotAckOrder()
     private val snapshotRequestMutex = Mutex()
+
+    /**
+     * Every snapshot goes to the watch through this queue, built when its turn comes: one is sent at a time, in the order
+     * asked, each with what was current when it was built. The automatic sends and the watch's requests were sent side by
+     * side, so an older snapshot could be written last and stay on the watch. A caller that gives up (a newer input, a
+     * timeout) takes its send out, or stops it.
+     */
+    private val snapshotSends = com.valoser.futacha.shared.util.WorkQueue("watch-snapshots", maxRequests = WATCH_SNAPSHOT_SENDS_MAX)
+
+    /** Builds a snapshot and sends it in its turn; false when it was not written (a failure is logged). */
+    internal suspend fun sendInTurn(build: suspend () -> WatchSnapshot): Boolean =
+        snapshotSends.run(com.valoser.futacha.shared.util.WorkQueue.CallerCancel.FreeAtOnce) { sendSnapshot(build()) }
+            .getOrElse { error ->
+                if (error is CancellationException) throw error
+                Logger.w(TAG, "A watch snapshot was not sent: ${error.message}")
+                false
+            }
     private val pendingSnapshotAckMutex = Mutex()
     private val pendingSnapshotAcks = LinkedHashMap<String, PendingSnapshotAck>()
     private val handledCommandIdsMutex = Mutex()
@@ -122,12 +148,13 @@ class WatchSyncManager(
     private var pendingSnapshotRequestIncludesPreview = false
     private var isWatchRefreshInFlight = false
     private var lastWatchRefreshStartedElapsedMillis = 0L
-    private val isStartCheckInFlight = AtomicBoolean(false)
     private val isStarted = AtomicBoolean(false)
     private var startCheckJob: Job? = null
+    // Starts against stops: a start a stop came after never starts the collectors (WatchSyncStartGate).
+    private val starts = WatchSyncStartGate()
     // Guards snapshotCollectorJob/readAloudCollectorJob and isStarted so a
     // cancelled collector's late finally cannot reset a newer start().
-    private val collectorLock = Any()
+    private val collectorLock = starts.lock
     private var snapshotCollectorJob: Job? = null
     private var readAloudCollectorJob: Job? = null
     private val watchRefreshJobLock = Any()
@@ -173,11 +200,12 @@ class WatchSyncManager(
         if (!isModernProfileActive()) return
         if (!canUseWearDataLayer()) return
         if (isStarted.get()) return
+        val asked = starts.ask()
         if (watchKnownReachable) {
-            startCollectors()
+            startCollectors(asked)
             return
         }
-        if (!isStartCheckInFlight.compareAndSet(false, true)) return
+        if (!starts.beginCheck(asked)) return
         val nextStartCheckJob = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 // Only a watch with the v2 app (Phase 9, 9-1) is served.
@@ -189,10 +217,10 @@ class WatchSyncManager(
                         ?.isNotEmpty()
                 }
                 if (reachable) {
-                    startCollectors()
+                    startCollectors(asked)
                 }
             } finally {
-                isStartCheckInFlight.set(false)
+                starts.endCheck(asked)
                 if (startCheckJob == coroutineContext[Job]) {
                     startCheckJob = null
                 }
@@ -203,12 +231,13 @@ class WatchSyncManager(
     }
 
     @OptIn(FlowPreview::class)
-    private fun startCollectors() {
+    private fun startCollectors(asked: Long) {
         if (!isModernProfileActive()) return
-        synchronized(collectorLock) {
-            if (!isStarted.compareAndSet(false, true)) return
-            snapshotCollectorJob = launchSnapshotCollector()
-            readAloudCollectorJob = launchReadAloudCollector()
+        val _ = starts.startIfAsked(asked) {
+            if (isStarted.compareAndSet(false, true)) {
+                snapshotCollectorJob = launchSnapshotCollector()
+                readAloudCollectorJob = launchReadAloudCollector()
+            }
         }
     }
 
@@ -232,15 +261,23 @@ class WatchSyncManager(
                             previous.fingerprint == next.fingerprint
                         }
                         .map { it.history },
-                    stateStore.watchWords
-                ) { boards, history, watchWords ->
+                    stateStore.watchWords,
+                    watchList?.inputs() ?: kotlinx.coroutines.flow.flowOf(null),
+                ) { boards, history, watchWords, list ->
                     WatchSnapshotInputs(
                         boards = boards,
                         history = history,
-                        watchWords = watchWords
+                        watchWords = watchWords,
+                        watchList = list,
                     )
                 }
-                    .debounce(WATCH_SNAPSHOT_DEBOUNCE_MILLIS)
+                    // The lock is not held back: the list without its titles goes at once.
+                    .debounce { inputs ->
+                        com.valoser.futacha.shared.watch.watchSnapshotSettleMillis(
+                            listHidden = inputs.watchList?.titlesHidden == true,
+                            settledMillis = WATCH_SNAPSHOT_DEBOUNCE_MILLIS,
+                        )
+                    }
                     .distinctUntilChanged()
                     .retryWhen { cause, attempt ->
                         if (cause is CancellationException) throw cause
@@ -256,14 +293,16 @@ class WatchSyncManager(
                     // A newer input cancels the retries of the previous one: only the latest is sent again (audit 09).
                     .collectLatest { inputs ->
                         try {
-                            val snapshot = buildSnapshot(
-                                boards = inputs.boards,
-                                history = inputs.history,
-                                watchWords = inputs.watchWords,
-                                readAloudStatus = WatchReadAloudStatusStore.status.value
-                            )
                             val sent = retryLatestWatchSend(WATCH_SNAPSHOT_SEND_MAX_ATTEMPTS, ::watchSnapshotRetryDelayMillis) {
-                                sendSnapshot(snapshot)
+                                sendInTurn {
+                                    buildSnapshot(
+                                        boards = inputs.boards,
+                                        history = inputs.history,
+                                        watchWords = inputs.watchWords,
+                                        readAloudStatus = WatchReadAloudStatusStore.status.value,
+                                        watchList = inputs.watchList,
+                                    )
+                                }
                             }
                             if (!sent) Logger.w(TAG, "Automatic watch snapshot was not written after $WATCH_SNAPSHOT_SEND_MAX_ATTEMPTS attempts")
                         } catch (error: CancellationException) {
@@ -325,7 +364,7 @@ class WatchSyncManager(
     fun stop() {
         startCheckJob?.cancel()
         startCheckJob = null
-        synchronized(collectorLock) {
+        starts.stop {
             snapshotCollectorJob?.cancel()
             readAloudCollectorJob?.cancel()
             snapshotCollectorJob = null
@@ -361,16 +400,51 @@ class WatchSyncManager(
 
     /** The send runs in this manager's scope; the job is returned so a background run can wait for it to end. */
     /** Whether the watch got its own alert (Gemini 12-07 r2 R2-M07: the result, not only that a send started). */
-    fun sendWatchAlert(matches: List<CatalogWatchAlertMatch>): kotlinx.coroutines.Deferred<Boolean>? {
-        if (!isModernProfileActive() || matches.isEmpty() || !canUseWearDataLayer()) return null
+    /**
+     * [titlesAllowed]: whether boards and titles may leave the phone now (false once the app lock is set). Read again
+     * right before the send to each watch: the lock set while the watches are looked up or while one is sent to stops
+     * the rest, and the alert counts as not sent (the phone's own, count-only, is bridged instead).
+     */
+    fun sendWatchAlert(matches: List<CatalogWatchAlertMatch>, titlesAllowed: () -> Boolean): kotlinx.coroutines.Deferred<Boolean>? {
+        if (!isModernProfileActive() || matches.isEmpty() || !canUseWearDataLayer() || !titlesAllowed()) return null
         return scope.async {
             try {
-                sendWatchAlertInternal(matches)
+                sendWatchAlertInternal(matches, titlesAllowed)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 Logger.w(TAG, "Failed to send watch alert: ${error.message}")
                 false
+            }
+        }
+    }
+
+    /**
+     * Tells every reachable watch that boards and titles are hidden from now ([WATCH_TITLES_HIDDEN_PATH]): the alerts it
+     * shows become count-only. [stillHidden] is read before each send (the lock taken off meanwhile sends nothing more).
+     * Whether every watch took the message (none reachable: nothing to tell, true).
+     */
+    suspend fun tellWatchesTitlesHidden(stillHidden: () -> Boolean): Boolean {
+        if (!canUseWearDataLayer()) return true
+        val nodes = v2WatchNodes()
+        val appContext = context.applicationContext
+        var all = true
+        for (node in nodes) {
+            if (!stillHidden()) return true
+            val payload = System.currentTimeMillis().toString().encodeToByteArray()
+            val sent = Wearable.getMessageClient(appContext)
+                .sendMessage(node.id, WATCH_TITLES_HIDDEN_PATH, payload)
+                .awaitOrNull(WATCH_DATA_LAYER_SEND_TIMEOUT_MILLIS) != null
+            if (!sent) all = false
+        }
+        return all
+    }
+
+    /** [tellWatchesTitlesHidden] until taken ([tellUntilTaken]), on this sync's scope: the caller's thread is free at once. */
+    fun tellWatchesTitlesHiddenInBackground(stillHidden: () -> Boolean) {
+        val _ = scope.launch {
+            if (!tellUntilTaken(stillHidden) { tellWatchesTitlesHidden(stillHidden) }) {
+                Logger.w(TAG, "A watch could not be told to hide its titles; told again when it comes back")
             }
         }
     }
@@ -401,7 +475,7 @@ class WatchSyncManager(
         var includePreviewThreadPages = initialIncludesPreview
         try {
             while (shouldContinue) {
-                runCatching {
+                runSuspendCatchingPreservingCancellation {
                     withTimeout(WATCH_SNAPSHOT_REQUEST_TIMEOUT_MILLIS) {
                         sendCurrentSnapshot(includePreviewThreadPages)
                     }
@@ -463,7 +537,7 @@ class WatchSyncManager(
     }
 
     private suspend fun processCommandPayload(payload: ByteArray, sourceNodeId: String?) {
-        val command = runCatching {
+        val command = runSuspendCatchingPreservingCancellation {
             withContext(Dispatchers.Default) {
                 json.decodeFromString(WatchCommand.serializer(), payload.decodeToString())
             }
@@ -482,41 +556,25 @@ class WatchSyncManager(
         }
     }
 
+    /** Acts on a command changed into its type first; one that lacks what its type needs is refused and logged. */
     private suspend fun handleCommand(command: WatchCommand, sourceNodeId: String?) {
-        when (command.type) {
-            WatchCommandType.Refresh -> {
-                handleRefreshCommand()
-            }
-            WatchCommandType.OpenThreadOnPhone -> {
-                enqueueOpenThreadCommand(command, sourceNodeId)
-            }
-            WatchCommandType.SelectBoard -> {
-                enqueueOpenBoardCommand(command, sourceNodeId)
-            }
-            WatchCommandType.StartReadAloudOnPhone -> {
-                enqueueThreadActionCommand(command, FutachaAiAction.StartThreadReadAloud, sourceNodeId)
-            }
-            WatchCommandType.PauseReadAloudOnPhone -> {
-                handlePlaybackReductionCommand(
-                    command,
-                    ThreadReadAloudRemoteControl.Command.Pause,
-                    FutachaAiAction.PauseThreadReadAloud,
-                    sourceNodeId
-                )
-            }
-            WatchCommandType.StopReadAloudOnPhone -> {
-                handlePlaybackReductionCommand(
-                    command,
-                    ThreadReadAloudRemoteControl.Command.Stop,
-                    FutachaAiAction.StopThreadReadAloud,
-                    sourceNodeId
-                )
-            }
-            WatchCommandType.NextReadAloudOnPhone -> {
-                enqueueThreadActionCommand(command, FutachaAiAction.NextThreadReadAloud, sourceNodeId)
-            }
-            WatchCommandType.PreviousReadAloudOnPhone -> {
-                enqueueThreadActionCommand(command, FutachaAiAction.PreviousThreadReadAloud, sourceNodeId)
+        when (val receipt = receiveWatchCommand(command)) {
+            is WatchCommandReceipt.Refused ->
+                Logger.w(TAG, "Watch command refused: type=${receipt.type}, reason=${receipt.reason}")
+            is WatchCommandReceipt.Accepted -> when (val received = receipt.command) {
+                is ReceivedWatchCommand.Refresh -> handleRefreshCommand()
+                is ReceivedWatchCommand.OpenBoard -> enqueueWhenUiStarted(watchAiCommandOf(received), sourceNodeId)
+                is ReceivedWatchCommand.OnThread -> enqueueWhenUiStarted(watchAiCommandOf(received), sourceNodeId)
+                is ReceivedWatchCommand.ReducePlayback -> handlePlaybackReductionCommand(received, sourceNodeId)
+                is ReceivedWatchCommand.RemoveFromWatchList -> {
+                    val sources = watchList
+                    if (sources == null) {
+                        Logger.w(TAG, "A delete from the watch's list came, but no list is kept")
+                    } else {
+                        // The answer goes back in the next snapshot: the answers are one of the list's inputs.
+                        sources.removals.remove(received)
+                    }
+                }
             }
         }
     }
@@ -548,7 +606,7 @@ class WatchSyncManager(
                 if (!didStartRefresh) {
                     return@launch
                 }
-                runCatching {
+                runSuspendCatchingPreservingCancellation {
                     withTimeout(WATCH_REFRESH_TIMEOUT_MILLIS) {
                         historyRefresher.refresh(
                             autoSaveBudgetMillis = WATCH_REFRESH_AUTO_SAVE_BUDGET_MILLIS,
@@ -598,40 +656,19 @@ class WatchSyncManager(
         }
     }
 
-    private fun enqueueOpenBoardCommand(command: WatchCommand, sourceNodeId: String?) {
-        val boardId = command.boardId?.takeIf { it.isNotBlank() }
-        val boardUrl = command.boardUrl?.takeIf { it.isNotBlank() }
-        if (boardId == null && boardUrl == null) return
-        enqueueWhenUiStarted(
-            FutachaAiCommand(
-                action = FutachaAiAction.OpenBoard,
-                parameters = buildMap {
-                    boardId?.let { put("boardId", it) }
-                    boardUrl?.let { put("boardUrl", it) }
-                    command.commandId?.takeIf { it.isNotBlank() }?.let { put("commandId", it) }
-                },
-                source = "wear-os"
-            ),
-            sourceNodeId
-        )
-    }
-
     /**
      * Pause/stop act now on the thread screen that is still composed (also in
      * the background or behind the app lock) instead of waiting for the UI
      * (C-4/D7). They are queued as well only when a queued start/seek could
      * otherwise run after them, which keeps the watch's order.
      */
-    private suspend fun handlePlaybackReductionCommand(
-        command: WatchCommand,
-        remoteCommand: ThreadReadAloudRemoteControl.Command,
-        action: FutachaAiAction,
-        sourceNodeId: String?
-    ) {
-        val boardId = command.boardId?.takeIf { it.isNotBlank() } ?: return
-        val threadId = command.threadId?.takeIf { it.isNotBlank() } ?: return
+    private suspend fun handlePlaybackReductionCommand(command: ReceivedWatchCommand.ReducePlayback, sourceNodeId: String?) {
+        val remoteCommand = when (command.act) {
+            ReceivedWatchCommand.PlaybackReduction.Pause -> ThreadReadAloudRemoteControl.Command.Pause
+            ReceivedWatchCommand.PlaybackReduction.Stop -> ThreadReadAloudRemoteControl.Command.Stop
+        }
         val handled = withContext(Dispatchers.Main.immediate) {
-            ThreadReadAloudRemoteControl.dispatch(remoteCommand, boardId, command.boardUrl, threadId)
+            ThreadReadAloudRemoteControl.dispatch(remoteCommand, command.boardId, command.boardUrl, command.threadId)
         }
         val hasRecentQueuedPlayback = isWithinWatchUiCommandMaxAge(
             queuedElapsedMillis = lastQueuedPlaybackCommandElapsedMillis.get(),
@@ -642,7 +679,7 @@ class WatchSyncManager(
             return
         }
         if (hasRecentQueuedPlayback) {
-            enqueueThreadActionCommand(command, action, sourceNodeId)
+            watchAiCommandOf(command)?.let { enqueueWhenUiStarted(it, sourceNodeId) }
         }
     }
 
@@ -676,35 +713,6 @@ class WatchSyncManager(
         }
     }
 
-    private fun enqueueOpenThreadCommand(command: WatchCommand, sourceNodeId: String?) {
-        enqueueThreadActionCommand(command, FutachaAiAction.OpenThread, sourceNodeId)
-    }
-
-    private fun enqueueThreadActionCommand(
-        command: WatchCommand,
-        action: FutachaAiAction,
-        sourceNodeId: String?
-    ) {
-        val boardId = command.boardId?.takeIf { it.isNotBlank() } ?: return
-        val boardUrl = command.boardUrl?.takeIf { it.isNotBlank() } ?: return
-        val threadId = command.threadId?.takeIf { it.isNotBlank() } ?: return
-        enqueueWhenUiStarted(
-            FutachaAiCommand(
-                action = action,
-                parameters = mapOf(
-                    "boardId" to boardId,
-                    "boardUrl" to boardUrl,
-                    "threadId" to threadId
-                ) + command.commandId
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { mapOf("commandId" to it) }
-                    .orEmpty(),
-                source = "wear-os"
-            ),
-            sourceNodeId
-        )
-    }
-
     private fun openMainActivity(): Boolean {
         val intent = Intent(context, MainActivity::class.java)
             // CLEAR_TOP|SINGLE_TOP: the existing root receives it, never a second MainActivity above a picker (M79).
@@ -717,19 +725,16 @@ class WatchSyncManager(
     }
 
     private suspend fun sendCurrentSnapshot(includePreviewThreadPages: Boolean) {
-        val boards = stateStore.boards.first()
-        val history = stateStore.readHistory().watchTopHistory()
-        val watchWords = stateStore.watchWords.first()
-        val readAloudStatus = WatchReadAloudStatusStore.status.value
-        sendSnapshot(
+        val _ = sendInTurn { // false: logged; the watch asks again
             buildSnapshot(
-                boards = boards,
-                history = history,
-                watchWords = watchWords,
-                readAloudStatus = readAloudStatus,
-                includePreviewThreadPages = includePreviewThreadPages
+                boards = stateStore.boards.first(),
+                history = stateStore.readHistory().watchTopHistory(),
+                watchWords = stateStore.watchWords.first(),
+                readAloudStatus = WatchReadAloudStatusStore.status.value,
+                includePreviewThreadPages = includePreviewThreadPages,
+                watchList = watchList?.current(),
             )
-        )
+        }
     }
 
     private suspend fun buildSnapshot(
@@ -737,7 +742,8 @@ class WatchSyncManager(
         history: List<ThreadHistoryEntry>,
         watchWords: List<String>,
         readAloudStatus: WatchReadAloudStatus?,
-        includePreviewThreadPages: Boolean = true
+        includePreviewThreadPages: Boolean = true,
+        watchList: WatchListInputs?,
     ): WatchSnapshot {
         val previousCountsSnapshot = previousReplyCountsMutex.withLock {
             previousReplyCounts.toMap()
@@ -760,6 +766,16 @@ class WatchSyncManager(
             previousReplyCounts = previousCountsSnapshot,
             readAloudStatus = readAloudStatus
         // Numbered when built, as generatedAtMillis is dated (12-7 (a)).
+        ).copy(
+            watchList = watchList?.let { list ->
+                com.valoser.futacha.shared.watch.buildWatchList(
+                    watchWordMatches = list.watchWordMatches,
+                    patrol = list.patrol,
+                    boards = boards,
+                    titlesHidden = list.titlesHidden,
+                    removeAnswers = list.removeAnswers,
+                ) { json.encodeToString(com.valoser.futacha.shared.watch.WatchList.serializer(), it) }
+            },
         ).withWatchSendOrder()
     }
 
@@ -832,30 +848,41 @@ class WatchSyncManager(
         // Leave room for DataMap's keys and acknowledgement envelope too.
         // The trimmed snapshot comes with its encoding: no decoding of what was just encoded (audit 22). Fields no
         // watch shows are emptied first, leaving their room to previews and threads (audit 23).
+        // The lock as it is now, not as it was when the list was built (before the previews were read).
+        val allowed = snapshot.asAllowedNow(TitlesOutsideTheApp.hidden.value)
         val (delivered, encoded) = com.valoser.futacha.shared.watch.fitWatchSnapshotWithinPayload(
-            snapshot.withoutFieldsTheWatchDoesNotShow(), WATCH_SNAPSHOT_PAYLOAD_MAX_BYTES - 1_024
+            allowed.withoutFieldsTheWatchDoesNotShow(), WATCH_SNAPSHOT_PAYLOAD_MAX_BYTES - 1_024
         ) { json.encodeToString(WatchSnapshot.serializer(), it) } ?: return true
+        // The acknowledgement is registered before the last check of the lock: its registration waits for a Mutex, and a
+        // lock set while it waited would otherwise reach the watch only after the titles. Nothing from the check to the
+        // write waits (WatchDataLayerLockArchitectureTest).
         val ackId = nextSnapshotAckId(delivered)
         registerPendingSnapshotAck(ackId, delivered)
-        // State goes over the Data Layer only (Phase 9, 9-1): it keeps the item while the
-        // watch is away and delivers it on reconnection. Urgent so it does not wait for a sync.
-        val request = PutDataMapRequest.create(WATCH_SNAPSHOT_PATH).apply {
-            dataMap.putString(WATCH_SNAPSHOT_KEY, encoded)
-            dataMap.putString(WATCH_SNAPSHOT_ACK_KEY, ackId)
-            dataMap.putLong("generatedAtMillis", snapshot.generatedAtMillis)
-            dataMap.putLong(WATCH_PROTOCOL_VERSION_KEY, WATCH_PROTOCOL_VERSION.toLong())
-        }.asPutDataRequest().setUrgent()
+        var sentDataItem = false
+        try {
+            // Set while it was encoded or registered: not written; the send is tried again, and the next try leaves the
+            // titles out.
+            if (delivered.asAllowedNow(TitlesOutsideTheApp.hidden.value) != delivered) return false
+            // State goes over the Data Layer only (Phase 9, 9-1): it keeps the item while the
+            // watch is away and delivers it on reconnection. Urgent so it does not wait for a sync.
+            val request = PutDataMapRequest.create(WATCH_SNAPSHOT_PATH).apply {
+                dataMap.putString(WATCH_SNAPSHOT_KEY, encoded)
+                dataMap.putString(WATCH_SNAPSHOT_ACK_KEY, ackId)
+                dataMap.putLong("generatedAtMillis", snapshot.generatedAtMillis)
+                dataMap.putLong(WATCH_PROTOCOL_VERSION_KEY, WATCH_PROTOCOL_VERSION.toLong())
+            }.asPutDataRequest().setUrgent()
 
-        val sentDataItem = (Wearable.getDataClient(context.applicationContext)
-            .putDataItem(request)
-            .awaitOrNull(WATCH_DATA_LAYER_SEND_TIMEOUT_MILLIS) != null)
-        if (!sentDataItem) {
-            removePendingSnapshotAck(ackId)
+            sentDataItem = (Wearable.getDataClient(context.applicationContext)
+                .putDataItem(request)
+                .awaitOrNull(WATCH_DATA_LAYER_SEND_TIMEOUT_MILLIS) != null)
+            return sentDataItem
+        } finally {
+            // Not written (the check, a failure or a cancel): its registration goes with it, once.
+            if (!sentDataItem) withContext(NonCancellable) { removePendingSnapshotAck(ackId) }
         }
-        return sentDataItem
     }
 
-    private suspend fun sendWatchAlertInternal(matches: List<CatalogWatchAlertMatch>): Boolean {
+    private suspend fun sendWatchAlertInternal(matches: List<CatalogWatchAlertMatch>, titlesAllowed: () -> Boolean): Boolean {
         if (!canUseWearDataLayer()) return false
         val detected = WatchAlert(
             detectedAtMillis = System.currentTimeMillis(),
@@ -871,7 +898,9 @@ class WatchSyncManager(
                 )
             }
         )
-        val payload = fittedWatchAlertPayload(detected, json)
+        // The watch replies with this id once it shows the alert (WatchAlertShownReplies).
+        val alertId = java.util.UUID.randomUUID().toString()
+        val payload = fittedWatchAlertPayload(detected.copy(alertId = alertId), json)
         if (payload == null) {
             Logger.w(TAG, "Skipped watch alert because even one shortened match is too large")
             return false
@@ -879,17 +908,14 @@ class WatchSyncManager(
         val appContext = context.applicationContext
         val nodes = v2WatchNodes()
         if (nodes.isEmpty()) return false
-
-        var sent = false
-        nodes.forEach { node ->
-            val messageId = Wearable.getMessageClient(appContext)
-                .sendMessage(node.id, WATCH_ALERT_PATH, payload)
-                .awaitOrNull(WATCH_DATA_LAYER_SEND_TIMEOUT_MILLIS)
-            if (messageId != null) {
-                sent = true
+        // Delivered only when it was sent to every watch and every one says it shows it.
+        return watchAlertShownReplies.allShown(alertId, nodes.map { it.id }, WATCH_ALERT_SHOWN_WAIT_MILLIS) {
+            sendTitledToEach(nodes, titlesAllowed) { node ->
+                Wearable.getMessageClient(appContext)
+                    .sendMessage(node.id, WATCH_ALERT_PATH, payload)
+                    .awaitOrNull(WATCH_DATA_LAYER_SEND_TIMEOUT_MILLIS) != null
             }
         }
-        return sent
     }
 
     private suspend fun sendReadAloudStatusUpdate(status: WatchReadAloudStatus?): Boolean {
@@ -954,11 +980,14 @@ class WatchSyncManager(
 
         previousReplyCountsMutex.withLock {
             if (!snapshotAckOrder.acknowledge(sequence)) return@withLock
-            val activeKeys = snapshot.threads.mapTo(mutableSetOf()) { it.toPreviousReplyCountKey() }
-            previousReplyCounts.keys.retainAll(activeKeys)
-            snapshot.threads.forEach { thread ->
-                previousReplyCounts[thread.toPreviousReplyCountKey()] = thread.replyCount
-            }
+            // A thread this snapshot left out (its cap, the payload's fitting) keeps its count, so its replies are
+            // still new when it comes back.
+            val kept = keepCountsOfAbsentThreads(
+                previousReplyCounts,
+                snapshot.threads.associate { thread -> thread.toPreviousReplyCountKey() to thread.replyCount },
+            )
+            previousReplyCounts.clear()
+            previousReplyCounts.putAll(kept)
         }
     }
 
@@ -983,7 +1012,8 @@ class WatchSyncManager(
     private data class WatchSnapshotInputs(
         val boards: List<BoardSummary>,
         val history: List<ThreadHistoryEntry>,
-        val watchWords: List<String>
+        val watchWords: List<String>,
+        val watchList: WatchListInputs?,
     )
 
     private data class WatchHistorySnapshotInput(
@@ -1017,6 +1047,7 @@ class WatchSyncManager(
         private const val WATCH_SNAPSHOT_RETRY_MAX_DELAY_MILLIS = 60_000L
         private const val WATCH_SNAPSHOT_RETRY_MAX_SHIFT = 6
         private const val WATCH_SNAPSHOT_SEND_MAX_ATTEMPTS = 5
+        private const val WATCH_SNAPSHOT_SENDS_MAX = 8
         private const val WATCH_SNAPSHOT_REQUEST_TIMEOUT_MILLIS = 10_000L
         private const val WATCH_DATA_LAYER_CONNECTION_CHECK_TIMEOUT_MILLIS = 2_000L
         private const val WATCH_STOP_TIMEOUT_MILLIS = 5_000L
@@ -1111,6 +1142,40 @@ internal suspend fun watchReachableForStart(
     repeat(attempts) { attempt ->
         lookup()?.let { return it }
         if (attempt < attempts - 1) delay(backoffMillis * (attempt + 1))
+    }
+    return false
+}
+
+/**
+ * Sends what carries boards or titles to each of [targets], asking [titlesAllowed] right before each send: the app lock
+ * set after the content was made (while the watches were looked up, or while one was sent to) stops the rest. Whether
+ * every one of [targets] was sent to while allowed; a target stopped by the lock, or one the send failed for, makes it
+ * false, so the caller treats the content as not shown there (the phone's own alert is bridged instead). Before, one
+ * watch reached counted for all.
+ */
+internal suspend fun <T> sendTitledToEach(targets: List<T>, titlesAllowed: () -> Boolean, send: suspend (T) -> Boolean): Boolean {
+    var sentAll = targets.isNotEmpty()
+    for (target in targets) {
+        if (!titlesAllowed()) return false
+        if (!send(target)) sentAll = false
+    }
+    return sentAll
+}
+
+/**
+ * Runs [tell] until it is taken, while [stillHidden]: once, then after each of [pauses] (1 s, 2 s … 30 s by default,
+ * about a minute in all). A watch out of reach meanwhile is told again when it comes back (the capability event).
+ * Whether it was taken (or the lock taken off meanwhile, so nothing is left to tell).
+ */
+internal suspend fun tellUntilTaken(
+    stillHidden: () -> Boolean,
+    pauses: List<Long> = List(6) { com.valoser.futacha.shared.notification.notificationRetryDelayMillis(it) },
+    tell: suspend () -> Boolean,
+): Boolean {
+    for (attempt in 0..pauses.size) {
+        if (!stillHidden()) return true
+        if (com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { tell() }.getOrDefault(false)) return true
+        if (attempt < pauses.size) kotlinx.coroutines.delay(pauses[attempt])
     }
     return false
 }

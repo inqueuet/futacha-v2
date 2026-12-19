@@ -24,7 +24,7 @@ internal suspend fun completeCompatThreadSave(
     fileSystem: FileSystem,
     location: SaveLocation?
 ): String {
-    val indexed = createCompatSavedThreadRepository(fileSystem, location).addThreadToIndex(saved)
+    val indexed = createCompatSavedThreadRepository(fileSystem, location).addThreadToIndex(saved, startedAtMillis = saved.savedAt) // begun when pressed
     return buildString {
         append(toshiakiThreadSaveCompletionMessage(saved))
         append("\n保存先: ").append(manualSaveDestinationLabel(fileSystem, location))

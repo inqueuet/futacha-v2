@@ -2,6 +2,9 @@
 
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
+import com.valoser.futacha.shared.ui.rememberCallback
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.classic.shownSiteTabs
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
@@ -161,9 +164,9 @@ private fun FtutterAppContent(
     onRefreshHistory: suspend () -> Unit,
     savePreference: (String, String) -> Unit,
     /** 保存されている値に変更を当てる（監査M2）。変換が null なら書かない。 */
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     /** Writes an import's settings in turn with the other writes (re-audit L28); null writes them directly as before. */
-    importPreferences: (suspend (Map<String, (String?) -> String?>) -> Unit)? = null
+    importPreferences: (suspend (Map<String, com.valoser.futacha.shared.classic.StoredEdit>) -> Unit)? = null
 ) {
     val design = remember(preferences) { parseFtutterDesign(preferences) }
     val appNavigation = remember {
@@ -185,10 +188,10 @@ private fun FtutterAppContent(
     }
     val storeEdit = editPreference
     @Suppress("NAME_SHADOWING")
-    val editPreference: (String, (String?) -> String?) -> Unit = { key, transform ->
+    val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit = { key, transform ->
         storeEdit(key) { stored ->
-            transform(stored)?.let { value ->
-                if (com.valoser.futacha.shared.classic.isValidCompatPreference(key, value)) value else {
+            transform(stored)?.let { rewrite ->
+                if (com.valoser.futacha.shared.classic.isValidCompatPreference(key, rewrite.value)) rewrite else {
                     notice = FTUTTER_SAVE_REFUSED_NOTICE
                     null
                 }
@@ -260,7 +263,10 @@ private fun FtutterAppContent(
             boards = { latestBoardsState.value },
             history = { latestHistoryForTabs },
             editRow = { key, transform ->
-                editPreference(key) { stored -> encodeFtutterList(transform(decodeFtutterList(stored).orEmpty())) }
+                editPreference(key) { stored ->
+                    val read = com.valoser.futacha.shared.classic.ftutter.readFtutterList(stored)
+                    com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(transform(read.items)))
+                }
             },
             notice = { notice = it }
         )
@@ -335,7 +341,7 @@ private fun FtutterAppContent(
     val saveBoards: ((List<BoardSummary>) -> List<BoardSummary>, (Boolean) -> Unit) -> Unit = { transform, onSaved ->
         scope.launch { onSaved(stateStore.updateBoards(transform)) }
     }
-    var mixId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var mixId by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     LaunchedEffect(com.valoser.futacha.shared.site.MixAvailability.enabled) {
         if (!com.valoser.futacha.shared.site.MixAvailability.enabled) mixId = null
     }
@@ -359,7 +365,7 @@ private fun FtutterAppContent(
     }
     // 統計（端末の中だけ）。
     fun countStat(key: String) {
-        editPreference(key, ::ftutterIncrementedCount)
+        editPreference(key) { stored -> com.valoser.futacha.shared.classic.StoredRewrite.replacing(ftutterIncrementedCount(stored)) }
     }
     val selfPostMap by stateStore.selfPostIdentifiersByThread.collectAsState(emptyMap<String, List<String>>())
     // スレッドを開くと履歴の先頭へ（原作：開く・個別に更新するたびに先頭へ移る）。閲覧時刻は開いた時だけ書く。
@@ -379,22 +385,21 @@ private fun FtutterAppContent(
         val url = ftutterCanonicalThreadUrl(ftutterThreadUrl(board, ref.threadId))
         tabState.open(url, FtutterTabSeed(ref.title, ref.thumbnailUrl, ref.catalogReplyCount))
         val existing = com.valoser.futacha.shared.ui.futaber.findFutaberHistoryEntry(history, board, ref.threadId)
-        // Taken now: a deletion made before the write below lands wins over it (audit N3, as ふたばー風's F8).
-        val openedAtTicket = stateStore.historyDeletionTicket()
+        val opened = com.valoser.futacha.shared.ui.futaber.buildFutaberOpenHistoryEntry(
+            existing = existing,
+            board = board,
+            ref = com.valoser.futacha.shared.ui.futaber.FutaberThreadRef(
+                boardId = board.id, threadId = ref.threadId, title = ref.title,
+                thumbnailUrl = ref.thumbnailUrl, replyCount = ref.catalogReplyCount
+            ),
+            nowEpochMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()
+        )
+        // Asked now: a deletion made before the write below lands wins over it.
+        val request = stateStore.askHistoryOpen(opened.threadId, opened.boardId, opened.boardUrl)
         launchLasting {
             try {
-                stateStore.prependOrReplaceHistoryEntry(
-                    com.valoser.futacha.shared.ui.futaber.buildFutaberOpenHistoryEntry(
-                        existing = existing,
-                        board = board,
-                        ref = com.valoser.futacha.shared.ui.futaber.FutaberThreadRef(
-                            boardId = board.id, threadId = ref.threadId, title = ref.title,
-                            thumbnailUrl = ref.thumbnailUrl, replyCount = ref.catalogReplyCount
-                        ),
-                        nowEpochMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()
-                    ),
-                    openedAtTicket = openedAtTicket
-                )
+                // Each outcome is logged by the store; the screen shows the thread whatever was written.
+                val _ = stateStore.prependOrReplaceHistoryEntry(opened, request)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -475,7 +480,8 @@ private fun FtutterAppContent(
     // （監査M2。画面の一覧は保存より遅れて届くので、続けて消す・足すと1回目が戻っていた）。保存できた時だけ[savedNotice]を出す。
     val saveNgRules: FtutterNgEdit = { transform, savedNotice ->
         editPreference(FtutterKeys.NG_LIST) { stored ->
-            val before = parseFtutterNgList(stored)
+            val read = readFtutterNgList(stored)
+            val before = read.items
             val after = transform(before)
             val problem = ftutterNgCapacityError(after)
             when {
@@ -484,7 +490,7 @@ private fun FtutterAppContent(
                 else -> {
                     // M55：原作は足した時に「abc を追加しました」と知らせる。
                     (savedNotice ?: ftutterNgAddedNotice(before, after))?.let { notice = it }
-                    encodeFtutterNgListForStore(after)
+                    com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterNgListForStore(after))
                 }
             }
         }
@@ -514,7 +520,7 @@ private fun FtutterAppContent(
             target = target,
             input = input,
             boards = boards,
-            repositoryFor = ::repositoryFor,
+            repositoryFor = { repositoryFor(it) },
             stateStore = stateStore,
         )
     }
@@ -655,6 +661,7 @@ private fun FtutterAppContent(
     }
     fun restoreClosed(): String? {
         if (closedTabCount <= 0) return null
+        val restoreRequest = stateStore.askHistoryReopen()
         tabState.restore { restored ->
             if (restored == null) {
                 notice = "戻せるタブがありません"
@@ -664,9 +671,14 @@ private fun FtutterAppContent(
             val tab = restored.tab
             if (historyByUrl[url] == null && tab != null) {
                 // 履歴に無ければ履歴にも戻す（原作どおり）。題名・サムネイルは閉じた時のタブから。
-                launchLasting { val _ = runCatching { stateStore.prependOrReplaceHistoryEntry(
-                    tab.toFtutterHistoryEntry().copy(lastVisitedEpochMillis = kotlin.time.Clock.System.now().toEpochMilliseconds())
-                ) } }
+                // 戻すと頼んだ時より後の削除は、戻さない（その要求は押した時に取った）。
+                launchLasting {
+                    // Each outcome is logged by the store; the tab comes back whatever was written.
+                    val _ = runSuspendCatchingPreservingCancellation { stateStore.prependOrReplaceHistoryEntry(
+                        tab.toFtutterHistoryEntry().copy(lastVisitedEpochMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()),
+                        restoreRequest
+                    ) }
+                }
             }
             if (screen is FtutterScreen.Thread) openTabUrl(url)
             notice = "タブを戻しました：" + (tab?.title?.ifBlank { tab.threadNo } ?: historyByUrl[url]?.title?.ifBlank { null } ?: url)
@@ -759,16 +771,16 @@ private fun FtutterAppContent(
     val tabStrip: @Composable () -> Unit = {
         if (tabSettings.showTab) {
             FtutterTabStrip(
-                tabs = tabState.urls.map(::tabView),
+                tabs = tabState.urls.map { tabView(it) },
                 opening = currentThreadUrl,
                 listState = tabStripState,
                 showStatus = FtutterExtension.TAB_STATUS in extensions,
                 settings = tabSettings,
                 design = design,
-                onOpen = ::openTabUrl,
+                onOpen = rememberCallback { url: String -> openTabUrl(url) },
                 onLongPress = { url -> tabDialog = url to false },
                 onSwipeUp = { url -> tabState.toggleProtect(url) },
-                onSwipeDown = { url -> closeTab(url) },
+                onSwipeDown = rememberCallback { url: String -> closeTab(url) },
                 onMove = if (preferences.ftutterBool(FtutterKeys.DISABLE_TAB_DRAG, false)) null else { from, to -> tabState.move(from, to) }
             )
         }
@@ -792,7 +804,7 @@ private fun FtutterAppContent(
                     else -> return unavailable
                 }
             }
-            FtutterGestureAction.NEXT -> ftutterAdjacentTab(tabState.urls, url, forward = true)?.let(::openTabUrl) ?: return unavailable
+            FtutterGestureAction.NEXT -> ftutterAdjacentTab(tabState.urls, url, forward = true)?.let { openTabUrl(it) } ?: return unavailable
             FtutterGestureAction.BACK -> screen = if (twoPane) FtutterScreen.Boards else current.back
             FtutterGestureAction.CLOSE_TAB -> closeTab(url)
             FtutterGestureAction.CLOSE_TAB_AND_BACK -> {
@@ -805,11 +817,11 @@ private fun FtutterAppContent(
                 }
             }
             FtutterGestureAction.REOPEN_TAB -> restoreClosed()?.let { notice = it } ?: return unavailable
-            FtutterGestureAction.MOST_LEFT -> tabState.urls.firstOrNull()?.let(::openTabUrl) ?: return unavailable
-            FtutterGestureAction.MOST_RIGHT -> tabState.urls.lastOrNull()?.let(::openTabUrl) ?: return unavailable
+            FtutterGestureAction.MOST_LEFT -> tabState.urls.firstOrNull()?.let { openTabUrl(it) } ?: return unavailable
+            FtutterGestureAction.MOST_RIGHT -> tabState.urls.lastOrNull()?.let { openTabUrl(it) } ?: return unavailable
             // 左隣・右隣のタブ（追加）：先頭・末尾ではカタログへ戻らず、何もしない。
             FtutterGestureAction.LEFT_TAB, FtutterGestureAction.RIGHT_TAB ->
-                ftutterAdjacentTab(tabState.urls, url, forward = action == FtutterGestureAction.RIGHT_TAB)?.let(::openTabUrl) ?: return unavailable
+                ftutterAdjacentTab(tabState.urls, url, forward = action == FtutterGestureAction.RIGHT_TAB)?.let { openTabUrl(it) } ?: return unavailable
             FtutterGestureAction.REFRESH_ALL_TABS -> refreshAllTabs()
             FtutterGestureAction.OPEN_DRAWER -> if (drawerUsable) openDrawer() else return unavailable
             else -> Unit
@@ -831,15 +843,15 @@ private fun FtutterAppContent(
             FtutterGestureAction.BACK -> screen = FtutterScreen.Boards
             // カタログで「タブを閉じる」は、最後に開いたスレッドのタブを閉じる（画面は移らない）。
             FtutterGestureAction.CLOSE_TAB, FtutterGestureAction.CLOSE_TAB_AND_BACK ->
-                preferences[FtutterKeys.OPENING]?.let(::ftutterCanonicalThreadUrl)?.takeIf { it in tabState.urls }?.let(::closeTab)
+                preferences[FtutterKeys.OPENING]?.let(::ftutterCanonicalThreadUrl)?.takeIf { it in tabState.urls }?.let { closeTab(it) }
                     ?: return unavailable
             FtutterGestureAction.REOPEN_TAB -> restoreClosed()?.let { notice = it } ?: return unavailable
-            FtutterGestureAction.MOST_LEFT -> tabState.urls.firstOrNull()?.let(::openTabUrl) ?: return unavailable
-            FtutterGestureAction.MOST_RIGHT -> tabState.urls.lastOrNull()?.let(::openTabUrl) ?: return unavailable
+            FtutterGestureAction.MOST_LEFT -> tabState.urls.firstOrNull()?.let { openTabUrl(it) } ?: return unavailable
+            FtutterGestureAction.MOST_RIGHT -> tabState.urls.lastOrNull()?.let { openTabUrl(it) } ?: return unavailable
             // カタログでは、最後に開いたスレッドのタブの隣（そのタブが無ければ何もしない）。
             FtutterGestureAction.LEFT_TAB, FtutterGestureAction.RIGHT_TAB ->
                 ftutterAdjacentTab(tabState.urls, preferences[FtutterKeys.OPENING]?.let(::ftutterCanonicalThreadUrl), forward = action == FtutterGestureAction.RIGHT_TAB)
-                    ?.let(::openTabUrl) ?: return unavailable
+                    ?.let { openTabUrl(it) } ?: return unavailable
             FtutterGestureAction.REFRESH_ALL_TABS -> refreshAllTabs()
             FtutterGestureAction.OPEN_DRAWER -> if (drawerUsable) openDrawer() else return unavailable
             else -> Unit
@@ -870,11 +882,11 @@ private fun FtutterAppContent(
             columnsOverride = columnsOverride,
             strip = strip,
             boards = boards,
-            catalogGesture = ::catalogGesture,
+            catalogGesture = rememberCallback { action: FtutterGestureAction, board: BoardSummary -> catalogGesture(action, board) },
             catalogHolder = catalogHolder,
             commonNgOn = commonNgOn,
-            deleteHistoryUrls = ::deleteHistoryUrls,
-            dismissHistoryRows = ::dismissHistoryRows,
+            deleteHistoryUrls = rememberCallback { urls: Collection<String> -> deleteHistoryUrls(urls) },
+            dismissHistoryRows = rememberCallback { entries: List<ThreadHistoryEntry> -> dismissHistoryRows(entries) },
             editPreference = editPreference,
             extensions = extensions,
             gesture = gesture,
@@ -883,21 +895,21 @@ private fun FtutterAppContent(
             httpClient = httpClient,
             appNavigation = appNavigation,
             latestBoardsState = latestBoardsState,
-            launchLasting = ::launchLasting,
+            launchLasting = rememberCallback { block: suspend () -> Unit -> launchLasting(block) },
             mockRepository = mockRepository,
             ngRules = ngRules,
             noticeRef = StateRef({ notice }, { notice = it }),
-            openCatalogFn = ::openCatalog,
+            openCatalogFn = rememberCallback { board: BoardSummary, tabMove: Boolean -> openCatalog(board, tabMove) },
             openDrawer = openDrawer,
-            openThreadFn = ::openThread,
-            openThreadUrl = ::openThreadUrl,
+            openThreadFn = rememberCallback { board: BoardSummary, ref: FtutterThreadRef, back: FtutterScreen, refreshOnOpen: Boolean, startAtTop: Boolean -> openThread(board, ref, back, refreshOnOpen, startAtTop) },
+            openThreadUrl = rememberCallback { url: String, back: FtutterScreen -> openThreadUrl(url, back) },
             appDialogs = appDialogs,
             preferences = preferences,
             repository = repository,
             saveNgRules = saveNgRules,
             savePreference = savePreference,
             scope = scope,
-            sendThreadDel = ::sendThreadDel,
+            sendThreadDel = rememberCallback { board: BoardSummary, threadId: String -> sendThreadDel(board, threadId) },
             sharedCatalogNgWordsRef = StateRef({ sharedCatalogNgWords }),
             stateStore = stateStore,
             tabSettings = tabSettings,
@@ -915,13 +927,13 @@ private fun FtutterAppContent(
             twoPane = twoPane,
             boards = boards,
             compatNgRules = compatNgRules,
-            countStat = ::countStat,
+            countStat = rememberCallback { key: String -> countStat(key) },
             deleteKey = deleteKey,
             design = design,
             editPreference = editPreference,
             extensions = extensions,
             gesture = gesture,
-            handleBack = ::handleBack,
+            handleBack = rememberCallback { twoPane: Boolean, leave: () -> Unit -> handleBack(twoPane, leave) },
             history = history,
             httpClient = httpClient,
             manualMarks = manualMarks,
@@ -931,7 +943,7 @@ private fun FtutterAppContent(
             noticeRef = StateRef({ notice }, { notice = it }),
             onArchiveReportEnqueued = onArchiveReportEnqueued,
             openDrawer = openDrawer,
-            openThreadUrl = ::openThreadUrl,
+            openThreadUrl = rememberCallback { url: String, back: FtutterScreen -> openThreadUrl(url, back) },
             appDialogs = appDialogs,
             preferences = preferences,
             saveNgRules = saveNgRules,
@@ -945,7 +957,7 @@ private fun FtutterAppContent(
             tabSettings = tabSettings,
             tabWriter = tabWriter,
             threadActions = threadActions,
-            threadGesture = ::threadGesture,
+            threadGesture = rememberCallback { action: FtutterGestureAction, current: FtutterScreen.Thread, board: BoardSummary, twoPane: Boolean -> threadGesture(action, current, board, twoPane) },
             threadMemory = threadMemory,
             threadRepository = threadRepository,
         )
@@ -968,13 +980,13 @@ private fun FtutterAppContent(
             boards = boards,
             bulkAddBoards = bulkAddBoards,
             catalogHolder = catalogHolder,
-            closeTabFn = ::closeTab,
+            closeTabFn = rememberCallback { url: String -> closeTab(url) },
             appNavigation = appNavigation,
             colors = colors,
             commonNgOn = commonNgOn,
             confirmMixMembers = confirmMixMembers,
-            deleteAllHistoryFn = ::deleteAllHistory,
-            deleteHistoryUrlsFn = ::deleteHistoryUrls,
+            deleteAllHistoryFn = rememberCallback { -> deleteAllHistory() },
+            deleteHistoryUrlsFn = rememberCallback { urls: Collection<String> -> deleteHistoryUrls(urls) },
             deleteKey = deleteKey,
             design = design,
             drawerContentRef = StateRef({ drawerContent }, { drawerContent = it }),
@@ -983,7 +995,7 @@ private fun FtutterAppContent(
             saveBoards = saveBoards,
             editPreference = editPreference,
             extensions = extensions,
-            handleBack = ::handleBack,
+            handleBack = rememberCallback { twoPane: Boolean, leave: () -> Unit -> handleBack(twoPane, leave) },
             history = history,
             historyByUrl = historyByUrl,
             historyUrls = historyUrls,
@@ -994,15 +1006,15 @@ private fun FtutterAppContent(
             ngRules = ngRules,
             noticeRef = StateRef({ notice }, { notice = it }),
             onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
-            openCatalogFn = ::openCatalog,
-            openTabUrlFn = ::openTabUrl,
-            openThreadFn = ::openThread,
+            openCatalogFn = rememberCallback { board: BoardSummary, tabMove: Boolean -> openCatalog(board, tabMove) },
+            openTabUrlFn = rememberCallback { url: String, startAtTop: Boolean -> openTabUrl(url, startAtTop) },
+            openThreadFn = rememberCallback { board: BoardSummary, ref: FtutterThreadRef, back: FtutterScreen, refreshOnOpen: Boolean, startAtTop: Boolean -> openThread(board, ref, back, refreshOnOpen, startAtTop) },
             openUrl = openUrl,
             pickBackup = pickBackup,
             preferences = preferences,
             readCounts = readCounts,
             repository = repository,
-            restoreClosedFn = ::restoreClosed,
+            restoreClosedFn = rememberCallback { -> restoreClosed() },
             saveNgRules = saveNgRules,
             savePreference = savePreference,
             scope = scope,
@@ -1047,9 +1059,10 @@ private fun FtutterAppContent(
                     val title = historyByUrl[url]?.title.orEmpty()
                     when (action) {
                         FtutterThumbAction.HIDE -> editPreference(FtutterKeys.HIDDEN_THREADS) { stored ->
-                            val (next, dropped) = ftutterHiddenThreadsWith(parseFtutterHiddenThreads(stored), url)
+                            val read = readFtutterHiddenThreads(stored)
+                            val (next, dropped) = ftutterHiddenThreadsWith(read.items, url)
                             notice = ftutterHiddenNotice(dropped)
-                            encodeFtutterList(next)
+                            com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(next))
                         }
                         FtutterThumbAction.DELETE_HISTORY -> historyDeleteConfirm = url
                         FtutterThumbAction.ADD_TAB -> { tabState.push(url); notice = "タブに追加しました" }
@@ -1141,7 +1154,7 @@ private fun FtutterAppContent(
             appVersion = appVersion,
             boards = boards,
             catalogHolder = catalogHolder,
-            countStat = ::countStat,
+            countStat = rememberCallback { key: String -> countStat(key) },
             deleteKey = deleteKey,
             editPreference = editPreference,
             extensions = extensions,
@@ -1149,14 +1162,14 @@ private fun FtutterAppContent(
             httpClient = httpClient,
             mediaServices = mediaServices,
             noticeRef = StateRef({ notice }, { notice = it }),
-            openThreadFn = ::openThread,
+            openThreadFn = rememberCallback { board: BoardSummary, ref: FtutterThreadRef, back: FtutterScreen, refreshOnOpen: Boolean, startAtTop: Boolean -> openThread(board, ref, back, refreshOnOpen, startAtTop) },
             pickerPreferenceRef = StateRef({ pickerPreference }),
             preferences = preferences,
             preferredFileManagerRef = StateRef({ preferredFileManager }),
             repository = repository,
             savePreference = savePreference,
             scope = scope,
-            sendPost = ::sendPost,
+            sendPost = { target, input -> sendPost(target, input) },
             appNavigation = appNavigation,
         )
     }

@@ -393,12 +393,16 @@ class URLBuilder(
         parseFragment(urlString, next, endIndex)
     }
 
+    /**
+     * The query runs from the `?` to the first `#` or the end. An empty one (`?` at the end, or `?#`) is kept as
+     * [trailingQuery], so writing the URL again keeps its `?`.
+     */
     private fun parseQuery(urlString: String, startIndex: Int, endIndex: Int): Int {
-        if (startIndex + 1 == endIndex) {
+        val fragmentStart = urlString.indexOf('#', startIndex + 1).takeIf { it in 0 until endIndex } ?: endIndex
+        if (startIndex + 1 == fragmentStart) {
             trailingQuery = true
-            return endIndex
+            return fragmentStart
         }
-        val fragmentStart = urlString.indexOf('#', startIndex + 1).takeIf { it > 0 } ?: endIndex
         encodedParameters.appendAll(parseQueryString(urlString.substring(startIndex + 1, fragmentStart), decode = false))
         return fragmentStart
     }
@@ -421,6 +425,24 @@ class URLParserException(urlString: String, cause: Throwable) : IllegalStateExce
 fun URLBuilder(urlString: String): URLBuilder = URLBuilder().takeFrom(urlString)
 
 fun URLBuilder(url: Url): URLBuilder = URLBuilder().takeFrom(url)
+
+/**
+ * [reference] (a redirect's Location, a link) resolved against [base] with the query and fragment RFC 3986 gives it:
+ * the reference's own, or none. Only a reference that is a fragment alone (or nothing) keeps the base's query. The
+ * builder's `takeFrom(String)` keeps Ktor's behaviour (the goldens pin it), which adds the reference's query to the
+ * base's and keeps the base's query and fragment under a new path: a redirect to `/next` from `/a?x=1` went to
+ * `/next?x=1`. Every resolution against a base goes through here (UrlReferenceArchitectureTest).
+ */
+fun resolveUrlReference(base: String, reference: String): URLBuilder {
+    val trimmed = reference.trim()
+    val builder = URLBuilder(base)
+    if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
+        builder.encodedParameters = ParametersBuilder()
+        builder.trailingQuery = false
+    }
+    builder.encodedFragment = ""
+    return builder.takeFrom(trimmed)
+}
 
 fun Url(urlString: String): Url = URLBuilder(urlString).build()
 
@@ -460,11 +482,12 @@ class Url internal constructor(
         if (pathEnd == -1) urlString.substring(pathStart) else urlString.substring(pathStart, pathEnd)
     }
 
+    /** The text between the `?` and the first `#`; a `?` inside the fragment is the fragment's, never a query. */
     val encodedQuery: String by lazy {
+        val fragmentStart = urlString.indexOf('#').takeIf { it >= 0 } ?: urlString.length
         val queryStart = urlString.indexOf('?') + 1
-        if (queryStart == 0) return@lazy ""
-        val queryEnd = urlString.indexOf('#', queryStart)
-        if (queryEnd == -1) urlString.substring(queryStart) else urlString.substring(queryStart, queryEnd)
+        if (queryStart == 0 || queryStart > fragmentStart) return@lazy ""
+        urlString.substring(queryStart, fragmentStart)
     }
 
     val encodedUser: String? by lazy {

@@ -272,6 +272,7 @@ internal fun CatalogScreenOverlayHost(
 
     if (bindings.overlayState.showPastThreadSearchNoticeDialog) {
         PastThreadSearchNoticeDialog(
+            scope = bindings.board?.let { com.valoser.futacha.shared.network.extractPastSearchScope(it) },
             onDismiss = bindings.overlayBindings.pastThreadSearchNoticeCallbacks.onDismiss,
             onContinue = bindings.overlayBindings.pastThreadSearchNoticeCallbacks.onContinue
         )
@@ -292,13 +293,17 @@ internal fun CatalogScreenOverlayHost(
     }
 
     if (bindings.overlayState.isPastSearchSheetVisible) {
+        val pastScope = bindings.board?.let { com.valoser.futacha.shared.network.extractPastSearchScope(it) }
         PastThreadSearchResultSheet(
             state = bindings.pastSearchRuntimeState.state,
             onDismiss = bindings.overlayBindings.pastThreadSearchResultCallbacks.onDismiss,
             onRetry = bindings.overlayBindings.pastThreadSearchResultCallbacks.onRetry,
             onItemSelected = bindings.overlayBindings.pastThreadSearchResultCallbacks.onItemSelected,
             query = bindings.archiveSearchQuery,
-            archiveScope = bindings.board?.let { com.valoser.futacha.shared.network.extractPastSearchScope(it) }
+            archiveScope = pastScope,
+            searchAllSources = pastSearchAllSourcesOf(
+                com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures.current?.httpClient, bindings.archiveSearchQuery, pastScope
+            )
         )
     }
 
@@ -333,7 +338,8 @@ internal fun CatalogScreenOverlayHost(
     if (bindings.overlayState.isCookieManagementVisible && bindings.cookieRepository != null) {
         CookieManagementScreen(
             onBack = bindings.overlayBindings.onCookieManagementBack,
-            repository = bindings.cookieRepository
+            repository = bindings.cookieRepository,
+            clearAll = com.valoser.futacha.shared.ui.board.CookieClearAll.Always,
         )
     }
 

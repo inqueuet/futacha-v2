@@ -52,18 +52,18 @@ class WatchAlertBridgingInstrumentedTest {
 
     @Test fun onlyTheRunThatSentTheWatchItsAlertCarriesTheBridgeTag() {
         val notifier = WatchAlertNotifier(context, detailsHidden = { false })
-        val sent = notifier.newNotificationId()
-        assertTrue(notifier.notifyMatches(listOf(match), watchShowsItsOwn = true, notificationId = sent))
+        val sent = kotlinx.coroutines.runBlocking { notifier.newNotificationId() }.getOrThrow()
+        assertTrue(kotlinx.coroutines.runBlocking { notifier.notifyMatches(listOf(match), watchShowsItsOwn = true, notificationId = sent) })
         assertEquals(WATCH_ALERT_BRIDGE_TAG, NotificationCompat.WearableExtender(posted(sent)).bridgeTag)
-        val other = notifier.newNotificationId()
-        assertTrue(notifier.notifyMatches(listOf(match), watchShowsItsOwn = false, notificationId = other))
+        val other = kotlinx.coroutines.runBlocking { notifier.newNotificationId() }.getOrThrow()
+        assertTrue(kotlinx.coroutines.runBlocking { notifier.notifyMatches(listOf(match), watchShowsItsOwn = false, notificationId = other) })
         assertNull("bridged as before", NotificationCompat.WearableExtender(posted(other)).bridgeTag)
     }
 
     @Test fun theLockScreenAndTheAppLockHideTheThread() {
         val open = WatchAlertNotifier(context, detailsHidden = { false })
-        val id = open.newNotificationId()
-        assertTrue(open.notifyMatches(listOf(match), notificationId = id))
+        val id = kotlinx.coroutines.runBlocking { open.newNotificationId() }.getOrThrow()
+        assertTrue(kotlinx.coroutines.runBlocking { open.notifyMatches(listOf(match), notificationId = id) })
         val shown = posted(id)
         assertEquals(android.app.Notification.VISIBILITY_PRIVATE, shown.visibility)
         assertTrue(shown.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains("監視のスレ"))
@@ -71,12 +71,66 @@ class WatchAlertBridgingInstrumentedTest {
         assertNull(public.extras.getCharSequence(android.app.Notification.EXTRA_TEXT))
 
         val locked = WatchAlertNotifier(context, detailsHidden = { true })
-        val hiddenId = locked.newNotificationId()
-        assertTrue(locked.notifyMatches(listOf(match), notificationId = hiddenId))
+        val hiddenId = kotlinx.coroutines.runBlocking { locked.newNotificationId() }.getOrThrow()
+        assertTrue(kotlinx.coroutines.runBlocking { locked.notifyMatches(listOf(match), notificationId = hiddenId) })
         val hidden = posted(hiddenId)
         val texts = listOf(android.app.Notification.EXTRA_TEXT, android.app.Notification.EXTRA_BIG_TEXT)
             .joinToString { hidden.extras.getCharSequence(it)?.toString().orEmpty() } +
             hidden.extras.getCharSequenceArray(android.app.Notification.EXTRA_TEXT_LINES).orEmpty().joinToString()
         assertTrue("no thread while the app lock is on: $texts", !texts.contains("監視のスレ") && !texts.contains("虹裏"))
+    }
+
+    /**
+     * Alerts posted before the app lock was set kept the board and the thread in the shade. Once the lock is set (or the
+     * app starts with it set) they are posted again under their own ids with the count only: no thread in the body or
+     * the expanded lines, the same count title, the same tap target and bridging. Another channel's notification is not
+     * touched, a second run posts nothing, and nothing happens while the lock is not set.
+     */
+    @Test fun alertsShownBeforeTheLockLoseTheirTitlesWhenItIsSet() {
+        val open = WatchAlertNotifier(context, detailsHidden = { false })
+        val one = kotlinx.coroutines.runBlocking { open.newNotificationId() }.getOrThrow()
+        val two = kotlinx.coroutines.runBlocking { open.newNotificationId() }.getOrThrow()
+        assertTrue(kotlinx.coroutines.runBlocking { open.notifyMatches(listOf(match), watchShowsItsOwn = true, notificationId = one) })
+        assertTrue(kotlinx.coroutines.runBlocking { open.notifyMatches(listOf(match, match.copy(threadId = "124")), notificationId = two) })
+        val otherChannel = "test_other"
+        manager.createNotificationChannel(android.app.NotificationChannel(otherChannel, "other", NotificationManager.IMPORTANCE_LOW))
+        val otherId = 777_001
+        manager.notify(otherId, NotificationCompat.Builder(context, otherChannel).setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("別の通知").setContentText("監視のスレ").build())
+        val before = mapOf(one to posted(one), two to posted(two))
+        posted(otherId)
+
+        assertEquals("not set: nothing", 0, kotlinx.coroutines.runBlocking { open.hideShownDetails() }.reposted)
+        val locked = WatchAlertNotifier(context, detailsHidden = { true })
+        val beforePass = manager.activeNotifications.map { it.id }
+        val pass = kotlinx.coroutines.runBlocking { locked.hideShownDetails() }
+        assertEquals("one=$one two=$two other=$otherId before=$beforePass after=${manager.activeNotifications.map { it.id }} $pass", 2, pass.reposted)
+        for (id in listOf(one, two)) {
+            val after = waitFor(id) { it.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() == "アプリを開いて確認してください" }
+            val texts = listOf(android.app.Notification.EXTRA_TEXT, android.app.Notification.EXTRA_BIG_TEXT, android.app.Notification.EXTRA_SUMMARY_TEXT)
+                .joinToString { after.extras.getCharSequence(it)?.toString().orEmpty() } +
+                after.extras.getCharSequenceArray(android.app.Notification.EXTRA_TEXT_LINES).orEmpty().joinToString()
+            assertTrue("$id still shows the thread: $texts", !texts.contains("監視のスレ") && !texts.contains("虹裏"))
+            assertEquals(
+                before.getValue(id).extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString(),
+                after.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString(),
+            )
+            assertEquals(before.getValue(id).contentIntent, after.contentIntent)
+            assertEquals(android.app.Notification.VISIBILITY_PRIVATE, after.visibility)
+        }
+        assertEquals(WATCH_ALERT_BRIDGE_TAG, NotificationCompat.WearableExtender(posted(one)).bridgeTag)
+        assertNull(NotificationCompat.WearableExtender(posted(two)).bridgeTag)
+        assertEquals("監視のスレ", posted(otherId).extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+        assertEquals("already hidden: nothing posted again", 0, kotlinx.coroutines.runBlocking { locked.hideShownDetails() }.reposted)
+    }
+
+    private fun waitFor(id: Int, done: (android.app.Notification) -> Boolean): android.app.Notification {
+        val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+        while (true) {
+            val now = posted(id)
+            if (done(now)) return now
+            check(android.os.SystemClock.uptimeMillis() < deadline) { "notification $id did not change within 5 s" }
+            Thread.sleep(50)
+        }
     }
 }

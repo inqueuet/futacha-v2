@@ -218,12 +218,47 @@ class ThreadLoadRegressionTest {
         )
     }
 
+    /**
+     * The thread screen's auto-save writes into the thread's stable folder and prunes media its page does not list: a page
+     * the parser cut short at 500 posts was written over a saved copy of 900. Through the runner as the screen builds it,
+     * such a page now writes nothing; a complete page still saves.
+     */
+    @Test
+    fun aPageCutShortIsNotAutoSavedOverAFullerSave() = runBlocking {
+        val fileSystem = com.valoser.futacha.shared.repository.InMemoryFileSystem()
+        val stable = "${com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY}/${com.valoser.futacha.shared.repository.buildThreadStorageId("b", "123")}"
+        fileSystem.writeString("$stable/kept.txt", "the fuller save").getOrThrow()
+        val callbacks = com.valoser.futacha.shared.ui.board.thread.buildThreadAutoSaveRunnerCallbacks(
+            com.valoser.futacha.shared.service.ThreadSaveService(
+                com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
+                fileSystem,
+            ),
+            resolveIndexedAutoSave = { _, _ ->
+                com.valoser.futacha.shared.repository.IndexedAutoSave(com.valoser.futacha.shared.repository.buildThreadStorageId("b", "123"), 900)
+            },
+            allowsFullMediaDownloads = { false },
+        )
+        fun configWith(count: Int, truncated: Boolean) = buildThreadAutoSaveRunnerConfig(
+            threadId = "123", boardId = "b", boardName = "b", boardUrl = board.url, title = "t",
+            expiresAtLabel = null, posts = (1..count).map { post(it.toString()) }, isTruncated = truncated,
+            truncationReason = if (truncated) "cut short" else null, previousTimestampMillis = 0L,
+            attemptStartedAtMillis = 10L, completionTimestampMillis = 10L
+        )
+        val cut = performThreadAutoSave(configWith(500, truncated = true), callbacks)
+        assertIs<com.valoser.futacha.shared.ui.board.thread.ThreadAutoSaveKeptFullerSaveException>(cut.completionState.failure)
+        assertEquals("the fuller save", fileSystem.readString("$stable/kept.txt").getOrThrow())
+        assertEquals(1, fileSystem.listFiles(stable).size, "nothing was written or pruned")
+
+        val complete = performThreadAutoSave(configWith(500, truncated = false), callbacks)
+        assertEquals(null, complete.completionState.failure)
+    }
+
     @Test
     fun autoSaveRefusesPagesThatReferenceLocalMedia() = runBlocking {
         var saveCalls = 0
         fun configWith(posts: List<Post>) = buildThreadAutoSaveRunnerConfig(
             threadId = "123", boardId = "b", boardName = "b", boardUrl = board.url, title = "t",
-            expiresAtLabel = null, posts = posts, previousTimestampMillis = 0L,
+            expiresAtLabel = null, posts = posts, isTruncated = false, truncationReason = null, previousTimestampMillis = 0L,
             attemptStartedAtMillis = 10L, completionTimestampMillis = 10L
         )
         val callbacks = ThreadAutoSaveRunnerCallbacks(saveThread = { _, _ ->

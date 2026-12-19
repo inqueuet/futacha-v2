@@ -1,6 +1,10 @@
 package com.valoser.futacha.shared.repo
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
@@ -33,5 +37,27 @@ class DefaultBoardRepositoryPermitRaceTest {
 
         assertTrue(result.timedOut)
         assertEquals(2, real.availablePermits)
+    }
+
+    /**
+     * A caller already cancelled takes the free permit without suspending, and the wait's answer is then dropped for the
+     * cancel: the permit must still come back (it was lost for the life of the repository).
+     */
+    @Test
+    fun aCallerAlreadyCancelledGivesThePermitBack() = runBlocking {
+        val semaphore = Semaphore(2)
+        var fetched = 0
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            currentCoroutineContext().job.cancel()
+            runCatching {
+                runDefaultBoardRepositoryHelperWithPermit(semaphoreTimeoutMillis = 1_000L, fetchTimeoutMillis = 1_000L, semaphore = semaphore) {
+                    fetched++
+                    "fetched"
+                }
+            }
+        }
+        job.join()
+        assertEquals(2, semaphore.availablePermits)
+        assertEquals(0, fetched)
     }
 }

@@ -28,6 +28,8 @@ class AimogeDesktopHiddenRestoreTest {
     private val fBoard = ClassicBoard(compatBoardKey(fUrl), "may", fUrl, "${fUrl}futaba.php", 0)
     private val aBoard = ClassicBoard(compatBoardKey(aUrl), "あいもげ", aUrl, aUrl, 1)
     private val aThread = "${aUrl}thread/0193b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e0f"
+    /** A row's thread number is its thread's: the あいもげ UUID, or the Futaba number. */
+    private fun threadIdOf(url: String) = if ("/thread/" in url) url.substringAfter("/thread/") else url.substringAfterLast("/res/").removeSuffix(".htm")
 
     @Test
     fun aSiteBoardsBackupIsKeptWhileOff() = runBlocking {
@@ -40,12 +42,12 @@ class AimogeDesktopHiddenRestoreTest {
                     boards = listOf(fBoard, aBoard),
                     tabs = listOf(ClassicTab(
                         key = compatTabKey(aThread), canonicalUrl = aThread, originalUrl = aThread, boardKey = aBoard.key,
-                        boardName = aBoard.name, threadNo = "1", title = "t", insertedAtEpochMillis = 1L,
+                        boardName = aBoard.name, threadNo = threadIdOf(aThread), title = "t", insertedAtEpochMillis = 1L,
                         contentUpdatedAtEpochMillis = 1L
                     )),
                     history = listOf(ClassicHistoryEntry(
                         canonicalUrl = aThread, originalUrl = aThread, boardKey = aBoard.key, boardName = aBoard.name,
-                        threadNo = "1", title = "t", contentUpdatedAtEpochMillis = 1L
+                        threadNo = threadIdOf(aThread), title = "t", contentUpdatedAtEpochMillis = 1L
                     )),
                     ngRules = listOf(ClassicNgRule("a", ClassicNgKind.CATALOG_WORD, aBoard.key, "w", 1L))
                 )

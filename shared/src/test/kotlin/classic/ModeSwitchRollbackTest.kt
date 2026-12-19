@@ -3,11 +3,12 @@ package com.valoser.futacha.shared.classic
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.mode.ModeSwitchJournal
 import com.valoser.futacha.shared.mode.ModeSwitchPhase
+import com.valoser.futacha.shared.mode.ModeSwitchRollback
 import com.valoser.futacha.shared.mode.ModeSwitchRollbackStore
 import com.valoser.futacha.shared.mode.rollBackFailedModeSwitch
 
@@ -52,9 +53,9 @@ class ModeSwitchRollbackTest {
         // Before the fix the journal stayed and this gate refused every commit.
         assertEquals(false, store.commitAllowed(ExperienceProfile.FUTACHA, 5L))
 
-        val generation = rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA) { reconciled += "origin" }
+        val outcome = rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT, 6L) { reconciled += "origin" }
 
-        assertEquals(7L, generation)
+        assertEquals(ModeSwitchRollback.RolledBack(7L), outcome)
         assertNull(store.journal)
         assertEquals(ExperienceProfile.FUTACHA, store.active)
         assertEquals(true, store.commitAllowed(ExperienceProfile.FUTACHA, 7L))
@@ -68,9 +69,9 @@ class ModeSwitchRollbackTest {
     fun failureAfterProfilePersistenceRestoresTheOriginProfile() = runBlocking {
         val store = FakeStore(ExperienceProfile.TOSHIAKI_COMPAT, 6L, failedJournal(ModeSwitchPhase.PROFILE_PERSISTED))
 
-        val generation = rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA) {}
+        val outcome = rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT, 6L) {}
 
-        assertEquals(7L, generation)
+        assertEquals(ModeSwitchRollback.RolledBack(7L), outcome)
         assertEquals(ExperienceProfile.FUTACHA, store.active)
         assertEquals(true, store.commitAllowed(ExperienceProfile.FUTACHA, 7L))
     }
@@ -79,7 +80,7 @@ class ModeSwitchRollbackTest {
     fun iconReconcileFailureStillClearsTheJournal() = runBlocking {
         val store = FakeStore(ExperienceProfile.TOSHIAKI_COMPAT, 6L, failedJournal(ModeSwitchPhase.PROFILE_PERSISTED))
 
-        rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA) { error("package manager") }
+        assertEquals(ModeSwitchRollback.RolledBack(7L), rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT, 6L) { error("package manager") })
 
         assertNull(store.journal)
         assertEquals(true, store.commitAllowed(ExperienceProfile.FUTACHA, 7L))
@@ -90,23 +91,42 @@ class ModeSwitchRollbackTest {
         val store = FakeStore(ExperienceProfile.TOSHIAKI_COMPAT, 6L, failedJournal(ModeSwitchPhase.PROFILE_PERSISTED))
         store.failPersist = true
 
-        assertFailsWith<IllegalStateException> {
-            rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA) {}
-        }
+        val outcome = rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT, 6L) {}
+        assertIs<ModeSwitchRollback.Pending>(outcome)
+        assertEquals("disk full", outcome.cause.message)
 
         // Next-launch recovery completes towards journal.to: the profile the user stayed in.
         assertEquals(ExperienceProfile.FUTACHA, store.journal?.to)
         assertEquals(7L, store.journal?.generation)
     }
 
+    /**
+     * The switch's last write (removing the journal) failed the way Android's do: the memory shows the journal gone and
+     * the profile switched, the disk still holds the journal. The rollback read "no journal", did nothing and answered
+     * as if nothing needed undoing; the person was told they stayed in the origin. It writes the origin back whatever it
+     * reads, and says rolled back only then.
+     */
     @Test
-    fun nothingIsChangedWhenNoJournalWasWritten() = runBlocking {
-        val store = FakeStore(ExperienceProfile.FUTACHA, 5L, journal = null)
+    fun aJournalSeenGoneIsRolledBackStill() = runBlocking {
+        val store = FakeStore(ExperienceProfile.TOSHIAKI_COMPAT, 6L, journal = null)
         var reconciled = false
 
-        assertNull(rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA) { reconciled = true })
+        val outcome = rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT, 6L) { reconciled = true }
 
-        assertEquals(5L, store.generation)
-        assertEquals(false, reconciled)
+        assertEquals(ModeSwitchRollback.RolledBack(7L), outcome)
+        assertEquals(ExperienceProfile.FUTACHA, store.active)
+        assertEquals(true, store.commitAllowed(ExperienceProfile.FUTACHA, 7L))
+        assertEquals(true, reconciled)
+    }
+
+    /** A failure before the switch began its journal: the origin is written back with a generation past what is read. */
+    @Test
+    fun aSwitchThatNeverBeganIsRolledBackPastTheGenerationRead() = runBlocking {
+        val store = FakeStore(ExperienceProfile.FUTACHA, 5L, journal = null)
+
+        val outcome = rollBackFailedModeSwitch(store, ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT, null) {}
+
+        assertEquals(ModeSwitchRollback.RolledBack(6L), outcome)
+        assertNull(store.journal)
     }
 }

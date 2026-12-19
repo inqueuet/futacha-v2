@@ -29,7 +29,7 @@ internal fun WatchDiagnosticsDialog(store: ClassicStore, repository: BoardReposi
             Text("検出と通知は別の処理です。下の件数は検出結果です。通知が届かない場合は巡回管理の端末通知設定も確認してください。")
             if (modernStore == null) {
                 Text("対象板: " + boards.filter { classicWatchWordsForBoard(preferences, it.key).isNotEmpty() }.joinToString { it.name }.ifEmpty { "なし" })
-                Text("有効ワード: " + classicWatchRules(preferences).filter { it.enabled }.joinToString { it.word }.ifEmpty { "なし" })
+                Text("有効ワード: " + watchRulesToShow(preferences).filter { it.enabled }.joinToString { it.word }.ifEmpty { "なし" })
             } else {
                 val modernBoards by modernStore.boards.collectAsStateWithLifecycle(emptyList())
                 val words by modernStore.watchWords.collectAsStateWithLifecycle(emptyList())

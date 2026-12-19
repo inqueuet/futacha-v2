@@ -91,9 +91,8 @@ class MainActivitySharedDraftInstrumentedTest {
     private fun switchProfile(next: ExperienceProfile) {
         val store = app.experienceProfileStore
         if (store.readActiveProfile() == next) return
-        store.readJournal()?.let(store::completeSwitch)
-        val journal = store.beginSwitch(store.readActiveProfile(), next)
-        store.completeSwitch(store.persistRequestedProfile(journal))
+        kotlinx.coroutines.runBlocking { store.readJournal()?.let { store.completeSwitch(it) } }
+        kotlinx.coroutines.runBlocking { store.completeSwitch(store.persistRequestedProfile(store.beginSwitch(store.readActiveProfile(), next))) }
     }
     @After fun cleanup() {
         if (!::app.isInitialized) return
@@ -138,7 +137,8 @@ class MainActivitySharedDraftInstrumentedTest {
         val deadline = SystemClock.uptimeMillis() + 15_000
         while (!condition()) { if (SystemClock.uptimeMillis() > deadline) throw AssertionError(message); SystemClock.sleep(25) }
     }
-    private fun share() {
+    /** [underLock]: the share arrives while the lock screen is shown, so it is not read until the unlock. */
+    private fun share(underLock: Boolean = false) {
         val content = Uri.parse("content://com.valoser.futacha.test.attachments/audit-m66-draft-${System.nanoTime()}.jpg").also { uri = it }
         val bytes = java.io.ByteArrayOutputStream().also { stream ->
             android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888).apply {
@@ -154,7 +154,13 @@ class MainActivitySharedDraftInstrumentedTest {
             instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("M66 send once")
                 ?.firstOrNull()?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
         }
-        awaitPlatform("Shared bytes must arrive through MainActivity's real content reader") { IncomingSharedAttachment.pending.value != null && resumed.get() != null }
+        if (underLock) {
+            awaitPlatform("Main must come back with the share") { resumed.get() != null }
+            SystemClock.sleep(1_000)
+            assertNull("A share under the lock is not read before the unlock", IncomingSharedAttachment.pending.value)
+        } else {
+            awaitPlatform("Shared bytes must arrive through MainActivity's real content reader") { IncomingSharedAttachment.pending.value != null && resumed.get() != null }
+        }
         assertSame(original, resumed.get())
     }
     private fun requestDiscardConfirmation() {
@@ -204,10 +210,22 @@ class MainActivitySharedDraftInstrumentedTest {
             now - shownSince >= 500 && now - boundsSince >= 300
         }
     }
+    /**
+     * Unlocks and waits until the lock screen is gone: the draft's field stays in the tree under the lock overlay, so
+     * finding it proved nothing (this helper passed while the app stayed locked). A tap before the attempt counter
+     * loaded is ignored by the lock screen, so it is tapped again until the screen goes.
+     */
     private fun unlock() {
         rule.waitUntil(10_000) { rule.onAllNodesWithText("解除").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("パスワード").performTextReplacement(password)
-        rule.onNodeWithText("解除").performClick()
+        val deadline = SystemClock.uptimeMillis() + 20_000
+        while (rule.onAllNodesWithText("解除").fetchSemanticsNodes().isNotEmpty()) {
+            check(SystemClock.uptimeMillis() < deadline) { "the lock screen did not go" }
+            runCatching { rule.onNodeWithText("解除").performClick() }
+            rule.waitForIdle()
+            SystemClock.sleep(300)
+        }
+        assertTrue("the app is shown unlocked", com.valoser.futacha.shared.ui.AppShownUnlocked.value)
         awaitTag("ftutter-post-comment")
     }
     @Test fun sharingPreservesTheOpenDraftAndRequiresExplicitAttachmentAndDiscardConfirmation() {
@@ -248,9 +266,10 @@ class MainActivitySharedDraftInstrumentedTest {
         rule.waitForIdle()
         rule.onNodeWithTag("ftutter-post-comment").assertTextContains(marker)
         rule.onNodeWithText("解除").assertDoesNotExist()
-        share()
+        share(underLock = true)
         rule.onNodeWithText("解除").assertIsDisplayed()
         unlock()
+        awaitPlatform("After the unlock the share is read through the grant it came with") { IncomingSharedAttachment.pending.value != null }
         rule.onNodeWithTag("ftutter-post-comment").assertTextContains(marker)
         rule.onNodeWithText("共有された画像を添付").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("ftutter-post-detach").assertDoesNotExist()

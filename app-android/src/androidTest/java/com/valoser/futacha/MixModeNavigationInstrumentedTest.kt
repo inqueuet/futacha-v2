@@ -98,7 +98,7 @@ class MixModeNavigationInstrumentedTest {
                             onThreadDeepLinkConsumed = { threadLink = null }, onBoardDeepLinkConsumed = { boardLink = null },
                             onWatchAlertSettingChangeRequested = null, onExternalNoticeShown = {}, onArchiveReportEnqueued = null,
                             onArchiveReportEnabledChanged = {}, onRefreshHistory = {}, savePreference = save,
-                            editPreference = { k, edit -> runBlocking { edit(store.loadPreference(k))?.let { store.savePreference(k, it) } } }
+                            editPreference = { k, edit -> runBlocking { edit(store.loadPreference(k))?.let { store.savePreference(k, it.value) } } }
                         ),
                         FtutterAppParts(repository, state, services, null, aiInbox = null, mediaHost = { it() })
                     )

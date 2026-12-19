@@ -12,20 +12,6 @@ internal data class AppStateHistoryMergePlan(
     val droppedUpdateCount: Int
 )
 
-internal fun <T> createAppStateHistoryMutation(
-    currentRevision: Long,
-    previousHistory: List<ThreadHistoryEntry>?,
-    plan: AppStateHistoryMutationPlan<T>
-): HistoryMutation<T> {
-    return HistoryMutation(
-        revision = currentRevision + 1L,
-        updatedHistory = plan.updatedHistory,
-        previousRevision = currentRevision,
-        previousHistory = previousHistory,
-        metadata = plan.metadata
-    )
-}
-
 internal fun resolveAppStateHistoryUpsertPlan(
     currentHistory: List<ThreadHistoryEntry>,
     entry: ThreadHistoryEntry

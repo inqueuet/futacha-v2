@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
+import com.valoser.futacha.shared.util.fieldEdit
 
 private enum class NgSection(val label: String, val hint: String) {
     Words("ワード", "本文に含まれる語句"),
@@ -59,7 +61,7 @@ internal fun FutaberNgDialog(
 ) {
     val colors = LocalFutaberColors.current
     var section by rememberSaveable { mutableStateOf(if (initialHeader.isNotBlank()) NgSection.Headers else NgSection.Words) }
-    var input by rememberSaveable {
+    var input by rememberSaveable(stateSaver = BoundedSavedText) {
         mutableStateOf((if (initialHeader.isNotBlank()) initialHeader else initialWord).futaberTakeChars(FUTABER_NG_MAX_LENGTH))
     }
     val current = if (section == NgSection.Words) words else headers
@@ -99,7 +101,7 @@ internal fun FutaberNgDialog(
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = input,
-                            onValueChange = { input = it.futaberTakeChars(FUTABER_NG_MAX_LENGTH) },
+                            onValueChange = { input = fieldEdit(input, it, FUTABER_NG_MAX_LENGTH) },
                             singleLine = true,
                             label = { Text("追加する語句") },
                             modifier = Modifier.weight(1f).testTag("futaber-ng-input")

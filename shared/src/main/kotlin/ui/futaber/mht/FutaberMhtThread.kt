@@ -352,7 +352,7 @@ internal object FutaberMhtThreadReader {
     }
 
     internal fun threadIdFromUrl(url: String?): String? =
-        url?.let { Regex("/res/(\\d+)\\.html?").find(it)?.groupValues?.get(1) }
+        url?.let { Regex("/res/(\\p{Nd}+)\\.html?").find(it)?.groupValues?.get(1) }
 
     /** `https://may.2chan.net/27/res/324989.htm` → `https://may.2chan.net/27/`. */
     internal fun boardUrlFromThreadUrl(url: String): String? {

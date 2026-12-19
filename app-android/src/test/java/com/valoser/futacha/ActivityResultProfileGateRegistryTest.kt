@@ -58,8 +58,8 @@ class ActivityResultProfileGateRegistryTest {
 
         // The launch goes through launchThroughResultGate, which marks the gate with the current controller and
         // clears it again when the launch throws.
-        assertTrue("launchThroughResultGate(resultGate, controllerState.value)" in helper)
-        assertTrue("gate.markLaunched(controller)" in helper)
+        assertTrue("launchThroughResultGate(resultGate, controllerState.value, purpose)" in helper)
+        assertTrue("gate.markLaunched(controller, purpose)" in helper)
         assertTrue("consumeIfCurrent(controllerState.value)" in helper)
         assertTrue("onDispose { resultGate.clear() }" in helper)
         assertTrue("catch (error: Throwable) {\n        gate.clear()\n        throw error" in helper)

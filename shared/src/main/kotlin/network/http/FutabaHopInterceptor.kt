@@ -12,6 +12,7 @@ import com.valoser.futacha.shared.network.isPersistentCookieNameAllowed
 import com.valoser.futacha.shared.network.isPersistentCookieValueAllowed
 import com.valoser.futacha.shared.network.shouldRefuseRedirectHop
 import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.resolveUrlReference
 import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -254,8 +255,8 @@ class FutabaHopInterceptor(
         val toGet = method == "POST" && code in POST_REDIRECT_TO_GET_STATUSES
         if (!toGet && method != "GET" && method != "HEAD") return null
         val from = request.url.toString()
-        // As Ktor: the query of the hop answered is dropped, then Location is resolved against it.
-        val nextUrl = runCatching { URLBuilder(from).apply { parameters.clear(); takeFrom(location) } }.getOrElse {
+        // Location resolved against the hop answered: its query and fragment are Location's own (as the guard below).
+        val nextUrl = runCatching { resolveUrlReference(from, location) }.getOrElse {
             throw AmbiguousRequestUrlException("Refused an ambiguous redirect hop URL")
         }
         if (request.url.isHttps && nextUrl.protocol.name != "https") return null

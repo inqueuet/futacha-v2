@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.util.SavedTextFiles
 import com.valoser.futacha.shared.util.readBytesWithin
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -157,25 +159,32 @@ internal fun futaberEditPreferenceThenAction(
     preferences: Map<String, String>,
     savePreference: (String, String) -> Unit,
     scope: CoroutineScope,
-): (key: String, transform: (String?) -> String?, afterSaved: () -> Unit, afterNotSaved: () -> Unit) -> Unit {
+): (key: String, transform: com.valoser.futacha.shared.classic.StoredEdit, afterSaved: () -> Unit, afterNotSaved: () -> Unit) -> Unit {
     return { key, transform, afterSaved, afterNotSaved ->
         val store = mediaServices?.store
         if (store == null) {
-            transform(preferences[key])?.let { savePreference(key, it); afterSaved() }
+            try {
+                transform(preferences[key])?.let { savePreference(key, it.value); afterSaved() }
+            } catch (full: FutaberDraftsFullException) {
+                Logger.e(FUTABER_TAG, "Refused to change $key", full)
+                notify(FUTABER_DRAFT_NOT_SAVED_NOTICE)
+                afterNotSaved()
+            }
         } else scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             try {
                 preferenceMutex.withLock {
                     val stored = store.loadPreference(key)
-                    transform(stored)?.let { value ->
-                        // A stored list that did not read whole (a draft or a pasteboard row that does not decode) is
-                        // kept aside before it is written over: what did read goes on, the rest can be recovered. Each
-                        // different such value has its own slot; with every slot taken the change is refused.
-                        if (stored != null && futaberStoredListUnreadable(key, stored)) {
+                    transform(stored)?.let { rewrite ->
+                        // A stored list that did not read whole (a row that does not decode, a repeat with other
+                        // content, a row past the count), as its own read says, is kept aside before it is written
+                        // over: what did read goes on, the rest can be recovered. Each different such value has its own
+                        // slot; with every slot taken the change is refused.
+                        if (stored != null && rewrite.keepsOldAside) {
                             com.valoser.futacha.shared.classic.classicUnreadableAsideSlot(key, stored, store::loadPreference)
                                 ?.let { slot -> store.savePreference(slot, stored) }
                         }
-                        store.savePreference(key, value)
+                        store.savePreference(key, rewrite.value)
                         afterSaved()
                     }
                 }
@@ -184,8 +193,11 @@ internal fun futaberEditPreferenceThenAction(
             } catch (error: Throwable) {
                 Logger.e(FUTABER_TAG, "Failed to change $key", error)
                 notify(
-                    if (error is com.valoser.futacha.shared.classic.ClassicUnreadableAsideFullException) FUTABER_UNREADABLE_ASIDE_FULL_NOTICE
-                    else FUTABER_STORE_FAILURE_NOTICE
+                    when (error) {
+                        is com.valoser.futacha.shared.classic.ClassicUnreadableAsideFullException -> FUTABER_UNREADABLE_ASIDE_FULL_NOTICE
+                        is FutaberDraftsFullException -> FUTABER_DRAFT_NOT_SAVED_NOTICE
+                        else -> FUTABER_STORE_FAILURE_NOTICE
+                    }
                 )
                 afterNotSaved()
             }
@@ -194,35 +206,34 @@ internal fun futaberEditPreferenceThenAction(
     }
 }
 
-/** Whether [stored], about to be written over, is one of the lists kept aside and does not read whole. */
-internal fun futaberStoredListUnreadable(key: String, stored: String?): Boolean = when (key) {
-    FutaberPreferenceKeys.DRAFTS -> !futaberDraftsReadWhole(stored)
-    FutaberPreferenceKeys.PASTEBOARD -> !futaberPasteboardReadsWhole(stored)
-    else -> false
-}
-
 internal fun futaberEditPasteboardAction(
-    editPreferenceThen: (String, (String?) -> String?, () -> Unit, () -> Unit) -> Unit,
+    editPreferenceThen: (String, com.valoser.futacha.shared.classic.StoredEdit, () -> Unit, () -> Unit) -> Unit,
     pasteboardFileSystem: FileSystem?,
-    scope: CoroutineScope,
+    files: FutaberPasteboardFiles,
 ): ((List<FutaberPasteItem>) -> List<FutaberPasteItem>, () -> Unit) -> Unit {
     return { transform, afterNotSaved ->
         var dropped: List<String> = emptyList()
         editPreferenceThen(FutaberPreferenceKeys.PASTEBOARD, { stored ->
-            val before = decodeFutaberPasteboard(stored)
+            val read = readFutaberPasteboard(stored)
+            val before = read.items
             val changed = transform(before)
             if (changed == before) null else {
                 val (encoded, pushedOut) = encodeFutaberPasteboard(changed)
-                dropped = (before.filter { old -> changed.none { it.id == old.id } } + pushedOut)
-                    .mapNotNull { it.imageLocator }.filter(::futaberOwnsPasteboardFile)
-                encoded
+                val pushedOutIds = pushedOut.mapTo(HashSet()) { it.id }
+                dropped = futaberPasteboardPicturesToDelete(
+                    read = read,
+                    gone = before.filter { old -> changed.none { it.id == old.id } } + pushedOut,
+                    kept = changed.filterNot { it.id in pushedOutIds }
+                )
+                com.valoser.futacha.shared.classic.StoredRewrite.from(read, encoded)
             }
         }, {
             val fileSystem = pasteboardFileSystem
+            val gone = dropped
             // Run to the end even when the screen goes meanwhile: the rows are already gone, and nothing else would
             // ever remove their pictures.
-            if (fileSystem != null && dropped.isNotEmpty()) scope.launch(kotlinx.coroutines.NonCancellable) {
-                dropped.forEach { locator ->
+            if (fileSystem != null && gone.isNotEmpty()) files.runToTheEnd("delete the pictures of rows that went") {
+                gone.forEach { locator ->
                     try {
                         fileSystem.delete(locator).onFailure { Logger.e(FUTABER_TAG, "Failed to delete a pasteboard picture", it) }
                     } catch (cancelled: CancellationException) {
@@ -245,7 +256,7 @@ internal inline fun rememberFutaberPasteboardLink(
     noinline notify: (String) -> Unit,
     pasteboardFileSystem: FileSystem?,
     pasteboardItems: List<FutaberPasteItem>,
-    scope: CoroutineScope,
+    files: FutaberPasteboardFiles,
 ) = run {
     remember(pasteboardItems, pasteboardFileSystem) {
         val fileSystem = pasteboardFileSystem ?: return@remember null
@@ -256,7 +267,7 @@ internal inline fun rememberFutaberPasteboardLink(
             onAddImage = { image, folder ->
                 // Written and listed together, even when the screen goes meanwhile: a picture written but cancelled
                 // before its row was stored would stay in the folder with nothing pointing at it.
-                scope.launch(kotlinx.coroutines.NonCancellable) {
+                files.runToTheEnd("keep a picture") {
                     val id = futaberNewPasteId()
                     val locator = futaberPasteboardImageLocator(id, image.fileName)
                     val written = try {
@@ -269,7 +280,9 @@ internal inline fun rememberFutaberPasteboardLink(
                     written.onSuccess {
                         // A row that could not be saved leaves no picture behind it.
                         editPasteboardOrElse({ futaberPasteboardWithImage(it, locator, image.fileName, id, folder) }) {
-                            scope.launch(kotlinx.coroutines.NonCancellable) { val _ = fileSystem.delete(locator) }
+                            files.runToTheEnd("delete a picture whose row was not saved") {
+                                fileSystem.delete(locator).getOrThrow()
+                            }
                         }
                     }.onFailure {
                         Logger.e(FUTABER_TAG, "Failed to keep a pasteboard picture", it)
@@ -279,6 +292,7 @@ internal inline fun rememberFutaberPasteboardLink(
             },
             onRemove = { item -> editPasteboard { futaberPasteboardWithout(it, item.id) } },
             onEdit = editPasteboard,
+            onEditOrElse = editPasteboardOrElse,
             loadImage = { item ->
                 val locator = item.imageLocator
                 if (locator == null || !futaberOwnsPasteboardFile(locator)) {
@@ -334,17 +348,27 @@ internal fun futaberOpenPostAction(
             val ownDraft = futaberDraftForTarget(drafts, target, boards)
             val tabKey = futaberCompatTabKey(sharedBoard, target.threadId)
             scope.launch {
-                val adopt = try {
-                    futaberSharedDraftToAdopt(ownDraft, sharedStore.loadDraft(tabKey), postSubject, postComment)
+                val shared = try {
+                    sharedStore.loadDraft(tabKey)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
                     Logger.e(FUTABER_TAG, "Failed to read the shared draft", error)
                     null
                 }
-                if (adopt != null && postTarget?.draftKey == target.draftKey) {
+                val adopt = futaberSharedDraftToAdopt(ownDraft, shared, postSubject, postComment)
+                if (adopt != null && shared != null && postTarget?.draftKey == target.draftKey) {
                     postSubject = adopt.subject
                     postComment = adopt.comment
+                    // The row taken over is this mode's own from now on while no other mode changes it: its edits here
+                    // reach it (only its subject and body; the rest the other mode wrote stays).
+                    try {
+                        futaberClaimSharedDraft(sharedStore, tabKey, shared)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        Logger.e(FUTABER_TAG, "Failed to take over the shared draft", error)
+                    }
                 }
             }
         }
@@ -444,6 +468,7 @@ internal fun futaberSendPostAction(
     postSubjectRef: StateRef<String>,
     scope: CoroutineScope,
     sendPostNow: suspend (FutaberPostTarget, FutaberPostInput) -> Result<String?>,
+    sharedStore: ClassicStore?,
 ): suspend (FutaberPostTarget, FutaberPostInput) -> Result<String?> {
     var attachmentOwnerKey by appPosting.attachmentOwnerKeyState
     val currentPostTarget by currentPostTargetRef
@@ -464,9 +489,11 @@ internal fun futaberSendPostAction(
             screenStillOpen = { currentPostTarget?.draftKey == target.draftKey },
             onSentAway = {
                 editDrafts { futaberDiscardDraft(it, target, boards) }
+                futaberWithdrawSharedDraft(sharedStore, target, boards)
                 // The text and the file still held for this post go too, or they come back in the next reply to the same
                 // thread (re-audit L1). Held for another post (opened since), they stay.
                 if (futaberHeldTextBelongsTo(attachmentOwnerKey, target)) {
+                    SavedTextFiles.forget(postSubject, postComment) // long texts kept apart for the saved state go too
                     postSubject = ""
                     postComment = ""
                     postAttachment.clear()
@@ -510,20 +537,19 @@ internal fun futaberOpenRefAction(
         ).copy(seenLastPostId = futaberSeenBoundaryForBoard(preferences[FutaberPreferenceKeys.SEEN], target, ref.threadId)?.lastPostId)
         managePanelOpen = false
         writePreference(FutaberPreferenceKeys.LAST_BOARD_ID, target.id)
-        // Taken now: a deletion made before the write below lands wins over it (audit F8).
-        val openedAtTicket = stateStore.historyDeletionTicket()
+        val opened = buildFutaberOpenHistoryEntry(
+            existing = existing,
+            board = target,
+            ref = ref,
+            nowEpochMillis = Clock.System.now().toEpochMilliseconds()
+        )
+        // Asked now: a deletion made before the write below lands wins over it.
+        val request = stateStore.askHistoryOpen(opened.threadId, opened.boardId, opened.boardUrl)
         scope.launch {
             try {
-                // upsertHistoryEntry only updates a row that exists; opening must also add one.
-                stateStore.prependOrReplaceHistoryEntry(
-                    buildFutaberOpenHistoryEntry(
-                        existing = existing,
-                        board = target,
-                        ref = ref,
-                        nowEpochMillis = Clock.System.now().toEpochMilliseconds()
-                    ),
-                    openedAtTicket = openedAtTicket
-                )
+                // upsertHistoryEntry only updates a row that exists; opening must also add one. Each outcome is
+                // logged by the store; the screen shows the thread whatever was written.
+                val _ = stateStore.prependOrReplaceHistoryEntry(opened, request)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {

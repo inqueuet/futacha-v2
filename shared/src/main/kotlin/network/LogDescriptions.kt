@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.url.Url
 
 internal fun describeUrlForLog(url: String): String {
@@ -13,7 +14,7 @@ internal fun describeUrlForLog(url: String): String {
         }
         ?: "unknown"
     val host = if (scheme == "http" || scheme == "https") {
-        runCatching { Url(trimmed).host.lowercase().take(255) }
+        runCatching { Url(trimmed).host.lowercase().cutText(255) }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
     } else {
@@ -33,6 +34,6 @@ internal fun describeUrlForLog(url: String): String {
 
 internal fun describeFailureForLog(error: Throwable): String =
     error::class.simpleName
-        ?.take(96)
+        ?.cutText(96)
         ?.takeIf { it.isNotBlank() }
         ?: "Throwable"

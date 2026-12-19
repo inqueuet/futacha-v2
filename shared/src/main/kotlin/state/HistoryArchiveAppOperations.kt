@@ -30,7 +30,7 @@ suspend fun exportAppHistoryArchive(
     exportedAtEpochMillis: Long,
     appVersion: String? = null,
     selectedEntries: List<ThreadHistoryEntry>? = null
-): Result<HistoryArchiveExportResult> = withContext(AppDispatchers.io) {
+): Result<HistoryArchiveExportResult> = withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.resultCatching {
     val requestedEntries = selectedEntries ?: stateStore.readHistory()
     // History holds up to 20,000 entries but an archive at most 2,000 (import
     // reads the whole manifest at once), so the most recently visited ones are
@@ -48,7 +48,7 @@ suspend fun exportAppHistoryArchive(
     ).map { result ->
         result.copy(omittedEntryCount = result.omittedEntryCount + (requestedEntries.size - exportEntries.size))
     }
-}
+}}
 
 /** The [limit] most recently visited entries, in their original order. */
 internal fun limitHistoryArchiveExportEntries(
@@ -69,12 +69,13 @@ suspend fun importAppHistoryArchive(
     destinationRepository: SavedThreadRepository,
     archiveDirectory: String,
     selectedSnapshotIds: Set<String>? = null
-): Result<AppHistoryArchiveImportResult> = withContext(AppDispatchers.io) {
+): Result<AppHistoryArchiveImportResult> = withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.resultCatching {
     // Taken before reading the archive: a deletion made while it is read must
     // not be undone by the merge, while older deletions may be restored.
     val ticket = stateStore.beginHistoryImport()
     val restoredEntries = mutableListOf<ThreadHistoryEntry>()
-    var merged = false
+    // Whether the merge was tried: it retries a refused write itself, so a failed merge is told, not tried again below.
+    var mergeTried = false
     try {
         importHistoryArchive(
             fileSystem = fileSystem,
@@ -88,7 +89,8 @@ suspend fun importAppHistoryArchive(
             // Merged against the latest history in one mutation, so reading
             // positions and entries changed during the import are kept.
             val merge = withContext(NonCancellable) {
-                stateStore.mergeImportedHistory(restoredEntries, ticket).also { merged = true }
+                mergeTried = true
+                stateStore.mergeImportedHistory(restoredEntries, ticket)
             }
             AppHistoryArchiveImportResult(
                 archiveImport = archiveImport,
@@ -98,13 +100,14 @@ suspend fun importAppHistoryArchive(
     } finally {
         withContext(NonCancellable) {
             try {
-                // After a failed restore, best effort: the restore's own failure is what is told.
-                if (!merged && restoredEntries.isNotEmpty()) {
-                    val _ = stateStore.mergeImportedHistory(restoredEntries, ticket)
+                // Only when the restore itself failed before the merge: what it restored is still brought in, best effort.
+                if (!mergeTried && restoredEntries.isNotEmpty()) {
+                    // Its failure is the history's own, already logged; the restore's failure is what is told.
+                    val _ = com.valoser.futacha.shared.util.resultCatching { Result.success(stateStore.mergeImportedHistory(restoredEntries, ticket)) }
                 }
             } finally {
                 stateStore.endHistoryImport(ticket)
             }
         }
     }
-}
+}}

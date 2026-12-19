@@ -103,6 +103,7 @@ internal fun GlobalSettingsSupportPurchaseSection(
                                     SupportPurchaseResult.Canceled -> "購入をキャンセルしました"
                                     is SupportPurchaseResult.Unavailable -> purchaseResult.message
                                     is SupportPurchaseResult.Failed -> "購入に失敗しました: ${purchaseResult.message}"
+                                    is SupportPurchaseResult.Unconfirmed -> purchaseResult.message
                                 }
                             } finally {
                                 // Also when the purchase call is cancelled or throws: the buttons must not stay disabled.

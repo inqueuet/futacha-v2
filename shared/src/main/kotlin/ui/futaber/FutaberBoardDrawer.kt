@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
@@ -241,7 +242,7 @@ private fun FutaberDrawerBoardList(
                 // The handle ≡: a drag moves the board at once, as futaber's reorder control does.
                 handleModifier = Modifier.draggableHandle(
                     onDragStarted = { dragId = item.id; dragFrom = shownBoards.indexOfFirst { it.id == item.id } },
-                    onDragStopped = ::finishDrag
+                    onDragStopped = { finishDrag() }
                 )
             )
           }
@@ -405,7 +406,7 @@ private fun FutaberDrawerFooter(
 @Composable
 internal fun FutaberAddBoardAlert(existing: List<BoardSummary>, onAddBoard: (name: String, url: String) -> Unit, onDismiss: () -> Unit,
     loadAimogeBoards: (suspend () -> List<com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo>)? = null) {
-    var url by rememberSaveable { mutableStateOf(FUTABER_ADD_BOARD_PREFILL) }
+    var url by rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf(FUTABER_ADD_BOARD_PREFILL) }
     var reason by remember { mutableStateOf<String?>(null) }
     val aimogeAdder = com.valoser.futacha.shared.ui.aimoge.rememberAimogeBoardUrlAdder(
         onAdd = { name, boardUrl -> onDismiss(); onAddBoard(name, boardUrl) },
@@ -497,7 +498,7 @@ private fun FutaberRenameBoardSheet(boards: List<BoardSummary>, overlay: Futaber
 
 @Composable
 private fun FutaberRenameBoardAlert(board: BoardSummary, onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
-    var name by rememberSaveable(board.id) { mutableStateOf(board.name) }
+    var name by rememberSaveable(board.id, stateSaver = BoundedSavedText) { mutableStateOf(board.name) }
     val canSubmit = name.isNotBlank() && name.trim() != board.name
     FutaberAlert(
         title = "板の名前を変更",

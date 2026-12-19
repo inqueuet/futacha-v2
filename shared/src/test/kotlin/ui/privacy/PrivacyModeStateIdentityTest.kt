@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui.privacy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import org.junit.Rule
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.classic.androidCompatibilityStore

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.cutText
+
 enum class FutachaAiCommandRisk {
     Safe,
     Confirm,
@@ -125,11 +127,41 @@ private val FUTACHA_AI_ACTION_ALIASES: Map<String, FutachaAiAction> = mapOf(
     "postfilteroff" to FutachaAiAction.DisableAiPostFilter
 )
 
+/** The longest command id that is remembered (bytes of UTF-8). */
+const val FUTACHA_AI_COMMAND_ID_MAX_BYTES = 128
+
+/**
+ * A command's id, by which a command delivered twice (a Shortcut, a link) runs once. Read only through
+ * [FutachaAiCommand.id] (AiCommandIdArchitectureTest): looked up by the exact name `commandId`, a `command_id` was
+ * no id at all, and an id too long to remember let the command run every time it came.
+ */
+sealed interface FutachaAiCommandId {
+    /** No id was given: the command is run each time it comes. */
+    data object None : FutachaAiCommandId
+
+    data class Id(val value: String) : FutachaAiCommandId
+
+    /** An id that cannot be remembered or told apart (too long, or two of them): the command is not run. */
+    data object Unusable : FutachaAiCommandId
+}
+
 data class FutachaAiCommand(
     val action: FutachaAiAction,
     val parameters: Map<String, String> = emptyMap(),
     val source: String = "unknown"
 ) {
+    /** The command's id, under any way of writing its name (commandId, command_id, CommandId). */
+    fun id(): FutachaAiCommandId {
+        val ids = parameters.entries.filter { (key, _) -> key.normalizedAiIdentifier() == "commandid" }
+            .map { (_, value) -> value.trim() }.filter { it.isNotEmpty() }.distinct()
+        return when {
+            ids.isEmpty() -> FutachaAiCommandId.None
+            ids.size > 1 -> FutachaAiCommandId.Unusable
+            ids.single().encodeToByteArray().size > FUTACHA_AI_COMMAND_ID_MAX_BYTES -> FutachaAiCommandId.Unusable
+            else -> FutachaAiCommandId.Id(ids.single())
+        }
+    }
+
     fun parameter(vararg names: String): String? {
         for (name in names) {
             parameters[name]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -213,10 +245,36 @@ fun FutachaAiCommand.requiresConfirmation(): Boolean {
         (isFromExternalLink() && action.changesPersistentSettings())
 }
 
+/** [this] without the command's id under any way of writing its name (the caller puts the one it read back). */
+fun Map<String, String>.withoutFutachaAiCommandIds(): Map<String, String> =
+    filterKeys { key -> key.normalizedAiIdentifier() != "commandid" }
+
 /** The most parameters a command keeps; a caller that can report an error refuses more instead (audit 79). */
 const val FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT = 32
-private const val FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS = 64
-private const val FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS = 12_000
+const val FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS = 64
+const val FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS = 12_000
+
+/**
+ * Why [parameters] from a caller that can report an error are refused, or null when [sanitizeFutachaAiCommandParameters]
+ * keeps each of them whole: such a caller is told instead of having a parameter cut or dropped without a word (a text
+ * over the limit was cut to 12,000 characters and run).
+ */
+fun futachaAiCommandParameterRefusal(parameters: Map<String, String>): String? {
+    if (parameters.size > FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT) {
+        return "Too many parameters (${parameters.size}); at most $FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT are accepted"
+    }
+    for ((key, value) in parameters) {
+        if (key.trim().length > FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS) {
+            return "A parameter name is longer than $FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS characters"
+        }
+        if (value.trim().length > FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS) {
+            return "The parameter ${key.trim().cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS)} is longer than " +
+                "$FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS characters"
+        }
+        if ('\u0000' in key || '\u0000' in value) return "A parameter holds a NUL character"
+    }
+    return null
+}
 
 fun sanitizeFutachaAiCommandParameters(parameters: Map<String, String>): Map<String, String> {
     // Audit 79: the commandId comes first, so the count cap never drops it (a retry then got a new id and ran twice).
@@ -227,15 +285,15 @@ fun sanitizeFutachaAiCommandParameters(parameters: Map<String, String>): Map<Str
         .take(FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT)
         .mapNotNull { (key, value) ->
             val sanitizedKey = key
-                .take(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS + 1)
+                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS + 1)
                 .filterNot { it == '\u0000' }
                 .trim()
-                .take(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS)
+                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS)
             val sanitizedValue = value
-                .take(FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS + 1)
+                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS + 1)
                 .filterNot { it == '\u0000' }
                 .trim()
-                .take(FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS)
+                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS)
             if (sanitizedKey.isBlank() || sanitizedValue.isBlank()) {
                 null
             } else {
@@ -250,7 +308,7 @@ private fun String.normalizedAiParameterName(): String {
 }
 
 private fun String.normalizedAiIdentifier(): String {
-    return take(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS * 4)
+    return cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS * 4)
         .trim()
         .lowercase()
         .filter { it != '_' && it != '-' && !it.isWhitespace() }

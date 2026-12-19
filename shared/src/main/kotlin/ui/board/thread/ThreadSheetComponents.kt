@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.ChoiceKind
+import com.valoser.futacha.shared.ui.choice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -171,7 +173,7 @@ internal fun ThreadFilterSheet(
                             if (selected) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
-                                    contentDescription = "選択済み",
+                                    contentDescription = null, // the row says it is on (choice)
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
@@ -185,7 +187,7 @@ internal fun ThreadFilterSheet(
                                     Color.Transparent
                                 }
                             )
-                            .clickable {
+                            .choice(selected = selected, enabled = true, kind = ChoiceKind.ON_OFF) {
                                 onOptionToggle(option)
                             }
                     )

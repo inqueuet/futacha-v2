@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.isFallenSitePage
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.EmbeddedHtmlContent
@@ -195,7 +196,7 @@ internal fun resolveThreadRefreshAvailability(
 
 internal fun buildThreadRefreshBusyMessage(): String = "更新中です…"
 
-private val THREAD_URL_ID_REGEX = Regex("""/res/(\d+)\.html?""", RegexOption.IGNORE_CASE)
+private val THREAD_URL_ID_REGEX = Regex("""/res/(\p{Nd}+)\.html?""", RegexOption.IGNORE_CASE)
 
 internal sealed interface ThreadRemoteFetchRequest {
     data class ByUrl(val url: String) : ThreadRemoteFetchRequest
@@ -395,7 +396,7 @@ internal fun isThreadLoadTimeout(error: Throwable): Boolean {
     var current: Throwable? = error
     while (current != null) {
         if (current is ThreadLoadTimeoutException) return true
-        val message = current.message?.take(8 * 1024)?.lowercase().orEmpty()
+        val message = current.message?.cutText(8 * 1024)?.lowercase().orEmpty()
         if (message.contains("timeout") || message.contains("timed out")) return true
         current = current.cause
     }
@@ -408,7 +409,7 @@ internal fun isOfflineFallbackCandidate(error: Throwable): Boolean {
     var current: Throwable? = error
     while (current != null) {
         if (current is NetworkException) return true
-        val message = current.message?.take(8 * 1024)?.lowercase().orEmpty()
+        val message = current.message?.cutText(8 * 1024)?.lowercase().orEmpty()
         if (
             message.contains("timeout") ||
             message.contains("network") ||

@@ -93,7 +93,7 @@ class StorageReadApiYardstickInstrumentedTest {
         store.saveBuildDraft(ClassicBuildDraft(board.key, subject = "題", comment = "スレ立ての下書き", updatedAtEpochMillis = clock()))
 
         // A thread snapshot (what "保存" and the reading cache keep).
-        store.saveThreadSnapshot(ClassicThreadSnapshot(
+        store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(
             tabKey = tabs[0].key, revision = 1, fetchedAtEpochMillis = clock(), boardTitle = "二次元裏",
             posts = listOf(
                 ClassicPostSnapshot(position = 0, postNo = tabs[0].threadNo, timestamp = "25/11/08(土)13:42:53", messageHtml = "本文<br>1"),

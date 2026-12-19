@@ -57,7 +57,7 @@ internal class ToshiakiAppDialogState {
     var platformAiFeedback by platformAiFeedbackState
     val boardUpdateDialogOpenState = mutableStateOf(false)
     var boardUpdateDialogOpen by boardUpdateDialogOpenState
-    val boardUpdateNoticeState = mutableStateOf<String?>(null)
+    val boardUpdateNoticeState = com.valoser.futacha.shared.ui.TimedShowState<String>()
     var boardUpdateNotice by boardUpdateNoticeState
     val closeToastVisibleState = mutableStateOf(false)
     var closeToastVisible by closeToastVisibleState

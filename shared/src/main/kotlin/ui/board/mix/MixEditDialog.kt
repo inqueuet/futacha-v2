@@ -15,6 +15,13 @@ import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 import com.valoser.futacha.shared.mix.*
 import com.valoser.futacha.shared.model.BoardSummary
 import kotlinx.coroutines.launch
+/**
+ * What the edit dialog is doing. Only [Editing] takes a change, a save, a delete or a close: a save (with its R18
+ * confirmation) or a delete under way holds the whole dialog, so a name typed or a board ticked during the save is never
+ * closed away by the earlier save's success, and a delete runs once.
+ */
+internal enum class MixEditStep { Editing, Saving, Deleting }
+
 /** Edit one MIX: name and member boards (max 10). Shared by every mode; a mode only chooses where to show it. */
 @Composable
 fun MixEditDialog(
@@ -26,7 +33,8 @@ fun MixEditDialog(
 ) {
     val scope = rememberCoroutineScope()
     val confirmMembers = rememberMixR18Confirmation(store)
-    var saving by remember { mutableStateOf(false) }
+    var step by remember(definition.id) { mutableStateOf(MixEditStep.Editing) }
+    val editing = step == MixEditStep.Editing
     var name by remember(definition.id) { mutableStateOf(definition.name) }
     val candidates = remember(definition.members, registeredBoards) {
         mixEditCandidates(definition, registeredBoards)
@@ -37,32 +45,22 @@ fun MixEditDialog(
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow { AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (step == MixEditStep.Editing) onDismiss() },
         title = { Text("まとめカタログを編集") },
         text = {
             Column {
-                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("名前") })
+                OutlinedTextField(
+                    name, { if (step == MixEditStep.Editing) name = it }, singleLine = true, enabled = editing,
+                    label = { Text("名前") }, modifier = Modifier.testTag("mix-edit-name")
+                )
                 Text("板（${selected.size}/$MAX_MIX_MEMBERS）", modifier = Modifier.padding(top = 8.dp))
                 LazyColumn(Modifier.heightIn(max = 280.dp)) {
                     items(candidates, key = { it.first }) { (canonical, board) ->
-                        // Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on the board's name and
-                        // for TalkBack.
-                        Row(
-                            Modifier.fillMaxWidth().testTag("mix-member-$canonical").toggleable(
-                                value = canonical in selected,
-                                role = androidx.compose.ui.semantics.Role.Checkbox
-                            ) { on ->
-                                selected = if (on) {
-                                    if (selected.size >= MAX_MIX_MEMBERS) { error = "板は${MAX_MIX_MEMBERS}個までです"; selected } else selected + canonical
-                                } else selected - canonical
-                            },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = canonical in selected,
-                                onCheckedChange = null
-                            )
-                            Text(board.name)
+                        MixMemberRow(canonical, board.name, canonical in selected, editing) { on ->
+                            if (step != MixEditStep.Editing) return@MixMemberRow
+                            selected = if (on) {
+                                if (selected.size >= MAX_MIX_MEMBERS) { error = "板は${MAX_MIX_MEMBERS}個までです"; selected } else selected + canonical
+                            } else selected - canonical
                         }
                     }
                 }
@@ -70,47 +68,82 @@ fun MixEditDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = !saving, onClick = {
+            TextButton(enabled = editing, onClick = {
+                if (step != MixEditStep.Editing) return@TextButton
+                // Set before the work starts (a second press in the same frame finds it), and what is saved is what was
+                // on screen at the press.
+                step = MixEditStep.Saving
+                val savedName = name
+                val savedSelection = selected
                 scope.launch {
-                    saving = true
+                    var closed = false
                     try {
                         // Keep members that are not in the registered list (paused or removed boards) in their place.
-                        val kept = definition.members.filter { m -> (storeCanonicalBoardUrlOf(m) ?: m) in selected }
-                        val added = candidates.map { it.first }.filter { it in selected && kept.none { m -> (storeCanonicalBoardUrlOf(m) ?: m) == it } }
+                        val kept = definition.members.filter { m -> (storeCanonicalBoardUrlOf(m) ?: m) in savedSelection }
+                        val added = candidates.map { it.first }.filter { it in savedSelection && kept.none { m -> (storeCanonicalBoardUrlOf(m) ?: m) == it } }
                         if (!confirmMembers(added)) return@launch
-                        when (val r = MixStore(store).update(definition.id) { it.copy(name = name, members = kept + added) }) {
-                            MixWriteResult.Ok -> onDismiss()
+                        when (val r = MixStore(store).update(definition.id) { it.copy(name = savedName, members = kept + added) }) {
+                            MixWriteResult.Ok -> { closed = true; onDismiss() }
                             is MixWriteResult.Refused -> error = r.message
                         }
-                    } finally { saving = false }
+                    } finally { if (!closed) step = MixEditStep.Editing }
                 }
-            }) { Text("保存") }
+            }, modifier = Modifier.testTag("mix-edit-save")) { Text("保存") }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { confirmDelete = true }) { Text("削除") }
-                TextButton(onClick = onDismiss) { Text("キャンセル") }
+                TextButton(enabled = editing, onClick = { if (step == MixEditStep.Editing) confirmDelete = true },
+                    modifier = Modifier.testTag("mix-edit-delete")) { Text("削除") }
+                TextButton(enabled = editing, onClick = { if (step == MixEditStep.Editing) onDismiss() },
+                    modifier = Modifier.testTag("mix-edit-cancel")) { Text("キャンセル") }
             }
         }
     ) }
     if (confirmDelete) {
-        com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow { AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("「${definition.name}」を削除しますか？") },
-            text = { Text("板やスレッドは消えません。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        when (val r = MixStore(store).delete(definition.id)) {
-                            MixWriteResult.Ok -> { confirmDelete = false; onDeleted() }
-                            is MixWriteResult.Refused -> { confirmDelete = false; error = r.message }
-                        }
+        MixDeleteConfirmDialog(definition.name, editing, onCancel = { if (step == MixEditStep.Editing) confirmDelete = false }) {
+            if (step != MixEditStep.Editing) return@MixDeleteConfirmDialog
+            step = MixEditStep.Deleting
+            scope.launch {
+                var closed = false
+                try {
+                    when (val r = MixStore(store).delete(definition.id)) {
+                        MixWriteResult.Ok -> { closed = true; confirmDelete = false; onDeleted() }
+                        is MixWriteResult.Refused -> { confirmDelete = false; error = r.message }
                     }
-                }) { Text("削除") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("キャンセル") } }
-        ) }
+                } finally { if (!closed) step = MixEditStep.Editing }
+            }
+        }
     }
+}
+
+/** One board of the MIX. Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on the name and TalkBack. */
+@Composable
+private fun MixMemberRow(canonical: String, name: String, checked: Boolean, enabled: Boolean, onToggle: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().testTag("mix-member-$canonical").toggleable(
+            value = checked,
+            enabled = enabled,
+            role = androidx.compose.ui.semantics.Role.Checkbox,
+            onValueChange = onToggle
+        ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Text(name)
+    }
+}
+
+@Composable
+private fun MixDeleteConfirmDialog(name: String, enabled: Boolean, onCancel: () -> Unit, onDelete: () -> Unit) {
+    com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow { AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("「${name}」を削除しますか？") },
+        text = { Text("板やスレッドは消えません。") },
+        confirmButton = {
+            TextButton(enabled = enabled, onClick = onDelete, modifier = Modifier.testTag("mix-edit-delete-confirm")) { Text("削除") }
+        },
+        dismissButton = { TextButton(enabled = enabled, onClick = onCancel) { Text("キャンセル") } }
+    ) }
 }
 
 /** Keep missing members visible and removable, without dropping them just by opening the editor. */

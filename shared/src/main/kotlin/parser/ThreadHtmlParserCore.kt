@@ -73,10 +73,10 @@ internal object ThreadHtmlParserCore {
         pattern = "<link[^>]{1,500}rel=['\"]canonical['\"][^>]{1,500}href=['\"]([^'\"]+)['\"]",
         option = RegexOption.IGNORE_CASE
     )
-    private val canonicalIdRegex = Regex("/res/(\\d+)\\.htm")
-    private val dataResRegex = Regex("data-res=['\"]?(\\d+)")
+    private val canonicalIdRegex = Regex("/res/(\\p{Nd}+)\\.htm")
+    private val dataResRegex = Regex("data-res=['\"]?(\\p{Nd}+)")
     private val boardTitleRegex = Regex(
-        pattern = "<span\\s+id=['\"]tit['\"]>",
+        pattern = "<span\\p{IsWhite_Space}+id=['\"]tit['\"]>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val spanEndRegex = Regex(
@@ -94,16 +94,16 @@ internal object ThreadHtmlParserCore {
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val deletedNoticeRegex = Regex(
-        pattern = "<span\\s+id=['\"]?ddel['\"]?>",
+        pattern = "<span\\p{IsWhite_Space}+id=['\"]?ddel['\"]?>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val brEndRegex = Regex(
-        pattern = "<br\\s*/?>",
+        pattern = "<br\\p{IsWhite_Space}*/?>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     // FIX: ReDoS対策 - [^>]*に長さ制限を追加
     private val tableRegex = Regex(
-        pattern = "<table\\b[^>]{0,500}\\bborder\\s*=\\s*['\"]?0['\"]?[^>]{0,500}>",
+        pattern = "<table(?![A-Za-z0-9_])[^>]{0,500}(?<![A-Za-z0-9_])border\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?0['\"]?[^>]{0,500}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val tableEndRegex = Regex(
@@ -121,12 +121,12 @@ internal object ThreadHtmlParserCore {
     )
     // FIX: ReDoS対策 - [^>]*に長さ制限を追加
     private val postIdRegex = Regex(
-        pattern = "<span(?=[^>]{0,200}class=['\"]?cno['\"]?)[^>]{0,200}>\\s*No\\.?\\s*(\\d+)",
+        pattern = "<span(?=[^>]{0,200}class=['\"]?cno['\"]?)[^>]{0,200}>\\p{IsWhite_Space}*No\\.?\\p{IsWhite_Space}*(\\p{Nd}+)",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     // FIX: ReDoS対策 - [^>]*に長さ制限を追加
     private val orderRegex = Regex(
-        pattern = "<span(?=[^>]{0,200}class=['\"]?rsc['\"]?)[^>]{0,200}>(\\d+)",
+        pattern = "<span(?=[^>]{0,200}class=['\"]?rsc['\"]?)[^>]{0,200}>(\\p{Nd}+)",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     // FIX: ReDoS対策 - [^>]+に長さ制限を追加
@@ -150,38 +150,38 @@ internal object ThreadHtmlParserCore {
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val mediaImgTagRegex = Regex(
-        pattern = "<img\\b[^>]{0,1500}>",
+        pattern = "<img(?![A-Za-z0-9_])[^>]{0,1500}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val widthAttrRegex = Regex(
-        pattern = "\\bwidth\\s*=\\s*['\"]?(\\d+)['\"]?",
+        pattern = "(?<![A-Za-z0-9_])width\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val heightAttrRegex = Regex(
-        pattern = "\\bheight\\s*=\\s*['\"]?(\\d+)['\"]?",
+        pattern = "(?<![A-Za-z0-9_])height\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     // Futaba states the original's size as the thumbnail's alt text: alt="78559 B".
     private val fileSizeAltRegex = Regex(
-        pattern = "\\balt\\s*=\\s*['\"](\\d{1,12})\\s*B['\"]",
+        pattern = "(?<![A-Za-z0-9_])alt\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"](\\p{Nd}{1,12})\\p{IsWhite_Space}*B['\"]",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val mailRegex = Regex(
-        pattern = "<a\\s+[^>]{0,500}href=['\"]mailto:([^'\"]{0,500})['\"][^>]{0,500}>",
+        pattern = "<a\\p{IsWhite_Space}+[^>]{0,500}href=['\"]mailto:([^'\"]{0,500})['\"][^>]{0,500}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private const val ISOLATION_NOTICE_TEXT = "削除依頼によって隔離されました"
     // FIX: ReDoS対策 - 非貪欲量指定子を使用
     private val saidaneRegex = Regex(
-        pattern = "<a\\s+[^>]{0,200}?class=['\"]?sod['\"]?[^>]{0,200}?>([^<]{1,500}?)</a>",
+        pattern = "<a\\p{IsWhite_Space}+[^>]{0,200}?class=['\"]?sod['\"]?[^>]{0,200}?>([^<]{1,500}?)</a>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
-    private val posterIdRegex = Regex("ID:[^\\s<]+")
+    private val posterIdRegex = Regex("ID:[^\\p{IsWhite_Space}<]+")
     // Only a Latin word ending in "no" (casino2, piano 3) is excluded: Japanese
     // text directly before the reference (これNo.123, レスNo.123) is still a reference.
-    private val noReferenceRegex = Regex("(?<![A-Za-z\\u00C0-\\u024F\\p{N}_])No\\.?\\s*(\\d+)", RegexOption.IGNORE_CASE)
-    private val leadingNumberRegex = Regex("^(\\d+)")
-    private val idReferenceRegex = Regex("ID:[^\\s>]+")
+    private val noReferenceRegex = Regex("(?<![A-Za-z\\u00C0-\\u024F\\p{N}_])No\\.?\\p{IsWhite_Space}*(\\p{Nd}+)", RegexOption.IGNORE_CASE)
+    private val leadingNumberRegex = Regex("^(\\p{Nd}+)")
+    private val idReferenceRegex = Regex("ID:[^\\p{IsWhite_Space}>]+")
     private val videoExtensions = FUTABA_COMPAT_VIDEO_EXTENSIONS
     private const val MIN_PARTIAL_MATCH_LENGTH = 6
     private val mediaFilenameRegex = Regex(
@@ -189,29 +189,29 @@ internal object ThreadHtmlParserCore {
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val uploaderMediaFilenameRegex = Regex(
-        pattern = "(?<![A-Za-z0-9._/-])((?:fu\\d+|f\\d+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?![A-Za-z0-9._-])",
+        pattern = "(?<![A-Za-z0-9._/-])((?:fu\\p{Nd}+|f\\p{Nd}+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?![A-Za-z0-9._-])",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     // FIX: 正規表現の再コンパイル防止 - 関数内で毎回生成されていたパターンをトップレベルに移動
     // Matched only inside a tag: post text is HTML-escaped, so a body, name or
     // subject that merely reads "class=deleted" has no '<' before it.
     private val deletedRegex = Regex(
-        pattern = "<[A-Za-z][^<>]{0,500}?\\sclass\\s*=\\s*['\"]?deleted(?![\\w-])",
+        pattern = "<[A-Za-z][^<>]{0,500}?\\p{IsWhite_Space}class\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?deleted(?![\\p{IsAlphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{IsJoin_Control}-])",
         option = RegexOption.IGNORE_CASE
     )
     // Server notices are red <font> markup (like deletedNoticeMarkupRegex); typed
     // text with the same wording is plain, escaped body text.
     private val isolationNoticeMarkupRegex = Regex(
-        pattern = "^\\s*<font\\s+[^<>]{0,200}color\\s*=\\s*['\"]?#ff0000['\"]?[^<>]{0,200}>\\s*$ISOLATION_NOTICE_TEXT\\s*</font>",
+        pattern = "^\\p{IsWhite_Space}*<font\\p{IsWhite_Space}+[^<>]{0,200}color\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?#ff0000['\"]?[^<>]{0,200}>\\p{IsWhite_Space}*$ISOLATION_NOTICE_TEXT\\p{IsWhite_Space}*</font>",
         option = RegexOption.IGNORE_CASE
     )
     private val deletedNoticeMarkupRegex = Regex(
-        pattern = "<font\\s+[^>]{0,200}color\\s*=\\s*['\"]?#ff0000['\"]?[^>]{0,200}>\\s*(?:スレッドを立てた人|書き込みをした人|管理者)によって削除されました\\s*</font>",
+        pattern = "<font\\p{IsWhite_Space}+[^>]{0,200}color\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?#ff0000['\"]?[^>]{0,200}>\\p{IsWhite_Space}*(?:スレッドを立てた人|書き込みをした人|管理者)によって削除されました\\p{IsWhite_Space}*</font>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
-    private val whitespaceRegex = Regex("\\s+")
+    private val whitespaceRegex = Regex("\\p{IsWhite_Space}+")
     private val opContainerStartRegex = Regex(
-        "<(?:(?:div)|(?:span))\\s+class=['\"]thre['\"][^>]*>",
+        "<(?:(?:div)|(?:span))\\p{IsWhite_Space}+class=['\"]thre['\"][^>]*>",
         RegexOption.IGNORE_CASE
     )
     // FIX: よく使われるクラス名のRegexをキャッシュして再生成を防止

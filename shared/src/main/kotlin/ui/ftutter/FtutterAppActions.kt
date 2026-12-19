@@ -22,6 +22,7 @@ import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.util.StateRef
 import kotlinx.coroutines.CoroutineScope
 import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 internal fun refreshAllFtutterTabs(
     boards: List<BoardSummary>,
@@ -47,9 +48,14 @@ internal fun refreshAllFtutterTabs(
         FtutterTabRefreshTarget(url, board.id, threadId)
     }
     val boardsById = boards.associateBy { it.id }
-    tabRefreshJob = scope.launch {
-        var completed = false
-        try {
+    var completed = false
+    tabRefreshJob = scope.launchAlwaysCleaning(cleanUp = {
+        if (!completed) notice = "タブの更新を中止しました（取得できた分は反映しました）"
+        tabRefreshProgress = null
+        refreshingTabs = false
+        tabRefreshJob = null
+    }) {
+        run {
             // 結果はまとめて当てる（L131：以前はタブごとに共有の履歴全体を書き直した）。
             val failed = ftutterRefreshTabs(
                 targets,
@@ -75,11 +81,6 @@ internal fun refreshAllFtutterTabs(
             completed = true
             // M72：原作は成功を知らせない。取得できなかったタブがある時だけ知らせる。
             if (failed > 0) notice = "タブを全て更新しました（$failed 件は取得できませんでした）"
-        } finally {
-            if (!completed) notice = "タブの更新を中止しました（取得できた分は反映しました）"
-            tabRefreshProgress = null
-            refreshingTabs = false
-            tabRefreshJob = null
         }
     }
 
@@ -87,8 +88,8 @@ internal fun refreshAllFtutterTabs(
 
 internal fun applyFtutterBackup(
     plan: FtutterBackupPlan,
-    editPreference: (String, (String?) -> String?) -> Unit,
-    importPreferences: (suspend (Map<String, (String?) -> String?>) -> Unit)?,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
+    importPreferences: (suspend (Map<String, com.valoser.futacha.shared.classic.StoredEdit>) -> Unit)?,
     mediaServices: FutaberMediaServices?,
     noticeRef: StateRef<String?>,
     preferences: Map<String, String>,
@@ -116,9 +117,11 @@ internal fun applyFtutterBackup(
                 // import was being confirmed stays (re-audit L28).
                 val importedUrls = plan.history.mapTo(HashSet()) { it.boardUrl }
                 importer(fitted.preferences.mapValues { (key, value) ->
-                    if (key == FtutterKeys.READ_COUNTS) { stored: String? -> ftutterMergeImportedReadCounts(value, stored, importedUrls) }
-                    else if (key == FtutterKeys.DRAFTS && plan.importedDrafts.isNotEmpty()) { stored: String? -> mergeDrafts(stored) }
-                    else { _: String? -> value }
+                    if (key == FtutterKeys.READ_COUNTS) { stored: String? ->
+                        com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(ftutterMergeImportedReadCounts(value, stored, importedUrls), com.valoser.futacha.shared.classic.FTUTTER_READ_COUNTS_DISPOSABLE)
+                    } else if (key == FtutterKeys.DRAFTS && plan.importedDrafts.isNotEmpty()) { stored: String? ->
+                        com.valoser.futacha.shared.classic.StoredRewrite.from(readFtutterDrafts(stored), mergeDrafts(stored))
+                    } else { _: String? -> com.valoser.futacha.shared.classic.StoredRewrite.replacing(value) }
                 })
             } else {
                 val values = fitted.preferences.toMutableMap()
@@ -142,7 +145,12 @@ internal fun applyFtutterBackup(
                 ftutterImportTabs(
                     tabStore, stateStore.boards.first(), stateStore.history.first(), plan.preferences,
                     kotlin.time.Clock.System.now().toEpochMilliseconds()
-                ) { key, transform -> editPreference(key) { stored -> encodeFtutterList(transform(decodeFtutterList(stored).orEmpty())) } }
+                ) { key, transform ->
+                    editPreference(key) { stored ->
+                        val read = com.valoser.futacha.shared.classic.ftutter.readFtutterList(stored)
+                        com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(transform(read.items)))
+                    }
+                }
             } else {
                 0
             }
@@ -167,6 +175,7 @@ internal fun applyFtutterBackup(
 
 }
 
+@com.valoser.futacha.shared.util.OutcomeOfARequest
 internal suspend fun sendFtutterPost(
     target: FtutterPostTarget, input: FtutterPostInput,
     boards: List<BoardSummary>,

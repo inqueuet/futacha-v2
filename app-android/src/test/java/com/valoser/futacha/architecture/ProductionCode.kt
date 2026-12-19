@@ -1,0 +1,24 @@
+package com.valoser.futacha.architecture
+
+import com.lemonappdev.konsist.api.Konsist
+import com.lemonappdev.konsist.api.declaration.KoFileDeclaration
+
+/**
+ * The production code every structural test reads unless it says why not (ScanScopeArchitectureTest): every module with
+ * production sources. Five tests read only `:shared` and `:app-android`, so the watch, the wearable core and the AI
+ * runtime were never checked by them. The app's `debug` and `benchmarkRelease` code is read too: it is installed on
+ * phones (the debug build, the benchmark build), so a log, an unbounded read or an outside intent there is one on a
+ * device. Every other folder with code is listed with its reason in SourceSetScopeArchitectureTest.
+ */
+object ProductionCode {
+    /** The modules with production sources (`:feature_ai` has none; `:baselineprofile` is a test of the app on a device). */
+    val modules = listOf("shared", "app-android", "app-wear", "core-wearable", "ai-ort")
+
+    /** Source sets read besides every module's `main`, as module to source set. */
+    val otherSourceSets = listOf("app-android" to "debug", "app-android" to "benchmarkRelease")
+
+    val files: List<KoFileDeclaration> by lazy {
+        modules.flatMap { Konsist.scopeFromProduction(moduleName = it, sourceSetName = "main").files } +
+            otherSourceSets.flatMap { (module, set) -> Konsist.scopeFromProduction(moduleName = module, sourceSetName = set).files }
+    }
+}

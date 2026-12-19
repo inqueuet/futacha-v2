@@ -47,7 +47,7 @@ class CompatViewerInfoInstrumentedTest {
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
             store.initialize(); store.upsertBoard(ClassicBoard(boardKey, "L56", boardUrl, boardUrl, 0)); store.openTab(tab)
-            store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, 1, 1, posts = listOf(first, second).mapIndexed { index, url ->
+            store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tab.key, 1, 1, posts = listOf(first, second).mapIndexed { index, url ->
                 ClassicPostSnapshot(index, "56${index + 1}", timestamp = "", messageHtml = "body", imageUrl = url,
                     thumbnailUrl = url.replace("/src/", "/thumb/").replace(".jpg", "s.jpg"))
             }))

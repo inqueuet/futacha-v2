@@ -22,11 +22,13 @@ class AppVersion15Test {
 
     @Test
     fun thePhoneAndTheWatchAre15() {
-        // 273 → 274 → 275: the owner had the phone bundle rebuilt twice on 2026-12-09; 276 on 2026-12-13 (both bundles one up).
-        assertEquals(276L to "15.0", defaults("build.gradle.kts"))
+        // 273 → 274 → 275: the owner had the phone bundle rebuilt twice on 2026-12-09; 276 on 2026-12-13, 277 on
+        // 2026-12-18 and 278 on 2026-12-19 (both bundles one up each time).
+        assertEquals(278L to "15.0", defaults("build.gradle.kts"))
         // 100_000_040 → 100_000_041: Phase 14 changed the watch's code (11-S2; design 11-2, item 6).
-        // 100_000_041 → 100_000_042: the owner had both bundles rebuilt one up on 2026-12-13.
-        assertEquals(100_000_042L to "15.0", defaults("../app-wear/build.gradle.kts"))
+        // 100_000_041 → 100_000_042: the owner had both bundles rebuilt one up on 2026-12-13; 100_000_043 on 2026-12-18,
+        // 100_000_044 on 2026-12-19.
+        assertEquals(100_000_044L to "15.0", defaults("../app-wear/build.gradle.kts"))
     }
 
     @Test

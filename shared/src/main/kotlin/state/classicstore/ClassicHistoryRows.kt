@@ -197,11 +197,17 @@ internal object ClassicHistoryRows {
     }
 
     fun trimTombstones(sql: ClassicSql, keep: Int) {
+        // The clear's own mark is never trimmed (AndroidCompatibilityStore.upsertHistory reads it).
         sql.execSQL(
             "DELETE FROM $TOMBSTONE WHERE side = '$SIDE' AND identity IN (SELECT identity FROM $TOMBSTONE WHERE side = '$SIDE' " +
-                "ORDER BY deleted_at DESC, identity DESC LIMIT -1 OFFSET ?)",
-            arrayOf<Any>(keep),
+                "AND identity != ? ORDER BY deleted_at DESC, identity DESC LIMIT -1 OFFSET ?)",
+            arrayOf<Any>(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER, keep),
         )
+    }
+
+    /** Every compat tombstone whose identity starts with [prefix] (compared as text: no LIKE wildcards). */
+    fun deleteTombstonesStartingWith(sql: ClassicSql, prefix: String) {
+        sql.delete(TOMBSTONE, "side = '$SIDE' AND substr(identity, 1, ?) = ?", arrayOf(prefix.length.toString(), prefix))
     }
 
     fun deleteTombstone(sql: ClassicSql, canonicalUrl: String) {

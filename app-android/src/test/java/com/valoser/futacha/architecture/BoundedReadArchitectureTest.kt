@@ -1,6 +1,5 @@
 package com.valoser.futacha.architecture
 
-import com.lemonappdev.konsist.api.Konsist
 import com.valoser.futacha.architecture.AttachmentSanitizationArchitectureTest.Companion.blankCommentsAndStrings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -14,8 +13,7 @@ import org.junit.Test
  */
 class BoundedReadArchitectureTest {
     private val files by lazy {
-        Konsist.scopeFromProduction(moduleName = "shared", sourceSetName = "main").files +
-            Konsist.scopeFromProduction(moduleName = "app-android", sourceSetName = "main").files
+        ProductionCode.files
     }
 
     /** Calls that read a whole file (FileSystem, java.io.File, AtomicFile, streams) with no limit of their own. */

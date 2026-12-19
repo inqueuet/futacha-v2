@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.TabUpdate
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
 import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE
 import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE
@@ -80,6 +82,13 @@ internal class ToshiakiForegroundPassProgress {
 
     fun isDone(step: String): Boolean = step in done
 
+    /**
+     * When the watch may be tried again after a try that did not reach every board (or could not save what it found):
+     * in memory only, so the stored watch time, which the background work reads, is still "due". One interval, as when
+     * a failed try was stored as done.
+     */
+    var watchRetryAtMillis: Long = Long.MIN_VALUE
+
     fun markDone(step: String) {
         done += step
     }
@@ -155,7 +164,7 @@ internal suspend fun runCompatForegroundRefreshLoop(
                 isWifiConnected = wifiConnected
             )
         }
-        val watchDue = isCompatForegroundWatchDue(currentPreferences, wifiConnected, now)
+        val watchDue = isCompatForegroundWatchDue(currentPreferences, wifiConnected, now) && now >= progress.watchRetryAtMillis
         if (!plan.hasWork && !watchDue) continue
         val stored = classicForegroundLastCheckStoredValue(now)
         progress.begin(toshiakiForegroundPassKey(currentPreferences))
@@ -167,12 +176,26 @@ internal suspend fun runCompatForegroundRefreshLoop(
             ?: classicCatalogFetchSettings(CLASSIC_DEFAULT_CATALOG_THREAD_COUNT)
         suspend fun fetchCatalog(board: ClassicBoard, mode: CatalogMode): List<CatalogItem> =
             repository.getCatalogWithSettings(board.originalUrl, mode, catalogSettings)
-        suspend fun recordMatches(matches: List<ClassicWatchMatch>) {
-            if (matches.isEmpty()) return
+        /** True when what was found is stored (nothing found is stored too). */
+        suspend fun recordMatches(matches: List<ClassicWatchMatch>): Boolean {
+            if (matches.isEmpty()) return true
+            var saved = false
             persist("foreground watch history refresh") {
                 ClassicWatcherRepository(store).recordAll(matches)
+                saved = true
             }
+            return saved
         }
+        /**
+         * A board's watch step names the words it is watched with now: a pass resumed after the words changed watches
+         * again a board done with the earlier words.
+         */
+        fun watchStep(board: ClassicBoard): String = "watch:${board.key}:" + com.valoser.futacha.shared.site.stableCompatHash(
+            com.valoser.futacha.shared.classic.watchWordKeys(classicWatchWordsForBoard(currentPreferences, board.key)).joinToString(",")
+        )
+        // A board whose catalog was not read, or whose matches were not saved, this time. Only the watch loop below sets
+        // it: it goes over every board with words that is not done yet, so also the ones the tab loop could not finish.
+        var watchMissed = false
         val currentBoards = boards()
         if (plan.checkUpdates || watchDue) {
             withContext(AppDispatchers.io) {
@@ -184,7 +207,7 @@ internal suspend fun runCompatForegroundRefreshLoop(
                     // The reply counts and the watch words are marked apart: a pass resumed with the watch due checks
                     // the words also on the boards whose counts were done before (re-audit L10).
                     val needCounts = !progress.isDone("tabs:$boardKey")
-                    val needWatch = watchDue && !progress.isDone("watch:$boardKey")
+                    val needWatch = watchDue && !progress.isDone(watchStep(board))
                     if (!needCounts && !needWatch) return@boardLoop
                     runSuspendCatchingPreservingCancellation { fetchCatalog(board, CatalogMode.Catalog) }
                         .onSuccess { catalog ->
@@ -206,7 +229,7 @@ internal suspend fun runCompatForegroundRefreshLoop(
                                 }
                             }
                             if (needWatch) {
-                                recordMatches(
+                                val saved = recordMatches(
                                     collectCompatWatchMatches(
                                         board = board,
                                         items = catalog,
@@ -215,21 +238,26 @@ internal suspend fun runCompatForegroundRefreshLoop(
                                         nowEpochMillis = now
                                     )
                                 )
-                                progress.markDone("watch:$boardKey")
+                                // Not saved: not done, so the watch loop below tries the board again in this tick and
+                                // counts the miss there.
+                                if (saved) progress.markDone(watchStep(board))
                             }
                             progress.markDone("tabs:$boardKey")
                         }
+                        // Not done: the board stays not done and is tried in the next pass.
+                        // A watched board not read here is tried again by the watch loop below, which counts the miss.
+                        .onFailure { com.valoser.futacha.shared.util.Logger.w("CompatForegroundRefresh", "catalog not read: ${it::class.simpleName}") }
                 }
                 // A watched board can have no open tabs. It still must be checked
                 // and added to the compatibility watcher's history page, but a
                 // board without applicable rules has nothing to match.
                 if (watchDue) {
                     toshiakiBoardsWithWatchWords(currentBoards, currentPreferences)
-                        .filterNot { board -> progress.isDone("watch:${board.key}") }
+                        .filterNot { board -> progress.isDone(watchStep(board)) }
                         .forEach { board ->
                             runSuspendCatchingPreservingCancellation { fetchCatalog(board, CatalogMode.New) }
                                 .onSuccess { catalog ->
-                                    recordMatches(
+                                    val saved = recordMatches(
                                         collectCompatWatchMatches(
                                             board = board,
                                             items = catalog,
@@ -238,15 +266,23 @@ internal suspend fun runCompatForegroundRefreshLoop(
                                             nowEpochMillis = now
                                         )
                                     )
-                                    progress.markDone("watch:${board.key}")
+                                    if (saved) progress.markDone(watchStep(board)) else watchMissed = true
+                                }
+                                // Not done: the board stays not done and is tried in the next pass.
+                                .onFailure {
+                                    watchMissed = true
+                                    com.valoser.futacha.shared.util.Logger.w("CompatForegroundRefresh", "watch catalog not read: ${it::class.simpleName}")
                                 }
                         }
                 }
             }
         }
-        // Publish only after the catalog walk and match recording have completed.
+        // Publish only after the catalog walk and match recording have completed, and only when every board was
+        // watched and its matches saved: a try that missed one (no network, a failed save) is not a watch done. The
+        // stored time stays "due" for the background work; this loop tries again one interval later.
         // Leaving the foreground mid-pass must not postpone the background watcher.
-        if (watchDue) persist("foreground watch timestamp") {
+        if (watchDue && watchMissed) progress.watchRetryAtMillis = now + CLASSIC_WATCH_INTERVAL_MILLIS
+        if (watchDue && !watchMissed) persist("foreground watch timestamp") {
             store.savePreference(CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE, stored)
         }
         // BackgroundThreadUpdateCheckAsyncTask also performs this stale existence
@@ -261,7 +297,7 @@ internal suspend fun runCompatForegroundRefreshLoop(
                     )
                 }.forEach { checkedTab ->
                     runSuspendCatchingPreservingCancellation {
-                        repository.probeThreadGone(checkedTab.originalUrl)
+                        repository.probeThread(checkedTab.originalUrl) == ThreadPresence.GONE
                     }
                         .onSuccess { isGone ->
                             progress.markDone("probe:${checkedTab.key}")
@@ -269,11 +305,16 @@ internal suspend fun runCompatForegroundRefreshLoop(
                                 // Write onto the current stored tab: a copy taken before
                                 // the probe would revert favourites/read counts changed
                                 // meanwhile and re-add a tab closed during the probe.
-                                store.updateTabIfPresent(checkedTab.key) { current ->
+                                when (store.updateTabIfPresent(checkedTab.key) { current ->
                                     toshiakiDeadTabUpdate(current, checkedTab)
+                                }) {
+                                    // Marked, alive or marked already, or closed meanwhile (it stays closed).
+                                    TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
                                 }
                             }
                         }
+                        // Not done: the tab stays not done and is probed in the next pass.
+                        .onFailure { com.valoser.futacha.shared.util.Logger.w("CompatForegroundRefresh", "thread not probed: ${it::class.simpleName}") }
                 }
             }
         }

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 
 /**
@@ -12,7 +14,7 @@ internal fun futaberGalleryTitle(count: Int): String = if (count == 1) "1 photo"
 
 /** V19: the caption's third line: the post's text lines joined by a space (an empty one adds nothing), the end cut with 「…」 by the Text. */
 internal fun futaberViewerBodyLine(messageHtml: String): String =
-    messageHtmlToPlainText(messageHtml).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+    messageHtmlToPlainText(postBodyHtmlFor(messageHtml, PostTextUse.LEAVES_THE_SCREEN)).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
 
 /**
  * C27・F15: the control of the viewer that saves the picture to a storage provider (Dropbox, Google Drive, ... through the

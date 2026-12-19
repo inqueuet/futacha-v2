@@ -10,7 +10,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -409,7 +409,7 @@ class GestureRecordTest {
                         onArchiveReportEnabledChanged = {},
                         onRefreshHistory = {},
                         savePreference = { key, value -> preferences = preferences + (key to value) },
-                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it) } },
+                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value) } },
                     ),
                     parts = com.valoser.futacha.shared.ui.ftutter.FtutterAppParts(
                         repository = repository,

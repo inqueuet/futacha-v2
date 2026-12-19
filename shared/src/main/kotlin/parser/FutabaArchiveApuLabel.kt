@@ -7,7 +7,7 @@ private const val FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN =
 private const val FUTABA_ARCHIVE_APU_VIEW_CLOSE_BRACKET_PATTERN =
     "(?:\\]|］|&#0*93;|&#x0*5d;|&rbrack;)"
 private val futabaLinkLabelTextRegex = Regex(
-    "(?i)$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\s*link\\s*" +
+    "(?iu)$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\p{IsWhite_Space}*link\\p{IsWhite_Space}*" +
         FUTABA_ARCHIVE_APU_VIEW_CLOSE_BRACKET_PATTERN,
 )
 // Preserve tags (especially href/src attributes) while removing visible labels.
@@ -18,24 +18,24 @@ private val futabaLinkLabelHtmlRegex = Regex(
 
 private val futabaArchiveApuViewSpanRegex = Regex(
     pattern =
-        "(?is)(<a\\b[^>]{0,1000}>\\s*((?:fu|f)\\d+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))" +
-            "\\s*</a\\s*>)\\s*<span\\b[^>]{0,1000}>\\s*" +
-            "$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\s*見る\\s*" +
-            "$FUTABA_ARCHIVE_APU_VIEW_CLOSE_BRACKET_PATTERN\\s*</span\\s*>",
+        "(?ius)(<a(?![A-Za-z0-9_])[^>]{0,1000}>\\p{IsWhite_Space}*((?:fu|f)\\p{Nd}+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))" +
+            "\\p{IsWhite_Space}*</a\\p{IsWhite_Space}*>)\\p{IsWhite_Space}*<span(?![A-Za-z0-9_])[^>]{0,1000}>\\p{IsWhite_Space}*" +
+            "$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\p{IsWhite_Space}*見る\\p{IsWhite_Space}*" +
+            "$FUTABA_ARCHIVE_APU_VIEW_CLOSE_BRACKET_PATTERN\\p{IsWhite_Space}*</span\\p{IsWhite_Space}*>",
 )
 private val futabaArchiveApuViewAdjacentRegex = Regex(
     pattern =
-        "(?i)((?:fu|f)\\d+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))" +
-            "(\\s*</a\\s*>)?\\s*" +
-            "$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\s*見る\\s*" +
+        "(?iu)((?:fu|f)\\p{Nd}+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))" +
+            "(\\p{IsWhite_Space}*</a\\p{IsWhite_Space}*>)?\\p{IsWhite_Space}*" +
+            "$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\p{IsWhite_Space}*見る\\p{IsWhite_Space}*" +
             "$FUTABA_ARCHIVE_APU_VIEW_CLOSE_BRACKET_PATTERN" +
-            "(?=\\s*(?:</a\\s*>|<br\\b[^>]*>|</?(?:font|span|blockquote|div|p|td)\\b[^>]*>|$))",
+            "(?=\\p{IsWhite_Space}*(?:</a\\p{IsWhite_Space}*>|<br(?![A-Za-z0-9_])[^>]*>|</?(?:font|span|blockquote|div|p|td)(?![A-Za-z0-9_])[^>]*>|$))",
 )
 private val futabaArchiveApuViewPlainTextRegex = Regex(
     pattern =
-        "(?i)((?:fu|f)\\d+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))\\s*" +
-            "$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\s*見る\\s*" +
-            "$FUTABA_ARCHIVE_APU_VIEW_CLOSE_BRACKET_PATTERN(?=\\s*(?:\\r?\\n|$))",
+        "(?iu)((?:fu|f)\\p{Nd}+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))\\p{IsWhite_Space}*" +
+            "$FUTABA_ARCHIVE_APU_VIEW_OPEN_BRACKET_PATTERN\\p{IsWhite_Space}*見る\\p{IsWhite_Space}*" +
+            "$FUTABA_ARCHIVE_APU_VIEW_CLOSE_BRACKET_PATTERN(?=\\p{IsWhite_Space}*(?:\\r?\\n|$))",
 )
 
 /**

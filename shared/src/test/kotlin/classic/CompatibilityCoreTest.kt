@@ -995,9 +995,9 @@ class CompatibilityCoreTest {
         val result = decodeCompatLegacyBackup(encoded)
 
         assertEquals("keyword", result.fileType)
-        assertEquals("https://may.2chan.net/b/", result.catalogWatchWords.single().boardUrl)
+        assertEquals(ClassicLegacyBoardScope.Board("https://may.2chan.net/b/"), result.catalogWatchWords.single().scope)
         assertEquals("watch word", result.catalogWatchWords.single().word)
-        assertEquals(null, result.catalogNgWords.single().boardUrl)
+        assertEquals(ClassicLegacyBoardScope.AllBoards, result.catalogNgWords.single().scope)
         assertEquals(setOf("header word", "body word", "board header"),
             (result.threadNgHeaders + result.threadNgWords).map { it.word }.toSet())
 

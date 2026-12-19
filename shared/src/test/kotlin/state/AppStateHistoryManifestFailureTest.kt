@@ -196,7 +196,7 @@ class AppStateHistoryManifestFailureTest {
         try {
             withTimeout(5_000) { files.readFailed.await() }
             assertNull(withTimeoutOrNull(200) { observation.await() }, "An unavailable read must not publish an empty snapshot")
-            store.prependOrReplaceHistoryEntry(entry("333"))
+            store.openNow(entry("333"))
             files.unreadable = emptySet()
             // A subsequent storage event must retry the read in the same subscription.
             storage.updateHistoryJson(" [] ")

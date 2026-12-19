@@ -3,7 +3,6 @@ package com.valoser.futacha
 import androidx.work.ListenableWorker
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ArchiveReportRetryLimitTest {
@@ -24,21 +23,13 @@ class ArchiveReportRetryLimitTest {
         assertEquals(ListenableWorker.Result.success(), archiveReportFinishRun(0) { false })
     }
 
-    @Test fun aRegistrationThatFailsIsSeenByTheRun() {
-        // A registration WorkManager could not store: its future ends with the failure.
-        val stored = object : com.google.common.util.concurrent.ListenableFuture<androidx.work.Operation.State.SUCCESS> {
-            override fun addListener(listener: Runnable, executor: java.util.concurrent.Executor) = executor.execute(listener)
-            override fun cancel(mayInterruptIfRunning: Boolean) = false
-            override fun isCancelled() = false
-            override fun isDone() = true
-            override fun get(): androidx.work.Operation.State.SUCCESS =
-                throw java.util.concurrent.ExecutionException(IllegalStateException("database full"))
-            override fun get(timeout: Long, unit: java.util.concurrent.TimeUnit) = get()
-        }
-        val operation = object : androidx.work.Operation {
-            override fun getState() = androidx.lifecycle.MutableLiveData<androidx.work.Operation.State>()
-            override fun getResult(): com.google.common.util.concurrent.ListenableFuture<androidx.work.Operation.State.SUCCESS> = stored
-        }
-        assertThrows(IllegalStateException::class.java) { runBlocking { awaitArchiveReportWorkRegistered(operation) } }
+    /**
+     * A run asked after reports were committed keeps a run waiting to start (it reads them), and follows one already
+     * running (it may have read the outbox for the last time) or one WorkManager did not tell about.
+     */
+    @Test fun aRunAlreadyRunningIsFollowedAndAWaitingOneKept() {
+        assertEquals(androidx.work.ExistingWorkPolicy.KEEP, archiveReportFollowPolicy(WorkRunning.NotRunning))
+        assertEquals(androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, archiveReportFollowPolicy(WorkRunning.Running))
+        assertEquals(androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, archiveReportFollowPolicy(WorkRunning.Unknown))
     }
 }

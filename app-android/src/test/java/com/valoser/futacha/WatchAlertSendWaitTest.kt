@@ -42,7 +42,7 @@ class WatchAlertSendWaitTest {
 
     @Test fun theWorkerWaitsForTheSendsItStarted() {
         val worker = java.io.File("src/main/java/com/valoser/futacha/HistoryRefreshWorker.kt").readText()
-        assertTrue(worker.contains("watchSyncManager.sendWatchAlert(newMatches)?.also(watchAlertSends::add)"))
+        assertTrue(worker.contains("watchSyncManager.sendWatchAlert(newMatches) { !notifier.hidesDetails() }?.also(watchAlertSends::add)"))
         assertTrue(worker.contains("awaitJobsBounded(watchAlertSends.toList(), WATCH_ALERT_SEND_WAIT_MILLIS)"))
     }
 }

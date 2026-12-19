@@ -32,8 +32,18 @@ import java.util.concurrent.ConcurrentHashMap
  * - **Nothing left behind**: copies of a write that fails before its record are removed at once; those a kill leaves
  *   are removed at the next start ([sweepUnrecordedChosenCopies]), records or none.
  * - **One at a time per document**: a write and a next-start check of the same document never overlap (each claims the
- *   document first; no lock is held across disk work), and the next start never removes the copies of a write in
- *   progress. A write first settles a record still owed to its document.
+ *   document first; no lock is held across disk work). A write first settles a record still owed to its document.
+ * - **Copies of a write in progress are never swept**: every id is claimed ([writing]) before its first copy is made, and
+ *   the sweep claims each id it would remove, then looks for its record again, so a write that starts while the sweep
+ *   lists finds its id taken or keeps it whole (the sweep took the ids to keep before it listed, and removed the copies
+ *   of a write that began in between).
+ * - **Another app's edit before the write**: just before the document is opened for writing, it is read again and must
+ *   still hold exactly the earlier content kept; otherwise it is never written (the same rule as after a failure).
+ *   Reading and opening cannot be one step on a provider, so an edit in that last moment is still possible.
+ * - **The record is read back whole or not at all**: its address and name round-trip exactly, a record that would not fit
+ *   is refused before the document is touched, and a record that cannot be read now is never taken for none (nor a list
+ *   of records that cannot be read for an empty one). A record not of this form is settled the safe way: its earlier
+ *   content rescued, the document never written.
  * - **Whole**: a document that could not be emptied first ("w" instead of "wt") could not be shrunk back either; it is
  *   written only when it was empty.
  * - **Told only when true**: removing the record is part of the write; a write whose record stays is told as failed.
@@ -51,18 +61,31 @@ interface ChosenDocument {
 /** [truncated] is false when the document could only be opened without being emptied first. */
 class ChosenDocumentOutput(val stream: OutputStream, val truncated: Boolean)
 
+/** [ChosenDocumentKeep.keep] found a copy under that id and part already; it made and changed nothing. */
+class KeptNameTakenException(name: String) : java.io.IOException("a kept copy is already at $name")
+
+/** Ids tried before a write gives up (each is the time and 64 random bits, so a second try is already rare). */
+private const val KEPT_ID_TRIES = 8
+
 /** Where the copies wait until the write is done (the app's own files). */
 interface ChosenDocumentKeep {
-    /** Copies [from] whole as [part] of [id]; the number of bytes. */
+    /**
+     * Copies [from] whole as [part] of [id]; the number of bytes. The copy's file is made only when none is there:
+     * [KeptNameTakenException] when one is (nothing is made or changed then), never a write over it.
+     */
     fun keep(id: String, part: String, from: InputStream): Long
 
     fun openKept(id: String, part: String): InputStream
 
-    /** Names the document whose copies [id] holds; written only once both copies are whole. */
-    fun record(id: String, documentKey: String, displayName: String)
+    /**
+     * Names the document whose copies [id] holds, and the grant bits this write added ([addedGrant], given back after a
+     * restart, and only those); written only once both copies are whole. Throws [ChosenRecordTooLongException] (nothing
+     * written) when it would not be read back whole.
+     */
+    fun record(id: String, documentKey: String, displayName: String, addedGrant: Int)
 
-    /** Every record with its age in milliseconds. */
-    fun records(): List<ChosenDocumentRecord>
+    /** Every record with its age in milliseconds, and those that cannot be read; throws when the list cannot be read. */
+    fun records(): ChosenDocumentRecords
 
     /** Copies the earlier content of [id] whole to a file of its own the person can find; throws when it could not. */
     fun rescue(id: String)
@@ -70,11 +93,35 @@ interface ChosenDocumentKeep {
     /** Removes the record first, then the copies. */
     fun drop(id: String)
 
-    /** Copies with no record (a process killed while copying), except those of [writing] (copies being made now). */
-    fun dropUnrecorded(writing: Set<String>)
+    /**
+     * Copies with no record (a process killed while copying). Each id is [claim]ed before its copies go (false: a write
+     * has it, it is left) and [release]d after; its record is looked for again once claimed.
+     */
+    fun dropUnrecorded(claim: (String) -> Boolean, release: (String) -> Unit)
 }
 
-class ChosenDocumentRecord(val id: String, val documentKey: String, val displayName: String, val ageMillis: Long)
+/** [addedGrant] is null for a record of an earlier version, which did not say: its grant is then never given back. */
+class ChosenDocumentRecord(val id: String, val documentKey: String, val displayName: String, val ageMillis: Long, val addedGrant: Int?)
+
+/** The records read, and the ids of those that could not be. */
+class ChosenDocumentRecords(val read: List<ChosenDocumentRecord>, val unreadable: List<UnreadableChosenRecord>)
+
+class UnreadableChosenRecord(val id: String, val why: UnreadableWhy)
+
+enum class UnreadableWhy {
+    /** It could not be read now (it may be later): nothing is decided from it. */
+    NotReadNow,
+
+    /** Read, but not of this form (cut, damaged, of an unknown version): its earlier content is rescued, the document never written. */
+    NotOurForm,
+}
+
+/** A record that would not be read back whole; the write is refused before the document is touched. */
+class ChosenRecordTooLongException(bytes: Int, max: Int) :
+    java.io.IOException("the write's record would be $bytes bytes, past $max: refused before the document was touched")
+
+/** The document changed (another app) after its earlier content was kept: it was not written. */
+class ChosenDocumentChangedException : java.io.IOException("ファイルが他のアプリで変更されたため、上書きしませんでした。")
 
 /** The steps, in order, for the tests' hooks. */
 enum class ChosenDocumentStep { SOURCE_OPENED, KEPT, RECORDED, OPENED, WRITTEN, CLOSED, DONE }
@@ -89,7 +136,7 @@ private const val PIECE = 64 * 1024
 /** Documents a write or a next-start check is working on now, in this process. */
 private val claimed = ConcurrentHashMap.newKeySet<String>()
 
-/** Records whose copies a write of this process is making now. */
+/** Ids claimed now: by a write making its copies, or by the sweep or a settle removing them. One claim per id. */
 private val writing = ConcurrentHashMap.newKeySet<String>()
 
 /** Another write or check of the same document is under way. */
@@ -105,23 +152,53 @@ suspend fun replaceChosenDocument(
     displayName: String,
     keep: ChosenDocumentKeep,
     source: () -> InputStream,
+    /** The grant bits this write's holding added ([GrantInHand.addedFlags]); 0 when it took none. Recorded, never guessed. */
+    addedGrant: Int,
     step: (ChosenDocumentStep) -> Unit = {},
+    /** A new id for the copies (tests give one that is taken); a time and 64 random bits. */
+    newId: () -> String = { "kept-${System.currentTimeMillis()}-${kotlin.random.Random.nextLong().toULong().toString(36)}" },
 ) {
     source().use { input ->
         step(ChosenDocumentStep.SOURCE_OPENED)
         if (!claimed.add(documentKey)) throw ChosenDocumentBusyException()
         try {
-            // A record still owed to this document (a write killed earlier) is settled first, by the next-start rules.
-            for (owed in keep.records()) if (owed.documentKey == documentKey) check(settle(document, keep, owed)) {
+            // A record still owed to this document (a write killed earlier) is settled first, by the next-start rules. One
+            // that cannot be read now may be this document's: the write waits for it (a list that cannot be read throws).
+            val owed = keep.records()
+            check(owed.unreadable.none { it.why == UnreadableWhy.NotReadNow }) { "an earlier write's record cannot be read now" }
+            for (record in owed.unreadable) settleNotOurForm(keep, record.id)
+            for (record in owed.read) if (record.documentKey == documentKey) check(settle(document, keep, record)) {
                 "an earlier write to this document is not settled yet"
             }
-            val id = "kept-${System.currentTimeMillis()}-${(0..Int.MAX_VALUE).random()}"
-            writing += id
+            // The id is only a hint (a time and random bits): its first copy is made only where none is, and a taken id
+            // is left as it is (its copies are another write's, never dropped here) for a new one.
+            var tries = 0
+            var id: String
+            while (true) {
+                id = newId()
+                // Claimed before its first copy: the sweep never removes copies of a claimed id.
+                if (!writing.add(id)) {
+                    if (++tries >= KEPT_ID_TRIES) throw KeptNameTakenException(id)
+                    continue
+                }
+                val taken = try {
+                    val _ = document.openRead().use { keep.keep(id, EARLIER, it) }
+                    false
+                } catch (taken: KeptNameTakenException) {
+                    writing -= id
+                    if (++tries >= KEPT_ID_TRIES) throw taken
+                    true
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+                    withContext(NonCancellable) { val _ = runCatching { keep.drop(id) } }
+                    writing -= id
+                    throw failure
+                }
+                if (!taken) break
+            }
             try {
-                val _ = document.openRead().use { keep.keep(id, EARLIER, it) }
                 val _ = keep.keep(id, NEW, input)
                 step(ChosenDocumentStep.KEPT)
-                keep.record(id, documentKey, displayName)
+                keep.record(id, documentKey, displayName, addedGrant)
             } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
                 // The document is not touched yet: what was copied (a full disk may stop it half way) goes at once.
                 withContext(NonCancellable) { val _ = runCatching { keep.drop(id) } }
@@ -130,7 +207,7 @@ suspend fun replaceChosenDocument(
                 writing -= id
             }
             step(ChosenDocumentStep.RECORDED)
-            writeRecorded(document, keep, ChosenDocumentRecord(id, documentKey, displayName, ageMillis = 0), step)
+            writeRecorded(document, keep, ChosenDocumentRecord(id, documentKey, displayName, ageMillis = 0, addedGrant), step)
         } finally {
             claimed.remove(documentKey)
         }
@@ -140,6 +217,8 @@ suspend fun replaceChosenDocument(
 private suspend fun writeRecorded(document: ChosenDocument, keep: ChosenDocumentKeep, record: ChosenDocumentRecord, step: (ChosenDocumentStep) -> Unit) {
     val id = record.id
     try {
+        // Another app's edit since the earlier content was kept: never written over (settled below as any failure).
+        if (!matchKept(document, keep, id, EARLIER).whole) throw ChosenDocumentChangedException()
         val output = document.openWrite()
         step(ChosenDocumentStep.OPENED)
         if (!output.truncated && keep.openKept(id, EARLIER).use { it.read() >= 0 }) {
@@ -226,26 +305,46 @@ private fun settle(document: ChosenDocument?, keep: ChosenDocumentKeep, record: 
 }
 
 /**
- * At start: settles every record a killed process left, by the next-start rules ([ChosenDocument]). [reopen] gives the
- * document of a key (null when it can no longer be opened). [settled] is told each key that no longer has a record. A
- * document a write of this process is working on is left to that write.
+ * A record not of this form: the document it named is not known, so it is never written; the earlier content is rescued
+ * (when there is one) and the record ends. Claimed by its id like a write's copies; left when a write has the id.
  */
-fun recoverChosenDocuments(keep: ChosenDocumentKeep, reopen: (String) -> ChosenDocument?, settled: (String) -> Unit = {}) {
+private fun settleNotOurForm(keep: ChosenDocumentKeep, id: String) {
+    if (!writing.add(id)) return
+    try {
+        val earlier = runCatching { keep.openKept(id, EARLIER).use { it.read() >= 0 } }.getOrDefault(false)
+        if (earlier) keep.rescue(id)
+        keep.drop(id)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        Logger.w(CHOSEN_DOCUMENT_TAG, "A record not of this form could not be settled yet: ${failure.message}")
+    } finally {
+        writing.remove(id)
+    }
+}
+
+/**
+ * At start: settles every record a killed process left, by the next-start rules ([ChosenDocument]). [reopen] gives the
+ * document of a key (null when it can no longer be opened). [settled] is told each record that no longer is there. A
+ * document a write of this process is working on is left to that write. Each record on its own: one that cannot be read
+ * now is left for the next start, and the others are settled. Throws when the list of records cannot be read.
+ */
+fun recoverChosenDocuments(keep: ChosenDocumentKeep, reopen: (String) -> ChosenDocument?, settled: (ChosenDocumentRecord) -> Unit = {}) {
     sweepUnrecordedChosenCopies(keep)
-    for (record in runCatching { keep.records() }.getOrDefault(emptyList())) {
+    val records = keep.records()
+    for (record in records.unreadable) if (record.why == UnreadableWhy.NotOurForm) settleNotOurForm(keep, record.id)
+    for (record in records.read) {
         if (!claimed.add(record.documentKey)) continue
         try {
-            if (settle(runCatching { reopen(record.documentKey) }.getOrNull(), keep, record)) settled(record.documentKey)
+            if (settle(runCatching { reopen(record.documentKey) }.getOrNull(), keep, record)) settled(record)
         } finally {
             claimed.remove(record.documentKey)
         }
     }
 }
 
-/** Removes copies no record names (a write killed before its record), except those a write is making now. */
+/** Removes copies no record names (a write killed before its record), never those of an id a write has claimed. */
 fun sweepUnrecordedChosenCopies(keep: ChosenDocumentKeep) {
     // Tried again at every start; copies left meanwhile only take room.
-    val _ = runCatching { keep.dropUnrecorded(writing.toSet()) }
+    val _ = runCatching { keep.dropUnrecorded(claim = { writing.add(it) }, release = { writing.remove(it) }) }
 }
 
 private const val CHOSEN_DOCUMENT_TAG = "ChosenDocument"

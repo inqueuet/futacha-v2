@@ -93,6 +93,26 @@ class SaveFaultSweepTest {
         }
     }
 
+    /**
+     * The sweep itself: a save that changed a file and then said it failed is caught (a step after a commit turned
+     * into the save's failure, as the MHT save's picture folders did).
+     */
+    @Test
+    fun aSaveThatChangedAFileAndSaidItFailedIsCaught() = runBlocking {
+        val caught = kotlin.test.assertFailsWith<AssertionError> {
+            sweepFileFaults(
+                setup = { fs -> fs.writeBytes("private/kept.bin", old).getOrThrow() },
+                // The file is written (the commit), then a step after it fails the save when it fails.
+                action = { fs ->
+                    fs.writeBytes("private/kept.bin", new).getOrThrow()
+                    val _ = fs.readBytes("private/kept.bin").getOrThrow()
+                },
+                check = { _, _, _, _ -> },
+            )
+        }
+        assertTrue("changed /data/private/kept.bin" in caught.message.orEmpty(), caught.message)
+    }
+
     @Test
     fun theHistoryIsTheOldOrTheNewAfterAnyFailure() = runBlocking {
         val json = Json { ignoreUnknownKeys = true }
@@ -109,6 +129,9 @@ class SaveFaultSweepTest {
                 assertTrue(ids == setOf("1", "2") || ids == setOf("3", "1"),
                     "with $failed the history read back as $ids (${read.exceptionOrNull()?.message}); ${fs.log.takeLast(3)}")
             },
+            // The entries are read only through the manifest, written last: a failed save's entries are not read as a
+            // history (the check above reads it back). An entry both lists keep is written over in place.
+            readOnlyOnceNamed = { "/history_store/entries/" in it },
         )
     }
 
@@ -118,18 +141,28 @@ class SaveFaultSweepTest {
      * font under a name.
      */
     @Test
-    fun theSharedFontIsTheOldOrTheNewAfterAnyFailure() = runBlocking {
+    fun theSharedFontIsTheOldOrTheNewAfterAnyFailure() = sharedFontSweep("new.otf")
+
+    /** The same, from old.ttf to new.ttf: the same extension, once the same file (font.ttf) replaced before the name. */
+    @Test
+    fun theSharedFontOfTheSameExtensionIsTheOldOrTheNewAfterAnyFailure() = sharedFontSweep("new.ttf")
+
+    private fun sharedFontSweep(newName: String) = runBlocking {
         var saved: String? = null
         val store = java.lang.reflect.Proxy.newProxyInstance(
             com.valoser.futacha.shared.classic.ClassicStore::class.java.classLoader,
             arrayOf(com.valoser.futacha.shared.classic.ClassicStore::class.java)
         ) { _, method, args ->
-            if (method.name == "savePreference") { saved = args[1] as String; Unit } else error(method.name)
+            when (method.name) {
+                "savePreference" -> { saved = args[1] as String; Unit }
+                "loadPreference" -> saved
+                else -> error(method.name)
+            }
         } as com.valoser.futacha.shared.classic.ClassicStore
         sweepFileFaults(
             setup = { fs -> saved = "old.ttf"; fs.writeBytes("private/compat_font/font.ttf", old).getOrThrow() },
             action = { fs ->
-                com.valoser.futacha.shared.ui.futaber.futaberSaveCustomFont(store, fs, ImageData(new, "new.otf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).getOrThrow()
+                com.valoser.futacha.shared.ui.futaber.futaberSaveCustomFont(store, fs, ImageData(new, newName), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).getOrThrow()
             },
             check = { fs, _, _, failed ->
                 // What every mode shows: the font file the saved name points to. A file of the other kind may be left
@@ -138,7 +171,7 @@ class SaveFaultSweepTest {
                 val loaded = com.valoser.futacha.shared.ui.toshiaki.sharedCustomFontFile(fs, saved.orEmpty())
                     ?.let { files[fs.resolveAbsolutePath(it)] }
                 val oldState = saved == "old.ttf" && loaded == old.toList()
-                val newState = saved == "new.otf" && loaded == new.toList()
+                val newState = saved == newName && loaded == new.toList()
                 assertTrue(oldState || newState, "with $failed: name $saved, files ${files.mapValues { it.value.size }}; ${fs.log}")
                 assertTrue(files.values.all { it == old.toList() || it == new.toList() }, "with $failed a cut font: ${files.keys}")
             },
@@ -171,9 +204,27 @@ class SaveFaultSweepTest {
                     fs.saveThread("123456", 150L)
                     outside = fs.snapshot().entries.first { it.key.endsWith("123456.mht") }.value.toByteArray()
                     com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary(fs, fake.http).import(outside, "outside.mht", 200L).getOrThrow()
+                    // Opened once: the viewer's picture folder is there, which the save removes after its commit.
+                    val library = com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary(fs, fake.http)
+                    library.open(library.list().first { it.fileName.endsWith("324989.mht") }).getOrThrow()
+                },
+                // The save alone: a save that said it failed changed nothing (the sweep's own check), also when a step
+                // after its file was in place (a cache folder, the last progress) failed.
+                action = { fs -> fs.saveThread("324989", 300L) },
+                check = { fs, before, good, failed ->
+                    val after = fs.snapshot()
+                    assertNothingLost(after, before, good, failed) { path -> path.contains(".partial-") }
+                },
+            )
+            sweepFileFaults(
+                setup = { fs ->
+                    fs.saveThread("324989", 100L)
+                    fs.saveThread("123456", 150L)
+                    outside = fs.snapshot().entries.first { it.key.endsWith("123456.mht") }.value.toByteArray()
+                    com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary(fs, fake.http).import(outside, "outside.mht", 200L).getOrThrow()
+                    fs.saveThread("324989", 300L)
                 },
                 action = { fs ->
-                    fs.saveThread("324989", 300L)
                     com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary(fs, fake.http).import(outside, "outside.mht", 400L).getOrThrow()
                 },
                 check = { fs, before, good, failed ->

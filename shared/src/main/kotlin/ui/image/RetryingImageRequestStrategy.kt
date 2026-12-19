@@ -1,6 +1,7 @@
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha.shared.ui.image
 
+import com.valoser.futacha.shared.network.http.retryAfterMillis
 import coil3.fetch.FetchResult
 import coil3.network.ConcurrentRequestStrategy
 import coil3.network.DeDupeConcurrentRequestStrategy
@@ -25,8 +26,11 @@ internal class RetryingImageRequestStrategy(
     private val skipOfflineWait: () -> Boolean = { false },
     private val offlineGraceMillis: Long = OFFLINE_GRACE_MILLIS,
     private val waitBeforeRetry: suspend (Int, Throwable) -> Unit = { retry, failure ->
-        val serverDelay = (failure as? HttpException)?.response?.headers?.get("Retry-After")
-            ?.toLongOrNull()?.coerceIn(0, 90)?.times(1000)
+        val serverDelay = retryAfterMillis(
+            (failure as? HttpException)?.response?.headers?.get("Retry-After"),
+            kotlin.time.Clock.System.now().toEpochMilliseconds(),
+            capMillis = 90_000,
+        )
         delay(maxOf(serverDelay ?: 0, (1000L shl retry) + Random.nextLong(1000)))
     },
 ) : ConcurrentRequestStrategy {

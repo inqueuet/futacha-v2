@@ -71,11 +71,59 @@ data class SavedThreadMetadata(
     val isTruncated: Boolean = false,  // パーサ上限などで本文が一部のみかどうか
     val truncationReason: String? = null,
     val version: Int = 1,             // メタデータバージョン（将来の互換性）
-    val isHtmlMissing: Boolean = false
+    val isHtmlMissing: Boolean = false,
+    /**
+     * What the save got of the pictures and videos it wanted, as the save itself reported it. The index rebuilt from
+     * this file gives the same status and counts as the save did. Null in a save written before it was kept, and in the
+     * first write of a save still under way: the rebuild then counts from the posts.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val mediaOutcome: SavedMediaOutcome? = null,
+    /**
+     * The fingerprint of the posts this save holds (`threadContentFingerprint`): the history refresh saves again when
+     * the page no longer matches it, a reply count alone missing a deletion or a replaced body. Null before it was kept
+     * and in the first write of a save under way: the next refresh with the same count then saves once more.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val contentFingerprint: String? = null
 )
+
+/** What one save got of the files it wanted (distinct by address and kind, as the save plans them). */
+@Serializable
+data class SavedMediaOutcome(
+    val imageCount: Int,
+    val videoCount: Int,
+    val downloadFailureCount: Int,
+    val skippedMediaCount: Int,
+    val totalMediaCount: Int,
+    val goneFailureCount: Int
+) {
+    val incompleteMediaCount: Int get() = downloadFailureCount + skippedMediaCount
+
+    /**
+     * The save's status from what it got: the one rule for the save's own answer and for the index rebuilt from its
+     * metadata (the rebuild used to count only the posts whose first file failed).
+     */
+    fun status(isContentTruncated: Boolean, isHtmlMissing: Boolean): SaveStatus {
+        if (isHtmlMissing) return SaveStatus.PARTIAL
+        val media = when {
+            incompleteMediaCount <= 0 -> if (isContentTruncated) SaveStatus.PARTIAL else SaveStatus.COMPLETED
+            incompleteMediaCount < totalMediaCount -> SaveStatus.PARTIAL
+            else -> SaveStatus.FAILED
+        }
+        // A fallen thread's posts are saved even when none of its pictures could be fetched any more.
+        // Only when every failed picture is gone from the server (404/410): other failures (a write error) stay FAILED.
+        // This does not need the raw HTML, so it is the same with that setting on or off.
+        return if (media == SaveStatus.FAILED && downloadFailureCount > 0 && goneFailureCount == downloadFailureCount) SaveStatus.PARTIAL else media
+    }
+}
 
 /**
  * 保存済み投稿
+ *
+ * Every field of [Post] the screen reads is kept (the poster's ID, the 削除 and 隔離 marks, the mail field, あいもげ's
+ * number and id, the first file's details); `SavedPostRoundTripTest` fails when [Post] gains a field this leaves out.
+ * The new fields are never written when empty, so an older save reads as before.
  */
 @Serializable
 data class SavedPost(
@@ -94,7 +142,19 @@ data class SavedPost(
     val downloadSuccess: Boolean = true, // ダウンロード成功フラグ
     /** あいもげ: the 2nd and 3rd files (the first stays in the fields above). Never written when empty. */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val extraAttachments: List<SavedAttachment> = emptyList()
+    val extraAttachments: List<SavedAttachment> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val posterId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val isDeleted: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val isIsolated: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val mail: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val saidaneLabel: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val thumbnailWidth: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val thumbnailHeight: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val imageFileSizeBytes: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val siteUuid: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val displayNumber: Int? = null,
+    /** あいもげ: the first file's own details (its size, type, dimensions); its addresses are the fields above. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val firstAttachmentDetails: SavedAttachmentDetails? = null
 )
 
 internal fun SavedPost.localHistoryThumbnailPath(boardUrl: String): String? =
@@ -112,8 +172,28 @@ data class SavedAttachment(
     val originalUrl: String,
     val localPath: String? = null,
     val originalThumbnailUrl: String? = null,
-    val localThumbnailPath: String? = null
+    val localThumbnailPath: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val details: SavedAttachmentDetails? = null
 )
+
+/** What a post's file said of itself besides its addresses ([PostAttachment]'s other fields). */
+@Serializable
+data class SavedAttachmentDetails(
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val width: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val height: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val thumbnailWidth: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val thumbnailHeight: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val sizeBytes: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val mimeType: String? = null
+)
+
+internal fun PostAttachment.savedDetails(): SavedAttachmentDetails? =
+    SavedAttachmentDetails(width, height, thumbnailWidth, thumbnailHeight, sizeBytes, mimeType)
+        .takeUnless { it == SavedAttachmentDetails() }
+
+internal fun SavedAttachmentDetails?.onto(attachment: PostAttachment): PostAttachment = if (this == null) attachment else
+    attachment.copy(width = width, height = height, thumbnailWidth = thumbnailWidth, thumbnailHeight = thumbnailHeight,
+        sizeBytes = sizeBytes, mimeType = mimeType)
 
 /**
  * 保存済みスレッドのインデックス（index.json）

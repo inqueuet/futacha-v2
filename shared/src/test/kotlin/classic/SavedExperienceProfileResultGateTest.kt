@@ -1,9 +1,12 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.mode.launchThroughResultGate
+import com.valoser.futacha.shared.mode.ResultLaunch
 import androidx.compose.runtime.mutableStateOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.mode.ExperienceProfileSessionToken
 import com.valoser.futacha.shared.mode.ExperienceProfileUiController
@@ -24,7 +27,7 @@ class SavedExperienceProfileResultGateTest {
     fun resultAfterProcessRecreationIsDeliveredFromTheSavedToken() {
         val beforeDeath = SavedExperienceProfileResultGate(mutableStateOf(null))
         val saved = mutableStateOf<String?>(null)
-        SavedExperienceProfileResultGate(saved).markLaunched(controller)
+        assertTrue(SavedExperienceProfileResultGate(saved).markLaunched(controller))
 
         // The previous in-memory gate starts empty after recreation and dropped the result.
         assertNull(beforeDeath.consumeIfCurrent(controller))
@@ -41,7 +44,7 @@ class SavedExperienceProfileResultGateTest {
     @Test
     fun restoredTokenIsStillRejectedAfterAProfileChange() {
         val saved = mutableStateOf<String?>(null)
-        SavedExperienceProfileResultGate(saved).markLaunched(controller)
+        assertTrue(SavedExperienceProfileResultGate(saved).markLaunched(controller))
 
         val restored = SavedExperienceProfileResultGate(mutableStateOf(saved.value))
 
@@ -52,7 +55,7 @@ class SavedExperienceProfileResultGateTest {
     fun clearedOrMalformedTokensAuthorizeNothing() {
         val state = mutableStateOf<String?>(null)
         val gate = SavedExperienceProfileResultGate(state)
-        gate.markLaunched(controller)
+        assertTrue(gate.markLaunched(controller))
         gate.clear()
         assertNull(gate.consumeIfCurrent(controller))
 
@@ -65,5 +68,50 @@ class SavedExperienceProfileResultGateTest {
                 encodeExperienceProfileSessionToken(ExperienceProfileSessionToken(ExperienceProfile.FUTACHA, 3L))
             )
         )
+    }
+
+    @Test
+    fun aSecondLaunchWhileOneIsWaitedForIsRefusedAndKeepsTheFirst() {
+        val token = mutableStateOf<String?>(null)
+        val purpose = mutableStateOf<String?>(null)
+        val gate = SavedExperienceProfileResultGate(token, purpose)
+        assertEquals(ResultLaunch.STARTED, launchThroughResultGate(gate, controller, "first") { })
+        val firstToken = token.value
+        var launchedAgain = false
+        assertEquals(ResultLaunch.ALREADY_WAITING, launchThroughResultGate(gate, controller.copy(sessionGeneration = 13L), "second") { launchedAgain = true })
+        assertEquals(false, launchedAgain, "the other app is not started again")
+        assertEquals(firstToken, token.value)
+        assertEquals("first", gate.purpose())
+        // A second launch that throws does not take the first one's token away either.
+        assertEquals(ResultLaunch.ALREADY_WAITING, launchThroughResultGate(gate, controller, "third") { error("never runs") })
+        assertEquals("first", gate.purpose())
+        assertEquals(ExperienceProfileSessionToken(ExperienceProfile.TOSHIAKI_COMPAT, 12L), gate.consumeIfCurrent(controller))
+        // Answered once: the next launch starts.
+        assertEquals(ResultLaunch.STARTED, launchThroughResultGate(gate, controller, "fourth") { })
+    }
+
+    @Test
+    fun thePurposeComesBackToAScreenMadeAgain() {
+        val token = mutableStateOf<String?>(null)
+        val purpose = mutableStateOf<String?>(null)
+        assertEquals(ResultLaunch.STARTED, launchThroughResultGate(SavedExperienceProfileResultGate(token, purpose), controller, "font:7") { })
+        // The screen is made again from saved state: only the saved values carry over.
+        val restored = SavedExperienceProfileResultGate(mutableStateOf(token.value), mutableStateOf(purpose.value))
+        assertTrue(restored.waiting())
+        assertEquals("font:7", restored.purpose())
+        assertEquals(ExperienceProfileSessionToken(ExperienceProfile.TOSHIAKI_COMPAT, 12L), restored.consumeIfCurrent(controller))
+        assertNull(restored.purpose())
+    }
+
+    @Test
+    fun aLaunchThatThrowsLeavesNothingWaited() {
+        val token = mutableStateOf<String?>(null)
+        val purpose = mutableStateOf<String?>(null)
+        val gate = SavedExperienceProfileResultGate(token, purpose)
+        val thrown = runCatching { launchThroughResultGate(gate, controller, "x") { throw SecurityException("refused") } }
+        assertTrue(thrown.exceptionOrNull() is SecurityException)
+        assertNull(token.value)
+        assertNull(purpose.value)
+        assertEquals(ResultLaunch.STARTED, launchThroughResultGate(gate, controller, "y") { })
     }
 }

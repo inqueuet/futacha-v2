@@ -8,7 +8,8 @@ import com.valoser.futacha.shared.network.aimoge.aimogeMessageHtml
 import com.valoser.futacha.shared.ui.board.AimogeDecoration
 import com.valoser.futacha.shared.ui.board.AimogeDecorationKind.DICE
 import com.valoser.futacha.shared.ui.board.AimogeDecorationKind.SPOILER
-import com.valoser.futacha.shared.ui.board.aimogeHtmlForSpeech
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.ui.board.aimogeLineDecorations
 import com.valoser.futacha.shared.ui.board.aimogeSpoilerAt
 import com.valoser.futacha.shared.ui.board.aimogeTextDecorations
@@ -67,8 +68,8 @@ class AimogeBodyDecorationsTest {
         val shown = plain.withAimogeDecorations(decorations, toggleAimogeSpoiler(emptySet(), 0), Color.Black)
         assertEquals(null, shown.spanStyles.firstOrNull { it.start == 13 })
         assertEquals(emptySet(), toggleAimogeSpoiler(setOf(0), 0))
-        assertEquals("dice1d6=4\n答えはです", messageHtmlToPlainText(aimogeHtmlForSpeech(html)))
-        assertEquals("<b>x</b>", aimogeHtmlForSpeech("<b>x</b>"))
+        assertEquals("dice1d6=4\n答えはです", messageHtmlToPlainText(postBodyHtmlFor(html, PostTextUse.SPOKEN)))
+        assertEquals("<b>x</b>", postBodyHtmlFor("<b>x</b>", PostTextUse.SPOKEN))
     }
 
     @Test fun whenTheShownTextDiffersTheSpoilerStillCoversTheHiddenWordsAndDiceIsNotMisplaced() {

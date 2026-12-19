@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.ScaledTabCell
+import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -32,6 +34,10 @@ import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 import com.valoser.futacha.shared.classic.futaber.futaberShownReplyCount
 
 private const val FUTABER_TAB_STRIP_MAX_VISIBLE = 3
+
+/** How many tabs share the width: three at the standard size, fewer as they grow (never none). */
+internal fun futaberTabStripVisible(scale: TabStripScale): Int =
+    kotlin.math.round(FUTABER_TAB_STRIP_MAX_VISIBLE / scale.factor).toInt().coerceAtLeast(1)
 internal const val FUTABER_TAB_STRIP_HEIGHT_DP = 44
 
 /**
@@ -45,15 +51,17 @@ internal fun FutaberTabStrip(
     tabs: List<FutaberTabView>,
     current: FutaberTabKey?,
     onOpen: (FutaberTabView) -> Unit,
+    /** タブの大きさ: the strip drawn at this size as a whole; fewer tabs share the width when it is larger. */
+    scale: TabStripScale,
     onLongPress: (FutaberTabView) -> Unit = {}
 ) {
     if (tabs.isEmpty()) return
     val colors = LocalFutaberColors.current
     val haptic = rememberFutaberLongPressHaptic()
-    Column(Modifier.fillMaxWidth().background(colors.bar).testTag("futaber-tab-strip")) {
+    ScaledTabCell(scale, systemFontScale = true) { Column(Modifier.fillMaxWidth().background(colors.bar).testTag("futaber-tab-strip")) {
         HorizontalDivider(color = colors.barSeparator, thickness = 0.5.dp)
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = FUTABER_TAB_STRIP_HEIGHT_DP.dp)) {
-            val tabWidth = maxWidth / minOf(tabs.size, FUTABER_TAB_STRIP_MAX_VISIBLE)
+            val tabWidth = maxWidth / minOf(tabs.size, futaberTabStripVisible(scale))
             LazyRow {
                 itemsIndexed(tabs, key = { _, tab -> "${tab.key.boardId}:${tab.key.threadId}" }) { index, tab ->
                     val selected = tab.key == current
@@ -105,7 +113,7 @@ internal fun FutaberTabStrip(
                 }
             }
         }
-    }
+    } }
 }
 
 /**

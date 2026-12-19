@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.replaceStoredFileOrThrow
 import com.valoser.futacha.shared.util.readTextWithin
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.valoser.futacha.shared.state.room.MigrationStamp
@@ -127,7 +128,7 @@ class PreRoomCleanup(
         val number = if (hasState) MigrationStamp.read(db)?.creationNumber else null
         if (!done && number != null) {
             check(preRoomDirectory.isDirectory || preRoomDirectory.mkdirs()) { "could not make ${preRoomDirectory.name}" }
-            File(preRoomDirectory, "$ERASED_PREFIX$number").writeText(nowMillis().toString())
+            replaceStoredFileOrThrow(File(preRoomDirectory, "$ERASED_PREFIX$number"), nowMillis().toString().encodeToByteArray()) { "could not mark pre-room erased" }
         }
     }
 

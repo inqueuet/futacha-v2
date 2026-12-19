@@ -139,6 +139,8 @@ internal fun rememberFutachaObservedRuntimeState(
         isAiPostFilterEnabled = isAiPostFilterEnabled,
         isThreadScreenVisible = isThreadScreenVisible
     )
+    // The repeated check binds the AI service: it waits while the app is not shown (it went on in the background).
+    val aiScreenShown = com.valoser.futacha.shared.ui.rememberScreenShown()
     val aiAvailability by produceState(
         initialValue = AiAvailability(
             isAvailable = false,
@@ -178,6 +180,7 @@ internal fun rememberFutachaObservedRuntimeState(
         refreshAvailability()
         while (shouldContinuouslyRefreshAiAvailability) {
             delay(AI_AVAILABILITY_REFRESH_INTERVAL_MILLIS)
+            aiScreenShown.awaitShown()
             refreshAvailability()
         }
     }
@@ -252,7 +255,7 @@ internal fun rememberFutachaObservedRuntimeState(
     val preferredFileManagerFlow = remember(stateStore) { stateStore.getPreferredFileManager() }
     val preferredFileManager by preferredFileManagerFlow.collectAsStateWithLifecycle(initialValue = null)
     val appVersion = remember(versionChecker) {
-        versionChecker?.getCurrentVersion() ?: "1.0"
+        versionChecker?.currentVersion ?: "1.0"
     }
     val resolvedManualSaveDirectory by produceState<String?>(
         initialValue = null,

@@ -26,7 +26,7 @@ class VoiceDownloadLifecycleTest {
                 override val available = true
                 override val unavailableReason = ""
                 override fun directory() = root
-                override fun availableBytes() = Long.MAX_VALUE
+                override fun availableBytes(required: Long) = Long.MAX_VALUE
                 override fun createNative(pack: VoicePack): VoiceNativeSession = error("no native model")
                 override fun createPlayer(): VoicePcmPlayer = error("no audio")
             }

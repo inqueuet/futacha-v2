@@ -106,6 +106,8 @@ internal fun ToshiakiDismissibleDrawerRow(
             phase = ToshiakiDrawerSwipePhase.IDLE
         }
     }
+    // A gesture outlives a composition: it calls the newest animateBack, not the one of its first composition.
+    val latestAnimateBack by androidx.compose.runtime.rememberUpdatedState { animateBack() }
 
     fun animateDismiss(direction: Float) {
         if (phase == ToshiakiDrawerSwipePhase.DISMISSING || phase == ToshiakiDrawerSwipePhase.COLLAPSING) return
@@ -132,6 +134,8 @@ internal fun ToshiakiDismissibleDrawerRow(
             latestOnDismissed()
         }
     }
+    // A gesture outlives a composition: it calls the newest animateDismiss, not the one of its first composition.
+    val latestAnimateDismiss by androidx.compose.runtime.rememberUpdatedState { direction: Float -> animateDismiss(direction) }
 
     val currentTranslationX = translationX
     val currentSwipeAlpha = swipeAlpha
@@ -146,7 +150,7 @@ internal fun ToshiakiDismissibleDrawerRow(
         }
         .toshiakiDrawerAnimatedHeight(collapseFraction)
         .clipToBounds()
-        .pointerInput(itemKey, rowWidthPx) {
+        .pointerInput(itemKey, rowWidthPx, touchSlopPx, minFlingVelocityPx, maxFlingVelocityPx) {
             detectCompatDrawerHorizontalDragGestures(
                 touchSlopPx = touchSlopPx,
                 allowRightSwipeOnly = allowRightSwipeOnly,
@@ -191,13 +195,13 @@ internal fun ToshiakiDismissibleDrawerRow(
                         swiping = true
                     )
                     if (shouldDismiss && rawDistancePx != 0f) {
-                        animateDismiss(rawDistancePx.sign)
+                        latestAnimateDismiss(rawDistancePx.sign)
                     } else {
-                        animateBack()
+                        latestAnimateBack()
                     }
                 },
                 onDragCancel = {
-                    if (phase == ToshiakiDrawerSwipePhase.DRAGGING) animateBack()
+                    if (phase == ToshiakiDrawerSwipePhase.DRAGGING) latestAnimateBack()
                 }
             )
         }

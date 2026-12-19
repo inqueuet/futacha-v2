@@ -55,7 +55,7 @@ fun parseServerSetCookieHeader(cookiesHeader: String): Cookie {
     )
 }
 
-private val clientCookieHeaderPattern = """(^|;)\s*([^;=\{\}\s]+)\s*(=\s*("[^"]*"|[^;]*))?""".toRegex()
+private val clientCookieHeaderPattern = """(^|;)\p{IsWhite_Space}*([^;=\{\}\p{IsWhite_Space}]+)\p{IsWhite_Space}*(=\p{IsWhite_Space}*("[^"]*"|[^;]*))?""".toRegex()
 
 private fun clientCookies(cookiesHeader: String): Sequence<Pair<String, String>> =
     clientCookieHeaderPattern.findAll(cookiesHeader)
@@ -132,8 +132,11 @@ private val HTTP_DATE_FORMATS = listOf(
     "*** MMM d YYYY hh:mm:ss zzz",
 )
 
-/** An HTTP date (Retry-After, Expires); throws when no known format fits. */
-fun String.fromHttpToGmtDate(): GMTDate = with(trim()) {
+/**
+ * An HTTP date in a cookie's Expires, read leniently as Ktor did (a day past its month rolls over); throws when no known
+ * format fits. Never for a wait: Retry-After is read by the strict `httpDateMillis` (`RetryAfterArchitectureTest`).
+ */
+internal fun String.fromHttpToGmtDate(): GMTDate = with(trim()) {
     // As before, the patterns read the string as given (not trimmed); only the message uses the trimmed text.
     for (format in HTTP_DATE_FORMATS) {
         parseWithPattern(format, this@fromHttpToGmtDate)?.let { return it }

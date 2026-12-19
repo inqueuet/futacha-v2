@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.network.http
 
+import com.valoser.futacha.shared.util.cutText
+
 /**
  * Phase 14 11-D1c: a media type's type and subtype, read as Ktor 3.6.2's `ContentType.parse` read them (the last
  * comma-separated item of the header value; blank or `*` is any; type and subtype trimmed; a space or an extra slash
@@ -12,15 +14,23 @@ package com.valoser.futacha.shared.network.http
 class MimeType private constructor(val type: String, val subtype: String) {
     override fun toString(): String = "$type/$subtype"
 
-    /** Ktor's ContentType equality: type and subtype compared without case. */
-    override fun equals(other: kotlin.Any?): Boolean =
-        other is MimeType && type.equals(other.type, ignoreCase = true) && subtype.equals(other.subtype, ignoreCase = true)
+    /**
+     * Type and subtype with only A–Z folded to a–z: the one key [equals], [hashCode] and [matches] all compare. Ktor
+     * compared with `equals(ignoreCase = true)`, which also folds letters outside ASCII (`ımage` equalled `IMAGE`), while
+     * its hash folded them otherwise: two equal types could hash apart. Media type names are ASCII (RFC 9110 tokens), so
+     * a name with other letters is kept as it is and equals only itself.
+     */
+    private val typeKey = type.asciiLowercase()
+    private val subtypeKey = subtype.asciiLowercase()
 
-    override fun hashCode(): Int = 31 * type.lowercase().hashCode() + subtype.lowercase().hashCode()
+    /** Ktor's ContentType equality for ASCII names: type and subtype compared without case. */
+    override fun equals(other: kotlin.Any?): Boolean =
+        other is MimeType && typeKey == other.typeKey && subtypeKey == other.subtypeKey
+
+    override fun hashCode(): Int = 31 * typeKey.hashCode() + subtypeKey.hashCode()
 
     fun matches(pattern: MimeType): Boolean =
-        (pattern.type == "*" || pattern.type.equals(type, ignoreCase = true)) &&
-            (pattern.subtype == "*" || pattern.subtype.equals(subtype, ignoreCase = true))
+        (pattern.type == "*" || pattern.typeKey == typeKey) && (pattern.subtype == "*" || pattern.subtypeKey == subtypeKey)
 
     companion object {
         val Any = MimeType("*", "*")
@@ -39,7 +49,7 @@ class MimeType private constructor(val type: String, val subtype: String) {
                 if (parts.trim() == "*") return Any
                 throw BadContentTypeFormatException(value)
             }
-            val type = parts.take(slash).trim()
+            val type = parts.cutText(slash).trim()
             val subtype = parts.substring(slash + 1).trim()
             if (type.isEmpty() || ' ' in type || ' ' in subtype || subtype.isEmpty() || '/' in subtype) throw BadContentTypeFormatException(value)
             return MimeType(type, subtype)
@@ -120,3 +130,7 @@ class MimeType private constructor(val type: String, val subtype: String) {
 
 /** A media type that does not read as `type/subtype` (Ktor's exception of the same name and message). */
 class BadContentTypeFormatException(value: String) : Exception("Bad Content-Type format: $value")
+
+/** Only `A`–`Z` lowered: no other letter is folded (no locale, no Unicode case rules). */
+private fun String.asciiLowercase(): String =
+    if (none { it in 'A'..'Z' }) this else String(CharArray(length) { i -> this[i].let { c -> if (c in 'A'..'Z') c + ('a' - 'A') else c } })

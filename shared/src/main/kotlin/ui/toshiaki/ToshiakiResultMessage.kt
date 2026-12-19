@@ -31,8 +31,13 @@ internal class ToshiakiResultMessageState {
     var action: ToshiakiSaveResultAction? by mutableStateOf(null)
         private set
 
+    /** The number of shows so far, also of the same text: the notice's time is keyed by it. */
+    var shows: Long by androidx.compose.runtime.mutableLongStateOf(0L)
+        private set
+
     fun show(text: String?, action: ToshiakiSaveResultAction? = null) {
         this.text = text
+        shows += 1
         this.action = action?.takeIf { text != null }
     }
 

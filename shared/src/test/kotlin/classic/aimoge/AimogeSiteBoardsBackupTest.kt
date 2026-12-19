@@ -27,13 +27,15 @@ class AimogeSiteBoardsBackupTest {
     private val fBoard = ClassicBoard(compatBoardKey(fUrl), "may", fUrl, "${fUrl}futaba.php", 0)
     private val aBoard = ClassicBoard(compatBoardKey(aUrl), "あいもげ", aUrl, aUrl, 1)
     private val aThread = "${aUrl}thread/0193b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e0f"
+    /** A row's thread number is its thread's: the あいもげ UUID, or the Futaba number. */
+    private fun threadIdOf(url: String) = if ("/thread/" in url) url.substringAfter("/thread/") else url.substringAfterLast("/res/").removeSuffix(".htm")
     private val fThread = "${fUrl}res/123.htm"
     private fun tab(url: String, board: ClassicBoard) = ClassicTab(
         key = compatTabKey(url), canonicalUrl = url, originalUrl = url, boardKey = board.key, boardName = board.name,
-        threadNo = "1", title = "t", insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L
+        threadNo = threadIdOf(url), title = "t", insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L
     )
     private fun history(url: String, board: ClassicBoard) = ClassicHistoryEntry(
-        canonicalUrl = url, originalUrl = url, boardKey = board.key, boardName = board.name, threadNo = "1", title = "t",
+        canonicalUrl = url, originalUrl = url, boardKey = board.key, boardName = board.name, threadNo = threadIdOf(url), title = "t",
         contentUpdatedAtEpochMillis = 1L
     )
     private fun rule(id: String, scope: String) = ClassicNgRule(id, ClassicNgKind.CATALOG_WORD, scope, "w", 1L)

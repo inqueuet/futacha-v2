@@ -80,7 +80,7 @@ class FutachaDraftPersistenceTest {
 
     @Test
     fun nothingIsWrittenWhileTheTabOrTheBoardIsNotInTheStore() = withStore { store, fs, directory ->
-        val session = FutachaDraftSession()
+        val session = FutachaDraftSession().apply { storedDraftRead = true }
         val fields = FutachaDraftFields(comment = "本文", image = ImageData(byteArrayOf(1, 2, 3), "a.png"))
         assertEquals(FutachaDraftWrite.NoOwner, persistFutachaDraft(store, fs, FutachaDraftOwner.Reply(tabKey), fields, session))
         assertEquals(FutachaDraftWrite.NoOwner, persistFutachaDraft(store, fs, FutachaDraftOwner.Build(boardKey), fields, session))
@@ -94,7 +94,7 @@ class FutachaDraftPersistenceTest {
         openTab(store)
         val owner = FutachaDraftOwner.Reply(tabKey)
         val picture = ImageData(byteArrayOf(9, 8, 7), "photo.png", isHandwriting = true)
-        val session = FutachaDraftSession()
+        val session = FutachaDraftSession().apply { storedDraftRead = true }
         val fields = FutachaDraftFields("としあき", "sage", "題", "本文", picture)
         assertEquals(FutachaDraftWrite.Saved, persistFutachaDraft(store, fs, owner, fields, session, nowEpochMillis = 5L))
         val stored = assertNotNull(store.loadDraft(tabKey))
@@ -107,7 +107,7 @@ class FutachaDraftPersistenceTest {
         assertEquals(1, attachmentFiles(directory).size)
 
         // Another screen (a fresh session) restores the text and the picture.
-        val reopened = FutachaDraftSession()
+        val reopened = FutachaDraftSession().apply { storedDraftRead = true }
         val restored = assertNotNull(loadFutachaDraft(store, fs, owner, reopened))
         assertEquals("本文2", restored.fields.comment)
         assertEquals(listOf<Byte>(9, 8, 7), restored.fields.image?.bytes?.toList())
@@ -129,12 +129,12 @@ class FutachaDraftPersistenceTest {
         openTab(store)
         store.saveDraft(ClassicReplyDraft(tabKey, comment = "としあき側", deleteKey = "own", updatedAtEpochMillis = 1L))
         val owner = FutachaDraftOwner.Reply(tabKey)
-        val session = FutachaDraftSession()
+        val session = FutachaDraftSession().apply { storedDraftRead = true }
         assertEquals("としあき側", loadFutachaDraft(store, fs, owner, session)?.fields?.comment)
         persistFutachaDraft(store, fs, owner, FutachaDraftFields(comment = "ふたちゃ側"), session)
         assertEquals("own", store.loadDraft(tabKey)?.deleteKey)
 
-        val unreadable = FutachaDraftSession().apply { allowDelete = false }
+        val unreadable = FutachaDraftSession()
         assertEquals(FutachaDraftWrite.Skipped, persistFutachaDraft(store, fs, owner, FutachaDraftFields(), unreadable))
         assertEquals("ふたちゃ側", store.loadDraft(tabKey)?.comment)
     }
@@ -143,10 +143,10 @@ class FutachaDraftPersistenceTest {
     fun aNewThreadDraftIsKeptPerBoard() = withStore { store, fs, _ ->
         store.upsertBoard(ClassicBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
         val owner = FutachaDraftOwner.Build(boardKey)
-        val session = FutachaDraftSession()
+        val session = FutachaDraftSession().apply { storedDraftRead = true }
         persistFutachaDraft(store, fs, owner, FutachaDraftFields(subject = "スレ題", comment = "スレ本文"), session)
         assertEquals("スレ題", store.loadBuildDraft(boardKey)?.subject)
-        val restored = assertNotNull(loadFutachaDraft(store, fs, owner, FutachaDraftSession()))
+        val restored = assertNotNull(loadFutachaDraft(store, fs, owner, FutachaDraftSession().apply { storedDraftRead = true }))
         assertEquals("スレ本文", restored.fields.comment)
         persistFutachaDraft(store, fs, owner, FutachaDraftFields(name = "としあき"), session)
         assertNull(store.loadBuildDraft(boardKey))
@@ -174,7 +174,7 @@ class FutachaDraftPersistenceTest {
     fun typedTextIsAddedAfterTheStoredDraft() {
         val stored = FutachaDraftFields("としあき", "", "題", "保存の本文", null)
         val typed = FutachaDraftFields("", "sage", "", "打った本文", null)
-        val merged = mergeFutachaDraftFields(stored, typed)
+        val merged = mergeFutachaDraftFields(stored, FutachaFormAtRead.TypedWhileReading(typed))
         assertEquals("保存の本文\n打った本文", merged.comment)
         assertEquals("題", merged.subject)
         assertEquals("としあき", merged.name)
@@ -186,20 +186,70 @@ class FutachaDraftPersistenceTest {
     fun aRestoredFormThatAlreadyHoldsTheStoredTextIsNotDoubled() {
         val stored = FutachaDraftFields("", "", "", "abc", null)
         val typed = FutachaDraftFields("", "", "", "abcd", null)
-        assertEquals("abcd", mergeFutachaDraftFields(stored, typed).comment)
-        assertEquals("abc", mergeFutachaDraftFields(stored, stored).comment)
+        for (form in listOf(FutachaFormAtRead.Restored(typed), FutachaFormAtRead.TypedWhileReading(typed))) {
+            assertEquals("abcd", mergeFutachaDraftFields(stored, form).comment)
+        }
+        assertEquals("abc", mergeFutachaDraftFields(stored, FutachaFormAtRead.Restored(stored)).comment)
+        assertEquals("abc", mergeFutachaDraftFields(stored, FutachaFormAtRead.TypedWhileReading(stored)).comment)
     }
 
-    /** 監査L31：読み込みに失敗した画面が保存しても、としあき(仮)が書いた削除キーを空で上書きしない。 */
+    /**
+     * A form back from the saved state holds the stored draft and every edit since, so it is taken as it is: an edit in the
+     * middle of the text (which starts neither with the stored text nor the other way round) was joined after the stored
+     * text and the text doubled; an emptied subject came back. Each kind of edit is tried.
+     */
     @Test
-    fun aScreenWhoseReadFailedKeepsTheStoredDeleteKey() = withStore { store, fs, _ ->
+    fun aRestoredFormIsTakenAsItIsWhateverTheEdit() {
+        val stored = FutachaDraftFields("としあき", "sage", "題名", "一行目\n二行目", null)
+        val edits = listOf(
+            stored.copy(comment = "一行目\n変えた二行目"),
+            stored.copy(comment = "二行目"),
+            stored.copy(comment = ""),
+            stored.copy(subject = ""),
+            stored.copy(subject = "別の題"),
+            stored.copy(name = "", email = ""),
+            stored.copy(comment = "一行目\n二行目\n三行目"),
+        )
+        for (edited in edits) {
+            assertEquals(edited, mergeFutachaDraftFields(stored, FutachaFormAtRead.Restored(edited)), edited.toString())
+        }
+    }
+
+    /**
+     * A screen whose read of the stored draft failed writes nothing over it, an edit neither (the body and the delete key
+     * stay); once the read goes through, what was typed is joined after the stored body and written with its delete key.
+     */
+    @Test
+    fun aScreenWhoseReadFailedWritesNothingOverTheStoredDraftUntilItIsRead() = withStore { store, fs, _ ->
         openTab(store)
         store.saveDraft(ClassicReplyDraft(tabKey = tabKey, name = "", email = "", subject = "", comment = "としあきの本文",
             attachmentUri = null, attachmentIsHandwriting = false, deleteKey = "key123", updatedAtEpochMillis = 1L))
-        val session = FutachaDraftSession().apply { allowDelete = false }
-        persistFutachaDraft(store, fs, FutachaDraftOwner.Reply(tabKey), FutachaDraftFields(comment = "ふたちゃの本文"), session)
+        val owner = FutachaDraftOwner.Reply(tabKey)
+        val session = FutachaDraftSession()
+        assertEquals(FutachaDraftWrite.Skipped, persistFutachaDraft(store, fs, owner, FutachaDraftFields(comment = "ふたちゃの本文"), session))
+        assertEquals("としあきの本文", store.loadDraft(tabKey)?.comment)
         assertEquals("key123", store.loadDraft(tabKey)?.deleteKey)
-        assertEquals("ふたちゃの本文", store.loadDraft(tabKey)?.comment)
+
+        val stored = assertNotNull(loadFutachaDraft(store, fs, owner, session))
+        val merged = mergeFutachaDraftFields(stored.fields, FutachaFormAtRead.TypedWhileReading(FutachaDraftFields(comment = "ふたちゃの本文")))
+        persistFutachaDraft(store, fs, owner, merged, session)
+        assertEquals("としあきの本文\nふたちゃの本文", store.loadDraft(tabKey)?.comment)
+        assertEquals("key123", store.loadDraft(tabKey)?.deleteKey)
+    }
+
+    /** A picture the person removed before the app ended stays removed; one the saved state could not carry comes back. */
+    @Test
+    fun aRemovedPictureStaysRemovedAfterTheAppEnds() {
+        val picture = ImageData(byteArrayOf(1, 2, 3), "a.png")
+        val stored = FutachaDraftFields(comment = "本文", image = picture)
+        val form = FutachaDraftFields(comment = "本文")
+        assertEquals(null, mergeFutachaDraftFields(stored, FutachaFormAtRead.Restored(form, heldPicture = false)).image)
+        assertEquals(picture, mergeFutachaDraftFields(stored, FutachaFormAtRead.Restored(form, heldPicture = true)).image)
+    }
+
+    @Test
+    fun aFailedReadIsTriedAgainEverMoreSlowly() {
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), (1..7).map(::futachaDraftReadRetryMillis))
     }
 
     /**
@@ -210,7 +260,7 @@ class FutachaDraftPersistenceTest {
     @Test
     fun aRestoredPictureWaitsAsTheInputAndOneTheFormProcessedStays() {
         var state = ThreadReplyDialogState()
-        val form = futachaReplyDraftFormBinding(ThreadReplyDialogStateBinding({ state }, { state = it }))
+        val form = futachaReplyDraftFormBinding(ThreadReplyDialogStateBinding({ state }, { state = it }), sending = { null })
         val stored = ImageData(byteArrayOf(1), "stored.jpg")
         form.restore(FutachaDraftFields(comment = "本文", image = stored))
         assertNull(state.draft.imageData)
@@ -219,7 +269,7 @@ class FutachaDraftPersistenceTest {
 
         val picked = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(byteArrayOf(2), "picked.jpg"))
         state = ThreadReplyDialogState(draft = ThreadReplyDraft(comment = "打った", imageData = picked))
-        form.restore(mergeFutachaDraftFields(FutachaDraftFields(comment = "本文", image = stored), form.read()))
+        form.restore(mergeFutachaDraftFields(FutachaDraftFields(comment = "本文", image = stored), FutachaFormAtRead.TypedWhileReading(form.read())))
         assertTrue(state.draft.imageData === picked, "the processed picture stays")
         assertNull(state.draft.pendingInput)
         assertEquals("本文\n打った", state.draft.comment)
@@ -228,20 +278,20 @@ class FutachaDraftPersistenceTest {
         var image: com.valoser.futacha.shared.util.SanitizedAttachment? = null
         var pending: ImageData? = null
         var draft = CreateThreadDraft()
-        val build = futachaCreateThreadDraftFormBinding({ draft }, { image }, { pending }, { draft = it }, { image = it }, { pending = it }, { true })
+        val build = futachaCreateThreadDraftFormBinding({ draft }, { image }, { pending }, { draft = it }, { image = it }, { pending = it }, { true }, sending = { null })
         build.restore(FutachaDraftFields(comment = "本文", image = stored))
         assertNull(image)
         assertTrue(pending === stored)
         image = picked
         pending = null
-        build.restore(mergeFutachaDraftFields(FutachaDraftFields(comment = "本文", image = stored), build.read()))
+        build.restore(mergeFutachaDraftFields(FutachaDraftFields(comment = "本文", image = stored), FutachaFormAtRead.TypedWhileReading(build.read())))
         assertTrue(image === picked)
         assertNull(pending)
     }
 
     /** Audit 2026-12-08 G10: after a failed write the close saw the same fields and did not try again. */
     @Test fun aFailedWriteIsForgottenSoTheCloseWritesTheSameTextAgain() = runBlocking {
-        val session = FutachaDraftSession()
+        val session = FutachaDraftSession().apply { storedDraftRead = true }
         val fields = FutachaDraftFields(comment = "まだ書いてる")
         session.lastEnqueued = fields
         var told: Throwable? = null

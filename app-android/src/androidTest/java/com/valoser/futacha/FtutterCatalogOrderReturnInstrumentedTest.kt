@@ -56,7 +56,7 @@ class FtutterCatalogOrderReturnInstrumentedTest {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {
                     if (child == null) FtutterCatalogScreen(board, listOf(a, b), repository, emptyList(), preferences, holder,
                         savePreference = { k, v -> preferences = preferences + (k to v) },
-                        editPreference = { k, edit -> edit(preferences[k])?.let { preferences = preferences + (k to it) } },
+                        editPreference = { k, edit -> edit(preferences[k])?.let { preferences = preferences + (k to it.value) } },
                         onBack = {}, onSwitchBoard = { board = it }, onOpenSettings = { child = "settings" },
                         onOpenThread = { child = "thread" }, onOpenHiddenAndNg = {}, onOpenUrl = {}, onDeleteHistory = {}, onNotice = {},
                         ngRules = ngRules, commonCatalogNgWords = commonWords,

@@ -19,11 +19,19 @@ class ExternalDraftDeleteKeyTest {
     }
 
     @Test fun duplicateQueryAliasesAndForgedSourceCannotCrossTheLinkBoundary() {
+        // A name given twice, in any spelling, refuses the whole link (it is not read in part).
+        for (link in listOf(
+            "futacha://ai?action=draft_reply&password=first&password=$suppliedKey&comment=local-body",
+            "futacha://ai?action=draft_reply&comment=local-body&source=android-app-functions&Source=internal-ai",
+        )) {
+            assertNull(parseFutachaAiDeepLink(link), "A link with a name given twice was read")
+        }
+        // Competing key aliases, each given once, and a forged source: the link is read, and none of them crosses.
         val command = checkNotNull(parseFutachaAiDeepLink(
-            "futacha://ai?action=draft_reply&password=first&password=$suppliedKey&deleteKey=another&source=android-app-functions&Source=internal-ai"))
+            "futacha://ai?action=draft_reply&password=first&delete_key=$suppliedKey&deletePassword=another&source=android-app-functions"))
         assertTrue(command.isFromExternalLink())
         assertTrue(command.source == "deep-link", "The caller owns source; query parameters cannot replace it")
-        assertTrue(command.draftPasswordParameter() == null, "Repeated or competing key aliases must all be ignored")
+        assertTrue(command.draftPasswordParameter() == null, "Competing key aliases must all be ignored")
     }
 
     @Test fun allExistingPlatformLinkSourcesApplyTheSamePolicy() {

@@ -16,8 +16,6 @@ import com.valoser.futacha.shared.util.AndroidFileSystem
 import com.valoser.futacha.shared.util.Logger
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -41,10 +39,7 @@ internal object SavedThreadIndexChoice {
     /** Tests: replaces the importer's checkpoint. */
     @Volatile internal var checkpointForTest: (SavedThreadIndexImporter.Point) -> Unit = {}
 
-    private class Decision(val database: CompatOpenedDatabase, val index: RoomSavedThreadIndex?)
 
-    private val mutex = Mutex()
-    private val decisions = HashMap<String, Decision>()
 
     /** At app start: the auto-save root's repositories choose their index through [chooser] (SavedThreadIndexRouting). */
     fun install() {
@@ -54,49 +49,43 @@ internal object SavedThreadIndexChoice {
     fun chooser(context: Context, databaseName: String = CompatDatabases.DEFAULT_NAME): SavedThreadIndexChooser =
         SavedThreadIndexChooser { repository -> choose(context.applicationContext, repository, databaseName) }
 
-    suspend fun choose(app: Context, repository: SavedThreadRepository, databaseName: String): RoomSavedThreadIndex? = mutex.withLock {
-        val lease = try {
-            CompatDatabases.acquire(app, databaseName, forceHelper = false)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Throwable) {
-            Logger.w(TAG, "The database is not open; the auto-save index waits: ${failure.message}")
-            throw IllegalStateException("the user's database is not open; the auto-save index is not available now", failure)
-        }
+    /** The answer per opened database, and the lease an answer on the tables keeps. */
+    private val decisions = userDatabaseDecisions<RoomSavedThreadIndex?>()
+
+    suspend fun choose(app: Context, repository: SavedThreadRepository, databaseName: String): RoomSavedThreadIndex? = decisions.choose(
+        databaseName,
+        acquire = {
+            try {
+                CompatDatabases.acquire(app, databaseName, forceHelper = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                Logger.w(TAG, "The database is not open; the auto-save index waits: ${failure.message}")
+                throw IllegalStateException("the user's database is not open; the auto-save index is not available now", failure)
+            }
+        },
+    ) { lease ->
         val opened = lease.database
-        decisions[databaseName]?.takeIf { it.database === opened }?.let { decided ->
-            lease.release()
-            return@withLock decided.index
-        }
         if (opened !is CompatOpenedDatabase.OnRoom) {
-            lease.release()
             Logger.i(TAG, "The database is at 14 for this start; the auto-save index stays in index.json")
-            decisions[databaseName] = Decision(opened, null)
-            return@withLock null
+            return@choose DatabaseDecisions.Answer.Elsewhere(null)
         }
         val tables = FutachaDatabaseSavedThreadTables(opened.database)
-        val outcome = try {
-            HistoryImportStatus.importing {
-                SavedThreadIndexImporter(
-                    tables = tables,
-                    repository = repository,
-                    mover = autoSaveIndexMover(app, repository),
-                    checkpoint = checkpointForTest,
-                ).run()
-            }
-        } catch (failure: Throwable) {
-            lease.release()
-            throw failure
+        val outcome = HistoryImportStatus.importing {
+            SavedThreadIndexImporter(
+                tables = tables,
+                repository = repository,
+                mover = autoSaveIndexMover(app, repository),
+                checkpoint = checkpointForTest,
+            ).run()
         }
         SavedThreadImportStatus.resetFailures = { resetFailures(app, databaseName) }
         SavedThreadImportStatus.report(outcome)
         if (!outcome.onTables) {
-            lease.release()
             Logger.i(TAG, "The auto-save index stays in index.json this start: $outcome")
-            decisions[databaseName] = Decision(opened, null)
-            return@withLock null
+            return@choose DatabaseDecisions.Answer.Elsewhere(null)
         }
-        RoomSavedThreadIndex(tables).also { decisions[databaseName] = Decision(opened, it) }
+        DatabaseDecisions.Answer.OnTables(RoomSavedThreadIndex(tables))
     }
 
     /** index.json, its backup and the delete operations' backups, to `pre-room/<number>/autosave_index/`. */

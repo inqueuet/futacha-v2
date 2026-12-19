@@ -6,6 +6,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,7 +15,35 @@ import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 class ReadAloudPlayerTest {
-    @AfterTest fun reset() = ReadAloudMediaControl.resetForTest()
+    @BeforeTest fun noLock() = com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(false)
+
+    @AfterTest fun reset() {
+        ReadAloudMediaControl.resetForTest()
+        com.valoser.futacha.shared.service.TitlesOutsideTheApp.resetForTest()
+    }
+
+    /**
+     * With the app lock set, the lock screen's controls (and the shade, Bluetooth, a car) show no thread title and no
+     * board, whether the lock was set before the reading or during it; taken off, they come back.
+     */
+    @Test fun theLockKeepsTheTitleAndBoardOffTheControls() {
+        val registration = ReadAloudMediaControl.register(
+            ReadAloudMediaControl.State("スレの題", "虹裏", isPlaying = true, index = 11, total = 80),
+            ReadAloudMediaControl.Handlers({}, {}, {}, {}, {})
+        )
+        com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(true)
+        player.setActive(true); idle()
+        assertEquals("読み上げ", player.mediaMetadata.title.toString())
+        assertNull(player.mediaMetadata.artist)
+        assertEquals("12／80", player.mediaMetadata.subtitle.toString())
+        com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(false); idle()
+        assertEquals("スレの題", player.mediaMetadata.title.toString())
+        assertEquals("虹裏", player.mediaMetadata.artist.toString())
+        com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(true); idle()
+        assertEquals("読み上げ", player.mediaMetadata.title.toString(), "a lock set during the reading left the title shown")
+        assertNull(player.mediaMetadata.artist)
+        registration.unregister()
+    }
 
     private var stopsWithoutReader = 0
     private val player = ReadAloudPlayer(Looper.getMainLooper()) { stopsWithoutReader++ }

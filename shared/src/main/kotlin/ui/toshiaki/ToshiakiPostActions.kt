@@ -60,7 +60,8 @@ internal fun sendToshiakiPost(
     var subject by postDraft.subjectState
     var waitingForPreviousScreen by postSending.waitingForPreviousScreenState
 
-    val validationError = postValidationError()
+    // A refused edit of the masked delete key comes first: the key in the field is not the one the person typed.
+    val validationError = postDraft.whyNotSendable(postValidationError)
     if (validationError != null) {
         message = validationError
     } else if (waitingForPreviousScreen) {
@@ -71,7 +72,7 @@ internal fun sendToshiakiPost(
         sending = true
         // F-1/F-5: the あいもげ 2nd and 3rd pictures go with this post as the form shows them now (a pick still
         // preparing them is waited for).
-        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.originalUrl)
+        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.originalUrl, attachment)
         postSend[0] = (lastingScope ?: scope).launchCompatScreenAction("CompatPost", { failure ->
             message = failure.toCompatUserMessage("操作に失敗しました")
         }) {

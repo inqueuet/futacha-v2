@@ -37,10 +37,10 @@ class ArchiveReportOutboxInstrumentedTest {
     @Test
     fun enqueueClaimRetryAndAcceptPreserveBatchIdentity() = runBlocking {
         val now = 1_000_000L
-        assertFalse(store.enqueueArchiveReport("https://example.com/res/1.htm", now).inserted)
-        assertTrue(store.enqueueArchiveReport("https://may.2chan.net/b/res/2.htm#3", now).inserted)
-        assertTrue(store.enqueueArchiveReport("https://may.2chan.net/b/res/1.htm", now + 1).inserted)
-        assertFalse(store.enqueueArchiveReport("https://may.2chan.net/b/res/1.htm", now + 2).inserted)
+        assertFalse(store.noteViewed("https://example.com/res/1.htm", now).inserted)
+        assertTrue(store.noteViewed("https://may.2chan.net/b/res/2.htm#3", now).inserted)
+        assertTrue(store.noteViewed("https://may.2chan.net/b/res/1.htm", now + 1).inserted)
+        assertFalse(store.noteViewed("https://may.2chan.net/b/res/1.htm", now + 2).inserted)
         assertEquals(2, store.archiveReportOutboxStats().pendingOrRetry)
         assertNull(store.claimArchiveReportBatch(now + 14_999, "12345678-first"))
 
@@ -56,13 +56,13 @@ class ArchiveReportOutboxInstrumentedTest {
         assertEquals(1, retry.attemptCount)
         assertEquals(2, store.markArchiveReportAccepted(retry.payload.requestId, now + 76_000))
         assertEquals(0, store.archiveReportOutboxStats().pendingOrRetry)
-        assertFalse(store.enqueueArchiveReport("https://may.2chan.net/b/res/1.htm", now + 77_000).inserted)
+        assertFalse(store.noteViewed("https://may.2chan.net/b/res/1.htm", now + 77_000).inserted)
     }
 
     @Test
     fun staleSendingRecoversWithSameRequestId() = runBlocking {
         val now = 2_000_000L
-        store.enqueueArchiveReport("https://img.2chan.net/b/res/9.htm", now)
+        store.noteViewed("https://img.2chan.net/b/res/9.htm", now)
         val first = requireNotNull(store.claimArchiveReportBatch(now + 15_000, "12345678-stale"))
         assertEquals(now + 15_000 + 10 * 60_000, store.archiveReportNextAttemptAt())
         assertEquals(1, store.recoverStaleArchiveReports(now + 15_000 + 10 * 60_000))
@@ -75,7 +75,7 @@ class ArchiveReportOutboxInstrumentedTest {
     fun splitReassignsBothHalvesAtomicallyAndPersistsNextAttempt() = runBlocking {
         val now = 3_000_000L
         (1..4).forEach { number ->
-            assertTrue(store.enqueueArchiveReport("https://may.2chan.net/b/res/$number.htm", now).inserted)
+            assertTrue(store.noteViewed("https://may.2chan.net/b/res/$number.htm", now).inserted)
         }
         val original = requireNotNull(store.claimArchiveReportBatch(now + 15_000, "12345678-original"))
         val rows = original.payload.threadIds.zip(original.payload.urls).map { (id, url) ->
@@ -104,7 +104,7 @@ class ArchiveReportOutboxInstrumentedTest {
         val now = 4_000_000L
         (1..4_501).forEach { number ->
             assertTrue(
-                store.enqueueArchiveReport("https://may.2chan.net/b/res/$number.htm", now).inserted
+                store.noteViewed("https://may.2chan.net/b/res/$number.htm", now).inserted
             )
         }
         assertEquals(4_501, store.archiveReportOutboxStats().total)
@@ -115,4 +115,14 @@ class ArchiveReportOutboxInstrumentedTest {
         assertEquals(1, store.maintainArchiveReportOutbox(now + 10))
         assertEquals(4_000, store.archiveReportOutboxStats().total)
     }
+}
+
+/** Notes [url] as a view with the archive reports' switch on: the switch is turned on (when not yet) and its ticket taken. */
+private suspend fun com.valoser.futacha.shared.classic.ClassicStore.noteViewed(
+    url: String,
+    nowEpochMillis: Long,
+): com.valoser.futacha.shared.classic.ArchiveReportEnqueueResult {
+    val key = com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+    if (loadPreference(key) != "ON") savePreference(key, "ON")
+    return enqueueArchiveReport(url, nowEpochMillis, checkNotNull(archiveReportTicket()))
 }

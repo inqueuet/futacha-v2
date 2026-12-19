@@ -293,6 +293,8 @@ internal fun Modifier.edgeSwipeRefresh(
             latestOnRefresh()
         }
     }
+    // The gesture below outlives a composition: it finishes through the newest function.
+    val latestFinishGesture by androidx.compose.runtime.rememberUpdatedState(::finishGesture)
 
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
@@ -351,7 +353,7 @@ internal fun Modifier.edgeSwipeRefresh(
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false)
                 val up = waitForUpOrCancellation()
-                finishGesture(triggerRefresh = up != null)
+                latestFinishGesture(up != null)
             }
         }
 }

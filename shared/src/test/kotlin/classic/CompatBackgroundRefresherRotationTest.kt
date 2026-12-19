@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogItem
@@ -38,7 +39,7 @@ class CompatBackgroundRefresherRotationTest {
                     if (slow) delay(60_000)
                     return listOf(CatalogItem("333", board + "res/333.htm", "猫のスレ", null, null, replyCount = 1))
                 }
-                override suspend fun probeThreadGone(threadUrl: String) = false
+                override suspend fun probeThread(threadUrl: String) = ThreadPresence.ALIVE
             }
             refreshCompatTabsInBackground(store, repository, checkUpdates = false, checkExistence = false,
                 checkWatchWords = true, budgetMillis = 600)
@@ -83,9 +84,9 @@ class CompatBackgroundRefresherRotationTest {
                     numbers.map { no -> CatalogItem(no, "${url}res/$no.htm", "スレ$no", null, null, replyCount = 7) }
                 override suspend fun getCatalogWithSettings(board: String, mode: CatalogMode, settings: CatalogFetchSettings): List<CatalogItem> =
                     getCatalog(board, mode)
-                override suspend fun probeThreadGone(threadUrl: String): Boolean {
+                override suspend fun probeThread(threadUrl: String): ThreadPresence {
                     probed += threadUrl
-                    return false
+                    return ThreadPresence.ALIVE
                 }
             }
 
@@ -122,7 +123,7 @@ class CompatBackgroundRefresherRotationTest {
                     if (slow) delay(60_000)
                     return listOf(CatalogItem("333", board + "res/333.htm", "猫のスレ", null, null, replyCount = 1))
                 }
-                override suspend fun probeThreadGone(threadUrl: String) = gone
+                override suspend fun probeThread(threadUrl: String) = if (gone) ThreadPresence.GONE else ThreadPresence.ALIVE
             }
             val now = 10_000_000_000L
             refreshCompatTabsInBackground(store, repository, nowEpochMillis = now, checkUpdates = false, checkExistence = false,
@@ -191,7 +192,7 @@ class CompatBackgroundRefresherRotationTest {
                     if (mode == CatalogMode.New || mode == CatalogMode.Old) delay(60_000)
                     return listOf(CatalogItem("100", threadUrl, "スレ", null, null, replyCount = 9))
                 }
-                override suspend fun probeThreadGone(threadUrl: String) = false
+                override suspend fun probeThread(threadUrl: String) = ThreadPresence.ALIVE
             }
             val timeout = 4_000L
             // Without a budget the watch phase uses up the whole timeout.
@@ -220,7 +221,7 @@ class CompatBackgroundRefresherRotationTest {
             ClassicWatcherRepository(store).saveRules(listOf(ClassicWatchRule("猫")))
             val repository = object : BoardRepository by FakeBoardRepository() {
                 override suspend fun getCatalogWithSettings(board: String, mode: CatalogMode, settings: CatalogFetchSettings): List<CatalogItem> = emptyList()
-                override suspend fun probeThreadGone(threadUrl: String) = false
+                override suspend fun probeThread(threadUrl: String) = ThreadPresence.ALIVE
             }
             refreshCompatTabsInBackground(store, repository, checkUpdates = false, checkExistence = false, checkWatchWords = true,
                 commitGate = { false })

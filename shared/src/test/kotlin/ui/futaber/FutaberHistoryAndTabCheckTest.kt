@@ -11,7 +11,6 @@ import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
 import com.valoser.futacha.shared.ui.board.futachaArchiveReportLive
-import com.valoser.futacha.shared.ui.board.viewedThreadArchiveReportDue
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiExternalWatcherEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -65,12 +64,7 @@ class FutaberHistoryAndTabCheckTest {
 
     // ---- W07: when a viewed thread is noted ----
 
-    @Test fun aViewedThreadIsNotedOnlyForALiveReadWithTheSwitchOnAndNotOnTheDesktop() {
-        assertFalse(viewedThreadArchiveReportDue(enabledPreference = null, liveFetch = true))
-        assertTrue(viewedThreadArchiveReportDue(enabledPreference = "ON", liveFetch = true))
-        assertFalse(viewedThreadArchiveReportDue(enabledPreference = "OFF", liveFetch = true))
-        assertFalse(viewedThreadArchiveReportDue(enabledPreference = null, liveFetch = false))
-    }
+    // When the switch allows a note is the store's (ArchiveReportSwitchTicketTest; FutaberArchiveReportTest).
 
     @Test fun futachaCountsOnlyAPageReadFromTheBoardNowAsLive() {
         assertTrue(futachaArchiveReportLive(isCachedPage = false, isArchived = false, staticView = false, restoring = false))

@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,12 +27,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,17 +41,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.classic.ClassicWatchResult
 import com.valoser.futacha.shared.classic.ClassicWatcherRepository
+import com.valoser.futacha.shared.classic.found
+import kotlinx.coroutines.flow.catch
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.network.ArchiveSearchItem
-import com.valoser.futacha.shared.network.extractArchiveSearchScope
-import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
+import com.valoser.futacha.shared.network.offersOtherArchives
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
 import com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchEmptyMessage
-import com.valoser.futacha.shared.ui.board.buildPastThreadSearchErrorMessage
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiAppStateSetting
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiAppStateSettingDialogs
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiWatcherManager
@@ -62,12 +63,9 @@ import com.valoser.futacha.shared.ui.futaber.futaberArchiveNotice
 import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 import com.valoser.futacha.shared.ui.futaber.futaberDistinctArchiveItems
 import com.valoser.futacha.shared.ui.futaber.futaberNotificationsStatus
-import com.valoser.futacha.shared.ui.futaber.futaberWatchResultSlots
 import com.valoser.futacha.shared.ui.futaber.futaberWatchSubtitle
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.network.http.FutachaHttp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
@@ -236,6 +234,9 @@ internal const val FTUTTER_POST_MENU_HIDE_LABEL = "レス長押しメニュー�
 
 // ---- キーワード巡回の結果 ----
 
+/** 巡回の結果を消せなかった時の知らせ（行は残る）。 */
+internal const val FTUTTER_WATCH_RESULTS_NOT_DELETED = "巡回の結果を削除できませんでした"
+
 /** 巡回の結果の行の板（共有の板キーで探す）。登録していなければ null。 */
 internal fun ftutterBoardForWatchResult(result: ClassicWatchResult, boards: List<BoardSummary>): BoardSummary? =
     boards.firstOrNull { futaberCompatBoardKey(it) == result.history.boardKey }
@@ -250,13 +251,14 @@ internal fun FtutterWatcherScreen(
     repository: BoardRepository,
     boards: List<BoardSummary>,
     onOpen: (BoardSummary, threadId: String, title: String) -> Unit,
+    /** Where a delete that did not happen is told (the row stays; nothing else changes on the screen). */
+    onNotice: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val colors = LocalFtutterColors.current
     val scope = rememberCoroutineScope()
     val watcher = remember(store) { ClassicWatcherRepository(store) }
     val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
-    val slots = remember(preferences) { futaberWatchResultSlots(preferences) }
     var results by remember { mutableStateOf<List<ClassicWatchResult>?>(null) }
     var managerOpen by remember { mutableStateOf(false) }
     // 「すべて削除」は確認してから（監査L15）。
@@ -269,12 +271,20 @@ internal fun FtutterWatcherScreen(
             onDismiss = { clearAllOpen = false }
         ) {
             clearAllOpen = false
-            scope.launch { val _ = runCatching { watcher.deleteAll() } }
+            // The results shown when it was confirmed, and no more (a result found since stays).
+            val shown = results.orEmpty().map { it.found }
+            scope.launch {
+                runSuspendCatchingPreservingCancellation { watcher.deleteEachFound(shown, kotlin.time.Clock.System.now().toEpochMilliseconds()) }
+                    .onFailure { onNotice(FTUTTER_WATCH_RESULTS_NOT_DELETED) }
+            }
         }
     }
-    LaunchedEffect(slots) {
-        results = runCatching { watcher.load(kotlin.time.Clock.System.now().toEpochMilliseconds()) }.getOrDefault(emptyList())
-            .sortedByDescending { it.insertedAtEpochMillis }
+    // The shown results on every change, and again when one passes its 7 days (before, read again only when the result
+    // rows changed, so a result past its days stayed listed).
+    LaunchedEffect(watcher) {
+        watcher.observeShown { kotlin.time.Clock.System.now().toEpochMilliseconds() }
+            .catch { emit(emptyList()) }
+            .collect { shown -> results = shown.sortedByDescending { it.insertedAtEpochMillis } }
     }
     FtutterSettingsPage("キーワード巡回", "ftutter-watcher", onBack) {
         item(key = "manage") { FtutterNavRow("キーワード管理・今すぐ巡回", "ftutter-watcher-manage") { managerOpen = true } }
@@ -309,7 +319,14 @@ internal fun FtutterWatcherScreen(
                         Text(result.history.title.ifBlank { "(無題)" }, color = colors.text, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(futaberWatchSubtitle(result, board != null), color = colors.text, fontSize = 12.sp)
                     }
-                    TextButton(onClick = { scope.launch { val _ = runCatching { watcher.delete(result.history.canonicalUrl) } } }) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            runSuspendCatchingPreservingCancellation {
+                                watcher.deleteEachFound(listOf(result.found), kotlin.time.Clock.System.now().toEpochMilliseconds())
+                            }
+                                .onFailure { onNotice(FTUTTER_WATCH_RESULTS_NOT_DELETED) }
+                        }
+                    }) {
                         Text("削除", color = colors.text, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -319,7 +336,7 @@ internal fun FtutterWatcherScreen(
     }
     if (managerOpen) {
         // 巡回は共有ストアの板を調べるので、このモードの板を取り込んでおく（ふたばー風と同じ）。
-        LaunchedEffect(boards) { val _ = runCatching { store.importModernBoards(boards) } }
+        LaunchedEffect(boards) { val _ = runSuspendCatchingPreservingCancellation { store.importModernBoards(boards) } }
         androidx.compose.runtime.CompositionLocalProvider(LocalCompatibilityPalette provides ftutterMediaPalette(colors)) {
             ToshiakiWatcherManager(
                 store = store,
@@ -334,12 +351,21 @@ internal fun FtutterWatcherScreen(
 
 // ---- 過去ログ検索 ----
 
-private sealed interface FtutterArchiveState {
+internal sealed interface FtutterArchiveState {
     data object Loading : FtutterArchiveState
     data object Empty : FtutterArchiveState
     data class Error(val message: String) : FtutterArchiveState
-    data class Results(val items: List<ArchiveSearchItem>) : FtutterArchiveState
+    /** [note] says which places did not answer (more may be there); null when every place answered. */
+    data class Results(val items: List<ArchiveSearchItem>, val note: String?) : FtutterArchiveState
 }
+
+/** The sheet's state for a past-log answer, through the table every mode shares. */
+internal fun ftutterArchiveStateOf(answer: com.valoser.futacha.shared.network.ArchiveSearchAnswer): FtutterArchiveState =
+    when (val shown = com.valoser.futacha.shared.ui.board.pastThreadSearchShown(answer)) {
+        is com.valoser.futacha.shared.ui.board.PastThreadSearchShown.Rows -> FtutterArchiveState.Results(futaberDistinctArchiveItems(shown.items), shown.note)
+        com.valoser.futacha.shared.ui.board.PastThreadSearchShown.NoneFound -> FtutterArchiveState.Empty
+        is com.valoser.futacha.shared.ui.board.PastThreadSearchShown.Retry -> FtutterArchiveState.Error(shown.message)
+    }
 
 /** カタログの検索語で過去ログを探すボタン（検索中、語がある時だけ）。 */
 @Composable
@@ -367,22 +393,18 @@ internal fun FtutterArchiveSearchSheet(
     onDismiss: () -> Unit
 ) {
     val colors = LocalFtutterColors.current
+    val scope = remember(board) { com.valoser.futacha.shared.network.extractPastSearchScope(board) }
+    val offersOthers = scope.offersOtherArchives()
     var state by remember(query, board.id) { mutableStateOf<FtutterArchiveState>(FtutterArchiveState.Loading) }
     var attempt by remember(query, board.id) { mutableIntStateOf(0) }
     var allSources by remember(query, board.id) { mutableStateOf(false) }
     LaunchedEffect(query, board.id, attempt, allSources) {
         state = FtutterArchiveState.Loading
-        state = try {
-            val found = futaberDistinctArchiveItems(
-                searchInqueuetArchiveThreads(httpClient, ftutterArchiveSearchJson, query.trim(), com.valoser.futacha.shared.network.extractPastSearchScope(board), includeAllSources = allSources)
-            )
-            if (found.isEmpty()) FtutterArchiveState.Empty else FtutterArchiveState.Results(found)
-        } catch (cancelled: CancellationException) {
-            if (!isActive) throw cancelled
-            FtutterArchiveState.Error("過去ログ検索がタイムアウトしました")
-        } catch (error: Throwable) {
-            FtutterArchiveState.Error(buildPastThreadSearchErrorMessage(error))
-        }
+        // A retry asks the same places as the search it repeats ([allSources] stays as it was).
+        state = ftutterArchiveStateOf(com.valoser.futacha.shared.network.searchPastThreads(
+            httpClient, ftutterArchiveSearchJson, query.trim(), scope,
+            if (allSources) com.valoser.futacha.shared.network.ArchiveSources.All else com.valoser.futacha.shared.network.ArchiveSources.Usual
+        ))
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Box(
@@ -401,10 +423,10 @@ internal fun FtutterArchiveSearchSheet(
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 Text(
-                    futaberArchiveNotice(), color = colors.text, fontSize = 12.sp,
+                    futaberArchiveNotice(scope), color = colors.text, fontSize = 12.sp,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp)
                 )
-                TextButton(onClick = { allSources = true; attempt++ }, enabled = state !is FtutterArchiveState.Loading) {
+                if (offersOthers) TextButton(onClick = { allSources = true; attempt++ }, enabled = state !is FtutterArchiveState.Loading) {
                     Text("他の保存先も検索", color = colors.text, fontWeight = FontWeight.Bold)
                 }
                 HorizontalDivider(color = colors.outline)
@@ -423,28 +445,34 @@ internal fun FtutterArchiveSearchSheet(
                             Text("再試行", color = colors.text, fontWeight = FontWeight.Bold)
                         }
                     }
-                    is FtutterArchiveState.Results -> LazyColumn(Modifier.fillMaxWidth().testTag("ftutter-archive-list")) {
-                        items(current.items, key = ::futaberArchiveItemKey) { item ->
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 58.dp)
-                                    .clickable(onClickLabel = "スレッドを開く") { onOpen(archiveSearchItemToCatalogItem(item)) }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("ftutter-archive-row"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CatalogPreviewImage(
-                                    thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
-                                    contentDescription = "", modifier = Modifier.size(46.dp), fallbackTint = colors.headerText,
-                                    rewriteThumbnailPath = !com.valoser.futacha.shared.site.isAimogeNewsBoard(item.htmlUrl)
-                                )
-                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                    Text(
-                                        item.title?.takeIf { it.isNotBlank() } ?: "No.${item.threadId}", color = colors.text, fontSize = 14.sp,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    is FtutterArchiveState.Results -> Column {
+                        current.note?.let { note ->
+                            Text(note, color = colors.text, fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("ftutter-archive-note"))
+                        }
+                        LazyColumn(Modifier.fillMaxWidth().testTag("ftutter-archive-list")) {
+                            items(current.items, key = ::futaberArchiveItemKey) { item ->
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                                        .clickable(onClickLabel = "スレッドを開く") { onOpen(archiveSearchItemToCatalogItem(item)) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp).testTag("ftutter-archive-row"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CatalogPreviewImage(
+                                        thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
+                                        contentDescription = "", modifier = Modifier.size(46.dp), fallbackTint = colors.headerText,
+                                        rewriteThumbnailPath = !com.valoser.futacha.shared.site.isAimogeNewsBoard(item.htmlUrl)
                                     )
-                                    Text(futaberArchiveItemLine(item), color = colors.text, fontSize = 12.sp)
+                                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                        Text(
+                                            item.title?.takeIf { it.isNotBlank() } ?: "No.${item.threadId}", color = colors.text, fontSize = 14.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(futaberArchiveItemLine(item), color = colors.text, fontSize = 12.sp)
+                                    }
                                 }
+                                HorizontalDivider(color = colors.outline)
                             }
-                            HorizontalDivider(color = colors.outline)
                         }
                     }
                 }

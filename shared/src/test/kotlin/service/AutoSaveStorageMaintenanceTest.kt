@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.state.openNow
+
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -57,7 +59,7 @@ abstract class AutoSaveStorageMaintenanceCases {
 
     internal suspend fun SavedThreadRepository.addWithFolder(files: InMemoryFileSystem, base: String, saved: SavedThread) {
         files.writeString("$base/${saved.storageId}/metadata.json", "{}").getOrThrow()
-        addThreadToIndex(saved).getOrThrow()
+        addThreadToIndex(saved, startedAtMillis = Long.MAX_VALUE).getOrThrow()
     }
 
     @Test
@@ -121,7 +123,7 @@ abstract class AutoSaveStorageMaintenanceCases {
 
         purgeTrimmed(listOf(historyEntry("1", 100L)))
 
-        assertTrue(appRepository.addThreadToIndex(running).isFailure)
+        assertTrue(appRepository.addThreadToIndex(running, startedAtMillis = Long.MAX_VALUE).isFailure)
         assertTrue(appRepository.getAllThreads().isEmpty())
         assertFalse(files.exists("$AUTO_SAVE_DIRECTORY/${running.storageId}"))
     }
@@ -152,7 +154,7 @@ class AutoSaveStorageMaintenanceTest : AutoSaveStorageMaintenanceCases() {
         )
         store.setHistory(listOf(historyEntry("1", 100L), historyEntry("2", 200L)))
 
-        store.prependOrReplaceHistoryEntry(historyEntry("3", 300L))
+        store.openNow(historyEntry("3", 300L))
 
         assertEquals(listOf("1"), withTimeout(5_000L) { trimmed.await() }.map { it.threadId })
         store.close()

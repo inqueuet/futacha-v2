@@ -1,6 +1,5 @@
 package com.valoser.futacha.architecture
 
-import com.lemonappdev.konsist.api.Konsist
 import com.valoser.futacha.architecture.AttachmentSanitizationArchitectureTest.Companion.blankCommentsAndStrings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -14,10 +13,7 @@ import org.junit.Test
  * it calls, may not start a coroutine with `scope.launch`. The few that may say why below.
  */
 class PickerReadArchitectureTest {
-    private val files by lazy {
-        Konsist.scopeFromProduction(moduleName = "shared", sourceSetName = "main").files +
-            Konsist.scopeFromProduction(moduleName = "app-android", sourceSetName = "main").files
-    }
+    private val files by lazy { ProductionCode.files }
 
     /** Callbacks that may start their own coroutine, and why. */
     private val allowed = mapOf(
@@ -39,25 +35,71 @@ class PickerReadArchitectureTest {
     /**
      * Another app's document is queried, opened and read only through OutsideDocuments (util), where cancelling the
      * caller stops the other app instead of waiting on it: the image picker's 30-second limit did not cover its queries
-     * and open, which ran as blocking calls on the waiting coroutine. getType has no form that can be cancelled, and
-     * writes are outside this rule.
+     * and open, which ran as blocking calls on the waiting coroutine. getType too (`outsideType`): it has no form that
+     * can be stopped, and the saved page and the paste waited on an app that did not tell a type, with no limit.
+     * Writes are outside this rule.
      */
     @Test fun anotherAppsDocumentIsReadOnlyThroughOutsideDocuments() {
-        val call = Regex("""(?i)resolver\s*\.\s*(query|openInputStream|openFileDescriptor|openAssetFileDescriptor|openTypedAssetFileDescriptor)\s*\(""")
+        val call = Regex("""(?i)resolver\s*\.\s*(query|getType|getStreamTypes|openInputStream|openFileDescriptor|openAssetFileDescriptor|openTypedAssetFileDescriptor)\s*\(""")
         val found = files.filter { it.nameWithExtension != "OutsideDocuments.kt" }.associate { file ->
             file.nameWithExtension to call.findAll(blankCommentsAndStrings(file.text)).count()
         }.filterValues { it > 0 }
         assertEquals("direct queries and opens of another app's documents", allowedDirectProviderCalls, found)
     }
 
+    /**
+     * Another app's provider is changed (delete, update, insert, call) only inside `outsideCall`, like its reads: the
+     * にじろぐ(仮) deletes ran as blocking calls on the waiting coroutine, so an app that did not answer held it, and a
+     * cancel waited for the other app. The system's MediaStore (the photo library, the Downloads copy) is not another app.
+     */
+    @Test fun anotherAppsProviderIsChangedOnlyThroughOutsideCall() {
+        val change = Regex("""(?i)resolver\s*\.\s*(delete|update|insert|bulkInsert|call|applyBatch)\s*\(""")
+        val found = files.associate { file ->
+            val code = blankCommentsAndStrings(file.text)
+            val inside = Regex("""\boutsideCall\s*(\([^()]*\))?\s*\{""").findAll(code).map { open ->
+                val start = open.range.last
+                var depth = 0
+                var end = start
+                while (end < code.length) {
+                    when (code[end]) { '{' -> depth++; '}' -> if (--depth == 0) break }
+                    end++
+                }
+                start..end
+            }.toList()
+            file.nameWithExtension to change.findAll(code).count { m -> inside.none { m.range.first in it } }
+        }.filterValues { it > 0 }
+        assertEquals("changes to another app's provider outside outsideCall", allowedSystemProviderChanges, found)
+    }
+
+    @Test fun theProviderChangeRuleFindsTheEarlierWatcher() {
+        val earlier = blankCommentsAndStrings(
+            """
+            override suspend fun delete(key: String): Result<Unit> = withContext(Dispatchers.IO) {
+                runCatching { context.contentResolver.delete(providerUri, " strKey = ?", arrayOf(key)) }
+            }
+            """.trimIndent()
+        )
+        assertEquals(1, Regex("""(?i)resolver\s*\.\s*(delete|update|insert)\s*\(""").findAll(earlier).count { "outsideCall" !in earlier })
+    }
+
+    /** The system's MediaStore, which is not another app's provider. */
+    private val allowedSystemProviderChanges = mapOf(
+        "PhotoLibrary.kt" to 3,
+        "ChosenDocumentAndroid.kt" to 3,
+    )
+
     /** Files that may still query or open a document directly, and why. */
     private val allowedDirectProviderCalls = mapOf(
         // The save folder the person chose, reached through the FileSystem: its calls run inside saves and reads that
-        // have their own controls (write timeouts, the write record), not a picker waiting on another app.
-        "AndroidFileSystem.kt" to 4,
+        // have their own controls (write timeouts, the write record), not a picker waiting on another app. Its queries go
+        // through one function (queryTreeRows) that throws on a failure; the other two are the opens of a read.
+        "AndroidFileSystem.kt" to 3,
         // Only this app's own provider (checked first), asked from the WebView's request thread, which must answer
         // there and then: no other app is waited on.
         "SavedHtmlViewerActivity.kt" to 1,
+        // A received share's file, typed and opened only when it is this app's own provider (checked first), to see
+        // which file the provider really opens: no other app is waited on.
+        "FutachaShareUris.kt" to 2,
     )
 
     /**
@@ -187,7 +229,8 @@ class PickerReadArchitectureTest {
     }
 
     companion object {
-        private val registration = Regex("""\brememberExperienceProfileActivityResultLauncher\s*\(""")
+        // Both launcher forms: the one with a purpose was missed at first and the rule saw no picker of it (2026-12-15).
+        private val registration = Regex("""\b(?:rememberExperienceProfileActivityResultLauncher|rememberPurposeResultLauncher)\s*\(""")
         private val launch = Regex("""\b\w*[sS]cope\.launch\b""")
         private val localFunction = Regex("""\bfun\s+(\w+)\s*\(""")
 

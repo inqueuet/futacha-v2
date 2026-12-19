@@ -142,7 +142,7 @@ class DatabaseBackupRestoreInstrumentedTest {
         seeded()
         val preRoom = File(base, "pre-room")
         val numberFile = com.valoser.futacha.shared.state.room.MigrationNumberFile(File(base, "room-migration.number"))
-        val opened = CompatDatabaseOpener(context, name, numberFile, preRoom, File(base, "db-aside"), usableSpace = { Long.MAX_VALUE }).open()
+        val opened = CompatDatabaseOpener(context, name, numberFile, preRoom, File(base, "db-aside"), usableSpace = { _, _ -> Long.MAX_VALUE }).open()
             as com.valoser.futacha.shared.state.room.compat.CompatOpenedDatabase.OnRoom
         val number = checkNotNull(numberFile.read())
         assertTrue(File(preRoom, "pre-room-$number.db").isFile)

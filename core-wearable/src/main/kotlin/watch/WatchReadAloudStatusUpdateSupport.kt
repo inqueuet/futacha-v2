@@ -2,9 +2,15 @@ package com.valoser.futacha.shared.watch
 
 import com.valoser.futacha.shared.util.isWithinEpochInterval
 
+/**
+ * [update] laid over the threads. [byNumber]: the update passed the phone's numbering (newer than every one applied), so
+ * it is taken as it is: the clocks are not compared again (a phone clock set back a little kept a newer stop from taking
+ * effect). Otherwise a status newer by the clock than the update stays.
+ */
 fun WatchSnapshot.withReadAloudStatusUpdate(
     update: WatchReadAloudStatusUpdate,
-    nowMillis: Long
+    nowMillis: Long,
+    byNumber: Boolean
 ): WatchSnapshot {
     val activeStatus = update.status?.takeIf { it.isFreshAt(nowMillis) }
     val updatedThreads = threads.map { thread ->
@@ -15,6 +21,7 @@ fun WatchSnapshot.withReadAloudStatusUpdate(
         )
         val currentStatus = thread.readAloudStatus
         val nextStatus = when {
+            byNumber -> activeStatus?.takeIf { it.matches(key) }
             activeStatus?.matches(key) == true &&
                 currentStatus != null &&
                 currentStatus.updatedAtMillis > activeStatus.updatedAtMillis -> currentStatus

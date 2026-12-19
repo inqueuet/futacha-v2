@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import com.valoser.futacha.shared.util.fieldEdit
 
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -30,7 +31,8 @@ internal fun ToshiakiWatcherManager(
 ) {
     val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
-    val rules = remember(preferences) { classicWatchRules(preferences) }
+    val rules = remember(preferences) { watchRulesToShow(preferences) }
+    val unreadable = remember(preferences) { readStoredWatchRules(preferences) == StoredWatchRules.Unreadable }
     val scope = rememberCoroutineScope()
     var diagnosticsOpen by remember { mutableStateOf(false) }
     if (diagnosticsOpen) WatchDiagnosticsDialog(store, repository, onDismiss = { diagnosticsOpen = false })
@@ -70,6 +72,7 @@ internal fun ToshiakiWatcherManager(
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
               item {
               Column(Modifier.fillMaxWidth()) {
+                if (unreadable) Text(UNREADABLE_WATCH_RULES_NOTICE, color = MaterialTheme.colorScheme.error)
                 Text("キーワードを含むカタログのタイトルを探します。結果は${resultsLocation ?: "ドロワーの「巡回」"}に保存され、開いたスレッドだけが閲覧履歴に入ります。")
                 Text("標準はアプリ内巡回です。にじろぐのインストールや起動は不要です。自動巡回は画面を閉じてもOSの判断で実行されますが、省電力・強制停止などで遅延・停止します。")
                 onOpenHelp?.let { openHelp -> TextButton(onClick = openHelp) { Text("履歴・巡回のヘルプ") } }
@@ -90,7 +93,7 @@ internal fun ToshiakiWatcherManager(
                 if (preferences[CLASSIC_WATCH_WIFI_KEY] == "ON") {
                     Text("回線を判別できない場合は自動巡回しません。", style = MaterialTheme.typography.bodySmall)
                 }
-                TextField(word, { word = it.take(100) }, label = { Text("キーワード") }, singleLine = true)
+                TextField(word, { word = fieldEdit(word, it, 100) }, label = { Text("キーワード") }, singleLine = true)
                 Row {
                     Checkbox(preferences[CLASSIC_WATCH_NOTIFY_KEY] != "OFF", enabled = !busy,
                         onCheckedChange = { if (it) requestNotificationPermission() else runAction { store.savePreference(CLASSIC_WATCH_NOTIFY_KEY, "OFF") } },
@@ -111,11 +114,9 @@ internal fun ToshiakiWatcherManager(
                 Row {
                     TextButton(enabled = !busy && word.isNotBlank(), onClick = {
                         runAction {
-                            val next = rules.toMutableList()
                             val index = editing
                             val rule = ClassicWatchRule(word.trim(), boardKey, index?.let { rules.getOrNull(it)?.enabled } ?: true)
-                            if (index != null && index in next.indices) next[index] = rule else next.add(rule)
-                            watcher.saveRules(next)
+                            watcher.editShown(rules) { next -> if (index != null && index in next.indices) next[index] = rule else next.add(rule) }
                             word = ""; editing = null
                         }
                     }) { Text(if (editing == null) "追加" else "変更を保存") }
@@ -129,7 +130,7 @@ internal fun ToshiakiWatcherManager(
                     Row {
                         val ruleBoard = if (rule.boardKey == null) "すべての板" else boards.firstOrNull { it.key == rule.boardKey }?.name ?: "削除された板"
                         Checkbox(rule.enabled, enabled = !busy, onCheckedChange = { enabled ->
-                            runAction { watcher.saveRules(rules.toMutableList().also { it[index] = rule.copy(enabled = enabled) }) }
+                            runAction { watcher.editShown(rules) { it[index] = rule.copy(enabled = enabled) } }
                         }, modifier = Modifier.toshiakiControlLabel("${rule.word}、$ruleBoard"))
                         Column {
                             Text(rule.word, Modifier.toshiakiLabelReadByControl())
@@ -139,12 +140,12 @@ internal fun ToshiakiWatcherManager(
                     Row {
                         TextButton(enabled = !busy, onClick = { editing = index; word = rule.word; boardKey = rule.boardKey }) { Text("編集") }
                         TextButton(enabled = !busy && index > 0, onClick = {
-                            runAction { watcher.saveRules(rules.toMutableList().also { it.add(index - 1, it.removeAt(index)) }); editing = null }
+                            runAction { watcher.editShown(rules) { it.add(index - 1, it.removeAt(index)) }; editing = null }
                         }) { Text("↑") }
                         TextButton(enabled = !busy && index < rules.lastIndex, onClick = {
-                            runAction { watcher.saveRules(rules.toMutableList().also { it.add(index + 1, it.removeAt(index)) }); editing = null }
+                            runAction { watcher.editShown(rules) { it.add(index + 1, it.removeAt(index)) }; editing = null }
                         }) { Text("↓") }
-                        TextButton(enabled = !busy, onClick = { runAction { watcher.saveRules(rules.toMutableList().also { it.removeAt(index) }); editing = null } }) { Text("削除") }
+                        TextButton(enabled = !busy, onClick = { runAction { watcher.editShown(rules) { it.removeAt(index) }; editing = null } }) { Text("削除") }
                     }
                 }
               }
@@ -182,3 +183,4 @@ internal fun ToshiakiWatcherManager(
 internal fun toshiakiWatchPatrolNotice(result: ClassicBackgroundRefreshResult): String =
     (if (result.unfinished > 0) "巡回中断" else "巡回完了") +
         "：新着${result.newWatchMatches.size}件／失敗${result.failures}件${result.unfinishedNotice}"
+

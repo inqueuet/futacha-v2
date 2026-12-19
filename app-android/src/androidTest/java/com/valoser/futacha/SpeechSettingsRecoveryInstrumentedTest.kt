@@ -70,7 +70,7 @@ class SpeechSettingsRecoveryInstrumentedTest {
             override val available = supported
             override val unavailableReason = "この端末はずんだもんに対応していません"
             override fun directory() = directory
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack): VoiceNativeSession = error("No synthesis in settings regression")
             override fun createPlayer() = object : VoicePcmPlayer {
                 override suspend fun prepare(onStop: () -> Unit) { prepared.set(true); playerPrepare(onStop) }

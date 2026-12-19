@@ -239,13 +239,13 @@ class FutaberPostToolsAndStoredStateTest {
         assertTrue(fs.exists(toshiaki))
     }
 
-    @Test fun sendingClearingPushingOutAndReplacingDeleteTheFile() = runBlocking {
+    @Test fun sendingClearingAndReplacingDeleteTheFileAndNewerDraftsPushNothingOut() = runBlocking {
         val fs = InMemoryFileSystem()
         val reply = FutaberPostTarget.Reply("t", "1", "題")
         var stored: String? = null
         val dropped = mutableSetOf<String>()
         fun edit(transform: (List<FutaberDraft>) -> List<FutaberDraft>) = futaberEditDrafts(
-            editPreference = { _, change, afterSaved, _ -> change(stored)?.let { stored = it; afterSaved() } },
+            editPreference = { _, change, afterSaved, _ -> change(stored)?.let { stored = it.value; afterSaved() } },
             onDropped = { dropped += it },
             transform = transform
         )
@@ -281,13 +281,15 @@ class FutaberPostToolsAndStoredStateTest {
         edit { futaberDiscardDraft(it, reply, boards) }
         assertTrue(third in dropped)
         assertNull(current())
-        // Pushed out by newer drafts: its file goes.
+        // Newer drafts push nothing out: the file stays until its own draft goes.
         val fourth = file()
         edit { futaberDraftsWithAttachment(it, reply, boards, fourth, false, 8L) }
-        (2..(FUTABER_DRAFT_MAX_COUNT + 1)).forEach { n ->
+        (2..8).forEach { n ->
             edit { futaberDraftsWithText(it, FutaberPostTarget.Reply("t", "$n", "題"), boards, "", "本文$n", 10L + n) }
         }
-        assertNull(current())
+        assertEquals(fourth, current()?.attachmentLocator)
+        assertTrue(fourth !in dropped)
+        edit { futaberDiscardDraft(it, reply, boards) }
         assertTrue(fourth in dropped)
         // The extension turned off: every file goes, a draft that kept text stays.
         val fifth = file()

@@ -1,6 +1,7 @@
 package com.valoser.futacha.wear.sync
 
 import com.valoser.futacha.shared.watch.WatchSnapshot
+import com.valoser.futacha.shared.watch.keepCountsOfAbsentThreads
 import com.valoser.futacha.shared.watch.watchUnreadTotal
 import com.valoser.futacha.shared.watch.WatchThreadSummary
 import kotlinx.serialization.Serializable
@@ -43,17 +44,26 @@ internal fun applyWatchNewReplyBaselines(
     }
     return WatchNewReplyResult(
         snapshot.copy(threads = threads, unreadTotal = watchUnreadTotal(threads)),
-        next
+        // A thread this snapshot left out keeps its baseline, so its replies are still new when it comes back.
+        keepCountsOfAbsentThreads(baselines, next)
     )
 }
 
-/** The thread was opened on the watch: its new replies are read. */
+/**
+ * The thread was opened on the watch with [shownReplyCount] replies on the screen: those are read, and no more. A
+ * snapshot that came after the tap and before this mark keeps its newer replies new (2026-12-15: they were marked read
+ * unseen). A count gone down since (the thread lost replies) marks what is left read. A count lower than what was
+ * already read never makes replies new again.
+ */
 internal fun markWatchThreadRead(
     snapshot: WatchSnapshot,
     baselines: Map<String, WatchNewReplyBaseline>,
-    key: String
+    key: String,
+    shownReplyCount: Int
 ): WatchNewReplyResult {
     val thread = snapshot.threads.firstOrNull { it.newReplyKey() == key } ?: return WatchNewReplyResult(snapshot, baselines)
-    val updated = baselines + (key to WatchNewReplyBaseline(thread.replyCount, baselines[key]?.lastVisitedEpochMillis ?: thread.lastVisitedEpochMillis))
+    val readBefore = (thread.replyCount - thread.newReplyCount).coerceAtLeast(0)
+    val read = maxOf(minOf(shownReplyCount.coerceAtLeast(0), thread.replyCount), readBefore)
+    val updated = baselines + (key to WatchNewReplyBaseline(read, baselines[key]?.lastVisitedEpochMillis ?: thread.lastVisitedEpochMillis))
     return applyWatchNewReplyBaselines(snapshot, updated)
 }

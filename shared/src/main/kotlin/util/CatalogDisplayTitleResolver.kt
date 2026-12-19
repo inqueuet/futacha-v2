@@ -79,7 +79,7 @@ private fun matchesCatalogTitleCompletionTrigger(
     }
 }
 
-private val CATALOG_TITLE_POST_NUMBER_REGEX = Regex("No\\.\\d+", RegexOption.IGNORE_CASE)
+private val CATALOG_TITLE_POST_NUMBER_REGEX = Regex("No\\.\\p{Nd}+", RegexOption.IGNORE_CASE)
 
 private fun shouldResolveEmptyOrNumericReplyCountTitle(
     currentTitle: String?,

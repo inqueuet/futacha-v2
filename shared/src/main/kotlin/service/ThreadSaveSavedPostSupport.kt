@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.PostAttachment
 import com.valoser.futacha.shared.model.SavedAttachment
 import com.valoser.futacha.shared.model.SavedPost
+import com.valoser.futacha.shared.model.savedDetails
 
 internal data class ThreadSaveResolvedPostMedia(
     val originalImageUrl: String?,
@@ -25,12 +26,15 @@ internal fun resolveThreadSavePostMedia(
     val thumbnailFileInfo = post.thumbnailUrl?.let {
         mediaKeyToFileInfoMap[buildThreadSaveMediaDownloadKey(it, ThreadSaveMediaRequestType.THUMBNAIL)]
     }
+    // The original address stays whatever the download did (failed, timed out, not wanted): only the file decides the
+    // local path. Without a file, the address's own extension tells a video from a picture, as the save does.
+    val fullKind = imageFileInfo?.fileType ?: post.imageUrl?.let(::threadSaveFullMediaKind)
     return ThreadSaveResolvedPostMedia(
-        originalImageUrl = post.imageUrl?.takeIf { imageFileInfo?.fileType == FileType.FULL_IMAGE },
+        originalImageUrl = post.imageUrl?.takeIf { fullKind == FileType.FULL_IMAGE },
         localImagePath = imageFileInfo
             ?.takeIf { it.fileType == FileType.FULL_IMAGE }
             ?.relativePath,
-        originalVideoUrl = post.imageUrl?.takeIf { imageFileInfo?.fileType == FileType.VIDEO },
+        originalVideoUrl = post.imageUrl?.takeIf { fullKind == FileType.VIDEO },
         localVideoPath = imageFileInfo
             ?.takeIf { it.fileType == FileType.VIDEO }
             ?.relativePath,
@@ -70,11 +74,26 @@ internal fun buildThreadSaveSavedPost(
                 originalThumbnailUrl = attachment.thumbnailUrl,
                 localThumbnailPath = attachment.thumbnailUrl?.let {
                     mediaKeyToFileInfoMap[buildThreadSaveMediaDownloadKey(it, ThreadSaveMediaRequestType.THUMBNAIL)]?.relativePath
-                }
+                },
+                details = attachment.savedDetails()
             )
-        }
+        },
+        posterId = post.posterId,
+        isDeleted = post.isDeleted,
+        isIsolated = post.isIsolated,
+        mail = post.mail,
+        saidaneLabel = post.saidaneLabel,
+        thumbnailWidth = post.thumbnailWidth,
+        thumbnailHeight = post.thumbnailHeight,
+        imageFileSizeBytes = post.imageFileSizeBytes,
+        siteUuid = post.siteUuid,
+        displayNumber = post.displayNumber,
+        firstAttachmentDetails = post.attachments.firstOrNull()?.savedDetails()
     )
 }
+
+/** A full file's kind from its address alone (a download that did not happen has no file to tell). */
+internal fun threadSaveFullMediaKind(url: String): FileType = com.valoser.futacha.shared.util.savedFullFileKind(url)
 
 /** The 2nd and 3rd files of an あいもげ post (empty for Futaba, whose posts carry no [Post.attachments]). */
 internal fun threadSaveExtraAttachments(post: Post): List<PostAttachment> {

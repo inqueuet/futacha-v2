@@ -6,7 +6,7 @@ import okio.Path
 import android.content.Context
 import android.os.Build
 import android.os.Process
-import android.os.StatFs
+import com.valoser.futacha.shared.util.DiskSpace
 import com.valoser.futacha.shared.util.detectDevicePerformanceProfile
 import kotlinx.coroutines.asCoroutineDispatcher
 import okio.Path.Companion.toPath
@@ -16,7 +16,8 @@ internal interface VoicePlatform {
     val available: Boolean
     val unavailableReason: String
     fun directory(): Path
-    fun availableBytes(): Long?
+    /** The free bytes for a download of [required] bytes (the system may clear its cache for it), or null when unknown. */
+    fun availableBytes(required: Long): Long?
     fun createNative(pack: VoicePack): VoiceNativeSession
     fun createPlayer(): VoicePcmPlayer
 }
@@ -42,7 +43,7 @@ private class AndroidVoicePlatform(private val context: Context) : VoicePlatform
     override val available: Boolean get() = Build.VERSION.SDK_INT >= 29 && Process.is64Bit()
     override val unavailableReason = "ずんだもんにはAndroid 10以降の64bit環境が必要です"
     override fun directory(): Path = context.noBackupFilesDir.absolutePath.toPath().resolve("voice_assets")
-    override fun availableBytes(): Long? = runCatching { StatFs(context.noBackupFilesDir.absolutePath).availableBytes }.getOrNull()
+    override fun availableBytes(required: Long): Long? = DiskSpace.freeFor(context, context.noBackupFilesDir, required)
     override fun createPlayer(): VoicePcmPlayer = AndroidVoicePcmPlayer(context)
     override fun createNative(pack: VoicePack): VoiceNativeSession {
         check(available) { unavailableReason }
@@ -63,8 +64,8 @@ private class AndroidVoicePlatform(private val context: Context) : VoicePlatform
 }
 
 internal object VoicevoxNative {
-    private val loaded by lazy { System.loadLibrary("futacha_voicevox_bridge") }
-    fun ensureLoaded() { loaded }
+    private val library = com.valoser.futacha.shared.util.NativeOnce { System.loadLibrary("futacha_voicevox_bridge") }
+    fun ensureLoaded() = library.get()
     external fun open(core: String, runtime: String, dictionary: String, model: String, threads: Int): Long
     external fun query(handle: Long, utf8: ByteArray): ByteArray
     external fun synthesize(handle: Long, utf8: ByteArray): ByteArray

@@ -36,9 +36,9 @@ class OpenOnPhoneCommandSourceContractTest {
             assertTrue("$name link and command differ", body.contains("\"commandId\" to commandId"))
         }
         val relay = body("sendOpenCommandAndBringPhoneAppToFront")
-        // The phone app is brought up only for a command that was sent (audit 07).
-        assertTrue(relay.contains("if (sendCommand(command, onNotSent)) bringPhoneAppToFront(deepLink)"))
+        // The phone app is brought up only once a phone took the command (audit 07; since 12-15 on the send's answer).
+        assertTrue(relay.contains("sendCommand(command, onNotSent, onSent = { bringPhoneAppToFront(deepLink) })"))
         assertFalse("the command is sent only as a fallback", source.contains("openDeepLinkOnPhoneOrFallback"))
-        assertEquals(1, Regex("""sendCommand\(command, onNotSent\)""").findAll(source).count())
+        assertEquals(1, Regex("""sendCommand\(command, onNotSent, """).findAll(source).count())
     }
 }

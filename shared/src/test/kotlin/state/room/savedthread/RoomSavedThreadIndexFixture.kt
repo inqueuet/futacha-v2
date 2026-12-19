@@ -46,7 +46,7 @@ internal class RoomSavedThreadIndexFixture(private val prefix: String) : AutoClo
             entries[baseDirectory]?.let { return@withLock it.index }
             val database = HistoryTestDatabase("$prefix-${entries.size}.db")
             val tables = FutachaDatabaseSavedThreadTables(database.opened.database)
-            val outcome = SavedThreadIndexImporter(tables, repository, mover = {}).run()
+            val outcome = SavedThreadIndexImporter(tables, repository, mover = object : com.valoser.futacha.shared.state.room.history.HistorySourceMover { override suspend fun moveAside(creationNumber: String) = Unit }).run()
             check(outcome.onTables) { "the test index was not imported: $outcome" }
             RoomSavedThreadIndex(tables).also { entries[baseDirectory] = Entry(database, it) }
         }

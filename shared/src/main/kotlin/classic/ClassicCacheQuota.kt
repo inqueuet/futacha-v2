@@ -24,6 +24,13 @@ const val PRACTICALLY_UNLIMITED_COMPAT_IMAGE_CACHE_BYTES = 4L * 1024L * 1024L * 
 private const val BYTES_PER_MEBIBYTE = 1024L * 1024L
 
 /** Returns null for the explicit unlimited choice. Unknown/corrupt values use 32 MiB. */
+/**
+ * The thread cache limit in force, read from the stored preferences by [read] the way the settings screen shows it
+ * ([THREAD_CACHE_LIMIT_KEYS] in order): the size control and the screen read one value.
+ */
+internal fun threadCacheLimitBytes(read: (String) -> String?): Long? =
+    parseCompatThreadCacheQuotaBytes(THREAD_CACHE_LIMIT_KEYS.firstNotNullOfOrNull(read))
+
 fun parseCompatThreadCacheQuotaBytes(value: String?): Long? {
     val normalized = value?.trim().orEmpty()
     if (normalized in setOf("131072", "無制限")) return null

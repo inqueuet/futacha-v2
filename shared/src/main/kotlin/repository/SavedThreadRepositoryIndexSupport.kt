@@ -268,20 +268,27 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
 /**
  * Older builds wrote indexes without an entry cap. Such an index is valid data, not
  * corruption: keep the newest entries so list/add/delete keep working.
+ *
+ * The whole index is checked first (entries that are not valid go, and one entry per folder stays), and only then cut
+ * to [maxEntries]: cut first, entries not valid or repeated took places of the cap, so a valid older save lost its
+ * place and its folder, and an entry dropped unchecked could name a folder such as `.`, the whole save root. Each
+ * dropped entry comes with its checked folder; an entry that did not pass the check is never handed on.
  */
 private fun SavedThreadIndex.keepNewestSavedThreadIndexEntries(
     path: String,
     maxEntries: Int,
-    onDropped: (List<SavedThread>) -> Unit
+    onDropped: (List<Pair<SavedThread, SavedThreadFolder>>) -> Unit
 ): SavedThreadIndex {
     if (threads.size <= maxEntries) return this
+    val checked = sanitizeSavedThreadIndex(this, Clock.System.now().toEpochMilliseconds()).index.threads
+    if (checked.size <= maxEntries) return copy(threads = checked, totalSize = checked.safeSavedThreadTotalSize())
     Logger.w(
         "SavedThreadRepository",
-        "Saved thread index '$path' has ${threads.size} entries; keeping the newest $maxEntries"
+        "Saved thread index '$path' has ${checked.size} valid entries; keeping the newest $maxEntries"
     )
-    val sorted = threads.sortedByDescending { it.savedAt }
+    val sorted = checked.sortedByDescending { it.savedAt }
     val kept = sorted.take(maxEntries)
-    onDropped(sorted.drop(maxEntries))
+    onDropped(sorted.drop(maxEntries).mapNotNull { thread -> SavedThreadFolder.of(thread)?.let { thread to it } })
     return copy(threads = kept, totalSize = kept.safeSavedThreadTotalSize())
 }
 

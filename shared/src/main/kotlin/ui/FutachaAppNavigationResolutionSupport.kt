@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.ui.board.RegisteredThreadNavigation
 
-private val FUTACHA_NAVIGATION_THREAD_URL_REGEX = Regex("""/res/\d+\.html?""", RegexOption.IGNORE_CASE)
+private val FUTACHA_NAVIGATION_THREAD_URL_REGEX = Regex("""/res/\p{Nd}+\.html?""", RegexOption.IGNORE_CASE)
 
 internal fun resolveHistoryEntrySelection(
     entry: ThreadHistoryEntry,

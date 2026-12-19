@@ -32,6 +32,13 @@ class FutachaWatcherCatalogGalleryTest {
     @Test fun deleteAllConfirmationMentionsSharedResults() {
         assertTrue(FUTACHA_WATCHER_DELETE_ALL_CONFIRMATION.startsWith("巡回結果をすべて削除しますか？"))
         assertTrue("共有" in FUTACHA_WATCHER_DELETE_ALL_CONFIRMATION)
+        assertEquals(FUTACHA_WATCHER_DELETE_ALL_CONFIRMATION, futachaWatcherDeleteAllConfirmation(fromNijilog = false, count = 3))
+    }
+
+    /** にじろぐ's list: the confirmation names the source and the rows shown (before, it spoke of the app's own results). */
+    @Test fun deleteAllConfirmationOfNijilogNamesItAndTheRowsShown() {
+        val text = futachaWatcherDeleteAllConfirmation(fromNijilog = true, count = 100)
+        assertTrue("にじろぐ" in text && "100件" in text && "表示されていない結果は消えません" in text, text)
     }
 
     private fun item(id: String = "123456", url: String = "res/123456.htm") =

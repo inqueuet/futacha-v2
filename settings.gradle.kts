@@ -46,4 +46,6 @@ include(":shared")
 include(":core-wearable")
 include(":ai-ort")
 include(":feature_ai")
+// The project's own Android Lint checks: rules that need the types, which the text rules of the structural tests cannot see.
+include(":lint-rules")
 

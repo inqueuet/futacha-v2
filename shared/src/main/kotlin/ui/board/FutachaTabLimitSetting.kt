@@ -32,6 +32,7 @@ import com.valoser.futacha.shared.classic.classicTabLimitRefusal
 import com.valoser.futacha.shared.classic.classicTabLimitTrimCount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.util.fieldEdit
 
 /**
  * Plan B9: ふたちゃ's setting of the 4 modes' one tab limit. A lower value says how many tabs the next trim closes and
@@ -65,7 +66,7 @@ internal fun FutachaTabLimitSetting(features: FutachaSharedFeatures) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = text,
-            onValueChange = { next -> text = next.filter(Char::isDigit).take(4); error = null },
+            onValueChange = { next -> text = fieldEdit(text, next.filter(Char::isDigit), 4); error = null },
             label = { Text("件数") },
             singleLine = true,
             isError = error != null,

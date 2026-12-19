@@ -32,7 +32,10 @@ internal fun VoiceAssetSettings(runtime: SpeechRuntime?, settings: SpeechSetting
     val removing = deletion.removing
     var confirmDelete by remember { mutableStateOf(false) }
     var licenses by remember { mutableStateOf(false) }
-    LaunchedEffect(runtime) { runtime.assets.refresh() }
+    // Checked again after each change of the data, also one by a runtime of an earlier screen, which this store's own
+    // state does not see.
+    val changes by runtime.assets.changes.collectAsState()
+    LaunchedEffect(runtime, changes) { runtime.assets.refresh() }
     Row {
         RadioButton(settings.engine == SpeechEngineKind.VOICEVOX_ZUNDAMON,
             enabled = state.ready && !removing, onClick = { onStop(); onEngine("voicevox_zundamon") })

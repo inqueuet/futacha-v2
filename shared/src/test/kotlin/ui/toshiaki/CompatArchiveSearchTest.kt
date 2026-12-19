@@ -70,7 +70,7 @@ class CompatArchiveSearchTest {
             localHistory = history,
             scope = com.valoser.futacha.shared.network.ArchiveSearchScope("may", "b")
         )
-        assertEquals(listOf("100", "200", "300", "400"), merged.map { it.threadId })
-        assertEquals("猫", merged[1].title)
+        assertEquals(listOf("100", "200", "300", "400"), merged.items.map { it.threadId })
+        assertEquals("猫", merged.items[1].title)
     }
 }

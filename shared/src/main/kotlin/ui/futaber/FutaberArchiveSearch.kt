@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,14 +25,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,16 +38,11 @@ import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.network.ArchiveSearchItem
-import com.valoser.futacha.shared.network.extractArchiveSearchScope
-import com.valoser.futacha.shared.network.searchInqueuetArchiveThreads
+import com.valoser.futacha.shared.network.offersOtherArchives
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
 import com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchEmptyMessage
-import com.valoser.futacha.shared.ui.board.buildPastThreadSearchErrorMessage
-import com.valoser.futacha.shared.ui.board.buildPastThreadSearchNoticeMessages
 import com.valoser.futacha.shared.network.http.FutachaHttp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.Json
 
 /** What the archive search shows: waiting, the threads found, nothing found, or why it failed. */
@@ -56,8 +50,17 @@ internal sealed interface FutaberArchiveSearchState {
     data object Loading : FutaberArchiveSearchState
     data object Empty : FutaberArchiveSearchState
     data class Error(val message: String) : FutaberArchiveSearchState
-    data class Results(val items: List<ArchiveSearchItem>) : FutaberArchiveSearchState
+    /** [note] says which places did not answer (more may be there); null when every place answered. */
+    data class Results(val items: List<ArchiveSearchItem>, val note: String?) : FutaberArchiveSearchState
 }
+
+/** The sheet's state for a past-log answer, through the table every mode shares. */
+internal fun futaberArchiveSearchStateOf(answer: com.valoser.futacha.shared.network.ArchiveSearchAnswer): FutaberArchiveSearchState =
+    when (val shown = com.valoser.futacha.shared.ui.board.pastThreadSearchShown(answer)) {
+        is com.valoser.futacha.shared.ui.board.PastThreadSearchShown.Rows -> FutaberArchiveSearchState.Results(futaberDistinctArchiveItems(shown.items), shown.note)
+        com.valoser.futacha.shared.ui.board.PastThreadSearchShown.NoneFound -> FutaberArchiveSearchState.Empty
+        is com.valoser.futacha.shared.ui.board.PastThreadSearchShown.Retry -> FutaberArchiveSearchState.Error(shown.message)
+    }
 
 /** The line under a found thread: how many posts it had and what the archive says of it. */
 internal fun futaberArchiveItemLine(item: ArchiveSearchItem): String =
@@ -75,7 +78,8 @@ internal fun futaberDistinctArchiveItems(items: List<ArchiveSearchItem>): List<A
     items.distinctBy(::futaberArchiveItemKey)
 
 /** One short line for the notice under the title (the limits ふたちゃ also tells about). */
-internal fun futaberArchiveNotice(): String = buildPastThreadSearchNoticeMessages().take(2).joinToString("")
+internal fun futaberArchiveNotice(scope: com.valoser.futacha.shared.network.ArchiveSearchScope?): String =
+    com.valoser.futacha.shared.ui.board.pastThreadSearchNoticeMessages(scope).take(2).joinToString("")
 
 private val archiveSearchJson = Json { ignoreUnknownKeys = true }
 
@@ -93,24 +97,18 @@ internal fun FutaberArchiveSearchSheet(
     onDismiss: () -> Unit
 ) {
     val colors = LocalFutaberColors.current
-    val isAimoge = com.valoser.futacha.shared.network.extractPastSearchScope(board)?.aimogeSlug != null
+    val scope = remember(board) { com.valoser.futacha.shared.network.extractPastSearchScope(board) }
+    val offersOthers = scope.offersOtherArchives()
     var state by remember(query, board.id) { mutableStateOf<FutaberArchiveSearchState>(FutaberArchiveSearchState.Loading) }
     var attempt by remember(query, board.id) { mutableIntStateOf(0) }
     var allSources by remember(query, board.id) { mutableStateOf(false) }
     LaunchedEffect(query, board.id, attempt, allSources) {
         state = FutaberArchiveSearchState.Loading
-        state = try {
-            val found = futaberDistinctArchiveItems(
-                searchInqueuetArchiveThreads(httpClient, archiveSearchJson, query.trim(), com.valoser.futacha.shared.network.extractPastSearchScope(board), includeAllSources = allSources)
-            )
-            if (found.isEmpty()) FutaberArchiveSearchState.Empty else FutaberArchiveSearchState.Results(found)
-        } catch (cancelled: CancellationException) {
-            // A timeout inside the search surfaces as a cancellation too; only leaving the screen is rethrown.
-            if (!isActive) throw cancelled
-            FutaberArchiveSearchState.Error("過去ログ検索がタイムアウトしました")
-        } catch (error: Throwable) {
-            FutaberArchiveSearchState.Error(buildPastThreadSearchErrorMessage(error))
-        }
+        // A retry asks the same places as the search it repeats ([allSources] stays as it was).
+        state = futaberArchiveSearchStateOf(com.valoser.futacha.shared.network.searchPastThreads(
+            httpClient, archiveSearchJson, query.trim(), scope,
+            if (allSources) com.valoser.futacha.shared.network.ArchiveSources.All else com.valoser.futacha.shared.network.ArchiveSources.Usual
+        ))
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         Box(
@@ -129,10 +127,10 @@ internal fun FutaberArchiveSearchSheet(
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 Text(
-                    if (isAimoge) "あいもげの公式過去ログを検索します。" else futaberArchiveNotice(), color = colors.meta, fontSize = 11.sp,
+                    futaberArchiveNotice(scope), color = colors.meta, fontSize = 11.sp,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp)
                 )
-                if (!isAimoge) TextButton(onClick = { allSources = true; attempt++ }, enabled = state !is FutaberArchiveSearchState.Loading) {
+                if (offersOthers) TextButton(onClick = { allSources = true; attempt++ }, enabled = state !is FutaberArchiveSearchState.Loading) {
                     Text("他の保存先も検索", color = colors.iosBlue)
                 }
                 HorizontalDivider(color = colors.separator, thickness = 0.5.dp)
@@ -153,29 +151,35 @@ internal fun FutaberArchiveSearchSheet(
                             Text("再試行", color = colors.link)
                         }
                     }
-                    is FutaberArchiveSearchState.Results -> LazyColumn(Modifier.fillMaxWidth().testTag("futaber-archive-list")) {
-                        items(current.items, key = ::futaberArchiveItemKey) { item ->
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 58.dp)
-                                    .clickable(onClickLabel = "スレッドを開く") { onOpen(archiveSearchItemToCatalogItem(item)) }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("futaber-archive-row"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CatalogPreviewImage(
-                                    thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
-                                    contentDescription = "", modifier = Modifier.size(46.dp).background(colors.fill),
-                                    fallbackTint = colors.meta,
-                                    rewriteThumbnailPath = !isAimogeNewsBoard(item.htmlUrl)
-                                )
-                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                    Text(
-                                        item.title?.takeIf { it.isNotBlank() } ?: "No.${item.threadId}", color = colors.body, fontSize = 14.sp,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis
+                    is FutaberArchiveSearchState.Results -> Column {
+                        current.note?.let { note ->
+                            Text(note, color = colors.meta, fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("futaber-archive-note"))
+                        }
+                        LazyColumn(Modifier.fillMaxWidth().testTag("futaber-archive-list")) {
+                            items(current.items, key = ::futaberArchiveItemKey) { item ->
+                                Row(
+                                    Modifier.fillMaxWidth().heightIn(min = 58.dp)
+                                        .clickable(onClickLabel = "スレッドを開く") { onOpen(archiveSearchItemToCatalogItem(item)) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp).testTag("futaber-archive-row"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CatalogPreviewImage(
+                                        thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
+                                        contentDescription = "", modifier = Modifier.size(46.dp).background(colors.fill),
+                                        fallbackTint = colors.meta,
+                                        rewriteThumbnailPath = !isAimogeNewsBoard(item.htmlUrl)
                                     )
-                                    Text(futaberArchiveItemLine(item), color = colors.meta, fontSize = 12.sp)
+                                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                        Text(
+                                            item.title?.takeIf { it.isNotBlank() } ?: "No.${item.threadId}", color = colors.body, fontSize = 14.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(futaberArchiveItemLine(item), color = colors.meta, fontSize = 12.sp)
+                                    }
                                 }
+                                HorizontalDivider(color = colors.separator, thickness = 0.5.dp)
                             }
-                            HorizontalDivider(color = colors.separator, thickness = 0.5.dp)
                         }
                     }
                 }

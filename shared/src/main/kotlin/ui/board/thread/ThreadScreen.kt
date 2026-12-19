@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.EndsAfter
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.automirrored.rounded.*
@@ -237,7 +238,9 @@ private fun ThreadScreenContent(
     val coroutineScope = runtimeHandles.coroutineScope
     val externalUrlLauncher = runtimeHandles.externalUrlLauncher
     // Leaving this thread while a reply is posting cancels the request (see runUnlessPosting).
-    var isReplySending by remember { mutableStateOf(false) }
+    // The reply send in flight: what it took from the form (kept apart from edits made since, for the draft store).
+    var replyAttempt by remember { mutableStateOf<com.valoser.futacha.shared.ui.board.FutachaSendAttempt?>(null) }
+    val isReplySending = replyAttempt != null
     com.valoser.futacha.shared.ui.ReportPostingInFlight(isReplySending)
     val notifyReplySending: () -> Unit = {
         coroutineScope.launch { snackbarHostState.showSnackbar(THREAD_REPLY_SENDING_MESSAGE) }
@@ -294,7 +297,8 @@ private fun ThreadScreenContent(
     val selfPostIdentifierSet = persistentBindings.selfPostIdentifierSet
     val isSelfPost = persistentBindings.isSelfPost
     var modalOverlayState by interactionStateRefs.modalOverlayState
-    var saveResultMessage by remember(threadId, board.id) { mutableStateOf<String?>(null) }
+    val saveResultMessageState = remember(threadId, board.id) { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var saveResultMessage by saveResultMessageState
     var savedFileToShare by remember(threadId, board.id) {
         mutableStateOf<Pair<com.valoser.futacha.shared.service.SavedMediaFile, SaveLocation>?>(null)
     }
@@ -663,7 +667,10 @@ private fun ThreadScreenContent(
 
     var isSearchActive by searchStateRefs.isSearchActive
     val searchQueryState = searchStateRefs.searchQuery
-    var debouncedThreadSearchQuery by rememberSaveable(threadId) { mutableStateOf("") }
+    // Worked out from the query again, never saved a second time: the saved state holds the query once.
+    var debouncedThreadSearchQuery by remember(threadId) {
+        mutableStateOf(resolveThreadDebouncedSearchQuery(searchQueryState.value))
+    }
     LaunchedEffect(searchQueryState) {
         snapshotFlow { searchQueryState.value }
             .map(::resolveThreadDebouncedSearchQuery)
@@ -864,8 +871,9 @@ private fun ThreadScreenContent(
     }
     val searchMatches = derivedRuntimeState.searchMatches
     val postHighlightRanges = derivedRuntimeState.postHighlightRanges
-    var jumpHighlightedPostId by remember(threadId) { mutableStateOf<String?>(null) }
-    LaunchedEffect(jumpHighlightedPostId) { if (jumpHighlightedPostId != null) { kotlinx.coroutines.delay(2500); jumpHighlightedPostId = null } }
+    val jumpHighlightState = remember(threadId) { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var jumpHighlightedPostId by jumpHighlightState
+    with(jumpHighlightState) { EndsAfter { 2_500 } }
     var postScrollRequestSequence by remember(threadId) { mutableLongStateOf(0L) }
     var postScrollRequest by remember(threadId) { mutableStateOf<ThreadPostScrollRequest?>(null) }
     val requestPostScroll: (Post) -> Unit = { post ->
@@ -1393,7 +1401,7 @@ private fun ThreadScreenContent(
                             }
                         },
                         showMessage = showMessage,
-                        onSendingChanged = { isReplySending = it }
+                        onSendingChanged = { replyAttempt = it }
                     )
                 )
             }
@@ -1419,7 +1427,7 @@ private fun ThreadScreenContent(
         isActionInProgress = { actionInProgress },
         setActionInProgress = { actionInProgress = it },
         replyDraft = replyDialogBinding,
-        replySending = { isReplySending }
+        replySending = { replyAttempt }
     ) {
     CompositionLocalProvider(LocalFutabaThreadColors provides futabaThreadColors, LocalJumpHighlightedPostId provides jumpHighlightedPostId) {
         MaterialTheme(
@@ -1451,6 +1459,7 @@ private fun ThreadScreenContent(
             saveResultMessage?.let { result ->
                 SaveResultDialog(
                     message = result,
+                    show = saveResultMessageState.shows,
                     transientSuccess = savedFileToShare != null,
                     onDismiss = { saveResultMessage = null },
                     onShare = savedFileToShare?.let { (saved, location) ->

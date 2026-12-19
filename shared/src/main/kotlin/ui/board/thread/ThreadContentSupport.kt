@@ -226,7 +226,6 @@ internal data class ThreadPostListFingerprint(
     val rollingHash: Long
 )
 
-private const val THREAD_POST_FINGERPRINT_TEXT_SAMPLE_CHARS = 512
 
 private const val THREAD_POST_FINGERPRINT_CANCELLATION_CHECK_INTERVAL = 64
 
@@ -260,10 +259,9 @@ internal fun buildThreadPostListFingerprint(posts: List<Post>): ThreadPostListFi
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.author)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.subject)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.posterId)
-        rollingHash = mixThreadPostFingerprintHash(
-            rollingHash,
-            post.messageHtml.take(THREAD_POST_FINGERPRINT_TEXT_SAMPLE_CHARS)
-        )
+        // The whole body: a body whose start and length stay while its end changes (an NG word added at the end) is
+        // another body, which the filters must see again. Before, only the first 512 characters were mixed in.
+        rollingHash = mixThreadPostFingerprintHash(rollingHash, post.messageHtml)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.messageHtml.length)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.imageUrl)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.thumbnailUrl)
@@ -301,10 +299,9 @@ internal suspend fun buildThreadPostListFingerprintCancellable(posts: List<Post>
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.author)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.subject)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.posterId)
-        rollingHash = mixThreadPostFingerprintHash(
-            rollingHash,
-            post.messageHtml.take(THREAD_POST_FINGERPRINT_TEXT_SAMPLE_CHARS)
-        )
+        // The whole body: a body whose start and length stay while its end changes (an NG word added at the end) is
+        // another body, which the filters must see again. Before, only the first 512 characters were mixed in.
+        rollingHash = mixThreadPostFingerprintHash(rollingHash, post.messageHtml)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.messageHtml.length)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.imageUrl)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.thumbnailUrl)

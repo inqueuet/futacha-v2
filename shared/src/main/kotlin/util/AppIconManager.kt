@@ -1,34 +1,20 @@
 package com.valoser.futacha.shared.util
 
-import androidx.core.content.edit
 import android.app.Activity
 import android.app.ActivityManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
 import com.valoser.futacha.shared.model.AppIconVariant
 import kotlinx.coroutines.Dispatchers
 import kotlin.coroutines.EmptyCoroutineContext
 
 private const val ANDROID_ICON_MANAGER_TAG = "AndroidAppIconManager"
-private const val MAIN_ACTIVITY_CLASS = "com.valoser.futacha.MainActivity"
-private const val CURRENT_ALIAS_CLASS = "com.valoser.futacha.MainActivityAliasCurrent"
-private const val CLASSIC_ALIAS_CLASS = "com.valoser.futacha.MainActivityAliasClassic"
-private const val MIDNIGHT_ALIAS_CLASS = "com.valoser.futacha.MainActivityAliasMidnight"
-private const val TOSHIAKI_COMPAT_ALIAS_CLASS = "com.valoser.futacha.MainActivityAliasToshiakiCompat"
-private const val ICON_STATE_PREFS = "app_icon_state"
-private const val ICON_STATE_KEY = "last_reconciled_variant"
 
-@Volatile
-private var lastAppliedVariant: AppIconVariant? = null
-private val iconUpdateLock = Any()
-@Volatile
-private var lastRequestedVariant: AppIconVariant? = null
+/** The latest request: set by any caller, read by [iconWork]. */
+private val lastRequestedVariant = java.util.concurrent.atomic.AtomicReference<AppIconVariant?>(null)
 
 // A launcher alias change emits a package-changed event. From API 37 the
 // system then closes the task that is on screen even with DONT_KILL_APP, so
@@ -73,13 +59,27 @@ internal fun appLooksVisibleBelowApi32(
  * One opened in its own task leaves the app's task hidden, and the change would close it under the picker, losing the
  * result: a held change waits for every result to come back.
  */
-private val awaitedActivityResults = java.util.concurrent.atomic.AtomicInteger(0)
+/*
+ * Kept by request code for the process, not counted per Activity: an Activity made again (a rotation, or the system
+ * making it again) waits for the same results, so it keeps the codes and restores them from its saved state after the
+ * process ended. A code is added once however often it is noted (before 2026-12-15 a count per Activity was dropped
+ * at every destroy while the picker still showed).
+ */
+private val awaitedActivityResults: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-fun noteActivityResultAwaited() { awaitedActivityResults.incrementAndGet() }
+/** A result with [requestCode] is waited for; false when it was already. */
+fun noteActivityResultAwaited(requestCode: Int): Boolean = awaitedActivityResults.add(requestCode)
 
-fun noteActivityResultReturned() { awaitedActivityResults.updateAndGet { if (it > 0) it - 1 else 0 } }
+/** The result with [requestCode] came back (or never will). */
+fun noteActivityResultReturned(requestCode: Int) { awaitedActivityResults.remove(requestCode) }
 
-internal fun activityResultsAwaited(): Int = awaitedActivityResults.get()
+/** The codes still waited for, to keep in saved state. */
+fun activityResultsAwaitedCodes(): IntArray = awaitedActivityResults.toIntArray()
+
+/** No result is waited for any more: the waiting Activity finished. */
+fun forgetActivityResultsAwaited() { awaitedActivityResults.clear() }
+
+internal fun activityResultsAwaited(): Int = awaitedActivityResults.size
 
 fun applyAppIconVariant(
     platformContext: Context?,
@@ -90,21 +90,45 @@ fun applyAppIconVariant(
         deferredVariant = variant
         return
     }
-    synchronized(iconUpdateLock) {
-        if (lastRequestedVariant == variant) return
-        lastRequestedVariant = variant
-    }
-    if (Looper.getMainLooper().thread === Thread.currentThread()) {
-        // PackageManager's component-state update can synchronously touch the
-        // system package database. Do not put that binder work in the first
-        // Compose frame.
-        Dispatchers.IO.dispatch(EmptyCoroutineContext) {
-            applyAppIconVariantNow(context, variant)
-        }
-        return
-    }
-    applyAppIconVariantNow(context, variant)
+    request(context, variant, stillHidden = null)
 }
+
+/**
+ * Queues [variant] on [iconWork] unless it is the request already queued. [stillHidden], for a held change, is checked
+ * again on the icon thread right before the write: the app may have come back on screen, or opened a picker, while the
+ * change waited in the queue (2026-12-15).
+ */
+private fun request(context: Context, variant: AppIconVariant, stillHidden: (() -> Boolean)?) {
+    if (lastRequestedVariant.getAndSet(variant) == variant) return
+    // PackageManager's component-state update can synchronously touch the system package database: never on the
+    // caller's thread (not in the first Compose frame), and one change at a time on their own thread, with no lock held
+    // (a caller only sets the request above).
+    iconWork.dispatch(EmptyCoroutineContext) {
+        when (val outcome = applyAppIconVariantNow(context, variant, stillHidden)) {
+            LauncherAliasChange.Applied, LauncherAliasChange.Unchanged, null -> Unit
+            // Tried again by the next request of the same icon (unless a newer one came meanwhile).
+            is LauncherAliasChange.Failed -> {
+                Logger.w(ANDROID_ICON_MANAGER_TAG, "Failed to update launcher aliases: ${outcome.reason::class.simpleName}")
+                val _ = lastRequestedVariant.compareAndSet(variant, null)
+            }
+        }
+    }
+}
+
+/** A test's launcher entries in place of the device's. */
+@Volatile internal var launcherComponentsForTest: ((Context) -> LauncherComponents)? = null
+
+/** Waits until every queued icon change ran (a test's). */
+internal suspend fun awaitIconWorkForTest() = kotlinx.coroutines.withContext(iconWork) { }
+
+/** The launcher aliases are changed one request at a time, in order, here only. */
+private val iconWork = Dispatchers.IO.limitedParallelism(1)
+
+/** Stops after a launcher Activity started again: a recheck posted by an earlier stop then says nothing (2026-12-15). */
+private val launcherStarts = java.util.concurrent.atomic.AtomicLong()
+
+/** Called from the launcher Activity's onStart. */
+fun noteLauncherActivityStarted() { val _ = launcherStarts.incrementAndGet() }
 
 /**
  * Called from the launcher Activity's onStop. Applies an icon change held by
@@ -114,144 +138,64 @@ fun applyDeferredAppIconVariantOnStop(activity: Activity) {
     if (deferredVariant == null || activity.isChangingConfigurations) return
     if (tryApplyDeferredAppIconVariant(activity)) return
     // The task can still report itself visible while the stop is delivered.
-    // Check once more shortly after, unless the Activity came back meanwhile.
+    // Check once more shortly after, unless a launcher Activity started meanwhile (this one, or one made again).
+    val starts = launcherStarts.get()
     Handler(Looper.getMainLooper()).postDelayed({
-        val restarted = (activity as? LifecycleOwner)
-            ?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
-        if (!restarted) tryApplyDeferredAppIconVariant(activity)
+        if (launcherStarts.get() == starts) tryApplyDeferredAppIconVariant(activity)
     }, DEFERRED_ICON_RECHECK_DELAY_MILLIS)
 }
 
 private const val DEFERRED_ICON_RECHECK_DELAY_MILLIS = 1_000L
 
+/** Whether no task of the app is visible; a task that cannot be asked counts as visible (2026-12-15: it counted as not). */
+private fun appTasksHidden(activity: Activity): Boolean = runCatching {
+    val tasks = activity.getSystemService(ActivityManager::class.java)?.appTasks.orEmpty()
+    if (Build.VERSION.SDK_INT >= 32) {
+        tasks.none { task -> runCatching { task.taskInfo?.isVisible != false }.getOrDefault(true) }
+    } else {
+        val processStarted = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
+            .isAtLeast(Lifecycle.State.STARTED)
+        @Suppress("DEPRECATION")
+        val tops = tasks.map { task -> runCatching { task.taskInfo?.topActivity?.packageName }.getOrNull() }
+        !appLooksVisibleBelowApi32(processStarted, tops, activity.packageName)
+    }
+}.getOrDefault(false)
+
 private fun tryApplyDeferredAppIconVariant(activity: Activity): Boolean {
     if (deferredVariant == null) return true
-    val anyTaskVisible = runCatching {
-        val tasks = activity.getSystemService(ActivityManager::class.java)?.appTasks.orEmpty()
-        if (Build.VERSION.SDK_INT >= 32) {
-            tasks.any { task -> runCatching { task.taskInfo?.isVisible == true }.getOrDefault(false) }
-        } else {
-            val processStarted = androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
-                .isAtLeast(Lifecycle.State.STARTED)
-            @Suppress("DEPRECATION")
-            val tops = tasks.map { task -> runCatching { task.taskInfo?.topActivity?.packageName }.getOrNull() }
-            appLooksVisibleBelowApi32(processStarted, tops, activity.packageName)
-        }
-    }.getOrDefault(true)
-    if (!shouldApplyDeferredIconOnStop(activity.isChangingConfigurations, anyTaskVisible, activityResultsAwaited())) {
+    if (!shouldApplyDeferredIconOnStop(activity.isChangingConfigurations, !appTasksHidden(activity), activityResultsAwaited())) {
         return false
     }
     val variant = deferredVariant ?: return true
     deferredVariant = null
-    applyAppIconVariant(activity.applicationContext, variant)
+    val starts = launcherStarts.get()
+    request(activity.applicationContext, variant, stillHidden = {
+        launcherStarts.get() == starts && appTasksHidden(activity) && activityResultsAwaited() == 0
+    })
     return true
 }
 
-private fun applyAppIconVariantNow(
-    context: Context,
-    variant: AppIconVariant
-) {
-    synchronized(iconUpdateLock) {
-        if (lastRequestedVariant != variant) return
-        val packageManager = context.packageManager
-    val targetAlias = when (variant) {
-        AppIconVariant.Current -> CURRENT_ALIAS_CLASS
-        AppIconVariant.Classic -> CLASSIC_ALIAS_CLASS
-        AppIconVariant.Midnight -> MIDNIGHT_ALIAS_CLASS
-    }
-    // FutachaApp can be recomposed by the profile/settings flows. Avoid
-    // repeating the PackageManager binder/SQLite work when the selected icon
-    // did not change. Persist this reconciliation across process restarts too;
-    // re-writing an already-correct alias emits a package-changed event and can
-    // make Android briefly hide the current Activity.
-    val persistedVariant = context.getSharedPreferences(ICON_STATE_PREFS, Context.MODE_PRIVATE)
-        .getString(ICON_STATE_KEY, null)
-        ?.let { name -> runCatching { AppIconVariant.valueOf(name) }.getOrNull() }
-    val legacyModeIconEnabled = packageManager.getComponentEnabledSetting(
-        ComponentName(context.packageName, TOSHIAKI_COMPAT_ALIAS_CLASS)
-    ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-    if (!legacyModeIconEnabled && (lastAppliedVariant == variant || persistedVariant == variant)) {
-        lastAppliedVariant = variant
-        return
-    }
-    val aliases = listOf(
-        CURRENT_ALIAS_CLASS,
-        CLASSIC_ALIAS_CLASS,
-        MIDNIGHT_ALIAS_CLASS,
-        TOSHIAKI_COMPAT_ALIAS_CLASS
-    )
-    val needsAliasUpdate = aliases.any { className ->
-        val state = packageManager.getComponentEnabledSetting(
-            ComponentName(context.packageName, className)
-        )
-        if (className == targetAlias) {
-            state != PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
-                !(state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT &&
-                    className == CURRENT_ALIAS_CLASS)
-        } else {
-            state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
-                !(state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT &&
-                    className != CURRENT_ALIAS_CLASS)
+/**
+ * Applies [variant] if it is still the latest request: null when a newer one replaced it. A held change ([stillHidden])
+ * found back on screen is held again, for the next stop. Every failure, of the check, the reads or the writes, comes back
+ * as [LauncherAliasChange.Failed]: before 2026-12-15 one outside the write's catch ended the process from the icon thread,
+ * and the same request was never tried again.
+ */
+private fun applyAppIconVariantNow(context: Context, variant: AppIconVariant, stillHidden: (() -> Boolean)?): LauncherAliasChange? {
+    if (lastRequestedVariant.get() != variant) return null
+    return try {
+        if (stillHidden != null && !stillHidden()) {
+            val _ = lastRequestedVariant.compareAndSet(variant, null)
+            if (deferredVariant == null) deferredVariant = variant
+            return null
         }
-    }
-    if (!needsAliasUpdate) {
-        lastAppliedVariant = variant
-        return
-    }
-    val applied = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.setComponentEnabledSettings(
-                aliases.map { className ->
-                    PackageManager.ComponentEnabledSetting(
-                        ComponentName(context.packageName, className),
-                        if (className == targetAlias) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                        else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                        PackageManager.DONT_KILL_APP
-                    )
-                }
-            )
-        } else {
-            // Keep at least one launcher entry alive if the process is interrupted.
-            val targetComponent = ComponentName(context.packageName, targetAlias)
-            packageManager.setComponentEnabledSetting(
-                targetComponent,
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                PackageManager.DONT_KILL_APP
-            )
-            aliases.filterNot { it == targetAlias }.forEach { className ->
-                packageManager.setComponentEnabledSetting(
-                    ComponentName(context.packageName, className),
-                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    PackageManager.DONT_KILL_APP
-                )
-            }
+        val target = when (variant) {
+            AppIconVariant.Current -> LauncherAliases.CURRENT
+            AppIconVariant.Classic -> LauncherAliases.CLASSIC
+            AppIconVariant.Midnight -> LauncherAliases.MIDNIGHT
         }
-    }.onFailure { error ->
-        Logger.w(ANDROID_ICON_MANAGER_TAG, "Failed to update launcher aliases: ${error.message}")
-    }.isSuccess
-    runCatching {
-        val mainActivityComponent = ComponentName(context.packageName, MAIN_ACTIVITY_CLASS)
-        val newState = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
-        if (packageManager.getComponentEnabledSetting(mainActivityComponent) != newState) {
-            packageManager.setComponentEnabledSetting(
-                mainActivityComponent,
-                newState,
-                PackageManager.DONT_KILL_APP
-            )
-        }
-    }.onFailure { error ->
-        Logger.w(
-            ANDROID_ICON_MANAGER_TAG,
-            "Failed to normalize main activity component state: ${error.message}"
-        )
-    }
-        if (applied && lastRequestedVariant == variant) {
-            lastAppliedVariant = variant
-            context.getSharedPreferences(ICON_STATE_PREFS, Context.MODE_PRIVATE).edit {
-                putString(ICON_STATE_KEY, variant.name)
-            }
-        } else if (!applied && lastRequestedVariant == variant) {
-            lastRequestedVariant = null
-        }
+        LauncherAliases.show(launcherComponentsForTest?.invoke(context) ?: AndroidLauncherComponents(context.packageManager, context.packageName), target)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // told to the request, never thrown on the icon thread
+        LauncherAliasChange.Failed(failure)
     }
 }

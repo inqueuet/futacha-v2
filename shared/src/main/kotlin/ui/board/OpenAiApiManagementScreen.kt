@@ -1,7 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -20,9 +19,8 @@ import com.valoser.futacha.shared.ai.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.time.Clock
+import com.valoser.futacha.shared.util.visibleFieldEdit
 
 internal fun openAiKeyStatus(info: AiApiKeyInfo, usage: OpenAiKeyUsage?, activeId: String?, now: Long): String = when {
     !info.enabled -> "無効"
@@ -38,16 +36,13 @@ internal fun OpenAiApiManagementScreen(store: AiConnectionStore, onDismiss: () -
     val usage by store.usage.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val openUrl = rememberUrlLauncher()
-    var now by remember { mutableLongStateOf(Clock.System.now().toEpochMilliseconds()) }
+    val now = com.valoser.futacha.shared.ui.rememberNowWhileShown(1_000)
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<AiApiKeyInfo?>(null) }
     var deleting by remember { mutableStateOf<AiApiKeyInfo?>(null) }
-    LaunchedEffect(store) {
-        store.load()
-        while (true) { delay(1_000); now = Clock.System.now().toEpochMilliseconds() }
-    }
+    LaunchedEffect(store) { store.load() }
     fun change(action: suspend () -> Unit) {
         scope.launch {
             busy = true
@@ -137,27 +132,29 @@ internal fun OpenAiApiManagementScreen(store: AiConnectionStore, onDismiss: () -
 private fun ApiKeyEditor(store: AiConnectionStore, entry: AiApiKeyInfo?, onDismiss: () -> Unit) {
     // Deliberately not rememberSaveable: never put a draft secret into saved UI state.
     var name by remember(entry?.id) { mutableStateOf(entry?.name.orEmpty()) }
-    var key by remember(entry?.id) { mutableStateOf("") }
+    // A refused paste is told under the field, and nothing is saved until the key is entered again (MaskedInput).
+    val key = remember(entry?.id) { com.valoser.futacha.shared.ui.MaskedInput(1024) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(if (entry == null) "APIを追加" else "APIを編集") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(name, { name = it.take(60) }, label = { Text("名前（例：個人用）") }, singleLine = true,
+            OutlinedTextField(name, { name = visibleFieldEdit(name, it, 60) }, label = { Text("名前（例：個人用）") }, singleLine = true,
                 enabled = !busy, modifier = Modifier.testTag("api-name"))
-            OutlinedTextField(key, { key = it.take(1024) }, label = { Text(if (entry == null) "APIキー" else "変更時だけAPIキーを入力") },
+            OutlinedTextField(key.shown, key::edit, label = { Text(if (entry == null) "APIキー" else "変更時だけAPIキーを入力") },
                 singleLine = true, enabled = !busy, visualTransformation = PasswordVisualTransformation(),
+                isError = key.refused, supportingText = key.refusal?.let { refusal -> { Text(refusal) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 modifier = Modifier.testTag("openai-api-key"))
             if (entry != null) Text("キー欄を空欄にすると登録済みのキーを維持します。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         } },
-        confirmButton = { TextButton(enabled = !busy && name.isNotBlank() && (entry != null || key.isNotBlank()),
+        confirmButton = { TextButton(enabled = !busy && !key.refused && name.isNotBlank() && (entry != null || key.text.isNotBlank()),
             modifier = Modifier.testTag("api-editor-save"), onClick = {
                 scope.launch {
                     busy = true
-                    try { store.saveApiKey(entry?.id, name, key.takeIf { it.isNotBlank() }); key = ""; onDismiss() }
+                    try { store.saveApiKey(entry?.id, name, key.text.takeIf { it.isNotBlank() }); key.clear(); onDismiss() }
                     catch (e: CancellationException) { throw e }
                     catch (e: Exception) { error = e.message ?: "APIを保存できませんでした。" }
                     finally { busy = false }

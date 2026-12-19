@@ -58,7 +58,9 @@ class CompatNgRegexInstrumentedTest {
     @Test fun withoutTheCheckTheWordIsPlainAndLimitedAsBefore() {
         show()
         rule.onNodeWithContentDescription("新規追加").performClick()
-        rule.onNodeWithTag("compat-catalog-ignore-add-word").performTextInput("abcdefghijklmn")
+        // Up to the limit, then an edit past it, which is refused whole (not cut).
+        rule.onNodeWithTag("compat-catalog-ignore-add-word").performTextInput("abcdefghij")
+        rule.onNodeWithTag("compat-catalog-ignore-add-word").performTextInput("klmn")
         rule.onNodeWithText("追加する").performClick()
         rule.waitForIdle()
         assertEquals(listOf(Triple("abcdefghij", false, false)), added)

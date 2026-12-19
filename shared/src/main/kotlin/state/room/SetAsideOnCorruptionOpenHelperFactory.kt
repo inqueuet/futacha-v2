@@ -20,25 +20,34 @@ class CorruptDatabaseSetAsideException(val asideFile: File) : IllegalStateExcept
 internal fun setDatabaseFilesAside(path: String, asideDirectory: File, prefix: String): File {
     asideDirectory.mkdirs()
     var main: File? = null
-    listOf("", "-journal", "-wal", "-shm").map { File(path + it) }.filter(File::exists).forEach { file ->
-        val target = File(asideDirectory, prefix + file.name)
+    val files = listOf("", "-journal", "-wal", "-shm").map { File(path + it) }.filter(File::exists)
+    // Never over an earlier set-aside of the same time (a clock set back): renameTo replaced it, and with it the copy
+    // the person could still take back.
+    val free = com.valoser.futacha.shared.util.LocalNewFile.freePrefix(asideDirectory, prefix, files.map { it.name })
+    fun moved(file: File, target: File): Boolean = try {
+        com.valoser.futacha.shared.util.LocalNewFile.moveIfAbsent(file, target).also { check(it) { "${target.name} is taken" } }
+    } catch (_: java.nio.file.NoSuchFileException) {
+        false // the folder was deleted meanwhile: made again below
+    }
+    files.forEach { file ->
+        val target = File(asideDirectory, free + file.name)
         // Gemini 12-07 M-05: "clear all history" may delete db-aside/ meanwhile. Not under its lock: this runs on a
         // thread holding the database's connection, and the clear takes the lock before that connection.
         // r2 R2-H6: mkdirs() is false when another thread made the directory again first; that is not a failure.
-        check(file.renameTo(target) || ((asideDirectory.mkdirs() || asideDirectory.isDirectory) && file.renameTo(target))) {
+        check(moved(file, target) || ((asideDirectory.mkdirs() || asideDirectory.isDirectory) && moved(file, target))) {
             "could not set ${file.name} aside"
         }
         if (main == null) main = target
     }
-    pruneAsideGenerations(asideDirectory, keep = asideGenerationOf(prefix))
-    return main ?: File(asideDirectory, prefix + File(path).name)
+    pruneAsideGenerations(asideDirectory, keep = asideGenerationOf(free))
+    return main ?: File(asideDirectory, free + File(path).name)
 }
 
 /** P12-15 / R-5 (owner, 2026-12-06): how many set-aside events `db-aside/` keeps (each a database and its journals). */
 internal const val ASIDE_GENERATIONS = 3
 
-private val beforeRestoreStamp = Regex("-before-restore-(\\d+)")
-private val leadingStamp = Regex("^(\\d+)-")
+private val beforeRestoreStamp = Regex("-before-restore-(\\p{Nd}+)")
+private val leadingStamp = Regex("^(\\p{Nd}+)-")
 
 /** The event a `db-aside/` name belongs to: its millisecond stamp; null for a name this app did not make. */
 internal fun asideGenerationOf(name: String): Long? =

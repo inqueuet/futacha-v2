@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -143,6 +144,7 @@ internal fun ToshiakiThreadScaffold(
     searchMatches: List<Int>,
     searchQueryRef: StateRef<String>,
     selectorLongTapAction: String,
+    selectorScale: TabStripScale,
     selectorOpen: Boolean,
     selectorPresentation: SelectorPresentation,
     showDeletedPosts: Boolean,
@@ -304,11 +306,12 @@ internal fun ToshiakiThreadScaffold(
                     tabs = tabs,
                     currentTabKey = tab.key,
                     threadContext = true,
-                    onSelect = ::persistCurrentScrollAndSelect,
+                    onSelect = { persistCurrentScrollAndSelect(it) },
                     onClose = onCloseTab,
                     onReply = onOpenPost,
                     onCheckUpdates = onCheckUpdates,
                     onReload = { scope.launch { load(manual = true) } },
+                    scale = selectorScale,
                     longTapAction = selectorLongTapAction
                 )
                 ToshiakiToolbar(
@@ -383,6 +386,7 @@ internal fun ToshiakiThreadScaffold(
                     .pointerInput(
                         tab.key,
                         pagerWidthPx,
+                        drawerEdgeWidthPx,
                         TOSHIAKI_DRAWER_EDGE_GESTURE_WIDTH_DP
                     ) {
                         // Lock the gesture to the first dominant axis instead
@@ -664,11 +668,12 @@ internal fun ToshiakiThreadScaffold(
                     currentTabKey = tab.key,
                     threadContext = true,
                     privacyAlpha = if (threadPrivacyEnabled) toshiakiPrivacyContentAlpha(threadPrivacyAlpha) else 1f,
-                    onSelect = ::persistCurrentScrollAndSelect,
+                    onSelect = { persistCurrentScrollAndSelect(it) },
                     onClose = onCloseTab,
                     onReply = onOpenPost,
                     onCheckUpdates = onCheckUpdates,
                     onReload = { scope.launch { load(manual = true) } },
+                    scale = selectorScale,
                     longTapAction = selectorLongTapAction,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )

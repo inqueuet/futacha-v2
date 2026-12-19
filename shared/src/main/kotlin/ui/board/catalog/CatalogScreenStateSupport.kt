@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.util.SecretSavedText
+import com.valoser.futacha.shared.util.CuttableSavedText
+import com.valoser.futacha.shared.util.BoundedSavedTextList
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
@@ -83,13 +86,13 @@ internal fun rememberCatalogScreenPersistentBindings(
 ): CatalogScreenPersistentBindings {
     val catalogModeMapState = stateStore?.observedCatalogModes?.collectPreferenceAsState(initial = null)
     val persistedCatalogModes = catalogModeMapState?.value ?: emptyMap()
-    val fallbackCatalogNgWordsState = rememberSaveable(saveableKey) { mutableStateOf<List<String>>(emptyList()) }
+    val fallbackCatalogNgWordsState = rememberSaveable(saveableKey, stateSaver = BoundedSavedTextList) { mutableStateOf<List<String>>(emptyList()) }
     val catalogNgWordsState = stateStore?.observedCatalogNgWords?.collectPreferenceAsState(initial = fallbackCatalogNgWordsState.value)
-    val fallbackWatchWordsState = rememberSaveable(saveableKey) { mutableStateOf<List<String>>(emptyList()) }
+    val fallbackWatchWordsState = rememberSaveable(saveableKey, stateSaver = BoundedSavedTextList) { mutableStateOf<List<String>>(emptyList()) }
     val watchWordsState = stateStore?.observedWatchWords?.collectPreferenceAsState(initial = fallbackWatchWordsState.value)
     val boardWatchWordsState = stateStore?.observedBoardWatchWords?.collectPreferenceAsState(initial = null)
     val lastUsedDeleteKeyState = stateStore?.observedLastUsedDeleteKey?.collectPreferenceAsState(initial = "")
-    var fallbackDeleteKey by rememberSaveable(saveableKey) { mutableStateOf("") }
+    var fallbackDeleteKey by rememberSaveable(saveableKey, stateSaver = SecretSavedText) { mutableStateOf("") }
     val isPrivacyFilterEnabled by stateStore?.isPrivacyFilterEnabled?.collectPreferenceAsState(initial = true)
         ?: remember { mutableStateOf(false) }
     val isPastThreadSearchNoticeHidden by stateStore?.isPastThreadSearchNoticeHidden?.collectPreferenceAsState(initial = false)
@@ -265,6 +268,7 @@ internal fun rememberCatalogScreenMutableStateBundle(
 ): CatalogScreenMutableStateBundle {
     // The loaded content and its load bookkeeping live with the catalog's entry (11-5), the rest with the screen.
     val runtime = rememberCatalogRuntimeViewModel(saveableKey)
+    val searchQuery = rememberSaveable(saveableKey, stateSaver = CuttableSavedText) { mutableStateOf("") }
     return CatalogScreenMutableStateBundle(
         uiState = runtime.uiState,
         catalogMode = rememberSaveable(saveableKey) { mutableStateOf(initialCatalogMode) },
@@ -273,8 +277,11 @@ internal fun rememberCatalogScreenMutableStateBundle(
         catalogLoadGeneration = runtime.catalogLoadGeneration,
         isHistoryRefreshing = remember { mutableStateOf(false) },
         isSearchActive = rememberSaveable(saveableKey) { mutableStateOf(false) },
-        searchQuery = rememberSaveable(saveableKey) { mutableStateOf("") },
-        debouncedSearchQuery = rememberSaveable(saveableKey) { mutableStateOf("") },
+        searchQuery = searchQuery,
+        // Worked out from the query again, never saved a second time: the saved state holds the query once.
+        debouncedSearchQuery = remember(saveableKey) {
+            mutableStateOf(resolveCatalogDebouncedSearchQuery(searchQuery.value))
+        },
         overlayState = remember { mutableStateOf(CatalogOverlayState()) },
         createThreadDraft = rememberSaveable(
             saveableKey,
@@ -282,7 +289,7 @@ internal fun rememberCatalogScreenMutableStateBundle(
         ) { mutableStateOf(emptyCreateThreadDraft()) },
         createThreadImage = remember(saveableKey) { mutableStateOf(null as com.valoser.futacha.shared.util.SanitizedAttachment?) },
         createThreadPendingImage = remember(saveableKey) { mutableStateOf(null as ImageData?) },
-        archiveSearchQuery = rememberSaveable(saveableKey) { mutableStateOf("") },
+        archiveSearchQuery = rememberSaveable(saveableKey, stateSaver = CuttableSavedText) { mutableStateOf("") },
         catalogNgFilteringEnabled = rememberSaveable(saveableKey) { mutableStateOf(true) },
         pastSearchRuntimeState = remember {
             mutableStateOf(resetCatalogPastSearchRuntimeState(initialArchiveSearchScope))

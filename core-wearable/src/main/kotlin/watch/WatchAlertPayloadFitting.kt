@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.watch
 
+import com.valoser.futacha.shared.util.cutTextMarked
+
 /** A title is cut to this many characters before any match is dropped (audit 08). */
 const val WATCH_ALERT_FITTED_TITLE_CHARS = 48
 const val WATCH_ALERT_FITTED_BOARD_NAME_CHARS = 24
@@ -26,12 +28,7 @@ fun fitWatchAlertWithinPayload(alert: WatchAlert, maxBytes: Int, size: (WatchAle
 }
 
 /** At most [maxChars] characters, ending in "…" when cut, never splitting a surrogate pair. */
-internal fun String.cutForWatch(maxChars: Int): String {
-    if (length <= maxChars) return this
-    var end = (maxChars - 1).coerceAtLeast(0)
-    if (end > 0 && this[end - 1].isHighSurrogate()) end--
-    return substring(0, end) + "…"
-}
+internal fun String.cutForWatch(maxChars: Int): String = cutTextMarked(maxChars)
 
 /**
  * The snapshot as sent to the watch (audit 23): the watch-word list and the thumbnail URLs are emptied, as no watch

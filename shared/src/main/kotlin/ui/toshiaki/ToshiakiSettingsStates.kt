@@ -24,7 +24,7 @@ internal class ToshiakiSettingsStorageState {
     var backupMessage by backupMessageState
     val referenceVersionMessageState = mutableStateOf<String?>(null)
     var referenceVersionMessage by referenceVersionMessageState
-    val transientNoticeState = mutableStateOf<String?>(null)
+    val transientNoticeState = com.valoser.futacha.shared.ui.TimedShowState<String>()
     var transientNotice by transientNoticeState
 }
 
@@ -50,17 +50,6 @@ internal class ToshiakiSettingsDialogState {
     var confirmArchiveReportClear by confirmArchiveReportClearState
     val archiveReportInfoOpenState = mutableStateOf(false)
     var archiveReportInfoOpen by archiveReportInfoOpenState
-    /**
-     * What the folder picker was opened for (legacy, save_settings, save_ng). The file picker has its own
-     * ([restoreFileBackupKindState]): a file still being read when a save was started read the save's kind and was
-     * restored as the wrong one. Each picker's kind changes only as that picker opens, and opening it again cancels its
-     * earlier read.
-     */
-    val restoreBackupKindState = mutableStateOf("settings")
-
-    /** What the file picker was opened for (settings, ng). */
-    val restoreFileBackupKindState = mutableStateOf("settings")
-    var restoreBackupKind by restoreBackupKindState
     val infoDialogState = mutableStateOf<String?>(null)
     var infoDialog by infoDialogState
     val cacheWarningOpenState = mutableStateOf(false)
@@ -68,6 +57,8 @@ internal class ToshiakiSettingsDialogState {
     val cacheEndpointDialogOpenState = mutableStateOf(false)
     var cacheEndpointDialogOpen by cacheEndpointDialogOpenState
     val cacheEndpointDraftState = mutableStateOf("")
+    /** Why the draft address was refused, shown under the field (not behind the dialog). */
+    val cacheEndpointErrorState = mutableStateOf<String?>(null)
     var cacheEndpointDraft by cacheEndpointDraftState
     val customFontDialogOpenState = mutableStateOf(false)
     var customFontDialogOpen by customFontDialogOpenState
@@ -83,4 +74,34 @@ internal class ToshiakiSettingsDialogState {
     var ptmtMessage by ptmtMessageState
     val ptmtConfiguredState = mutableStateOf(false)
     var ptmtConfigured by ptmtConfiguredState
+}
+
+/**
+ * What the backup folder picker was opened for. It is given to the picker as it opens and comes back with the folder
+ * ([com.valoser.futacha.shared.ui.board.rememberPurposeDirectoryPickerLauncher]), saved with the wait: a screen made
+ * again while the picker shows keeps it. Before, it was screen state that a remade screen set back to "settings", and
+ * the folder chosen for a save was restored from instead. [wire] is also the kind the messages and dates are told by.
+ */
+internal enum class ToshiakiFolderBackupPurpose(
+    val wire: String,
+    /** The old app's backup is only read; a save is only written. Neither keeps the folder. */
+    val use: com.valoser.futacha.shared.ui.board.FolderUse,
+) {
+    LEGACY("legacy", com.valoser.futacha.shared.ui.board.FolderUse.READ_ONCE),
+    SAVE_SETTINGS("save_settings", com.valoser.futacha.shared.ui.board.FolderUse.WRITE_ONCE),
+    SAVE_NG("save_ng", com.valoser.futacha.shared.ui.board.FolderUse.WRITE_ONCE);
+
+    companion object {
+        /** The purpose a pick came back with; null (nothing is done) for any other text. */
+        fun of(saved: String?): ToshiakiFolderBackupPurpose? = entries.firstOrNull { it.wire == saved }
+    }
+}
+
+/** What the backup file picker was opened for, as [ToshiakiFolderBackupPurpose]. */
+internal enum class ToshiakiFileBackupPurpose(val wire: String) {
+    SETTINGS("settings"), NG("ng");
+
+    companion object {
+        fun of(saved: String?): ToshiakiFileBackupPurpose? = entries.firstOrNull { it.wire == saved }
+    }
 }

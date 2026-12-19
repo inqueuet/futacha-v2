@@ -131,9 +131,8 @@ class ModeSwitchFailureAppLockInstrumentedTest {
         val profiles = app.experienceProfileStore
         val current = profiles.readActiveProfile()
         if (current == target) return
-        profiles.readJournal()?.let(profiles::completeSwitch)
-        val journal = profiles.beginSwitch(current, target)
-        profiles.completeSwitch(profiles.persistRequestedProfile(journal))
+        kotlinx.coroutines.runBlocking { profiles.readJournal()?.let { profiles.completeSwitch(it) } }
+        kotlinx.coroutines.runBlocking { profiles.completeSwitch(profiles.persistRequestedProfile(profiles.beginSwitch(current, target))) }
     }
 
     private companion object {

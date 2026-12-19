@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.cutText
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -30,12 +31,13 @@ suspend fun recordWatchRunDiagnostics(store: ClassicStore?, key: String, value: 
     if (store == null) return
     withContext(NonCancellable) {
         withTimeoutOrNull(1_000) {
-            runCatching {
+            // A failed save is only left out; the timeout's cancel goes on to withTimeoutOrNull, which ends it as null.
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                 store.savePreference(key, watchDiagnosticsJson.encodeToString(value.copy(
-                    targets = value.targets.take(20).map { it.take(80) },
-                    words = value.words.take(30).map { it.take(100) },
-                    failures = value.failures.take(10).map { it.take(160) },
-                    matchedTitles = value.matchedTitles.take(10).map { it.take(100) }
+                    targets = value.targets.take(20).map { it.cutText(80) },
+                    words = value.words.take(30).map { it.cutText(100) },
+                    failures = value.failures.take(10).map { it.cutText(160) },
+                    matchedTitles = value.matchedTitles.take(10).map { it.cutText(100) }
                 )))
             }
         }

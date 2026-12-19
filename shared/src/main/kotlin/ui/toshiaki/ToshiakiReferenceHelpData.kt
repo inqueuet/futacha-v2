@@ -33,7 +33,7 @@ internal fun toshiakiReferenceHelpSectionHtml(palette: ToshiakiPalette, sectionI
     val start = html.indexOf("<label for=\"$sectionId\"")
     if (start < 0) return html
     // Matched from the section's own label only; its body has no nested div, so the lazy match ends at its own </div>.
-    val section = Regex("(<label\\b[^>]*>[\\s\\S]*?</label>)\\s*(<input\\b[^>]*>)\\s*(<div\\b[^>]*>[\\s\\S]*?</div>)")
+    val section = Regex("(<label(?![A-Za-z0-9_])[^>]*>[\\p{IsWhite_Space}\\P{IsWhite_Space}]*?</label>)\\p{IsWhite_Space}*(<input(?![A-Za-z0-9_])[^>]*>)\\p{IsWhite_Space}*(<div(?![A-Za-z0-9_])[^>]*>[\\p{IsWhite_Space}\\P{IsWhite_Space}]*?</div>)")
         .find(html, start)
         ?.takeIf { it.range.first == start && "id=\"$sectionId\"" in it.groupValues[2] }
         ?: return html

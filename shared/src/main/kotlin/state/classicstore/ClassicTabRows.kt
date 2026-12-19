@@ -5,15 +5,59 @@ import com.valoser.futacha.shared.classic.ClassicSharedTabView
 import com.valoser.futacha.shared.classic.ClassicBuildDraft
 import com.valoser.futacha.shared.classic.ClassicReplyDraft
 import com.valoser.futacha.shared.classic.ClassicWorkspaceRecord
+import com.valoser.futacha.shared.classic.ClosedCompatTab
+import com.valoser.futacha.shared.classic.UNSENT_REPLY_DRAFT_SQL
+import com.valoser.futacha.shared.classic.holdsUnsentContent
 import com.valoser.futacha.shared.classic.SelectorPresentation
 
 // Tab, closed-tab, tab-view, draft and workspace rows of the store. Split out of AndroidCompatibilityStore; the store calls
 // them inside its transactions.
 
-internal fun ClassicSql.deleteTabAndRetainSnapshot(tabKey: String) {
+/**
+ * What becomes of a tab's reply draft when the tab row goes: the draft row goes with it (the foreign key cascades), so
+ * every removal says where the unsent words and picture went, and [deleteTabAndRetainSnapshot] checks it inside the
+ * same transaction (a wrong answer throws and the whole change rolls back).
+ */
+internal sealed interface TabDraftFate {
+    /** The person closed the tab: [closed] holds the draft as it is now, and the record keeps its picture. */
+    data class KeptInClosedRecord(val closed: ClosedCompatTab) : TabDraftFate
+
+    /** The tab goes without the person asking (the limit's trim): only a tab whose draft holds nothing unsent. */
+    data object NothingUnsent : TabDraftFate
+
+    /** The row is gone already (a board the person deleted took its tabs); only the snapshot's access goes. */
+    data object AlreadyGone : TabDraftFate
+}
+
+/** The one place a tab row is removed (a structural test keeps it so). */
+internal fun ClassicSql.deleteTabAndRetainSnapshot(tabKey: String, draftFate: TabDraftFate) {
+    val draft = readDraft(tabKey)
+    when (draftFate) {
+        is TabDraftFate.KeptInClosedRecord -> check(draftFate.closed.tab.key == tabKey && draftFate.closed.draft == draft) {
+            "a closed tab's record must hold its draft as it is"
+        }
+        TabDraftFate.NothingUnsent -> check(draft?.holdsUnsentContent != true) { "a tab holding an unsent draft is not removed unasked" }
+        TabDraftFate.AlreadyGone -> check(!tabRowExists(tabKey)) { "the tab row is still there" }
+    }
     removeThreadSnapshotAccess(tabKey)
     delete("compat_tab", "tab_key=?", arrayOf(tabKey))
 }
+
+/** The one place a draft row is removed (a structural test keeps it so): the person's discard, a sent post, a mode's mirror. */
+internal fun ClassicSql.removeDraftRow(tabKey: String) {
+    delete("compat_reply_draft", "tab_key=?", arrayOf(tabKey))
+}
+
+internal fun ClassicSql.tabRowExistsForDraft(tabKey: String): Boolean = tabRowExists(tabKey)
+
+private fun ClassicSql.tabRowExists(tabKey: String): Boolean =
+    query("compat_tab", arrayOf("tab_key"), "tab_key=?", arrayOf(tabKey), null, null, null, "1").use { it.moveToFirst() }
+
+/** The tabs whose draft holds something unsent ([holdsUnsentContent]): the trim leaves them. */
+internal fun ClassicSql.readTabKeysHoldingUnsentDrafts(): Set<String> =
+    query("compat_reply_draft", arrayOf("tab_key"), UNSENT_REPLY_DRAFT_SQL, null, null, null, null).use { cursor ->
+        buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
 
 internal fun ClassicSql.readAllTabViews(): List<ClassicSharedTabView> = query(
     "compat_tab_view", arrayOf("tab_key", "profile", "ordinal", "added_at"),

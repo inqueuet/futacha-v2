@@ -88,6 +88,65 @@ class MediaFeatureSettingsTest {
         assertEquals(MediaFeatureSettings.Disabled, store.mediaFeatureSettings.first())
     }
 
+    /** Another version's settings: shown off, and a switch pressed keeps the stored text as it was. */
+    @Test fun settingsOfAnotherFormatAreKeptWhenASwitchIsPressed(): Unit = runBlocking {
+        val others = listOf(
+            "{\"version\":2,\"prompt_display_enabled\":true,\"new_field\":[1,2]}",
+            "{\"version\":\"1\",\"prompt_display_enabled\":true}",
+            "{\"version\":{\"major\":1},\"prompt_display_enabled\":true}",
+            "{\"version\":1.5,\"image_editor_enabled\":true}",
+            "{\"version\":null,\"video_editor_enabled\":true}",
+            "{\"version\":true,\"prompt_display_enabled\":true}",
+            "{\"version\":2,\"version\":1,\"prompt_display_enabled\":true}",
+            "{\"version\":1,\"prompt_display_enabled\":false,\"prompt_display_enabled\":true}",
+        )
+        for (stored in others) {
+            val storage = BaseInMemoryPlatformStateStorage()
+            storage.updateMediaFeatureSettingsJson(stored)
+            val store = AppStateStore(storage)
+            assertEquals(MediaFeatureSettingsRead.OtherFormat, MediaFeatureSettings.read(stored), stored)
+            MediaFeature.entries.forEach { assertFalse(store.mediaFeatureSettings.first().isEnabled(it), stored) }
+            for (change in listOf<(MediaFeatureSettings) -> MediaFeatureSettings>(
+                { it.copy(promptDisplayEnabled = true) }, { it.copy(imageEditorEnabled = false) }, { it.copy(promptPlacement = PromptPlacement.LABELS_ONLY) }
+            )) {
+                assertFailsWith<MediaFeatureSettingsKeptException>(stored) { store.updateMediaFeatureSettings(change) }
+            }
+            assertEquals(stored, storage.mediaFeatureSettingsJson.first(), "kept as written")
+        }
+    }
+
+    /** Nothing readable stored (missing, or text that is not a JSON object): a switch writes this build's settings. */
+    @Test fun nothingReadableIsWrittenOverByASwitch(): Unit = runBlocking {
+        for (stored in listOf(null, "", "{broken", "null", "[]", "\"text\"")) {
+            val storage = BaseInMemoryPlatformStateStorage()
+            if (stored != null) storage.updateMediaFeatureSettingsJson(stored)
+            val store = AppStateStore(storage)
+            assertEquals(MediaFeatureSettingsRead.NothingReadable, MediaFeatureSettings.read(stored), "$stored")
+            store.updateMediaFeatureSettings { it.copy(imageEditorEnabled = true) }
+            assertEquals(MediaFeatureSettings(imageEditorEnabled = true), store.mediaFeatureSettings.first(), "$stored")
+        }
+    }
+
+    /** Each switch given every wrong JSON type is off, and the other switches, given true, stay on. */
+    @Test fun aSwitchOfTheWrongTypeIsOffAndTheOthersKeepTheirValues() {
+        val switches = listOf("prompt_display_enabled" to MediaFeature.PROMPT, "image_editor_enabled" to MediaFeature.IMAGE_EDITOR,
+            "video_editor_enabled" to MediaFeature.VIDEO_EDITOR)
+        val wrong = listOf("\"true\"", "1", "{}", "[true]", "null", "\"yes\"")
+        var cases = 0
+        for ((name, feature) in switches) for (value in wrong) for (version in listOf("", "\"version\":1,")) {
+            val others = switches.filter { it.first != name }.joinToString(",") { "\"${it.first}\":true" }
+            val raw = "{$version\"$name\":$value,$others,\"prompt_placement\":\"labels_only\"}"
+            val read = assertIs<MediaFeatureSettingsRead.Readable>(MediaFeatureSettings.read(raw), raw)
+            assertFalse(read.shown.isEnabled(feature), raw)
+            switches.filter { it.first != name }.forEach { assertTrue(read.shown.isEnabled(it.second), raw) }
+            assertEquals(PromptPlacement.LABELS_ONLY, read.shown.promptPlacement, raw)
+            cases++
+        }
+        assertEquals(36, cases)
+        // A placement that is not a string is the default.
+        assertEquals(PromptPlacement.LABELS_AND_INLINE, MediaFeatureSettings.decode("{\"prompt_placement\":[\"labels_only\"]}").promptPlacement)
+    }
+
     @Test fun offThenOnDoesNotReviveOldCopyOrEditPermits() {
         val gate = MediaFeatureGate()
         assertNull(gate.permit(MediaFeature.PROMPT))

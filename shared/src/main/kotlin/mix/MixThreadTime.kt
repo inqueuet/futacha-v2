@@ -2,7 +2,7 @@ package com.valoser.futacha.shared.mix
 
 import com.valoser.futacha.shared.model.CatalogItem
 
-private val FUTABA_IMAGE_TIME = Regex("/(?:thumb|cat|src)/(\\d{13})s?\\.\\w+$")
+private val FUTABA_IMAGE_TIME = Regex("/(?:thumb|cat|src)/(\\p{Nd}{13})s?\\.[\\p{IsAlphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{IsJoin_Control}]+$")
 private const val MIN_VALID_MILLIS = 1_104_537_600_000L // 2005-01-01
 private const val ONE_DAY_MILLIS = 86_400_000L
 

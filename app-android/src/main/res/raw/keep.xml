@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Referenced only by name (android.resource://…/drawable/compat_fixture_catalog_thumb in CompatMediaSupport),
-     so resource shrinking cannot see the use and removed it from release builds. -->
+<!-- Resources read only by name, which resource shrinking cannot see in the code. Only a keep file under res/raw is read
+     (a tools:keep in a values file was not: the 15.0 release dropped the Data Layer capability). ResourceKeepArchitectureTest
+     checks every by-name use is here; verifyReleaseKeptResources checks the release APK and AAB still have each one.
+     - drawable/compat_fixture_catalog_thumb: android.resource://…/drawable/compat_fixture_catalog_thumb (ToshiakiMediaSupport)
+     - array/android_wear_capabilities: read by Play services (Data Layer capability futacha_phone_v2)
+     - mipmap/ic_launcher_*: resources.getIdentifier in AppIconPreview -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/compat_fixture_catalog_thumb" />
+    tools:keep="@drawable/compat_fixture_catalog_thumb,@array/android_wear_capabilities,@mipmap/ic_launcher_current,@mipmap/ic_launcher_classic,@mipmap/ic_launcher_midnight" />

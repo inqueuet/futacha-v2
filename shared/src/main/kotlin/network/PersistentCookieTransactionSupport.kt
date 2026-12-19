@@ -5,7 +5,7 @@ internal class PersistentCookieTransactionCoordinator<K, V>(
 ) {
     private data class Transaction<K, V>(
         val id: Long,
-        val baseSnapshot: Map<K, V>,
+        val baseSnapshot: MutableMap<K, V>,
         val stagedSnapshot: MutableMap<K, V>
     )
 
@@ -49,6 +49,18 @@ internal class PersistentCookieTransactionCoordinator<K, V>(
         val savePayload = createSnapshot()
         transactions.remove(transactionId)
         return savePayload
+    }
+
+    /**
+     * A reset (the person clears or deletes cookies): every open transaction forgets the [matches] keys, both what it
+     * began with and what it staged, so its commit cannot bring back a cookie set before the reset. What a server sends
+     * after the reset is staged and committed as usual, as it is outside a transaction.
+     */
+    fun erase(matches: (K) -> Boolean) {
+        transactions.values.forEach { transaction ->
+            transaction.baseSnapshot.keys.removeAll(matches)
+            transaction.stagedSnapshot.keys.removeAll(matches)
+        }
     }
 
     fun rollback(transactionId: Long?) {

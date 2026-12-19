@@ -56,7 +56,8 @@ class FtutterBackupDraftPreservationTest {
     }
 
     @Test fun encodedBudgetCannotEvictOrShortenExistingDrafts() {
-        val current = (1..4).associate { replyKey("$it") to FtutterDraft(comment = "あ".repeat(3_950)) }
+        // Sized to the store's limit (FTUTTER_DRAFT_STORE_MAX_CHARS): the long import does not fit, the small one does.
+        val current = (1..4).associate { replyKey("$it") to FtutterDraft(comment = "あ".repeat(4_400)) }
         val plan = plan(source(replies = mapOf("100" to "い".repeat(3_900), "101" to "small")), current)
         val expected = current + (replyKey("101") to FtutterDraft(comment = "small"))
         assertEquals(expected, drafts(plan))

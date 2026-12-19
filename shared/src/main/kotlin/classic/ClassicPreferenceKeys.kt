@@ -6,16 +6,13 @@ internal fun Map<String, String>.classicPreferenceValue(
     preferenceKey: String,
     vararg legacyTitles: String
 ): String? {
+    // The thread cache limit is read through the one list the size control reads too: the two never show and enforce
+    // different values.
+    if (preferenceKey == COMMON_THREAD_CACHE_KEY) return THREAD_CACHE_LIMIT_KEYS.firstNotNullOfOrNull { this[it] }
     this[classicPreferenceStorageKey(path, preferenceKey)]?.let { return it }
     if (preferenceKey == COMMON_PRIVACY_ALPHA_KEY) {
         this["compat.catalog.プライバシー透明度"]?.let { return it }
         this["compat.thread.プライバシー透明度"]?.let { return it }
-    }
-    if (preferenceKey == COMMON_THREAD_CACHE_KEY) {
-        // The first compatibility build used the stable English key.  The
-        // Android quota enforcer uses the reference app-compatible Japanese key, so
-        // read both while writes use the enforced key above.
-        this[COMMON_THREAD_CACHE_STABLE_STORAGE_KEY]?.let { return it }
     }
     legacyTitles.forEach { title ->
         this["compat.$path.$title"]?.let { return it }
@@ -28,6 +25,14 @@ internal const val COMMON_PRIVACY_ALPHA_KEY = "commonPrivacyAlpha"
 internal const val COMMON_THREAD_CACHE_KEY = "commonThreadCache"
 
 internal const val COMMON_THREAD_CACHE_STABLE_STORAGE_KEY = "compat.storage.commonThreadCache"
+
+/**
+ * The keys of the thread cache limit, in the order both the settings screen ([classicPreferenceValue]) and the size
+ * control read them: the enforced (reference app-compatible Japanese) key, then the stable English key of the first
+ * compatibility build. The size control read only the first, so a limit kept under the second (an old app's backup
+ * restored before) was shown and not enforced. Writes use the first.
+ */
+internal val THREAD_CACHE_LIMIT_KEYS = listOf(CLASSIC_THREAD_CACHE_PREFERENCE_KEY, COMMON_THREAD_CACHE_STABLE_STORAGE_KEY)
 
 /**
  * Compatibility preferences use the original reference app preference keys, namespaced away from the

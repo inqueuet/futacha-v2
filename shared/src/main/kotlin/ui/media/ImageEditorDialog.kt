@@ -39,6 +39,8 @@ import com.valoser.futacha.shared.util.ImageData
 import kotlinx.coroutines.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
 
 private enum class EditorTool(val label: String) { PAINT("手描き"), ERASE("消しゴム"), REGIONS("枠"), VIEW("拡大・移動") }
 
@@ -68,7 +70,8 @@ internal fun ImageEditorDialog(
     var session by remember(input) { mutableStateOf<ImageEditSession?>(null) }
     var loading by remember(input) { mutableStateOf(true) }
     var error by remember(input) { mutableStateOf<String?>(null) }
-    var preview by remember(input) { mutableStateOf<ImageBitmap?>(null) }
+    // The image on screen with the pixels it was drawn from: a confirm or an export is only of what is shown.
+    var preview by remember(input) { mutableStateOf<ShownImage<ImageEditPixels>?>(null) }
     var tool by remember { mutableStateOf(EditorTool.PAINT) }
     var brush by remember { mutableFloatStateOf(.08f) }
     var contourTool by remember { mutableStateOf(MosaicMaskTool.MOVE) }
@@ -86,6 +89,8 @@ internal fun ImageEditorDialog(
     val analysisProgress = remember { kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Float?>?>(null) }
     val phase by analysisProgress.collectAsStateWithLifecycle()
     val busy = saving || analysing
+    // A render that failed or has not finished leaves an older image: nothing is confirmed or saved from it.
+    val shownIsCurrent = preview?.isOf(document.pixels) == true
     var saveJob by remember { mutableStateOf<Job?>(null) }
     var discard by remember { mutableStateOf(false) }
     val currentResult by rememberUpdatedState(onResult)
@@ -109,7 +114,7 @@ internal fun ImageEditorDialog(
         val masks = com.valoser.futacha.shared.media.edit.ImageEditMaskCache()
         history.document.collect { snapshot ->
             try {
-                preview = withContext(Dispatchers.Default) { imageEditBitmap(renderImageEdit(active.original, snapshot, masks)) }
+                preview = ShownImage(snapshot.pixels, withContext(Dispatchers.Default) { imageEditBitmap(renderImageEdit(active.original, snapshot, masks)) })
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Throwable) { error = mediaEditorFailureMessage(failure, "プレビューを作れませんでした") }
         }
@@ -146,20 +151,21 @@ internal fun ImageEditorDialog(
             finally { analysing = false; cancellingAnalysis = false; analysisProgress.value = null }
         }
     }
-    FutachaAppLockAwareWindow { Dialog(onDismissRequest = ::close, properties = mediaEditorDialogProperties()) {
+    FutachaAppLockAwareWindow { Dialog(onDismissRequest = { close() }, properties = mediaEditorDialogProperties()) {
         Surface(Modifier.fillMaxSize().testTag("image-editor")) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::close) { Text("戻る") }
+                    TextButton(onClick = { close() }) { Text("戻る") }
                     Text("画像編集", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    TextButton(enabled = session != null && !busy && exportEnabled && !document.needsReview && !document.hasEmptyContour, onClick = {
+                    TextButton(enabled = session != null && !busy && shownIsCurrent && exportEnabled && !document.needsReview && !document.hasEmptyContour, onClick = {
                         history.commit()
                         val active = session ?: return@TextButton
+                        val shown = preview?.of ?: return@TextButton
                         val snapshot = history.document.value
                         saving = true; error = null
                         saveJob = scope.launch {
                             try {
-                                val result = active.export(snapshot)
+                                val result = active.export(snapshot, shown)
                                 active.checkActive(); ensureActive()
                                 currentResult(result)
                                 active.checkActive(); ensureActive()
@@ -172,11 +178,13 @@ internal fun ImageEditorDialog(
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xff222222)), contentAlignment = Alignment.Center) {
                     session?.let { active ->
-                        EditorCanvas(active.original, preview, history, tool, brush, selected, contourTool, contourBrush,
+                        EditorCanvas(active.original, preview?.image, history, tool, brush, selected, contourTool, contourBrush,
                             onSelected = { selected = it }, enabled = !busy,
                             onError = { error = it })
                     }
                     if (loading || busy) CircularProgressIndicator()
+                    // Nothing to see: tells tests the image on screen is older than the edits (confirm and save wait).
+                    if (session != null && !shownIsCurrent) Box(Modifier.testTag("image-editor-shown-older"))
                 }
                 Column(Modifier.fillMaxWidth().heightIn(max = 270.dp).verticalScroll(rememberScrollState()).padding(8.dp).testTag("image-editor-controls")) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("image-editor-error")) }
@@ -200,7 +208,8 @@ internal fun ImageEditorDialog(
                     if (document.analysed) {
                         Text("候補は${document.regions.size}か所です。画像全体を確認し、隠し漏れや不要な枠を修正してください。", modifier = Modifier.testTag("image-editor-review-message"))
                         if (document.reviewed) Text("確認・修正済み", modifier = Modifier.testTag("image-editor-reviewed"))
-                        else TextButton(enabled = !busy, modifier = Modifier.testTag("image-editor-confirm-review"), onClick = { history.change { it.copy(reviewed = true) } }) { Text("確認・修正済みにする") }
+                        else TextButton(enabled = !busy && shownIsCurrent, modifier = Modifier.testTag("image-editor-confirm-review"),
+                            onClick = { preview?.let { history.review(it.of) } }) { Text("確認・修正済みにする") }
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         EditorTool.entries.forEach { t ->
@@ -263,7 +272,7 @@ internal fun ImageEditorDialog(
                             }
                             ImageContourControls(region, !busy, models != null, contourTool, contourBrush,
                                 onTool = { history.cancelGesture(); contourTool = it }, onBrush = { contourBrush = it },
-                                onExtract = ::extractContours,
+                                onExtract = { extractContours(it) },
                                 onReset = { change({ it.copy(contour = null, contourUncertain = false) }); contourTool = MosaicMaskTool.MOVE },
                                 onMargin = { margin -> change({ it.copy(contourMargin = margin) }, false) }, onMarginFinished = history::commit)
                         }
@@ -320,6 +329,10 @@ private fun EditorCanvas(
                 contourBrush, contourTool == MosaicMaskTool.ERASE) else region
         }) }
     }
+    // The gestures below outlive a composition: they call the newest functions (the picture is not one of their keys).
+    val latestPaintContour by rememberUpdatedState { from: EditPoint, to: EditPoint -> paintContour(from, to) }
+    val latestOnSelected by rememberUpdatedState(onSelected)
+    val latestOnError by rememberUpdatedState(onError)
     val viewport = camera.viewport(original.width, original.height, canvasSize.width, canvasSize.height)
     val transform by rememberUpdatedState<(Offset, Offset, Float) -> Unit>({ anchor, pan, scale ->
         camera = camera.transform(original.width, original.height, canvasSize.width, canvasSize.height,
@@ -339,6 +352,12 @@ private fun EditorCanvas(
             }
         }
     Canvas(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { canvasSize = it }.testTag("image-editor-canvas")
+        // Choosing, moving and sizing a region without touch (a screen reader or a switch).
+        .semantics {
+            customActions = regionStepActions(enabled, document.regions.size, document.regions.any { it.id == selected },
+                onSelectNext = { latestOnSelected(nextRegionOf(document.regions.map { it.id }, selected)) },
+                onStep = { step -> selected?.let { id -> history.cancelGesture(); history.change { it.stepRegion(id, step) } } })
+        }
         .pointerInput(tool, enabled) {
             if (enabled && tool == EditorTool.VIEW) detectTransformGestures { centroid, pan, zoom, _ -> transform(centroid, pan, zoom) }
         }
@@ -350,7 +369,7 @@ private fun EditorCanvas(
             var resizing = false
             var painting = false
             fun change(block: () -> Unit) {
-                try { block() } catch (failure: IllegalArgumentException) { history.cancelGesture(); painting = false; onError(failure.message ?: "編集の上限です") }
+                try { block() } catch (failure: IllegalArgumentException) { history.cancelGesture(); painting = false; latestOnError(failure.message ?: "編集の上限です") }
             }
             detectDragGestures(
                 onDragStart = { offset ->
@@ -359,7 +378,7 @@ private fun EditorCanvas(
                     if (point != null) {
                         if (tool == EditorTool.REGIONS) {
                             if (contourTool != MosaicMaskTool.MOVE) {
-                                change { paintContour(point, point) }; painting = true
+                                change { latestPaintContour(point, point) }; painting = true
                                 return@detectDragGestures
                             }
                             val regions = history.document.value.regions
@@ -368,7 +387,7 @@ private fun EditorCanvas(
                                 abs((point.y - r.bounds.top - r.bounds.height) * viewport.height) < 24.dp.toPx()
                             val hit = selectedRegion?.takeIf { nearHandle(it) || it.bounds.contains(point) }
                                 ?: regions.lastOrNull { it.bounds.contains(point) }
-                            onSelected(hit?.id); regionId = hit?.id; bounds = hit?.bounds
+                            latestOnSelected(hit?.id); regionId = hit?.id; bounds = hit?.bounds
                             resizing = hit != null && nearHandle(hit)
                         } else change {
                             history.preview { it.copy(strokes = it.strokes + EditStroke(listOf(point), brush, tool == EditorTool.ERASE)) }
@@ -382,7 +401,7 @@ private fun EditorCanvas(
                     if (point != null) change {
                         if (tool == EditorTool.REGIONS) {
                             if (contourTool != MosaicMaskTool.MOVE) {
-                                if (painting) start?.let { paintContour(it, point) }
+                                if (painting) start?.let { latestPaintContour(it, point) }
                                 start = point
                                 return@change
                             }
@@ -405,12 +424,12 @@ private fun EditorCanvas(
             detectTapGestures { offset ->
                 val point = viewport.point(offset.x, offset.y) ?: return@detectTapGestures
                 if (tool == EditorTool.REGIONS) {
-                    if (contourTool == MosaicMaskTool.MOVE) onSelected(history.document.value.regions.lastOrNull { it.bounds.contains(point) }?.id)
-                    else { paintContour(point, point); history.commit() }
+                    if (contourTool == MosaicMaskTool.MOVE) latestOnSelected(history.document.value.regions.lastOrNull { it.bounds.contains(point) }?.id)
+                    else { latestPaintContour(point, point); history.commit() }
                 }
                 else try {
                     history.change { it.copy(strokes = it.strokes + EditStroke(listOf(point), brush, tool == EditorTool.ERASE)) }
-                } catch (failure: IllegalArgumentException) { onError(failure.message ?: "編集の上限です") }
+                } catch (failure: IllegalArgumentException) { latestOnError(failure.message ?: "編集の上限です") }
             }
         }) {
         bitmap?.let { drawImage(it, dstOffset = IntOffset(viewport.left.roundToInt(), viewport.top.roundToInt()),

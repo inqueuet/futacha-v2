@@ -89,8 +89,8 @@ class PreRoomCopyTest {
         val source = seeded14("space-src.db")
         val required = PreRoomCopy.requiredBytes(source, minMarginBytes = 1024)
         assertTrue(required > source.length())
-        assertTrue(PreRoomCopy.hasSpace(context.noBackupFilesDir, required))
-        assertFalse(PreRoomCopy.hasSpace(context.noBackupFilesDir, Long.MAX_VALUE))
+        assertTrue(PreRoomCopy.hasSpace(context, context.noBackupFilesDir, required))
+        assertFalse(PreRoomCopy.hasSpace(context, context.noBackupFilesDir, Long.MAX_VALUE))
     }
 
     @Test fun pruneKeepsTheNewestWithinTheLimits() {

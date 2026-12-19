@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.isCompatTypedThreadReference
 import com.valoser.futacha.shared.classic.classicTypedThreadReferenceEditValue
 import com.valoser.futacha.shared.classic.CLASSIC_THREAD_IDENTITY_EDIT_LIMIT
@@ -37,7 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -96,6 +97,8 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import com.valoser.futacha.shared.ui.PlainTextClipboard
 import com.valoser.futacha.shared.util.StateRef
+import com.valoser.futacha.shared.util.fieldEdit
+import com.valoser.futacha.shared.util.searchWordEdit
 
 @Composable
 internal fun ToshiakiNgRuleListWindow(
@@ -174,7 +177,7 @@ internal fun ToshiakiNgRuleListWindow(
                             if (searchOpen) {
                                 TextField(
                                     value = searchQuery,
-                                    onValueChange = { searchQuery = it.take(200) },
+                                    onValueChange = { searchQuery = searchWordEdit(it, 200) },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .then(
@@ -211,7 +214,7 @@ internal fun ToshiakiNgRuleListWindow(
                         },
                         navigationIcon = {
                             IconButton(onClick = onDismiss) {
-                                Icon(Icons.Filled.ArrowBack, contentDescription = "戻る")
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "戻る")
                             }
                         },
                         actions = {
@@ -527,7 +530,7 @@ internal fun ToshiakiNgRuleAddDialogHost(
                             TextField(
                                 value = newValue,
                                 onValueChange = {
-                                    newValue = it.take(if (offerRegex && newIsRegex) CLASSIC_NG_REGEX_MAX_CHARS else referenceWordMaxLength)
+                                    newValue = fieldEdit(newValue, it, if (offerRegex && newIsRegex) CLASSIC_NG_REGEX_MAX_CHARS else referenceWordMaxLength)
                                     addValidationMessage = null
                                 },
                                 modifier = Modifier
@@ -547,7 +550,7 @@ internal fun ToshiakiNgRuleAddDialogHost(
                     } else {
                         TextField(
                             value = newValue,
-                            onValueChange = { newValue = it.take(200) },
+                            onValueChange = { newValue = fieldEdit(newValue, it, 200) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("登録値") },
@@ -564,9 +567,13 @@ internal fun ToshiakiNgRuleAddDialogHost(
                             checked = newIsRegex,
                             tag = referenceTag?.let { "$it-add-regex" },
                             onCheckedChange = { checked ->
-                                newIsRegex = checked
-                                if (!checked) newValue = newValue.take(referenceWordMaxLength)
-                                addValidationMessage = null
+                                // A word past the word's limit is never cut: regex stays on and the person is told.
+                                if (!checked && newValue.length > referenceWordMaxLength) {
+                                    addValidationMessage = "単語は${referenceWordMaxLength}文字までです"
+                                } else {
+                                    newIsRegex = checked
+                                    addValidationMessage = null
+                                }
                             }
                         )
                     }
@@ -792,7 +799,7 @@ internal fun ToshiakiNgRuleEditDialogHost(
                             Text("メモ", fontSize = 16.sp, modifier = Modifier.width(48.dp))
                             TextField(
                                 value = editMemo,
-                                onValueChange = { editMemo = it.take(MAX_COMPAT_NG_MEMO_CHARS) },
+                                onValueChange = { editMemo = fieldEdit(editMemo, it, MAX_COMPAT_NG_MEMO_CHARS) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("compat-image-ng-edit-memo"),
@@ -807,7 +814,7 @@ internal fun ToshiakiNgRuleEditDialogHost(
                             TextField(
                                 value = editValue,
                                 onValueChange = {
-                                    editValue = it.take(
+                                    editValue = fieldEdit(editValue, it, 
                                         when {
                                             typedReference -> CLASSIC_THREAD_IDENTITY_EDIT_LIMIT
                                             offerRegex && editIsRegex -> CLASSIC_NG_REGEX_MAX_CHARS
@@ -829,7 +836,7 @@ internal fun ToshiakiNgRuleEditDialogHost(
                     } else {
                         TextField(
                             value = editValue,
-                            onValueChange = { editValue = it.take(200) },
+                            onValueChange = { editValue = fieldEdit(editValue, it, 200) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("登録値") }
@@ -840,9 +847,13 @@ internal fun ToshiakiNgRuleEditDialogHost(
                             checked = editIsRegex,
                             tag = referenceTag?.let { "$it-edit-regex" },
                             onCheckedChange = { checked ->
-                                editIsRegex = checked
-                                if (!checked) editValue = editValue.take(referenceWordMaxLength)
-                                editValidationMessage = null
+                                // A word past the word's limit is never cut: regex stays on and the person is told.
+                                if (!checked && editValue.length > referenceWordMaxLength) {
+                                    editValidationMessage = "単語は${referenceWordMaxLength}文字までです"
+                                } else {
+                                    editIsRegex = checked
+                                    editValidationMessage = null
+                                }
                             }
                         )
                     }
@@ -854,7 +865,7 @@ internal fun ToshiakiNgRuleEditDialogHost(
                     if (rule.imageUrl != null && !isImageReference) {
                         TextField(
                             value = editMemo,
-                            onValueChange = { editMemo = it.take(MAX_COMPAT_NG_MEMO_CHARS) },
+                            onValueChange = { editMemo = fieldEdit(editMemo, it, MAX_COMPAT_NG_MEMO_CHARS) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             label = { Text("メモ") }
@@ -911,7 +922,7 @@ internal fun ToshiakiNgRuleEditDialogHost(
                 TextButton(onClick = {
                     val regex = offerRegex && editIsRegex && isWordReference && !typedReference
                     if (regex) {
-                        val cleaned = editValue.trim().take(CLASSIC_NG_REGEX_MAX_CHARS)
+                        val cleaned = editValue.trim().cutText(CLASSIC_NG_REGEX_MAX_CHARS)
                         val unchanged = rule.isRegex && cleaned == rule.normalizedValue &&
                             editGlobalScope == (rule.scopeKey == "*")
                         editValidationMessage = when {

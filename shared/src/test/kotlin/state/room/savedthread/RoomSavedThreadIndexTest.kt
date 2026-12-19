@@ -56,7 +56,7 @@ class RoomSavedThreadIndexTest {
             totalSize = 9_999L, status = SaveStatus.PARTIAL, incompleteMediaCount = 2, isHtmlMissing = true,
             autoSaveContinuationStalledAtMillis = 1_700_000_000_456, mediaSize = 8_000L, mediaEvicted = true,
         )
-        SavedThreadRepository(files, AUTO_SAVE_DIRECTORY).addThreadToIndex(full).getOrThrow()
+        SavedThreadRepository(files, AUTO_SAVE_DIRECTORY).addThreadToIndex(full, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals(listOf(full), rows().map { it.toSavedThread() })
         assertEquals(listOf(full), SavedThreadRepository(files, AUTO_SAVE_DIRECTORY).getAllThreads())
         assertTrue(!files.exists("$AUTO_SAVE_DIRECTORY/index.json"), "nothing is written to index.json on the tables")
@@ -64,14 +64,14 @@ class RoomSavedThreadIndexTest {
 
     @Test fun aSaveAtTheFrontWritesItsRowAndLeavesTheOtherSortKeys() = runBlocking {
         val repository = SavedThreadRepository(InMemoryFileSystem(), AUTO_SAVE_DIRECTORY)
-        (1..5).forEach { repository.addThreadToIndex(thread(it)).getOrThrow() }
+        (1..5).forEach { repository.addThreadToIndex(thread(it), startedAtMillis = Long.MAX_VALUE).getOrThrow() }
         val before = rows().associate { it.resolvedStorageId to it.sortKey }
-        repository.addThreadToIndex(thread(6)).getOrThrow()
+        repository.addThreadToIndex(thread(6), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val after = rows()
         assertEquals("b__6", after.first().resolvedStorageId)
         assertEquals(before, after.drop(1).associate { it.resolvedStorageId to it.sortKey })
         // Saved again, an older thread goes to the front by its own sort key alone.
-        repository.addThreadToIndex(thread(2, savedAt = 9_000L)).getOrThrow()
+        repository.addThreadToIndex(thread(2, savedAt = 9_000L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         val again = rows()
         assertEquals(listOf("b__2", "b__6", "b__5", "b__4", "b__3", "b__1"), again.map { it.resolvedStorageId })
         assertEquals(before - "b__2", again.drop(2).associate { it.resolvedStorageId to it.sortKey })
@@ -82,12 +82,12 @@ class RoomSavedThreadIndexTest {
         val fileSystem = InMemoryFileSystem()
         val onFile = room.onIndexJson { SavedThreadRepository(fileSystem, AUTO_SAVE_DIRECTORY) }
         val steps: List<suspend (SavedThreadRepository) -> Unit> = listOf(
-            { r -> (1..4).forEach { r.addThreadToIndex(thread(it)).getOrThrow() } },
-            { r -> r.addThreadToIndex(thread(2, savedAt = 5_000L, title = "改")).getOrThrow() },
+            { r -> (1..4).forEach { r.addThreadToIndex(thread(it), startedAtMillis = Long.MAX_VALUE).getOrThrow() } },
+            { r -> r.addThreadToIndex(thread(2, savedAt = 5_000L, title = "改"), startedAtMillis = Long.MAX_VALUE).getOrThrow() },
             { r -> r.removeThreadFromIndex("3", "b").getOrThrow() },
-            { r -> r.addThreadToIndex(thread(7, savedAt = 10L)).getOrThrow() },
+            { r -> r.addThreadToIndex(thread(7, savedAt = 10L), startedAtMillis = Long.MAX_VALUE).getOrThrow() },
             { r -> r.deleteThread("1", "b").getOrThrow() },
-            { r -> r.addThreadToIndex(thread(8)).getOrThrow() },
+            { r -> r.addThreadToIndex(thread(8), startedAtMillis = Long.MAX_VALUE).getOrThrow() },
         )
         steps.forEachIndexed { step, apply ->
             apply(onTables)
@@ -105,13 +105,13 @@ class RoomSavedThreadIndexTest {
         val onFile = room.onIndexJson { SavedThreadRepository(fileSystem, AUTO_SAVE_DIRECTORY) }
         val onTables = SavedThreadRepository(InMemoryFileSystem(), AUTO_SAVE_DIRECTORY)
         listOf(onFile, onTables).forEach { r ->
-            r.addThreadToIndex(thread(1, savedAt = 100L, title = "a".repeat(300))).getOrThrow()
-            r.addThreadToIndex(thread(2, savedAt = 200L, title = "b".repeat(300))).getOrThrow()
+            r.addThreadToIndex(thread(1, savedAt = 100L, title = "a".repeat(300)), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+            r.addThreadToIndex(thread(2, savedAt = 200L, title = "b".repeat(300)), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         }
         val limit = fileSystem.getFileSize("$AUTO_SAVE_DIRECTORY/index.json") + 50L
         listOf(onFile, onTables).forEach { r ->
             r.indexByteLimit = limit
-            r.addThreadToIndex(thread(3, savedAt = 300L, title = "c".repeat(300))).getOrThrow()
+            r.addThreadToIndex(thread(3, savedAt = 300L, title = "c".repeat(300)), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         }
         assertEquals(listOf("3", "2"), onFile.getAllThreads().map { it.threadId })
         assertEquals(listOf("3", "2"), onTables.getAllThreads().map { it.threadId })
@@ -124,7 +124,13 @@ class RoomSavedThreadIndexTest {
         withTimeout(30_000L) {
             (1..40).map { no ->
                 listOf(
-                    async { adding.addThreadToIndex(thread(no)).getOrThrow() },
+                    // An add racing the delete of the same thread may be refused (it began before the delete); any
+                    // other failure fails the test.
+                    async {
+                        adding.addThreadToIndex(thread(no), startedAtMillis = Long.MAX_VALUE).onFailure { failure ->
+                            check(failure.message?.startsWith("Discarded") == true) { failure }
+                        }.let { }
+                    },
                     async { deleting.deleteThread((no - 1).coerceAtLeast(1).toString(), "b") },
                 )
             }.flatten().awaitAll()

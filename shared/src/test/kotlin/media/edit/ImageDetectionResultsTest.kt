@@ -26,7 +26,7 @@ class ImageDetectionResultsTest {
     @Test fun everyPixelEditRevokesReviewAndUndoRestoresTheExactApprovedImage() {
         val history = ImageEditHistory()
         history.change { it.withDetections(listOf(candidate)) }
-        history.change { it.copy(reviewed = true) }
+        assertTrue(history.review(history.document.value.pixels))
         val approved = history.document.value
         for (change in listOf<(ImageEditDocument) -> ImageEditDocument>(
             { it.copy(regions = emptyList()) },

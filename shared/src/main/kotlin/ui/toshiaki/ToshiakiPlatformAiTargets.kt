@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.toshiaki
 
 import com.valoser.futacha.shared.ai.FutachaAiCommand
@@ -23,8 +25,6 @@ import com.valoser.futacha.shared.site.siteThreadUrlOnBoard
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.classic.ClassicStore
-import com.valoser.futacha.shared.util.Logger
-import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 
 // Resolves the board, thread and catalog order named by a platform AI command
@@ -151,29 +151,28 @@ internal fun toshiakiPlatformAiReplyDraft(
 }
 
 /**
- * Stores [toshiakiPlatformAiReplyDraft] for [tabKey] before the reply form opens
- * (the form reads the draft when it starts). A storage failure is logged; the
- * form still opens with the draft it has.
+ * Stores [toshiakiPlatformAiReplyDraft] for [tabKey] before the reply form opens (the form reads the draft when it
+ * starts). A failure to read or write the draft is the answer: the caller tells it and keeps the form shut, as the quote
+ * does. Before, the failure was only logged and the form opened with the old body and picture, as if they were the
+ * request's.
  */
 internal suspend fun persistCompatPlatformAiReplyDraft(
     store: ClassicStore,
     tabKey: String,
     command: FutachaAiCommand
-) {
-    try {
-        val draft = toshiakiPlatformAiReplyDraft(
-            command,
-            tabKey,
-            store.loadDraft(tabKey),
-            Clock.System.now().toEpochMilliseconds()
-        ) ?: return
-        store.saveDraft(draft)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Throwable) {
-        Logger.w("CompatPlatformAi", "返信の下書きを保存できませんでした: ${failure.message.orEmpty()}")
-    }
+): Result<Unit> = com.valoser.futacha.shared.util.resultCatching {
+    val draft = toshiakiPlatformAiReplyDraft(
+        command,
+        tabKey,
+        store.loadDraft(tabKey),
+        Clock.System.now().toEpochMilliseconds()
+    )
+    if (draft != null) store.saveDraft(draft)
+    Result.success(Unit)
 }
+
+/** What the thread screen says when the reply form cannot be opened with the request's draft. */
+internal const val TOSHIAKI_AI_REPLY_DRAFT_FAILURE = "返信の下書きを保存できなかったので、返信画面を開きませんでした"
 
 internal fun platformAiCommandNamesThread(command: FutachaAiCommand): Boolean =
     command.threadUrlParameter() != null || command.threadIdParameter() != null

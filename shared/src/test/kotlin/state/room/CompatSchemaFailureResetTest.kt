@@ -70,7 +70,7 @@ class CompatSchemaFailureResetTest {
     }
 
     private fun opener(name: String, space: Long = Long.MAX_VALUE, backupDirectory: File? = null) = CompatDatabaseOpener(
-        context, name, null, preRoom, aside, usableSpace = { space }, nowMillis = { 1234L }, backupDirectory = backupDirectory,
+        context, name, null, preRoom, aside, usableSpace = { _, _ -> space }, nowMillis = { 1234L }, backupDirectory = backupDirectory,
     )
 
     private fun open(opener: CompatDatabaseOpener): CompatOpenedDatabase = offMain { opener.open() }.also { opened += it }

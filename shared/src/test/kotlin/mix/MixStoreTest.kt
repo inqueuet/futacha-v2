@@ -41,8 +41,8 @@ class MixStoreTest {
     }
 
     @Test fun createLoadUpdateMoveDelete() = withStore { m, _ ->
-        assertEquals(MixWriteResult.Ok, m.create("  A\u0000 ", listOf(may), MixOrderKind.NEW, 1))
-        assertEquals(MixWriteResult.Ok, m.create("B", listOf(may), MixOrderKind.ALTERNATE, 2))
+        assertIs<MixCreateResult.Created>(m.create("  A\u0000 ", listOf(may), MixOrderKind.NEW, 1))
+        assertIs<MixCreateResult.Created>(m.create("B", listOf(may), MixOrderKind.ALTERNATE, 2))
         val list = (m.load() as MixLoadResult.Ok).mixes
         assertEquals(listOf("A", "B"), list.map { it.name })
         assertTrue(list[0].id.startsWith("__mix__") && list[0].id != list[1].id)
@@ -54,12 +54,12 @@ class MixStoreTest {
     }
 
     @Test fun limitsAreRefusedWithoutSaving() = withStore { m, s ->
-        assertIs<MixWriteResult.Refused>(m.create("", listOf(may), MixOrderKind.NEW, 1))
-        assertIs<MixWriteResult.Refused>(m.create("x".repeat(51), listOf(may), MixOrderKind.NEW, 1))
-        assertIs<MixWriteResult.Refused>(m.create("n", emptyList(), MixOrderKind.NEW, 1))
-        assertIs<MixWriteResult.Refused>(m.create("n", List(11) { "https://may.2chan.net/b/$it/" }, MixOrderKind.NEW, 1))
-        repeat(10) { assertEquals(MixWriteResult.Ok, m.create("n$it", listOf(may), MixOrderKind.NEW, it.toLong())) }
-        assertIs<MixWriteResult.Refused>(m.create("11", listOf(may), MixOrderKind.NEW, 99))
+        assertIs<MixCreateResult.Refused>(m.create("", listOf(may), MixOrderKind.NEW, 1))
+        assertIs<MixCreateResult.Refused>(m.create("x".repeat(51), listOf(may), MixOrderKind.NEW, 1))
+        assertIs<MixCreateResult.Refused>(m.create("n", emptyList(), MixOrderKind.NEW, 1))
+        assertIs<MixCreateResult.Refused>(m.create("n", List(11) { "https://may.2chan.net/b/$it/" }, MixOrderKind.NEW, 1))
+        repeat(10) { assertIs<MixCreateResult.Created>(m.create("n$it", listOf(may), MixOrderKind.NEW, it.toLong())) }
+        assertIs<MixCreateResult.Refused>(m.create("11", listOf(may), MixOrderKind.NEW, 99))
         assertEquals(10, (m.load() as MixLoadResult.Ok).mixes.size)
         assertNotNull(s.loadPreference(MIX_DEFINITIONS_KEY))
     }
@@ -68,7 +68,7 @@ class MixStoreTest {
         // 10 mixes x 10 members with long URLs exceed the 20,000-char value limit.
         val long = List(10) { "https://may.2chan.net/" + "b".repeat(200) + "/" }
         var refused = false
-        for (i in 0 until 10) if (m.create("n$i", long, MixOrderKind.NEW, i.toLong()) is MixWriteResult.Refused) refused = true
+        for (i in 0 until 10) if (m.create("n$i", long, MixOrderKind.NEW, i.toLong()) is MixCreateResult.Refused) refused = true
         assertTrue(refused)
         assertTrue((m.load() as MixLoadResult.Ok).mixes.size < 10)
     }
@@ -76,7 +76,7 @@ class MixStoreTest {
     @Test fun readOnlyBlocksWrites() = withStore { m, s ->
         s.savePreference(MIX_DEFINITIONS_KEY, """{"version":2,"mixes":[]}""")
         assertIs<MixLoadResult.ReadOnly>(m.load())
-        assertIs<MixWriteResult.Refused>(m.create("n", listOf(may), MixOrderKind.NEW, 1))
+        assertIs<MixCreateResult.Refused>(m.create("n", listOf(may), MixOrderKind.NEW, 1))
         assertEquals("""{"version":2,"mixes":[]}""", s.loadPreference(MIX_DEFINITIONS_KEY))
     }
 
@@ -92,5 +92,33 @@ class MixStoreTest {
             (0 until 5).map { i -> launch(kotlinx.coroutines.Dispatchers.Default) { m.create("n$i", listOf(may), MixOrderKind.NEW, i.toLong()) } }
         }
         assertEquals(5, (m.load() as MixLoadResult.Ok).mixes.size)
+    }
+
+    /** A list that cannot be told from what was written is read-only, never an empty list a create writes over. */
+    @Test fun aDamagedOrAmbiguousListIsReadOnly() {
+        val def = """{"id":"__mix__1","name":"A","members":["https://may.2chan.net/b/"],"order":"NEW","createdAt":1}"""
+        val other = """{"id":"__mix__2","name":"B","members":["https://img.2chan.net/b/"],"order":"NEW","createdAt":2}"""
+        for (raw in listOf(
+            """{"version":1,"mixse":[$def]}""",
+            """{"mixes":[$def]}""",
+            """{"version":1}""",
+            """{"version":2,"version":1,"mixes":[$def]}""",
+            """{"version":1,"version":2,"mixes":[$def]}""",
+            """{"version":1,"mixes":[$def],"mixes":[$other]}""",
+            """{"version":1,"mixes":[$other],"mixes":[$def]}""",
+            """{"version":1,"mixes":[{"id":"__mix__1","id":"__mix__3","name":"A","members":["https://may.2chan.net/b/"],"createdAt":1}]}""",
+            """{"version":1,"mixes":[$def,$def]}""",
+            """{"version":1,"mixes":[{"id":"__mix__1","name":"A","members":[""],"createdAt":1}]}""",
+            """{"version":1,"mixes":[{"id":"__mix__1","name":"A","members":["  "],"createdAt":1}]}""",
+        )) {
+            assertIs<MixLoadResult.ReadOnly>(decodeMixDefinitions(raw), raw)
+        }
+        assertEquals(MixLoadResult.Ok(emptyList()), decodeMixDefinitions("""{"version":1,"mixes":[]}"""))
+        assertIs<MixLoadResult.Ok>(decodeMixDefinitions("""{"version":1,"mixes":[$def,$other]}"""))
+    }
+
+    @Test fun aBlankBoardIsRefusedOnCreate() = withStore { m, _ ->
+        assertIs<MixCreateResult.Refused>(m.create("n", listOf(may, ""), MixOrderKind.NEW, 1))
+        assertIs<MixCreateResult.Refused>(m.create("n", listOf(" "), MixOrderKind.NEW, 1))
     }
 }

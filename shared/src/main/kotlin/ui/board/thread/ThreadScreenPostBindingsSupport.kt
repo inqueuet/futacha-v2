@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.ui.board.relatedThreadPosts
@@ -349,9 +350,9 @@ internal fun buildThreadScreenMediaPreviewDialogCallbacks(
  * what Futaba said). Tags are taken out and a long reply is cut; an empty reply (a repository that does not report it) adds nothing.
  */
 internal fun futachaRemoteResultMessage(successMessage: String, reply: String?): String {
-    val text = reply.orEmpty().replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
+    val text = reply.orEmpty().replace(Regex("<[^>]*>"), " ").replace(Regex("\\p{IsWhite_Space}+"), " ").trim()
     if (text.isEmpty()) return successMessage
-    val shown = if (text.length > FUTACHA_REMOTE_REPLY_MAX_CHARS) text.take(FUTACHA_REMOTE_REPLY_MAX_CHARS) + "…" else text
+    val shown = if (text.length > FUTACHA_REMOTE_REPLY_MAX_CHARS) text.cutText(FUTACHA_REMOTE_REPLY_MAX_CHARS) + "…" else text
     return "$successMessage（ふたばの返事：$shown）"
 }
 

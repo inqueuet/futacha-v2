@@ -17,7 +17,7 @@ internal const val CLASSIC_OWN_POST_MARKERS_PER_TAB = 200
 internal fun classicOwnPostPreferencePrefix(tabKey: String): String =
     "$CLASSIC_OWN_POST_PREFERENCE_PREFIX$tabKey."
 
-private const val CLASSIC_CATALOG_LAST_FETCH_COUNT_PREFERENCE_PREFIX = "compat.catalog.lastFetchThreadCount."
+internal const val CLASSIC_CATALOG_LAST_FETCH_COUNT_PREFERENCE_PREFIX = "compat.catalog.lastFetchThreadCount."
 
 internal fun classicCatalogLastFetchCountPreferenceKey(boardKey: String, sortName: String): String =
     "$CLASSIC_CATALOG_LAST_FETCH_COUNT_PREFERENCE_PREFIX$boardKey.$sortName"

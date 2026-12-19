@@ -1,6 +1,5 @@
 package com.valoser.futacha.wear.live
 
-import android.annotation.SuppressLint
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
@@ -19,7 +17,11 @@ import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import com.valoser.futacha.shared.watch.WatchThreadSummary
 import com.valoser.futacha.shared.watch.isWatchReadAloudStatusFreshOnWatch
+import com.valoser.futacha.shared.notification.AppNotifications
+import com.valoser.futacha.shared.notification.NotificationPost
+import com.valoser.futacha.shared.notification.NotificationRemoval
 import com.valoser.futacha.wear.R
+import com.valoser.futacha.wear.WearLog
 import com.valoser.futacha.wear.WearMainActivity
 import com.valoser.futacha.wear.sync.WatchClockOffsetStore
 
@@ -27,11 +29,9 @@ object ReadAloudLiveUpdateNotifier {
     internal const val CHANNEL_ID = "read_aloud_live_update"
     private const val NOTIFICATION_ID = 37_001
     private const val MIN_TIMEOUT_MILLIS = 1_000L
+    private const val TAG = "ReadAloudLiveUpdate"
 
-    // canPostNotifications() performs the runtime permission check before this
-    // call. Keep the suppression local because lint cannot follow that helper
-    // through NotificationManagerCompat.
-    @SuppressLint("MissingPermission")
+    // canPostNotifications() checks POST_NOTIFICATIONS before anything is posted through AppNotifications.
     fun update(context: Context, snapshot: WatchSnapshot?) {
         val appContext = context.applicationContext
         val nowMillis = WatchClockOffsetStore.phoneNowMillis(appContext)
@@ -47,14 +47,14 @@ object ReadAloudLiveUpdateNotifier {
         }
 
         ensureChannel(appContext)
-        NotificationManagerCompat.from(appContext).notify(
-            NOTIFICATION_ID,
-            buildNotification(appContext, activeThread, nowMillis)
-        )
+        val answer = AppNotifications.of(appContext).post(NOTIFICATION_ID, buildNotification(appContext, activeThread, nowMillis))
+        // The next snapshot posts it again; the reading itself runs on the phone.
+        if (answer is NotificationPost.Refused) WearLog.w(TAG, "The reading notification could not be posted: ${answer.kind}")
     }
 
     fun cancel(context: Context) {
-        NotificationManagerCompat.from(context.applicationContext).cancel(NOTIFICATION_ID)
+        val answer = AppNotifications.of(context).cancel(NOTIFICATION_ID)
+        if (answer is NotificationRemoval.Refused) WearLog.w(TAG, "The reading notification could not be removed: ${answer.kind}")
     }
 
     /**

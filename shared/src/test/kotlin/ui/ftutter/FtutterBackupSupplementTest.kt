@@ -11,7 +11,7 @@ import kotlin.test.*
 class FtutterBackupSupplementTest {
     @Test fun successfulImportReportsSavedSkippedAndDisplacedMarksSeparately() = runBlocking {
         val fs = InMemoryFileSystem()
-        val repository = CookieRepository(PersistentCookieStorage(fs))
+        val repository = CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies)
         repository.setCookie("https://may.2chan.net/", "ptmt", "keep", domain = "may.2chan.net")
         var markCalls = 0
         val result = ftutterApplyBackupSupplements("ptmt=replace; session=new", repository) { markCalls++; 5 }
@@ -32,7 +32,7 @@ class FtutterBackupSupplementTest {
             override suspend fun writeString(path: String, content: String): Result<Unit> =
                 if (failed) Result.failure(IllegalStateException("test disk full")) else base.writeString(path, content)
         }
-        val repository = CookieRepository(PersistentCookieStorage(fs))
+        val repository = CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies)
         val importedMarks = mutableListOf("already-imported")
         val result = ftutterApplyBackupSupplements("ptmt=new", repository) {
             importedMarks += "123:456"
@@ -62,7 +62,7 @@ class FtutterBackupSupplementTest {
         assertEquals(1, recovered.cookieSkipped)
         assertTrue(ftutterImportNotice(emptyList(), 0, recovered).startsWith("取り込みました"))
         assertEquals(listOf("already-imported", "123:456", "123:457", "123:458"), importedMarks)
-        assertEquals("new", CookieRepository(PersistentCookieStorage(base)).getCookiesFor("https://img.2chan.net/b/").single().value)
+        assertEquals("new", CookieRepository(PersistentCookieStorage(base), com.valoser.futacha.shared.repository.NoWebViewCookies).getCookiesFor("https://img.2chan.net/b/").single().value)
     }
 
     @Test fun unavailableCookieRepositoryStillRunsTheMarkStageAndReportsPartialCompletion() = runBlocking {
@@ -75,12 +75,12 @@ class FtutterBackupSupplementTest {
 
     @Test fun aMarkFailureDoesNotEraseSuccessfullyImportedCookiesOrReportFullSuccess() = runBlocking {
         val fs = InMemoryFileSystem()
-        val repository = CookieRepository(PersistentCookieStorage(fs))
+        val repository = CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies)
         val result = ftutterApplyBackupSupplements("ptmt=new", repository) { error("mark write failed") }
         assertEquals(1, result.cookieSaved)
         assertTrue(result.marksFailed)
         assertFalse(result.cookieFailed)
-        assertEquals("new", CookieRepository(PersistentCookieStorage(fs)).getCookiesFor("https://may.2chan.net/b/").single().value)
+        assertEquals("new", CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies).getCookiesFor("https://may.2chan.net/b/").single().value)
         assertTrue(ftutterImportNotice(emptyList(), 0, result).contains("マークの取り込みを完了できませんでした"))
     }
 
@@ -91,18 +91,18 @@ class FtutterBackupSupplementTest {
         }
         var marks = false
         assertFailsWith<CancellationException> {
-            ftutterApplyBackupSupplements("ptmt=x", CookieRepository(PersistentCookieStorage(fs))) { marks = true; 0 }
+            ftutterApplyBackupSupplements("ptmt=x", CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies)) { marks = true; 0 }
         }
         assertFalse(marks)
     }
 
     @Test fun cancellationDuringMarksPropagatesAfterTheCompletedCookieImport() = runBlocking<Unit> {
         val fs = InMemoryFileSystem()
-        val repository = CookieRepository(PersistentCookieStorage(fs))
+        val repository = CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies)
         assertFailsWith<CancellationException> {
             ftutterApplyBackupSupplements("ptmt=x", repository) { throw CancellationException("test cancellation") }
         }
-        assertEquals("x", CookieRepository(PersistentCookieStorage(fs)).getCookiesFor("https://may.2chan.net/b/").single().value)
+        assertEquals("x", CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies).getCookiesFor("https://may.2chan.net/b/").single().value)
     }
 
     @Test fun noValidCookieLeavesTheOriginalSuccessMessageAndStillImportsMarks() = runBlocking {
@@ -116,7 +116,7 @@ class FtutterBackupSupplementTest {
     }
 
     @Test fun allCookieConflictsAreReportedWithoutChangingExistingValues() = runBlocking {
-        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()))
+        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()), com.valoser.futacha.shared.repository.NoWebViewCookies)
         repository.setCookie("https://may.2chan.net/", "ptmt", "keep", domain = "may.2chan.net")
         val result = ftutterApplyBackupSupplements("ptmt=replace", repository) { 0 }
         assertEquals(FtutterBackupSupplementResult(cookieSkipped = 1), result)

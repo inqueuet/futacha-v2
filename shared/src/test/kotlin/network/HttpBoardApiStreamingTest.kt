@@ -107,7 +107,7 @@ class HttpBoardApiStreamingTest {
         try {
             val failure = withTimeout(5_000) {
                 client.http.get("https://example.com/slow") { response ->
-                    runCatching { readBoundedHttpResponseBytes(response, 1_000_000, totalTimeoutMillis = 200L) }
+                    runCatching { readBoundedHttpResponseBytes(response, BodyStatuses.SuccessOnly, 1_000_000, totalTimeoutMillis = 200L) }
                         .exceptionOrNull()
                 }
             }

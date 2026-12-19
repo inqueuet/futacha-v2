@@ -17,13 +17,17 @@ class WatchAlertBridgeTagTest {
         val tag = notifier.indexOf("setBridgeTag(")
         val guard = notifier.lastIndexOf("if (watchShowsItsOwn) {", tag)
         assertTrue(tag > 0 && guard > 0)
-        assertEquals("one bridge tag", tag, notifier.lastIndexOf("setBridgeTag("))
         assertTrue("nothing between the guard and the tag closes it", !notifier.substring(guard, tag).contains("}"))
+        // The only other one is the copy made when the lock is set: it keeps the tag the shown alert already had.
+        val others = Regex("""setBridgeTag\(""").findAll(notifier).map { it.range.first }.filter { it != tag }.toList()
+        assertEquals("one more bridge tag, in the hidden copy", 1, others.size)
+        val copy = notifier.substring(notifier.lastIndexOf("WearableExtender(shown).bridgeTag?.let { tag ->", others.single()), others.single())
+        assertTrue("the copy sets only the tag the shown alert carried", copy.isNotEmpty() && !copy.contains("}"))
     }
 
     @Test fun onlyTheRunThatSentTheWatchItsAlertSaysSo() {
         val send = worker.indexOf("watchSyncManager.sendWatchAlert(newMatches)")
-        val notify = worker.indexOf("notifyAlongsideWatchSend(watchSend)")
+        val notify = worker.indexOf("notifyAlongsideWatchSend(watchSend,")
         assertTrue("the send comes first", send in 1 until notify)
         assertEquals("only one call says so", 1, Regex("watchShowsItsOwn = ").findAll(worker).count())
     }

@@ -1,5 +1,10 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util.WorkQueue
+import com.valoser.futacha.shared.util.withLockWithin
+import com.valoser.futacha.shared.util.Waited
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -31,20 +36,7 @@ internal class BackgroundRunGate<K : Any> {
         block: suspend () -> R
     ): R {
         val finishedBeforeWaiting = finishedRuns.get()
-        var acquired = false
-        // The flag, not the timeout's return value: a timeout or a stop racing the
-        // resumed lock() could otherwise lose an acquired lock.
-        try {
-            withTimeoutOrNull(maxWaitMillis) {
-                mutex.lock()
-                acquired = true
-            }
-        } catch (cancelled: CancellationException) {
-            if (acquired) mutex.unlock()
-            throw cancelled
-        }
-        if (!acquired) return onSkipped()
-        try {
+        val waited = mutex.withLockWithin(maxWaitMillis) {
             val last = lastSuccess
             if (last != null && last.first == key && last.second > finishedBeforeWaiting) {
                 return onSkipped()
@@ -58,8 +50,10 @@ internal class BackgroundRunGate<K : Any> {
                 val run = finishedRuns.incrementAndGet()
                 if (succeeded) lastSuccess = key to run
             }
-        } finally {
-            mutex.unlock()
+        }
+        return when (waited) {
+            is Waited.Ran -> waited.value
+            Waited.GaveUp -> onSkipped()
         }
     }
 }
@@ -115,23 +109,25 @@ internal suspend fun awaitModeSwitchJournalCleared(
 private const val MODE_SWITCH_JOURNAL_POLL_MILLIS = 200L
 
 /**
- * Filters, delivers and records watch matches as one step under [lock] (G-7).
+ * Filters, delivers and records watch matches as one step on [queue] (G-7), with no lock held while the ledger is read
+ * and written, the id is kept and the alert is posted.
  *
- * Reading the ledger before taking the lock let two runs both see a match as
- * new and both post its notification. [deliver] returns whether the matches
- * should be recorded as notified.
+ * Reading the ledger outside one step let two runs both see a match as new and both post its notification. [deliver]
+ * returns whether the matches should be recorded as notified; it and the record run to their end once delivery began
+ * (the queue's commit point), so a run stopped there does not post an alert it then fails to record. A step the queue
+ * refuses or that fails records nothing, and the next run delivers the matches.
  */
-internal fun <T> deliverNewMatchesOnce(
-    lock: Any,
+internal suspend fun <T> deliverNewMatchesOnce(
+    queue: WorkQueue,
     matches: List<T>,
     filterNew: (List<T>) -> List<T>,
     markDelivered: (List<T>) -> Unit,
-    deliver: (List<T>) -> Boolean
-) {
-    if (matches.isEmpty()) return
-    synchronized(lock) {
+    deliver: suspend (List<T>) -> Boolean
+): Result<Unit> {
+    if (matches.isEmpty()) return Result.success(Unit)
+    // A stopped run is free at once: it lets go of nothing the step uses, and the next run's step queues behind this one.
+    return queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
         val fresh = filterNew(matches)
-        if (fresh.isEmpty()) return
-        if (deliver(fresh)) markDelivered(fresh)
+        if (fresh.isNotEmpty()) commit { if (deliver(fresh)) markDelivered(fresh) }
     }
 }

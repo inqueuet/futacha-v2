@@ -1,25 +1,23 @@
 package com.valoser.futacha.wear.sync
 
+import com.valoser.futacha.wear.WearLog
 import androidx.core.net.toUri
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.wear.remote.interactions.RemoteActivityHelper
-import com.google.android.gms.wearable.CapabilityClient
-import com.google.android.gms.wearable.Wearable
 import com.valoser.futacha.shared.ai.FUTACHA_AI_WATCH_RELAY_PARAMETER
 import com.valoser.futacha.shared.ai.FUTACHA_AI_WATCH_RELAY_WEAR_OS
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.buildFutachaAiDeepLink
 import com.valoser.futacha.shared.watch.WATCH_COMMAND_PATH
-import com.valoser.futacha.shared.watch.WATCH_PHONE_CAPABILITY
 import com.valoser.futacha.shared.watch.WATCH_REQUEST_SNAPSHOT_PATH
 import com.valoser.futacha.shared.watch.WatchCommand
 import com.valoser.futacha.shared.watch.WatchCommandType
+import com.valoser.futacha.shared.watch.WatchListKind
 import com.valoser.futacha.shared.watch.WatchThreadSummary
 import com.valoser.futacha.shared.watch.encodeWatchClockRequestPayload
 import com.valoser.futacha.shared.watch.WATCH_PROTOCOL_VERSION
@@ -42,17 +40,19 @@ class PhoneCommandClient(
             path = WATCH_REQUEST_SNAPSHOT_PATH,
             // The watch clock: the phone answers with its own so the watch can learn the offset
             // (an older phone build ignores the payload).
-            payload = encodeWatchClockRequestPayload(System.currentTimeMillis()),
-            onNotSent = onNotSent
+            // A unique stamp, kept with its send order: the answer to a later request wins over a late one to an earlier.
+            payload = encodeWatchClockRequestPayload(WatchPhoneModeStore.requestSent()),
+            onNotSent = onNotSent,
+            onSent = {}
         )
     }
 
     override fun requestRefresh(onNotSent: OnWatchCommandNotSent) {
-        sendCommand(WatchCommand(type = WatchCommandType.Refresh), onNotSent)
+        sendCommand(WatchCommand(type = WatchCommandType.Refresh), onNotSent, onSent = {})
     }
 
     /**
-     * Every request goes as a message to a phone that declares [WATCH_PHONE_CAPABILITY] (Phase 9,
+     * Every request goes as a message to a phone that declares the v2 capability (Phase 9,
      * 9-1). [onNotSent] runs (on the main thread) when there is none, the send fails or the command is too large: nothing
      * is queued, since a command the Data Layer delivered on reconnection could start reading
      * hours later.
@@ -134,6 +134,22 @@ class PhoneCommandClient(
         sendThreadCommand(WatchCommandType.PreviousReadAloudOnPhone, thread, onNotSent)
     }
 
+    override fun removeFromWatchList(kind: WatchListKind, key: String, foundAtMillis: Long, onNotSent: OnWatchCommandNotSent): String {
+        val commandId = nextCommandId()
+        sendCommand(
+            WatchCommand(
+                type = WatchCommandType.RemoveFromWatchList,
+                commandId = commandId,
+                listKind = kind,
+                itemKey = key,
+                itemFoundAtMillis = foundAtMillis,
+            ),
+            onNotSent,
+            onSent = {},
+        )
+        return commandId
+    }
+
     private fun sendThreadCommand(
         type: WatchCommandType,
         thread: WatchThreadSummary,
@@ -146,22 +162,26 @@ class PhoneCommandClient(
                 boardUrl = thread.boardUrl,
                 threadId = thread.threadId
             ),
-            onNotSent
+            onNotSent,
+            onSent = {}
         )
     }
 
-    /** False when the command was not handed to the Data Layer; [onNotSent] then says why. */
-    private fun sendCommand(command: WatchCommand, onNotSent: OnWatchCommandNotSent): Boolean {
+    /**
+     * Sends [command]. Exactly one of [onSent] (a phone took the message) and [onNotSent] (why not) follows, on the main
+     * thread. Handing the message over is not its arrival: what depends on the arrival goes in [onSent]. It returned
+     * true once the message was handed over, and the phone app was brought up for a command that never arrived.
+     */
+    private fun sendCommand(command: WatchCommand, onNotSent: OnWatchCommandNotSent, onSent: () -> Unit) {
         val commandWithId = command.takeIf { !it.commandId.isNullOrBlank() }
             ?: command.copy(commandId = nextCommandId())
         val payload = encodeWatchCommandWithinLimit(json, commandWithId)
         if (payload == null) {
-            Log.w(TAG, "Dropped watch command because payload is too large")
+            WearLog.w(TAG, "Dropped watch command because payload is too large")
             mainHandler.post { onNotSent(WatchCommandNotSent.TooLarge) }
-            return false
+            return
         }
-        sendMessage(path = WATCH_COMMAND_PATH, payload = payload, onNotSent = onNotSent)
-        return true
+        sendMessage(path = WATCH_COMMAND_PATH, payload = payload, onNotSent = onNotSent, onSent = onSent)
     }
 
     /**
@@ -178,8 +198,8 @@ class PhoneCommandClient(
         deepLink: String,
         onNotSent: OnWatchCommandNotSent
     ) {
-        // A command that could not be sent does not bring the phone app up for nothing (audit 07).
-        if (sendCommand(command, onNotSent)) bringPhoneAppToFront(deepLink)
+        // Only a command a phone took brings the phone app up (one that never arrived brought it up for nothing).
+        sendCommand(command, onNotSent, onSent = { bringPhoneAppToFront(deepLink) })
     }
 
     /** Best effort: the command itself was already sent over the Data Layer. */
@@ -192,14 +212,14 @@ class PhoneCommandClient(
         val future = runCatching {
             remoteActivityHelper.startRemoteActivity(intent, null)
         }.getOrElse { error ->
-            Log.w(TAG, "Failed to request remote activity (${error.javaClass.simpleName})")
+            WearLog.failure(TAG, "Requesting the remote activity", error)
             return
         }
         future.addListener(
             {
                 completed.set(true)
                 runCatching { future.get() }.onFailure { error ->
-                    Log.w(TAG, "Remote activity request failed (${error.javaClass.simpleName})")
+                    WearLog.failure(TAG, "The remote activity request", error)
                 }
             },
             mainExecutor
@@ -207,7 +227,7 @@ class PhoneCommandClient(
         mainHandler.postDelayed(
             {
                 if (completed.compareAndSet(false, true)) {
-                    Log.w(TAG, "Remote activity request timed out")
+                    WearLog.w(TAG, "Remote activity request timed out")
                     future.cancel(true)
                 }
             },
@@ -215,44 +235,15 @@ class PhoneCommandClient(
         )
     }
 
-    private fun sendMessage(path: String, payload: ByteArray, onNotSent: OnWatchCommandNotSent) {
-        val reportNotConnected = AtomicBoolean(false)
-        val notConnectedOnce = {
-            if (reportNotConnected.compareAndSet(false, true)) {
-                mainHandler.post { onNotSent(WatchCommandNotSent.NotConnected) }
-            }
-        }
-        Wearable.getCapabilityClient(appContext)
-            .getCapability(WATCH_PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE)
-            .addOnSuccessListener { info ->
-                val targetNodes = pickWatchTargetNodes(info.nodes.toList()) { it.isNearby }
-                if (targetNodes.isEmpty()) {
-                    Log.i(TAG, "No reachable v2 phone; dropped $path")
-                    notConnectedOnce()
-                    return@addOnSuccessListener
-                }
-                val remaining = AtomicInteger(targetNodes.size)
-                val delivered = AtomicBoolean(false)
-                targetNodes.forEach { node ->
-                    Wearable.getMessageClient(appContext)
-                        .sendMessage(node.id, path, payload)
-                        .addOnCompleteListener { task ->
-                            if (task.isSuccessful) {
-                                delivered.set(true)
-                            } else {
-                                Log.w(TAG, "sendMessage failed for $path to ${node.displayName}", task.exception)
-                            }
-                            if (remaining.decrementAndGet() == 0 && !delivered.get()) {
-                                notConnectedOnce()
-                            }
-                        }
-                }
-            }
-            .addOnFailureListener {
-                Log.w(TAG, "Failed to resolve the phone for $path; dropped", it)
-                notConnectedOnce()
-            }
-    }
+    private val sends = CommandSend(
+        route = CommandRoute.of(appContext),
+        schedule = { delayMillis, block -> mainHandler.postDelayed(block, delayMillis) },
+        post = { answer -> mainHandler.post(answer) },
+        listeners = mainExecutor,
+    )
+
+    private fun sendMessage(path: String, payload: ByteArray, onNotSent: OnWatchCommandNotSent, onSent: () -> Unit) =
+        sends.run(path, payload, onSent, onNotSent)
 
     private fun nextCommandId(): String {
         val sequence = commandSequence.updateAndGet { current ->

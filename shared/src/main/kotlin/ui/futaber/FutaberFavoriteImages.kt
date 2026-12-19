@@ -103,8 +103,7 @@ internal suspend fun futaberSaveFavoriteImages(
 internal suspend fun futaberDeleteFavoriteImages(fileSystem: FileSystem, boardId: String, threadId: String): Boolean =
     withContext(NonCancellable) {
         val folder = futaberFavoriteImagesFolder(boardId, threadId)
-        val removal = futaberFavoriteImageWork.open(folder)
-        try {
+        futaberFavoriteImageWork.withTicket(folder) { removal ->
             removal.stopOlderWork()
             futaberFavoriteImageWork.withLock(folder) {
                 if (!removal.isCurrent()) return@withLock true
@@ -116,8 +115,6 @@ internal suspend fun futaberDeleteFavoriteImages(fileSystem: FileSystem, boardId
                 if (failure != null) Logger.w(FUTABER_FAVORITE_IMAGES_TAG, "Failed to delete the kept favourite pictures: ${failure.message}")
                 failure == null
             }
-        } finally {
-            removal.close()
         }
     }
 
@@ -132,5 +129,5 @@ internal val futaberFavoriteImageWork = com.valoser.futacha.shared.util.KeyedGen
  * and start it after this, so there is no moment it runs unnoted.
  */
 internal fun futaberTrackFavoriteImageSave(boardId: String, threadId: String, job: kotlinx.coroutines.Job) {
-    futaberFavoriteImageWork.open(futaberFavoriteImagesFolder(boardId, threadId)).own(job)
+    futaberFavoriteImageWork.track(futaberFavoriteImagesFolder(boardId, threadId), job)
 }

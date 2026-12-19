@@ -96,4 +96,20 @@ class PendingPlatformDeepLinksTest {
         // Anything but a plain post id is dropped and the thread opens as without one.
         assertNull(PendingPlatformDeepLinks().withIncoming(ai = null, thread = thread, threadReadAloudPostId = "../x").threadReadAloudPostId)
     }
+
+    @Test
+    fun aLinkFromOutsideNamesOnlyItsHost() {
+        // A user part or a backslash: Android's Uri reads may.2chan.net as the host, OkHttp reads evil.example.
+        listOf(
+            "https://evil.example\\@may.2chan.net/b/res/1.htm",
+            "https://evil.example@may.2chan.net/b/res/1.htm",
+            "https://user:pass@may.2chan.net/b/res/1.htm",
+            "https://may.2chan.net\\b/res/1.htm",
+        ).forEach { assertFalse(it, incomingLinkNamesOnlyItsHost(it)) }
+        listOf(
+            "https://may.2chan.net/b/res/1.htm",
+            "https://may.2chan.net/b/res/1.htm?mail=a@b",
+            "https://may.2chan.net/b/res/1.htm#a@b",
+        ).forEach { assertTrue(it, incomingLinkNamesOnlyItsHost(it)) }
+    }
 }

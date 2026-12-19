@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReplyAll
 import androidx.compose.material.icons.outlined.Image
@@ -68,7 +70,9 @@ internal fun applyThreadFilters(
 }
 
 internal data class ThreadFilterResult(
-    val postIndices: List<Int>
+    val postIndices: List<Int>,
+    /** The posts NG keeps, before the sheet's filters narrow them: what NG hides is told apart from what they narrow. */
+    val ngKeptIndices: List<Int>
 ) {
     fun toThreadPage(page: ThreadPage): ThreadPage {
         val filteredPosts = postIndices.mapNotNull { index -> page.posts.getOrNull(index) }
@@ -95,7 +99,9 @@ internal class ThreadFilteredPageHolder {
  * the current key is applied to the latest page, so page and post fields
  * (bodies, deletions, saidane, expiry) always come from the newest load. While
  * a computation for a new key is running the previously shown page stays, as
- * before, instead of flashing posts that the filters would hide.
+ * before, instead of flashing posts that the filters would hide. With nothing
+ * shown before (the first computation), null: the screen waits instead of
+ * showing the page the filters have not looked at.
  */
 internal fun resolveNormallyFilteredThreadPage(
     page: ThreadPage,
@@ -103,12 +109,29 @@ internal fun resolveNormallyFilteredThreadPage(
     currentKey: ThreadFilterCacheKey,
     filtersActive: Boolean,
     previous: ThreadPage?
-): ThreadPage = when {
+): ThreadPage? = when {
     !filtersActive -> page
-    outcome != null && outcome.key == currentKey && outcome.sourcePostCount == page.posts.size ->
-        outcome.result.toThreadPage(page)
-    else -> previous ?: page
+    outcome.isFor(currentKey, page) -> outcome!!.result.toThreadPage(page)
+    else -> previous
 }
+
+/**
+ * The latest page with only what NG hides taken out (the sheet's filters do not narrow it), or null while the
+ * computation for the current key has not finished: the posts NG hides are not known then.
+ */
+internal fun resolveNgOnlyThreadPage(
+    page: ThreadPage,
+    outcome: ThreadFilterOutcome?,
+    currentKey: ThreadFilterCacheKey,
+    filtersActive: Boolean
+): ThreadPage? = when {
+    !filtersActive -> page
+    outcome.isFor(currentKey, page) -> page.copy(posts = outcome!!.result.ngKeptIndices.mapNotNull { page.posts.getOrNull(it) })
+    else -> null
+}
+
+private fun ThreadFilterOutcome?.isFor(key: ThreadFilterCacheKey, page: ThreadPage): Boolean =
+    this != null && this.key == key && sourcePostCount == page.posts.size
 
 internal fun applyThreadFilterResult(
     page: ThreadPage,
@@ -131,7 +154,7 @@ internal fun applyThreadFilterResult(
         criteria = criteria,
         precomputedLowerBodyByPost = precomputedLowerBodyByPost
     )
-    return ThreadFilterResult(threadFilteredPosts.map { it.index })
+    return ThreadFilterResult(threadFilteredPosts.map { it.index }, ngFilteredPosts.map { it.index })
 }
 
 private fun applyNgFiltersToIndexedPosts(
@@ -253,8 +276,8 @@ internal fun matchesKeyword(lowerText: String, subject: String, keywordInput: St
 }
 
 internal val THREAD_FILTER_URL_REGEX =
-    Regex("""https?://[^\s"'<>]+|www\.[^\s"'<>]+""", RegexOption.IGNORE_CASE)
-private val THREAD_FILTER_SAIDANE_COUNT_REGEX = Regex("""\d+""")
+    Regex("""https?://[^\p{IsWhite_Space}"'<>]+|www\.[^\p{IsWhite_Space}"'<>]+""", RegexOption.IGNORE_CASE)
+private val THREAD_FILTER_SAIDANE_COUNT_REGEX = Regex("""\p{Nd}+""")
 
 private fun canonicalNgFilters(values: List<String>): List<String> =
     values.mapNotNull { value ->
@@ -369,7 +392,7 @@ internal suspend fun findNgHiddenPostIds(
 }
 
 private suspend fun ngLowerBodyOf(post: Post, textCache: ThreadPostTextCache?): String =
-    textCache?.get(post)?.lowerText ?: messageHtmlToPlainText(post.messageHtml).lowercase()
+    textCache?.get(post)?.lowerText ?: messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)).lowercase()
 
 /**
  * [applyThreadFilterResult] for background use: identical result, but the rules are canonicalized
@@ -399,7 +422,8 @@ internal suspend fun applyThreadFilterResultCancellable(
             }
         )
     }
-    if (criteria.options.isEmpty()) return ThreadFilterResult(ngFiltered.map { it.index })
+    val ngKept = ngFiltered.map { it.index }
+    if (criteria.options.isEmpty()) return ThreadFilterResult(ngKept, ngKept)
     val normalizedSelfPostIdentifiers = criteria.selfPostIdentifiers
         .asSequence()
         .map { it.trim() }
@@ -430,13 +454,13 @@ internal suspend fun applyThreadFilterResultCancellable(
             threadFiltered += indexedPost
         }
     }
-    return ThreadFilterResult(sortIndexedThreadPosts(threadFiltered, criteria.sortOption).map { it.index })
+    return ThreadFilterResult(sortIndexedThreadPosts(threadFiltered, criteria.sortOption).map { it.index }, ngKept)
 }
 
 internal fun buildLowerBodyByPost(posts: List<Post>): Map<Post, String> {
     if (posts.isEmpty()) return emptyMap()
     return posts.associate { post ->
-        post to messageHtmlToPlainText(post.messageHtml).lowercase()
+        post to messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)).lowercase()
     }
 }
 

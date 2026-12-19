@@ -1,6 +1,6 @@
 package com.valoser.futacha.text
 
-import android.util.Log
+import com.valoser.futacha.shared.util.Logger
 import androidx.compose.ui.text.TextRange
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
@@ -22,7 +22,7 @@ object SafeTextClassification {
     } catch (failure: RuntimeException) {
         // Never log the request, selected text, exception message or stack: a field can
         // contain credentials. VM errors and cancellation deliberately remain failures.
-        Log.w("TextSelection", "Smart selection request skipped (${failure.javaClass.simpleName})")
+        Logger.w("TextSelection", "Smart selection request skipped (${failure.javaClass.simpleName})")
         null
     }
 

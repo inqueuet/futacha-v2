@@ -1,6 +1,6 @@
 package com.valoser.futacha.wear.sync
 
-import android.util.Log
+import com.valoser.futacha.wear.WearLog
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMap
@@ -11,6 +11,10 @@ import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.valoser.futacha.shared.watch.WATCH_ALERT_KEY
 import com.valoser.futacha.shared.watch.WATCH_ALERT_PATH
+import com.valoser.futacha.shared.watch.WATCH_ALERT_ID_MAX_BYTES
+import com.valoser.futacha.shared.watch.WATCH_ALERT_SHOWN_PATH
+import com.valoser.futacha.shared.watch.WATCH_TITLES_HIDDEN_MAX_BYTES
+import com.valoser.futacha.shared.watch.WATCH_TITLES_HIDDEN_PATH
 import com.valoser.futacha.shared.watch.WATCH_PHONE_STATUS_PATH
 import com.valoser.futacha.shared.watch.WATCH_PROTOCOL_VERSION_KEY
 import com.valoser.futacha.shared.watch.WATCH_READ_ALOUD_STATUS_KEY
@@ -23,6 +27,7 @@ import com.valoser.futacha.shared.watch.WATCH_UPDATED_AT_KEY
 import com.valoser.futacha.shared.watch.WatchAlert
 import com.valoser.futacha.shared.watch.WatchPhoneStatus
 import com.valoser.futacha.wear.live.WatchAlertNotifier
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -44,11 +49,10 @@ class WatchDataLayerListenerService : WearableListenerService() {
                         .getOrNull()
                         ?: return@forEach
                     val encoded = dataMap.getString(WATCH_SNAPSHOT_KEY) ?: return@forEach
-                    WatchPhoneModeStore.recordPhoneProtocolVersion(readPhoneProtocolVersion(dataMap))
                     val ackId = dataMap
                         .getString(WATCH_SNAPSHOT_ACK_KEY)
                         ?.takeIf { it.encodeToByteArray().size <= WATCH_SNAPSHOT_ACK_PAYLOAD_MAX_BYTES }
-                    decodeAndSaveSnapshot(encoded, ackId)
+                    decodeAndSaveSnapshot(encoded, ackId, readPhoneProtocolVersion(dataMap), item.uri.host)
                 }
                 WATCH_READ_ALOUD_STATUS_PATH -> {
                     val rawDataSize = item.data?.size ?: 0
@@ -74,25 +78,45 @@ class WatchDataLayerListenerService : WearableListenerService() {
                 if (messageEvent.data.isEmpty() || messageEvent.data.size > WATCH_PHONE_STATUS_PAYLOAD_MAX_BYTES) return
                 decodeAndApplyPhoneStatus(messageEvent.data.decodeToString())
             }
+            WATCH_TITLES_HIDDEN_PATH -> {
+                if (messageEvent.data.isEmpty() || messageEvent.data.size > WATCH_TITLES_HIDDEN_MAX_BYTES) return
+                val phoneMillis = messageEvent.data.decodeToString().toLongOrNull() ?: return
+                WatchAlertNotifier.hideShownTitles(applicationContext, phoneMillis)
+                WatchSnapshotStore.hideTitlesUpTo(applicationContext, phoneMillis)
+            }
             WATCH_ALERT_PATH -> {
                 if (messageEvent.data.isEmpty() || messageEvent.data.size > WATCH_ALERT_PAYLOAD_MAX_BYTES) return
                 val dataMap = runCatching { DataMap.fromByteArray(messageEvent.data) }.getOrNull()
                 val encoded = dataMap
                     ?.getString(WATCH_ALERT_KEY)
                     ?: messageEvent.data.decodeToString()
-                decodeAndNotifyWatchAlert(encoded)
+                decodeAndNotifyWatchAlert(encoded, messageEvent.sourceNodeId)
             }
         }
     }
 
-    private fun decodeAndSaveSnapshot(encoded: String, ackId: String?) {
+    private fun decodeAndSaveSnapshot(encoded: String, ackId: String?, version: Int, sourceNodeId: String?) {
         if (encoded.isBlank() || encoded.encodeToByteArray().size > WATCH_SNAPSHOT_PAYLOAD_MAX_BYTES) {
             return
         }
         // onDataChanged runs on a binder thread, not the main one: waiting here keeps the service (and so the process)
         // alive until the snapshot is written and its ACK handed to Play services (Gemini 12-07 whole-code audit).
+        // The phone's version is recorded only with a snapshot the store took (takeSnapshotItem).
+        val appContext = applicationContext
         val saved = runBlocking {
-            withTimeoutOrNull(LISTENER_WORK_TIMEOUT_MILLIS) { WatchSnapshotStore.saveEncoded(applicationContext, encoded) }
+            withTimeoutOrNull(LISTENER_WORK_TIMEOUT_MILLIS) {
+                takeSnapshotItem(
+                    version = version,
+                    sourceNodeId = sourceNodeId,
+                    save = { WatchSnapshotStore.saveEncoded(appContext, encoded) },
+                    connectedNodes = {
+                        runSuspendCatchingPreservingCancellation {
+                            awaitDataLayerRead(Wearable.getNodeClient(appContext).connectedNodes).mapTo(mutableSetOf()) { it.id }
+                        }.getOrNull()
+                    },
+                    record = WatchPhoneModeStore::recordReadBackPhoneProtocolVersion,
+                )
+            }
         }
         if (saved == true) ackId?.let { sendSnapshotAck(it) }
     }
@@ -114,9 +138,9 @@ class WatchDataLayerListenerService : WearableListenerService() {
         val status = runCatching {
             json.decodeFromString(WatchPhoneStatus.serializer(), encoded)
         }.onFailure {
-            Log.w(TAG, "Failed to decode phone status", it)
+            WearLog.failure(TAG, "Decoding the phone status", it)
         }.getOrNull() ?: return
-        WatchPhoneModeStore.setUnsupported(!status.isSupported)
+        WatchPhoneModeStore.phoneStatus(status.isSupported, status.phoneNowMillis, status.watchSentAtMillis)
         if (status.droppedCommand) WatchPhoneModeStore.recordDroppedCommand()
         if (status.watchSentAtMillis > 0L) {
             WatchClockOffsetStore.recordSample(
@@ -127,17 +151,27 @@ class WatchDataLayerListenerService : WearableListenerService() {
         }
     }
 
-    private fun decodeAndNotifyWatchAlert(encoded: String) {
+    private fun decodeAndNotifyWatchAlert(encoded: String, phoneNodeId: String) {
         if (encoded.isBlank() || encoded.encodeToByteArray().size > WATCH_ALERT_PAYLOAD_MAX_BYTES) {
             return
         }
         runCatching {
             json.decodeFromString(WatchAlert.serializer(), encoded)
         }.onSuccess { alert ->
-            WatchAlertNotifier.notify(applicationContext, alert)
+            // The phone keeps its own alert off this watch only once this one says it shows its own.
+            val appContext = applicationContext
+            val replyShown = alert.alertId?.takeIf { it.encodeToByteArray().size <= WATCH_ALERT_ID_MAX_BYTES }
+                ?.let { id -> { tellThePhoneItShows(appContext, phoneNodeId, id) } }
+            WatchAlertNotifier.notify(applicationContext, alert, replyShown)
         }.onFailure {
-            Log.w(TAG, "Failed to decode watch alert", it)
+            WearLog.failure(TAG, "Decoding a watch alert", it)
         }
+    }
+
+    /** A failed reply leaves the phone to bridge its own alert (the watch may then show two). */
+    private fun tellThePhoneItShows(appContext: android.content.Context, phoneNodeId: String, alertId: String) {
+        val _ = Wearable.getMessageClient(appContext).sendMessage(phoneNodeId, WATCH_ALERT_SHOWN_PATH, alertId.encodeToByteArray())
+            .addOnFailureListener { WearLog.failure(TAG, "Telling the phone the alert shows", it) }
     }
 
     private fun sendSnapshotAck(ackId: String) {
@@ -147,11 +181,18 @@ class WatchDataLayerListenerService : WearableListenerService() {
             dataMap.putString(WATCH_SNAPSHOT_ACK_KEY, ackId)
             dataMap.putLong(WATCH_UPDATED_AT_KEY, System.currentTimeMillis())
         }.asPutDataRequest().setUrgent()
-        Wearable.getDataClient(applicationContext)
-            .putDataItem(request)
-            .addOnFailureListener {
-                Log.w(TAG, "Failed to send watch snapshot ack", it)
-            }
+        // Waits (on this binder thread, as the save did) until Play services took the ACK, so the process is not ended
+        // before; no longer than SNAPSHOT_ACK_WAIT_MILLIS. A put that failed, threw at once, was cancelled by Play or is
+        // late is only logged: the phone sends the snapshot again when no ACK comes, and the next item is still handled.
+        val appContext = applicationContext
+        val handed = runBlocking {
+            handOverAck(
+                SNAPSHOT_ACK_WAIT_MILLIS,
+                put = { Wearable.getDataClient(appContext).putDataItem(request) },
+                failed = { WearLog.failure(TAG, "Sending the watch snapshot ack", it) },
+            )
+        }
+        if (handed == AckHandOver.Late) WearLog.w(TAG, "The watch snapshot ack was not taken within $SNAPSHOT_ACK_WAIT_MILLIS ms")
     }
 
     private companion object {
@@ -162,6 +203,7 @@ class WatchDataLayerListenerService : WearableListenerService() {
         private const val WATCH_ALERT_PAYLOAD_MAX_BYTES = 8 * 1024
         private const val WATCH_PHONE_STATUS_PAYLOAD_MAX_BYTES = 1024
         private const val LISTENER_WORK_TIMEOUT_MILLIS = 15_000L
+        private const val SNAPSHOT_ACK_WAIT_MILLIS = 5_000L
     }
 }
 

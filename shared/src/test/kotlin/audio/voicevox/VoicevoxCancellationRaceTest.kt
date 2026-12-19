@@ -26,7 +26,7 @@ class VoicevoxCancellationRaceTest {
             override val available = true
             override val unavailableReason = ""
             override fun directory() = "/race-fixture".toPath()
-            override fun availableBytes() = Long.MAX_VALUE
+            override fun availableBytes(required: Long) = Long.MAX_VALUE
             override fun createNative(pack: VoicePack): VoiceNativeSession {
                 val first = models.incrementAndGet() == 1
                 if (first && duringCreate) blockNative()

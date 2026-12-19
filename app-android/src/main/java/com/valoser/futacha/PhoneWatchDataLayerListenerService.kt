@@ -11,6 +11,8 @@ import com.google.android.gms.wearable.WearableListenerService
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.watch.WATCH_PROTOCOL_VERSION
 import com.valoser.futacha.shared.watch.WATCH_COMMAND_PATH
+import com.valoser.futacha.shared.watch.WATCH_ALERT_ID_MAX_BYTES
+import com.valoser.futacha.shared.watch.WATCH_ALERT_SHOWN_PATH
 import com.valoser.futacha.shared.watch.WATCH_PHONE_STATUS_PATH
 import com.valoser.futacha.shared.watch.WATCH_REQUEST_SNAPSHOT_PATH
 import com.valoser.futacha.shared.watch.WATCH_SNAPSHOT_ACK_KEY
@@ -44,6 +46,11 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
             PhoneWatchCapabilityAction.Start -> {
                 val deadline = watchWaitDeadline()
                 if (isFutachaMode() && databaseOpenForWatch(deadline)) activeManagerOrNull(deadline)?.start(watchKnownReachable = true)
+                // A watch back in reach while the app lock is set hides the titles of the alerts it shows (in the
+                // background, on the sync's own scope; nothing is sent before the app read the lock).
+                if (com.valoser.futacha.shared.service.TitlesOutsideTheApp.lockKnownSet) {
+                    activeManagerOrNull(deadline)?.tellWatchesTitlesHiddenInBackground { com.valoser.futacha.shared.service.TitlesOutsideTheApp.lockKnownSet }
+                }
             }
             PhoneWatchCapabilityAction.Stop -> activeManagerOrNull(watchWaitDeadline())?.stop()
             PhoneWatchCapabilityAction.Ignore -> Unit
@@ -81,6 +88,8 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
     }
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
+        // A watch shows the alert it was sent: no database, no sync, whatever the mode (the send waits for it).
+        if (takeWatchAlertShown(messageEvent.path, messageEvent.data, messageEvent.sourceNodeId, watchAlertShownReplies)) return
         if (!isFutachaMode()) {
             if (messageEvent.path == WATCH_REQUEST_SNAPSHOT_PATH || messageEvent.path == WATCH_COMMAND_PATH) {
                 replyPhoneStatus(messageEvent.sourceNodeId, watchSentAtMillis = 0L, isSupported = false)
@@ -205,6 +214,16 @@ private fun routeWatchPath(path: String?): PhoneWatchRoute = when (path) {
 /** What the phone does with a DataItem the watch put: only the snapshot receipt is state. */
 internal fun routePhoneWatchDataItem(path: String?): PhoneWatchRoute =
     routeWatchPath(path).takeIf { it == PhoneWatchRoute.SnapshotAck } ?: PhoneWatchRoute.Ignore
+
+/**
+ * Whether [path] is a watch's reply that it shows an alert, taken into [replies] (one of a sane size; a reply nobody
+ * waits for is dropped there). Handled before the mode, the database and the sync: the send waits for it.
+ */
+internal fun takeWatchAlertShown(path: String?, data: ByteArray, nodeId: String, replies: WatchAlertShownReplies): Boolean {
+    if (path != WATCH_ALERT_SHOWN_PATH) return false
+    if (data.size in 1..WATCH_ALERT_ID_MAX_BYTES) replies.received(data.decodeToString(), nodeId)
+    return true
+}
 
 /** What the phone does with a message the watch sent: requests and commands only. */
 internal fun routePhoneWatchMessage(path: String?): PhoneWatchRoute =

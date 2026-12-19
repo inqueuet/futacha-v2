@@ -6,6 +6,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
@@ -46,6 +49,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -86,7 +90,7 @@ import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
@@ -94,6 +98,7 @@ import kotlin.time.Clock
 import com.valoser.futacha.shared.classic.normalizeCompatApuSmallMediaUrl
 import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.util.StateRef
+import com.valoser.futacha.shared.util.fieldEdit
 
 @Composable
 internal fun ToshiakiGalleryScreen(
@@ -162,7 +167,7 @@ internal fun ToshiakiGalleryScreen(
     var imageNgRegistrationPost by remember { mutableStateOf<ClassicPostSnapshot?>(null) }
     var ascii2dRegisterPost by remember { mutableStateOf<ClassicPostSnapshot?>(null) }
     var ascii2dRegistrationUrl by remember { mutableStateOf("") }
-    var reverseSearchResult by remember { mutableStateOf<ToshiakiImageSearchResult?>(null) }
+    val imageSearches = remember { ToshiakiImageSearches() }
     var thumbnailReloadTokens by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var thumbnailFallbackPostNos by remember { mutableStateOf<Set<String>>(emptySet()) }
     val apngMarkers = remember(tabKey) { mutableStateMapOf<String, Boolean>() }
@@ -201,13 +206,6 @@ internal fun ToshiakiGalleryScreen(
         ?: ClassicImagePhash.DEFAULT_THRESHOLD
     val imageNgPhashRules = remember(ngRules, tabKey) {
         ngRules.filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(tab.boardKey, tabKey) }
-    }
-    fun openSearchResult(url: String, title: String) {
-        if (isCompatReverseSearchBrowserUrl(url)) {
-            reverseSearchResult = ToshiakiImageSearchResult.RemoteUrl(title, url)
-        } else {
-            message = "画像検索結果のURLが不正です"
-        }
     }
     val hideNgPostMedia = preferences[TOSHIAKI_HIDE_NG_MEDIA_KEY] == "ON" &&
         preferences.classicPreferenceValue("thread", "threadNg", "NG機能") != "OFF"
@@ -319,14 +317,14 @@ internal fun ToshiakiGalleryScreen(
             format = format,
             isRetry = isRetry,
             selectedLocation = selectedLocation,
-            attachBatchRetry = ::attachBatchRetry,
+            attachBatchRetry = { format, failedMediaKeys -> attachBatchRetry(format, failedMediaKeys) },
             batchProtectionProgress = batchProtectionProgress,
             batchRetryAttemptRef = StateRef({ batchRetryAttempt }, { batchRetryAttempt = it }),
             batchSaveCancelRequestedRef = StateRef({ batchSaveCancelRequested }, { batchSaveCancelRequested = it }),
             batchSaveFormatDialogRef = StateRef({ batchSaveFormatDialog }, { batchSaveFormatDialog = it }),
             batchSaveJobRef = StateRef({ batchSaveJob }, { batchSaveJob = it }),
             fileSystem = fileSystem,
-            launchScreenAction = ::launchScreenAction,
+            launchScreenAction = { launchScreenAction(it) },
             mediaSaver = mediaSaver,
             mediaZipSaver = mediaZipSaver,
             messageRef = StateRef({ message }, { message = it }),
@@ -364,6 +362,7 @@ internal fun ToshiakiGalleryScreen(
     }
     fun searchAscii2d(post: ClassicPostSnapshot) {
         val mediaUrl = resolveCompatViewerMediaUrl(post)
+        imageSearches.stop()
         if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl, allowGif = false)) {
             message = "GIF・WebM・MP4は検索できません"
             return
@@ -380,64 +379,19 @@ internal fun ToshiakiGalleryScreen(
             ascii2dRegisterPost = post
             return
         }
-        val endpoint = toshiakiAscii2dEndpoint(preferences)
-        message = "二次元画像検索中…"
-        launchScreenAction {
-            searchCompatAscii2d(client, endpoint, mediaUrl)
-                .onSuccess { resultUrl ->
-                    message = null
-                    openSearchResult(resultUrl, "二次元画像類似検索")
-                }
-                .onFailure { failure ->
-                    message = toshiakiAscii2dFailureMessage(failure.toCompatUserMessage("二次元画像検索に失敗しました"), endpoint)
-                }
-        }
+        searchToshiakiAscii2dImage(toshiakiAscii2dEndpoint(preferences), mediaUrl, client, imageSearches, scope) { message = it }
     }
     fun searchGoogle(
         post: ClassicPostSnapshot,
         mode: ToshiakiGoogleImageSearchMode = ToshiakiGoogleImageSearchMode.LEGACY
     ) {
-        searchToshiakiGalleryGoogle(
-            post = post,
-            mode = mode,
-            httpClient = httpClient,
-            launchScreenAction = ::launchScreenAction,
-            messageRef = StateRef({ message }, { message = it }),
-            openSearchResult = ::openSearchResult,
-        )
+        searchToshiakiGoogleImage(mode, resolveCompatViewerMediaUrl(post), httpClient, imageSearches, scope) { message = it }
     }
     fun searchUrlTarget(post: ClassicPostSnapshot, target: ToshiakiImageSearchTarget) {
-        val mediaUrl = resolveCompatViewerMediaUrl(post)
-        if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl)) {
-            message = "WebM・MP4は検索できません"
-            return
-        }
-        val resultUrl = buildCompatImageSearchTargetUrl(target, mediaUrl)
-        if (resultUrl == null) {
-            message = "検索する画像がありません"
-        } else {
-            openSearchResult(resultUrl, target.label)
-        }
+        searchToshiakiUrlTargetImage(target, resolveCompatViewerMediaUrl(post), imageSearches) { message = it }
     }
     fun searchFileTarget(post: ClassicPostSnapshot, target: ToshiakiImageSearchTarget) {
-        val mediaUrl = resolveCompatViewerMediaUrl(post)
-        if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl)) {
-            message = "WebM・MP4は検索できません"
-            return
-        }
-        val client = httpClient
-        if (client == null) {
-            message = "画像検索の通信機能を初期化できませんでした"
-            return
-        }
-        message = "${target.label}に画像を送信中…"
-        launchScreenAction {
-            searchCompatImageFileTarget(client, target, mediaUrl)
-                .onSuccess { result -> message = null; reverseSearchResult = result }
-                .onFailure { failure ->
-                    message = failure.toCompatUserMessage("${target.label}に失敗しました")
-                }
-        }
+        searchToshiakiFileTargetImage(target, resolveCompatViewerMediaUrl(post), httpClient, imageSearches, scope) { message = it }
     }
     val imageSearchTargets = toshiakiImageSearchActionTargets(preferences[TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY])
     fun searchConfiguredTarget(post: ClassicPostSnapshot, target: ToshiakiImageSearchTarget) {
@@ -567,7 +521,7 @@ internal fun ToshiakiGalleryScreen(
         val mediaUrl = resolveCompatViewerMediaUrl(post).orEmpty()
         ToshiakiImageNgRegistrationDialog(
             imageUrl = mediaUrl,
-            initialMemo = post.messageHtml.toCompatPlainText().take(MAX_COMPAT_NG_MEMO_CHARS),
+            initialMemo = postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText().cutText(MAX_COMPAT_NG_MEMO_CHARS),
             onDismiss = { imageNgRegistrationPost = null },
             onRegister = { memo, localOnly ->
                 imageNgRegistrationPost = null
@@ -603,24 +557,19 @@ internal fun ToshiakiGalleryScreen(
         )
     }
     ascii2dRegisterPost?.let {
-        ToshiakiAscii2dRegistrationDialog(
+        ToshiakiAscii2dRegisterDialog(
+            store = store,
             initialEndpoint = ascii2dRegistrationUrl,
             onDismiss = { ascii2dRegisterPost = null },
-            onRegister = { endpoint ->
-                launchScreenAction {
-                    store.savePreference(TOSHIAKI_ASCII2D_ENDPOINT_KEY, endpoint)
-                    store.savePreference(TOSHIAKI_ASCII2D_ENABLED_KEY, "ON")
-                }
-                ascii2dRegisterPost = null
-                message = "登録しました"
-            },
+            onRegistered = { ascii2dRegisterPost = null; message = "登録しました" },
+            onFailed = { failure -> message = failure.toCompatUserMessage("画像検索設定の保存に失敗しました") },
             onInvalid = { message = "アドレスが間違っています" }
         )
     }
     message?.let { current ->
         val savedAction = messageState.action as? ToshiakiSaveResultAction.Share
         if (savedAction != null) {
-            com.valoser.futacha.shared.ui.board.MediaSaveNotice(current, onDismiss = { message = null }, onShare = {
+            com.valoser.futacha.shared.ui.board.MediaSaveNotice(current, messageState.shows, onDismiss = { message = null }, onShare = {
                 launchScreenAction {
                     val path = requireNotNull(fileSystem).resolveSavedFile(savedAction.location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), savedAction.file.relativePath).getOrThrow()
                     share("", if (savedAction.file.mediaType == com.valoser.futacha.shared.service.SavedMediaType.VIDEO) "video/*" else "image/*", path)
@@ -649,11 +598,11 @@ internal fun ToshiakiGalleryScreen(
             }
         ) }
     }
-    reverseSearchResult?.let { result ->
+    imageSearches.shown?.let { result ->
         ToshiakiReverseImageSearchScreen(
             result = result,
             cookieRepository = cookieRepository,
-            onClose = { reverseSearchResult = null },
+            onClose = { imageSearches.close() },
             onOpenExternal = openUrl
         )
     }
@@ -785,7 +734,7 @@ internal fun ToshiakiGalleryCell(
             }
         }
         val firstLine = remember(post.messageHtml) {
-            post.messageHtml.toCompatPlainTextCached().lineSequence().firstOrNull().orEmpty()
+            postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainTextCached().lineSequence().firstOrNull().orEmpty()
         }
         Text(
             firstLine,
@@ -805,7 +754,8 @@ fun ToshiakiAscii2dRegistrationDialog(
     onDismiss: () -> Unit,
     onRegister: (String) -> Unit,
     onInvalid: () -> Unit = {},
-    editing: Boolean = false
+    editing: Boolean = false,
+    saving: Boolean = false,
 ) {
     var endpoint by remember(initialEndpoint) { mutableStateOf(initialEndpoint) }
     var invalid by remember(initialEndpoint) { mutableStateOf(false) }
@@ -817,7 +767,7 @@ fun ToshiakiAscii2dRegistrationDialog(
                 Text("アドレス ※わかる人向け")
                 TextField(
                     value = endpoint,
-                    onValueChange = { endpoint = it.take(512); invalid = false },
+                    onValueChange = { endpoint = fieldEdit(endpoint, it, 512); invalid = false },
                     isError = invalid,
                     placeholder = { Text("https://") },
                     singleLine = true,
@@ -830,7 +780,7 @@ fun ToshiakiAscii2dRegistrationDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = !saving, onClick = {
                 val normalized = endpoint.trim()
                 if (isValidCompatAscii2dEndpoint(normalized)) {
                     onRegister(normalized)
@@ -847,6 +797,48 @@ fun ToshiakiAscii2dRegistrationDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("キャンセル") } }
     ) }
+}
+
+/**
+ * Registers ascii2d search: its address and its switch in one change, so a failure, a kill or a second press never
+ * leaves one without the other. Throws when it was not saved. The only write of the two settings.
+ */
+internal suspend fun saveToshiakiAscii2dRegistration(store: ClassicStore, endpoint: String) =
+    store.savePreferences(mapOf(TOSHIAKI_ASCII2D_ENDPOINT_KEY to endpoint, TOSHIAKI_ASCII2D_ENABLED_KEY to "ON"))
+
+/**
+ * The registration asked from an image search: saved first, then closed and told 「登録しました」 ([onRegistered]); a
+ * save that failed keeps the dialog open and tells why ([onFailed]); a second press while saving does nothing. Before,
+ * the two settings were saved one by one after the dialog had already closed and said it was done.
+ */
+@Composable
+internal fun ToshiakiAscii2dRegisterDialog(
+    store: ClassicStore,
+    initialEndpoint: String,
+    onDismiss: () -> Unit,
+    onRegistered: () -> Unit,
+    onFailed: (Throwable) -> Unit,
+    onInvalid: () -> Unit,
+    save: suspend (ClassicStore, String) -> Unit = ::saveToshiakiAscii2dRegistration,
+) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    ToshiakiAscii2dRegistrationDialog(
+        initialEndpoint = initialEndpoint,
+        onDismiss = { if (!saving) onDismiss() },
+        onRegister = { endpoint ->
+            if (!saving) {
+                saving = true
+                val _ = scope.launch {
+                    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { save(store, endpoint) }
+                        .onSuccess { onRegistered() }
+                        .onFailure { failure -> saving = false; onFailed(failure) }
+                }
+            }
+        },
+        onInvalid = onInvalid,
+        saving = saving,
+    )
 }
 
 /** Whether every distinct media of the gallery is selected (duplicates share one key). */

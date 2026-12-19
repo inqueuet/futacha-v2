@@ -109,11 +109,10 @@ internal fun searchToshiakiAscii2d(
     dialogs: ToshiakiThreadDialogState,
     opening: ToshiakiThreadOpeningState,
     httpClient: FutachaHttp?,
-    openSearchResult: (String, String) -> Unit,
     preferences: Map<String, String>,
     scope: CoroutineScope,
 ) {
-    opening.cancelImageSearch()
+    opening.imageSearches.stop()
     var ascii2dRegisterPost by dialogs.ascii2dRegisterPostState
     var ascii2dRegistrationUrl by dialogs.ascii2dRegistrationUrlState
     var error by opening.errorState
@@ -143,70 +142,27 @@ internal fun searchToshiakiAscii2d(
         ascii2dRegisterPost = post
         return
     }
-    error = "二次元画像検索中…"
-    opening.startImageSearch(scope) {
-        searchCompatAscii2d(client, endpoint, mediaUrl)
-            .onSuccess { resultUrl ->
-                error = null
-                openSearchResult(resultUrl, "二次元画像類似検索")
-            }
-            .onFailure { failure ->
-                error = toshiakiAscii2dFailureMessage(failure.toCompatUserMessage("二次元画像検索に失敗しました"), endpoint)
-            }
-    }
-
+    searchToshiakiAscii2dImage(endpoint, mediaUrl, client, opening.imageSearches, scope) { error = it }
 }
 
 internal fun toshiakiSearchGoogle(
     post: ClassicPostSnapshot, mode: ToshiakiGoogleImageSearchMode,
     httpClient: FutachaHttp?,
-    openSearchResultFn: (String, String) -> Unit,
     opening: ToshiakiThreadOpeningState,
     scope: CoroutineScope,
 ) {
-    fun openSearchResult(url: String, title: String): Unit = openSearchResultFn(url, title)
-
-    searchToshiakiGoogle(
-        post = post,
-        mode = mode,
-        opening = opening,
-        httpClient = httpClient,
-        openSearchResult = ::openSearchResult,
-        scope = scope,
-    )
-
+    var error by opening.errorState
+    searchToshiakiGoogleImage(mode, resolveCompatViewerMediaUrl(post), httpClient, opening.imageSearches, scope) { error = it }
 }
 
 internal fun searchToshiakiFileTarget(
     post: ClassicPostSnapshot, target: ToshiakiImageSearchTarget,
     opening: ToshiakiThreadOpeningState,
     httpClient: FutachaHttp?,
-    dialogs: ToshiakiThreadDialogState,
     scope: CoroutineScope,
 ) {
-    opening.cancelImageSearch()
     var error by opening.errorState
-    var reverseSearchResult by dialogs.reverseSearchResultState
-
-    val mediaUrl = resolveCompatViewerMediaUrl(post)
-    if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl)) {
-        error = "WebM・MP4は検索できません"
-        return
-    }
-    val client = httpClient
-    if (client == null) {
-        error = "画像検索の通信機能を初期化できませんでした"
-        return
-    }
-    error = "${target.label}に画像を送信中…"
-    opening.startImageSearch(scope) {
-        runCompatImageSearchCall { searchCompatImageFileTarget(client, target, mediaUrl) }
-            .onSuccess { result -> error = null; reverseSearchResult = result }
-            .onFailure { failure ->
-                error = failure.toCompatUserMessage("${target.label}に失敗しました")
-            }
-    }
-
+    searchToshiakiFileTargetImage(target, resolveCompatViewerMediaUrl(post), httpClient, opening.imageSearches, scope) { error = it }
 }
 
 internal fun toshiakiSaveCompatPageNow(
@@ -1152,67 +1108,3 @@ internal fun saveToshiakiPageNow(
 
 }
 
-internal fun searchToshiakiGoogle(
-    post: ClassicPostSnapshot, mode: ToshiakiGoogleImageSearchMode,
-    opening: ToshiakiThreadOpeningState,
-    httpClient: FutachaHttp?,
-    openSearchResult: (String, String) -> Unit,
-    scope: CoroutineScope,
-) {
-    opening.cancelImageSearch()
-    var error by opening.errorState
-
-    val mediaUrl = resolveCompatViewerMediaUrl(post)
-    if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl)) {
-        error = "WebM・MP4は検索できません"
-        return
-    }
-    when (mode) {
-        ToshiakiGoogleImageSearchMode.LEGACY -> {
-            buildCompatGoogleImageSearchUrl(mediaUrl)?.let {
-                openSearchResult(it, mode.label)
-            }
-                ?: run { error = "検索する画像がありません" }
-        }
-        ToshiakiGoogleImageSearchMode.GOOGLE_FILE -> {
-            val client = httpClient
-            if (client == null) {
-                error = "Google画像検索の通信機能を初期化できませんでした"
-                return
-            }
-            error = "Google画像検索に画像を送信中…"
-            opening.startImageSearch(scope) {
-                runCompatImageSearchCall { searchCompatGoogleClassicFile(client, mediaUrl) }
-                    .onSuccess { resultUrl -> error = null; openSearchResult(resultUrl, mode.label) }
-                    .onFailure { failure ->
-                        error = failure.toCompatUserMessage("Google画像検索に失敗しました")
-                    }
-            }
-        }
-        ToshiakiGoogleImageSearchMode.LENS_URL -> {
-            buildCompatGoogleLensUrl(mediaUrl)?.let {
-                openSearchResult(it, mode.label)
-            }
-                ?: run { error = "検索する画像がありません" }
-        }
-        ToshiakiGoogleImageSearchMode.LENS_FILE -> {
-            val client = httpClient
-            if (client == null) {
-                error = "Google Lensの通信機能を初期化できませんでした"
-                return
-            }
-            error = "Google Lensに画像を送信中…"
-            opening.startImageSearch(scope) {
-                runCompatImageSearchCall { searchCompatGoogleLensFile(client, mediaUrl) }
-                    .onSuccess { resultUrl ->
-                        error = null
-                        openSearchResult(resultUrl, mode.label)
-                    }
-                    .onFailure { failure ->
-                        error = failure.toCompatUserMessage("Google Lens検索に失敗しました")
-                    }
-            }
-        }
-    }
-
-}

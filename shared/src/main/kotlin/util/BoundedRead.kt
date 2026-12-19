@@ -182,7 +182,8 @@ suspend fun FileSystem.readBytesWithin(
     budget: DecodeBudget? = null,
 ): Result<ByteArray> = withContext(AppDispatchers.io) {
     runSuspendCatchingPreservingCancellation {
-        val path = runSuspendCatchingPreservingCancellation { unfinishedReplacement(base, relativePath) }.getOrNull()
+        // Records that cannot be listed fail the read: read as none, the earlier content was read in place of a whole new one.
+        val path = unfinishedReplacement(base, relativePath)
             ?.also { Logger.w("BoundedRead", "$relativePath is being replaced; read the whole new file $it") }
             ?: relativePath
         val told = getFileSizeOrUnknown(base, path) // a hint only, as above
@@ -195,7 +196,7 @@ suspend fun FileSystem.readBytesWithin(
 
 /** [readBytesWithin] as UTF-8 text, decoded on the IO dispatcher too (a large text was decoded on the caller's thread). */
 suspend fun FileSystem.readStringWithin(path: String, maxBytes: Long, budget: DecodeBudget? = null): Result<String> =
-    withContext(AppDispatchers.io) { readBytesWithin(path, maxBytes, budget).map { it.decodeToString() } }
+    withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.resultCatching { readBytesWithin(path, maxBytes, budget).map { it.decodeToString() } }}
 
 /** [readBytesWithin] of a file in a [SaveLocation], as UTF-8 text. */
 suspend fun FileSystem.readStringWithin(
@@ -203,10 +204,10 @@ suspend fun FileSystem.readStringWithin(
     relativePath: String,
     maxBytes: Long,
     budget: DecodeBudget? = null,
-): Result<String> = withContext(AppDispatchers.io) {
+): Result<String> = withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.resultCatching {
     // Decoded on the IO dispatcher as well, not back on the caller's thread.
     readBytesWithin(base, relativePath, maxBytes, budget).map { it.decodeToString() }
-}
+}}
 
 /** The rest of this stream, at most [maxBytes] of it; more fails with [ReadLimitExceededException]. Not closed here. */
 fun InputStream.readBytesWithin(maxBytes: Long, what: String = "stream", expectedBytes: Long? = null): ByteArray {

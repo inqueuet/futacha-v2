@@ -9,7 +9,7 @@ import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 
-private val MOCK_THREAD_URL_ID_REGEX = Regex("""(\d+)(?:\.htm)?$""")
+private val MOCK_THREAD_URL_ID_REGEX = Regex("""(\p{Nd}+)(?:\.htm)?$""")
 
 /**
  * Lightweight mock that surfaces deterministic catalog / thread data derived from `/example`.
@@ -63,6 +63,7 @@ class FakeBoardRepository(
         onAccess()
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteByUser(
         board: String,
         threadId: String,

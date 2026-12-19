@@ -64,28 +64,12 @@ internal suspend fun refreshToshiakiCatalog(
 ) {
     var catalogContentReady by catalogLoad.catalogContentReadyState
     var catalogExtraMode by catalogExtraModeRef
-    var catalogHistoryGeneration by catalogLoad.catalogHistoryGenerationState
-    var catalogItemStates by catalogLoad.catalogItemStatesState
-    var catalogRefreshGeneration by catalogLoad.catalogRefreshGenerationState
-    var catalogReplyDeltas by catalogLoad.catalogReplyDeltasState
-    var droppedCatalogItems by catalogDialogs.droppedCatalogItemsState
-    var droppedCatalogItemsLoaded by catalogDialogs.droppedCatalogItemsLoadedState
     var error by catalogLoad.errorState
-    var items by catalogLoad.itemsState
-    var itemsExtraMode by catalogLoad.itemsExtraModeState
-    var lastSnapshotRevision by catalogLoad.lastSnapshotRevisionState
-    var lastUpdatedAtEpochMillis by catalogLoad.lastUpdatedAtEpochMillisState
     val latestCatalogBoardKey by latestCatalogBoardKeyRef
-    val latestViewedHistory by latestViewedHistoryRef
     var loading by catalogLoad.loadingState
-    var pendingDroppedUndoIds by catalogDialogs.pendingDroppedUndoIdsState
     var showLoadingIndicator by catalogLoad.showLoadingIndicatorState
-    var suppressedDroppedThreadIds by catalogDialogs.suppressedDroppedThreadIdsState
     var transientMessage by transientMessageRef
-    var viewedFirstId by viewedFirstIdRef
-    var viewedFirstTag by viewedFirstTagRef
     var preference by catalogLoad.preferenceState
-    fun launchCatalogStoreSafely(operation: String, userMessage: String = " ", block: suspend () -> Unit): Unit = launchCatalogStoreSafelyFn(operation, userMessage, block)
     suspend fun refresh(sort: ClassicCatalogSort = preference.sort, manual: Boolean = false): Unit = refreshFn(sort, manual)
 
     if (!refreshMutex.tryLock()) {
@@ -135,6 +119,85 @@ internal suspend fun refreshToshiakiCatalog(
         }
         try {
             refreshResult.onSuccess { rawItems ->
+                applyToshiakiCatalogRefresh(
+                    rawItems = rawItems, sort = sort, manual = manual, board = board, catalogLoad = catalogLoad,
+                    catalogDroppedTrackingEnabled = catalogDroppedTrackingEnabled, catalogLimit = catalogLimit,
+                    createdThreadToken = createdThreadToken, catalogDialogs = catalogDialogs,
+                    activeRepository = activeRepository, fetchedExtraMode = fetchedExtraMode,
+                    latestViewedHistoryRef = latestViewedHistoryRef,
+                    launchCatalogStoreSafelyFn = launchCatalogStoreSafelyFn, localHistory = localHistory,
+                    onFreshSnapshotCommitted = onFreshSnapshotCommitted, preferences = preferences,
+                    queuedRefresh = queuedRefresh, store = store, viewedFirstEnabled = viewedFirstEnabled,
+                    viewedFirstIdRef = viewedFirstIdRef, viewedFirstTagRef = viewedFirstTagRef,
+                )
+            }.onFailure { failure ->
+                error = if (failure is ToshiakiCatalogRefreshTimeoutException) {
+                    "カタログの更新がタイムアウトしました。再度お試しください"
+                } else {
+                    failure.toCompatUserMessage("カタログを取得できませんでした")
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            error = failure.toCompatUserMessage("カタログの更新に失敗しました")
+        }
+    } finally {
+        catalogContentReady = true
+        loading = false
+        showLoadingIndicator = false
+        runningRefresh[0] = null
+        refreshMutex.unlock()
+    }
+    queuedRefresh[0]?.let { (queued, _) ->
+        queuedRefresh[0] = null
+        if (latestCatalogBoardKey == board.key) refresh(queued)
+    }
+
+}
+
+// A fetched catalog put on the screen and in the store, in a function of its own: a coroutine's body grows with each
+// suspension and the variables it keeps, and the refresh's one body had passed 50,000 code units (ART stops past
+// 65,535; tools/check-dex-method-sizes.py holds every method well below).
+private suspend fun applyToshiakiCatalogRefresh(
+    rawItems: List<CatalogItem>,
+    sort: ClassicCatalogSort, manual: Boolean,
+    board: ClassicBoard,
+    catalogLoad: ToshiakiCatalogLoadState,
+    catalogDroppedTrackingEnabled: Boolean,
+    catalogLimit: Int,
+    createdThreadToken: Long,
+    catalogDialogs: ToshiakiCatalogDialogState,
+    activeRepository: BoardRepository,
+    fetchedExtraMode: ToshiakiCatalogExtraMode?,
+    latestViewedHistoryRef: StateRef<List<ClassicHistoryEntry>>,
+    launchCatalogStoreSafelyFn: (String, String, suspend () -> Unit) -> Unit,
+    localHistory: List<ClassicHistoryEntry>,
+    onFreshSnapshotCommitted: (String, Long) -> Unit,
+    preferences: Map<String, String>,
+    queuedRefresh: Array<Pair<ClassicCatalogSort, Any?>?>,
+    store: ClassicStore,
+    viewedFirstEnabled: Boolean,
+    viewedFirstIdRef: StateRef<String?>,
+    viewedFirstTagRef: StateRef<String?>,
+) {
+    var catalogHistoryGeneration by catalogLoad.catalogHistoryGenerationState
+    var catalogItemStates by catalogLoad.catalogItemStatesState
+    var catalogRefreshGeneration by catalogLoad.catalogRefreshGenerationState
+    var catalogReplyDeltas by catalogLoad.catalogReplyDeltasState
+    var droppedCatalogItems by catalogDialogs.droppedCatalogItemsState
+    var droppedCatalogItemsLoaded by catalogDialogs.droppedCatalogItemsLoadedState
+    var error by catalogLoad.errorState
+    var items by catalogLoad.itemsState
+    var itemsExtraMode by catalogLoad.itemsExtraModeState
+    var lastSnapshotRevision by catalogLoad.lastSnapshotRevisionState
+    var lastUpdatedAtEpochMillis by catalogLoad.lastUpdatedAtEpochMillisState
+    val latestViewedHistory by latestViewedHistoryRef
+    var pendingDroppedUndoIds by catalogDialogs.pendingDroppedUndoIdsState
+    var suppressedDroppedThreadIds by catalogDialogs.suppressedDroppedThreadIdsState
+    var viewedFirstId by viewedFirstIdRef
+    var viewedFirstTag by viewedFirstTagRef
+    fun launchCatalogStoreSafely(operation: String, userMessage: String = " ", block: suspend () -> Unit): Unit = launchCatalogStoreSafelyFn(operation, userMessage, block)
             val loadedItems = rawItems.map { item ->
                 if (isCompatFixtureBoard(board)) {
                     item.copy(threadUrl = toshiakiFixtureThreadUrl(board, item))
@@ -214,7 +277,7 @@ internal suspend fun refreshToshiakiCatalog(
                     requestedThreadCount = catalogLimit,
                     probeMaxItems = TOSHIAKI_DROPPED_PROBE_MAX_ITEMS,
                     probeTimeoutMillis = TOSHIAKI_DROPPED_PROBE_TOTAL_TIMEOUT_MILLIS,
-                    probe = { activeRepository.probeThreadExists(it.threadUrl) }
+                    probe = { activeRepository.probeThread(it.threadUrl) }
                 )
             ) {
                 lastSnapshotRevision = revision
@@ -249,28 +312,4 @@ internal suspend fun refreshToshiakiCatalog(
             }
             error = null
             catalogRefreshGeneration++
-            }.onFailure { failure ->
-                error = if (failure is ToshiakiCatalogRefreshTimeoutException) {
-                    "カタログの更新がタイムアウトしました。再度お試しください"
-                } else {
-                    failure.toCompatUserMessage("カタログを取得できませんでした")
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Throwable) {
-            error = failure.toCompatUserMessage("カタログの更新に失敗しました")
-        }
-    } finally {
-        catalogContentReady = true
-        loading = false
-        showLoadingIndicator = false
-        runningRefresh[0] = null
-        refreshMutex.unlock()
-    }
-    queuedRefresh[0]?.let { (queued, _) ->
-        queuedRefresh[0] = null
-        if (latestCatalogBoardKey == board.key) refresh(queued)
-    }
-
 }

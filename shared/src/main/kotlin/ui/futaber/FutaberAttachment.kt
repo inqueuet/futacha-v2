@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.max
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 
 /** The way to the drawing is the attach button (its tap offers "手書き" on such a board: FutaberPostToolsPanel.kt). */
 internal const val FUTABER_REPLY_ATTACHMENT_REFUSED_MESSAGE =
@@ -174,21 +175,21 @@ internal class FutaberAttachment(private val scope: CoroutineScope) {
     private fun process(failureMessage: String, block: suspend () -> Result<SanitizedAttachment>) {
         job?.cancel()
         processing = true
-        val launched = scope.launch {
+        val launched = scope.launchAlwaysCleaning(cleanUp = { self ->
+            if (job === self) {
+                job = null
+                processing = false
+            }
+        }) {
             val self = coroutineContext[Job]
             try {
                 val result = block()
-                if (job !== self) return@launch
+                if (job !== self) return@launchAlwaysCleaning
                 result.onSuccess { image = it }.onFailure { error = it.message ?: failureMessage }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 if (job === self) error = failure.message ?: failureMessage
-            } finally {
-                if (job === self) {
-                    job = null
-                    processing = false
-                }
             }
         }
         job = launched

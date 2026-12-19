@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.moveStoredFileOrThrow
 import android.database.sqlite.SQLiteDatabase
 import com.valoser.futacha.shared.state.room.MigrationNumberFile
 import com.valoser.futacha.shared.util.Logger
@@ -140,7 +141,7 @@ object CompatDatabaseRestore {
         database.parentFile?.mkdirs()
         copyFile(source.file, copying)
         checkpoint(Point.COPY_WRITTEN)
-        check(copying.renameTo(temp)) { "could not name the written copy" }
+        moveStoredFileOrThrow(copying, temp) { "could not name the written copy" }
         checkpoint(Point.TEMP_WRITTEN)
 
         val number = source.creationNumber
@@ -159,7 +160,7 @@ object CompatDatabaseRestore {
         // restored file the next open puts in place, and SQLite would read the old file's -wal / -journal with it.
         (companions(database).drop(1) + database).filter(File::exists).forEach { file ->
             val target = File(asideDirectory, asideName + file.name.removePrefix(database.name))
-            check(file.renameTo(target)) { "could not set ${file.name} aside" }
+            moveStoredFileOrThrow(file, target) { "could not set ${file.name} aside" }
         }
         checkpoint(Point.CURRENT_SET_ASIDE)
 
@@ -170,7 +171,7 @@ object CompatDatabaseRestore {
         // finishInterruptedRestore with the number already agreeing.
         val restoredNumber = source.creationNumber
         if (numberFile != null && numberFile.read() == null && restoredNumber != null) numberFile.write(restoredNumber)
-        check(temp.renameTo(database)) { "could not put the restored file in place" }
+        moveStoredFileOrThrow(temp, database) { "could not put the restored file in place" }
         checkpoint(Point.PLACED)
         // P12-15 / R-5: db-aside/ keeps its newest events, this one always.
         com.valoser.futacha.shared.state.room.pruneAsideGenerations(asideDirectory, keep = nowMillis)
@@ -199,9 +200,9 @@ object CompatDatabaseRestore {
                         check(asideDirectory.isDirectory || asideDirectory.mkdirs())
                         // Named by the whole relative path: two files of one name in different directories, set aside
                         // in the same millisecond, would otherwise land on one name and the second overwrite the first.
-                        check(target.renameTo(File(asideDirectory, "${asideSafe(relative)}-before-restore-$nowMillis"))) { "could not set ${target.name} aside" }
+                        moveStoredFileOrThrow(target, File(asideDirectory, "${asideSafe(relative)}-before-restore-$nowMillis")) { "could not set ${target.name} aside" }
                     }
-                    check(kept.renameTo(target)) { "could not move ${kept.name} back" }
+                    moveStoredFileOrThrow(kept, target) { "could not move ${kept.name} back" }
                 } else if (kept.isDirectory && kept.listFiles().isNullOrEmpty()) {
                     kept.delete()
                 }

@@ -73,7 +73,7 @@ class CompatDatabaseOpenerTest {
         space: Long = Long.MAX_VALUE,
         checkpoint: (CompatDatabaseOpener.Point) -> Unit = {},
     ) = CompatDatabaseOpener(
-        context, name, number, preRoom, aside, usableSpace = { space }, nowMillis = { 1234L }, checkpoint = checkpoint,
+        context, name, number, preRoom, aside, usableSpace = { _, _ -> space }, nowMillis = { 1234L }, checkpoint = checkpoint,
     )
 
     private fun open(opener: CompatDatabaseOpener): CompatOpenedDatabase = offMain { opener.open() }.also { opened += it }
@@ -140,15 +140,15 @@ class CompatDatabaseOpenerTest {
         }
     }
 
-    // FutachaDatabase is at 17 since 12-S7 (15 and 16 frozen): 18 and up is a newer build's.
-    @Test fun versionEighteenAndUpStopsAndIsLeftUntouched() {
-        val name = "opener-18.db"
-        val file = seeded(name, 14, listOf("PRAGMA user_version=18"))
+    // FutachaDatabase is at 18 since the deletions keep their thread URL (15, 16 and 17 frozen): 19 and up is a newer build's.
+    @Test fun versionNineteenAndUpStopsAndIsLeftUntouched() {
+        val name = "opener-19.db"
+        val file = seeded(name, 14, listOf("PRAGMA user_version=19"))
         val bytes = file.readBytes()
         val stop = stopped(opener(name))
         assertNull(stop.setAside)
         assertTrue(stop.newerFile)
-        assertTrue(stop.reason.contains("version 18"), stop.reason)
+        assertTrue(stop.reason.contains("version 19"), stop.reason)
         assertContentEquals(bytes, file.readBytes())
         assertFalse(numberFile.exists(), "no number is written for a file this build does not open")
     }
@@ -321,7 +321,7 @@ class CompatDatabaseOpenerTest {
         var lockHeldWhileSettingAside: Boolean? = null
         lateinit var opener: CompatDatabaseOpener
         opener = CompatDatabaseOpener(
-            context, name, null, preRoom, aside, usableSpace = { 0 }, nowMillis = { 1234L },
+            context, name, null, preRoom, aside, usableSpace = { _, _ -> 0 }, nowMillis = { 1234L },
             onSetAside = { lockHeldWhileSettingAside = Thread.holdsLock(opener.setAsideLock) },
         )
         val onHelper = assertIs<CompatOpenedDatabase.OnHelper>(open(opener))
@@ -406,7 +406,7 @@ class CompatDatabaseOpenerTest {
 
     private fun registryOpener(space: Long = Long.MAX_VALUE, checkpoint: (CompatDatabaseOpener.Point) -> Unit = {}) {
         CompatDatabases.openerForTest = { ctx, name, force, onSetAside ->
-            CompatDatabaseOpener(ctx, name, null, preRoom, aside, usableSpace = { space }, forceHelperForTest = force, onSetAside = onSetAside, checkpoint = checkpoint)
+            CompatDatabaseOpener(ctx, name, null, preRoom, aside, usableSpace = { _, _ -> space }, forceHelperForTest = force, onSetAside = onSetAside, checkpoint = checkpoint)
         }
     }
 
@@ -431,7 +431,7 @@ class CompatDatabaseOpenerTest {
 
     @Test fun aStopIsKeptForTheFileFailsTheGateAndIsForgottenOnRetry() = runBlocking {
         val name = "registry-stop.db"
-        val file = seeded(name, 14, listOf("PRAGMA user_version=18"))
+        val file = seeded(name, 14, listOf("PRAGMA user_version=19"))
         val store = AndroidCompatibilityStore(context, databaseName = name)
         val error = runCatching { store.initialize() }.exceptionOrNull()
         assertIs<CompatDatabaseStoppedException>(error)
@@ -440,7 +440,7 @@ class CompatDatabaseOpenerTest {
         assertNull(status.setAsidePath)
         val gateError = runCatching { CompatDatabases.gate(context, name).awaitOpen() }.exceptionOrNull()
         assertIs<MigrationStoppedException>(gateError)
-        assertTrue(gateError.message.orEmpty().contains("version 18"))
+        assertTrue(gateError.message.orEmpty().contains("version 19"))
         assertFalse(CompatDatabases.awaitOpen(context, name, timeoutMillis = 5_000))
         // Kept: a second store does not open it either.
         assertIs<CompatDatabaseStoppedException>(runCatching { AndroidCompatibilityStore(context, databaseName = name).initialize() }.exceptionOrNull())
@@ -522,7 +522,7 @@ class CompatDatabaseOpenerTest {
         seeded(name, 14)
         var lookedInside = false
         CompatDatabases.openerForTest = { ctx, n, force, onSetAside ->
-            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { 0L }, forceHelperForTest = force, onSetAside = { file ->
+            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { _, _ -> 0L }, forceHelperForTest = force, onSetAside = { file ->
                 // The files are aside already; another thread's status() and start() come now.
                 CompatDatabases.status(ctx, n)
                 CompatDatabases.start(ctx, n)
@@ -595,7 +595,7 @@ class CompatDatabaseOpenerTest {
         var openers = 0
         CompatDatabases.openerForTest = { ctx, n, force, onSetAside ->
             openers++
-            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { 0 }, forceHelperForTest = force, onSetAside = onSetAside)
+            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { _, _ -> 0 }, forceHelperForTest = force, onSetAside = onSetAside)
         }
         CompatDatabases.start(context, name)
         assertTrue(CompatDatabases.awaitOpen(context, name, timeoutMillis = 30_000))
@@ -615,7 +615,7 @@ class CompatDatabaseOpenerTest {
         var openers = 0
         CompatDatabases.openerForTest = { ctx, n, force, onSetAside ->
             openers++
-            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { 0 }, forceHelperForTest = force, onSetAside = onSetAside)
+            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { _, _ -> 0 }, forceHelperForTest = force, onSetAside = onSetAside)
         }
         CompatDatabases.start(context, name)
         assertTrue(CompatDatabases.awaitOpen(context, name, timeoutMillis = 30_000))
@@ -687,10 +687,10 @@ class CompatDatabaseOpenerTest {
     }
 
     @Test fun aNewerAppsFileIsToldApartFromOtherStops() = runBlocking {
-        val newer = stopped(opener("opener-newer-18.db").also { seeded("opener-newer-18.db", 14, listOf("PRAGMA user_version=18")) })
+        val newer = stopped(opener("opener-newer-19.db").also { seeded("opener-newer-19.db", 14, listOf("PRAGMA user_version=19")) })
         assertTrue(newer.newerFile)
         val name = "registry-newer.db"
-        seeded(name, 14, listOf("PRAGMA user_version=18"))
+        seeded(name, 14, listOf("PRAGMA user_version=19"))
         CompatDatabases.start(context, name)
         assertFalse(CompatDatabases.awaitOpen(context, name, timeoutMillis = 30_000))
         assertTrue(assertIs<CompatDatabases.Status.Stopped>(CompatDatabases.status(context, name).value).newerFile)

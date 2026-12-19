@@ -54,7 +54,7 @@ internal fun rememberFutaberSwipeModifier(
     if (!enabled) return Modifier
     val latest by rememberUpdatedState(onSwipe)
     val movePass = if (yieldToChildren) PointerEventPass.Main else PointerEventPass.Initial
-    return Modifier.pointerInput(yieldToChildren) {
+    return Modifier.pointerInput(yieldToChildren, movePass) {
         val edgePx = FUTABER_SWIPE_EDGE_DP.dp.toPx()
         val triggerPx = FUTABER_SWIPE_TRIGGER_DP.dp.toPx()
         awaitEachGesture {

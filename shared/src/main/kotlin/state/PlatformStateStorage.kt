@@ -17,12 +17,9 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.retryWhen
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -212,7 +209,7 @@ private class AndroidPlatformStateStorage(
     private val preferredFileManagerLabelKey = stringPreferencesKey("preferred_file_manager_label")
     private val threadSettingsMenuConfigKey = stringPreferencesKey("thread_settings_menu_config_json")
     private val lastUsedDeleteKeyPreferencesKey = stringPreferencesKey("last_used_delete_key")
-    private val lastReadablePreferences = AtomicReference<Preferences?>(null)
+    /** Each collection keeps what it showed while reads fail, and a one-shot read gets only a value read now (StoredReadRetry.kt). */
     private val safeData: Flow<Preferences> =
         context.dataStore.data
             .onStart {
@@ -222,46 +219,12 @@ private class AndroidPlatformStateStorage(
                     }
                 }
             }
-            .onEach { prefs ->
-                lastReadablePreferences.set(prefs)
-            }
-            .retryWhen { cause, attempt ->
-                when (cause) {
-                    is CancellationException -> throw cause
-                    is IOException -> {
-                        val cached = lastReadablePreferences.get()
-                        if (attempt < MAX_DATASTORE_READ_RETRIES) {
-                            if (shouldEmitStorageReadFallback(cached != null)) {
-                                emit(cached!!)
-                            }
-                            val backoffMillis = (250L shl attempt.toInt().coerceAtMost(4)).coerceAtMost(4_000L)
-                            delay(backoffMillis)
-                            true
-                        } else {
-                            Logger.e(
-                                "AndroidPlatformStateStorage",
-                                "DataStore read failure exceeded retry budget",
-                                cause
-                            )
-                            false
-                        }
-                    }
-                    else -> false
-                }
+            .retryingStoredReads(MAX_DATASTORE_READ_RETRIES) { cause ->
+                Logger.e("AndroidPlatformStateStorage", "DataStore reads keep failing; still trying", cause)
             }
             .catch { e ->
-                when (e) {
-                    is CancellationException -> throw e
-                    is IOException -> {
-                        val cached = lastReadablePreferences.get()
-                        if (shouldEmitStorageReadFallback(cached != null)) {
-                            emit(cached!!)
-                        } else {
-                            throw StorageException("Failed to read DataStore preferences before any snapshot was available", e)
-                        }
-                    }
-                    else -> throw StorageException("Failed to read DataStore preferences", e)
-                }
+                if (e is CancellationException) throw e
+                throw StorageException("Failed to read DataStore preferences", e)
             }
 
     override val mediaFeatureSettingsJson: Flow<String?> = safeData.map { it[mediaFeatureSettingsKey] }

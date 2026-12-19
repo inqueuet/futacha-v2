@@ -3,6 +3,8 @@ package com.valoser.futacha.shared.state
 import com.valoser.futacha.shared.classic.removeDuplicateBoardSummaries
 import com.valoser.futacha.shared.site.upgradeOfficialFutabaHttpUrl
 import com.valoser.futacha.shared.media.MediaFeatureSettings
+import com.valoser.futacha.shared.media.MediaFeatureSettingsKeptException
+import com.valoser.futacha.shared.media.MediaFeatureSettingsRead
 import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
@@ -114,6 +116,8 @@ class AppStateStore internal constructor(
      * store's choice ([startBoardStoreChoice]). Null (unit tests, no app context): today's sync.
      */
     private val historyRouteChoice: (suspend () -> com.valoser.futacha.shared.state.room.compat.HistoryRoute)? = null,
+    /** The history deletions' wall clock (tests move it past their retention). */
+    historyNowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
 ) {
     private val observationScope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
     private fun <T> Flow<T>.shared(): Flow<T> =
@@ -220,8 +224,8 @@ class AppStateStore internal constructor(
         tag = TAG,
         historyCoordinator = historyCoordinator,
         scrollPersistenceCoordinator = scrollPersistenceCoordinator,
-        runStorageMutation = ::runStorageMutation,
-        tombstonePersistence = historyTombstonePersistence
+        tombstonePersistence = historyTombstonePersistence,
+        nowMillis = historyNowMillis,
     )
 
     suspend fun setScrollDebounceScope(scope: CoroutineScope) = setScrollDebounceScopeInternal(scope)
@@ -366,9 +370,17 @@ class AppStateStore internal constructor(
     val mediaFeatureSettings: Flow<MediaFeatureSettings> = storage.mediaFeatureSettingsJson
         .map(MediaFeatureSettings::decode).distinctUntilChanged()
 
+    /**
+     * Changes the media settings. Settings stored by another version are kept as they are: the change throws
+     * [MediaFeatureSettingsKeptException] (the switches tell "設定を保存できませんでした", as for a failed write).
+     */
     suspend fun updateMediaFeatureSettings(change: (MediaFeatureSettings) -> MediaFeatureSettings) {
         mediaFeatureSettingsMutex.withLock {
-            val previous = MediaFeatureSettings.decode(storage.mediaFeatureSettingsJson.first())
+            val previous = when (val read = MediaFeatureSettings.read(storage.mediaFeatureSettingsJson.first())) {
+                MediaFeatureSettingsRead.NothingReadable -> MediaFeatureSettings.Disabled
+                is MediaFeatureSettingsRead.Readable -> read.shown
+                MediaFeatureSettingsRead.OtherFormat -> throw MediaFeatureSettingsKeptException()
+            }
             storage.updateMediaFeatureSettingsJson(MediaFeatureSettings.encode(change(previous)))
         }
     }
@@ -481,7 +493,13 @@ class AppStateStore internal constructor(
                 runReportedMutation("updateBoards", { "Failed to update boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
         }
 
-    suspend fun setHistory(history: List<ThreadHistoryEntry>) = historyOperations.setHistory(history)
+    /** Throws when the history was not written, told through [lastStorageError] too (as before 2026-12-15). */
+    suspend fun setHistory(history: List<ThreadHistoryEntry>) {
+        val failure = historyOperations.setHistory(history).failure() ?: return
+        runStorageMutation("setHistory", { "Failed to save history with ${history.size} entries" }, rethrowOnFailure = true) {
+            throw failure
+        }
+    }
 
     /** See [AppStateHistoryOperations.beginHistoryImport]. */
     suspend fun beginHistoryImport(): HistoryImportTicket = historyOperations.beginHistoryImport()
@@ -497,18 +515,54 @@ class AppStateStore internal constructor(
      * Whether the history was cleared. A failure other than a cancellation is told through [lastStorageError], not
      * thrown (audit 2026-12-08 S03-02); [clearHistoryIf] still throws for the callers that must know.
      */
-    suspend fun clearHistory(): Boolean =
-        runReportedMutation("clearHistory", { "Failed to clear the history" }) {
-            historyOperations.clearHistory()
-            onAllHistoryCleared?.invoke()
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun clearHistory(): Boolean {
+        // What follows a clear (the copies holding history) runs only once the history was cleared: before 2026-12-15
+        // a history that could not be read was told as cleared, and the copies went while the rows stayed.
+        if (!reported("clearHistory", { "Failed to clear the history" }, historyOperations.clearHistory())) return false
+        return runReportedMutation("clearHistory", { "Failed to clear the history" }) { onAllHistoryCleared?.invoke() }
+    }
+
+    /** The rows removed, null when [covered] said no. Throws when the history could not be read or written. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    internal suspend fun clearHistoryIf(covered: (List<ThreadHistoryEntry>) -> Boolean): List<ThreadHistoryEntry>? {
+        val removed = when (val change = historyOperations.clearHistoryIf(covered)) {
+            is HistoryChange.Committed -> change.result
+            is HistoryChange.Unchanged -> change.result
+            is HistoryChange.Unavailable -> throw AppStateHistoryUnavailableException(change.reason)
+            is HistoryChange.Refused -> throw change.reason
         }
+        if (removed != null) onAllHistoryCleared?.invoke()
+        return removed
+    }
 
-    internal suspend fun clearHistoryIf(covered: (List<ThreadHistoryEntry>) -> Boolean) =
-        historyOperations.clearHistoryIf(covered).also { removed -> if (removed != null) onAllHistoryCleared?.invoke() }
-
+    /**
+     * An automatic change of the history. A refused write is thrown (as before); a history that cannot be read now is
+     * logged and left as it is (the next change tries again).
+     */
     suspend fun updateHistory(
         transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>
-    ) = historyOperations.updateHistory(transform)
+    ) = historyOperations.updateHistory(transform).throwIfRefused()
+
+    /**
+     * Whether [change] left the history as asked. When not, the reason is told through [lastStorageError] (a history
+     * change never fails the screen that made it).
+     */
+    private suspend fun reported(operation: String, failureMessage: () -> String, change: HistoryChange<*>): Boolean {
+        val failure = change.failure() ?: return true
+        runStorageMutation(operation, failureMessage) { throw failure }
+        return false
+    }
+
+    /** A refused write thrown, as the history's automatic changes always did; an unreadable history logged only. */
+    private fun HistoryChange<*>.throwIfRefused() {
+        when (this) {
+            is HistoryChange.Committed -> Unit
+            is HistoryChange.Unchanged -> Unit
+            is HistoryChange.Unavailable -> Logger.w(TAG, "History left as it is: it cannot be read now (${reason.message})")
+            is HistoryChange.Refused -> throw reason
+        }
+    }
 
     suspend fun setBackgroundRefreshEnabled(enabled: Boolean) =
         preferenceOperations.setBackgroundRefreshEnabled(enabled)
@@ -557,6 +611,7 @@ class AppStateStore internal constructor(
      * effect watching the lock state could see a transient "no lock" (e.g. defaults after a read
      * failure) and delete a key that is still in use (Phase 9 audit 2).
      */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearAppLockPassword(): Boolean {
         // A failed write leaves the lock (and its biometrics) on, so its key is kept (audit 3).
         val cleared = preferenceOperations.clearAppLockPassword()
@@ -645,6 +700,9 @@ class AppStateStore internal constructor(
     }
 
     // The word lists below are not saved over while the stored one cannot be read (L87): see storedWordListForEdit.
+    // A whole list written by set... is for a list that does not start from the stored one (a test, an import). The
+    // app's own edits go through update..., which re-applies the edit to the latest stored list under one lock: a list
+    // read first and written after lost what changed in between (WordListEditArchitectureTest).
     suspend fun setNgHeaders(headers: List<String>) {
         if (storedWordListForEdit(AppStateWordList.NG_HEADERS) != null) preferenceOperations.setNgHeaders(headers)
     }
@@ -665,6 +723,7 @@ class AppStateStore internal constructor(
         if (storedBoardWatchWordsForEdit() != null) preferenceOperations.setBoardWatchWords(boardId, words)
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearBoardWatchWordsOverride(boardId: String) {
         if (storedBoardWatchWordsForEdit() != null) preferenceOperations.clearBoardWatchWordsOverride(boardId)
     }
@@ -674,8 +733,21 @@ class AppStateStore internal constructor(
         if (storedBoardWatchWordsForEdit() != null) preferenceOperations.setBoardWatchWords(keys, words)
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearBoardWatchWordsOverride(keys: BoardSettingKeys) {
         if (storedBoardWatchWordsForEdit() != null) preferenceOperations.clearBoardWatchWordsOverride(keys)
+    }
+
+    /**
+     * Atomically re-applies [edit] to the board's own watch words, only when the board has its own (no list of its own is
+     * made from the global one): read under either key, written under the shared one.
+     */
+    suspend fun updateOwnBoardWatchWords(keys: BoardSettingKeys, edit: (List<String>) -> List<String>) {
+        wordListEditMutex.withLockOnIo {
+            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo
+            if (!boardLists.hasBoardSetting(keys)) return@withLockOnIo
+            preferenceOperations.setBoardWatchWords(keys, edit(boardLists.boardSetting(keys).orEmpty()))
+        }
     }
 
     /** [updateBoardWatchWords] for [keys]' board: read under either key, written under the shared one (D-B1). */
@@ -702,6 +774,18 @@ class AppStateStore internal constructor(
             storedWordListForEdit(AppStateWordList.NG_WORDS)?.let { preferenceOperations.setNgWords(edit(it)) }
         }
     }
+
+    /**
+     * Atomically decides on the latest stored catalog NG words: [decide] answers the new list (null: leave it) and what
+     * to tell. Null when the stored list cannot be read (nothing is written then).
+     */
+    suspend fun <R> decideCatalogNgWords(decide: (List<String>) -> Pair<List<String>?, R>): R? =
+        wordListEditMutex.withLockOnIo {
+            val stored = storedWordListForEdit(AppStateWordList.CATALOG_NG_WORDS) ?: return@withLockOnIo null
+            val (words, told) = decide(stored)
+            if (words != null) preferenceOperations.setCatalogNgWords(words)
+            told
+        }
 
     /** Atomically re-applies [edit] to the latest stored catalog NG words. */
     suspend fun updateCatalogNgWords(edit: (List<String>) -> List<String>) {
@@ -836,13 +920,15 @@ class AppStateStore internal constructor(
         }
         if (!recorded) return
         // Not marked: told through lastStorageError; the post number above is kept, which is what marks the post.
-        val _ = runReportedMutation("markHistorySelfPost", { "Failed to mark thread $threadId as posted in" }) {
+        val _ = reported(
+            "markHistorySelfPost",
+            { "Failed to mark thread $threadId as posted in" },
             historyOperations.markHistorySelfPost(
                 threadId = threadId,
                 boardId = boardId,
                 postedAtMillis = kotlin.time.Clock.System.now().toEpochMilliseconds()
             )
-        }
+        )
     }
 
     suspend fun removeSelfPostIdentifiersForThread(threadId: String, boardId: String? = null) =
@@ -852,6 +938,7 @@ class AppStateStore internal constructor(
     suspend fun removeSelfPostIdentifiersForThreads(threads: Collection<Pair<String, String?>>) =
         preferenceOperations.removeSelfPostIdentifiersForThreads(threads)
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearSelfPostIdentifiers() =
         preferenceSnapshotCoordinator.clearSelfPostIdentifierMap()
 
@@ -862,32 +949,44 @@ class AppStateStore internal constructor(
      */
     suspend fun upsertHistoryEntry(entry: ThreadHistoryEntry) {
         // Not written: told through lastStorageError (a history write never fails the screen that made it).
-        val _ = runReportedMutation("upsertHistoryEntry", { "Failed to update history thread ${entry.threadId}" }) {
-            historyOperations.upsertHistoryEntry(entry)
-        }
+        val _ = reported("upsertHistoryEntry", { "Failed to update history thread ${entry.threadId}" }, historyOperations.upsertHistoryEntry(entry))
     }
 
     /**
-     * A screen's open. Pass [openedAtTicket] ([historyDeletionTicket] taken when the person opened the thread) when
-     * the write may land later than the open: a deletion made in between then wins (audit F8).
+     * A person's open of a thread, asked now (call it when they tap, not once the write begins). Not suspending, so a
+     * click handler or a screen's first frame takes it at once.
      */
-    suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, openedAtTicket: Long? = null) {
-        // Not thrown (audit 2026-12-08 S03-02): ふたちゃ records an open from a LaunchedEffect without a catch, so a
-        // full disk closed the app on every thread opened. Told through lastStorageError instead.
-        // Not written: told through lastStorageError (a history write never fails the screen that made it).
-        val _ = runReportedMutation("prependOrReplaceHistoryEntry", { "Failed to record history thread ${entry.threadId}" }) {
-            historyOperations.prependOrReplaceHistoryEntry(entry, openedAtTicket)
-        }
-    }
+    fun askHistoryOpen(threadId: String, boardId: String, boardUrl: String): HistoryOpenRequest =
+        historyOperations.askOpen(threadId, boardId, boardUrl)
 
-    /** The history deletion counter now, without suspending (for [prependOrReplaceHistoryEntry]'s ticket). */
-    fun historyDeletionTicket(): Long = historyOperations.deletionTicket()
+    /**
+     * A person's reopen of rows known only later, asked now: a closed tab restored (which tab comes back is known once
+     * it is restored), or a tab shown in としあき(仮) (whose rows are made from it later).
+     */
+    fun askHistoryReopen(): HistoryOpenRequest = historyOperations.askReopen()
+
+    /**
+     * Writes a person's open, asked by [request]: a deletion made after it was asked wins over the write. Never
+     * thrown (ふたちゃ records an open from a LaunchedEffect without a catch, so a full disk once closed the app on
+     * every thread opened): a failed write is [HistoryOpenOutcome.NotSaved] and is told through [lastStorageError].
+     */
+    suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, request: HistoryOpenRequest): HistoryOpenOutcome {
+        val outcome = historyOperations.prependOrReplaceHistoryEntry(entry, request)
+        if (outcome == HistoryOpenOutcome.NotSaved) {
+            val _ = runReportedMutation("prependOrReplaceHistoryEntry", { "Failed to record history thread ${entry.threadId}" }) {
+                throw IllegalStateException("The history could not be read or written")
+            }
+        }
+        return outcome
+    }
 
     suspend fun prependOrReplaceHistoryEntries(entries: List<ThreadHistoryEntry>) {
         // Not written: told through lastStorageError (a history write never fails the screen that made it).
-        val _ = runReportedMutation("prependOrReplaceHistoryEntries", { "Failed to record ${entries.size} history entries" }) {
+        val _ = reported(
+            "prependOrReplaceHistoryEntries",
+            { "Failed to record ${entries.size} history entries" },
             historyOperations.prependOrReplaceHistoryEntries(entries)
-        }
+        )
     }
 
     /**
@@ -897,31 +996,40 @@ class AppStateStore internal constructor(
     /** Rows opened or brought in on purpose; the shared history copy forgets their deletion in としあき(仮)'s store. */
     val historyOpens: kotlinx.coroutines.flow.SharedFlow<List<ThreadHistoryEntry>> get() = historyOperations.historyOpens
 
-    /** Forgets the deletions of [entries]: としあき(仮) opened them again (plan B3). */
-    suspend fun forgetHistoryTombstones(entries: Collection<ThreadHistoryEntry>) =
-        historyOperations.forgetHistoryTombstones(entries)
+    /** The opens kept for としあき(仮)'s store until it takes them (oldest first); see [applyOtherModeOpens]. */
+    suspend fun otherModeOpens(): Result<List<OtherModeOpen>> = historyOperations.otherModeOpens()
+
+    /** としあき(仮)'s store took [opens] (or their rows are gone here): they are no longer kept. */
+    suspend fun otherModeOpensApplied(opens: Collection<OtherModeOpen>): Result<Unit> = historyOperations.otherModeOpensApplied(opens)
+
+    /** Forgets the deletions of [entries]: としあき(仮) opened them again (plan B3). One made after [request] stays. */
+    suspend fun forgetHistoryTombstones(entries: Collection<ThreadHistoryEntry>, request: HistoryOpenRequest) =
+        historyOperations.forgetHistoryTombstones(entries, request)
 
     /** A restore the person chose: rows [transform] adds come in whatever their deletion (plan B3). */
     suspend fun restoreHistory(transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>) =
-        historyOperations.restoreHistory(transform)
+        historyOperations.restoreHistory(transform).throwIfRefused()
 
-    suspend fun importHistoryEntries(entries: List<ThreadHistoryEntry>) =
-        historyOperations.prependOrReplaceHistoryEntries(entries)
+    /** Rows the person chose to import: thrown when the history could not be read or written (nothing was imported). */
+    suspend fun importHistoryEntries(entries: List<ThreadHistoryEntry>) {
+        historyOperations.prependOrReplaceHistoryEntries(entries).failure()?.let { throw it }
+    }
 
     suspend fun mergeHistoryEntries(entries: Collection<ThreadHistoryEntry>) =
-        historyOperations.mergeHistoryEntries(entries)
+        historyOperations.mergeHistoryEntries(entries).throwIfRefused()
 
-    /** Whether the row was removed; a failure is told through [lastStorageError], not thrown (audit 2026-12-08 S03-02). */
+    /**
+     * Whether the row is removed (and its deletion kept); a failure, or a history that cannot be read, is told through
+     * [lastStorageError], not thrown (audit 2026-12-08 S03-02), and is false: what follows a removal must not run.
+     */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun removeHistoryEntry(entry: ThreadHistoryEntry): Boolean =
-        runReportedMutation("removeHistoryEntry", { "Failed to remove history thread ${entry.threadId}" }) {
-            historyOperations.removeHistoryEntry(entry)
-        }
+        reported("removeHistoryEntry", { "Failed to remove history thread ${entry.threadId}" }, historyOperations.removeHistoryEntry(entry))
 
-    /** Whether the rows were removed; a failure is told through [lastStorageError], not thrown (audit 2026-12-08 S03-02). */
+    /** As [removeHistoryEntry], for several rows with one write. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun removeHistoryEntries(entries: Collection<ThreadHistoryEntry>): Boolean =
-        runReportedMutation("removeHistoryEntries", { "Failed to remove ${entries.size} history entries" }) {
-            historyOperations.removeHistoryEntries(entries)
-        }
+        reported("removeHistoryEntries", { "Failed to remove ${entries.size} history entries" }, historyOperations.removeHistoryEntries(entries))
 
     suspend fun cancelAllPendingHistoryScrollUpdates() =
         historyOperations.cancelAllPendingScrollUpdates()
@@ -938,7 +1046,7 @@ class AppStateStore internal constructor(
 
     suspend fun updateHistoryScrollPositionImmediately(
         request: AppStateHistoryScrollUpdateRequest
-    ) = historyOperations.updateHistoryScrollPositionImmediate(request)
+    ) = historyOperations.updateHistoryScrollPositionImmediate(request).throwIfRefused()
 
     /**
      * Write used by the debounced scroll job and the scope-less fallback.
@@ -947,7 +1055,7 @@ class AppStateStore internal constructor(
     private suspend fun performHistoryScrollPositionImmediateUpdate(
         request: AppStateHistoryScrollUpdateRequest
     ) {
-        historyOperations.persistHistoryScrollPosition(request)
+        historyOperations.persistHistoryScrollPosition(request).throwIfRefused()
     }
 
     suspend fun seedIfEmpty(defaults: AppStateSeedDefaults) {

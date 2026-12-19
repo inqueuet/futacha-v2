@@ -54,6 +54,7 @@ class FutachaCatalogPersistenceRegressionTest {
             currentImage = { image },
             currentIsSubmitting = { isSubmitting },
             setIsSubmitting = { isSubmitting = it },
+            setSendAttempt = {},
             setCreateThreadDraft = { draft = it },
             setCreateThreadImage = { image = it },
             setShowCreateThreadDialog = {},

@@ -27,7 +27,7 @@ internal fun FtutterPostRequestHost(
     catalogHolder: FtutterCatalogHolder,
     countStat: (String) -> Unit,
     deleteKey: String?,
-    editPreference: (String, (String?) -> String?) -> Unit,
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     extensions: FtutterExtensions,
     appDialogs: FtutterAppDialogState,
     httpClient: FutachaHttp?,
@@ -57,6 +57,8 @@ internal fun FtutterPostRequestHost(
         } else {
             val draftKey = ftutterDraftKey(target, board.url)
             val drafts = remember(draftKey) { parseFtutterDrafts(preferences[FtutterKeys.DRAFTS]) }
+            // Whether the refusal to keep this draft was told while typing (told once, again when the sheet closes).
+            var draftRefusalTold by remember(draftKey) { mutableStateOf(false) }
             var capabilities by remember(draftKey) { mutableStateOf(com.valoser.futacha.shared.network.defaultBoardPostingCapabilities(board.url)) }
             LaunchedEffect(draftKey) {
                 if (board.isMockBoard()) return@LaunchedEffect
@@ -88,12 +90,19 @@ internal fun FtutterPostRequestHost(
                 },
                 onDeleteKeyChange = { savePreference(FtutterKeys.DELETE_KEY, it) },
                 onSaveDraft = { draft, announce ->
-                    // 下書きは件数・長さ・全体の大きさに収めて残す（監査A9）。切った・古いものを落とした時は、閉じた時だけ知らせる。
-                    // 保存されている下書きに当てる（監査M5：打っている間も残すので、画面の古い値から作ると他の下書きを戻してしまう）。
+                    // 下書きは切らず、古いものも落とさない。入らない時は丸ごと断り、閉じる時と、打っている間の最初の 1 回に伝える
+                    // （文はまだ欄にある）。保存されている下書きに当てる（監査M5：打っている間も残すので、画面の古い値から作ると
+                    // 他の下書きを戻してしまう）。
                     editPreference(FtutterKeys.DRAFTS) { stored ->
-                        val update = ftutterDraftsUpdate(parseFtutterDrafts(stored), draftKey, draft)
-                        if (announce) ftutterDraftsNotice(update)?.let { notice = it }
-                        if (update.encoded == stored) null else update.encoded
+                        val read = readFtutterDrafts(stored)
+                        val update = ftutterDraftsUpdate(read.items.toMap(), draftKey, draft)
+                        if (update.refused) {
+                            if (announce || !draftRefusalTold) ftutterDraftsNotice(update)?.let { notice = it }
+                            draftRefusalTold = true
+                            return@editPreference null
+                        }
+                        draftRefusalTold = false
+                        if (update.encoded == stored) null else com.valoser.futacha.shared.classic.StoredRewrite.from(read, update.encoded)
                     }
                 },
                 onSend = { input -> sendPost(target, input) },

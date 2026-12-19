@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.classic.close
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.util.JvmFileSystem
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.test.Test
@@ -20,6 +21,36 @@ import kotlin.test.assertTrue
 class LegacyBackupDamagedFileTest {
     @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
     private fun encoded(json: String) = kotlin.io.encoding.Base64.encode(json.encodeToByteArray())
+
+    /**
+     * A whole restore of words whose board cannot be read or is kept for one board: the store holds none of them on
+     * every board, and the result tells how many were left out and why.
+     */
+    @Test
+    fun wordsLeftOutForTheirBoardAreToldAndNotStoredOnEveryBoard() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("futacha-legacy-scope").toFile()
+        val store = androidCompatibilityStore(JvmFileSystem(root)).also { it.initialize() }
+        try {
+            val files = InMemoryFileSystem()
+            val location = SaveLocation.Path("/backup")
+            files.writeString(
+                location, "keyword.cfg",
+                encoded(
+                    """{"strFileType":"keyword",
+                      "arrCatalogIgnoreList":[["???","a"],["allboard","c"]],
+                      "arrCatalogExtractList":[["","e"]],
+                      "arrThreadIgnoreOnlyList":[["d","https%3A%2F%2Fmay.2chan.net%2Fb%2F"]]}"""
+                )
+            ).getOrThrow()
+            val summary = importCompatLegacyBackup(store, files, location, emptyList())
+            assertTrue("入れなかった物：板が読めない物2件、1 つの板だけのスレNG1件" in summary, summary)
+            val stored = store.ngRules.first()
+            assertEquals(listOf("c" to "*"), stored.map { it.normalizedValue to it.scopeKey })
+        } finally {
+            store.close()
+            root.deleteRecursively()
+        }
+    }
 
     @Test
     fun aDamagedFileDoesNotStopTheOther() = runBlocking<Unit> {

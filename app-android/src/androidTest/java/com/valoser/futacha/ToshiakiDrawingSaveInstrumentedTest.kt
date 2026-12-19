@@ -161,7 +161,7 @@ class ToshiakiDrawingSaveInstrumentedTest {
             storage.upsertBoard(ClassicBoard(boardKey, "M46", boardUrl, boardUrl, 0))
             storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "M46", "811", "M46 thread",
                 insertedAtEpochMillis = 811, contentUpdatedAtEpochMillis = 811, snapshotRevision = 811))
-            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 811, 811,
+            storage.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 811, 811,
                 posts = listOf(ClassicPostSnapshot(0, "811", timestamp = "", messageHtml = "M46 post"))))
             val bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
             val bytes = ByteArrayOutputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); out.toByteArray() }

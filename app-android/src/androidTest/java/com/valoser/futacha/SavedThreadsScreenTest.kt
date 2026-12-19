@@ -60,7 +60,7 @@ class SavedThreadsScreenTest {
                     videoCount = 0,
                     totalSize = 2048L,
                     status = SaveStatus.COMPLETED
-                )
+                ), startedAtMillis = Long.MAX_VALUE
             ).getOrThrow()
         }
 

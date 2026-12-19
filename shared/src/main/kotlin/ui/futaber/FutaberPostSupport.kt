@@ -2,6 +2,9 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutText
 import kotlinx.coroutines.async
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.parser.messageHtmlToLines
@@ -56,10 +59,24 @@ internal data class FutaberDraft(
     val isEmpty: Boolean get() = subject.isBlank() && comment.isBlank() && attachmentLocator == null
 }
 
-internal const val FUTABER_DRAFT_MAX_COUNT = 6
-internal const val FUTABER_DRAFT_MAX_COMMENT_CHARS = 2_500
+/**
+ * How many drafts a read takes; the rest of a longer stored list is kept aside, not dropped ([readFutaberDrafts]).
+ * A write never pushes a draft out by count: a draft is the person's unsent words.
+ */
+internal const val FUTABER_DRAFT_MAX_COUNT = 500
+
+/**
+ * The most the stored drafts may take, as JSON characters: what one stored setting holds
+ * ([com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS]). A save past it is refused as a whole and
+ * the person is told while the text is still in the field ([futaberEditDrafts]); no draft is cut or pushed out to make room.
+ */
+internal const val FUTABER_DRAFT_STORE_MAX_CHARS = com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS
+
+/** The subject field takes no more than this (the field refuses more, so a draft never holds a longer one to cut). */
 internal const val FUTABER_DRAFT_MAX_SUBJECT_CHARS = 100
-private const val FUTABER_DRAFT_STORE_MAX_CHARS = 18_000
+
+/** Said when a draft could not be kept because the stored drafts are full. The text stays in the writing field. */
+internal const val FUTABER_DRAFT_NOT_SAVED_NOTICE = "下書きを保存できませんでした（下書きが多すぎます）。送るか、いらない下書きを消してください"
 private val draftJson = Json { ignoreUnknownKeys = true }
 
 /**
@@ -67,11 +84,7 @@ private val draftJson = Json { ignoreUnknownKeys = true }
  * is not valid text and breaks the encoding on the way to the server): a cut that would fall between the two halves
  * of a pair stops one character earlier.
  */
-internal fun String.futaberTakeChars(limit: Int): String {
-    if (limit <= 0) return ""
-    if (length <= limit) return this
-    return if (this[limit - 1].isHighSurrogate() && this[limit].isLowSurrogate()) substring(0, limit - 1) else substring(0, limit)
-}
+internal fun String.futaberTakeChars(limit: Int): String = cutText(limit)
 
 internal fun encodeFutaberDrafts(drafts: List<FutaberDraft>): String =
     draftJson.encodeToString(ListSerializer(FutaberDraft.serializer()), drafts)
@@ -81,41 +94,29 @@ internal fun encodeFutaberDrafts(drafts: List<FutaberDraft>): String =
  * not read is left out and the others kept (one bad entry used to read as no drafts, and the next save wrote that over
  * every draft).
  */
-internal fun decodeFutaberDrafts(stored: String?): List<FutaberDraft> {
-    if (stored.isNullOrBlank()) return emptyList()
+internal fun decodeFutaberDrafts(stored: String?): List<FutaberDraft> = readFutaberDrafts(stored).items
+
+/** The stored drafts and whether every row was kept: a repeat, a blank key or a row past the count is not whole. */
+internal fun readFutaberDrafts(stored: String?): com.valoser.futacha.shared.classic.StoredListRead<FutaberDraft> {
+    if (stored.isNullOrBlank()) return com.valoser.futacha.shared.classic.StoredListRead.Whole(emptyList())
     val root = runCatching { draftJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
-        ?: return emptyList()
-    return root.mapNotNull { runCatching { draftJson.decodeFromJsonElement(FutaberDraft.serializer(), it) }.getOrNull() }
-        .filter { it.key.isNotBlank() }
+        ?: return com.valoser.futacha.shared.classic.StoredListRead.Unreadable
+    val decoded = root.mapNotNull { runCatching { draftJson.decodeFromJsonElement(FutaberDraft.serializer(), it) }.getOrNull() }
+    val kept = decoded.filter { it.key.isNotBlank() }
         .distinctBy { it.key }
         .take(FUTABER_DRAFT_MAX_COUNT)
-}
-
-/** Whether every stored draft reads (nothing stored reads whole too). */
-internal fun futaberDraftsReadWhole(stored: String?): Boolean {
-    if (stored.isNullOrBlank()) return true
-    val root = runCatching { draftJson.parseToJsonElement(stored) as? kotlinx.serialization.json.JsonArray }.getOrNull()
-        ?: return false
-    return root.all { runCatching { draftJson.decodeFromJsonElement(FutaberDraft.serializer(), it) }.isSuccess }
+    return com.valoser.futacha.shared.classic.storedListRead(root.size, decoded, kept)
 }
 
 /**
- * [drafts] with [draft] saved as the newest: an empty draft removes its entry, an older
- * entry for the same target is replaced, and the oldest entries go when the count or the
- * stored size would exceed what one setting can hold.
+ * [drafts] with [draft] saved as the newest: an empty draft removes its entry and an older entry for the same target is
+ * replaced. Nothing is cut and nothing is pushed out: the size is decided once, where the drafts are written
+ * ([futaberEditDrafts]).
  */
 internal fun futaberUpsertDraft(drafts: List<FutaberDraft>, draft: FutaberDraft): List<FutaberDraft> {
     val others = drafts.filterNot { it.key == draft.key }
     if (draft.isEmpty) return others
-    val bounded = draft.copy(
-        subject = draft.subject.futaberTakeChars(FUTABER_DRAFT_MAX_SUBJECT_CHARS),
-        comment = draft.comment.futaberTakeChars(FUTABER_DRAFT_MAX_COMMENT_CHARS)
-    )
-    var result = (listOf(bounded) + others).take(FUTABER_DRAFT_MAX_COUNT)
-    while (result.size > 1 && encodeFutaberDrafts(result).length > FUTABER_DRAFT_STORE_MAX_CHARS) {
-        result = result.dropLast(1)
-    }
-    return result
+    return listOf(draft) + others
 }
 
 internal fun futaberDraftFor(drafts: List<FutaberDraft>, key: String): FutaberDraft? =
@@ -123,7 +124,7 @@ internal fun futaberDraftFor(drafts: List<FutaberDraft>, key: String): FutaberDr
 
 /** `>`-prefixed copy of the post's own lines (earlier quotes and blank lines are left out). */
 internal fun futaberQuoteBody(post: Post): String =
-    messageHtmlToLines(post.messageHtml)
+    messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
         .map { it.trim() }
         .filter { it.isNotEmpty() && !it.startsWith(">") && !it.startsWith("＞") }
         .joinToString("\n") { ">$it" }
@@ -133,7 +134,7 @@ internal fun futaberQuoteByNumber(post: Post): String = ">No.${post.id}"
 
 /** Only the post's last line, quoted. */
 internal fun futaberQuoteLastLine(post: Post): String =
-    messageHtmlToLines(post.messageHtml)
+    messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
         .map { it.trim() }
         .lastOrNull { it.isNotEmpty() && !it.startsWith(">") && !it.startsWith("＞") }
         ?.let { ">$it" }
@@ -191,7 +192,11 @@ internal const val FUTABER_POST_SENT_AWAY_NOTICE = "書き込みました"
 
 /** 送信中に書き込み画面が外れ、その後に送信が失敗した時（監査M13）。 */
 internal fun futaberPostFailedAwayNotice(error: Throwable): String =
-    "書き込みできませんでした：${error.message ?: "送信に失敗しました"}"
+    com.valoser.futacha.shared.ui.board.postFailureMessage(error) { "書き込みできませんでした：${it.message ?: "送信に失敗しました"}" }
+
+/** What the open 書き込み画面 shows for a post that was not accepted. */
+internal fun futaberPostFailureMessage(error: Throwable): String =
+    com.valoser.futacha.shared.ui.board.postFailureMessage(error) { it.message ?: "送信に失敗しました" }
 
 /**
  * 書き込みを[scope]（書き込み画面より長く続く）で送り、結果を返す（監査M13）。待っている側（書き込み画面）が取り消されても送信は

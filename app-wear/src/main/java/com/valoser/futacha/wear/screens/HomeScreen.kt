@@ -1,5 +1,6 @@
 package com.valoser.futacha.wear.screens
 
+import com.valoser.futacha.wear.NotificationAskState
 import androidx.compose.runtime.Composable
 import androidx.wear.compose.foundation.lazy.items
 import com.valoser.futacha.shared.watch.WatchBoard
@@ -15,7 +16,9 @@ internal fun HomeView(
     onBoardSelected: (WatchBoard) -> Unit,
     onThreadSelected: (WatchThreadSummary) -> Unit,
     onRefresh: () -> Unit,
-    onRequestSync: () -> Unit
+    onRequestSync: () -> Unit,
+    notificationAsk: NotificationAskState? = null,
+    onOpenWatchList: () -> Unit = {},
 ) {
     val watchMatches = snapshot.threads.filter { it.isWatchWordMatch }
     val unreadThreads = snapshot.threads.filter { it.newReplyCount > 0 }
@@ -26,8 +29,11 @@ internal fun HomeView(
         item { CenterText("新着 ${snapshot.unreadTotal} / 監視 ${snapshot.watchMatchTotal}", maxLines = 2) }
         item { CenterText("$syncLabel / ${snapshot.boards.size}板 / ${snapshot.threads.size}スレ") }
         watchStatusItems(isPhoneReachable = isPhoneReachable, statusMessage = statusMessage)
+        notificationAskItems(notificationAsk)
         item { ActionButton(label = "スマホで更新", onClick = onRefresh) }
         item { ActionButton(label = "同期を要求", onClick = onRequestSync) }
+        // Only a phone that sends the list takes its deletes; an older one sends none and the button is not there.
+        snapshot.watchList?.let { list -> item { ActionButton(label = watchListButtonLabel(list), onClick = onOpenWatchList) } }
         activeReadAloudThread?.let { thread ->
             item { SectionTitle("読み上げ中") }
             item { ThreadRow(thread = thread, nowMillis = nowMillis, onClick = { onThreadSelected(thread) }) }

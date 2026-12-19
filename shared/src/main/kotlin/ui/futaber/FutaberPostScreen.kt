@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -96,6 +97,7 @@ import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostShiftJisByteCount
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.util.fieldEdit
 
 /** What the write screen hands to the sender. */
 internal data class FutaberPostInput(val subject: String, val comment: String, val image: com.valoser.futacha.shared.util.SanitizedAttachment? = null)
@@ -144,7 +146,7 @@ internal fun FutaberPostScreen(
 ) {
     val colors = LocalFutaberColors.current
     val commentIme = com.valoser.futacha.shared.ui.board.rememberStableTextInputState(comment, onCommentChange)
-    val subjectIme = com.valoser.futacha.shared.ui.board.rememberStableTextInputState(subject, { onSubjectChange(it.futaberTakeChars(FUTABER_DRAFT_MAX_SUBJECT_CHARS)) })
+    val subjectIme = com.valoser.futacha.shared.ui.board.rememberStableTextInputState(subject, { onSubjectChange(fieldEdit(subject, it, FUTABER_DRAFT_MAX_SUBJECT_CHARS)) })
     // The screen opens ready to type, the cursor in the text and the keyboard up, as the original's does.
     val commentFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -156,7 +158,7 @@ internal fun FutaberPostScreen(
     // Not saved with the screen: after a re-creation or process death no post is in flight any more, and a saved `true`
     // would leave the screen locked behind its "sending" cover.
     var sending by remember { mutableStateOf(false) }
-    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var errorMessage by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var confirmOpen by rememberSaveable { mutableStateOf(false) }
     var pasteboardOpen by rememberSaveable { mutableStateOf(false) }
@@ -242,7 +244,7 @@ internal fun FutaberPostScreen(
         sending = true
         // F-1/F-5: the あいもげ 2nd and 3rd pictures go with this post as the screen shows them now (a pick still
         // preparing them is waited for).
-        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl)
+        val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl, attachment.image)
         scope.launch {
             val result = try {
                 // A subject the screen does not show is not sent (F17).
@@ -271,7 +273,7 @@ internal fun FutaberPostScreen(
                     errorMessage = "投稿は送信されましたが、その後の処理に失敗しました。二重投稿を避けるため、スレッドを確認してください。"
                 }
             }.onFailure { error ->
-                errorMessage = error.message ?: "送信に失敗しました"
+                errorMessage = futaberPostFailureMessage(error)
                 lastFailure = error
             }
         }

@@ -194,4 +194,4 @@ internal class RemoteVideoRangeSource(
 }
 
 private const val RANGE_BYTES = 262_144
-private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+)""")
+private val CONTENT_RANGE = Regex("""bytes (\p{Nd}+)-(\p{Nd}+)/(\p{Nd}+)""")

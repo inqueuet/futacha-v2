@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import android.annotation.SuppressLint
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -40,15 +42,15 @@ internal fun rememberFutaberFileExporter(
 ): (path: String, fileName: String, onDone: (Boolean) -> Unit) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
+    // A function cannot be kept in saved state: a screen made again tells onRestoredDone instead (the rule's one
+    // exception, named in ResultWaitArchitectureTest).
     val pendingDone = remember { arrayOfNulls<(Boolean) -> Unit>(1) }
     val restoredDone by rememberUpdatedState(onRestoredDone)
-    val launcher = rememberExperienceProfileActivityResultLauncher(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri?, _ ->
-        val path = pendingPath
+    // The file waiting for the picker is the launch's purpose, kept with the launcher's saved state.
+    val launcher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(ActivityResultContracts.CreateDocument("*/*")) { uri: Uri?, _, path ->
         val done = pendingDone[0] ?: restoredDone
-        pendingPath = null
         pendingDone[0] = null
-        if (uri == null || path == null) return@rememberExperienceProfileActivityResultLauncher
+        if (uri == null || path == null) return@rememberPurposeResultLauncher
         scope.launch {
             val ok = try {
                 withContext(Dispatchers.IO) { writeChosenDocument(context, uri, path) }.getOrThrow()
@@ -63,13 +65,14 @@ internal fun rememberFutaberFileExporter(
         }
     }
     return { path, fileName, onDone ->
-        pendingPath = path
-        pendingDone[0] = onDone
         try {
-            launcher.launch(fileName)
+            // What is asked is recorded only once the picker started: a refused launch keeps the one waited for.
+            when (launcher.launch(fileName, purpose = path)) {
+                com.valoser.futacha.shared.mode.ResultLaunch.STARTED -> pendingDone[0] = onDone
+                com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> onDone(false)
+            }
         } catch (error: Exception) {
             Logger.e(FUTABER_VIEWER_PLATFORM_TAG, "Failed to open the document creator", error)
-            pendingPath = null
             pendingDone[0] = null
             onDone(false)
         }
@@ -86,6 +89,9 @@ internal fun ApplyFutaberViewerOrientation(portrait: Boolean) {
     DisposableEffect(activity, portrait) {
         if (activity == null || !portrait) return@DisposableEffect onDispose { }
         val previous = activity.requestedOrientation
+        // Meant (the reference app's 縦固定, a setting the person turns on). Android 16 ignores it on large screens and
+        // foldables; how the viewer looks then is checked on those emulators (stage 10 of the 2026-12-15 plan).
+        @SuppressLint("SourceLockedOrientationActivity")
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         onDispose { activity.requestedOrientation = previous }
     }

@@ -27,6 +27,16 @@ sealed interface AiFeatureInstallState {
  */
 interface AiFeatureInstaller {
     val state: StateFlow<AiFeatureInstallState>
+    /**
+     * Counts every news of the fetch (one with the same values as before too) and every request. The screen's wait for
+     * 再試行 starts again on each, as the installer's own does ([state] alone does not change on a repeated value).
+     */
+    val news: StateFlow<Long>
+    /**
+     * How long until [install] would make a new request while one is under way, on the installer's own clock; 0 when it
+     * would now. The screen offers 再試行 from this, so the button and the installer never decide on different clocks.
+     */
+    fun millisUntilRequestAllowed(): Long
     /** Fetch it now (an AI entry was used, or "再試行"). Nothing when it is already there or being fetched. */
     fun install()
     /** Answer Play's question ([AiFeatureInstallState.NeedsConfirmation]) on the shown screen. */

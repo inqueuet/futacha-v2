@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.lruMap
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.network.BoardUrlResolver
@@ -90,7 +91,7 @@ internal suspend fun hasDefaultBoardRepositoryCatalogSettingsCookie(
     cookieRepository ?: return false
     val boardUrl = runCatching { Url(board) }.getOrNull() ?: return false
     val expectedValue = settings.normalized().toDefaultBoardRepositoryCxylCookieValue()
-    return cookieRepository.listCookies().any { cookie ->
+    return cookieRepository.requestCookies().any { cookie ->
         cookie.name == DEFAULT_BOARD_REPOSITORY_CATALOG_SETTINGS_COOKIE_NAME &&
             cookie.value == expectedValue &&
             cookie.matchesDefaultBoardRepositoryScope(boardUrl)
@@ -122,13 +123,13 @@ internal suspend fun persistDefaultBoardRepositoryCatalogSettingsCookie(
     cookieRepository ?: return
     val boardUrl = runCatching { Url(BoardUrlResolver.resolveBoardBaseUrl(board)) }.getOrNull() ?: return
     val boardPath = boardUrl.encodedPath.trimEnd('/').ifBlank { "/" }
-    cookieRepository.listCookies()
+    cookieRepository.requestCookies()
         .filter { cookie ->
             cookie.name == DEFAULT_BOARD_REPOSITORY_CATALOG_SETTINGS_COOKIE_NAME &&
                 cookie.matchesDefaultBoardRepositoryScope(boardUrl)
         }
         .forEach { cookie ->
-            cookieRepository.deleteCookie(cookie.domain, cookie.path, cookie.name)
+            cookieRepository.removeBeforeReplacing(cookie.domain, cookie.path, cookie.name)
         }
     cookieRepository.setCookie(
         requestUrl = boardUrl.toString(),
@@ -222,7 +223,7 @@ internal class DefaultBoardRepositoryAuthRefreshLimiter(
 internal fun isDefaultBoardRepositoryLikelyCookieAuthFailure(error: Exception): Boolean {
     val statusCode = (error as? NetworkException)?.statusCode
     if (statusCode == 401 || statusCode == 403) return true
-    val message = error.message?.take(8 * 1024)?.lowercase().orEmpty()
+    val message = error.message?.cutText(8 * 1024)?.lowercase().orEmpty()
     return message.contains("cookie") ||
         message.contains("forbidden") ||
         message.contains("auth") ||

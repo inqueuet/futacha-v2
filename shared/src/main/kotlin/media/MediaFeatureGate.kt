@@ -21,6 +21,21 @@ class MediaFeatureGate {
     )
     private val state = MutableStateFlow(State())
 
+    /** This gate's own mark: a permit saved by another gate (one of an ended process) is never taken for its own. */
+    private val issuer = java.util.UUID.randomUUID().toString()
+
+    /** [permit] as text to keep in saved state (a picker's purpose), for [decode]. */
+    fun encode(permit: MediaFeaturePermit): String = "$issuer:${permit.feature.name}:${permit.generation}"
+
+    /** The permit [text] ([encode]) was, still current; null when another gate made it, it is stale, or not one. */
+    fun decode(text: String?): MediaFeaturePermit? {
+        val parts = text?.split(':') ?: return null
+        if (parts.size != 3 || parts[0] != issuer) return null
+        val feature = MediaFeature.entries.firstOrNull { it.name == parts[1] } ?: return null
+        val generation = parts[2].toLongOrNull() ?: return null
+        return MediaFeaturePermit(this, feature, generation).takeIf(::isCurrent)
+    }
+
     fun update(settings: MediaFeatureSettings) {
         state.update { old ->
             val generations = old.generations.mapValues { (feature, generation) ->

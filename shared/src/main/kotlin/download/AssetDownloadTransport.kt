@@ -6,7 +6,7 @@ import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.ResponseTooLargeException
 import com.valoser.futacha.shared.network.http.copyToCapped
 import com.valoser.futacha.shared.network.http.HttpHeaders
-import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.network.url.resolveUrlReference
 import com.valoser.futacha.shared.network.url.URLProtocol
 import com.valoser.futacha.shared.network.url.Url
 import okio.BufferedSink
@@ -24,7 +24,10 @@ internal class HttpAssetDownloader(private val http: FutachaHttp = sharedAssetDo
         require(offset in 0 until distribution.bytes)
         var next = Url(distribution.url)
         repeat(6) { redirects ->
-            require(next.protocol == URLProtocol.HTTPS && next.user == null && next.password == null) { "モデル配布URLが不正です" }
+            val usable = next.protocol == URLProtocol.HTTPS && next.user == null && next.password == null
+            // The configured URL is the app's own (a mistake in it is a bug); a hop the server sent is a failed download.
+            if (redirects == 0) require(usable) { "モデル配布URLが不正です" }
+            else if (!usable) throw IOException("モデル配布先の転送先が不正です")
             var location: String? = null
             var complete = false
             val headers = buildList {
@@ -62,7 +65,8 @@ internal class HttpAssetDownloader(private val http: FutachaHttp = sharedAssetDo
             }
             if (complete) return
             if (redirects == 5) throw IOException("モデル配布先の転送回数が多すぎます")
-            next = URLBuilder(next).takeFrom(requireNotNull(location)).build()
+            next = runCatching { resolveUrlReference(next.toString(), requireNotNull(location)).build() }
+                .getOrElse { throw IOException("モデル配布先の転送先が不正です", it) }
         }
     }
     override fun close() = Unit

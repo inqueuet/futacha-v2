@@ -72,6 +72,7 @@ import com.valoser.futacha.shared.classic.ClassicPosterIdentityProgress
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.ExperimentalFoundationApi
+import com.valoser.futacha.shared.util.fieldEdit
 
 @Composable
 internal fun ToshiakiImageNgRegistrationDialog(
@@ -97,7 +98,7 @@ internal fun ToshiakiImageNgRegistrationDialog(
                 Spacer(Modifier.height(12.dp))
                 TextField(
                     value = memo,
-                    onValueChange = { memo = it.take(MAX_COMPAT_NG_MEMO_CHARS) },
+                    onValueChange = { memo = fieldEdit(memo, it, MAX_COMPAT_NG_MEMO_CHARS) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 1,
                     maxLines = 4,

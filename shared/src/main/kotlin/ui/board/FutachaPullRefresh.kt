@@ -100,6 +100,9 @@ internal fun FutachaPullRefreshBox(
             scope.launch { bottomState.animateToHidden() }
         }
     }
+    // The gesture below outlives a composition: it finishes through the newest function (the trigger distance follows
+    // the density of the newest composition).
+    val latestFinishBottomPull by androidx.compose.runtime.rememberUpdatedState { released: Boolean -> finishBottomPull(released) }
 
     LaunchedEffect(isRefreshing, refreshFromBottom) {
         if (isRefreshing && refreshFromBottom) {
@@ -167,7 +170,7 @@ internal fun FutachaPullRefreshBox(
                                 break
                             }
                         }
-                        finishBottomPull(released)
+                        latestFinishBottomPull(released)
                     }
                 }
                 .nestedScroll(connection)

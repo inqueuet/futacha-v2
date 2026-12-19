@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -60,7 +61,7 @@ object FutachaAiCommandBridge {
     private fun enqueueBounded(command: FutachaAiCommand, maxAgeMillis: Long?): Boolean {
         val boundedCommand = command.copy(
             parameters = sanitizeFutachaAiCommandParameters(command.parameters),
-            source = command.source.filterNot { it == '\u0000' }.trim().take(64).ifBlank { "unknown" }
+            source = command.source.filterNot { it == '\u0000' }.trim().cutText(64).ifBlank { "unknown" }
         )
         val result = commandChannel.trySend(
             FutachaAiQueuedCommand(boundedCommand, TimeSource.Monotonic.markNow(), maxAgeMillis)

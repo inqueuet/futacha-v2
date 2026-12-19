@@ -61,6 +61,7 @@ class WatchAlertSizeLimitRobolectricTest {
     private fun deliver(data: ByteArray): Int {
         val service = Robolectric.setupService(WatchDataLayerListenerService::class.java)
         service.onMessageReceived(message(data))
+        kotlinx.coroutines.runBlocking { com.valoser.futacha.wear.live.WatchAlertNotifier.awaitAlerts() }
         return notifications.allNotifications.size
     }
 

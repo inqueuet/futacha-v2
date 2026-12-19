@@ -80,6 +80,7 @@ class FutaberPostScreenInstrumentedTest {
         onAddImage = { _, _ -> },
         onRemove = { item -> pasteItems.value = futaberPasteboardWithout(pasteItems.value, item.id); pasteboardLink.value = memoryPasteboard() },
         onEdit = { edit -> pasteItems.value = edit(pasteItems.value); pasteboardLink.value = memoryPasteboard() },
+        onEditOrElse = { edit, _ -> pasteItems.value = edit(pasteItems.value); pasteboardLink.value = memoryPasteboard() },
         loadImage = { Result.failure(IllegalStateException("no pictures")) }
     )
     private val target = mutableStateOf<FutaberPostTarget>(FutaberPostTarget.Reply("b", "1", "試験のスレ"))

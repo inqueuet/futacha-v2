@@ -1,5 +1,9 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.writeNewFile
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.repository.ThreadStorageLockRegistry
@@ -38,11 +42,25 @@ internal data class SavedThreadStorageDeletionResult(
     val deletionErrors: List<Pair<String, Throwable>>
 )
 
+/**
+ * Which saves that began before a delete are never indexed after it (each delete says; there is no default). A save
+ * started before the person deleted the thread, or all of them, wrote its copy back once it ended: the delete recorded
+ * nothing for the index to check (only the purges did).
+ */
+internal sealed interface SavesBeforeTheDelete {
+    /** Saves of these threads ([SavedThreadRepository.purgeIdentityKey]). */
+    data class Of(val identityKeys: Set<String>) : SavesBeforeTheDelete
+
+    /** Every save. */
+    data object OfEverything : SavesBeforeTheDelete
+}
+
 internal data class SavedThreadDeleteOperationRequest(
     val backupIndexPath: String,
     val deletionErrorSubjectLabel: String,
     val indexUpdateFailureMessage: String,
-    val selectThreadsToDelete: (SavedThreadIndex) -> List<SavedThread>
+    val selectThreadsToDelete: (SavedThreadIndex) -> List<SavedThread>,
+    val savesBefore: SavesBeforeTheDelete,
 )
 
 internal fun buildSavedThreadDeletePlan(
@@ -104,6 +122,9 @@ private suspend fun SavedThreadRepository.executeSavedThreadDeleteOperationLocke
     )
 
     val planState = withIndexLock {
+        // Under the index lock the index commit checks it under: a save that commits after this is refused, one that
+        // committed before is in the index read below and deleted with it.
+        recordCutoffForDelete(request.savesBefore)
         val currentIndex = readSavedThreadIndexUnlocked()
         DeletePlanState(
             currentIndex = currentIndex,
@@ -186,7 +207,7 @@ internal suspend fun SavedThreadRepository.finalizeDeleteBackup(
         // P12-10: a delete cancelled (or failed) after some folders went had not yet taken them out of the index: the
         // tables, or index.json itself, kept rows for folders that are gone. They go now, whatever cancelled the delete.
         withContext(NonCancellable) {
-            runCatching {
+            runSuspendCatchingPreservingCancellation {
                 withIndexLock {
                     val updatedIndex = buildUpdatedIndexUnlocked { threads ->
                         filterThreadsAfterSavedThreadDeletion(threads, successfullyDeletedStorageIds, cutoffSavedAtByStorageId)
@@ -209,7 +230,7 @@ internal suspend fun SavedThreadRepository.finalizeDeleteBackup(
         // write would otherwise throw at once, leaving neither copy and an older index.json.backup that still lists
         // threads whose folders are gone.
         withContext(NonCancellable) {
-        writeStringAt(backupPath, backupIndexJson).onFailure { writeError ->
+        writeNewDeleteBackup(backupPath, backupIndexJson).onFailure { writeError ->
             Logger.w(
                 "SavedThreadRepository",
                 "Failed to write delete backup $backupPath: ${writeError.message}"
@@ -365,8 +386,26 @@ internal fun extractSavedThreadOperationBackupTimestamp(fileName: String): Long?
     val timestampPart = fileName
         .removePrefix(OPERATION_BACKUP_FILE_PREFIX)
         .removeSuffix(suffix)
-    return timestampPart.toLongOrNull()
+    // "<time>", or "<time>-2" … "<time>-w<random>" when a backup of that time was there (writeNewDeleteBackup).
+    return timestampPart.substringBefore('-').toLongOrNull()
 }
+
+/**
+ * Writes a delete's backup kept for recovery as a new file, never over one kept earlier: two deletes kept in one
+ * millisecond, or under a clock set back, named the same file, and the later one replaced the earlier recovery copy.
+ */
+internal suspend fun SavedThreadRepository.writeNewDeleteBackup(backupPath: String, content: String): Result<String> =
+    runSuspendCatchingPreservingCancellation {
+        val suffix = listOf(OPERATION_BACKUP_THREAD_DELETE_SUFFIX, OPERATION_BACKUP_ALL_DELETE_SUFFIX).first { backupPath.endsWith(it) }
+        val stem = backupPath.removeSuffix(suffix)
+        val bytes = content.encodeToByteArray()
+        fileSystem.writeNewFile(
+            resolvedSaveLocation, "", stem, suffix.removePrefix("."),
+            listOf(backupPath) + (2..DELETE_BACKUP_NAME_TRIES).map { "$stem-$it$suffix" },
+        ) { sink -> sink.write(bytes, 0, bytes.size) }
+    }
+
+private const val DELETE_BACKUP_NAME_TRIES = 8
 
 internal fun isPathAlreadyDeleted(error: Throwable?): Boolean {
     val message = error?.message?.lowercase().orEmpty()

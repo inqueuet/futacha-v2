@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+
 data class ClassicPostActionCandidate(val label: String, val value: String)
 
 /** Exact 3x3 labels from ThreadContextDialogFragment in reference app. */
@@ -29,7 +32,7 @@ fun classicPostActionCandidates(post: ClassicPostSnapshot): List<ClassicPostActi
 
 /** Lines shown by the old reference app's quote/quick-reply dialogs. */
 fun classicSelectablePostBodyLines(post: ClassicPostSnapshot): List<String> =
-    post.messageHtml.toCompatPlainText().lineSequence()
+    postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText().lineSequence()
         .map(String::trim)
         .filter(String::isNotBlank)
         .filterNot(::isCompatSystemPostLine)
@@ -65,6 +68,31 @@ fun classicQuoteSelection(candidates: List<ClassicPostActionCandidate>, selected
     return quoted.takeIf(String::isNotBlank)?.plus("\n").orEmpty()
 }
 
+/**
+ * Where text that opens the reply screen goes. Only the person's own choice of "上書き" in the selection dialog replaces
+ * what is written; everything else (the quick quote too) goes after an unsent body, which is never lost on the way to the
+ * screen. Before, the quick quote replaced the body and left the picture, so the person lost the words and could send the
+ * picture meant for another reply.
+ */
+enum class ClassicOpeningTextPlacement { AFTER_UNSENT_TEXT, REPLACING_BY_THE_PERSONS_CHOICE }
+
+/** The draft the reply screen opens with: [old] (null: none) with [text] placed as [placement] says; other fields stay. */
+fun classicDraftWithOpeningText(
+    old: ClassicReplyDraft?,
+    tabKey: String,
+    text: String,
+    placement: ClassicOpeningTextPlacement,
+    nowMillis: Long
+): ClassicReplyDraft {
+    val comment = when (placement) {
+        ClassicOpeningTextPlacement.REPLACING_BY_THE_PERSONS_CHOICE -> text
+        ClassicOpeningTextPlacement.AFTER_UNSENT_TEXT ->
+            if (old?.comment?.isNotBlank() == true) old.comment + "\n" + text else text
+    }
+    return old?.copy(comment = comment, updatedAtEpochMillis = nowMillis)
+        ?: ClassicReplyDraft(tabKey = tabKey, comment = comment, updatedAtEpochMillis = nowMillis)
+}
+
 fun classicQuickQuoteText(post: ClassicPostSnapshot): String {
     val lines = classicSelectablePostBodyLines(post)
     // Start the reply immediately on the next line.
@@ -79,7 +107,7 @@ fun classicGoogleSearchTerms(post: ClassicPostSnapshot): List<String> =
     // This deliberately follows ThreadWebSearchDialogFragment's broad token
     // matcher instead of splitting every word at punctuation.
     Regex("[0-9ァ-ヶa-zA-Z一-龠\\-ー \\u3000]+")
-        .findAll(post.messageHtml.toCompatPlainText())
+        .findAll(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText())
         .map { it.value.trim() }
         .filter(String::isNotBlank)
         .distinct()

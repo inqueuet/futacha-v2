@@ -9,16 +9,16 @@ class ArchiveReportRetryPolicyTest {
     fun pendingRetryIsReplacedSoDelaysDoNotAddUp() {
         assertEquals(
             ExistingWorkPolicy.REPLACE,
-            archiveReportRetryWorkPolicy(calledFromRetryWork = false, retryWorkRunning = false)
+            archiveReportRetryWorkPolicy(calledFromRetryWork = false, retryWorkRunning = WorkRunning.NotRunning)
         )
         // The retry work schedules its own next run as the only one.
         assertEquals(
             ExistingWorkPolicy.REPLACE,
-            archiveReportRetryWorkPolicy(calledFromRetryWork = true, retryWorkRunning = false)
+            archiveReportRetryWorkPolicy(calledFromRetryWork = true, retryWorkRunning = WorkRunning.NotRunning)
         )
         assertEquals(
             ExistingWorkPolicy.REPLACE,
-            archiveReportRetryWorkPolicy(calledFromRetryWork = true, retryWorkRunning = true)
+            archiveReportRetryWorkPolicy(calledFromRetryWork = true, retryWorkRunning = WorkRunning.Running)
         )
     }
 
@@ -26,7 +26,16 @@ class ArchiveReportRetryPolicyTest {
     fun aRetryRunningElsewhereIsNotCancelledMidBatch() {
         assertEquals(
             ExistingWorkPolicy.APPEND_OR_REPLACE,
-            archiveReportRetryWorkPolicy(calledFromRetryWork = false, retryWorkRunning = true)
+            archiveReportRetryWorkPolicy(calledFromRetryWork = false, retryWorkRunning = WorkRunning.Running)
+        )
+    }
+
+    /** Not told whether a retry runs: it may be sending a batch, so it is followed, never replaced (cancelled). */
+    @Test
+    fun aRetryNotKnownToRunIsNotReplaced() {
+        assertEquals(
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            archiveReportRetryWorkPolicy(calledFromRetryWork = false, retryWorkRunning = WorkRunning.Unknown)
         )
     }
 }

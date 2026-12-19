@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 
 /**
  * "閲覧スレ通知" of ふたちゃ and ふたばー風 (W07): a viewed thread is put in the shared outbox (nothing is sent here), only
- * with the shared switch on, and only for the boards the outbox takes.
+ * with the shared switch on as the store has it, and only for the boards the outbox takes.
  */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class FutaberArchiveReportTest {
@@ -40,24 +40,26 @@ class FutaberArchiveReportTest {
     @Test
     fun aLiveReadOfAnOfficialThreadIsNotedOnceAfterOptIn() = withStore { store ->
         val sent = mutableListOf<Int>()
-        val on = mapOf(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY to "ON")
-        assertFalse(futaberNoteViewedThread(store, emptyMap(), may, "1001", null, nowEpochMillis = 900L))
-        assertTrue(futaberNoteViewedThread(store, on, may, "1001", { sent += it }, nowEpochMillis = 1_000L))
+        // Never set: off.
+        assertFalse(futaberNoteViewedThread(store, may, "1001", null, nowEpochMillis = 900L))
+        store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "ON")
+        assertTrue(futaberNoteViewedThread(store, may, "1001", { sent += it }, nowEpochMillis = 1_000L))
         assertEquals(1, store.archiveReportOutboxStats().pendingOrRetry)
         // The host is told; the number is what an urgent run could send now (audit 56): the row is in its first delay.
         assertEquals(listOf(0), sent)
         // The same thread again is not a second row (the host is still told what waits, as としあき(仮) does).
-        assertFalse(futaberNoteViewedThread(store, on, may, "1001", { sent += it }, nowEpochMillis = 2_000L))
+        assertFalse(futaberNoteViewedThread(store, may, "1001", { sent += it }, nowEpochMillis = 2_000L))
         assertEquals(1, store.archiveReportOutboxStats().pendingOrRetry)
     }
 
     @Test
     fun theSwitchOffTheDesktopAndABoardOutsideTheServiceNoteNothing() = withStore { store ->
         val sent = mutableListOf<Int>()
-        val off = mapOf(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY to "OFF")
-        assertFalse(futaberNoteViewedThread(store, off, may, "1001", { sent += it }, nowEpochMillis = 1_000L))
-        assertFalse(futaberNoteViewedThread(store, emptyMap(), tutorial, "1003", { sent += it }, nowEpochMillis = 1_000L))
-        assertFalse(futaberNoteViewedThread(null, emptyMap(), may, "1004", { sent += it }, nowEpochMillis = 1_000L))
+        store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "OFF")
+        assertFalse(futaberNoteViewedThread(store, may, "1001", { sent += it }, nowEpochMillis = 1_000L))
+        store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "ON")
+        assertFalse(futaberNoteViewedThread(store, tutorial, "1003", { sent += it }, nowEpochMillis = 1_000L))
+        assertFalse(futaberNoteViewedThread(null, may, "1004", { sent += it }, nowEpochMillis = 1_000L))
         assertEquals(0, store.archiveReportOutboxStats().total)
         assertTrue(sent.isEmpty())
     }
@@ -65,9 +67,10 @@ class FutaberArchiveReportTest {
     @Test
     fun ふたちゃNotesThePageOnlyWhenItWasReadFromTheBoardNow() = withStore { store ->
         val url = "https://img.2chan.net/b/res/77.htm"
-        assertFalse(enqueueViewedThreadArchiveReport(store, url, "ON", liveFetch = false, nowEpochMillis = 1L, onEnqueued = null))
+        store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "ON")
+        assertFalse(enqueueViewedThreadArchiveReport(store, url, liveFetch = false, nowEpochMillis = 1L, onEnqueued = null))
         assertEquals(0, store.archiveReportOutboxStats().total)
-        assertTrue(enqueueViewedThreadArchiveReport(store, url, "ON", liveFetch = true, nowEpochMillis = 1L, onEnqueued = null))
+        assertTrue(enqueueViewedThreadArchiveReport(store, url, liveFetch = true, nowEpochMillis = 1L, onEnqueued = null))
         assertEquals(1, store.archiveReportOutboxStats().pendingOrRetry)
     }
 }

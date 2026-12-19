@@ -68,7 +68,9 @@ class VideoSeekNavigationInstrumentedTest {
         rule.setContent { MaterialTheme {
             // The bare pager (no bottom area kept from swiping): only the timebar itself may keep the drag from paging.
             ThreadMediaPreviewPager(2, 0, {}, { next.incrementAndGet() }, { previous.incrementAndGet() }) { page, isSettled, _, _ ->
-                if (page.index == 0 && isSettled) PlatformVideoPlayer(url, Modifier.fillMaxSize(), volume = 0f, isMuted = true)
+                if (page.index == 0 && isSettled) PlatformVideoPlayer(url, Modifier.fillMaxSize(), volume = 0f, isMuted = true,
+                    // The test checks the drag on the timebar, not the player's failures.
+                    onPlaybackError = { _ -> })
             }
         } }
         val native = readyPlayer()

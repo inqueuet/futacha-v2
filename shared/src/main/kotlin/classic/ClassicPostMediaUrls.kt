@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.media.FutabaMediaKind
 import com.valoser.futacha.shared.media.classifyFutabaMedia
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN
@@ -54,7 +56,7 @@ internal fun normalizeCompatPostMedia(post: ClassicPostSnapshot): ClassicPostSna
     // attachment fields while retaining the original absolute anchor in the
     // body. Recover every supported image/video URL before rendering the row;
     // otherwise only the older JPG-shaped records appear in the viewer.
-    val plainMessage = normalizedPost.messageHtml.toCompatPlainText()
+    val plainMessage = postBodyHtmlFor(normalizedPost.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText()
     val bodyMediaUrl = classicInlineLinks(normalizedPost.messageHtml)
         .asSequence()
         .filter { link ->
@@ -144,14 +146,14 @@ internal fun classicApuSmallSourceUrlFromMessage(messageHtml: String): String? =
 internal fun classicApuFileAppearsOnlyInQuote(messageHtml: String, fileName: String): Boolean {
     if (fileName.isBlank()) return false
     val normalizedFileName = fileName.lowercase()
-    val lines = messageHtml.toCompatPlainTextCached().lineSequence().map(String::lowercase).toList()
+    val lines = postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached().lineSequence().map(String::lowercase).toList()
     val quoted = lines.any { it.trimStart().startsWith(">") && normalizedFileName in it }
     val unquoted = lines.any { !it.trimStart().startsWith(">") && normalizedFileName in it }
     return quoted && !unquoted
 }
 
 internal val classicApuSmallFileRegex = Regex(
-    "(?:fu\\d+|f\\d+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN)$",
+    "(?:fu\\p{Nd}+|f\\p{Nd}+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN)$",
     RegexOption.IGNORE_CASE
 )
 
@@ -180,11 +182,11 @@ internal fun classicApuSmallSourceUrlsFromMessage(messageHtml: String): List<Str
 }
 
 internal val classicApuSmallBareFileRegex = Regex(
-    "(?:^|[^A-Za-z0-9])((?:fu\\d+|f\\d+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?![A-Za-z0-9])",
+    "(?:^|[^A-Za-z0-9])((?:fu\\p{Nd}+|f\\p{Nd}+)\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?![A-Za-z0-9])",
     RegexOption.IGNORE_CASE
 )
 
-internal val classicHtmlBreakRegex = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+internal val classicHtmlBreakRegex = Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE)
 
 internal val classicBoundedHtmlTagRegex = Regex("<[^>]{0,500}>", RegexOption.IGNORE_CASE)
 

@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.audio
 
+import com.valoser.futacha.shared.util.closeEach
 import android.content.Context
 import android.os.Bundle
 import android.os.Handler
@@ -39,7 +40,8 @@ const val SPEECH_RATE_KEY = "compat.speech.rate"
 const val SPEECH_PITCH_KEY = "compat.speech.pitch"
 
 fun speechSettingsFromPreferences(preferences: Map<String, String>): SpeechSettings = SpeechSettings(
-    voiceId = preferences[SPEECH_VOICE_KEY].orEmpty().take(512),
+    // A voice id is never cut (a cut one names another voice or none): one over the limit is no choice.
+    voiceId = preferences[SPEECH_VOICE_KEY].orEmpty().takeIf { it.length <= 512 }.orEmpty(),
     rate = preferences[SPEECH_RATE_KEY]?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0.5f..2f } ?: 1f,
     pitch = preferences[SPEECH_PITCH_KEY]?.toFloatOrNull()?.takeIf { it.isFinite() && it in 0.5f..2f } ?: 1f,
     engine = if (preferences[SPEECH_ENGINE_KEY] == "voicevox_zundamon") SpeechEngineKind.VOICEVOX_ZUNDAMON else SpeechEngineKind.SYSTEM,
@@ -125,13 +127,11 @@ class TextSpeaker internal constructor(
     }
     fun stop() {
         fallbackNotified.value = false
-        if (system.isInitialized()) system.value.stop()
-        if (voice.isInitialized()) voice.value.stop()
+        closeEach({ if (system.isInitialized()) system.value.stop() }, { if (voice.isInitialized()) voice.value.stop() })
     }
     fun close() {
         closed.value = true
-        if (system.isInitialized()) system.value.close()
-        if (voice.isInitialized()) voice.value.close()
+        closeEach({ if (system.isInitialized()) system.value.close() }, { if (voice.isInitialized()) voice.value.close() })
     }
 }
 

@@ -121,7 +121,7 @@ internal fun buildThreadLoadRunnerCallbacks(
         return runSuspendCatchingPreservingCancellation {
             store.loadThreadSnapshotByCanonicalUrl(parsed.canonicalUrl)
                 ?.let { snapshot ->
-                    OfflineThreadPageCandidate(snapshot.toThreadPage(threadId), snapshot.fetchedAtEpochMillis)
+                    OfflineThreadPageCandidate(snapshot.toThreadPage(threadId), snapshot.fetchedAtEpochMillis, savedFileByOriginalUrl = emptyMap())
                 }
         }.onFailure { error ->
             onWarning("共有スレキャッシュの読み込みに失敗しました: ${error.message}")

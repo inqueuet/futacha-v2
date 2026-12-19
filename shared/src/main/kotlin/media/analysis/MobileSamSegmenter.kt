@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.media.analysis
 
+import com.valoser.futacha.shared.util.keepOpened
+import com.valoser.futacha.shared.util.closeEach
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.video.model.MosaicBounds
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -69,16 +71,15 @@ internal class MobileSamSegmenter private constructor(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         active.value?.cancel()
-        encoder.close(); decoder.close()
-        (inputs.values + outputs.values).forEach { it.close() }
+        closeEach({ encoder.close() }, { decoder.close() }, *(inputs.values + outputs.values).map { tensor -> { tensor.close() } }.toTypedArray())
     }
 
     companion object {
         suspend fun open(store: ModelStore, gate: MediaFeatureGate, permit: MediaFeaturePermit,
             backend: () -> CpuInferenceBackend? = CpuInferenceBackends::current): MobileSamSegmenter {
-            var undelivered: MobileSamSegmenter? = null
-            try {
-                return withContext(AppDispatchers.io) {
+            // Kept the moment it exists: a cancel as the wait returns, or a check after it, closes it once.
+            return checkNotNull(keepOpened<MobileSamSegmenter>(close = { it.close() }) {
+                withContext(AppDispatchers.io) {
                     require(permit.feature == MediaFeature.IMAGE_EDITOR || permit.feature == MediaFeature.VIDEO_EDITOR)
                     if (!gate.isCurrent(permit)) throw CancellationException("編集機能は無効になりました")
                     val runtimes = requireCpuInferenceBackend(backend())
@@ -89,9 +90,9 @@ internal class MobileSamSegmenter private constructor(
                     val encoder = runtimes.openSession(encoderFile.path.toString())
                     val decoder = try { runtimes.openSession(decoderFile.path.toString()) }
                     catch (failure: Throwable) { encoder.close(); throw failure }
-                    create(gate, permit, encoder, decoder, runtimes::createTensor).also { undelivered = it }
-                }.also { currentCoroutineContext().ensureActive(); it.checkAllowed(); undelivered = null }
-            } finally { undelivered?.close() }
+                    keep(create(gate, permit, encoder, decoder, runtimes::createTensor))
+                }.also { currentCoroutineContext().ensureActive(); it.checkAllowed() }
+            })
         }
 
         internal fun create(gate: MediaFeatureGate, permit: MediaFeaturePermit, encoder: CpuInferenceSession,

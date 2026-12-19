@@ -154,13 +154,3 @@ internal class AtomicJobMap {
     }
 }
 
-/**
- * Snapshot used to persist and roll back history mutations safely.
- */
-internal data class HistoryMutation<out T>(
-    val revision: Long,
-    val updatedHistory: List<ThreadHistoryEntry>,
-    val previousRevision: Long,
-    val previousHistory: List<ThreadHistoryEntry>?,
-    val metadata: T
-)

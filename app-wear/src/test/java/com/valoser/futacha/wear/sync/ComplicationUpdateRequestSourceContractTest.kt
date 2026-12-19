@@ -13,20 +13,11 @@ import java.io.File
 class ComplicationUpdateRequestSourceContractTest {
     @Test
     fun theTileRequestAlsoRequestsTheComplication() {
-        val file = File("src/main/java/com/valoser/futacha/wear/sync/WatchSnapshotStore.kt")
-        assertTrue("source not found from ${File(".").absolutePath}", file.isFile)
-        val source = file.readText()
-        val start = source.indexOf("private fun requestTileUpdateIfAllowed(")
-        assertTrue(start >= 0)
-        val body = source.substring(start)
-        val tile = body.indexOf(".requestUpdate(FutachaTileService::class.java)")
-        val complication = body.indexOf("UnreadComplicationService::class.java")
-        assertTrue("tile request missing", tile >= 0)
-        assertTrue("complication request must follow the throttled tile request", complication > tile)
-        assertTrue(body.contains(".requestUpdateAll()"))
-        // Both save paths go through the throttled request.
-        assertTrue(source.substringAfter("private suspend fun saveLocked(").contains("requestTileUpdateIfAllowed("))
-        assertTrue(source.substringAfter("suspend fun markThreadRead(").contains("requestTileUpdateIfAllowed("))
+        // The order, the spacing and the owed generations are WatchDisplaysTest's; here the store's two ways to change
+        // what the face shows go through the displays.
+        val source = File("src/main/java/com/valoser/futacha/wear/sync/WatchSnapshotStore.kt").readText()
+        assertTrue(source.substringAfter("private suspend fun WorkQueue.Step.saveInQueue(").contains("displays.shown("))
+        assertTrue(source.substringAfter("suspend fun markThreadRead(").contains("displays.shown("))
         val manifest = File("src/main/AndroidManifest.xml").readText()
         val period = Regex("""UPDATE_PERIOD_SECONDS"\s*android:value="(\d+)"""").find(manifest)
             ?.groupValues?.get(1)?.toLong()

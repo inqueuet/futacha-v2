@@ -1,5 +1,11 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.restoredText
+import com.valoser.futacha.shared.util.cuttableSavedText
+import com.valoser.futacha.shared.util.restoredCuttableText
+import com.valoser.futacha.shared.util.boundedSavedText
+import com.valoser.futacha.shared.util.boundedListSaver
+import com.valoser.futacha.shared.util.BoundedSaver
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -59,15 +65,15 @@ internal data class HistoryViewSettings(
     companion object {
         val Default = HistoryViewSettings()
 
-        val Saver: Saver<HistoryViewSettings, Any> = listSaver(
+        val Saver: BoundedSaver<HistoryViewSettings> = boundedListSaver(
             save = { settings ->
                 listOf(
                     settings.sortOption.name,
                     settings.sortDirection.name,
                     settings.selfPostsOnly,
                     settings.lifeFilter.name,
-                    settings.boardKey,
-                    settings.titleQuery
+                    boundedSavedText(settings.boardKey),
+                    cuttableSavedText(settings.titleQuery)
                 )
             },
             restore = { restored ->
@@ -82,8 +88,8 @@ internal data class HistoryViewSettings(
                     lifeFilter = HistoryLifeFilter.entries.firstOrNull {
                         it.name == restored.getOrNull(3) as? String
                     } ?: Default.lifeFilter,
-                    boardKey = restored.getOrNull(4) as? String,
-                    titleQuery = restored.getOrNull(5) as? String ?: Default.titleQuery
+                    boardKey = restoredText(restored.getOrNull(4)),
+                    titleQuery = restoredCuttableText(restored.getOrNull(5)) ?: Default.titleQuery
                 )
             }
         )

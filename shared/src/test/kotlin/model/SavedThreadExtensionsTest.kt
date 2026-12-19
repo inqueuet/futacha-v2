@@ -39,28 +39,29 @@ class SavedThreadExtensionsTest {
         assertEquals("/virtual/downloads/futacha/b_123/b/thumb/123s.jpg", page.posts[0].thumbnailUrl)
     }
 
+    // A file in a chosen folder is the document its provider answers for the path (an id built from the path opened
+    // nothing where the provider gives other ids); one it does not have keeps the original address.
     @Test
-    fun toThreadPage_resolvesTreeUriMediaPaths() = runBlocking {
+    fun toThreadPage_resolvesTreeUriMediaPathsByAskingTheProvider() = runBlocking {
         val metadata = savedMetadata(
             storageId = "b_123",
             imagePath = "b/src/123.webm",
             thumbnailPath = "b/thumb/123s.jpg",
             originalImageUrl = "https://may.2chan.net/b/src/123.webm"
         )
+        val tree = SaveLocation.TreeUri("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
+        val answered = mapOf("b_123/b/src/123.webm" to "content://com.android.externalstorage.documents/tree/primary%3ADocuments/document/7")
+        val fileSystem = object : com.valoser.futacha.shared.util.FileSystem by InMemoryFileSystem() {
+            override suspend fun resolveSavedFile(base: SaveLocation, relativePath: String): Result<String> {
+                assertEquals(tree, base)
+                return answered[relativePath]?.let { Result.success(it) } ?: Result.failure(IllegalStateException("not there"))
+            }
+        }
 
-        val page = metadata.toThreadPage(
-            fileSystem = InMemoryFileSystem(),
-            baseSaveLocation = SaveLocation.TreeUri("content://com.android.externalstorage.documents/tree/primary%3ADocuments")
-        )
+        val page = metadata.toThreadPage(fileSystem = fileSystem, baseSaveLocation = tree)
 
-        assertEquals(
-            "content://com.android.externalstorage.documents/tree/primary%3ADocuments/document/primary%3ADocuments%2Fb_123%2Fb%2Fsrc%2F123.webm",
-            page.posts[0].imageUrl
-        )
-        assertEquals(
-            "content://com.android.externalstorage.documents/tree/primary%3ADocuments/document/primary%3ADocuments%2Fb_123%2Fb%2Fthumb%2F123s.jpg",
-            page.posts[0].thumbnailUrl
-        )
+        assertEquals("content://com.android.externalstorage.documents/tree/primary%3ADocuments/document/7", page.posts[0].imageUrl)
+        assertEquals(null, page.posts[0].thumbnailUrl?.takeIf { it.contains("/document/") }, "no address is built for a file the provider lacks")
     }
 
     @Test

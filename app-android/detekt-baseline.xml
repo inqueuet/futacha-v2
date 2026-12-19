@@ -3,7 +3,7 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>EmptyElseBlock:SavedHtmlViewerActivity.kt:SavedHtmlViewerActivity$if (it is kotlinx.coroutines.CancellationException) throw it</ID>
-    <ID>LongMethod:FutachaAppFunctionService.kt:FutachaAppFunctionService$override fun onExecuteFunction</ID>
+    <ID>LongMethod:FutachaAppFunctionService.kt:FutachaAppFunctionService$private fun execute</ID>
     <ID>LongMethod:FutachaApplication.kt:FutachaApplication$override fun onCreate</ID>
     <ID>LongMethod:HistoryRefreshWorker.kt:HistoryRefreshWorker$private suspend fun doExclusiveWork: Result</ID>
     <ID>LongMethod:MainActivity.kt:MainActivity$override fun onCreate</ID>

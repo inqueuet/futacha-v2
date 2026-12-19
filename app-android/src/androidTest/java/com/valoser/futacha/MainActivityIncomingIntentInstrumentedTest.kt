@@ -120,6 +120,22 @@ class MainActivityIncomingIntentInstrumentedTest {
         assertTrue("The launcher still finds the app: $launchers", launchers.isNotEmpty() && launchers.all { it.activityInfo.exported })
     }
 
+    /**
+     * A picture the app never shares (a post's kept attachment), named through the app's own provider by another app,
+     * is not read: the type alone (an image) let it through before.
+     */
+    @Test fun aShareOfTheAppsOwnNeverSharedPictureIsNotRead() {
+        val kept = File(target.filesDir, "futacha/compat_post_attachments/audit-share-${System.nanoTime()}.png").apply {
+            parentFile!!.mkdirs()
+            writeBytes(png())
+        }
+        try {
+            val uri = FileProvider.getUriForFile(target, "${target.packageName}.fileprovider", kept)
+            launch(share(uri))
+            assertNull("A never-shared picture is not taken as an attachment", offeredWithin(3_000))
+        } finally { kept.delete() }
+    }
+
     @Test fun aShareOfTheAppsOwnSavedImageIsStillRead() {
         val bytes = png()
         launch(share(ownUri("saved.png", bytes)))

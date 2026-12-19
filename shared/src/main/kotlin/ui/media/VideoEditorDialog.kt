@@ -30,12 +30,15 @@ import com.valoser.futacha.shared.media.video.model.*
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.board.*
+import com.valoser.futacha.shared.ui.toshiaki.ShareOutcome
 import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.image.LocalMediaFeatureGate
 import com.valoser.futacha.shared.util.*
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 import com.valoser.futacha.shared.media.localMediaFileUri
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
 
 @Composable
 internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateStore: AppStateStore, onDismiss: () -> Unit) {
@@ -49,7 +52,8 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
     // Playback reports its position ~30 Hz. Only the time label and slider read it, so the
     // dialog root does not recompose per frame; stopping copies it back into [time].
     val playbackTime = remember { mutableLongStateOf(0L) }
-    var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+    // The frame on screen and the time it is of, published together: an edit is made only on the frame it is drawn on.
+    var preview by remember { mutableStateOf<ShownImage<VideoFrameDrawn>?>(null) }
     var previewReady by remember { mutableStateOf(false) }
     // A frame that could not be made: the spinner stops, the old frame is not left as if it were this one, and the same
     // time can be tried again.
@@ -72,9 +76,14 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
     val models = LocalAnalysisModelStore.current
     val gate = LocalMediaFeatureGate.current
     var output by remember { mutableStateOf<String?>(null) }
+    val outputCheck = remember { VideoOutputCheck() }
     var editingPlayback by remember { mutableStateOf<VideoEditPlayback?>(null) }
     var playbackState by remember { mutableStateOf(VideoPlayerState.Buffering) }
     val editable = !working && editingPlayback == null
+    // Moving between frames stays allowed; what draws or confirms on a frame waits until that frame is the one shown.
+    val frameEditable = videoFrameEditable(editable, preview?.of?.atUs, time, previewFailed)
+    // A confirm is of the frame on screen drawn with the masks as they are now, not only of the same time.
+    val reviewConfirmable = frameEditable && preview?.isOf(VideoFrameDrawn(time, document.regions)) == true
     var discard by remember { mutableStateOf(false) }
     var nextId by remember { mutableIntStateOf(1) }
     var saved by remember { mutableStateOf<Pair<SaveLocation, String>?>(null) }
@@ -86,12 +95,12 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
         try { stateStore.setManualSaveLocation(selected) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { error = "保存先を設定に記録できませんでした。今回の保存には選んだ場所を使います。" }
-    })
+    }, use = com.valoser.futacha.shared.ui.board.FolderUse.SETTING)
     val share = rememberCompatShareLauncher()
     fun commit(value: MosaicDocument) { history.commit(value); document = history.current }
-    // Editing resumes at the frame playback reached.
+    // Editing resumes at the frame playback reached: the one the player tells as it pauses.
     fun stopPreview() {
-        editingPlayback?.let { time = playbackTime.longValue; it.pause(); it.close() }
+        editingPlayback?.let { time = it.stop() }
         editingPlayback = null
     }
     fun close() { stopPreview(); if (document.regions.isNotEmpty() || working) discard = true else onDismiss() }
@@ -137,9 +146,9 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
         try {
             // Native frame reads cannot always interrupt immediately; serialize them through the source.
             delay(if (decoded) 16 else 50)
-            preview = previewFrames.render(at, masks) { adopt ->
+            preview = ShownImage(VideoFrameDrawn(at, masks.regions), previewFrames.render(at, masks) { adopt ->
                 source.useFile { decodeDeviceVideoPreviewFrame(it, video, at, adopt) }
-            }
+            })
             previewReady = true
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Throwable) {
@@ -149,18 +158,18 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
             previewReady = true
         }
     }
-    FutachaAppLockAwareWindow { Dialog(onDismissRequest = ::close, properties = mediaEditorDialogProperties()) {
+    FutachaAppLockAwareWindow { Dialog(onDismissRequest = { close() }, properties = mediaEditorDialogProperties()) {
         Surface(Modifier.fillMaxSize().testTag("video-editor")) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::close) { Text("戻る") }
+                    TextButton(onClick = { close() }) { Text("戻る") }
                     Text(if (output == null) "動画編集" else "書き出し結果の確認", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                     if (output == null) TextButton(enabled = info != null && document.regions.isNotEmpty() && editable &&
                         document.review?.confirmed != false && document.regions.none { it.hasEmptyActiveMask() }, modifier = Modifier.testTag("video-editor-export"), onClick = {
                         val video = info ?: return@TextButton
                         working = true; progress = 0f; error = null; phase = "動画を書き出しています"; cancelling = false
                         job = scope.launch {
-                            try { output = source.export(context, fs, video, document) { progress = it } }
+                            try { val made = source.export(context, fs, video, document) { progress = it }; outputCheck.newOutput(); output = made }
                             catch (cancelled: CancellationException) { throw cancelled }
                             catch (failure: Throwable) { error = mediaEditorFailureMessage(failure, "動画を書き出せませんでした") }
                             finally { working = false; phase = ""; cancelling = false }
@@ -168,14 +177,20 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                     }) { Text("書き出して確認") }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xff222222)), contentAlignment = Alignment.Center) {
-                    if (output != null && saved == null) PlatformVideoPlayer(localMediaFileUri(output!!), Modifier.fillMaxSize())
+                    // A video this device cannot play is told apart from a failed save; it can still be saved.
+                    if (output != null && saved == null) PlatformVideoPlayer(localMediaFileUri(output!!), Modifier.fillMaxSize(),
+                        onPlaybackError = { outputCheck.failedToPlay() })
                     else if (editingPlayback != null) EditedVideoPreview(source, editingPlayback!!,
                         Modifier.fillMaxSize().testTag("video-editor-playback"), onState = { playbackState = it },
                         onError = { error = it; stopPreview() })
-                    else info?.let { video -> VideoEditCanvas(video, preview, document, selectedId, time, editable, tool, brush,
-                        onPreview = { change -> document = change(document) }, onCommit = { commit(document) }) }
+                    else info?.let { video -> VideoEditCanvas(video, preview?.image, document, selectedId, time, frameEditable, tool, brush,
+                        onPreview = { change -> document = change(document) }, onCommit = { commit(document) },
+                        onCancel = { document = history.current }) }
                     if (loading || working || (output == null && info != null &&
                         if (editingPlayback != null) playbackState == VideoPlayerState.Buffering else !previewReady)) CircularProgressIndicator()
+                    // Nothing to see: tells tests the frame on screen is older than the edits (the confirm waits).
+                    if (output == null && info != null && editingPlayback == null && !working && !previewFailed &&
+                        preview?.isOf(VideoFrameDrawn(time, document.regions)) != true) Box(Modifier.testTag("video-editor-shown-older"))
                 }
                 Column(Modifier.fillMaxWidth().heightIn(max = 290.dp).testTag("video-editor-controls").verticalScroll(rememberScrollState()).padding(8.dp)) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("video-editor-error")) }
@@ -189,6 +204,8 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                         TextButton(enabled = !cancelling, onClick = { cancelling = true; job?.cancel() }, modifier = Modifier.testTag("video-editor-cancel")) { Text("処理をキャンセル") }
                     }
                     if (output != null) {
+                        outputCheck.unplayable?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("video-editor-output-unplayable")) }
                         Text("再生して範囲と音声を確認し、保存してください。MP4で新規保存し、対応する元の生成情報と編集履歴を保持します。", style = MaterialTheme.typography.bodySmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("選択した保存先の edited_videos に保存", Modifier.weight(1f))
@@ -196,7 +213,7 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                         }
                         Row {
                             TextButton(enabled = !working, onClick = {
-                                val previous = output; output = null
+                                val previous = output; output = null; outputCheck.newOutput()
                                 scope.launch { previous?.let { fs.delete(it).onFailure { error = "前の書き出し結果を削除できません" } } }
                             }) { Text("編集に戻る") }
                             Button(enabled = !working && location != null && !requiresVisibleManualSaveDestination(location), onClick = {
@@ -220,7 +237,7 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                                     val start = if (time >= video.frames.timeAt(video.frames.size - 1)) video.frames.timeAt(0) else time
                                     playbackTime.longValue = start
                                     editingPlayback = VideoEditPlayback(video, document, start,
-                                        onPosition = { playbackTime.longValue = it }, onEnded = ::stopPreview)
+                                        onPosition = { playbackTime.longValue = it }, onEnded = { stopPreview() })
                                 }
                             }) { Text(if (editingPlayback == null) "編集内容を再生" else "止めて編集") }
                             if (editingPlayback != null) Text(if (playbackState == VideoPlayerState.Ready) "再生中" else "再生を準備中…",
@@ -232,7 +249,7 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                             TextButton(enabled = editable, onClick = { time = video.frames.step(time, true) }) { Text("次のコマ") }
                             TextButton(enabled = editable && history.canUndo, onClick = { document = history.undo() }) { Text("戻す") }
                             TextButton(enabled = editable && history.canRedo, onClick = { document = history.redo() }) { Text("やり直す") }
-                            TextButton(enabled = editable && document.regions.size < MosaicDocument.MAX_REGIONS, modifier = Modifier.testTag("video-editor-add"), onClick = {
+                            TextButton(enabled = frameEditable && document.regions.size < MosaicDocument.MAX_REGIONS, modifier = Modifier.testTag("video-editor-add"), onClick = {
                                 val id = (nextId++).toString(); selectedId = id
                                 commit(document.copy(regions = document.regions + MosaicRegion(id, endUs = video.frames.durationUs), review = document.review?.copy(confirmed = false)))
                             }) { Text("範囲を追加") }
@@ -256,18 +273,18 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
                                 val end = if (interval) analysisEnd else video.frames.endAfter(time)
                                 analyse { found, snapshot, report -> VideoSensitiveAnalyser.contours(source, found, snapshot, setOf(id), start, end, store, gate, permit, report) }
                             })
-                        VideoReviewControls(document, video, selectedId, time, editable, onSeek = { time = video.frames.atOrBefore(it) },
-                            onConfirm = { commit(document.copy(review = document.review?.copy(confirmed = true))) })
+                        VideoReviewControls(document, video, selectedId, time, editable, reviewConfirmable, onSeek = { time = video.frames.atOrBefore(it) },
+                            onConfirm = { preview?.of?.let { shown -> document.reviewConfirmed(shown.regions)?.let { confirmed -> commit(confirmed) } } })
                         if (document.regions.any { it.hasEmptyActiveMask() }) Text("空の輪郭があります。塗り足すか枠全体に戻してから書き出してください。",
                             color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("video-empty-mask"))
                         document.regions.firstOrNull { it.id == selectedId }?.let { region ->
-                            VideoRegionControls(region, time, video, editable, change = { change, finish ->
+                            VideoRegionControls(region, time, video, frameEditable, change = { change, finish ->
                                 val value = document.update(region.id, change)
                                 if (finish) commit(value) else document = value
                             }, finish = { commit(document) }, remove = {
                                 commit(document.copy(regions = document.regions.filterNot { it.id == region.id }, review = document.review?.copy(confirmed = false))); selectedId = null
                             })
-                            VideoContourControls(region, time, editable, tool, brush, onTool = { tool = it }, onBrush = { brush = it },
+                            VideoContourControls(region, time, frameEditable, tool, brush, onTool = { tool = it }, onBrush = { brush = it },
                                 onReset = { commit(document.update(region.id) { it.withMask(time, null) }) },
                                 onMargin = { value -> document = document.update(region.id) { it.copy(maskMargin = value) } }, onFinish = { commit(document) })
                         }
@@ -290,7 +307,13 @@ internal fun VideoEditorDialog(source: VideoEditSource, fs: FileSystem, stateSto
         confirmButton = { TextButton(onClick = { job?.cancel(); onDismiss() }) { Text("破棄して終了") } }, dismissButton = { TextButton(onClick = { discard = false }) { Text("続ける") } }) }
     saved?.let { (target, path) -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("編集した動画を保存しました") }, text = { Text(error ?: path) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } }, dismissButton = { TextButton(onClick = { scope.launch {
-            try { share("", "video/mp4", fs.resolveSavedFile(target, path).getOrThrow()) }
+            try {
+                    error = when (share.share("", "video/mp4", fs.resolveSavedFile(target, path).getOrThrow())) {
+                        ShareOutcome.Started -> null
+                        ShareOutcome.Refused -> "このファイルは共有できません"
+                        ShareOutcome.NotStarted -> "共有を始められませんでした"
+                    }
+                }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { error = failure.message ?: "共有できません" }
         } }) { Text("共有") } }) } }
@@ -336,31 +359,44 @@ private fun VideoRegionControls(region: MosaicRegion, time: Long, info: VideoEdi
 
 @Composable
 private fun VideoEditCanvas(info: VideoEditInfo, preview: ImageBitmap?, document: MosaicDocument, selected: String?, time: Long,
-    enabled: Boolean, tool: MosaicMaskTool, brush: Float, onPreview: ((MosaicDocument) -> MosaicDocument) -> Unit, onCommit: () -> Unit) {
+    enabled: Boolean, tool: MosaicMaskTool, brush: Float, onPreview: ((MosaicDocument) -> MosaicDocument) -> Unit, onCommit: () -> Unit,
+    onCancel: () -> Unit) {
     // Several pointer events can arrive before the next recomposition. Each step is applied by the
     // owner to its latest document, never to the composed [document], so no stroke segment is lost (B-10).
     val update by rememberUpdatedState(onPreview)
     val commit by rememberUpdatedState(onCommit)
+    val cancel by rememberUpdatedState(onCancel)
     fun paint(from: Offset, to: Offset) {
         val id = selected ?: return
         update { it.paintRegionMask(id, time, info.width, info.height, from.x, from.y, to.x, to.y, brush, tool == MosaicMaskTool.ERASE) }
     }
+    // The gestures outlive a composition: they paint through the newest function (the video's size is not a key).
+    val latestPaint by rememberUpdatedState { from: Offset, to: Offset -> paint(from, to) }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val aspect = info.width.toFloat() / info.height
         val width = minOf(maxWidth, maxHeight * aspect); val height = width / aspect
-        Canvas(Modifier.size(width, height).testTag("video-editor-canvas").pointerInput(selected, time, enabled, tool, brush) {
+        Canvas(Modifier.size(width, height).testTag("video-editor-canvas")
+            // Moving and sizing the chosen region without touch (a screen reader or a switch); the region chips choose it.
+            .semantics {
+                customActions = regionStepActions(enabled, document.regions.size,
+                    document.regions.any { it.id == selected && it.activeAt(time) }, onSelectNext = null,
+                    onStep = { step -> selected?.let { id -> update { it.stepRegion(id, time, step) }; commit() } })
+            }
+            .pointerInput(selected, time, enabled, tool, brush) {
             if (enabled && tool != MosaicMaskTool.MOVE) detectTapGestures { position ->
                 val point = Offset(position.x / size.width, position.y / size.height)
-                paint(point, point); commit()
+                latestPaint(point, point); commit()
             }
         }.pointerInput(selected, time, enabled, tool, brush) {
-            if (enabled) detectDragGestures(onDragStart = {}, onDragCancel = { commit() }, onDragEnd = { commit() }) { change, drag ->
+            if (enabled) detectDragGestures(onDragStart = {}, onDragEnd = { commit() },
+                // Taken by another gesture: the drag's changes are dropped, as the image editor does.
+                onDragCancel = { cancel() }) { change, drag ->
                 val id = selected ?: return@detectDragGestures
                 change.consume()
                 if (tool == MosaicMaskTool.MOVE) {
                     val dx = drag.x / size.width; val dy = drag.y / size.height
                     update { it.moveRegionBounds(id, time, dx, dy) }
-                } else paint(Offset((change.position.x - drag.x) / size.width, (change.position.y - drag.y) / size.height),
+                } else latestPaint(Offset((change.position.x - drag.x) / size.width, (change.position.y - drag.y) / size.height),
                     Offset(change.position.x / size.width, change.position.y / size.height))
             }
         }) {
@@ -376,3 +412,15 @@ private fun VideoEditCanvas(info: VideoEditInfo, preview: ImageBitmap?, document
     }
 }
 internal fun videoTime(timeUs: Long): String = "${timeUs / 60_000_000}:${(timeUs / 1_000_000 % 60).toString().padStart(2, '0')}.${(timeUs / 1000 % 1000).toString().padStart(3, '0')}"
+
+/** What a preview frame was drawn from: the time it is of and the regions whose masks were drawn on it. */
+internal data class VideoFrameDrawn(val atUs: Long, val regions: List<MosaicRegion>)
+
+/**
+ * Whether an edit that draws on or confirms a frame may be made: the editor takes edits ([editable]), the frame on screen
+ * is the one at [timeUs] ([shownAtUs]), and its preview did not fail. Before, a new time drew its masks over the previous
+ * frame while the new one was decoded, and an editor whose preview failed took edits on an empty screen: the person
+ * chose what to hide looking at another frame.
+ */
+internal fun videoFrameEditable(editable: Boolean, shownAtUs: Long?, timeUs: Long, previewFailed: Boolean): Boolean =
+    editable && !previewFailed && shownAtUs == timeUs

@@ -11,10 +11,45 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class CookieRepositoryTest {
+    private val site = Url("https://dec.2chan.net/b/")
+
+    private suspend fun jarWithOne(): PersistentCookieStorage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH).also {
+        it.addCookie(site, Cookie(name = "cxyl", value = "abc", domain = "dec.2chan.net", path = "/"))
+    }
+
+    /** "すべて削除" clears the WebView's store too (it sent the cookies on to the image search), before the jar. */
+    @Test fun clearAllClearsTheWebViewsStoreFirstThenTheJar() = runBlocking {
+        val storage = jarWithOne()
+        val jarAtTheWebViewsTurn = mutableListOf<Int>()
+        val webView = RecordingWebViewCookies { jarAtTheWebViewsTurn += runBlocking { storage.listCookies().size } }
+        CookieRepository(storage, webView).clearAll()
+        assertEquals(listOf("removeAll"), webView.calls)
+        assertEquals(listOf(1), jarAtTheWebViewsTurn, "the WebView's store goes first, while the jar still lists the cookie")
+        assertTrue(storage.listCookies().isEmpty())
+    }
+
+    /** Deleting one cookie deletes it in the WebView's store too, before the jar. */
+    @Test fun deleteRemovesTheWebViewsCopyFirstThenTheJars() = runBlocking {
+        val storage = jarWithOne()
+        val webView = RecordingWebViewCookies()
+        CookieRepository(storage, webView).deleteCookie("dec.2chan.net", "/", "cxyl")
+        assertEquals(listOf("remove dec.2chan.net / cxyl"), webView.calls)
+        assertTrue(storage.listCookies().isEmpty())
+    }
+
+    /** A WebView store that cannot remove leaves the jar as it was and says so: the person can try again. */
+    @Test fun aWebViewThatCannotRemoveLeavesTheJarAndFails() = runBlocking {
+        val storage = jarWithOne()
+        val repository = CookieRepository(storage, RecordingWebViewCookies(failing = true))
+        assertFailsWith<IllegalStateException> { repository.clearAll() }
+        assertFailsWith<IllegalStateException> { repository.deleteCookie("dec.2chan.net", "/", "cxyl") }
+        assertEquals(1, storage.listCookies().size, "the jar went although the WebView kept its cookies")
+    }
+
     @Test
     fun hasValidCookieFor_returnsFalseForInvalidUrlAndMatchesPreferredNames() = runBlocking {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.RecordingWebViewCookies())
 
         storage.addCookie(
             Url("https://dec.2chan.net/b/"),
@@ -40,7 +75,7 @@ class CookieRepositoryTest {
     @Test
     fun deleteCookie_and_clearAll_delegateToStorage() = runBlocking {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.RecordingWebViewCookies())
 
         storage.addCookie(
             Url("https://dec.2chan.net/b/"),
@@ -61,7 +96,7 @@ class CookieRepositoryTest {
     @Test
     fun commitOnSuccess_rollsBackViaRepository() = runBlocking {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.RecordingWebViewCookies())
 
         storage.addCookie(
             Url("https://dec.2chan.net/b/"),
@@ -84,7 +119,7 @@ class CookieRepositoryTest {
     @Test
     fun commitEvenOnFailure_persistsViaRepository() = runBlocking {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.RecordingWebViewCookies())
 
         assertFailsWith<IllegalStateException> {
             repository.commitEvenOnFailure {
@@ -102,7 +137,7 @@ class CookieRepositoryTest {
     @Test
     fun webViewCookieBridgeExportsMatchingCookiesAndImportsBoundedHeader() = runBlocking {
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.RecordingWebViewCookies())
         storage.addCookie(
             Url("https://lens.google.com/uploadbyurl"),
             Cookie(name = "session", value = "before", path = "/", secure = true)
@@ -116,18 +151,19 @@ class CookieRepositoryTest {
             listOf("session"),
             repository.getCookiesFor("https://lens.google.com/search").map { it.name }
         )
+        // Only the cookie the jar holds takes the new value; one it does not hold has no scope to be stored with.
         assertEquals(
-            2,
-            repository.importCookieHeader(
+            1,
+            repository.importWebViewCookies(
                 "https://lens.google.com/search",
                 "session=after; token=value=with=equals; invalid"
             )
         )
         assertEquals(
-            mapOf("session" to "after", "token" to "value=with=equals"),
+            mapOf("session" to "after"),
             repository.getCookiesFor("https://lens.google.com/").associate { it.name to it.value }
         )
-        assertEquals(0, repository.importCookieHeader("javascript:alert(1)", "x=1"))
+        assertEquals(0, repository.importWebViewCookies("javascript:alert(1)", "x=1"))
         assertTrue(parseWebViewCookieHeader("x=" + "a".repeat(2_049)).isEmpty())
     }
 

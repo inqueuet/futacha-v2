@@ -118,7 +118,7 @@ class StorageSpeedBaselineInstrumentedTest {
             store.setHistory(seeded)
             report("history.seed", listOf((SystemClock.elapsedRealtime() - seedStarted).toDouble()), "entries=$historyCount")
             assertEquals(historyCount, store.readHistory().size)
-            measure("history.add") { i -> runBlocking { store.prependOrReplaceHistoryEntry(history(historyCount + i)) } }
+            measure("history.add") { i -> runBlocking { history(historyCount + i).let { e -> store.prependOrReplaceHistoryEntry(e, store.askHistoryOpen(e.threadId, e.boardId, e.boardUrl)) } } }
             measure("history.delete") { i -> runBlocking { store.removeHistoryEntry(history(historyCount + i)) } }
             measure("history.list", "entries=$historyCount") { runBlocking { assertEquals(historyCount, store.readHistory().size) } }
 
@@ -158,7 +158,7 @@ class StorageSpeedBaselineInstrumentedTest {
             threads.forEach { fs.writeBytes("$savedBase/${it.storageId}/metadata.json", "{\"threadId\":\"${it.threadId}\"}".encodeToByteArray()).getOrThrow() }
         }
         report("saved.seed", listOf((SystemClock.elapsedRealtime() - seedStarted).toDouble()), "threads=$savedCount")
-        measure("saved.indexAdd", "threads=$savedCount") { i -> runBlocking { repository.addThreadToIndex(saved(savedCount + i)).getOrThrow() } }
+        measure("saved.indexAdd", "threads=$savedCount") { i -> runBlocking { repository.addThreadToIndex(saved(savedCount + i), startedAtMillis = Long.MAX_VALUE).getOrThrow() } }
         measure("saved.indexRemove", "threads=$savedCount") { i -> runBlocking { repository.removeThreadFromIndex(saved(savedCount + i).threadId, "b").getOrThrow() } }
         assertEquals(savedCount, repository.loadIndex().threads.size)
     }
@@ -192,14 +192,14 @@ class StorageSpeedBaselineInstrumentedTest {
             messageHtml = "本文 $it<br>" + "テキスト".repeat(20)) }
         val tab = tabs.first()
         measure("compat.threadSnapshotWrite100posts", sizes) { i ->
-            runBlocking { assertTrue(store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, revision = i + 1L, fetchedAtEpochMillis = 1_790_000_000_000L + i, posts = posts))) }
+            runBlocking { assertTrue(store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tab.key, revision = i + 1L, fetchedAtEpochMillis = 1_790_000_000_000L + i, posts = posts))) }
         }
         measure("compat.threadSnapshotRead100posts", sizes) { runBlocking { assertEquals(100, store.loadThreadSnapshot(tab.key)?.posts?.size) } }
         val items = (0 until 200).map { CatalogItem(id = "${500_000 + it}", threadUrl = "${board.url}res/${500_000 + it}.htm",
             title = "カタログ $it", thumbnailUrl = null, fullImageUrl = null, replyCount = it) }
         measure("compat.catalogSnapshotWrite200items", sizes) { i ->
             runBlocking { assertTrue(store.saveCatalogSnapshot(ClassicCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG, revision = i + 1L,
-                fetchedAtEpochMillis = 1_790_000_000_000L + i, items = items))) }
+                fetchedAtEpochMillis = 1_790_000_000_000L + i, items = items)).isSaved()) }
         }
         measure("compat.catalogSnapshotRead200items", sizes) {
             runBlocking { assertEquals(200, store.loadCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG)?.items?.size) }

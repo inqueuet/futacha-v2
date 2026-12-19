@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -30,6 +32,7 @@ import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import com.valoser.futacha.shared.util.fieldEdit
 
 /** The reference starts empty and asks the user to enter Futaba's top URL. */
 internal const val TOSHIAKI_DEFAULT_BOARD_MENU_URL = ""
@@ -42,11 +45,11 @@ private const val TOSHIAKI_BOARD_MENU_MAX_TITLE_CHARS = 256
 private const val TOSHIAKI_BOARD_MENU_URL_MAX_CHARS = 8_192
 
 private val TOSHIAKI_BOARD_ANCHOR_REGEX = Regex(
-    """<a\b[^>]*\bhref\s*=\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a\s*>""",
+    """<a(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])href\p{IsWhite_Space}*=\p{IsWhite_Space}*[\"']([^\"']+)[\"'][^>]*>(.*?)</a\p{IsWhite_Space}*>""",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 )
 private val TOSHIAKI_HTML_TAG_REGEX = Regex("<[^>]*>")
-private val TOSHIAKI_WHITESPACE_REGEX = Regex("\\s+")
+private val TOSHIAKI_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}+")
 
 internal data class ToshiakiBoardMenuUpdate(
     val addedOrUpdated: Int,
@@ -92,7 +95,7 @@ internal fun parseCompatBoardMenu(
             .replace(TOSHIAKI_WHITESPACE_REGEX, " ")
             .trim()
             .ifBlank { canonical.substringAfter("//").trimEnd('/').substringAfterLast('/') }
-            .take(TOSHIAKI_BOARD_MENU_MAX_TITLE_CHARS)
+            .cutText(TOSHIAKI_BOARD_MENU_MAX_TITLE_CHARS)
         if (seenUrls.add(canonical)) {
             // BoardUpdateAsyncTask inserts every generic "二次元裏" row
             // immediately, queues the other rows, then inserts img/dat before
@@ -224,7 +227,7 @@ internal suspend fun fetchCompatBoardsFromMenu(
             require(contentLength == null || contentLength <= TOSHIAKI_BOARD_MENU_MAX_HTML_BYTES) {
                 "板一覧本文が大きすぎます"
             }
-            readBoundedHttpResponseBytes(response, TOSHIAKI_BOARD_MENU_MAX_HTML_BYTES) to
+            readBoundedHttpResponseBytes(response, BodyStatuses.SuccessOnly, TOSHIAKI_BOARD_MENU_MAX_HTML_BYTES) to
                 response.headers[HttpHeaders.ContentType]
         }
         withContext(AppDispatchers.parsing) {
@@ -253,7 +256,7 @@ internal fun ToshiakiBoardUpdateDialog(
                 Text("ふたばちゃんねるアドレス")
                 TextField(
                     value = url,
-                    onValueChange = { url = it.take(TOSHIAKI_BOARD_MENU_URL_MAX_CHARS) },
+                    onValueChange = { url = fieldEdit(url, it, TOSHIAKI_BOARD_MENU_URL_MAX_CHARS) },
                     modifier = Modifier.fillMaxWidth().testTag("compat-board-update-url"),
                     singleLine = true,
                     placeholder = { Text("https://") }

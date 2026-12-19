@@ -34,6 +34,12 @@ import com.valoser.futacha.shared.classic.trimCompatInlineUrlEnd
 import kotlinx.coroutines.sync.Mutex
 import com.valoser.futacha.shared.parser.messageHtmlToLines
 import com.valoser.futacha.shared.ui.board.AIMOGE_SPOILER_TAG
+import com.valoser.futacha.shared.ui.board.BodyLink
+import com.valoser.futacha.shared.ui.board.BodyLinkTouches
+import com.valoser.futacha.shared.util.TakenRanges
+import com.valoser.futacha.shared.ui.board.rememberBodyLinks
+import com.valoser.futacha.shared.ui.board.rememberBodyLongPress
+import com.valoser.futacha.shared.ui.board.aimogeHiddenTextSemantics
 import com.valoser.futacha.shared.ui.board.DiceColorState
 import com.valoser.futacha.shared.ui.board.LocalFutabaThreadColors
 import com.valoser.futacha.shared.ui.board.aimogeTextDecorations
@@ -88,41 +94,25 @@ private class ThreadMessageAnnotationCache(
     private val maxEntries: Int,
     private val maxBytes: Int
 ) {
-    private val entries = LinkedHashMap<ThreadMessageAnnotationCacheKey, AnnotatedString>()
-    private var estimatedBytes = 0L
+    // A text too large for the cache is used once and pushes nothing out (SizedLru checks the one item first).
+    private val entries = com.valoser.futacha.shared.util.SizedLru<ThreadMessageAnnotationCacheKey, AnnotatedString>(
+        maxEntries, maxBytes.toLong(), ::estimateEntryBytes
+    )
     private val mutex = Mutex()
 
     fun peek(key: ThreadMessageAnnotationCacheKey): AnnotatedString? {
         if (!mutex.tryLock()) return null
-        // Move a hit to the end so eviction stays least-recently-used.
-        return try { entries.remove(key)?.also { entries[key] = it } } finally { mutex.unlock() }
+        // A hit becomes the most recently used, so eviction stays least-recently-used.
+        return try { entries.get(key) } finally { mutex.unlock() }
     }
 
     fun getOrBuild(key: ThreadMessageAnnotationCacheKey, build: () -> AnnotatedString): AnnotatedString {
         peek(key)?.let { return it }
         val value = build()
         if (mutex.tryLock()) {
-            try { putLocked(key, value) } finally { mutex.unlock() }
+            try { val _ = entries.put(key, value) } finally { mutex.unlock() }
         }
         return value
-    }
-
-    private fun putLocked(key: ThreadMessageAnnotationCacheKey, value: AnnotatedString) {
-        entries.remove(key)?.let { removed ->
-            estimatedBytes -= estimateEntryBytes(key, removed)
-        }
-        entries[key] = value
-        estimatedBytes += estimateEntryBytes(key, value)
-        while (entries.size > maxEntries || estimatedBytes > maxBytes) {
-            val iterator = entries.entries.iterator()
-            if (!iterator.hasNext()) break
-            // Read the entry before removing it: Kotlin/Native entries
-            // throw ConcurrentModificationException once removed.
-            val removed = iterator.next()
-            val removedBytes = estimateEntryBytes(removed.key, removed.value)
-            iterator.remove()
-            estimatedBytes -= removedBytes
-        }
     }
 
     private fun estimateEntryBytes(
@@ -193,13 +183,8 @@ internal fun ThreadMessageText(
     val spoilerCover = MaterialTheme.colorScheme.onSurfaceVariant
     val diceColor = DiceColorState.color
     val annotated = remember(baseAnnotated, isDeleted, highlightRanges, highlightStyle, aimogeDecorations, revealedSpoilers, spoilerCover, diceColor) {
-        val decorated = baseAnnotated.withAimogeDecorations(aimogeDecorations, revealedSpoilers, spoilerCover, diceColor = diceColor)
-        val withNotices = if (isDeleted) AnnotatedString.Builder(decorated).apply {
-            com.valoser.futacha.shared.model.postDeletionNoticeRanges(decorated.text).forEach { range ->
-                addStyle(SpanStyle(color = Color.Red), range.first, range.last + 1)
-            }
-        }.toAnnotatedString() else decorated
-        applyHighlightsToAnnotatedMessage(withNotices, highlightRanges, highlightStyle)
+        threadMessageShownText(baseAnnotated, isDeleted, highlightRanges, highlightStyle, aimogeDecorations, revealedSpoilers,
+            spoilerCover, diceColor)
     }
 
     val textColor = MaterialTheme.colorScheme.onSurface
@@ -217,137 +202,58 @@ internal fun ThreadMessageText(
     val showUrlMenu = com.valoser.futacha.shared.ui.rememberBodyUrlMenu(onUrlClick)
     val latestUrlClick = rememberUpdatedState(onUrlClick)
     val latestQuoteClick = rememberUpdatedState(onQuoteClick)
-    val haptic = LocalHapticFeedback.current
-    val latestRevealed = rememberUpdatedState(revealedSpoilers)
-    // Owner 2026-12-09 (standard components): URLs, quotes and spoilers are LinkAnnotations, so a tap opens one only on
-    // its own characters (not in the blank space beside its line) and TalkBack lists each link.
-    val linked = remember(annotated, quoteReferences) {
-        annotated.withThreadMessageLinks(
-            quoteReferences = quoteReferences,
-            onUrl = { url -> latestUrlClick.value(url) },
-            onQuote = { quote -> latestQuoteClick.value(quote) },
-            onSpoiler = { index -> revealedSpoilers = toggleAimogeSpoiler(latestRevealed.value, index) }
+    fun quoteOf(link: BodyLink?): QuoteReference? = link?.takeIf { it.tag == QUOTE_ANNOTATION_TAG }?.item?.toIntOrNull()
+        ?.let { quoteReferences.getOrNull(it) }?.takeIf { it.targetPostIds.isNotEmpty() }
+    // Owner 2026-12-09 (standard components): URLs, quotes and spoilers are links, so a tap opens one only on its own
+    // characters (not in the blank space beside its line) and TalkBack lists each link. A quote without a target stays text.
+    val keep = remember(quoteReferences) { { link: BodyLink -> link.tag != QUOTE_ANNOTATION_TAG || quoteOf(link) != null } }
+    val links = rememberBodyLinks(annotated, THREAD_MESSAGE_LINK_TAGS, keep) { link ->
+        when (link.tag) {
+            AIMOGE_SPOILER_TAG -> link.item.toIntOrNull()?.let { revealedSpoilers = toggleAimogeSpoiler(revealedSpoilers, it) }
+            URL_ANNOTATION_TAG -> latestUrlClick.value(link.item)
+            else -> quoteOf(link)?.let { latestQuoteClick.value(it) }
+        }
+    }
+    // A long press on a URL opens its menu and one on a quote opens the quote (unless the quote's menu is wanted). Off
+    // the links the touch is the enclosing clickable's (the post card's combinedClickable, owner 2026-12-09: standard
+    // parts), which gives its own long click, haptic and pressed state.
+    val longPress = rememberBodyLongPress(links, { textLayoutResult.value }, felt = true) { link ->
+        val quote = quoteOf(link)
+        when {
+            link == null -> null
+            link.tag == URL_ANNOTATION_TAG -> { { showUrlMenu(link.item) } }
+            quote != null && !quoteLongPressOpensMenu -> { { latestQuoteClick.value(quote) } }
+            else -> latestPlainLongPress.value
+        }
+    }
+    BodyLinkTouches {
+        Text(
+            modifier = modifier
+                .then(longPress)
+                .then(
+                    if (onPlainTap != null) {
+                        Modifier.pointerInput(Unit) {
+                            // A tap off the links for a caller without an enclosing clickable (the links take theirs first).
+                            detectTapGestures(onTap = { latestPlainTap.value?.invoke() })
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .aimogeHiddenTextSemantics(annotated, revealedSpoilers) { revealedSpoilers = it },
+            text = links.text,
+            style = baseTextStyle.copy(
+                color = textColor,
+                fontSize = textSizeTokens.fontSize,
+                lineHeight = textSizeTokens.lineHeight
+            ),
+            onTextLayout = { textLayoutResult.value = it }
         )
     }
-    Text(
-        modifier = modifier
-            .pointerInput(annotated, linked, quoteReferences, quoteLongPressOpensMenu) {
-                // The long press on a link is watched before the links (they take the touch-down, and LinkAnnotation has
-                // no long press), so a long press on a URL still opens its menu and one on a quote still opens the quote.
-                // Off the links the touch is the enclosing clickable's (the post card's combinedClickable, owner
-                // 2026-12-09: standard parts), which gives its own long click, haptic and pressed state.
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val endedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                        while (true) {
-                            val change = awaitPointerEvent(PointerEventPass.Initial).changes
-                                .firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed || change.isConsumed ||
-                                (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                            ) {
-                                break
-                            }
-                        }
-                    }
-                    if (endedEarly != null) return@awaitEachGesture
-                    val offset = textLayoutResult.value?.threadMessageLinkOffsetAt(linked, down.position)
-                        ?: return@awaitEachGesture
-                    val bodyUrl = annotated.getStringAnnotations(URL_ANNOTATION_TAG, offset, offset).firstOrNull()?.item
-                    val quote = annotated.getStringAnnotations(QUOTE_ANNOTATION_TAG, offset, offset).firstOrNull()?.item
-                        ?.toIntOrNull()?.let { index -> quoteReferences.getOrNull(index) }?.takeIf { it.targetPostIds.isNotEmpty() }
-                    val action: (() -> Unit)? = when {
-                        bodyUrl != null -> { { showUrlMenu(bodyUrl) } }
-                        quote != null && !quoteLongPressOpensMenu -> { { latestQuoteClick.value(quote) } }
-                        else -> latestPlainLongPress.value
-                    }
-                    if (action != null) {
-                        // Owner 2026-12-09 (standard parts): a long press is felt, as a clickable's long click is.
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        action()
-                    }
-                    // The release belongs to the long press: neither a link nor the plain tap takes it.
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        event.changes.forEach { it.consume() }
-                        if (event.changes.none { it.pressed }) break
-                    }
-                }
-            }
-            .then(
-                if (onPlainTap != null) {
-                    Modifier.pointerInput(Unit) {
-                        // A tap off the links for a caller without an enclosing clickable (the links take theirs first).
-                        detectTapGestures(onTap = { latestPlainTap.value?.invoke() })
-                    }
-                } else {
-                    Modifier
-                }
-            ),
-        text = linked,
-        style = baseTextStyle.copy(
-            color = textColor,
-            fontSize = textSizeTokens.fontSize,
-            lineHeight = textSizeTokens.lineHeight
-        ),
-        onTextLayout = { textLayoutResult.value = it }
-    )
 }
 
-/** The character under [position], or null when it is beside or below the text of its line. */
-internal fun TextLayoutResult.threadMessageCharacterOffsetAt(position: androidx.compose.ui.geometry.Offset): Int? {
-    if (position.y < 0f || position.y > size.height) return null
-    val line = getLineForVerticalPosition(position.y)
-    if (position.x < getLineLeft(line) || position.x > getLineRight(line)) return null
-    return getOffsetForPosition(position)
-}
-
-/**
- * The character of a link in [linked] under [position], or null when the touch is not on a link's own characters (a
- * nearest-offset hit beside the glyph does not count, so a press off the link stays the enclosing clickable's).
- */
-internal fun TextLayoutResult.threadMessageLinkOffsetAt(linked: AnnotatedString, position: androidx.compose.ui.geometry.Offset): Int? {
-    val offset = threadMessageCharacterOffsetAt(position) ?: return null
-    return listOf(offset, offset - 1).firstOrNull { candidate ->
-        candidate in 0 until linked.length &&
-            linked.getLinkAnnotations(candidate, candidate + 1).isNotEmpty() &&
-            getBoundingBox(candidate).contains(position)
-    }
-}
-
-/**
- * The body's links as LinkAnnotation.Clickable: spoilers first, then URLs, then quotes with a target (as the old tap
- * order); a range that overlaps one already linked is left as plain text.
- */
-internal fun AnnotatedString.withThreadMessageLinks(
-    quoteReferences: List<QuoteReference>,
-    onUrl: (String) -> Unit,
-    onQuote: (QuoteReference) -> Unit,
-    onSpoiler: (Int) -> Unit
-): AnnotatedString {
-    val links = mutableListOf<Pair<IntRange, LinkAnnotation.Clickable>>()
-    fun add(start: Int, end: Int, tag: String, action: () -> Unit) {
-        if (start >= end) return
-        val range = start until end
-        if (links.any { (taken, _) -> taken.first < range.last + 1 && range.first < taken.last + 1 }) return
-        links += range to LinkAnnotation.Clickable(tag) { action() }
-    }
-    getStringAnnotations(AIMOGE_SPOILER_TAG, 0, length).forEach { annotation ->
-        val index = annotation.item.toIntOrNull() ?: return@forEach
-        add(annotation.start, annotation.end, "spoiler:$index") { onSpoiler(index) }
-    }
-    getStringAnnotations(URL_ANNOTATION_TAG, 0, length).forEach { annotation ->
-        add(annotation.start, annotation.end, "url:${annotation.item}") { onUrl(annotation.item) }
-    }
-    getStringAnnotations(QUOTE_ANNOTATION_TAG, 0, length).forEach { annotation ->
-        val quote = annotation.item.toIntOrNull()?.let { quoteReferences.getOrNull(it) }
-            ?.takeIf { it.targetPostIds.isNotEmpty() } ?: return@forEach
-        add(annotation.start, annotation.end, "quote:${annotation.item}") { onQuote(quote) }
-    }
-    if (links.isEmpty()) return this
-    return AnnotatedString.Builder(this).apply {
-        links.forEach { (range, link) -> addLink(link, range.first, range.last + 1) }
-    }.toAnnotatedString()
-}
+/** The tags a body's links are made from, in order: a URL keeps the characters a quote line also covers. */
+private val THREAD_MESSAGE_LINK_TAGS = listOf(URL_ANNOTATION_TAG, QUOTE_ANNOTATION_TAG)
 
 internal data class ThreadTextSizeTokens(
     val fontSize: TextUnit,
@@ -484,6 +390,8 @@ internal fun buildAnnotatedMessageBase(
         }
     }
     val builtText = built.toString()
+    // A poll option keeps its characters over an address its label may look like: pressing it answers the poll.
+    val pollOptions = com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks(html, builtText)
     urlMatches.addThreadMessageUrlMatches(URL_REGEX.findAll(builtText)) { match ->
         threadMessageUrlMatch(match, prefix = "")
     }
@@ -497,15 +405,15 @@ internal fun buildAnnotatedMessageBase(
         UrlMatch(url = normalized, range = match.range)
     }
     // Bare あぷ / あぷ小 names (`fu1234567.txt`, `f123456.zip`, `fu1234567.jpg`): tappable, opening the file itself.
-    // ふたちゃ linked only full URLs, so a non-image file named in a post could not be opened at all.
+    // ふたちゃ linked only full URLs, so a non-image file named in a post could not be opened at all. A name inside an
+    // address found above stays part of that address.
+    val found = TakenRanges.covering(urlMatches.map { it.range }, Unit)
     com.valoser.futacha.shared.classic.classicBareApuFileLinks(builtText).forEach { link ->
-        if (urlMatches.none { it.range.first <= link.endExclusive - 1 && link.start <= it.range.last }) {
-            urlMatches += UrlMatch(url = link.url, range = link.start until link.endExclusive)
-        }
+        if (!found.touches(link.start, link.endExclusive)) urlMatches += UrlMatch(url = link.url, range = link.start until link.endExclusive)
     }
-    com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks(html, builtText).forEach { (range, url) ->
-        if (urlMatches.none { it.range.first <= range.last && range.first <= it.range.last }) urlMatches += UrlMatch(url = url, range = range)
-    }
+    val polls = TakenRanges.covering(pollOptions.map { it.first }, Unit)
+    urlMatches.removeAll { polls.touches(it.range.first, it.range.last + 1) }
+    pollOptions.forEach { (range, url) -> urlMatches += UrlMatch(url = url, range = range) }
     val distinct = urlMatches
         .sortedBy { it.range.first }
         .distinctBy { it.range.first to it.range.last }
@@ -550,6 +458,31 @@ private inline fun MutableList<UrlMatch>.addThreadMessageUrlMatches(
         if (size >= THREAD_MESSAGE_URL_ANNOTATION_MAX_MATCHES) return
         transform(match)?.let(::add)
     }
+}
+
+/**
+ * The body as shown: the deletion notices and the search highlights first, then the あいもげ decorations last, so the
+ * cover of hidden text is the last style of its characters (a highlight drawn after it showed the hidden text) and the
+ * hidden characters are not in the text at all ([withAimogeDecorations]). The decorations keep every offset, so the
+ * notices and highlights found in the base text stay on their characters.
+ */
+internal fun threadMessageShownText(
+    base: AnnotatedString,
+    isDeleted: Boolean,
+    highlightRanges: List<IntRange>,
+    highlightStyle: SpanStyle,
+    decorations: List<com.valoser.futacha.shared.ui.board.AimogeDecoration>,
+    revealed: Set<Int>,
+    cover: Color,
+    diceColor: Color?,
+): AnnotatedString {
+    val withNotices = if (isDeleted) AnnotatedString.Builder(base).apply {
+        com.valoser.futacha.shared.model.postDeletionNoticeRanges(base.text).forEach { range ->
+            addStyle(SpanStyle(color = Color.Red), range.first, range.last + 1)
+        }
+    }.toAnnotatedString() else base
+    return applyHighlightsToAnnotatedMessage(withNotices, highlightRanges, highlightStyle)
+        .withAimogeDecorations(decorations, revealed, cover, diceColor = diceColor)
 }
 
 private fun applyHighlightsToAnnotatedMessage(

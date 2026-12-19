@@ -96,6 +96,8 @@ internal object FtutterKeys {
     val TAB_ON_TOP = k("tabIsUp")
     val TAB_HEIGHT = k("tabHeight")
     val TAB_WIDTH = k("tabWidth")
+    /** タブの大きさ (this app's own, not futter's): a [com.valoser.futacha.shared.ui.TabStripScale] percentage. */
+    val TAB_SCALE = k("tabScale")
     val MOVE_TAB_BY_SWIPE = k("moveTabBySwipe")
     val REFRESH_ON_TAB_MOVE_CATALOG = k("refreshTabByMoveInCatalog")
     val REFRESH_ON_TAB_MOVE_THREAD = k("refreshTabByMoveInSure")

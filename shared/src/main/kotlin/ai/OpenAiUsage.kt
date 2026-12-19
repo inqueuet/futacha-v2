@@ -1,13 +1,12 @@
 package com.valoser.futacha.shared.ai
 
-import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.network.http.retryAfterMillis
 import com.valoser.futacha.shared.network.http.ResponseHeaders
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import com.valoser.futacha.shared.util.WorkQueue
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlin.math.ceil
 
@@ -47,6 +46,14 @@ internal data class OpenAiKeyUsage(
         if (remainingProjectTokens != null && remainingProjectTokens < tokens) until = maxOf(until, projectTokensResetAt ?: 0)
         return (until - now).coerceAtLeast(0)
     }
+
+    /**
+     * Whether anything of this key still holds after [time]: a wait, or a reset of the requests, tokens or project
+     * tokens still ahead. A record cut to fit keeps such a key whole (re-audit: a key with no tokens left and its reset
+     * 60 s ahead was dropped, since a request of 0 tokens never waits for it).
+     */
+    fun holdsAfter(time: Long): Boolean =
+        waitUntil > time || listOfNotNull(requestsResetAt, tokensResetAt, projectTokensResetAt).any { it > time }
 }
 
 @Serializable
@@ -70,7 +77,14 @@ internal data class OpenAiUsageState(
     val remainingProjectTokens: Long? = null,
     val projectTokensResetAt: Long? = null,
     val permanentQuotaError: Boolean = false,
-    val storageError: Boolean = false,
+    /**
+     * The last read or write of the record failed, so memory holds more than the record (in memory only: it is never
+     * written, and a record that has it is read without it). The next write that goes through clears it; it once was
+     * written into the record and stayed after the store recovered.
+     */
+    @Transient val storageError: Boolean = false,
+    /** When the counts restarted after earlier ones were lost (a damaged record, or changes too many to keep); 0 when none were. */
+    val countsLostAt: Long = 0,
     val activeKeyId: String? = null,
     val keys: Map<String, OpenAiKeyUsage> = emptyMap()
 ) {
@@ -83,20 +97,42 @@ internal data class OpenAiUsageState(
 /** The largest usage record that is read back; nothing larger is written (audit 94). */
 internal const val OPENAI_USAGE_MAX_BYTES = 100_000
 
+/** The most changes kept while the usage record cannot be read (two or three per request; each a few objects). */
+internal const val MAX_UNSAVED_USAGE_CHANGES = 2_000
+
+/** Changes of the usage record waiting at once: two or three per request, and the requests take turns. */
+internal const val OPENAI_USAGE_QUEUE_MAX = 256
+
 internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, private val now: () -> Long) {
     /** The largest record read or written; a test lowers it. */
     internal var maxBytes = OPENAI_USAGE_MAX_BYTES
-    private val mutex = Mutex()
+    /**
+     * The record's reads, changes and writes run one at a time, in the order asked, with no lock held over the disk
+     * (before, a Mutex was held while the record was read and written). Each runs to its end once begun.
+     */
+    private val turns = WorkQueue("openai-usage", maxRequests = OPENAI_USAGE_QUEUE_MAX)
+
+    private suspend fun <T> inTurn(block: () -> T): T =
+        turns.run(WorkQueue.CallerCancel.WaitsForItsWork) { commit { block() } }.getOrThrow()
     private var loaded = false
+    /**
+     * The changes made while the record could not be read, each with the time it was made, in order. When the record
+     * reads they are made again on it and written (re-audit: the first read replaced memory, so counts made while it
+     * failed were lost and the error went away). At most [MAX_UNSAVED_USAGE_CHANGES]; past that a change is made in
+     * memory only and the record says from when its counts are whole ([OpenAiUsageState.countsLostAt]).
+     */
+    private val unsaved = ArrayList<(OpenAiUsageState) -> OpenAiUsageState>()
+    private var unsavedDropped = false
     private val mutableState = MutableStateFlow(OpenAiUsageState())
     val state = mutableState.asStateFlow()
 
-    suspend fun load() = withContext(AppDispatchers.io) { mutex.withLock { loadLocked() } }
+    suspend fun load() = inTurn { loadLocked() }
 
     /**
      * Reads the record once. False when it could not be read (audit 93): the next use reads again, and nothing is
      * written meanwhile, so a store that only fails to read never has its waits and counts replaced by an empty record.
-     * A record that reads but does not parse is another version's or damaged: it is started afresh.
+     * A record that reads but does not parse, or is over the limit, is another version's or damaged: it is started
+     * afresh, and says from when. The changes made while it could not be read are made on it and written.
      */
     private fun loadLocked(): Boolean {
         if (loaded) return true
@@ -107,32 +143,56 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
             return false
         }
         loaded = true
-        try {
-            text?.takeIf { it.length <= maxBytes }?.let {
-                mutableState.value = OpenAiUsageJson.decodeFromString<OpenAiUsageState>(it)
+        val time = now()
+        var lost = unsavedDropped
+        val read = when {
+            text == null -> OpenAiUsageState()
+            text.length > maxBytes -> OpenAiUsageState().also { lost = true }
+            else -> try {
+                OpenAiUsageJson.decodeFromString<OpenAiUsageState>(text)
+            } catch (_: Exception) {
+                OpenAiUsageState().also { lost = true }
             }
-        } catch (_: Exception) { mutableState.value = mutableState.value.copy(storageError = true) }
+        }
+        val start = if (lost) read.copy(countsLostAt = time) else read
+        val merged = unsaved.fold(start) { state, change -> change(state) }
+        val changed = unsaved.isNotEmpty() || lost
+        unsaved.clear()
+        unsavedDropped = false
+        mutableState.value = merged
+        if (changed) writeLocked(merged)
         return true
     }
-    private suspend fun update(block: (OpenAiUsageState) -> OpenAiUsageState) = withContext(AppDispatchers.io) {
-        mutex.withLock {
+
+    private suspend fun update(block: (OpenAiUsageState) -> OpenAiUsageState) = updateAt { state, _ -> block(state) }
+
+    /** Makes [block] at one time, the same when it is made again on the record after a failed read. */
+    private suspend fun updateAt(block: (OpenAiUsageState, Long) -> OpenAiUsageState) {
+        inTurn {
+            val time = now()
+            val change = { state: OpenAiUsageState -> block(state.rebasedAfterClockRollback(time), time) }
             val readable = loadLocked()
-            val next = block(mutableState.value.rebasedAfterClockRollback(now()))
-            if (next == mutableState.value) return@withLock
-            mutableState.value = next
+            val next = change(mutableState.value)
+            if (next == mutableState.value) return@inTurn
             if (!readable) {
+                if (unsaved.size < MAX_UNSAVED_USAGE_CHANGES) unsaved += change else unsavedDropped = true
                 mutableState.value = next.copy(storageError = true)
-                return@withLock
+                return@inTurn
             }
-            // Audit 94: a record over the read limit was written and then read back as nothing at the next start.
-            val text = encodedWithinLimit(next)
-            if (text == null) {
-                mutableState.value = next.copy(storageError = true)
-                return@withLock
-            }
-            try { storage.writeUsage(text) }
-            catch (_: Exception) { mutableState.value = next.copy(storageError = true) }
+            writeLocked(next)
         }
+    }
+
+    /** Shows [next] and writes it; the error shown is this write's (audit 94: never a record over the read limit). */
+    private fun writeLocked(next: OpenAiUsageState) {
+        val text = encodedWithinLimit(next)
+        val written = text != null && try {
+            storage.writeUsage(text)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        mutableState.value = next.copy(storageError = !written)
     }
 
     /**
@@ -146,7 +206,7 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
             hours = state.recentHours(time),
             minute = state.recentMinute(time),
             keys = state.keys.filter { (id, key) ->
-                id == state.activeKeyId || key.blockedReason.isNotEmpty() || key.requiredWait(time, 0) > 0
+                id == state.activeKeyId || key.blockedReason.isNotEmpty() || key.holdsAfter(time)
             }
         )
         return Json.encodeToString(trimmed).takeIf { it.encodeToByteArray().size <= maxBytes }
@@ -192,23 +252,22 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
         return (until - time).coerceAtLeast(0)
     }
 
-    suspend fun attempt(tokens: Int) = update { attempted(it, tokens) }
+    suspend fun attempt(tokens: Int) = updateAt { s, time -> attempted(s, tokens, time) }
 
     /**
      * A moderation request's overall and per-key attempts, in one update and one write (audit 95: four writes of the
      * same record per request, and a process stopped between them advanced only one of the counts).
      */
-    suspend fun attempts(tokens: Int, keyId: String) = update { keyAttempted(attempted(it, tokens), keyId, tokens) }
+    suspend fun attempts(tokens: Int, keyId: String) = updateAt { s, time -> keyAttempted(attempted(s, tokens, time), keyId, tokens) }
 
-    /** A response's overall (moderation only) and per-key records, in one update and one write (audit 95). */
+    /** A response's overall (moderation only) and per-key records, in one update and one write (two lost one). */
     suspend fun responses(keyId: String, moderation: Boolean, status: Int, headers: ResponseHeaders, permanentQuota: Boolean) =
-        update { s ->
-            val overall = if (moderation) responded(s, status, headers, permanentQuota) else s
-            keyResponded(overall, keyId, status, headers, permanentQuota)
+        updateAt { s, time ->
+            val overall = if (moderation) responded(s, status, headers, permanentQuota, time) else s
+            keyResponded(overall, keyId, status, headers, permanentQuota, time)
         }
 
-    private fun attempted(s: OpenAiUsageState, tokens: Int): OpenAiUsageState = run {
-        val time = now()
+    private fun attempted(s: OpenAiUsageState, tokens: Int, time: Long): OpenAiUsageState = run {
         val hour = time / HOUR * HOUR
         val hours = s.recentHours(time).toMutableList()
         val index = hours.indexOfFirst { it.at == hour }
@@ -242,14 +301,15 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
         s.copy(keys = s.keys + (id to key.copy(blockedReason = "")))
     }
     suspend fun keyResponse(id: String, status: Int, headers: ResponseHeaders, permanentQuota: Boolean) =
-        update { keyResponded(it, id, status, headers, permanentQuota) }
-    private fun keyResponded(s: OpenAiUsageState, id: String, status: Int, headers: ResponseHeaders, permanentQuota: Boolean): OpenAiUsageState = run {
+        updateAt { s, time -> keyResponded(s, id, status, headers, permanentQuota, time) }
+    private fun keyResponded(
+        s: OpenAiUsageState, id: String, status: Int, headers: ResponseHeaders, permanentQuota: Boolean, time: Long,
+    ): OpenAiUsageState = run {
         val key = s.keys[id] ?: OpenAiKeyUsage()
-        val time = now()
         fun count(name: String) = headers[name]?.toLongOrNull()?.takeIf { it >= 0 }
         fun reset(name: String) = openAiResetMillis(headers[name])?.let { time + it }
         val limited = status == 429 && !permanentQuota
-        val retry = openAiRetryAfterMillis(headers["Retry-After"], time)
+        val retry = retryAfterMillis(headers["Retry-After"], time, OPENAI_RETRY_AFTER_CAP_MILLIS)
         val until = if (limited) time + maxOf(retry ?: 0L, 1_000L shl key.consecutiveRateLimits.coerceAtMost(6)) else 0L
         val next = key.copy(
             lastStatus = status, lastResponseAt = time, waitUntil = maxOf(key.waitUntil, until),
@@ -265,18 +325,19 @@ internal class OpenAiUsageTracker(private val storage: AiConnectionStorage, priv
             waitReason = if (limited) { if (retry != null) "server_retry" else "backoff" } else s.waitReason)
     }
 
-    suspend fun cooldown(millis: Long, reason: String) = update { s ->
-        val until = now() + millis
+    suspend fun cooldown(millis: Long, reason: String) = updateAt { s, time ->
+        val until = time + millis
         if (until > s.waitUntil) s.copy(waitUntil = until, waitReason = reason) else s
     }
 
     suspend fun response(status: Int, headers: ResponseHeaders, permanentQuota: Boolean) =
-        update { responded(it, status, headers, permanentQuota) }
-    private fun responded(s: OpenAiUsageState, status: Int, headers: ResponseHeaders, permanentQuota: Boolean): OpenAiUsageState = run {
-        val time = now()
+        updateAt { s, time -> responded(s, status, headers, permanentQuota, time) }
+    private fun responded(
+        s: OpenAiUsageState, status: Int, headers: ResponseHeaders, permanentQuota: Boolean, time: Long,
+    ): OpenAiUsageState = run {
         fun count(name: String) = headers[name]?.toLongOrNull()?.takeIf { it >= 0 }
         fun reset(name: String) = openAiResetMillis(headers[name])?.let { time + it }
-        val retry = openAiRetryAfterMillis(headers["Retry-After"], time)
+        val retry = retryAfterMillis(headers["Retry-After"], time, OPENAI_RETRY_AFTER_CAP_MILLIS)
         s.copy(lastStatus = status, lastResponseAt = time,
             successfulRequests = s.successfulRequests + if (status in 200..299) 1 else 0,
             rateLimitedRequests = s.rateLimitedRequests + if (status == 429) 1 else 0,

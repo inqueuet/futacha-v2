@@ -920,7 +920,7 @@ class ThreadScreenRuntimeLogicTest {
         )
 
         assertSame(after, shown)
-        assertEquals("13:00", shown.expiresAtLabel)
+        assertEquals("13:00", shown!!.expiresAtLabel)
         assertEquals("edited", shown.posts[1].messageHtml)
         assertTrue(shown.posts[1].isDeleted)
     }
@@ -930,7 +930,7 @@ class ThreadScreenRuntimeLogicTest {
         val before = filterTestPage(expires = "12:00", bodies = listOf("op", "ng", "tail"))
         val after = filterTestPage(expires = "13:00", bodies = listOf("op", "ng", "tail"), saidane = "そうだね×3")
         val key = filterTestKey(before)
-        val outcome = ThreadFilterOutcome(key, ThreadFilterResult(listOf(0, 2)), sourcePostCount = 3)
+        val outcome = ThreadFilterOutcome(key, ThreadFilterResult(listOf(0, 2), listOf(0, 2)), sourcePostCount = 3)
 
         val shown = resolveNormallyFilteredThreadPage(
             page = after,
@@ -940,7 +940,7 @@ class ThreadScreenRuntimeLogicTest {
             previous = before
         )
 
-        assertEquals(listOf("100", "102"), shown.posts.map { it.id })
+        assertEquals(listOf("100", "102"), shown!!.posts.map { it.id })
         assertEquals("13:00", shown.expiresAtLabel)
         assertEquals("そうだね×3", shown.posts[0].saidaneLabel)
     }
@@ -950,7 +950,7 @@ class ThreadScreenRuntimeLogicTest {
         val previous = filterTestPage(expires = "12:00", bodies = listOf("op", "tail"))
         val latest = filterTestPage(expires = "13:00", bodies = listOf("op", "ng", "tail"))
         val oldKey = filterTestKey(previous)
-        val outcome = ThreadFilterOutcome(oldKey, ThreadFilterResult(listOf(0, 1)), sourcePostCount = 2)
+        val outcome = ThreadFilterOutcome(oldKey, ThreadFilterResult(listOf(0, 1), listOf(0, 1)), sourcePostCount = 2)
 
         val shown = resolveNormallyFilteredThreadPage(
             page = latest,
@@ -1010,8 +1010,11 @@ class ThreadScreenRuntimeLogicTest {
         kotlin.test.assertEquals("名前", cleared?.draft?.name)
         val writtenOn = ThreadReplyDialogState(isVisible = true, draft = sent.copy(comment = "送った本文\n追記"))
         kotlin.test.assertNull(threadReplyStateAfterSuccess(writtenOn, sent))
-        // A key or name filled in after the press (the last used delete key) is not a new reply: it is still cleared.
+        // A key or name filled in after the press (the last used delete key) is not a new reply: the post is still
+        // cleared, and the key filled in stays (only a field still as it was sent is cleared).
         val keyFilled = ThreadReplyDialogState(isVisible = false, draft = sent.copy(password = "new"))
         kotlin.test.assertEquals("", threadReplyStateAfterSuccess(keyFilled, sent)?.draft?.comment)
+        kotlin.test.assertEquals("new", threadReplyStateAfterSuccess(keyFilled, sent)?.draft?.password)
+        kotlin.test.assertEquals("", cleared?.draft?.password)
     }
 }

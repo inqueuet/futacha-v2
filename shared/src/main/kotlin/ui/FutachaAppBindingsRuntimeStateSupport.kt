@@ -16,6 +16,7 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import kotlinx.coroutines.CoroutineScope
 import kotlin.coroutines.cancellation.CancellationException
+import com.valoser.futacha.shared.ui.board.FolderUse
 
 private const val FUTACHA_APP_BINDINGS_TAG = "FutachaApp"
 private const val UI_HISTORY_REFRESH_TIMEOUT_MILLIS = 60_000L
@@ -124,6 +125,7 @@ internal fun rememberFutachaBindingsRuntimeState(
             preferenceMutations.onManualSaveLocationChanged(pickedLocation)
             preferenceMutations.onSaveDirectorySelectionChanged(SaveDirectorySelection.PICKER)
         },
+        use = FolderUse.SETTING,
         preferredFileManagerPackage = observedRuntimeState.preferredFileManager?.packageName
     )
     val historyImportPick = remember { FutachaHistoryImportPick() }

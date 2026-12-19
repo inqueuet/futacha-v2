@@ -25,21 +25,29 @@ import kotlin.test.assertTrue
  */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class UnreadableStoredListKeptAsideTest {
+    /** A wait that is never answered fails the test instead of hanging it (a change saved when it should be refused). */
+    private companion object { const val WAIT_MILLIS = 10_000L }
+
     private val cut = """[{"key":"r:b:1","comment":"残る","attachmentLocator":"x/a"},{"key":"r:b:2","comm"""
+
+    /** The drafts' own read, made into a change that keeps the stored value aside when it did not read whole. */
+    private fun drafts(value: String): com.valoser.futacha.shared.classic.StoredEdit =
+        { stored -> com.valoser.futacha.shared.classic.StoredRewrite.from(readFutaberDrafts(stored), value) }
 
     @Test
     fun readWholeOrNot() {
-        assertTrue(futaberDraftsReadWhole(null))
-        assertTrue(futaberDraftsReadWhole("[]"))
-        assertFalse(futaberDraftsReadWhole(cut))
-        assertFalse(futaberDraftsReadWhole("""[{"key":"a"},{"key":"b","updatedAt":"x"}]"""))
-        assertFalse(futaberStoredListUnreadable(FutaberPreferenceKeys.DRAFTS, """[{"key":"a"}]"""))
-        assertTrue(futaberStoredListUnreadable(FutaberPreferenceKeys.DRAFTS, cut))
+        val whole = com.valoser.futacha.shared.classic.StoredListRead.Whole::class
+        assertTrue(whole.isInstance(readFutaberDrafts(null)))
+        assertTrue(whole.isInstance(readFutaberDrafts("[]")))
+        assertEquals(com.valoser.futacha.shared.classic.StoredListRead.Unreadable, readFutaberDrafts("""[{"key":"a"""))
+        assertFalse(whole.isInstance(readFutaberDrafts(cut)))
+        assertFalse(whole.isInstance(readFutaberDrafts("""[{"key":"a"},{"key":"b","updatedAt":"x"}]""")))
+        assertTrue(whole.isInstance(readFutaberDrafts("""[{"key":"a"}]""")))
 
         val pasteboard = """[{"id":"1","text":"残る"},{}]"""
         assertEquals(listOf("1"), decodeFutaberPasteboard(pasteboard).map { it.id })
-        assertFalse(futaberPasteboardReadsWhole(pasteboard))
-        assertTrue(futaberPasteboardReadsWhole("""[{"id":"1","text":"残る"}]"""))
+        assertFalse(whole.isInstance(readFutaberPasteboard(pasteboard)))
+        assertTrue(whole.isInstance(readFutaberPasteboard("""[{"id":"1","text":"残る"}]""")))
     }
 
     @Test
@@ -51,19 +59,66 @@ class UnreadableStoredListKeptAsideTest {
             val edit = futaberEditPreferenceThenAction(services, {}, Mutex(), emptyMap(), { _, _ -> }, this)
             store.savePreference(FutaberPreferenceKeys.DRAFTS, cut)
             val saved = CompletableDeferred<Unit>()
-            edit(FutaberPreferenceKeys.DRAFTS, { encodeFutaberDrafts(listOf(FutaberDraft("r:b:9", comment = "新しい"))) }, { saved.complete(Unit) }) {}
-            saved.await()
+            edit(FutaberPreferenceKeys.DRAFTS, drafts(encodeFutaberDrafts(listOf(FutaberDraft("r:b:9", comment = "新しい")))), { saved.complete(Unit) }) {}
+            kotlinx.coroutines.withTimeout(WAIT_MILLIS) { saved.await() }
             assertEquals(cut, store.loadPreference(FutaberPreferenceKeys.DRAFTS + ".unreadable"))
             assertEquals(listOf("r:b:9"), decodeFutaberDrafts(store.loadPreference(FutaberPreferenceKeys.DRAFTS)).map { it.key })
 
             // A later change of drafts that read does not replace what was kept.
             val again = CompletableDeferred<Unit>()
-            edit(FutaberPreferenceKeys.DRAFTS, { "[]" }, { again.complete(Unit) }) {}
-            again.await()
+            edit(FutaberPreferenceKeys.DRAFTS, drafts("[]"), { again.complete(Unit) }) {}
+            kotlinx.coroutines.withTimeout(WAIT_MILLIS) { again.await() }
             assertEquals(cut, store.loadPreference(FutaberPreferenceKeys.DRAFTS + ".unreadable"))
         } finally {
             store.close()
             root.deleteRecursively()
+        }
+    }
+
+    /**
+     * The inputs the separate check took for whole (drafts past the count, a repeated key with other content; the
+     * pasteboard past its count, a repeated id), changed through the real edits of the screen: the value as it was stored
+     * is kept aside whole, so every row can be recovered, and the new value is written.
+     */
+    @Test
+    fun rowsPastTheCountOrRepeatedAreKeptAsideByTheRealEdits() = runBlocking<Unit> {
+        fun draft(i: Int, comment: String = "下書き$i") = """{"key":"r:b:$i","comment":"$comment"}"""
+        fun row(i: Int, text: String = "行$i") = """{"id":"$i","text":"$text"}"""
+        val cases = listOf(
+            FutaberPreferenceKeys.DRAFTS to (1..FUTABER_DRAFT_MAX_COUNT + 1).joinToString(",", "[", "]") { draft(it) },
+            FutaberPreferenceKeys.DRAFTS to listOf(draft(1), draft(1, "同じ鍵の別の本文")).joinToString(",", "[", "]"),
+            FutaberPreferenceKeys.PASTEBOARD to (1..FUTABER_PASTEBOARD_MAX_ITEMS + 1).joinToString(",", "[", "]") { row(it) },
+            FutaberPreferenceKeys.PASTEBOARD to listOf(row(1), row(1, "同じ番号の別の文")).joinToString(",", "[", "]"),
+        )
+        cases.forEach { (key, original) ->
+            val root = Files.createTempDirectory("futacha-aside-real").toFile()
+            val store = androidCompatibilityStore(JvmFileSystem(root)).also { it.initialize() }
+            try {
+                store.savePreference(key, original)
+                val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, Mutex(), emptyMap(), { _, _ -> }, this)
+                val saved = CompletableDeferred<Unit>()
+                if (key == FutaberPreferenceKeys.DRAFTS) {
+                    futaberEditDrafts(edit, onDropped = {}, onNotSaved = { saved.completeExceptionally(AssertionError("not saved")) }) { drafts ->
+                        futaberUpsertDraft(drafts, FutaberDraft("r:b:new", comment = "新しい下書き"))
+                    }
+                    // futaberEditDrafts tells only a failure; the write is seen in the store.
+                    kotlinx.coroutines.withTimeout(5_000) {
+                        while (decodeFutaberDrafts(store.loadPreference(key)).none { it.key == "r:b:new" }) kotlinx.coroutines.delay(10)
+                    }
+                    saved.complete(Unit)
+                } else {
+                    val editPasteboard = futaberEditPasteboardAction({ k, change, after, notSaved -> edit(k, change, { after(); saved.complete(Unit) }, notSaved) }, null, FutaberPasteboardFiles())
+                    editPasteboard({ items -> listOf(FutaberPasteItem(id = "new", text = "新しい行")) + items }) {
+                        saved.completeExceptionally(AssertionError("not saved"))
+                    }
+                }
+                kotlinx.coroutines.withTimeout(WAIT_MILLIS) { saved.await() }
+                val kept = com.valoser.futacha.shared.classic.classicUnreadableAsideKeys(key).mapNotNull { store.loadPreference(it) }
+                assertEquals(listOf(original), kept, "$key: ${original.take(60)}")
+            } finally {
+                store.close()
+                root.deleteRecursively()
+            }
         }
     }
 
@@ -75,8 +130,8 @@ class UnreadableStoredListKeptAsideTest {
             val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, Mutex(), emptyMap(), { _, _ -> }, this)
             val notSaved = CompletableDeferred<Unit>()
             // Longer than one setting may hold: the store refuses it.
-            edit(FutaberPreferenceKeys.PASTEBOARD, { "x".repeat(30_000) }, {}) { notSaved.complete(Unit) }
-            notSaved.await()
+            edit(FutaberPreferenceKeys.PASTEBOARD, { com.valoser.futacha.shared.classic.StoredRewrite.replacing("x".repeat(30_000)) }, {}) { notSaved.complete(Unit) }
+            kotlinx.coroutines.withTimeout(WAIT_MILLIS) { notSaved.await() }
         } finally {
             store.close()
             root.deleteRecursively()
@@ -92,8 +147,8 @@ class UnreadableStoredListKeptAsideTest {
             val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, Mutex(), emptyMap(), { _, _ -> }, this)
             suspend fun change(value: String) {
                 val saved = CompletableDeferred<Unit>()
-                edit(FutaberPreferenceKeys.DRAFTS, { value }, { saved.complete(Unit) }) { saved.completeExceptionally(IllegalStateException("not saved")) }
-                saved.await()
+                edit(FutaberPreferenceKeys.DRAFTS, drafts(value), { saved.complete(Unit) }) { saved.completeExceptionally(IllegalStateException("not saved")) }
+                kotlinx.coroutines.withTimeout(WAIT_MILLIS) { saved.await() }
             }
             val first = cut
             val second = """[{"key":"r:b:7","comment":"別","attachmentLocator":"x/b"},{"""
@@ -129,8 +184,8 @@ class UnreadableStoredListKeptAsideTest {
             var told: String? = null
             val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), { told = it }, Mutex(), emptyMap(), { _, _ -> }, this)
             val notSaved = CompletableDeferred<Unit>()
-            edit(FutaberPreferenceKeys.DRAFTS, { "[]" }, {}) { notSaved.complete(Unit) }
-            notSaved.await()
+            edit(FutaberPreferenceKeys.DRAFTS, drafts("[]"), {}) { notSaved.complete(Unit) }
+            kotlinx.coroutines.withTimeout(WAIT_MILLIS) { notSaved.await() }
             // Told why (not "check the free space": the device is not full) and where to look.
             assertEquals(FUTABER_UNREADABLE_ASIDE_FULL_NOTICE, told)
             assertEquals(cut, store.loadPreference(FutaberPreferenceKeys.DRAFTS))
@@ -154,8 +209,8 @@ class UnreadableStoredListKeptAsideTest {
             assertEquals("dark", store.loadPreference(FutaberPreferenceKeys.THEME))
             assertTrue(com.valoser.futacha.shared.classic.classicUnreadableAsideValues(store::loadPreference).isEmpty())
             val saved = CompletableDeferred<Unit>()
-            edit(FutaberPreferenceKeys.DRAFTS, { "[]" }, { saved.complete(Unit) }) { saved.completeExceptionally(AssertionError("not saved")) }
-            saved.await()
+            edit(FutaberPreferenceKeys.DRAFTS, drafts("[]"), { saved.complete(Unit) }) { saved.completeExceptionally(AssertionError("not saved")) }
+            kotlinx.coroutines.withTimeout(WAIT_MILLIS) { saved.await() }
             assertEquals("[]", store.loadPreference(FutaberPreferenceKeys.DRAFTS))
             assertEquals(cut, store.loadPreference(FutaberPreferenceKeys.DRAFTS + ".unreadable"))
         } finally {
@@ -180,8 +235,8 @@ class UnreadableStoredListKeptAsideTest {
         val stored = mutableMapOf(FtutterKeys.DRAFTS to """{"res:a":{"comment":"残る"},"res:b":{"comm""")
         val done = CompletableDeferred<Unit>()
         val writer = FtutterPreferenceWriter(this, { stored[it] }, { k, v -> stored[k] = v; if (k == FtutterKeys.DRAFTS) done.complete(Unit) }, { _, _ -> })
-        writer.edit(FtutterKeys.DRAFTS) { """{"res:c":{"comment":"新しい"}}""" }
-        done.await()
+        writer.edit(FtutterKeys.DRAFTS) { com.valoser.futacha.shared.classic.StoredRewrite.from(com.valoser.futacha.shared.ui.ftutter.readFtutterDrafts(it), """{"res:c":{"comment":"新しい"}}""") }
+        kotlinx.coroutines.withTimeout(WAIT_MILLIS) { done.await() }
         assertTrue(stored.getValue(FtutterKeys.DRAFTS + ".unreadable").startsWith("""{"res:a""""))
         assertEquals(setOf("res:c"), parseFtutterDrafts(stored[FtutterKeys.DRAFTS]).keys)
     }

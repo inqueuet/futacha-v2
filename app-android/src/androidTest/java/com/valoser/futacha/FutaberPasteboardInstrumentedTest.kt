@@ -59,9 +59,8 @@ class FutaberPasteboardInstrumentedTest {
         val store = app.experienceProfileStore
         val current = store.readActiveProfile()
         if (current == target) return
-        store.readJournal()?.let(store::completeSwitch)
-        val journal = store.beginSwitch(current, target)
-        store.completeSwitch(store.persistRequestedProfile(journal))
+        kotlinx.coroutines.runBlocking { store.readJournal()?.let { store.completeSwitch(it) } }
+        kotlinx.coroutines.runBlocking { store.completeSwitch(store.persistRequestedProfile(store.beginSwitch(current, target))) }
     }
 
     private fun waitForTag(tag: String, timeoutMillis: Long = 20_000) {

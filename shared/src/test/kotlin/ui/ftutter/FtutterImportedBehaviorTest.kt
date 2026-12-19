@@ -100,14 +100,14 @@ class FtutterImportedBehaviorTest {
     @Test fun importedCookiesPersistAcrossReopenAndAreNeverSentOutsideFutaba() = runBlocking {
         val fs = InMemoryFileSystem()
         val storage = PersistentCookieStorage(fs)
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         assertEquals(2, ftutterImportCookies(repository, "ptmt=migration-check; session=local-check"))
         assertEquals(setOf("ptmt", "session"), repository.getCookiesFor("https://img.2chan.net/b/").map { it.name }.toSet())
         assertTrue(repository.getCookiesFor("https://example.com/").isEmpty())
         storage.close()
         val reopened = PersistentCookieStorage(fs)
         try {
-            assertEquals("migration-check", CookieRepository(reopened).getCookiesFor("http://may.2chan.net/b/").single { it.name == "ptmt" }.value)
+            assertEquals("migration-check", CookieRepository(reopened, com.valoser.futacha.shared.repository.NoWebViewCookies).getCookiesFor("http://may.2chan.net/b/").single { it.name == "ptmt" }.value)
         } finally { reopened.close() }
     }
 }

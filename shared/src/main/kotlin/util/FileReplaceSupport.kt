@@ -20,6 +20,11 @@ import kotlin.time.Clock
  * into the name. A failure, a cancellation or a killed process at any point
  * leaves the old file or the complete new one (a killed one is finished at the
  * next start). Returns the relative path that holds the new content.
+ *
+ * There, a second replace of a file whose replace is under way in this process is refused at once ([asTheOneReplaceOf]),
+ * and each replace first finishes what a killed replace of the file left; when that is not settled, the save fails
+ * before writing anything (it used to go on, and the killed save's whole file, still recorded, was read and later named
+ * in place of this one).
  */
 suspend fun FileSystem.writeByteStreamReplacing(
     base: SaveLocation,
@@ -42,9 +47,13 @@ suspend fun FileSystem.writeByteStreamReplacing(
             throw failure
         }
         relativePath
-    } else {
+    } else asTheOneReplaceOf(base, relativePath) {
         // A replace of this file a killed process left is finished first, so its new file is not left behind.
-        finishInterruptedWrites(base, relativePath)
+        when (val earlier = finishEarlierWritesOf(base, relativePath)) {
+            EarlierWrites.Settled -> Unit
+            is EarlierWrites.Unsettled ->
+                throw java.io.IOException("An earlier save of $relativePath is not finished yet (${earlier.why})", earlier.cause)
+        }
         val now = Clock.System.now().toEpochMilliseconds()
         val own = siblingSavedFilePath(
             relativePath,
@@ -73,7 +82,7 @@ suspend fun FileSystem.writeByteStreamReplacing(
             }
             // From the commit on, the replace runs to its end, also when the save is cancelled: a cancel left it to the
             // next start, which then put in the new file the caller had been told was not saved (CombinedFaultSweepTest).
-            withContext(NonCancellable) { publishReplacement(base, relativePath, journal) }
+            withContext(NonCancellable) { publishReplacement(base, relativePath, journal, Publisher.TheSave) }
         }
     }
 }
@@ -85,11 +94,28 @@ suspend fun FileSystem.writeByteStreamReplacing(
  * (`<stem>-YYYYMMDD-HHMMSS-w<random>.<ext>`), the earlier file and theirs left as they are. Once the earlier file is
  * gone, a rename or copy that fails leaves the new file recorded (read in place of the name, given the name by the next
  * start) and the save fails: a dated name would leave the usual one empty for the readers. Returns where it is. Also
- * how the next start finishes a replace a killed process left (see [finishInterruptedWrites]).
+ * how the next start finishes a replace a killed process left (see [finishInterruptedWrites]); [publisher] says which.
  */
-internal suspend fun FileSystem.publishReplacement(base: SaveLocation, target: String, journal: WriteJournal): String {
+internal suspend fun FileSystem.publishReplacement(
+    base: SaveLocation,
+    target: String,
+    journal: WriteJournal,
+    publisher: Publisher,
+): String {
     val own = journal.entry.own
-    if (!journal.entry.earlierRemoved) {
+    if (!journal.entry.earlierRemoved && publisher == Publisher.ALaterStart) {
+        // Whatever is under the name now may be anyone's: another app may have made or edited it while this process was
+        // dead, and its bytes, size or identity prove nothing. It is never removed; the new file takes the name only
+        // while it is free (it used to remove the file there as the earlier one, another app's too).
+        when (val there = presence(base, target)) {
+            FilePresence.Missing -> Unit
+            FilePresence.Exists -> {
+                Logger.w("FileReplace", "Kept the file under $target; the new one finished at this start goes beside it")
+                return publishUnderDatedName(base, target, journal)
+            }
+            is FilePresence.Unknown -> throw java.io.IOException("Could not tell whether $target is there", there.cause)
+        }
+    } else if (!journal.entry.earlierRemoved) {
         // Said first: a start that finishes this write after the removal must not take another app's later file for
         // the earlier one (SaveInterferenceSweepTest, SaveFaultSweepTest).
         updateWrite(journal, journal.entry.copy(earlierRemoved = true))
@@ -119,6 +145,15 @@ internal suspend fun FileSystem.publishReplacement(base: SaveLocation, target: S
         // Only a storage that cannot rename has its file copied into the name.
         RenameOutcome.Unsupported -> copyInto(base, target, journal) ?: publishUnderDatedName(base, target, journal)
     }
+}
+
+/** Who gives a whole new file its name ([publishReplacement]). */
+internal enum class Publisher {
+    /** The save itself, which saw the earlier file when it began: it removes it, then names the new one. */
+    TheSave,
+
+    /** A start finishing a replace a killed process left: it removes nothing under the name. */
+    ALaterStart,
 }
 
 /**
@@ -253,7 +288,8 @@ internal fun isStalePartialFile(candidate: String, fileName: String, nowEpochMil
 private suspend fun FileSystem.sweepStalePartialFiles(base: SaveLocation, relativePath: String, nowEpochMillis: Long) {
     val fileName = relativePath.substringAfterLast('/')
     val parent = relativePath.substringBeforeLast('/', missingDelimiterValue = "")
-    val stale = runSuspendCatchingPreservingCancellation { listFiles(base, parent) }.getOrNull().orEmpty()
+    // A sweep: a folder that cannot be listed leaves its leftovers for the next save.
+    val stale = listFilesOrNothing(base, parent)
         .map { it.trim().trimEnd('/').substringAfterLast('/') }
         .filter { isStalePartialFile(it, fileName, nowEpochMillis) }
         .take(16)

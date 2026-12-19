@@ -33,11 +33,18 @@ object IncomingSharedAttachment {
     fun withdrawAfterFailedShare(): Boolean = state.getAndUpdate { null } != null
 
     /**
-     * Takes in one share and returns the message to show. The earlier picture is taken back as soon as the new share
-     * starts loading (audit 2026-12-08 G18: it could still be attached while a slow share loaded, then the new one
-     * replaced it); [allowed] and [read] run after that.
+     * Takes in one share and returns the message to show. Nothing happens until the app is shown unlocked
+     * ([untilShownUnlocked]): a share that came under the lock is not read, nor does it take back the picture offered
+     * before, until the person unlocked (a newer share meanwhile cancels the waiting one). Then the earlier picture is
+     * taken back as soon as the new share starts loading (audit 2026-12-08 G18: it could still be attached while a slow
+     * share loaded, then the new one replaced it); [allowed] and [read] run after that.
      */
-    suspend fun receive(allowed: suspend () -> Boolean, read: suspend () -> ImageData?): String {
+    suspend fun receive(
+        untilShownUnlocked: suspend () -> Unit,
+        allowed: suspend () -> Boolean,
+        read: suspend () -> ImageData?,
+    ): String {
+        untilShownUnlocked()
         val withdrew = withdrawAfterFailedShare()
         if (!allowed()) return failedShareMessage(SHARE_NOT_MEDIA_MESSAGE, withdrew)
         val image = read() ?: return failedShareMessage(SHARE_UNREADABLE_MESSAGE, withdrew)

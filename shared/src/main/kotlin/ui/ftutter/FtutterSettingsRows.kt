@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -288,7 +289,8 @@ internal fun ftutterSliderNudge(value: Double, min: Double, max: Double, step: D
 @Composable
 internal fun FtutterColorSetting(label: String, name: String, shown: Color, save: (String, String) -> Unit) {
     val colors = LocalFtutterColors.current
-    var open by remember { mutableStateOf(false) }
+    // The picker stays open across the screen being made again (the colour being chosen is kept inside it).
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val key = FtutterKeys.colorOverride(name)
     Row(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("ftutter-color-$name"),
         verticalAlignment = Alignment.CenterVertically) {
@@ -307,7 +309,7 @@ internal fun FtutterColorSetting(label: String, name: String, shown: Color, save
 @Composable
 internal fun FtutterMainColorSetting(current: Long, save: (String, String) -> Unit) {
     val colors = LocalFtutterColors.current
-    var open by remember { mutableStateOf(false) }
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("ftutter-setting-main-color"),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -335,9 +337,10 @@ internal fun FtutterMainColorCircles(current: Long, size: Int, columns: Int = 4,
         FTUTTER_SEED_COLORS.toList().chunked(columns).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { argb ->
-                    // 原作は選ばれた色に印を付けない。読み上げのために「選択中」だけ伝える。
+                    // 原作は選ばれた色に印を付けない。読み上げのために色の値と「選択中」を伝える（前は値が無く、どれも同じに聞こえた）。
                     Box(
                         Modifier.size(size.dp).background(Color(argb.toInt()), CircleShape).clickable { onPick(argb) }
+                            .semantics { contentDescription = "メインカラー ${ftutterColorText(argb)}" }
                             .androidxSemanticsSelected(argb == current)
                             .testTag("ftutter-main-color-${argb.toString(16)}")
                     )

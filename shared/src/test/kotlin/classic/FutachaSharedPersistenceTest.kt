@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
 import com.valoser.futacha.shared.model.*
@@ -221,19 +222,19 @@ class FutachaSharedPersistenceTest {
             val now = System.currentTimeMillis()
             val tab = ClassicTab(compatTabKey(url), url, url, "b", "板", "300", "スレ", insertedAtEpochMillis = now,
                 contentUpdatedAtEpochMillis = now)
-            assertFalse(store.updateTabIfPresent(tab.key) { it.copy(replyCount = 5) })
+            assertFalse(store.updateTabIfPresent(tab.key) { it.copy(replyCount = 5) }.isWritten())
             assertTrue(store.tabs.first().isEmpty())
 
             store.openTab(tab)
             store.updateScrollAnchor(tab.key, ScrollAnchor(postNo = "310", offsetPx = 12))
             assertTrue(store.updateTabIfPresent(tab.key) {
                 it.copy(replyCount = 5, key = "other", scrollAnchor = ScrollAnchor())
-            })
+            }.isWritten())
             val stored = store.tabs.first().single()
             assertEquals(tab.key, stored.key)
             assertEquals(5, stored.replyCount)
             assertEquals("310", stored.scrollAnchor.postNo)
-            assertFalse(store.updateTabIfPresent(tab.key) { null })
+            assertFalse(store.updateTabIfPresent(tab.key) { null }.isWritten())
         } finally { store.close(); root.deleteRecursively() }
     }
 
@@ -250,7 +251,7 @@ class FutachaSharedPersistenceTest {
             }
             // A captive portal or a stalled server: the probe never answers.
             val repository = object : BoardRepository by FakeBoardRepository() {
-                override suspend fun probeThreadGone(threadUrl: String): Boolean = awaitCancellation()
+                override suspend fun probeThread(threadUrl: String): ThreadPresence = awaitCancellation()
             }
 
             val result = withTimeout(5_000L) {
@@ -276,7 +277,7 @@ class FutachaSharedPersistenceTest {
                 compatBoardKey(url), "板", "1", "スレ", insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L))
             val repository = object : BoardRepository by FakeBoardRepository() {
                 override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> = awaitCancellation()
-                override suspend fun probeThreadGone(threadUrl: String): Boolean = awaitCancellation()
+                override suspend fun probeThread(threadUrl: String): ThreadPresence = awaitCancellation()
             }
 
             val result = withTimeout(3_000L) {
@@ -315,7 +316,7 @@ class FutachaSharedPersistenceTest {
             val tab = ClassicTab(compatTabKey(url), url, url, "b", "板", "1", "スレ", insertedAtEpochMillis = 1L,
                 contentUpdatedAtEpochMillis = 1L)
             store.openTab(tab)
-            assertTrue(store.saveThreadSnapshot(ClassicThreadSnapshot(tabKey = tab.key, revision = 1L,
+            assertTrue(store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey = tab.key, revision = 1L,
                 fetchedAtEpochMillis = 1L,
                 posts = listOf(ClassicPostSnapshot(position = 0, postNo = "1", timestamp = "", messageHtml = "x".repeat(2_000))))))
             val usageBefore = store.threadSnapshotCacheUsageBytes()

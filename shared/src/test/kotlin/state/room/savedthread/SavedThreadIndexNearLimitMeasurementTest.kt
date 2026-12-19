@@ -59,7 +59,7 @@ class SavedThreadIndexNearLimitMeasurementTest {
         repository.loadIndex()
         val adds = (1..OPERATIONS + WARM_UP).map { step ->
             val started = System.nanoTime()
-            repository.addThreadToIndex(thread(100_000 + step, savedAt = 2_000_000L + step)).getOrThrow()
+            repository.addThreadToIndex(thread(100_000 + step, savedAt = 2_000_000L + step), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             (System.nanoTime() - started) / 1e6
         }.drop(WARM_UP)
         val deletes = (1..OPERATIONS + WARM_UP).map { step ->

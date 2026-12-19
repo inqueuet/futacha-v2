@@ -36,7 +36,7 @@ class CompatOpeningScrollInstrumentedTest {
             store.savePreference("compat.design.designTabSelectorOpened", "ON")
             for (tab in listOf(b, a)) {
                 store.openTab(tab)
-                store.saveThreadSnapshot(ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..120).map { n ->
+                store.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tab.key, 1, 1, posts = (1..120).map { n ->
                     ClassicPostSnapshot(n - 1, "$n", timestamp = "", messageHtml = "${tab.threadNo}-body-$n<br>local line<br>local line")
                 }))
             }

@@ -595,7 +595,7 @@ internal fun parseRfc1123Millis(text: String?): Long? {
     return ((days * 24L + hour) * 60L + minute - offsetMinutes) * 60_000L + second * 1000L
 }
 
-private val RFC1123_REGEX = Regex("""(?:[A-Za-z]{3},\s*)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([+-]\d{4}|GMT|UT|Z)?""")
+private val RFC1123_REGEX = Regex("""(?:[A-Za-z]{3},\p{IsWhite_Space}*)?(\p{Nd}{1,2})\p{IsWhite_Space}+([A-Za-z]{3})\p{IsWhite_Space}+(\p{Nd}{4})\p{IsWhite_Space}+(\p{Nd}{1,2}):(\p{Nd}{2})(?::(\p{Nd}{2}))?\p{IsWhite_Space}*([+-]\p{Nd}{4}|GMT|UT|Z)?""")
 private val RFC1123_MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 // ---------------------------------------------------------------------------------------------------

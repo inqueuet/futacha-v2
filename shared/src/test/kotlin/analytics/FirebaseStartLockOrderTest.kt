@@ -9,6 +9,7 @@ import com.google.firebase.remoteconfig.RemoteConfigComponent
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -36,8 +37,21 @@ class FirebaseStartLockOrderTest {
         .setProjectId("test-only")
         .build()
 
+    private val handlerBefore = Thread.getDefaultUncaughtExceptionHandler()
+
+    /**
+     * Crashlytics, started with Firebase, wraps the default handler of uncaught errors and, with none under it, ends the
+     * process. Under Robolectric, Analytics' own thread (Play services' measurement) then fails with a VerifyError, and
+     * the test JVM ended: every class after this one went unrun (the full unit run stopped at about 330 classes from
+     * 2026-12-13). A handler that only prints goes under Crashlytics' for this test, and the one before comes back after.
+     */
+    @BeforeTest fun printUncaughtErrorsOfFirebasesThreads() {
+        Thread.setDefaultUncaughtExceptionHandler { thread, error -> System.err.println("Uncaught in ${thread.name}: $error") }
+    }
+
     @AfterTest fun deleteTheApps() {
         FirebaseApp.getApps(app).forEach { runCatching { it.delete() } }
+        Thread.setDefaultUncaughtExceptionHandler(handlerBefore)
     }
 
     @Test

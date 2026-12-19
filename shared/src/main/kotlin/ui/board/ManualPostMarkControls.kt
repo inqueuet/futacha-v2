@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.EndsAfter
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.layout.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,14 +37,10 @@ internal fun ManualPostMarkActions(postNo: String, context: PostMarkContext? = L
     // The "old marks were removed" notice is information, not a failure: shown in the body colour and gone after a
     // few seconds (re-audit L47: it was red and stayed until the next press). A failure keeps the error colour.
     var failure by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
+    val noticeState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    var notice by noticeState
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(notice) {
-        if (notice != null) {
-            delay(MANUAL_POST_MARK_NOTICE_MILLIS)
-            notice = null
-        }
-    }
+    with(noticeState) { EndsAfter { MANUAL_POST_MARK_NOTICE_MILLIS } }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
         TextButton(enabled = !busy, onClick = { busy = true; failure = null; notice = null; scope.launch {
             try { notice = manualPostMarksDroppedNotice(setManualPostMark(context.store, context.threadUrl, postNo, !marked)) }
@@ -79,7 +77,7 @@ internal fun ManualPostMarkDialog(context: PostMarkContext, currentPostNo: Strin
             if (posts.isEmpty()) Text("この表示にマークしたレスはありません")
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
                 items(posts, key = { it.first }) { (no, body) ->
-                    TextButton(onClick = { jump(no) }) { Text("★ No.$no  ${body.toCompatPlainText().take(100)}", maxLines = 3) }
+                    TextButton(onClick = { jump(no) }) { Text("★ No.$no  ${body.toCompatPlainText().cutText(100)}", maxLines = 3) }
                 }
             }
         }

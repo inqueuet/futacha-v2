@@ -50,7 +50,7 @@ class MixCatalogSessionTest {
         old.complete.complete(Unit)
         runCurrent()
         assertEquals(newest.token, session.state.value.result?.generation)
-        val hash = boards.joinToString("|") { it.url }.hashCode()
+        val hash = boards.map { it.url }
         assertNull(cache.get(MixCacheKey("mix-test", MixOrderKind.ALTERNATE, hash)))
         assertEquals(newest.token, cache.get(MixCacheKey("mix-test", MixOrderKind.NEW, hash))?.generation)
         assertFalse(session.state.value.running)

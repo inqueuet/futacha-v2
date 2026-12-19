@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.classic.ClassicThreadNgRuleIndex
 import com.valoser.futacha.shared.classic.buildCompatThreadNgRuleIndex
@@ -101,7 +103,7 @@ private fun futaberNgPostMatchesLists(post: Post, headers: List<String>, words: 
         if (headers.any { headerText.contains(it) }) return true
     }
     if (words.isNotEmpty()) {
-        val bodyText = canonicalThreadSearchText(messageHtmlToPlainText(post.messageHtml).lowercase())
+        val bodyText = canonicalThreadSearchText(messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)).lowercase())
         if (words.any { bodyText.contains(it) }) return true
     }
     return false

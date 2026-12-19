@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.BoundedSavedNullableText
+import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -120,10 +122,10 @@ internal fun NgManagementSheet(
             section = allowedSections.first()
         }
     }
-    var input by rememberSaveable(section) { mutableStateOf("") }
+    var input by rememberSaveable(section, stateSaver = BoundedSavedText) { mutableStateOf("") }
     // Saved with the input so a configuration change (rotation) re-runs this
     // effect without overwriting what the user typed.
-    var appliedInputKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var appliedInputKey by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     LaunchedEffect(section, initialInput) {
         val prefill = when (section) {
             NgManagementSection.Header -> if (includeHeaderSection) {

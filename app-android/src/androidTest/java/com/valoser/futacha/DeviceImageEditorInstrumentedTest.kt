@@ -84,6 +84,11 @@ class DeviceImageEditorInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("image-editor-export").fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(10_000) { runCatching { rule.onNodeWithTag("image-editor-export").assertIsEnabled(); true }.getOrDefault(false) }
     }
+    /** The node with [tag] once the image on screen is drawn from the edits made so far (the confirm and the save wait for it). */
+    private fun shown(tag: String): SemanticsNodeInteraction {
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("image-editor-shown-older").fetchSemanticsNodes().isEmpty() }
+        return rule.onNodeWithTag(tag)
+    }
     private fun prepareModels(transfer: suspend (okio.BufferedSink, ByteArray) -> Unit = { sink, bytes -> sink.write(bytes); Unit }) {
         val data = InferenceFixtures.detector()
         val hash = data.toByteString().sha256().hex()
@@ -110,11 +115,11 @@ class DeviceImageEditorInstrumentedTest {
         rule.onNodeWithTag("image-editor-detect").performScrollTo().performClick()
         rule.onNodeWithTag("image-detection-start").performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("image-editor-confirm-review").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("image-editor-export").assertIsNotEnabled()
+        shown("image-editor-export").assertIsNotEnabled()
         rule.onNodeWithText("1: 男性器候補").assertExists()
         rule.onNodeWithText("2: 女性器候補").assertExists()
-        rule.onNodeWithTag("image-editor-confirm-review").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").assertIsEnabled()
+        shown("image-editor-confirm-review").performScrollTo().performClick()
+        shown("image-editor-export").assertIsEnabled()
         // performScrollTo on a chip only scrolls its nearest (horizontal) row.
         // First reveal the entire row in the editor's vertical controls panel.
         rule.onNodeWithTag("image-editor-region-2").onParent().performScrollTo()
@@ -122,9 +127,9 @@ class DeviceImageEditorInstrumentedTest {
         rule.onNodeWithTag("image-editor-region-2").assertIsSelected()
         rule.onNodeWithTag("image-editor-black").performScrollTo().performClick()
         rule.onNodeWithTag("image-editor-black").assertIsSelected()
-        rule.onNodeWithTag("image-editor-export").assertIsNotEnabled()
-        rule.onNodeWithTag("image-editor-confirm-review").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").performClick()
+        shown("image-editor-export").assertIsNotEnabled()
+        shown("image-editor-confirm-review").performScrollTo().performClick()
+        shown("image-editor-export").performClick()
         rule.waitUntil(10_000) { output.get() != null }
         val saved = output.get()!!.bytes
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(saved, 0, saved.size)
@@ -201,7 +206,7 @@ class DeviceImageEditorInstrumentedTest {
         rule.onNodeWithTag("image-editor-add-region").performScrollTo().performClick()
         rule.onNodeWithTag("image-editor-black").performScrollTo().performClick()
         rule.onNodeWithTag("image-editor-undo").assertIsEnabled()
-        rule.onNodeWithTag("image-editor-export").performClick()
+        shown("image-editor-export").performClick()
         rule.waitUntil(10_000) { output.get() != null }
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(output.get()!!.bytes,0,output.get()!!.bytes.size)
         assertEquals(80, bitmap.width); assertEquals(48,bitmap.height)
@@ -216,7 +221,7 @@ class DeviceImageEditorInstrumentedTest {
         rule.onNodeWithTag("image-editor-canvas").performTouchInput { click(center) }
         rule.onNodeWithTag("image-editor-undo").assertIsEnabled().performClick()
         rule.onNodeWithTag("image-editor-undo").assertIsNotEnabled()
-        rule.onNodeWithTag("image-editor-export").performClick()
+        shown("image-editor-export").performClick()
         rule.waitUntil(10_000) { output.get() != null }
         val result = output.get()!!
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(result.bytes,0,result.bytes.size)
@@ -246,7 +251,7 @@ class DeviceImageEditorInstrumentedTest {
         rule.onNodeWithTag("image-editor-black").performScrollTo().performClick()
         rule.onNodeWithTag("image-editor-zoom-reset").performClick()
         rule.onNodeWithTag("image-editor-zoom-level").assertTextEquals("表示 100％")
-        rule.onNodeWithTag("image-editor-export").performClick()
+        shown("image-editor-export").performClick()
         rule.waitUntil(10_000) { output.get() != null }
         val result = output.get()!!
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(result.bytes, 0, result.bytes.size)
@@ -282,18 +287,18 @@ class DeviceImageEditorInstrumentedTest {
         runBlocking { for ((id, bytes) in data) models!!.import(id, gate.permit(MediaFeature.IMAGE_EDITOR)!!) { okio.Buffer().write(bytes) } }
         rule.onNodeWithTag("image-contour-extract").performScrollTo().performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("image-editor-confirm-review").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("image-editor-export").assertIsNotEnabled()
-        rule.onNodeWithTag("image-editor-confirm-review").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").assertIsEnabled()
+        shown("image-editor-export").assertIsNotEnabled()
+        shown("image-editor-confirm-review").performScrollTo().performClick()
+        shown("image-editor-export").assertIsEnabled()
         rule.onNodeWithTag("image-contour-tool-erase").performScrollTo().performClick()
         rule.onNodeWithTag("image-contour-brush").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(.2f) }
         rule.onNodeWithTag("image-editor-canvas").performTouchInput { click(center) }
-        rule.onNodeWithTag("image-editor-export").assertIsNotEnabled()
+        shown("image-editor-export").assertIsNotEnabled()
         rule.onNodeWithTag("image-editor-undo").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").assertIsEnabled()
+        shown("image-editor-export").assertIsEnabled()
         rule.onNodeWithTag("image-editor-canvas").performTouchInput { click(center) }
-        rule.onNodeWithTag("image-editor-confirm-review").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").performClick()
+        shown("image-editor-confirm-review").performScrollTo().performClick()
+        shown("image-editor-export").performClick()
         rule.waitUntil(10_000) { output.get() != null }
         val result = output.get()!!
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(result.bytes, 0, result.bytes.size)
@@ -310,13 +315,13 @@ class DeviceImageEditorInstrumentedTest {
         rule.onNodeWithText("輪郭に沿って配置する").performScrollTo().assertIsOff().performClick()
         rule.onNodeWithTag("image-detection-start").performClick()
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("image-editor-confirm-review").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("image-editor-export").assertIsNotEnabled()
+        shown("image-editor-export").assertIsNotEnabled()
         rule.onNodeWithTag("image-editor-region-2").onParent().performScrollTo()
         rule.onNodeWithTag("image-editor-region-2").performScrollTo().performClick()
         rule.onNodeWithTag("image-contour-margin").assertExists()
         rule.onNodeWithTag("image-editor-black").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-confirm-review").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").performClick()
+        shown("image-editor-confirm-review").performScrollTo().performClick()
+        shown("image-editor-export").performClick()
         rule.waitUntil(10_000) { output.get() != null }
         val result = output.get()!!
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(result.bytes, 0, result.bytes.size)
@@ -336,13 +341,13 @@ class DeviceImageEditorInstrumentedTest {
         rule.onNodeWithTag("image-contour-brush").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(.2f) }
         rule.onNodeWithTag("image-editor-canvas").performTouchInput { click(center) }
         rule.onNodeWithTag("image-contour-empty").assertExists()
-        rule.onNodeWithTag("image-editor-export").assertIsNotEnabled()
+        shown("image-editor-export").assertIsNotEnabled()
         rule.onNodeWithTag("image-contour-reset").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").assertIsEnabled()
+        shown("image-editor-export").assertIsEnabled()
         rule.onNodeWithTag("image-editor-undo").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").assertIsNotEnabled()
+        shown("image-editor-export").assertIsNotEnabled()
         rule.onNodeWithText("やり直す").performScrollTo().performClick()
-        rule.onNodeWithTag("image-editor-export").assertIsEnabled().performClick()
+        shown("image-editor-export").assertIsEnabled().performClick()
         rule.waitUntil(10_000) { output.get() != null }
     }
     @Test fun disablingEditorCancelsLateExportWithoutPublishing() {
@@ -351,7 +356,7 @@ class DeviceImageEditorInstrumentedTest {
             entered.set(true)
             try { delay(60_000); output.set(result) } finally { cancelled.set(true) }
         }
-        rule.onNodeWithTag("image-editor-export").performClick()
+        shown("image-editor-export").performClick()
         rule.waitUntil(10_000) { entered.get() }
         rule.runOnUiThread { settings.value = MediaFeatureSettings(promptDisplayEnabled = true) }
         rule.waitUntil(10_000) { cancelled.get() }
@@ -403,7 +408,7 @@ class DeviceImageEditorInstrumentedTest {
                     when { red>180&&green>180->3;red>180->0;green>180->1;else->2 }
                 }
                 assertEquals("EXIF $orientation",expected[orientation-1],actual)
-                val saved = session.export(ImageEditDocument())
+                val saved = session.exportAsShown(ImageEditDocument())
                 val savedExif = ExifInterface(saved.bytes.inputStream())
                 assertEquals(1, savedExif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
                 assertEquals(r.width, savedExif.getAttributeInt(ExifInterface.TAG_PIXEL_X_DIMENSION, 0))
@@ -424,7 +429,7 @@ class DeviceImageEditorInstrumentedTest {
             val before = source.copyOf()
             val originalTags = PreservedImageMetadata.scan(source)
             ImageEditSession.open(ImageEditInput(ImageData(source, name)), gate, loader, context).use { session ->
-                val result = session.export(ImageEditDocument(regions = listOf(EditRegion(1,
+                val result = session.exportAsShown(ImageEditDocument(regions = listOf(EditRegion(1,
                     bounds = EditBounds(0f, 0f, 1f, 1f), style = EditStyle.BLACK))))
                 assertEquals(originalTags, PreservedImageMetadata.scan(result.bytes))
                 val metadata = ImageGenerationMetadataReader().read(result.bytes.size.toLong()) { offset, count ->
@@ -453,3 +458,6 @@ class DeviceImageEditorInstrumentedTest {
         }
     }
 }
+
+/** Exports [document] as the editor does once its image is on screen (the shown pixels are the document's). */
+private suspend fun ImageEditSession.exportAsShown(document: ImageEditDocument) = export(document, document.pixels)

@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.util.staged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
@@ -57,7 +57,7 @@ class AimogeExtrasOwnerTest {
             runBlocking {
                 applyCompatPickedPictures(
                     pictures.toList().staged(), attachment, attachmentAllowed = true, isAimoge = true, boardUrl = board,
-                    setAttachment = { attachment = shows(processed(it)); true }, upload = { error("never") }, appendName = { error("never") },
+                    setAttachment = { picked -> attachment = processed(picked)?.let { SanitizedAttachment.forTest(it, madeFrom = picked) }; true }, upload = { error("never") }, appendName = { error("never") },
                     owner = owner, prepareExtra = asIs, prepareUpload = asIs
                 )
             }
@@ -148,7 +148,7 @@ class AimogeExtrasOwnerTest {
     fun thePicturesTakenWhenThePostIsSentGoEvenThoughTheFormClosesFirst() {
         showForm()
         pick(img(1), img(2), img(3))
-        val capture = compose.runOnIdle { AimogePendingExtras.captureForPost(board) }
+        val capture = compose.runOnIdle { AimogePendingExtras.captureForPost(board, attachment) }
         thread = null // the reply dialog closes on the next frame
         compose.waitForIdle()
         assertTrue(sendable().isEmpty(), "a closed form's pictures go with no other post (PST-01)")
@@ -208,7 +208,7 @@ class AimogeExtrasOwnerTest {
         attachment = shows(img(1)) // picked again: another object, not the picture the form showed
         compose.waitForIdle()
         assertTrue(sendable().isEmpty())
-        assertTrue(AimogePendingExtras.captureForPost(board).let { runBlocking { AimogePendingExtras.picturesOf(it) } }.isEmpty())
+        assertTrue(AimogePendingExtras.captureForPost(board, attachment).let { runBlocking { AimogePendingExtras.picturesOf(it) } }.isEmpty())
     }
 
     // Final audit F-5: 送信 pressed while the 2nd and 3rd were still having their location removed posted one picture
@@ -227,7 +227,7 @@ class AimogeExtrasOwnerTest {
         }
         compose.waitUntil(5_000) { attachment != null }
         compose.waitForIdle()
-        val capture = AimogePendingExtras.captureForPost(board)
+        val capture = AimogePendingExtras.captureForPost(board, attachment)
         val sent = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
             com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(capture) {
                 kotlin.coroutines.coroutineContext[com.valoser.futacha.shared.repo.aimoge.AimogeExtraPictures]?.pictures?.map { it.fileName }
@@ -247,7 +247,8 @@ class AimogeExtrasOwnerTest {
         pick(img(1), img(2), img(3))
         val shownFirst = compose.runOnIdle { attachment!! }
         AimogePendingExtras.keepWithCopyOf(shownFirst)
-        attachment = shows(shownFirst.image.copy(bytes = byteArrayOf(7)))
+        // The copy is made from the shown picture (the location strip records it, as every factory does).
+        attachment = SanitizedAttachment.forTest(shownFirst.image.copy(bytes = byteArrayOf(7)), madeFrom = shownFirst.image)
         compose.waitForIdle()
         assertEquals(listOf("p2.jpg", "p3.jpg"), sendable())
     }

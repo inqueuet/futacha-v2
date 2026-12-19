@@ -164,9 +164,8 @@ class FtutterModeInstrumentedTest {
         val store = app.experienceProfileStore
         val current = store.readActiveProfile()
         if (current == target) return
-        store.readJournal()?.let(store::completeSwitch)
-        val journal = store.beginSwitch(current, target)
-        store.completeSwitch(store.persistRequestedProfile(journal))
+        kotlinx.coroutines.runBlocking { store.readJournal()?.let { store.completeSwitch(it) } }
+        kotlinx.coroutines.runBlocking { store.completeSwitch(store.persistRequestedProfile(store.beginSwitch(current, target))) }
     }
 
     /** 目視用の画面を `Android/data/<id>/files/ftutter-shots/` に残す（試験の合否には使わない）。 */
@@ -305,7 +304,10 @@ class FtutterModeInstrumentedTest {
         rule.onNodeWithText("あぷ小を含める").assertIsDisplayed()
         rule.onNodeWithText("ZIPで保存").assertIsDisplayed()
         // Checkbox state reflects the imported four independent choices.
-        val checkboxes = rule.onAllNodes(androidx.compose.ui.test.isToggleable()).fetchSemanticsNodes()
+        // The dialog's own: the drawer's checks behind it say their state too (accessibility), and are not counted.
+        val checkboxes = rule.onAllNodes(
+            androidx.compose.ui.test.isToggleable() and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())
+        ).fetchSemanticsNodes()
         assertEquals(4, checkboxes.size)
         val states = checkboxes.map { it.config[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] }
         assertEquals(listOf(androidx.compose.ui.state.ToggleableState.Off,

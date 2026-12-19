@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.getValue
 import com.valoser.futacha.shared.text.normalizeCompatSearchText
 /** Runs all title/thread NG work, including regex preparation, away from the UI. */
 internal suspend fun calculateMixCatalogProjection(
@@ -93,11 +94,70 @@ internal fun filterMixEntriesByQuery(
     policy: MixModePolicy,
     resolvedTitles: Map<String, String> = emptyMap()
 ): List<MixEntry> {
-    val words = query.split(' ', '　').map { normalizeMixSearchText(it, policy) }.filter(String::isNotEmpty)
+    val words = mixSearchWords(query, policy)
     if (words.isEmpty()) return entries
-    return entries.filter { entry ->
-        val title = resolvedTitles[entry.key.asString()]?.takeIf { it.isNotBlank() } ?: entry.item.title.orEmpty()
-        val normalized = normalizeMixSearchText(title, policy)
-        words.all(normalized::contains)
+    return MixSearchIndex.of(entries, resolvedTitles) { normalizeMixSearchText(it, policy) }.filter(words)
+}
+
+/** The search's words: the query cut at spaces and normalized like the titles. Only the query, so cheap. */
+internal fun mixSearchWords(query: String, policy: MixModePolicy): List<String> =
+    query.split(' ', '　').map { normalizeMixSearchText(it, policy) }.filter(String::isNotEmpty)
+
+/** The rows' titles normalized once, so each typed query only compares (up to 800 rows of long titles). */
+internal class MixSearchIndex private constructor(val entries: List<MixEntry>, private val titles: List<String>) {
+    fun filter(words: List<String>, checkActive: () -> Unit = {}): List<MixEntry> {
+        if (words.isEmpty()) return entries
+        return entries.filterIndexed { i, _ ->
+            if (i % CHECK_EVERY == 0) checkActive()
+            words.all(titles[i]::contains)
+        }
     }
+
+    companion object {
+        private const val CHECK_EVERY = 64
+
+        fun of(
+            entries: List<MixEntry>,
+            resolvedTitles: Map<String, String>,
+            checkActive: () -> Unit = {},
+            normalize: (String) -> String,
+        ): MixSearchIndex = MixSearchIndex(entries, entries.mapIndexed { i, entry ->
+            if (i % CHECK_EVERY == 0) checkActive()
+            normalize(resolvedTitles[entry.key.asString()]?.takeIf { it.isNotBlank() } ?: entry.item.title.orEmpty())
+        })
+    }
+}
+
+/**
+ * The rows the search keeps. The titles are normalized on the parsing threads when the rows change, each query is
+ * compared there too, and a newer query or newer rows cancel the older work: only the latest result is shown. Until
+ * the newest one is ready, the last result stays (before, every keystroke normalized every title on the main thread).
+ */
+@androidx.compose.runtime.Composable
+internal fun rememberMixSearch(
+    entries: List<MixEntry>,
+    query: String,
+    policy: MixModePolicy,
+    resolvedTitles: Map<String, String>,
+    normalizeTitle: (String) -> String = { normalizeMixSearchText(it, policy) },
+): List<MixEntry> {
+    val words = androidx.compose.runtime.remember(query, policy) { mixSearchWords(query, policy) }
+    val index by androidx.compose.runtime.produceState<MixSearchIndex?>(null, entries, policy, resolvedTitles) {
+        value = withContext(AppDispatchers.parsing) {
+            val context = currentCoroutineContext()
+            MixSearchIndex.of(entries, resolvedTitles, { context.ensureActive() }, normalizeTitle)
+        }
+    }
+    val found by androidx.compose.runtime.produceState(entries, entries, words, index) {
+        if (words.isEmpty()) {
+            value = entries
+            return@produceState
+        }
+        val ready = index?.takeIf { it.entries === entries } ?: return@produceState
+        value = withContext(AppDispatchers.parsing) {
+            val context = currentCoroutineContext()
+            ready.filter(words) { context.ensureActive() }
+        }
+    }
+    return if (words.isEmpty()) entries else found
 }

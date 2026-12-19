@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.network.http.retryAfterMillis
 import kotlinx.coroutines.*
 import kotlin.test.*
 
@@ -14,7 +15,9 @@ class OpenAiRequestQueueTest {
         val time = FakeTime()
         val queue = time.queue()
         val starts = mutableListOf<Long>()
-        (1..7).map { async { queue.execute { starts += time.now } } }.awaitAll()
+        // The requests take their turns (on the analysis queue in the app); the pacing spaces them.
+        val turns = com.valoser.futacha.shared.util.WorkQueue("turns", maxRequests = 16)
+        (1..7).map { async { turns.run(com.valoser.futacha.shared.util.WorkQueue.CallerCancel.FreeAtOnce) { queue.execute { starts += time.now } }.getOrThrow() } }.awaitAll()
         assertEquals(List(7) { it * 334L }, starts)
     }
 
@@ -22,13 +25,17 @@ class OpenAiRequestQueueTest {
         val time = FakeTime()
         val queue = time.queue()
         val starts = mutableListOf<Long>()
+        val turns = com.valoser.futacha.shared.util.WorkQueue("turns", maxRequests = 16)
+        val inTurn = com.valoser.futacha.shared.util.WorkQueue.CallerCancel.FreeAtOnce
         val first = async {
-            queue.execute {
-                starts += time.now
-                if (starts.size == 1) throw OpenAiFailure("429", retryableRateLimit = true, retryAfterMillis = 5_000)
-            }
+            turns.run(inTurn) {
+                queue.execute {
+                    starts += time.now
+                    if (starts.size == 1) throw OpenAiFailure("429", retryableRateLimit = true, retryAfterMillis = 5_000)
+                }
+            }.getOrThrow()
         }
-        val second = async { queue.execute { starts += time.now } }
+        val second = async { turns.run(inTurn) { queue.execute { starts += time.now } }.getOrThrow() }
         awaitAll(first, second)
         assertEquals(listOf(0L, 5_100L, 5_434L), starts)
     }
@@ -85,11 +92,13 @@ class OpenAiRequestQueueTest {
     }
 
     @Test fun parsesSecondsAndHttpDateWithoutAcceptingInvalidDelays() {
-        assertEquals(2_501L, openAiRetryAfterMillis("2.5001", 0))
-        assertEquals(0L, openAiRetryAfterMillis("0", 0))
-        assertEquals(5_000L, openAiRetryAfterMillis("Thu, 01 Jan 1970 00:00:05 GMT", 0))
-        assertNull(openAiRetryAfterMillis("bad", 0))
-        assertNull(openAiRetryAfterMillis("-1", 0))
-        assertNull(openAiRetryAfterMillis("NaN", 0))
+        // The shared reader of the header (RetryAfterTest has the rest).
+        fun openAi(value: String) = retryAfterMillis(value, 0, OPENAI_RETRY_AFTER_CAP_MILLIS)
+        assertEquals(2_501L, openAi("2.5001"))
+        assertEquals(0L, openAi("0"))
+        assertEquals(5_000L, openAi("Thu, 01 Jan 1970 00:00:05 GMT"))
+        assertNull(openAi("bad"))
+        assertNull(openAi("-1"))
+        assertNull(openAi("NaN"))
     }
 }

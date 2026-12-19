@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.util.WorkQueue
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -13,7 +14,6 @@ import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.valoser.futacha.shared.mode.ExperienceProfile
@@ -35,10 +35,9 @@ import com.valoser.futacha.shared.state.room.compat.WatchAlertLedgerChoice
 import com.valoser.futacha.shared.state.room.rowset.WatchAlertLedgerStore
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.TimeUnit
 
@@ -190,8 +189,10 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
                 if (sharedFeaturesEnabled) {
                     com.valoser.futacha.shared.classic.refreshSharedFeatures(compatibilityStore,
                         boardRepository, isWifiConnected(), onNewMatches = { matches ->
-                            deliverNewWatchAlertMatches(watchAlertLedger, matches.map { it.toCatalogWatchAlertMatch() }) { fresh ->
-                                isCurrentModernGeneration() && WatchAlertNotifier(applicationContext).notifyMatches(fresh)
+                            deliverNewWatchAlertMatches(watchAlertLedger, matches.mapNotNull { it.toCatalogWatchAlertMatch() }) { fresh ->
+                                if (!isCurrentModernGeneration()) return@deliverNewWatchAlertMatches WatchAlertPosting.NotPosted
+                                val notifier = WatchAlertNotifier(applicationContext)
+                                notifier.postingOf(notifier.notifyMatches(fresh))
                             }
                         }, commitGate = { commit ->
                             experienceProfileStore.runIfGenerationCurrent(activeProfile, expectedGeneration, commit)
@@ -238,7 +239,9 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
                             // Its cursor and diagnostics are not written after a mode switch (re-audit L82).
                             experienceProfileStore.runIfGenerationCurrent(activeProfile, expectedGeneration, commit)
                         }, onMatchesFound = { matches ->
-                            deliverCatalogWatchAlertMatches(matches, ::isCurrentModernGeneration)
+                            deliverCatalogWatchAlertMatches(matches, ::isCurrentModernGeneration) { commit ->
+                                experienceProfileStore.runIfGenerationCurrent(activeProfile, expectedGeneration, commit)
+                            }
                         })
                     }
                     if (result == null) {
@@ -353,13 +356,13 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
                     onWatchMatchesRecorded = { recorded ->
                         deliverNewWatchAlertMatches(
                             watchAlertLedger,
-                            recorded.map { it.toCatalogWatchAlertMatch() }
+                            recorded.mapNotNull { it.toCatalogWatchAlertMatch() }
                         ) { notifyMatches ->
                             if (!isCurrentGeneration() ||
                                 preferences[com.valoser.futacha.shared.classic.CLASSIC_WATCH_NOTIFY_KEY] == "OFF"
-                            ) return@deliverNewWatchAlertMatches false
+                            ) return@deliverNewWatchAlertMatches WatchAlertPosting.NotPosted
                             val notifier = WatchAlertNotifier(applicationContext)
-                            notifier.notifyMatches(notifyMatches) || notifier.isDeliveryDisabled()
+                            notifier.postingOf(notifier.notifyMatches(notifyMatches))
                         }
                     }
                 )
@@ -392,26 +395,29 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
         }
     }
 
-    private fun deliverCatalogWatchAlertMatches(
+    private suspend fun deliverCatalogWatchAlertMatches(
         matches: List<CatalogWatchAlertMatch>,
-        isCurrentGeneration: () -> Boolean
+        isCurrentGeneration: () -> Boolean,
+        commitGate: suspend (suspend () -> Unit) -> Boolean,
     ) {
+        keepWatchWordMatchesForTheWatch(compatibilityStore, matches, commitGate)
         deliverNewWatchAlertMatches(watchAlertLedger, matches) { newMatches ->
-            if (!isCurrentGeneration()) return@deliverNewWatchAlertMatches false
+            if (!isCurrentGeneration()) return@deliverNewWatchAlertMatches WatchAlertPosting.NotPosted
             val notifier = WatchAlertNotifier(applicationContext)
+            // An id that could not be kept is not used: nothing is posted or sent to the watch, and the matches stay new
+            // for the next run (taken before the watch's send, so that send is not made again next run).
+            val notificationId = notifier.newNotificationId().getOrElse { return@deliverNewWatchAlertMatches WatchAlertPosting.NotPosted }
             // The watch's own alert first: only when it is sent does the phone's alert stay off the watch (H-07).
             // Owner 2026-12-07 (external review): under the app lock the watch gets the count only. Its own alert carries
             // the boards and titles, so it is not sent; the phone's alert (count only) is bridged to the watch instead.
-            val watchSend = if (notifier.hidesDetails()) null else watchSyncManager.sendWatchAlert(newMatches)?.also(watchAlertSends::add)
+            // The lock is read again right before the send to each watch (set while the watches are looked up: no titles).
+            val watchSend = if (notifier.hidesDetails()) null else watchSyncManager.sendWatchAlert(newMatches) { !notifier.hidesDetails() }?.also(watchAlertSends::add)
             // r2 R2-M07: posted again untagged (same id) when that send turns out to have failed.
-            val notificationId = notifier.newNotificationId()
-            val notified = notifyAlongsideWatchSend(watchSend) { watchShowsItsOwn ->
-                notifier.notifyMatches(newMatches, watchShowsItsOwn = watchShowsItsOwn, notificationId = notificationId)
+            val afterPost = { answer: com.valoser.futacha.shared.notification.NotificationPost, posted: android.app.Notification -> notifier.afterPost(notificationId, answer, posted) }
+            val notified = notifyAlongsideWatchSend(watchSend, notifier.notifications, notificationId, isCurrentGeneration, afterPost) { watchShowsItsOwn ->
+                notifier.buildMatches(newMatches, watchShowsItsOwn = watchShowsItsOwn, notificationId = notificationId)
             }
-            // A failed post is retried next run. When the user disabled
-            // notifications, retrying cannot help and would resend the
-            // Watch alert every run, so the matches are recorded anyway.
-            notified || notifier.isDeliveryDisabled()
+            notifier.postingOf(notified)
         }
     }
 
@@ -426,14 +432,15 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
             } == true
     }
 
-    private fun com.valoser.futacha.shared.classic.ClassicWatchMatch.toCatalogWatchAlertMatch(): CatalogWatchAlertMatch {
-        return CatalogWatchAlertMatch(
-            threadId = history.threadNo.take(WATCH_ALERT_THREAD_ID_MAX_CHARS),
-            boardId = history.boardKey.take(WATCH_ALERT_BOARD_ID_MAX_CHARS),
-            boardName = history.boardName.take(WATCH_ALERT_BOARD_NAME_MAX_CHARS),
-            boardUrl = com.valoser.futacha.shared.classic.watchMatchBoardUrlOf(history.originalUrl).take(WATCH_ALERT_URL_MAX_CHARS),
-            title = history.title.take(WATCH_ALERT_TITLE_MAX_CHARS),
-            titleImageUrl = history.thumbnailUrl.orEmpty().take(WATCH_ALERT_URL_MAX_CHARS),
+    /** Null when an id or a URL is over its limit: it is never cut (CatalogWatchAlertMatch.of). */
+    private fun com.valoser.futacha.shared.classic.ClassicWatchMatch.toCatalogWatchAlertMatch(): CatalogWatchAlertMatch? {
+        return CatalogWatchAlertMatch.of(
+            threadId = history.threadNo,
+            boardId = history.boardKey,
+            boardName = history.boardName,
+            boardUrl = com.valoser.futacha.shared.classic.watchMatchBoardUrlOf(history.originalUrl),
+            title = history.title,
+            titleImageUrl = history.thumbnailUrl.orEmpty(),
             replyCount = history.replyCount,
             detectedAtEpochMillis = history.contentUpdatedAtEpochMillis
         )
@@ -467,11 +474,6 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
         // About a third of REFRESH_TIMEOUT_MILLIS, so the history refresh after it keeps 4+ minutes.
         private val SHARED_FEATURES_BUDGET_MILLIS = TimeUnit.MINUTES.toMillis(2)
         private const val TAG = "HistoryRefreshWorker"
-        private const val WATCH_ALERT_THREAD_ID_MAX_CHARS = 128
-        private const val WATCH_ALERT_BOARD_ID_MAX_CHARS = 256
-        private const val WATCH_ALERT_BOARD_NAME_MAX_CHARS = 256
-        private const val WATCH_ALERT_TITLE_MAX_CHARS = 1_000
-        private const val WATCH_ALERT_URL_MAX_CHARS = 8_192
         private const val INPUT_PROFILE_GENERATION = "profile_generation"
         const val UNIQUE_WORK_NAME = "history_refresh_periodic"
         private const val UNIQUE_ONE_TIME_NAME = "history_refresh_once"
@@ -493,7 +495,7 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
             .setRequiresBatteryNotLow(true)
             .build()
 
-        fun enqueuePeriodic(workManager: WorkManager, profileGeneration: Long, unmeteredOnly: Boolean = false) {
+        suspend fun enqueuePeriodic(work: BackgroundWork, profileGeneration: Long, unmeteredOnly: Boolean = false): WorkRequestOutcome {
             val request: PeriodicWorkRequest = PeriodicWorkRequestBuilder<HistoryRefreshWorker>(
                 INTERVAL_MINUTES,
                 TimeUnit.MINUTES
@@ -507,14 +509,10 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
                 )
                 .build()
 
-            workManager.enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                request
-            )
+            return work.enqueueUniquePeriodic(UNIQUE_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
-        fun enqueueImmediate(workManager: WorkManager, profileGeneration: Long, unmeteredOnly: Boolean = false) {
+        suspend fun enqueueImmediate(work: BackgroundWork, profileGeneration: Long, unmeteredOnly: Boolean = false): WorkRequestOutcome {
             val request: OneTimeWorkRequest = OneTimeWorkRequestBuilder<HistoryRefreshWorker>()
                 .setConstraints(constraintsFor(unmeteredOnly))
                 .setInputData(workDataOf(INPUT_PROFILE_GENERATION to profileGeneration))
@@ -525,39 +523,22 @@ class HistoryRefreshWorker @dagger.assisted.AssistedInject constructor(
                 )
                 .build()
 
-            workManager.enqueueUniqueWork(
-                UNIQUE_ONE_TIME_NAME,
-                ExistingWorkPolicy.REPLACE,
-                request
-            )
+            return work.enqueueUnique(UNIQUE_ONE_TIME_NAME, ExistingWorkPolicy.REPLACE, request)
         }
 
-        fun cancel(workManager: WorkManager) {
-            workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
-            workManager.cancelUniqueWork(UNIQUE_ONE_TIME_NAME)
-        }
+        suspend fun cancel(work: BackgroundWork): WorkRequestOutcome = work.cancelUnique(listOf(UNIQUE_WORK_NAME, UNIQUE_ONE_TIME_NAME))
 
         /**
          * Cancels both refreshes and waits until the cancellations are done, at most [timeoutMillis] for the two
          * together. False when they were not done in time.
          */
         suspend fun cancelAndAwait(
-            workManager: WorkManager,
+            work: BackgroundWork,
             timeoutMillis: Long = WORK_CANCEL_TIMEOUT_SECONDS * 1_000,
-        ): Boolean = withContext(Dispatchers.IO) {
-            val deadline = WaitDeadline(timeoutMillis)
-            listOf(
-                workManager.cancelUniqueWork(UNIQUE_WORK_NAME),
-                workManager.cancelUniqueWork(UNIQUE_ONE_TIME_NAME)
-            ).all { operation ->
-                runCatching {
-                    operation.result.get(deadline.remainingMillis(), TimeUnit.MILLISECONDS)
-                    true
-                }.getOrElse { error ->
-                    Logger.w(TAG, "Timed out while quiescing background refresh: ${error.message}")
-                    false
-                }
-            }
+        ): Boolean = when (val outcome = work.cancelUnique(listOf(UNIQUE_WORK_NAME, UNIQUE_ONE_TIME_NAME), timeoutMillis)) {
+            WorkRequestOutcome.Stored -> true
+            is WorkRequestOutcome.Refused -> false.also { Logger.w(TAG, "Background refresh not cancelled: ${outcome.reason::class.simpleName}") }
+            WorkRequestOutcome.Unknown -> false.also { Logger.w(TAG, "Timed out while quiescing background refresh") }
         }
 
         internal fun hasHistoryFlushFailure(stageCounts: Map<String, Int>): Boolean =
@@ -574,22 +555,25 @@ private val historyRefreshRunGate = BackgroundRunGate<Pair<ExperienceProfile, Lo
  * Posts only matches not yet notified; the ledger is read and written under one lock. No [ledger] (its choice failed
  * this run): nothing is posted or marked, and the next run delivers them.
  */
-private fun deliverNewWatchAlertMatches(
+private suspend fun deliverNewWatchAlertMatches(
     ledger: WatchAlertLedgerStore?,
     matches: List<CatalogWatchAlertMatch>,
-    deliver: (List<CatalogWatchAlertMatch>) -> Boolean
+    deliver: suspend (List<CatalogWatchAlertMatch>) -> WatchAlertPosting
 ) {
     if (ledger == null) {
         if (matches.isNotEmpty()) Logger.w("HistoryRefreshWorker", "${matches.size} matches wait for the next run")
         return
     }
     deliverNewMatchesOnce(
-        lock = watchAlertNotificationLedgerLock,
+        queue = watchAlertDeliveries,
         matches = matches,
         filterNew = { filterNewWatchAlertMatches(ledger, it) },
         markDelivered = { markWatchAlertMatchesNotified(ledger, it) },
-        deliver = deliver
-    )
+        deliver = { deliver(it) != WatchAlertPosting.NotPosted }
+    ).onFailure { failure ->
+        // Nothing was recorded: the next run delivers them.
+        Logger.w("HistoryRefreshWorker", "${matches.size} matches wait for the next run: ${failure::class.simpleName}")
+    }
 }
 
 private fun filterNewWatchAlertMatches(
@@ -608,7 +592,7 @@ private fun markWatchAlertMatchesNotified(
     matches: List<CatalogWatchAlertMatch>
 ) {
     if (matches.isEmpty()) return
-    synchronized(watchAlertNotificationLedgerLock) {
+    // Only on watchAlertDeliveries, after filterNewWatchAlertMatches in the same step: no lock of its own.
     val serialized = WatchAlertNotificationLedger.markMatches(
         serializedEntries = ledger.read(),
         legacyKeys = ledger.legacyKeys(),
@@ -616,10 +600,10 @@ private fun markWatchAlertMatchesNotified(
         nowMillis = System.currentTimeMillis()
     )
     ledger.write(serialized)
-    }
 }
 
-private val watchAlertNotificationLedgerLock = Any()
+/** The process's one queue for watch-word deliveries: the ledger's reads and writes and the posts, one run at a time. */
+private val watchAlertDeliveries = WorkQueue("watch-alert-deliveries", maxRequests = 64, dispatcher = Dispatchers.IO.limitedParallelism(1))
 
 private data class BackgroundWorkerEnabledState(
     val isBackgroundRefreshEnabled: Boolean,
@@ -637,4 +621,30 @@ internal const val WATCH_ALERT_SEND_WAIT_MILLIS = 15_000L
 internal suspend fun awaitJobsBounded(jobs: List<kotlinx.coroutines.Job>, timeoutMillis: Long) {
     if (jobs.isEmpty()) return
     kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) { jobs.forEach { it.join() } }
+}
+
+/**
+ * Every match of this run is kept for the watch's list (a deleted one stays out, as the patrol keeps its results), in
+ * ふたちゃ's generation only: the write runs inside [commitGate], the mode's commit gate, so a mode switched while the
+ * store opened or the write waited writes nothing (before, the generation was checked once before both). A failure is
+ * logged: the list then misses this run's new matches until the next run, and the alerts go on as before.
+ */
+internal suspend fun keepWatchWordMatchesForTheWatch(
+    store: com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore,
+    matches: List<CatalogWatchAlertMatch>,
+    commitGate: suspend (suspend () -> Unit) -> Boolean,
+) {
+    val kept = matches.mapNotNull { com.valoser.futacha.shared.watch.watchWordMatchOf(it) }
+    if (kept.isEmpty()) return
+    try {
+        store.ensureInitialized()
+        val written = commitGate {
+            val _ = com.valoser.futacha.shared.classic.watchWordMatches(store).recordAll(kept) // the new ones are not needed
+        }
+        if (!written) Logger.d("HistoryRefreshWorker", "The mode changed: this run's watch-word matches are not kept")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (@Suppress("TooGenericExceptionCaught") e: Exception) { // any storage failure: logged, the alerts go on
+        Logger.w("HistoryRefreshWorker", "Failed to keep the watch-word matches for the watch: ${e::class.simpleName}")
+    }
 }

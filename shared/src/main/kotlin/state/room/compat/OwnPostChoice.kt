@@ -14,8 +14,6 @@ import com.valoser.futacha.shared.util.Logger
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -36,10 +34,7 @@ internal object OwnPostChoice {
     /** Tests: replaces the importer's checkpoint. */
     @Volatile internal var checkpointForTest: (OwnPostImporter.Point) -> Unit = {}
 
-    private class Decision(val database: CompatOpenedDatabase, val store: RoomOwnPostStore?)
 
-    private val mutex = Mutex()
-    private val decisions = HashMap<String, Decision>()
 
     /** [storage] with its own-post marks routed by the source's state (createAppStateStore). */
     fun routed(context: Context, storage: PlatformStateStorage, databaseName: String = CompatDatabases.DEFAULT_NAME): PlatformStateStorage {
@@ -59,36 +54,33 @@ internal object OwnPostChoice {
 
     /** For [CompatDatabases.userDatabaseSources]: the kept value put back by a restore, or not moved yet. */
     fun inPlace(app: Context): Boolean =
-        File(checkNotNull(app.filesDir.parentFile), OwnPostSource.RELATIVE_COPY).exists() || !movedMarker(app).exists()
+        KeptCopies(OwnPostSource.RELATIVE_COPY, decodes = { true }, maxBytes = 0).candidates(checkNotNull(app.filesDir.parentFile)).isNotEmpty() ||
+            !movedMarker(app).exists()
 
-    suspend fun choose(app: Context, source: OwnPostSource, databaseName: String): RoomOwnPostStore? = mutex.withLock {
-        val lease = try {
-            CompatDatabases.acquire(app, databaseName, forceHelper = false)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Throwable) {
-            Logger.w(TAG, "The database is not open; the own-post marks wait: ${failure.message}")
-            throw IllegalStateException("the user's database is not open; the own-post marks are not available now", failure)
-        }
+    /** The answer per opened database, and the lease an answer on the tables keeps. */
+    private val decisions = userDatabaseDecisions<RoomOwnPostStore?>()
+
+    suspend fun choose(app: Context, source: OwnPostSource, databaseName: String): RoomOwnPostStore? = decisions.choose(
+        databaseName,
+        acquire = {
+            try {
+                CompatDatabases.acquire(app, databaseName, forceHelper = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                Logger.w(TAG, "The database is not open; the own-post marks wait: ${failure.message}")
+                throw IllegalStateException("the user's database is not open; the own-post marks are not available now", failure)
+            }
+        },
+    ) { lease ->
         val opened = lease.database
-        decisions[databaseName]?.takeIf { it.database === opened }?.let { decided ->
-            lease.release()
-            return@withLock decided.store
-        }
         if (opened !is CompatOpenedDatabase.OnRoom) {
-            lease.release()
             Logger.i(TAG, "The database is at 14 for this start; the own-post marks stay in DataStore")
-            decisions[databaseName] = Decision(opened, null)
-            return@withLock null
+            return@choose DatabaseDecisions.Answer.Elsewhere(null)
         }
         val tables = FutachaDatabaseRowSetTables(opened.database)
-        val outcome = try {
-            HistoryImportStatus.importing {
-                OwnPostImporter(tables = tables, source = source, checkpoint = checkpointForTest).run()
-            }
-        } catch (failure: Throwable) {
-            lease.release()
-            throw failure
+        val outcome = HistoryImportStatus.importing {
+            OwnPostImporter(tables = tables, source = source, checkpoint = checkpointForTest).run()
         }
         RowSetImportStatus.setReset(RowSetTables.SOURCE_OWN_POST) { resetFailures(app, databaseName) }
         when (outcome) {
@@ -97,12 +89,10 @@ internal object OwnPostChoice {
             else -> RowSetImportStatus.report(RowSetTables.SOURCE_OWN_POST, 0, gaveUp = false)
         }
         if (!outcome.onTables) {
-            lease.release()
             Logger.i(TAG, "The own-post marks stay in DataStore this start: $outcome")
-            decisions[databaseName] = Decision(opened, null)
-            return@withLock null
+            return@choose DatabaseDecisions.Answer.Elsewhere(null)
         }
-        RoomOwnPostStore(tables).also { decisions[databaseName] = Decision(opened, it) }
+        DatabaseDecisions.Answer.OnTables(RoomOwnPostStore(tables))
     }
 
     /** The settings' "もう一度試す": the failure count back to 0 on the open database. */
@@ -123,5 +113,5 @@ internal object OwnPostChoice {
     }
 
     /** Tests: forgets the decisions (a new database per test). */
-    internal suspend fun forgetForTest() = mutex.withLock { decisions.clear() }
+    internal suspend fun forgetForTest() = decisions.forgetForTest()
 }

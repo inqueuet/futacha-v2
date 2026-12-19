@@ -3,7 +3,6 @@ package com.valoser.futacha.shared.ui.toshiaki
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -20,7 +19,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import java.util.concurrent.atomic.AtomicInteger
+import com.valoser.futacha.shared.network.cookie.WebViewSetCookie
+import com.valoser.futacha.shared.ui.web.WebViewCookieBridge
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -28,14 +28,17 @@ internal fun ToshiakiReverseImageSearchWebView(
     initialUrl: String?,
     initialHtml: String?,
     baseUrl: String?,
-    initialCookies: List<ToshiakiBrowserCookie>,
+    initialCookies: List<WebViewSetCookie>,
     navigationCommand: ToshiakiBrowserNavigationCommand?,
     modifier: Modifier,
     onStateChanged: (ToshiakiBrowserState) -> Unit,
     onLinkLongPressed: (String) -> Unit,
     onCookiesChanged: (url: String, cookieHeader: String?) -> Unit,
-    /** Paused by the caller as well, e.g. while the app lock covers the screen (audit2 S13-01). */
-    paused: Boolean = false
+    /**
+     * Paused by the caller as well, e.g. while the app lock covers the screen (audit2 S13-01). No default: a caller that
+     * left it out kept the page playing under the app lock.
+     */
+    paused: Boolean
 ) {
     val currentCallback by rememberUpdatedState(onStateChanged)
     val currentLinkLongPressCallback by rememberUpdatedState(onLinkLongPressed)
@@ -50,15 +53,14 @@ internal fun ToshiakiReverseImageSearchWebView(
         modifier = modifier,
         factory = { context ->
             val restoreUrl = if (generation > 0) lastUrl[0] else null
-            WebView(context).apply {
+            com.valoser.futacha.shared.web.FutachaWebViews.create(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 // SEC-02: no file:// or content:// page (assets stay readable); the default is true for content on every API.
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.userAgentString = TOSHIAKI_REVERSE_SEARCH_USER_AGENT
-                val cookieManager = CookieManager.getInstance().apply { setAcceptCookie(true) }
-                cookieManager.setAcceptThirdPartyCookies(this, true)
+                WebViewCookieBridge.acceptCookies(this)
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
@@ -72,7 +74,7 @@ internal fun ToshiakiReverseImageSearchWebView(
                         // Returning false (the default) kills the app process.
                         val dead = view ?: return true
                         (dead.parent as? ViewGroup)?.removeView(dead)
-                        dead.destroy()
+                        com.valoser.futacha.shared.web.FutachaWebViews.destroy(dead)
                         if (webView === dead) webView = null
                         currentCallback(ToshiakiBrowserState(currentUrl = lastUrl[0], loading = false, canGoBack = false, canGoForward = false))
                         // A page that kills the renderer again and again stays blank
@@ -89,7 +91,7 @@ internal fun ToshiakiReverseImageSearchWebView(
                     override fun onPageFinished(view: WebView, url: String?) {
                         currentCallback(view.toshiakiBrowserState(url, loading = false))
                         url?.takeIf(::isCompatReverseSearchBrowserUrl)?.let { finishedUrl ->
-                            currentCookiesChangedCallback(finishedUrl, cookieManager.getCookie(finishedUrl))
+                            currentCookiesChangedCallback(finishedUrl, WebViewCookieBridge.requestHeaderFor(finishedUrl))
                         }
                     }
                 }
@@ -115,15 +117,9 @@ internal fun ToshiakiReverseImageSearchWebView(
                 } else if (cookieUrl == null || initialCookies.isEmpty()) {
                     loadInitialContent()
                 } else {
-                    val remaining = AtomicInteger(initialCookies.size)
-                    initialCookies.forEach { cookie ->
-                        cookieManager.setCookie(cookieUrl, cookie.toAndroidSetCookieValue()) {
-                            if (remaining.decrementAndGet() == 0) {
-                                cookieManager.flush()
-                                loadInitialContent()
-                            }
-                        }
-                    }
+                    // The cookies are set later, on this thread: by then the screen may have gone and destroyed this
+                    // view, or a dead renderer replaced it. Only the current view loads.
+                    WebViewCookieBridge.put(cookieUrl, initialCookies) { if (webView === this) loadInitialContent() }
                 }
                 webView = this
             }
@@ -162,7 +158,7 @@ internal fun ToshiakiReverseImageSearchWebView(
         onDispose {
             webView?.stopLoading()
             webView?.webViewClient = WebViewClient()
-            webView?.destroy()
+            webView?.let(com.valoser.futacha.shared.web.FutachaWebViews::destroy)
             webView = null
         }
     }
@@ -183,15 +179,6 @@ private fun WebView.toshiakiBrowserState(url: String?, loading: Boolean) = Toshi
     canGoBack = canGoBack(),
     canGoForward = canGoForward()
 )
-
-private fun ToshiakiBrowserCookie.toAndroidSetCookieValue(): String = buildString {
-    append(name)
-    append('=')
-    append(value)
-    append("; Path=")
-    append(path.ifBlank { "/" })
-    if (secure) append("; Secure")
-}
 
 private const val MAX_RENDER_PROCESS_REBUILDS = 2
 

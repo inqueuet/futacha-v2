@@ -127,7 +127,7 @@ class AimogeWriteFlowTest {
     @BeforeTest fun on() { AimogeAvailability.sitesEnabled = true; AimogeAvailability.unverifiedPostingEnabled = true; AimogeAvailability.unverifiedDelEnabled = true }
     @AfterTest fun off() {
         AimogeAvailability.sitesEnabled = false; AimogeAvailability.unverifiedPostingEnabled = false; AimogeAvailability.unverifiedDelEnabled = false
-        AimogeAuthRegistry.auth = null; AimogeNotices.clear(); AimogePollLinks.handler = null
+        AimogeAuthRegistry.auth = null; AimogeNotices.closeAll(); AimogePollLinks.handler = null
     }
 
     private fun sent(path: String) = requests.indices.filter { requests[it].encodedPath.endsWith(path) }
@@ -305,7 +305,7 @@ class AimogeWriteFlowTest {
         withContext(Dispatchers.Default) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", null, true) }
         val (a, b) = sent("/posts").map { Json.parseToJsonElement(bodies[it]).jsonObject["requestId"].toString() }
         assertEquals(a, b, "the person's retry sends the same requestId")
-        assertTrue(AimogeNotices.message.value!!.isNotBlank(), "a held (shadowed) post is told")
+        assertTrue(AimogeNotices.queue.value.single().text.isNotBlank(), "a held (shadowed) post is told")
     }
 
     /**
@@ -321,7 +321,7 @@ class AimogeWriteFlowTest {
         AimogePendingExtras.set(WBOARD, extras, owner = form, first = first)
         AimogePendingExtras.follow(form, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first))
         val call: suspend () -> String? = {
-            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            val capture = AimogePendingExtras.captureForPost(WBOARD, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first))
             withContext(Dispatchers.Default) {
                 withAimogeExtras(capture) {
                     r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first), false)
@@ -351,13 +351,34 @@ class AimogeWriteFlowTest {
     @Test
     fun soudaneAndDelSendTheKeyInItsHeaderOnTheRightPost() = runTest {
         val r = repo(Memory(secrets(consented = true)))
-        withContext(Dispatchers.Default) {
-            r.voteSaidane(WBOARD, WTHREAD, "100493594")
-            r.requestDeletion(WBOARD, WTHREAD, "100493594", "110")
+        withContext(Dispatchers.Default) { r.voteSaidane(WBOARD, WTHREAD, "100493594") }
+        // The del is chosen by the person on screen (with no screen, nothing is sent: the next test).
+        AimogePrompts.attachHost()
+        try {
+            val answerer = CoroutineScope(Dispatchers.Default).async {
+                AimogePrompts.delChoice.filterNotNull().first().complete(com.valoser.futacha.shared.network.aimoge.AimogeDelChoice.Del)
+            }
+            withContext(Dispatchers.Default) { r.requestDeletion(WBOARD, WTHREAD, "100493594", "110") }
+            answerer.await()
+        } finally {
+            AimogePrompts.detachHost()
         }
         val reactions = requests.filter { it.encodedPath.contains("/reactions/") }
         assertEquals(listOf("/posts/$OP_UUID/reactions/up", "/posts/$OP_UUID/reactions/del"), reactions.map { it.encodedPath })
         assertTrue(reactions.all { it.header("x-aimg-delete-key") == KEY && it.header("x-aimg-token") == TOKEN })
+    }
+
+    /** With no screen to ask, del-or-report and the first post's close-or-delete send nothing (they chose del and delete). */
+    @Test
+    fun withNoScreenToAskNoDelOrDeleteIsSent() = runTest {
+        val r = repo(Memory(secrets(consented = true)))
+        withContext(Dispatchers.Default) { r.getThread(WBOARD, WTHREAD) }
+        val before = requests.size
+        assertFailsWith<NetworkException> { withContext(Dispatchers.Default) { r.requestDeletion(WBOARD, WTHREAD, "100493594", "110") } }
+        assertFailsWith<NetworkException> {
+            withContext(Dispatchers.Default) { r.deleteByUser(WBOARD, WTHREAD, "100493594", password = "", imageOnly = false) }
+        }
+        assertEquals(emptyList(), requests.drop(before).filter { it.method != "GET" }.map { "${it.method} ${it.encodedPath}" })
     }
 
     @Test
@@ -486,7 +507,7 @@ class AimogeWriteFlowTest {
         val r = repo(Memory(secrets(consented = true)))
         AimogePendingExtras.set(WBOARD, listOf(pic(png.copyOf() + 1, "b.png")))
         try {
-            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            val capture = AimogePendingExtras.captureForPost(WBOARD, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")))
             withContext(Dispatchers.Default) { withAimogeExtras(capture) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) } }
             val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
             assertEquals(2, (body["attachmentIds"] as JsonArray).size)
@@ -505,7 +526,7 @@ class AimogeWriteFlowTest {
         val picked = listOf(pic(png.copyOf() + 3, "d.png"), pic(png.copyOf() + 4, "e.png"))
         beforePost = { AimogePendingExtras.set(WBOARD, picked, owner = other, first = com.valoser.futacha.shared.util.ImageData(png, "c.png")) }
         try {
-            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            val capture = AimogePendingExtras.captureForPost(WBOARD, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")))
             withContext(Dispatchers.Default) { withAimogeExtras(capture) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) } }
             val body = Json.parseToJsonElement(bodies[sent("/posts").single()]).jsonObject
             assertEquals(2, (body["attachmentIds"] as JsonArray).size, "the post took its own pictures")
@@ -553,7 +574,7 @@ class AimogeWriteFlowTest {
         AimogePendingExtras.set(WBOARD, listOf(pic(png.copyOf() + 1, "b.png"), pic(png.copyOf() + 2, "c.png")), owner = form, first = first)
         AimogePendingExtras.follow(form, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first))
         try {
-            val capture = AimogePendingExtras.captureForPost(WBOARD)
+            val capture = AimogePendingExtras.captureForPost(WBOARD, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(first))
             AimogePendingExtras.park(form, listOf("thread")) // the dialog closed on the next frame
             withContext(Dispatchers.Default) {
                 withAimogeExtras(capture) { r.replyToThread(WBOARD, WTHREAD, "", "", "", "本文", "", com.valoser.futacha.shared.util.SanitizedAttachment.forTest(com.valoser.futacha.shared.util.ImageData(png, "a.png")), false) }
@@ -698,7 +719,7 @@ class AimogeWriteFlowTest {
         val close = requests.single { it.encodedPath.endsWith("/close") }
         assertEquals("/threads/$WTHREAD/close", close.encodedPath)
         assertTrue(requests.none { it.method == "DELETE" }, "closing deletes nothing")
-        assertEquals(AIMOGE_CLOSED_MESSAGE, AimogeNotices.message.value)
+        assertEquals(listOf(AIMOGE_CLOSED_MESSAGE), AimogeNotices.queue.value.map { it.text })
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.ClassicCatalogRuleIndex
 import com.valoser.futacha.shared.classic.ClassicImagePhash
 import com.valoser.futacha.shared.classic.ClassicNgKind
@@ -85,12 +86,7 @@ internal fun futaberApplyCatalogNg(items: List<CatalogItem>, words: List<String>
  * [text] cut to at most [max] chars without leaving half of a surrogate pair at the end (an emoji or a rare
  * kanji would otherwise be split into a lone surrogate, which shows as a broken glyph and cannot be encoded).
  */
-internal fun futaberSafeTake(text: String, max: Int): String {
-    if (max <= 0) return ""
-    if (text.length <= max) return text
-    val end = if (text[max - 1].isHighSurrogate() && text[max].isLowSurrogate()) max - 1 else max
-    return text.substring(0, end)
-}
+internal fun futaberSafeTake(text: String, max: Int): String = text.cutText(max)
 
 /**
  * The catalog as shown: the catalog NG words of ふたちゃ, the NG threads / words / images of the other modes
@@ -210,12 +206,12 @@ internal fun futaberCatalogCanReuse(
 internal fun futaberCatalogIsExplicitRefresh(previous: FutaberCatalogFetchKey?, key: FutaberCatalogFetchKey): Boolean =
     previous != null && (previous.refreshTick != key.refreshTick || previous.refreshSignal != key.refreshSignal)
 
-/** Up to this many catalog pictures are hashed for the perceptual-hash NG rules (the cost is one request each). */
-internal const val FUTABER_CATALOG_PHASH_MAX_CANDIDATES = 256
-
-/** (thread id, picture address) of the threads whose picture can be hashed, in catalog order. */
+/**
+ * (thread id, picture address) of every thread whose picture can be hashed, in catalog order. The limit on fetches is
+ * applied after the known hashes are found (`lookUpImagePhashes`), so a known one applies to every thread.
+ */
 internal fun futaberCatalogPhashCandidates(items: List<CatalogItem>): List<Pair<String, String>> =
-    items.take(FUTABER_CATALOG_PHASH_MAX_CANDIDATES).mapNotNull { item ->
+    items.mapNotNull { item ->
         com.valoser.futacha.shared.ui.toshiaki.toshiakiCatalogPhashRequestUrl(item)?.let { item.id to it }
     }
 

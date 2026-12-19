@@ -247,7 +247,7 @@ class ToolbarLayoutInstrumentedTest {
             storage.upsertBoard(ClassicBoard(boardKey, "テスト", boardUrl, boardUrl, 0))
             storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "テスト", "811", "ツールバー確認",
                 insertedAtEpochMillis = 811, contentUpdatedAtEpochMillis = 811, snapshotRevision = 811))
-            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 811, 811,
+            storage.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 811, 811,
                 posts = listOf(ClassicPostSnapshot(position = 0, postNo = "811", timestamp = "", messageHtml = "模擬データ"))))
             storage.saveToolbar(ClassicToolbarSurface.THREAD, classicToolbarMaster(ClassicToolbarSurface.THREAD).mapIndexed { index, item ->
                 ClassicToolbarItem(item.key, index, true)

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import android.content.Context
 import com.valoser.futacha.shared.state.room.MigrationNumberFile
 import com.valoser.futacha.shared.state.room.StoreOpenGate
@@ -247,13 +248,32 @@ object CompatDatabases {
 
     private val preRoomCleanupRan = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** Held by the daily backup's copy and by [eraseCopiesHoldingHistory], so no copy made before a clear lands after it. */
-    private val copiesLock = java.util.concurrent.locks.ReentrantLock()
+    /** Tests: [cleanUpPreRoomIfDue] runs once per process; this lets a test run it again. */
+    internal fun allowPreRoomCleanupAgainForTest() = preRoomCleanupRan.set(false)
 
-    internal fun <T> withCopiesLock(block: () -> T): T {
-        copiesLock.lock()
-        try { return block() } finally { copiesLock.unlock() }
-    }
+    /**
+     * The copies of the user's data one at a time, without a lock (docs/work-queue-design-2026-12-14.md): the daily
+     * backup, the moves aside (the board list, the own-post marks, the history, the auto-save index, the notified
+     * ledger), [eraseCopiesHoldingHistory] and the pre-room clean-up. No copy made before a clear lands after it, and
+     * no move is cut by it. Callers wait without holding a thread.
+     */
+    private val copiesQueue = com.valoser.futacha.shared.util.WorkQueue("copies", maxRequests = COPIES_QUEUE_MAX_REQUESTS)
+
+    /**
+     * Runs [block] after every copy queued before it, on an IO thread. Its commit point is its start: the file work in it
+     * is blocking, so a cancel either comes before it (nothing runs) or lets it end (as the lock did). The order is the
+     * database lease, then the compatibility store's Mutex, then the copies: [block] waits on neither of the first two.
+     * A full queue (more than [COPIES_QUEUE_MAX_REQUESTS] waiting) or a failure of [block] is thrown, as before.
+     */
+    internal suspend fun <T> withCopies(block: () -> T): T =
+        // A cancelled caller waits for [block]: callers hold the database lease or the store's Mutex around it and use the
+        // connection inside, so letting them go on would close what [block] still uses.
+        copiesQueue.run(com.valoser.futacha.shared.util.WorkQueue.CallerCancel.WaitsForItsWork) {
+            commit { kotlinx.coroutines.withContext(Dispatchers.IO) { block() } }
+        }.getOrThrow()
+
+    /** Five moves aside at a start, the daily backup, the clear and the clean-up, with room for a second start's. */
+    private const val COPIES_QUEUE_MAX_REQUESTS = 16
 
     /**
      * P12-15 / R-5 / S-3 (owner, 2026-12-06): after every mode's "clear all history", the copies of the user's data
@@ -265,7 +285,7 @@ object CompatDatabases {
     suspend fun eraseCopiesHoldingHistory(context: Context) {
         val app = context.applicationContext
         kotlinx.coroutines.withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-            withCopiesLock {
+            withCopies {
                 listOf(backupDirectory(app), asideDirectory(app)).forEach { directory ->
                     if (!directory.deleteRecursively() && directory.exists()) Logger.w(TAG, "Could not delete ${directory.name}/")
                 }
@@ -276,8 +296,8 @@ object CompatDatabases {
             }
             try {
                 val opened = lease.database as? CompatOpenedDatabase.OnRoom
-                runCatching {
-                    withCopiesLock {
+                runSuspendCatchingPreservingCancellation {
+                    withCopies {
                         val cleanup = PreRoomCleanup(preRoomDirectory(app), userDatabaseSources(app))
                         if (opened != null) {
                             cleanup.eraseNow(opened.database.openHelper.writableDatabase)
@@ -310,8 +330,8 @@ object CompatDatabases {
             val opened = lease.database as? CompatOpenedDatabase.OnRoom ?: return
             importRowSetsIfDue(app)
             val outcome = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                // Gemini 12-07 r2 R2-H6: under the copies' lock, as the erase (same order: lease, lock, connection).
-                withCopiesLock {
+                // Gemini 12-07 r2 R2-H6: on the copies' queue, as the erase (same order: lease, copies, connection).
+                withCopies {
                     PreRoomCleanup(preRoomDirectory(app), userDatabaseSources(app), checkpoint = { preRoomCleanupCheckpointForTest(it) }).runAtStart(opened.database.openHelper.writableDatabase)
                 }
             }
@@ -472,8 +492,9 @@ object CompatDatabases {
                 throw cancelled
             }
             synchronized(lock) {
-                // Released by its last store between the open and this caller: open it again.
-                if (entry.detached && entries[entry.key] !== entry) return@synchronized null
+                // Released by its last store between the open and this caller, or an attempt left behind (its connection
+                // was closed, not kept): open it again.
+                if (entry.detached || entries[entry.key] !== entry || entry.opened !== database) return@synchronized null
                 entry.leases++
                 Lease(entry, database)
             }?.let { return it }
@@ -611,19 +632,27 @@ object CompatDatabases {
 
     private fun startLocked(entry: Entry, context: Context, databaseName: String, forceHelper: Boolean): Deferred<CompatOpenedDatabase> {
         entry.status.value = Status.Opening
+        lateinit var self: Deferred<CompatOpenedDatabase>
+        // Every write an attempt makes about the file (its status, its identity, the connection) is made only while it is
+        // still the entry's attempt and the entry still the key's. The status flow is the key's, shared by every entry of
+        // it: an attempt left behind ("もう一度試す" dropped its stopped entry, a restore) told its late stop over the
+        // newer attempt's Opening or Open, and its late connection was kept by no one.
+        fun isCurrentLocked() = entry.attempt === self && !entry.detached && entries[entry.key] === entry
         val onSetAside: (File) -> Unit = { aside ->
             // The file's identity now (gone): kept, entryLocked took the vanished file for a replaced one, dropped this
             // stop, and the next status()/start()/acquire() opened the path again and lost setAsidePath.
             val gone = identity(entry.file)
             synchronized(lock) {
-                entry.identity = gone
-                entry.status.value = Status.Stopped("the database was corrupt and was set aside as ${aside.name}", aside.path)
+                if (isCurrentLocked()) {
+                    entry.identity = gone
+                    entry.status.value = Status.Stopped("the database was corrupt and was set aside as ${aside.name}", aside.path)
+                }
             }
             entry.gate.fail("corrupt: set aside as ${aside.path}")
         }
         val progress = progressLocked(entry.key)
         // Lazy, so the attempt is recorded before it can finish (a quick failure clears it again).
-        val attempt = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+        self = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 // Made inside the try: a failure here is a failed attempt like any other, which the next start retries
                 // (outside, it left the status at Opening and the attempt in place, so nothing tried again).
@@ -632,19 +661,29 @@ object CompatDatabases {
                 opener.onProgress = { progress.value = it }
                 val opened = opener.open()
                 val openedIdentity = identity(entry.file)
-                synchronized(lock) {
-                    entry.opened = opened
-                    entry.identity = openedIdentity
-                    if (entry.held) entry.leases++
+                val kept = synchronized(lock) {
+                    isCurrentLocked().also { current ->
+                        if (current) {
+                            entry.opened = opened
+                            entry.identity = openedIdentity
+                            if (entry.held) entry.leases++
+                            entry.status.value = Status.Open(opened is CompatOpenedDatabase.OnRoom, (opened as? CompatOpenedDatabase.OnHelper)?.reason)
+                        }
+                    }
                 }
-                entry.status.value = Status.Open(opened is CompatOpenedDatabase.OnRoom, (opened as? CompatOpenedDatabase.OnHelper)?.reason)
-                entry.gate.open()
+                // Left behind: no entry keeps this connection, so it is closed here (outside the lock), and a store that
+                // waited for this attempt opens again (acquire looks whether its entry kept what it got).
+                if (!kept) close(opened) else entry.gate.open()
                 opened
             } catch (stopped: CompatDatabaseStoppedException) {
                 Logger.e(TAG, "The compatibility database stopped: ${stopped.reason}", stopped)
                 val stoppedIdentity = identity(entry.file)
-                synchronized(lock) { entry.identity = stoppedIdentity }
-                entry.status.value = Status.Stopped(stopped.reason, stopped.setAside?.path, stopped.newerFile)
+                synchronized(lock) {
+                    if (isCurrentLocked()) {
+                        entry.identity = stoppedIdentity
+                        entry.status.value = Status.Stopped(stopped.reason, stopped.setAside?.path, stopped.newerFile)
+                    }
+                }
                 entry.gate.fail(stopped.reason, stopped)
                 throw stopped
             } catch (failure: Throwable) {
@@ -652,7 +691,7 @@ object CompatDatabases {
                 synchronized(lock) {
                     // Cleared and told together, and only for the attempt still current: a newer attempt's status is
                     // never overwritten by this older failure.
-                    if (entry.attempt === coroutineContext[kotlinx.coroutines.Job]) {
+                    if (isCurrentLocked()) {
                         entry.attempt = null
                         entry.status.value = Status.Failed(failure.message ?: failure.javaClass.simpleName)
                     }
@@ -662,9 +701,9 @@ object CompatDatabases {
                 progress.value = null
             }
         }
-        entry.attempt = attempt
-        attempt.start()
-        return attempt
+        entry.attempt = self
+        self.start()
+        return self
     }
 
     private fun defaultOpener(context: Context, databaseName: String, forceHelper: Boolean, onSetAside: (File) -> Unit) =

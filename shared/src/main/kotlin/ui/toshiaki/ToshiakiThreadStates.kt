@@ -46,20 +46,11 @@ internal class ToshiakiReadAloudState(
 /** The loading state of the thread shown: its snapshot, the posts on screen, the notices and the opening page. A new one for each thread, like the `remember(tab.key)` states it replaced. */
 internal class ToshiakiThreadOpeningState {
     /**
-     * The image search under way. Each new search (any engine, also one that only opens a link) cancels it first, so
-     * an older search that answers later never opens its result or message over the newer one.
+     * The image searches and the result they show. Each new search (any engine, also one that only opens a link), and
+     * closing the result, ends the one under way, so an older search that answers later never opens its result or
+     * message over the newer one, nor after its result was closed.
      */
-    private var imageSearch: Job? = null
-
-    fun startImageSearch(scope: kotlinx.coroutines.CoroutineScope, block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) {
-        imageSearch?.cancel()
-        imageSearch = scope.launch(block = block)
-    }
-
-    fun cancelImageSearch() {
-        imageSearch?.cancel()
-        imageSearch = null
-    }
+    val imageSearches = ToshiakiImageSearches()
     val ownReplyIncreasesState = mutableStateOf<List<ToshiakiOwnReplyIncrease>>(emptyList())
     var ownReplyIncreases by ownReplyIncreasesState
     val ownReplyNoticeState = mutableStateOf<List<ToshiakiOwnReplyIncrease>>(emptyList())
@@ -69,7 +60,7 @@ internal class ToshiakiThreadOpeningState {
     var openingLiveSnapshot by openingLiveSnapshotState
     val openingLivePageState = mutableStateOf<com.valoser.futacha.shared.model.ThreadPage?>(null)
     var openingLivePage by openingLivePageState
-    val openingNoticeState = mutableStateOf<String?>(null)
+    val openingNoticeState = com.valoser.futacha.shared.ui.TimedShowState<String>()
     var openingNotice by openingNoticeState
     val aiRetryState = mutableIntStateOf(0)
     var aiRetry by aiRetryState
@@ -111,8 +102,6 @@ internal class ToshiakiThreadDialogState {
     val thumbnailReloadTokensState = mutableStateOf<Map<String, Long>>(emptyMap())
     val ascii2dRegisterPostState = mutableStateOf<ClassicPostSnapshot?>(null)
     val ascii2dRegistrationUrlState = mutableStateOf("")
-    val reverseSearchResultState = mutableStateOf<ToshiakiImageSearchResult?>(null)
-    var reverseSearchResult by reverseSearchResultState
     val archiveSearchOpenState = mutableStateOf(false)
     val scrollDialogOpenState = mutableStateOf(false)
 }

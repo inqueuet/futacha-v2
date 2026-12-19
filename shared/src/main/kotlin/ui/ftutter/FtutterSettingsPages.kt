@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Tab
@@ -263,6 +264,10 @@ internal fun FtutterTabDrawerSettingsPage(preferences: Map<String, String>, save
         item { FtutterChoiceSetting("タブの位置", FtutterKeys.TAB_ON_TOP, listOf(1 to "上", 0 to "下"), 0, preferences.boolAsInt(FtutterKeys.TAB_ON_TOP), boolSaver(save)) }
         item { FtutterSliderSetting("タブの高さ", FtutterKeys.TAB_HEIGHT, 10.0, 200.0, 10.0, 40.0, preferences, save) }
         item { FtutterSliderSetting("タブの幅", FtutterKeys.TAB_WIDTH, 10.0, 200.0, 10.0, 60.0, preferences, save) }
+        item {
+            FtutterChoiceSetting("タブの大きさ", FtutterKeys.TAB_SCALE, TabStripScale.ALL.map { it.percent to it.label }, 100,
+                preferences, save, note = "高さ・幅・文字をまとめて大きくする")
+        }
         item { FtutterCheckSetting("スワイプで隣のタブへ移動する", FtutterKeys.MOVE_TAB_BY_SWIPE, true, preferences, save, note = "※ジェスチャー無効時") }
         item {
             FtutterCheckSetting("タブ移動時に更新する（カタログ）", FtutterKeys.REFRESH_ON_TAB_MOVE_CATALOG, false, preferences, save)

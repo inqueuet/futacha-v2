@@ -47,9 +47,9 @@ internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPla
                 written = output.write(wav, pcm.offset, pcm.bytes, AudioTrack.WRITE_NON_BLOCKING)
                 check(written == pcm.bytes) { "音声データを準備できませんでした" }
                 ensureActive()
-                if (!paused.value) output.play()
+                startUnlessPaused(output)
             } else {
-                if (!paused.value) output.play()
+                startUnlessPaused(output)
                 while (written < pcm.bytes) {
                     ensureActive()
                     val count = output.write(wav, pcm.offset + written, minOf(8192, pcm.bytes - written), AudioTrack.WRITE_NON_BLOCKING)
@@ -70,6 +70,18 @@ internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPla
             track.compareAndSet(output, null)
             val _ = runCatching { output.stop() }
             output.release()
+        }
+    }
+
+    /**
+     * Plays [output] unless the reading is paused for another sound. A pause that lands between the check and the play
+     * paused the track before it played, and the play then went on over the other sound: the check is made again after.
+     */
+    private fun startUnlessPaused(output: AudioTrack) {
+        if (paused.value) return
+        output.play()
+        if (paused.value) {
+            val _ = runCatching { output.pause() }
         }
     }
 

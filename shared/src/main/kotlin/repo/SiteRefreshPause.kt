@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.util.presence
+import com.valoser.futacha.shared.util.FilePresence
 import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.aimoge.AimogeApiException
@@ -110,8 +112,13 @@ object SiteRefreshPause {
         mutex.withLock {
             if (loadedFrom === fs) return
             loadedFrom = fs
+            when (fs.presence(SITE_REFRESH_PAUSE_PATH)) {
+                FilePresence.Exists -> Unit
+                FilePresence.Missing -> return
+                // Not known: read again at the next load (the pause the file keeps may be longer than this process's).
+                is FilePresence.Unknown -> { loadedFrom = null; return }
+            }
             val read = runSuspendCatchingPreservingCancellation {
-                if (!fs.exists(SITE_REFRESH_PAUSE_PATH)) return@runSuspendCatchingPreservingCancellation null
                 json.decodeFromString(PersistedSitePause.serializer(), fs.readStringWithin(SITE_REFRESH_PAUSE_PATH, SITE_REFRESH_PAUSE_MAX_BYTES).getOrThrow())
             }.getOrNull() ?: return
             // The later of what this process saw and what the file says.

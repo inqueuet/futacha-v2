@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.withLockWithin
+import com.valoser.futacha.shared.util.Waited
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -24,10 +26,11 @@ import com.valoser.futacha.shared.ai.ModerationPostContext
 import com.valoser.futacha.shared.ai.isFallbackThreadSummary
 import com.valoser.futacha.shared.model.ThreadDisplayMode
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.util.AppDispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,7 +54,6 @@ private const val THREAD_AI_POST_MODERATION_BATCH_DELAY_MS = 120L
 
 private const val THREAD_AI_POST_MODERATION_START_DELAY_MS = 1_500L
 
-private const val THREAD_AI_POST_MODERATION_SUMMARY_WAIT_DELAY_MS = 120L
 
 private const val THREAD_AI_SUMMARY_START_DELAY_MS = 120L
 
@@ -220,24 +222,33 @@ internal fun ThreadScreenContentHost(
                     currentKey = filterCacheKey,
                     filtersActive = filtersActive,
                     previous = lastFilteredPage.page
-                ).also { lastFilteredPage.page = it }
+                ).also { if (it != null) lastFilteredPage.page = it }
             }
-            val projectedPage = rememberFutachaFilteredThreadPage(state.page, normallyFilteredPage,
-                bindings.ngHeaders, bindings.ngWords, bindings.postTextCache)
+            // Null until the filters have looked at the page once: the screen waits (below) instead of showing it.
+            val projectedPage = normallyFilteredPage?.let {
+                rememberFutachaFilteredThreadPage(state.page, it, bindings.ngHeaders, bindings.ngWords, bindings.postTextCache)
+            }
             val hideDeletedRows = LocalFutachaSharedFeatures.current?.value("thread", "threadAdminDeleteShow") == "HIDE"
-            val filteredPage = remember(projectedPage, hideDeletedRows) {
-                if (hideDeletedRows) projectedPage?.copy(posts = projectedPage.posts.filterNot { it.isDeleted || it.isIsolated }) else projectedPage
+            fun ThreadPage.withoutHiddenDeletedRows(): ThreadPage =
+                if (hideDeletedRows) copy(posts = posts.filterNot { it.isDeleted || it.isIsolated }) else this
+            val filteredPage = remember(projectedPage, hideDeletedRows) { projectedPage?.withoutHiddenDeletedRows() }
+            // What NG hides (with the hidden deleted rows), for the attachment list, the viewer and the summary. While a
+            // filter of the sheet narrows the list, the same rules run on the page NG alone filtered, so a post NG comes to
+            // hide meanwhile leaves the attachments too. Before, the last set was kept while the sheet narrowed the list.
+            val ngOnlyNormalPage = remember(state.page, filterOutcome, filterCacheKey, filtersActive, hasThreadFilters) {
+                if (hasThreadFilters) resolveNgOnlyThreadPage(state.page, filterOutcome, filterCacheKey, filtersActive) else null
             }
-            // What NG hides (with the hidden deleted rows), for the attachment list and the viewer (re-audit M33). Found
-            // only while no filter of the sheet narrows the list; meanwhile the last one is kept.
-            val lastNgHidden = remember { ThreadNgHiddenHolder() }
-            val ngHiddenPostIds = remember(state.page, filteredPage, hasThreadFilters) {
-                if (filteredPage == null || hasThreadFilters) lastNgHidden.ids else {
-                    val shown = filteredPage.posts.mapTo(HashSet()) { it.id }
-                    state.page.posts.mapNotNullTo(HashSet()) { post -> post.id.takeUnless { it in shown } }
-                        .also { lastNgHidden.ids = it }
+            val ngOnlyProjected = if (hasThreadFilters) {
+                ngOnlyNormalPage?.let {
+                    rememberFutachaFilteredThreadPage(state.page, it, bindings.ngHeaders, bindings.ngWords, bindings.postTextCache)
                 }
+            } else {
+                null
             }
+            val ngBasis = if (hasThreadFilters) ngOnlyProjected?.withoutHiddenDeletedRows() else filteredPage
+            val lastNgHidden = remember { ThreadNgHiddenHolder() }
+            val ngHidden = remember(state.page, ngBasis) { lastNgHidden.hiddenIn(state.page, ngBasis) }
+            val ngHiddenPostIds = ngHidden.ids
             val currentNgHiddenPostIds by rememberUpdatedState(ngHiddenPostIds)
             if (filteredPage == null) {
                 // Shared NG is still being applied; never show posts it will hide.
@@ -268,6 +279,11 @@ internal fun ThreadScreenContentHost(
             val threadSummaryCache = remember { linkedMapOf<ThreadSummaryCacheKey, ThreadSummaryUiState.Ready>() }
             val threadPostModerationCache = remember { linkedMapOf<ThreadPostModerationCacheKey, PostModerationResult>() }
             val aiSourcePosts = remember(state.page) { resolveThreadAiSourcePosts(state.page) }
+            // The summary reads what the screen shows: no post NG, the shared rules or the hidden deleted rows hide, and
+            // hidden text marked (an outside AI gets nothing the person does not see). Null until the rules saw the page.
+            val summarySourcePosts = remember(aiSourcePosts, ngHidden) {
+                if (!ngHidden.known) null else resolveThreadSummarySourcePosts(aiSourcePosts, ngHidden.ids)
+            }
             // Every post's body is stripped to build this and its key; nothing reads them while AI filtering is off. Made off
             // the main thread (re-audit M21: on every refresh both were made in composition).
             val moderationInput by produceState<Pair<List<Post>, ThreadAiCacheKey>?>(
@@ -305,18 +321,19 @@ internal fun ThreadScreenContentHost(
             }
             val nearbyModerationIds = rememberModerationViewport(
                 bindings.lazyListState, moderationOrderedIds, moderationItemKeys, shouldApplyAiPostFilter)
-            // The digest of every post's body: only for a summary that is shown and made outside, and off the main thread
-            // (re-audit M21: it was made on every refresh even with the summary off). Null until it is ready.
-            val needsExternalFingerprint = shouldShowThreadSummary && aiService.externalSummary
-            val externalSummaryFingerprint by produceState<String?>(
-                if (needsExternalFingerprint) null else "", aiSourcePosts, bindings.aiThreadTitle, needsExternalFingerprint
+            // The digest of what the summary reads (titles and bodies), for a summary made outside or on the device: a
+            // refresh that changes it summarizes again. Only while the summary is shown, and off the main thread (re-audit
+            // M21). Null until it is ready. Before, an on-device summary kept the old one after the bodies changed.
+            val summaryFingerprint by produceState<String?>(
+                if (shouldShowThreadSummary) null else "", summarySourcePosts, bindings.aiThreadTitle, shouldShowThreadSummary
             ) {
-                if (!needsExternalFingerprint) {
+                if (!shouldShowThreadSummary) {
                     value = ""
                     return@produceState
                 }
                 value = null
-                val input = ThreadSummaryInput(state.page.threadId, bindings.aiThreadTitle, aiSourcePosts)
+                val posts = summarySourcePosts ?: return@produceState
+                val input = ThreadSummaryInput(state.page.threadId, bindings.aiThreadTitle, posts)
                 value = withContext(AppDispatchers.parsing) { aiDigest(openAiSummaryText(input)) }
             }
             // Moderation input only: a そうだね, image or unchanged refresh must not restart the pass.
@@ -325,12 +342,12 @@ internal fun ThreadScreenContentHost(
                 bindings.aiSourceBoard,
                 state.page.threadId,
                 aiService.configurationKey,
-                externalSummaryFingerprint,
+                summaryFingerprint,
                 state.page.isTruncated
             ) {
                 buildThreadSummaryCacheKey(
                     threadId = "${bindings.aiSourceBoard}/${state.page.threadId}",
-                    providerLabel = "${aiService.configurationKey}:$externalSummaryFingerprint:${state.page.isTruncated}"
+                    providerLabel = "${aiService.configurationKey}:$summaryFingerprint:${state.page.isTruncated}"
                 )
             }
             val summaryState by produceState<ThreadSummaryUiState?>(
@@ -343,7 +360,7 @@ internal fun ThreadScreenContentHost(
                     return@produceState
                 }
                 // The key waits for the digest of the bodies (made off the main thread); this starts again once it is there.
-                if (externalSummaryFingerprint == null) {
+                if (summaryFingerprint == null) {
                     value = ThreadSummaryUiState.Loading
                     return@produceState
                 }
@@ -356,7 +373,7 @@ internal fun ThreadScreenContentHost(
                 val summaryInput = ThreadSummaryInput(
                     threadId = state.page.threadId,
                     title = bindings.aiThreadTitle,
-                    posts = aiSourcePosts,
+                    posts = summarySourcePosts ?: return@produceState,
                     sourceKey = "${bindings.aiSourceBoard}/${state.page.threadId}",
                     isTruncated = state.page.isTruncated
                 )
@@ -412,18 +429,16 @@ internal fun ThreadScreenContentHost(
                     value = AiPostModerationUiState(isEnabled = true)
                     return@produceState
                 }
-                while (
-                    shouldDeferAiPostModeration(
-                        shouldApplyAiPostFilter = shouldApplyAiPostFilter,
-                        shouldShowThreadSummary = shouldShowThreadSummary,
-                        summaryState = latestSummaryState.value
-                    )
-                ) {
+                // Waits for the summary by following its state, not by waking every 120 ms (which went on while the
+                // app was in the background).
+                fun deferred(summary: ThreadSummaryUiState?) = shouldDeferAiPostModeration(
+                    shouldApplyAiPostFilter = shouldApplyAiPostFilter,
+                    shouldShowThreadSummary = shouldShowThreadSummary,
+                    summaryState = summary
+                )
+                if (deferred(latestSummaryState.value)) {
                     value = AiPostModerationUiState(isEnabled = shouldApplyAiPostFilter)
-                    if (!shouldApplyAiPostFilter) {
-                        return@produceState
-                    }
-                    delay(THREAD_AI_POST_MODERATION_SUMMARY_WAIT_DELAY_MS)
+                    snapshotFlow { latestSummaryState.value }.first { !deferred(it) }
                 }
                 val threadId = state.page.threadId
                 val sourcePosts = aiPostModerationSourcePosts
@@ -508,11 +523,11 @@ internal fun ThreadScreenContentHost(
                                 aiService = aiService
                             ) {
                                 withContext(ModerationPostContext(prepared.context)) {
-                                    if (external) aiService.classifyPosts(batchInput, ::publishResults)
+                                    if (external) aiService.classifyPosts(batchInput, { publishResults(it) })
                                     else aiService.classifyPosts(batchInput)
                                 }
                             }
-                            response?.getOrNull()?.let(::publishResults)
+                            response?.getOrNull()?.let { publishResults(it) }
                         } finally {
                             if (accepted.isNotEmpty()) withContext(NonCancellable) {
                                 aiModerationCacheMutex.withLock {
@@ -652,25 +667,7 @@ private suspend fun <T> runThreadAiInferenceWithTimeout(
     aiService: OnDeviceAiService,
     block: suspend () -> T
 ): T? {
-    // Tracked outside the timeout: it can fire after lock() returned, making
-    // withTimeoutOrNull return null while this coroutine holds the mutex,
-    // which would block every later AI request on this screen.
-    var locked = false
-    val didLock = try {
-        withTimeoutOrNull(timeoutMillis) {
-            aiInferenceMutex.lock()
-            locked = true
-            true
-        } ?: false
-    } catch (e: CancellationException) {
-        if (locked) aiInferenceMutex.unlock()
-        throw e
-    }
-    if (!didLock) {
-        if (locked) aiInferenceMutex.unlock()
-        return null
-    }
-    return try {
+    val waited = aiInferenceMutex.withLockWithin(timeoutMillis) {
         val result = withTimeoutOrNull(timeoutMillis) {
             ThreadAiInferenceTimeoutResult(
                 value = withContext(AppDispatchers.io) {
@@ -684,9 +681,8 @@ private suspend fun <T> runThreadAiInferenceWithTimeout(
             aiService.cancelActiveRequests()
         }
         result?.value
-    } finally {
-        aiInferenceMutex.unlock()
     }
+    return (waited as? Waited.Ran)?.value
 }
 
 private class ThreadAiInferenceTimeoutResult<out T>(
@@ -702,6 +698,18 @@ internal fun shouldDeferAiPostModeration(
     return shouldShowThreadSummary && summaryState == ThreadSummaryUiState.Loading
 }
 
+/**
+ * The posts NG hides in a page. While the rules have not looked at the page yet, every post they have not let through
+ * before counts as hidden (the safe side): a new post is not shown in the attachments before the rules saw it.
+ */
 private class ThreadNgHiddenHolder {
-    var ids: Set<String> = emptySet()
+    private var shownIds: Set<String> = emptySet()
+
+    fun hiddenIn(page: ThreadPage, basis: ThreadPage?): ThreadNgHidden {
+        if (basis != null) shownIds = basis.posts.mapTo(HashSet()) { it.id }
+        return ThreadNgHidden(page.posts.mapNotNullTo(HashSet()) { post -> post.id.takeUnless { it in shownIds } }, basis != null)
+    }
 }
+
+/** The posts NG hides, and whether the rules looked at this page ([known]) or the safe side stands in. */
+private data class ThreadNgHidden(val ids: Set<String>, val known: Boolean)

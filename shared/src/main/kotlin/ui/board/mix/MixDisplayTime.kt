@@ -19,6 +19,7 @@ internal fun rememberMixDisplayTime(): Long {
     var foreground by remember { mutableStateOf(false) }
     ToshiakiForegroundLifecycleEffect { foreground = it }
     val now by produceState(Clock.System.now().toEpochMilliseconds(), foreground) {
+        // Shown only (the effect's key): the loop of the flow runs while the screen is in the foreground.
         if (foreground) mixDisplayTimes().collect { value = it }
     }
     return now

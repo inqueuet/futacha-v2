@@ -45,15 +45,13 @@ internal fun ToshiakiCatalogPhashEffect(
             catalogImagePhashes = emptyMap()
             catalogImageNgProgress = null
         } else {
-            val candidates = toshiakiCatalogPhashCandidates(items)
+            val candidates = withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { toshiakiCatalogPhashCandidates(items) }
             // Image NG is optional. A storage failure (for example SQLITE_FULL)
             // must neither crash the app nor discard hashes computed here.
-            val storedHashes = runSuspendCatchingPreservingCancellation {
-                store.loadImagePhashes(candidates.map { classicImagePhashCachePreferenceKey(it.second) })
-            }.onFailure { Logger.e("CompatibilityCatalog", "Failed to load image hashes", it) }
-                .getOrDefault(emptyMap())
-            val cached = toshiakiCatalogCachedPhashes(candidates, storedHashes)
-            val missing = candidates.filterNot { (itemId, _) -> itemId in cached }
+            // Known hashes for every picture; the 256 fetches are only for the unknown ones.
+            val lookups = lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatibilityCatalog"))
+            val cached = lookups.known
+            val missing = lookups.toFetch
             catalogImagePhashes = cached
             if (missing.isEmpty()) {
                 catalogImageNgProgress = null
@@ -99,7 +97,7 @@ internal fun ToshiakiCatalogPhashEffect(
                 )
             } finally {
                 catalogImageNgProgress = null
-                withContext(NonCancellable) { runCatching { flushHashes() } }
+                withContext(NonCancellable) { runSuspendCatchingPreservingCancellation { flushHashes() } }
             }
             catalogImagePhashes = cached + computed
         }

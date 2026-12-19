@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo.aimoge
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.network.aimoge.*
 import com.valoser.futacha.shared.site.AIMOGE_HOST
 import com.valoser.futacha.shared.site.aimogeBoardShapeOf
@@ -418,9 +419,11 @@ class AimogeBoardRepository private constructor(
         return reused + answers
     }
 
-    override suspend fun probeThreadGone(threadUrl: String): Boolean = probe(threadUrl) == Alive.GONE
-
-    override suspend fun probeThreadExists(threadUrl: String): Boolean = probe(threadUrl) == Alive.THERE
+    override suspend fun probeThread(threadUrl: String): ThreadPresence = when (probe(threadUrl)) {
+        Alive.GONE -> ThreadPresence.GONE
+        Alive.THERE -> ThreadPresence.ALIVE
+        Alive.UNKNOWN -> ThreadPresence.UNKNOWN
+    }
 
     private enum class Alive { GONE, THERE, UNKNOWN }
 
@@ -456,8 +459,9 @@ class AimogeBoardRepository private constructor(
             }
         }
         // A wall-clock limit (Default dispatcher): the leader's network work does not run on a test's virtual clock.
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            kotlinx.coroutines.withTimeoutOrNull(PROBE_WAIT_MILLIS) { answer.await() }
+        // On Default's clock: what it waits for is an answer computed elsewhere, and a test's virtual clock would never end it.
+        return com.valoser.futacha.shared.util.withinTimeFromTheCall(kotlinx.coroutines.Dispatchers.Default, PROBE_WAIT_MILLIS) {
+            answer.await()
         } ?: Alive.UNKNOWN
     }
 
@@ -689,6 +693,7 @@ class AimogeBoardRepository private constructor(
     }
 
     /** あいもげ deletes the whole post with the stored あいもげ key ([password], the screen's key, only when none is stored). */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteByUser(board: String, threadId: String, postId: String, password: String, imageOnly: Boolean) {
         ensureWritable()
         if (imageOnly) throw NetworkException(AIMOGE_IMAGE_ONLY_DELETE_MESSAGE)
@@ -701,8 +706,7 @@ class AimogeBoardRepository private constructor(
                     "aimoge-op-delete", "スレの1レス目",
                     "自分のスレなら「スレを閉じる」で、読めるまま書き込みだけを止められます。",
                     listOf("スレを閉じる", "1レス目を削除する"), confirmLabel = "実行"
-                ),
-                whenNoHost = 1
+                )
             ) ?: throw NetworkException(AIMOGE_DEL_CANCELLED_MESSAGE)
             if (choice == 0) {
                 closeOwnThread(board, threadId)
@@ -777,7 +781,7 @@ class AimogeBoardRepository private constructor(
 
     /**
      * Asks how long the new thread lives (the choices come from `/thread-limits`). Null (the server's longest) when the
-     * limits cannot be read or no one is there to ask; cancelling stops the post.
+     * limits cannot be read; cancelling, or no one there to ask, stops the post.
      */
     private suspend fun askDuration(board: String): String? {
         val limits = threadLimits(board) ?: return null
@@ -785,8 +789,7 @@ class AimogeBoardRepository private constructor(
         val policy = clientPolicy(board)
         val guide = policy?.let { "送れる形式：${aimogeMimeLabels(it.allowedMimeTypes)}（${aimogeSizeLabel(it.maxFileSizeBytes)}まで）" }.orEmpty()
         val index = AimogePrompts.askChoice(
-            AimogeChoiceRequest("aimoge-duration", "スレの保持時間", guide, choices.map { it.label }, confirmLabel = "スレを立てる"),
-            whenNoHost = 0
+            AimogeChoiceRequest("aimoge-duration", "スレの保持時間", guide, choices.map { it.label }, confirmLabel = "スレを立てる")
         ) ?: throw NetworkException(AIMOGE_THREAD_CANCELLED_MESSAGE)
         return choices[index].wire.ifEmpty { null }
     }

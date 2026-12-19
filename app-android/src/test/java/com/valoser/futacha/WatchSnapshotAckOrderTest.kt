@@ -33,4 +33,18 @@ class WatchSnapshotAckOrderTest {
         assertTrue(complete.contains("snapshotAckOrder.acknowledge(sequence)"))
         assertFalse(complete.contains("generatedAtMillis"))
     }
+
+    /**
+     * The counts kept after an ACK are the shared part's (keepCountsOfAbsentThreads, tested in WatchKeptCountsTest): a
+     * thread the snapshot left out keeps its count. Kept only for the snapshot's threads, one left out came back with
+     * all its replies counted as old.
+     */
+    @Test fun anAckKeepsTheCountsOfThreadsTheSnapshotLeftOut() {
+        val source = listOf("src/main/java/com/valoser/futacha/WatchSyncManager.kt", "app-android/src/main/java/com/valoser/futacha/WatchSyncManager.kt")
+            .map(::File).first { it.isFile }.readText()
+        val complete = source.substring(source.indexOf("private suspend fun completeSnapshotAck("))
+            .substringBefore("\n    }\n")
+        assertTrue(complete.contains("keepCountsOfAbsentThreads("))
+        assertFalse(complete.contains("retainAll"))
+    }
 }

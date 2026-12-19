@@ -9,7 +9,6 @@ import com.valoser.futacha.shared.util.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.random.Random
 import kotlin.time.Clock
 
 /** One decoded editor frame. Masks render onto it repeatedly; only a new time decodes again. */
@@ -95,7 +94,10 @@ internal suspend fun VideoEditSource.export(
             // Decide preservability before the encoder writes anything (B-6).
             requirePreservableVideoMetadata(input)
             currentCoroutineContext().ensureActive(); checkActive()
-            val target = input.substringBeforeLast('/') + "/edited-${Clock.System.now().toEpochMilliseconds()}-${Random.nextInt(0, Int.MAX_VALUE).toString(36)}.mp4"
+            // Made empty here, under a name no other file has: the encoder then fills this file, and a failure removes only it.
+            val target = com.valoser.futacha.shared.util.LocalNewFile.reserve(
+                java.io.File(input.substringBeforeLast('/')), "edited-${Clock.System.now().toEpochMilliseconds()}", ".mp4",
+            ).path
             output = target
             exportDeviceVideo(context, input, info, document, target, onProgress)
             currentCoroutineContext().ensureActive(); checkActive()

@@ -74,4 +74,36 @@ class AiInstallSessionTrackerTest {
         tracker.started(next, 6)
         assertTrue(tracker.accepts(6, isFinal = false, news = "DOWNLOADING"))
     }
+
+    /** A session that failed, was canceled or installed shows no later news of its own (a late DOWNLOADING), in any order. */
+    @Test fun anEndedSessionsLateProgressIsNeverFollowed() {
+        for (end in listOf("FAILED", "CANCELED", "INSTALLED")) {
+            val tracker = AiInstallSessionTracker<String>()
+            val generation = tracker.newRequest()
+            tracker.started(generation, 8)
+            assertTrue(tracker.accepts(8, isFinal = false, news = "DOWNLOADING 10"))
+            assertTrue(tracker.accepts(8, isFinal = true, news = end))
+            assertFalse(end, tracker.accepts(8, isFinal = false, news = "DOWNLOADING 50"))
+            // A new request's own session shows progress again.
+            tracker.started(tracker.newRequest(), 9)
+            assertTrue(tracker.accepts(9, isFinal = false, news = "DOWNLOADING"))
+            assertFalse(tracker.accepts(8, isFinal = false, news = "DOWNLOADING 60"))
+        }
+    }
+
+    /** A final news held before the answer, then followed with it, ends its session too. */
+    @Test fun aHeldFinalNewsFollowedWithTheAnswerEndsItsSession() {
+        val tracker = AiInstallSessionTracker<String>()
+        val generation = tracker.newRequest()
+        assertFalse(tracker.accepts(5, isFinal = true, news = "FAILED 5"))
+        assertEquals("FAILED 5", (tracker.started(generation, 5) as AiInstallSessionTracker.Answer.Started).heldNews)
+        assertFalse(tracker.accepts(5, isFinal = false, news = "DOWNLOADING 5"))
+    }
+
+    /** Without a request (a deferred install), a session's end is final as well. */
+    @Test fun aDeferredSessionsEndIsFinalToo() {
+        val tracker = AiInstallSessionTracker<String>()
+        assertTrue(tracker.accepts(3, isFinal = true, news = "CANCELED"))
+        assertFalse(tracker.accepts(3, isFinal = false, news = "DOWNLOADING"))
+    }
 }

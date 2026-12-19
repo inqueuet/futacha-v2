@@ -30,7 +30,7 @@ fun postDeletionNoticeRanges(plainMessage: String): List<IntRange> = buildList {
     }
 }
 
-private val deletedCountRegex = Regex("""削除された記事が\s*(\d+)\s*件あります[.。]?(?:\s*見る)?""")
+private val deletedCountRegex = Regex("""削除された記事が\p{IsWhite_Space}*(\p{Nd}+)\p{IsWhite_Space}*件あります[.。]?(?:\p{IsWhite_Space}*見る)?""")
 
 fun threadNoticeWithoutDeletionCount(notice: String?): String? = notice
     ?.replace(deletedCountRegex, "")?.trim()?.takeIf(String::isNotEmpty)

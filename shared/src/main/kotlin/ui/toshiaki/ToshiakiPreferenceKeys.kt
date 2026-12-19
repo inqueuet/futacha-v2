@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
@@ -44,7 +45,7 @@ internal fun Map<String, String>.toshiakiStoredPostDeleteKey(): String {
         this[LEGACY_LAST_DELETE_KEY_STORAGE_KEY]
     ).mapNotNull { value ->
         value?.trim()?.takeIf { it.isNotBlank() }
-    }.firstOrNull()?.take(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH).orEmpty()
+    }.firstOrNull()?.cutText(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH).orEmpty()
 }
 
 /**
@@ -96,7 +97,7 @@ internal suspend fun ClassicStore.saveCompatPostDeleteKey(
 }
 
 internal fun toshiakiPostDeleteKeyForStorage(value: String): String {
-    return value.trim().take(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH)
+    return value.trim().cutText(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH)
 }
 
 internal fun parseCompatPercent(value: String?, defaultPercent: Int = 20): Float =

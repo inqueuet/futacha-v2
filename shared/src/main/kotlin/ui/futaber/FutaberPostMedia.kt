@@ -38,6 +38,23 @@ internal fun rememberFutaberPhotoPicker(
     onFinished: () -> Unit,
     onError: (String) -> Unit
 ): () -> Unit {
+    val picked by rememberUpdatedState(onPicked)
+    val picker = rememberFutaberPurposePhotoPicker(maxBytes, { image, _ -> picked(image) }, onFinished, onError)
+    return androidx.compose.runtime.remember(picker) { { picker { null } } }
+}
+
+/**
+ * [rememberFutaberPhotoPicker] whose pick carries a purpose, kept in saved state with the launch and given back with
+ * the picture: a screen made again while the picker shows still knows what the picture is for. The returned function
+ * takes the purpose as a function, asked only when the picker is really opened (not while one shows already).
+ */
+@Composable
+internal fun rememberFutaberPurposePhotoPicker(
+    maxBytes: Long,
+    onPicked: (ImageData, purpose: String?) -> Unit,
+    onFinished: () -> Unit,
+    onError: (String) -> Unit
+): (purpose: () -> String?) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val picked by rememberUpdatedState(onPicked)
@@ -46,15 +63,15 @@ internal fun rememberFutaberPhotoPicker(
     // The newest pick's read only: opening the picker again cancels the read still under way, so an earlier, slower
     // photo is never handed on after a later pick (nor its end taken for the later pick's).
     val reads = androidx.compose.runtime.remember(scope) { com.valoser.futacha.shared.util.LatestPickedRead(scope) }
-    val launcher = rememberExperienceProfileActivityResultLauncher(ActivityResultContracts.PickVisualMedia()) { uri: Uri?, _ ->
+    val launcher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(ActivityResultContracts.PickVisualMedia()) { uri: Uri?, _, purpose ->
         if (uri == null) {
             finished()
-            return@rememberExperienceProfileActivityResultLauncher
+            return@rememberPurposeResultLauncher
         }
         reads.start { isLatest ->
             try {
                 val image = withContext(Dispatchers.IO) { readImageDataFromUri(context, uri, maxBytes) }
-                if (isLatest()) { if (image != null) picked(image) else failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE) }
+                if (isLatest()) { if (image != null) picked(image, purpose) else failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (@Suppress("TooGenericExceptionCaught") error: Throwable) {
@@ -65,10 +82,16 @@ internal fun rememberFutaberPhotoPicker(
             }
         }
     }
-    return {
-        reads.cancel()
+    return pick@{ purpose ->
+        // The picker shows already: its pick goes on, and no purpose is asked for (it could make that pick stale).
+        if (launcher.waiting) return@pick
         try {
-            launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            when (launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), purpose())) {
+                // The read of an earlier pick stops once the new picker shows (no result comes in between).
+                com.valoser.futacha.shared.mode.ResultLaunch.STARTED -> reads.cancel()
+                // The picker shows already: its pick goes on.
+                com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> Unit
+            }
         } catch (error: Exception) {
             Logger.e(FUTABER_MEDIA_TAG, "Failed to open the photo picker", error)
             failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE)

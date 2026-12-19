@@ -50,7 +50,7 @@ class AndroidPhotoLibraryTest {
     @Test fun writesThenClearsPendingAndRemovesTheRowOnFailure() {
         val provider = Robolectric.setupContentProvider(FakeMediaProvider::class.java, MediaStore.AUTHORITY)
         val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
-        AndroidPhotoLibrary.insert(resolver, "a.jpg", false) { ByteArrayInputStream(byteArrayOf(1, 2, 3)) }
+        AndroidPhotoLibrary.insert(resolver, "a.jpg", false) { AndroidPhotoLibrary.Source(ByteArrayInputStream(byteArrayOf(1, 2, 3)), 3L) }
         assertEquals(listOf(1, 0), provider.pendingHistory)
         assertEquals(listOf<Byte>(1, 2, 3), provider.file.readBytes().toList())
         assertEquals(0, provider.deleted)
@@ -61,13 +61,34 @@ class AndroidPhotoLibraryTest {
         assertEquals(1, provider.deleted)
     }
 
+    /**
+     * A source that was empty, or ended with a normal end of stream before the size it told, is not published: the
+     * pending row is removed. Before, the copy's count was not looked at and an empty or cut picture was published.
+     */
+    @Test fun anEmptyOrShortSourceIsNotPublished() {
+        val provider = Robolectric.setupContentProvider(FakeMediaProvider::class.java, MediaStore.AUTHORITY)
+        val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
+        for ((bytes, told) in listOf(byteArrayOf() to null, byteArrayOf() to 0L, byteArrayOf(1, 2) to 3L, byteArrayOf(1, 2, 3, 4) to 3L)) {
+            val before = provider.deleted
+            val refused = assertFailsWith<ShortCopyException>("${bytes.size} of $told") {
+                AndroidPhotoLibrary.insert(resolver, "a.jpg", false) { AndroidPhotoLibrary.Source(ByteArrayInputStream(bytes), told) }
+            }
+            assertEquals("写真に保存できませんでした（ファイルが空か、途中で切れています）", refused.message, "the message the person sees")
+            assertEquals(before + 1, provider.deleted, "the row of ${bytes.size} of $told is removed")
+            assertEquals(1, provider.pendingHistory.last(), "never published")
+        }
+        // A source that told no size is whole at any size but empty.
+        AndroidPhotoLibrary.insert(resolver, "b.jpg", false) { AndroidPhotoLibrary.Source(ByteArrayInputStream(byteArrayOf(5)), null) }
+        assertEquals(0, provider.pendingHistory.last())
+    }
+
     // Audit 74: a publish that changed no row was reported as saved, with the picture left pending.
     @Test fun aPublishThatChangesNoRowIsAFailureAndRemovesTheRow() {
         val provider = Robolectric.setupContentProvider(FakeMediaProvider::class.java, MediaStore.AUTHORITY)
         provider.updatedRows = 0
         val resolver = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
         assertFailsWith<IllegalStateException> {
-            AndroidPhotoLibrary.insert(resolver, "a.jpg", false) { ByteArrayInputStream(byteArrayOf(1, 2, 3)) }
+            AndroidPhotoLibrary.insert(resolver, "a.jpg", false) { AndroidPhotoLibrary.Source(ByteArrayInputStream(byteArrayOf(1, 2, 3)), 3L) }
         }
         assertEquals(1, provider.deleted)
     }

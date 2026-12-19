@@ -17,7 +17,7 @@ fun parseFutachaAiDeepLink(raw: String, source: String = "deep-link"): FutachaAi
         .split('/')
         .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
 
-    val params = parseFutachaAiQuery(query).toMutableMap()
+    val params = parseFutachaAiQuery(query)?.toMutableMap() ?: return null
     val actionId = params.removeAiActionValue()
         ?: pathSegments.lastOrNull()?.takeIf { segment ->
             segment != "futacha" && segment != "ai"
@@ -59,19 +59,23 @@ private fun String.hasValidFutachaAiScheme(): Boolean {
     return scheme == "futacha" && host == "ai"
 }
 
-private fun parseFutachaAiQuery(query: String): Map<String, String> {
+/**
+ * The query's pairs, or null when the link cannot be read whole: more than [FUTACHA_AI_QUERY_MAX_PAIRS] pairs, or one
+ * name twice (also written another way: commandId and command_id). The whole link is refused, never a part taken: the
+ * first pairs alone dropped a commandId after them, so a link delivered twice ran twice, and of a name given twice the
+ * last silently won. The link's size is limited before (FUTACHA_AI_DEEP_LINK_MAX_CHARS), so every pair is looked at.
+ */
+private fun parseFutachaAiQuery(query: String): Map<String, String>? {
     if (query.isBlank()) return emptyMap()
-    return query
-        .split('&', ';', limit = FUTACHA_AI_QUERY_MAX_PAIRS + 1)
-        .asSequence()
-        .take(FUTACHA_AI_QUERY_MAX_PAIRS)
-        .mapNotNull { pair ->
-            val rawKey = pair.substringBefore('=', missingDelimiterValue = "").trim()
-            if (rawKey.isEmpty()) return@mapNotNull null
-            val rawValue = pair.substringAfter('=', missingDelimiterValue = "")
-            decodeAiQueryValue(rawKey) to decodeAiQueryValue(rawValue)
-        }
-        .toMap()
+    val pairs = query.split('&', ';').mapNotNull { pair ->
+        val rawKey = pair.substringBefore('=', missingDelimiterValue = "").trim()
+        if (rawKey.isEmpty()) return@mapNotNull null
+        val rawValue = pair.substringAfter('=', missingDelimiterValue = "")
+        decodeAiQueryValue(rawKey) to decodeAiQueryValue(rawValue)
+    }
+    if (pairs.size > FUTACHA_AI_QUERY_MAX_PAIRS) return null
+    if (pairs.map { (key, _) -> key.normalizedAiQueryKey() }.toSet().size != pairs.size) return null
+    return pairs.toMap()
 }
 
 internal fun decodeAiQueryValue(value: String): String {

@@ -9,6 +9,17 @@ internal fun String?.boundedPlatformDeepLinkOrNull(): String? =
 internal fun String?.platformShortcutLinkOrNull(): String? =
     com.valoser.futacha.shared.ui.PlatformShortcut.parse(this)?.link
 
+/**
+ * Whether a link from outside names its host and nothing in front of it: no user part (`user@host`) and no backslash.
+ * Android's Uri and OkHttp read `https://evil.example\@may.2chan.net/...` differently (OkHttp takes the backslash for a
+ * slash and goes to evil.example), so a link whose host check passed could be fetched from another host.
+ */
+internal fun incomingLinkNamesOnlyItsHost(raw: String): Boolean {
+    if ('\\' in raw) return false
+    val authority = raw.substringAfter("://", missingDelimiterValue = "").substringBefore('/').substringBefore('?').substringBefore('#')
+    return '@' !in authority
+}
+
 internal fun isTrustedFutabaDeepLinkHost(host: String?): Boolean {
     val normalized = host?.lowercase() ?: return false
     return normalized == "2chan.net" || normalized.endsWith(".2chan.net")

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -110,7 +112,7 @@ internal data class FtutterThreadRef(
     val catalogReplyCount: Int = 0
 )
 
-private val FTUTTER_UPLOADER_FILE = Regex("(fu\\d{7,}|f\\d{6,})\\.(jpg|jpeg|png|webp|gif)")
+private val FTUTTER_UPLOADER_FILE = Regex("(fu\\p{Nd}{7,}|f\\p{Nd}{6,})\\.(jpg|jpeg|png|webp|gif)")
 
 /** 原作どおり、2chan のスレッドURLならアプリ内で開く。 */
 internal fun ftutterIsThreadUrl(url: String): Boolean =
@@ -519,8 +521,8 @@ internal fun FtutterThreadScreen(
             if (next == seen + 1) all.getOrNull(seen)?.id?.let { onReadBoundary(ftutterSitePostsRead(all, next), it) }
         }
     }
-    val storeOnLeave by rememberUpdatedState(::storePosition)
-    val saveSettledViewport by rememberUpdatedState(::saveViewport)
+    val storeOnLeave by rememberUpdatedState { storePosition() }
+    val saveSettledViewport by rememberUpdatedState { saveViewport() }
     LaunchedEffect(restored) {
         if (!restored) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow {
@@ -595,9 +597,11 @@ internal fun FtutterThreadScreen(
         if (row < 0) return
         scope.launch {
             listState.scrollToItem(row)
+            // Each jump is a show of its own: a second jump to the same post keeps its full second.
             highlight = index
+            val show = threadSheets.highlightState.shows
             kotlinx.coroutines.delay(1_000)
-            if (highlight == index) highlight = null
+            threadSheets.highlightState.endShow(show)
         }
     }
     com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpEffect(
@@ -905,9 +909,9 @@ internal fun FtutterThreadScreen(
         extensions = extensions,
         galleryMemo = galleryMemo,
         gesture = gesture,
-        handleGestureFn = ::handleGesture,
+        handleGestureFn = { action, fromMenu -> handleGesture(action, fromMenu) },
         hidden = hidden,
-        jumpAndHighlight = ::jumpAndHighlight,
+        jumpAndHighlight = { jumpAndHighlight(it) },
         layers = layers,
         listState = listState,
         mediaHiddenIds = mediaHiddenIds,
@@ -928,10 +932,10 @@ internal fun FtutterThreadScreen(
         openUrl = openUrl,
         posts = posts,
         preferences = preferences,
-        pushLayer = ::pushLayer,
+        pushLayer = { pushLayer(it) },
         reader = reader,
         ref = ref,
-        refreshFn = ::refresh,
+        refreshFn = { refresh(it) },
         remoteActions = remoteActions,
         rows = rows,
         savePreference = savePreference,
@@ -939,8 +943,8 @@ internal fun FtutterThreadScreen(
         selfIndexes = selfIndexes,
         settings = settings,
         showMyself = showMyself,
-        startReading = ::startReading,
-        storePosition = ::storePosition,
+        startReading = { startReading() },
+        storePosition = { storePosition() },
         subtitle = subtitle,
         tabOnTop = tabOnTop,
         tabStrip = tabStrip,
@@ -989,8 +993,8 @@ internal fun FtutterThreadScreen(
         posts = posts,
         ref = ref,
         repository = repository,
-        runRemoteFn = ::runRemote,
-        sendDelFn = ::sendDel,
+        runRemoteFn = { label, success, refreshAfter, resultMessage, busyMessage, failureMessage, block -> runRemote(label, success, refreshAfter, resultMessage, busyMessage, failureMessage, block) },
+        sendDelFn = { post, alsoNg -> sendDel(post, alsoNg) },
         soudaneSent = soudaneSent,
     )
     if (reorderMenu) {
@@ -1000,7 +1004,7 @@ internal fun FtutterThreadScreen(
         val candidates = buildList {
             addAll(ftutterPosterIdentities(post).map { it.display })
             post.imageUrl?.substringBefore('?')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }?.let(::add)
-            addAll(com.valoser.futacha.shared.parser.messageHtmlToLines(post.messageHtml).filter { it.isNotBlank() })
+            addAll(com.valoser.futacha.shared.parser.messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN)).filter { it.isNotBlank() })
         }
         FtutterChooseQuoteDialog(candidates, onDismiss = { chooseQuoteFor = null }) { quote ->
             chooseQuoteFor = null
@@ -1056,7 +1060,7 @@ internal fun FtutterThreadScreen(
         val values = ftutterCopyValues(
             post.mail, post.id, ftutterPosterIdentities(post).map { it.kind.name to it.display },
             post.imageUrl?.substringBefore('?')?.substringAfterLast('/'),
-            com.valoser.futacha.shared.parser.messageHtmlToPlainText(post.messageHtml)
+            com.valoser.futacha.shared.parser.messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
         )
         FtutterCopyDialog(values, onDismiss = { copyFor = null }) { value ->
             copyFor = null
@@ -1068,7 +1072,7 @@ internal fun FtutterThreadScreen(
             ngKindFor = null
             val ngBoard = FtutterNgBoard(board.name, board.url)
             ngDraft = if (choice == 0) {
-                FtutterNgRule(com.valoser.futacha.shared.parser.messageHtmlToPlainText(post.messageHtml), FtutterNgType.WORD.stored, ita = ngBoard)
+                FtutterNgRule(com.valoser.futacha.shared.parser.messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)), FtutterNgType.WORD.stored, ita = ngBoard)
             } else {
                 FtutterNgRule(ftutterPosterIdentity(post)?.display.orEmpty(), FtutterNgType.ID.stored, ita = ngBoard)
             }

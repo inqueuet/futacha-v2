@@ -2,20 +2,24 @@ package com.valoser.futacha.wear
 
 import android.app.Application
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.Node
-import com.google.android.gms.wearable.Wearable
-import com.valoser.futacha.shared.watch.WATCH_PHONE_CAPABILITY
 import com.valoser.futacha.shared.watch.WatchBoard
+import com.valoser.futacha.shared.watch.WatchListItem
+import com.valoser.futacha.shared.watch.WatchListKind
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import com.valoser.futacha.shared.watch.WatchThreadSummary
 import com.valoser.futacha.wear.live.ReadAloudLiveUpdateNotifier
 import com.valoser.futacha.wear.sync.OnWatchCommandNotSent
-import com.valoser.futacha.wear.sync.LatestOnly
+import com.valoser.futacha.wear.sync.PendingWatchListRemoval
+import com.valoser.futacha.wear.sync.PendingWatchListRemovals
+import com.valoser.futacha.wear.sync.WATCH_LIST_REMOVE_ANSWER_WAIT_MILLIS
+import com.valoser.futacha.wear.sync.items
+import com.valoser.futacha.wear.sync.PhoneReach
+import com.valoser.futacha.wear.sync.PhoneWatchRuns
 import com.valoser.futacha.wear.sync.WatchCommandNotSent
 import com.valoser.futacha.wear.sync.ReconnectSnapshotRequestPolicy
 import com.valoser.futacha.wear.sync.WatchClockOffsetStore
@@ -44,6 +48,7 @@ internal const val WATCH_NOW_TICK_MILLIS = 30_000L
 internal const val WATCH_STATUS_MESSAGE_MILLIS = 5_000L
 internal const val WATCH_NOT_CONNECTED_NOTICE = "未接続: スマホに送信できません"
 internal const val WATCH_COMMAND_TOO_LARGE_NOTICE = "内容が大きすぎてスマホに送信できません"
+internal const val WATCH_COMMAND_UNCONFIRMED_NOTICE = "スマホに届いたか確かめられませんでした"
 
 /** `adb shell setprop log.tag.FutachaWearPoll DEBUG` shows each reachability change. */
 private const val POLL_LOG_TAG = "FutachaWearPoll"
@@ -70,7 +75,8 @@ class WearViewModel internal constructor(
     private val commands: WatchPhoneCommands,
     private val elapsedRealtime: () -> Long,
     loadOnStart: Boolean,
-    private val rereadPhoneProtocolVersion: (() -> Unit)? = null
+    private val rereadPhoneProtocolVersion: (() -> Unit)? = null,
+    private val phoneReach: PhoneReach = PhoneReach.of(application),
 ) : AndroidViewModel(application) {
 
     /** Hilt's constructor (audit D03): the phone commands come from [com.valoser.futacha.wear.di.WearModule]. */
@@ -92,6 +98,12 @@ class WearViewModel internal constructor(
     val isPhoneUnsupported: StateFlow<Boolean> = WatchPhoneModeStore.observeUnsupported()
     val phoneProtocolVersion: StateFlow<PhoneProtocolVersion?> = WatchPhoneModeStore.observePhoneProtocolVersion()
 
+    // Before init: its collector of the phone's lists starts there.
+    private val watchListRemovals = PendingWatchListRemovals()
+
+    /** The deletes sent and not yet answered: their items show as being removed. */
+    internal val removingFromWatchList: StateFlow<List<PendingWatchListRemoval>> = watchListRemovals.pending
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -111,6 +123,8 @@ class WearViewModel internal constructor(
 
     init {
         viewModelScope.launch { _nowMillis.value = phoneNowOffMain() }
+        // Each list from the phone answers the deletes it carries answers for.
+        viewModelScope.launch { snapshot.collect { watchListRemovals.answered(it?.watchList).forEach(::showStatus) } }
         viewModelScope.launch {
             WatchPhoneModeStore.observeDroppedCommands().collect { count ->
                 if (WatchPhoneModeStore.takeUnshownDroppedCommand(count)) showStatus(WATCH_COMMAND_DROPPED_NOTICE)
@@ -185,85 +199,100 @@ class WearViewModel internal constructor(
      * from `repeatOnLifecycle(STARTED)` so it runs only while the app is on screen.
      */
     suspend fun watchPhoneWhileVisible() {
+        // One run per screen start, kept in the view model: an answer of a run that ended (the screen stopped and came
+        // back) changes nothing, nor does one of an earlier notice or registration of this run.
+        val run = phoneWatchRuns.start()
         // Each reachability notice starts its own connected-nodes query; only the latest one's answer is applied
-        // (audit 84: a slow older answer reset "missing since" with the reachability it had kept).
-        val reachabilityNotices = LatestOnly()
+        // (a slow older answer reset "missing since" with the reachability it had kept).
         fun onPhoneNodes(v2Nodes: Set<Node>) {
-            val notice = reachabilityNotices.begin()
+            val notice = phoneWatchRuns.beginNotice(run) ?: return
             val reachable = v2Nodes.isNotEmpty()
             _peer.update { it.copy(hasV2PhoneNode = reachable, peerChecked = true) }
-            if (Log.isLoggable(POLL_LOG_TAG, Log.DEBUG)) Log.d(POLL_LOG_TAG, "v2 phone reachable=$reachable")
+            WearLog.d(POLL_LOG_TAG, "v2 phone reachable=$reachable")
             if (reconnectPolicy.onReachability(reachable, elapsedRealtime())) commands.requestSnapshot()
             // The phone can no longer be controlled from here.
             if (!reachable) ReadAloudLiveUpdateNotifier.cancel(appContext)
-            Wearable.getNodeClient(appContext).connectedNodes
+            phoneReach.connectedNodes()
                 .addOnSuccessListener { nodes ->
-                    if (reachabilityNotices.isCurrent(notice)) onConnectedNodes(nodes.isNotEmpty(), reachable)
+                    if (phoneWatchRuns.isCurrentNotice(run, notice)) onConnectedNodes(nodes.isNotEmpty(), reachable)
                 }
                 .addOnFailureListener {
-                    if (reachabilityNotices.isCurrent(notice)) _peer.update { it.copy(hasConnectedNode = false) }
+                    if (phoneWatchRuns.isCurrentNotice(run, notice)) _peer.update { it.copy(hasConnectedNode = false) }
                 }
         }
-        val capabilityClient = Wearable.getCapabilityClient(appContext)
         val listener = CapabilityClient.OnCapabilityChangedListener { info ->
             onPhoneNodes(info.nodes.filter { it.isNearby }.ifEmpty { info.nodes }.toSet())
         }
-        // Whether the listener is registered (null until known) and the first lookup failed; when either failed the
-        // tick registers again, a few times at most (audit 85: with both failing once, no reachability notice came
-        // while the screen stayed on).
-        var listenerRegistered: Boolean? = null
-        var firstLookupFailed = false
-        var resubscribeAttempts = 0
+        // When the registration or the first lookup failed, the tick registers again, a few times at most (with both
+        // failing once, no reachability notice came while the screen stayed on). A registration whose answer has not
+        // come is pending, not failed; a late answer counts only for its own registration.
+        // The first lookup's answer (success or failure) is applied only when its run, registration and notice are
+        // all current, decided once before anything changes.
         fun subscribe() {
-            capabilityClient.addListener(listener, WATCH_PHONE_CAPABILITY)
-                .addOnSuccessListener { listenerRegistered = true }
-                .addOnFailureListener { listenerRegistered = false }
-            // The first lookup's answer is older than any notice the listener delivered meanwhile.
-            val beforeFirstLookup = reachabilityNotices.current()
-            firstLookupFailed = false
-            capabilityClient.getCapability(WATCH_PHONE_CAPABILITY, CapabilityClient.FILTER_REACHABLE)
-                .addOnSuccessListener { info -> if (reachabilityNotices.isCurrent(beforeFirstLookup)) onPhoneNodes(info.nodes) }
+            val subscription = phoneWatchRuns.subscribe(run) ?: return
+            phoneReach.addListener(listener)
+                .addOnSuccessListener { phoneWatchRuns.registered(subscription, works = true) }
+                .addOnFailureListener { phoneWatchRuns.registered(subscription, works = false) }
+            phoneReach.reachablePhones()
+                .addOnSuccessListener { info -> if (phoneWatchRuns.takesFirstLookup(subscription)) onPhoneNodes(info.nodes) }
                 .addOnFailureListener {
-                    firstLookupFailed = true
-                    if (!reachabilityNotices.isCurrent(beforeFirstLookup)) return@addOnFailureListener
+                    if (!phoneWatchRuns.firstLookupFailed(subscription)) return@addOnFailureListener
                     _peer.update { it.copy(hasV2PhoneNode = false, peerChecked = true) }
                     reconnectPolicy.onReachability(false, elapsedRealtime())
                 }
         }
-        subscribe()
+        // From the first registration on, the run is ended and the listener removed however this ends (a registration
+        // or a lookup that throws at once included).
         try {
+            subscribe()
             while (true) {
                 // Without the permission the watch-word alerts and the read-aloud Live Update
-                // never appear; the request is made only once, so say so on screen.
-                val notificationManager = NotificationManagerCompat.from(appContext)
-                val blocked = !notificationManager.areNotificationsEnabled()
-                val blockedChannels = if (blocked) emptySet() else WatchNotificationChannel.entries.filterTo(mutableSetOf()) {
-                    notificationManager.getNotificationChannelCompat(it.id)?.importance == NotificationManagerCompat.IMPORTANCE_NONE
-                }
+                // never appear; the request is made only once, so say so on screen. The system is asked off the
+                // main thread: each question is a call into another process.
+                val notifications = watchNotificationStateOffMain()
                 // Lets the grace period before the "update the phone app" notice run out.
                 _peer.update {
-                    it.copy(notificationsBlocked = blocked, blockedNotificationChannels = blockedChannels, nowElapsed = elapsedRealtime())
+                    it.copy(
+                        notificationsBlocked = notifications.blocked,
+                        blockedNotificationChannels = notifications.blockedChannels,
+                        nowElapsed = elapsedRealtime()
+                    )
                 }
                 rereadPhoneVersionAfterGrace()
-                if (shouldResubscribeToPhoneCapability(listenerRegistered, firstLookupFailed, resubscribeAttempts)) {
-                    resubscribeAttempts++
-                    capabilityClient.removeListener(listener, WATCH_PHONE_CAPABILITY)
+                if (phoneWatchRuns.resubscribeDue(run)) {
+                    phoneWatchRuns.resubscribing()
+                    phoneReach.stopListening(listener)
                     subscribe()
                 }
-                // A reconnection within a minute of the last request is fetched once that minute is over (audit 83).
+                // A reconnection within a minute of the last request is fetched once that minute is over.
                 if (reconnectPolicy.takeDueDeferredRequest(elapsedRealtime())) commands.requestSnapshot()
                 _nowMillis.value = phoneNowOffMain()
                 delay(WATCH_NOW_TICK_MILLIS)
             }
         } finally {
-            capabilityClient.removeListener(listener, WATCH_PHONE_CAPABILITY)
+            phoneWatchRuns.stop(run)
+            // Removing a listener that was never added does nothing; a removal that throws is not this run's to report.
+            val _ = runCatching { phoneReach.stopListening(listener) }
         }
+    }
+
+    private val phoneWatchRuns = PhoneWatchRuns()
+
+    private suspend fun watchNotificationStateOffMain(): WatchNotificationState = withContext(Dispatchers.IO) {
+        val notificationManager = NotificationManagerCompat.from(appContext)
+        val blocked = !notificationManager.areNotificationsEnabled()
+        WatchNotificationState(
+            blocked = blocked,
+            blockedChannels = if (blocked) emptySet() else WatchNotificationChannel.entries.filterTo(mutableSetOf()) {
+                notificationManager.getNotificationChannelCompat(it.id)?.importance == NotificationManagerCompat.IMPORTANCE_NONE
+            }
+        )
     }
 
     // Open and read-aloud commands are not queued while disconnected; a
     // command delivered on reconnection could start reading hours later.
     private val onNotSent: OnWatchCommandNotSent = { reason ->
-        showStatus(if (reason == WatchCommandNotSent.TooLarge) WATCH_COMMAND_TOO_LARGE_NOTICE else WATCH_NOT_CONNECTED_NOTICE)
+        showStatus(notSentNotice(reason))
     }
 
     // A phone that cannot read this watch's requests is not sent any (decision C).
@@ -311,13 +340,55 @@ class WearViewModel internal constructor(
         commands.previousReadAloudOnPhone(thread, onNotSent)
     }
 
+    /**
+     * Asks the phone to remove [item] from its [kind] list: only an item of the list the phone sent last (a phone that
+     * sends none cannot read the command), and only once while it waits for the answer.
+     */
+    fun removeFromWatchList(kind: WatchListKind, item: WatchListItem) {
+        val list = snapshot.value?.watchList ?: return
+        if (list.items(kind).none { it.key == item.key } || watchListRemovals.isRemoving(kind, item.key)) return
+        sendUnlessPhoneOutdated("スマホで消しています") {
+            // "Not sent" can come before the id is known (at once) or after the delete is waiting (later): both end it.
+            var waitingId: String? = null
+            var notSent = false
+            val commandId = commands.removeFromWatchList(kind, item.key, item.foundAtMillis) { reason ->
+                when (reason) {
+                    // It may still arrive: the delete keeps waiting for the phone's answer (or the wait's end).
+                    WatchCommandNotSent.Unconfirmed -> Unit
+                    WatchCommandNotSent.NotConnected, WatchCommandNotSent.TooLarge -> {
+                        notSent = true
+                        waitingId?.let(watchListRemovals::notSent)
+                    }
+                }
+                onNotSent(reason)
+            }
+            if (!notSent) {
+                waitingId = commandId
+                watchListRemovals.sent(PendingWatchListRemoval(commandId, kind, item.key, elapsedRealtime()))
+                viewModelScope.launch {
+                    delay(WATCH_LIST_REMOVE_ANSWER_WAIT_MILLIS)
+                    watchListRemovals.expire(elapsedRealtime()).forEach(::showStatus)
+                }
+            }
+        }
+    }
+
+    fun openWatchListItemOnPhone(item: WatchListItem) = sendUnlessPhoneOutdated("スマホでスレを開きます") {
+        commands.openThreadOnPhone(item.boardId, item.boardUrl, item.threadId, onNotSent)
+    }
+
     fun markThreadRead(thread: WatchThreadSummary) {
-        viewModelScope.launch { WatchSnapshotStore.markThreadRead(appContext, thread.boardUrl, thread.threadId) }
+        // The count the person saw on the list they tapped, not the store's at the time it runs.
+        viewModelScope.launch { WatchSnapshotStore.markThreadRead(appContext, thread.boardUrl, thread.threadId, thread.replyCount) }
     }
 }
 
-internal const val WATCH_CAPABILITY_RESUBSCRIBE_MAX_ATTEMPTS = 3
+/** What the system says of the watch's notifications, asked off the main thread. */
+internal class WatchNotificationState(val blocked: Boolean, val blockedChannels: Set<WatchNotificationChannel>)
 
-/** Whether the tick registers for the phone capability again: only after a failure, and a few times at most. */
-internal fun shouldResubscribeToPhoneCapability(listenerRegistered: Boolean?, firstLookupFailed: Boolean, attempts: Int): Boolean =
-    attempts < WATCH_CAPABILITY_RESUBSCRIBE_MAX_ATTEMPTS && (listenerRegistered == false || firstLookupFailed)
+/** What the watch says when a request was not confirmed sent. */
+internal fun notSentNotice(reason: WatchCommandNotSent): String = when (reason) {
+    WatchCommandNotSent.NotConnected -> WATCH_NOT_CONNECTED_NOTICE
+    WatchCommandNotSent.TooLarge -> WATCH_COMMAND_TOO_LARGE_NOTICE
+    WatchCommandNotSent.Unconfirmed -> WATCH_COMMAND_UNCONFIRMED_NOTICE
+}

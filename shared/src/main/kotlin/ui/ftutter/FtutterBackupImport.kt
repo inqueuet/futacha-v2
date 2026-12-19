@@ -109,7 +109,7 @@ internal fun ftutterLooksLikeXmlStart(head: ByteArray): Boolean {
 }
 
 private val PREF_ELEMENT = Regex(
-    "<(string|boolean|long|int|float|double)\\s+name=\"([^\"]*)\"(?:\\s+value=\"([^\"]*)\")?\\s*(?:/>|>(.*?)</\\1>)",
+    "<(string|boolean|long|int|float|double)\\p{IsWhite_Space}+name=\"([^\"]*)\"(?:\\p{IsWhite_Space}+value=\"([^\"]*)\")?\\p{IsWhite_Space}*(?:/>|>(.*?)</\\1>)",
     RegexOption.DOT_MATCHES_ALL
 )
 

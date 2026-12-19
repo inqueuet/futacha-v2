@@ -99,7 +99,7 @@ abstract class AutoSaveMediaEvictionCases {
         files.writeString("$root/b/src/${saved.threadId}.jpg", "image").getOrThrow()
         files.writeString("$root/b/videos/${saved.threadId}.mp4", "video").getOrThrow()
         files.writeString("$root/b/thumb/${saved.threadId}.jpg", "thumb").getOrThrow()
-        addThreadToIndex(saved).getOrThrow()
+        addThreadToIndex(saved, startedAtMillis = Long.MAX_VALUE).getOrThrow()
     }
 
     @Test

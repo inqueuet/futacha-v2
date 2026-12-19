@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.util
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -17,6 +19,7 @@ import kotlin.coroutines.resumeWithException
 // fails at once instead of adding threads without bound (G-2).
 internal const val MAX_SAF_PROVIDER_CALLS_IN_FLIGHT = 64
 private val safProviderPlaces = CountedPlaces(MAX_SAF_PROVIDER_CALLS_IN_FLIGHT)
+private val safProviderTimers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 // The threads' own limit apart from the count: a worker and a late close per call held.
 private val safProviderCalls = CoroutineScope(
     SupervisorJob() + limitedOwnThreads(2 * MAX_SAF_PROVIDER_CALLS_IN_FLIGHT, "futacha-saf").asCoroutineDispatcher()
@@ -29,7 +32,18 @@ private val safProviderCalls = CoroutineScope(
  * save batch listing ([SafTreeIndex]) is carried over, so lookups inside the
  * block reuse and update the batch's folder listings.
  */
-internal suspend fun <T> awaitSafProviderCall(block: suspend () -> T): T =
+internal suspend fun <T> awaitSafProviderCall(block: suspend () -> T): T = awaitSafProviderCall(null, { error("no limit") }, block)
+
+/**
+ * [awaitSafProviderCall] that gives up after [timeoutMillis] with [timedOut]. The wait itself ends with it (its
+ * continuation is cancelled with that failure), not a `withTimeout` around it: such a scope drops the value of its
+ * block when it times out just as the block returns, and a stream the provider opened was then never closed. Here a
+ * value the worker returns after the limit goes to the same close as one returned after the caller was cancelled.
+ */
+internal suspend fun <T> awaitSafProviderCallWithin(timeoutMillis: Long, timedOut: () -> Throwable, block: suspend () -> T): T =
+    awaitSafProviderCall(timeoutMillis, timedOut, block)
+
+private suspend fun <T> awaitSafProviderCall(timeoutMillis: Long?, timedOut: () -> Throwable, block: suspend () -> T): T =
     suspendCancellableCoroutine { continuation ->
         val place = safProviderPlaces.tryTake() ?: throw SaveProviderTimeoutException(TOO_MANY_SAF_CALLS)
         val callerIndex = continuation.context[SafTreeIndex]
@@ -45,11 +59,14 @@ internal suspend fun <T> awaitSafProviderCall(block: suspend () -> T): T =
         }
         // Given back once, when the worker really returns (not when the caller gives up), and also when it never ran
         // (cancelled before its thread took it, or refused by the pool), where the caller is told too.
+        // On the default threads: a pool held by hung providers could not run it.
+        val timer = timeoutMillis?.let { limit -> safProviderTimers.launch { delay(limit); val _ = continuation.cancel(timedOut()) } }
         val _ = task.invokeOnCompletion {
+            timer?.cancel()
             val _ = place.giveBack()
             if (continuation.isActive) continuation.resumeWithException(SaveProviderTimeoutException(TOO_MANY_SAF_CALLS))
         }
-        continuation.invokeOnCancellation { task.cancel() }
+        continuation.invokeOnCancellation { timer?.cancel(); task.cancel() }
     }
 
 /** SAF calls whose worker has not returned yet (including abandoned, hung ones). */

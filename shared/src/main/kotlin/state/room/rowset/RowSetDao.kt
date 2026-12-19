@@ -30,9 +30,6 @@ interface RowSetDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertWatchResults(rows: List<WatchResultEntity>)
 
-    @Query("DELETE FROM watch_result")
-    fun deleteAllWatchResults(): Int
-
     /** The order today's ledger keeps: by time, a tie in the order the entries were added. */
     @Query("SELECT * FROM watch_alert_ledger ORDER BY notified_at, rowid")
     fun ledger(): List<WatchAlertLedgerEntity>

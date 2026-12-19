@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.util.FileNameTakenException
 import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -67,7 +69,7 @@ class SingleMediaSaveService(
          */
         skipIfAlreadySaved: Boolean = false,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
-    ): Result<SavedMediaFile> = withContext(AppDispatchers.io) {
+    ): Result<SavedMediaFile> = withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.resultCatching {
         val normalizedUrl = mediaUrl.trim()
         if (!isSupportedMediaSaveSource(normalizedUrl)) {
             return@withContext Result.failure(IllegalArgumentException("このメディアURLは保存に対応していません"))
@@ -157,7 +159,6 @@ class SingleMediaSaveService(
                                     storageTarget.absoluteStoragePath(mediaBaseRelativePath)
                                 ).getOrThrow()
                             }
-                            val binaryTarget = resolveThreadSaveBinaryWriteTarget(storageTarget, relativeMediaPath)
                             val sourcePath = com.valoser.futacha.shared.media.localMediaSavePath(normalizedUrl)
                             if (!normalizedUrl.startsWith("http", true)) {
                                 val destination = fileSystem.resolveSavedFile(
@@ -171,23 +172,39 @@ class SingleMediaSaveService(
                             val replaceLocation = if (outputFileNameOverride != null || responseMediaFileName != null) {
                                 baseSaveLocation ?: SaveLocation.Path(baseDirectory)
                             } else null
-                            val streamed = streamPayloadToStorage(
-                                source = source,
-                                binaryTarget = binaryTarget,
-                                replaceLocation = replaceLocation,
-                                replaceRelativePath = relativePath,
-                                startedAtMillis = startedAtMillis,
-                                declaredSize = headerContentLength,
-                                onProgress = onProgress
-                            )
+                            // A name made here from the time can be taken (another save of a file with the same name
+                            // in the same millisecond, or a file someone put there): the next free one is used, a_1_2.jpg
+                            // and on. A taken name writes nothing and reads nothing from the source (writeIntoNewFile),
+                            // so the next try still has every byte. A name the caller chose is replaced as before.
+                            var chosenPath = relativePath
+                            var streamed: StreamedPayload? = null
+                            for (attempt in 1..MAX_FREE_NAME_ATTEMPTS) {
+                                val chosenMediaPath = if (attempt == 1) relativeMediaPath else withNameSuffix(relativeMediaPath, attempt)
+                                chosenPath = storageTarget.relativeStoragePath(chosenMediaPath)
+                                try {
+                                    streamed = streamPayloadToStorage(
+                                        source = source,
+                                        binaryTarget = resolveThreadSaveBinaryWriteTarget(storageTarget, chosenMediaPath),
+                                        replaceLocation = replaceLocation,
+                                        replaceRelativePath = chosenPath,
+                                        startedAtMillis = startedAtMillis,
+                                        declaredSize = headerContentLength,
+                                        onProgress = onProgress
+                                    )
+                                    break
+                                } catch (taken: FileNameTakenException) {
+                                    if (replaceLocation != null || attempt == MAX_FREE_NAME_ATTEMPTS) throw taken
+                                }
+                            }
+                            val written = checkNotNull(streamed)
                             // The location may have kept the old file and written beside it.
-                            val savedRelativePath = streamed.savedRelativePath ?: relativePath
+                            val savedRelativePath = written.savedRelativePath ?: chosenPath
 
                             SavedMediaFile(
                                 fileName = savedRelativePath.substringAfterLast('/'),
                                 relativePath = savedRelativePath,
                                 mediaType = mediaType,
-                                byteSize = streamed.byteSize,
+                                byteSize = written.byteSize,
                                 savedAtEpochMillis = savedAt
                             )
                         }
@@ -201,7 +218,7 @@ class SingleMediaSaveService(
         saveResult ?: Result.failure(
             IllegalStateException("保存処理が混雑しています。しばらく待ってから再試行してください。")
         )
-    }
+    }}
 
     /** The file a bulk save already wrote under [fixedName], or null when it must be downloaded (R-1b). */
     private suspend fun alreadySavedFile(
@@ -342,6 +359,15 @@ class SingleMediaSaveService(
         return StreamedPayload(totalBytesRead, savedRelativePath)
     }
 
+    /** [path] with `_n` before its extension: `image/a_1.jpg` → `image/a_1_2.jpg`. */
+    private fun withNameSuffix(path: String, n: Int): String {
+        val folder = path.substringBeforeLast('/', missingDelimiterValue = "")
+        val name = path.substringAfterLast('/')
+        val dot = name.lastIndexOf('.')
+        val suffixed = if (dot <= 0) "${name}_$n" else "${name.substring(0, dot)}_$n${name.substring(dot)}"
+        return if (folder.isEmpty()) suffixed else "$folder/$suffixed"
+    }
+
     private fun buildOutputFileName(mediaUrl: String, extension: String, savedAt: Long): String {
         val fromUrl = mediaUrl
             .substringBefore('#')
@@ -366,7 +392,7 @@ class SingleMediaSaveService(
     private fun String.sanitizeFileNameCandidate(): String {
         val sanitized = replace(INVALID_FILENAME_SEGMENT_REGEX, "_")
             .trim('_')
-            .take(MAX_FILENAME_LENGTH)
+            .cutText(MAX_FILENAME_LENGTH)
         return sanitized.ifBlank { "media" }
     }
 
@@ -374,7 +400,7 @@ class SingleMediaSaveService(
         replace(INVALID_DIRECTORY_SEGMENT_REGEX, "_")
             .trim()
             .trim('.', '_')
-            .take(MAX_FILENAME_LENGTH)
+            .cutText(MAX_FILENAME_LENGTH)
 
     private fun getExtensionFromUrl(url: String): String? {
         val sanitized = url
@@ -418,6 +444,8 @@ class SingleMediaSaveService(
         private const val IMAGE_SUB_DIRECTORY = "images"
         private const val VIDEO_SUB_DIRECTORY = "videos"
         private const val DEFAULT_EXTENSION = "bin"
+        /** Names tried for one save before its name counts as taken. */
+        private const val MAX_FREE_NAME_ATTEMPTS = 20
 
         // Futaba uploads are usually smaller, but archived/external videos can
         // be much larger. Stream to disk under a finite per-file bound.

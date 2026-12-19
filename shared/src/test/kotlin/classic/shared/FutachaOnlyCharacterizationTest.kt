@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic.shared
 
+import com.valoser.futacha.shared.classic.TabUpdate
+import com.valoser.futacha.shared.ui.board.FutachaTabBody
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
 import com.valoser.futacha.shared.classic.close
 
@@ -31,7 +33,7 @@ import com.valoser.futacha.shared.ui.toshiaki.FUTACHA_DRAFT_PERSIST_STORAGE_KEY
 import com.valoser.futacha.shared.ui.toshiaki.futachaDraftPersistEnabled
 import com.valoser.futacha.shared.ui.dismissHistoryEntry
 import com.valoser.futacha.shared.ui.persistFutachaThreadScrollPositionImmediately
-import com.valoser.futacha.shared.ui.recordFutachaVisitedThread
+import com.valoser.futacha.shared.ui.recordFutachaVisitedThreadNow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -57,8 +59,8 @@ class FutachaOnlyCharacterizationTest {
         val replies = page(threadId, (1..posts).map { post("$it", "本文$it") }).classicReplyCount()
         return FutachaThreadTabWrite(
             tabKey = compatTabKey(url), sourceUrl = url, boardKey = SharedKeys.board(board).compatBoardKey!!, boardName = board.name,
-            threadId = threadId, title = "スレ$threadId", replyCount = replies, thumbnailUrl = null, snapshotChanged = true,
-            snapshotRevision = now, storedSnapshotRevision = null, confirmedGone = false, confirmedStatus = ClassicThreadStatusFlags(),
+            threadId = threadId, title = "スレ$threadId", replyCount = replies, thumbnailUrl = null,
+            body = FutachaTabBody.Written(now), confirmedGone = false, confirmedStatus = ClassicThreadStatusFlags(),
             nowEpochMillis = now
         )
     }
@@ -90,7 +92,7 @@ class FutachaOnlyCharacterizationTest {
 
     @Test fun futachaOnlyStarProtectsATabFromTheTrimAndGoesWithTheTab() = withStores { compat, _ ->
         compat.openTab(SingleMode.tab(may, "1", insertedAt = 1))
-        assertTrue(toggleFutachaTabFavorite(compat, SingleMode.tab(may, "1", 1).key))
+        assertEquals(TabUpdate.Written, toggleFutachaTabFavorite(compat, SingleMode.tab(may, "1", 1).key))
         (2..201).forEach { compat.openTab(SingleMode.tab(may, "$it", insertedAt = it.toLong())) }
         val kept = compat.tabs.first()
         // B4 (decision Q3): the shared limit is 200; the star and the active tab stay, the 199 others go back to 178.
@@ -104,7 +106,7 @@ class FutachaOnlyCharacterizationTest {
 
     @Test fun futachaOnlyReadPositionIsTheHistoryRowsPost() = withStores { _, state ->
         val context = FutachaThreadHistoryContext("スレ100", "https://may.2chan.net/b/res/100.htm", 6, "")
-        recordFutachaVisitedThread(state, state.history.first(), "100", may, context, currentTimeMillis = 1_000)
+        recordFutachaVisitedThreadNow(state, state.history.first(), "100", may, context, currentTimeMillis = 1_000)
         val visited = state.history.first().single()
         assertEquals(6, visited.replyCount, "the count the thread was opened with (posts with the op)")
         assertEquals("https://may.2chan.net/b/res/100.htm", visited.boardUrl, "the row holds the thread's address")
@@ -130,10 +132,10 @@ class FutachaOnlyCharacterizationTest {
         // With the switch on: written under the tab, without the delete key; no tab, nothing written; sent, deleted.
         val tabKey = compatTabKey(SingleMode.threadUrl(may, "100"))
         val typed = FutachaDraftFields(name = "名無し", comment = "書きかけ")
-        assertEquals(FutachaDraftWrite.NoOwner, persistFutachaDraft(compat, null, FutachaDraftOwner.Reply(tabKey), typed, FutachaDraftSession()))
+        assertEquals(FutachaDraftWrite.NoOwner, persistFutachaDraft(compat, null, FutachaDraftOwner.Reply(tabKey), typed, FutachaDraftSession().apply { storedDraftRead = true }))
         assertNull(compat.loadDraft(tabKey))
         writeFutachaThreadTab(compat, pageWrite(may, "100", posts = 2, now = 10))
-        val session = FutachaDraftSession()
+        val session = FutachaDraftSession().apply { storedDraftRead = true }
         assertEquals(FutachaDraftWrite.Saved, persistFutachaDraft(compat, null, FutachaDraftOwner.Reply(tabKey), typed, session, nowEpochMillis = 20))
         val stored = compat.loadDraft(tabKey)!!
         assertEquals("書きかけ" to "", stored.comment to stored.deleteKey)
@@ -168,7 +170,7 @@ class FutachaOnlyCharacterizationTest {
 
     @Test fun futachaOnlyDismissingAHistoryRowKeepsItsTab() = withStores { compat, state ->
         val context = FutachaThreadHistoryContext("スレ100", "https://may.2chan.net/b/res/100.htm", 2, "")
-        recordFutachaVisitedThread(state, state.history.first(), "100", may, context, currentTimeMillis = 1_000)
+        recordFutachaVisitedThreadNow(state, state.history.first(), "100", may, context, currentTimeMillis = 1_000)
         writeFutachaThreadTab(compat, pageWrite(may, "100", posts = 2, now = 10))
         state.addSelfPostIdentifier("100", "101", boardId = may.id)
         dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())

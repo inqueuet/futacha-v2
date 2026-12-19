@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.analytics
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.describeFailureForLog
 
@@ -33,7 +34,7 @@ object CrashReporter {
     }
 
     fun log(message: String) {
-        val sanitized = message.take(MAX_CRASH_SOURCE_CHARS).trim().take(MAX_LOG_LENGTH)
+        val sanitized = message.cutText(MAX_CRASH_SOURCE_CHARS).trim().cutText(MAX_LOG_LENGTH)
         if (sanitized.isBlank()) return
         // A crash log line that cannot be written has nowhere else to go.
         val _ = runAnalyticsSdkCatching {
@@ -60,7 +61,7 @@ object CrashReporter {
 
 internal fun buildSanitizedCrashExceptionMessage(error: Throwable): String {
     val type = error::class.simpleName
-        ?.take(96)
+        ?.cutText(96)
         ?.takeIf { it.isNotBlank() }
         ?: "Throwable"
     return "type=$type category=${analyticsFailureCategory(error)}"
@@ -68,7 +69,7 @@ internal fun buildSanitizedCrashExceptionMessage(error: Throwable): String {
 
 private fun sanitizeCrashKey(raw: String): String {
     val normalized = raw
-        .take(MAX_CRASH_SOURCE_CHARS)
+        .cutText(MAX_CRASH_SOURCE_CHARS)
         .trim()
         .lowercase()
         .map { char ->
@@ -83,13 +84,13 @@ private fun sanitizeCrashKey(raw: String): String {
         .replace(Regex("_+"), "_")
         .trim('_')
         .ifBlank { "key" }
-    return normalized.take(MAX_KEY_LENGTH).trimEnd('_').ifBlank { "key" }
+    return normalized.cutText(MAX_KEY_LENGTH).trimEnd('_').ifBlank { "key" }
 }
 
 private fun sanitizeCrashValue(raw: String): String {
     return raw
-        .take(MAX_CRASH_SOURCE_CHARS)
+        .cutText(MAX_CRASH_SOURCE_CHARS)
         .trim()
-        .replace(Regex("\\s+"), "_")
-        .take(MAX_VALUE_LENGTH)
+        .replace(Regex("\\p{IsWhite_Space}+"), "_")
+        .cutText(MAX_VALUE_LENGTH)
 }

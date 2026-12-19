@@ -38,7 +38,7 @@ class HistoryImagePainterTest {
             threadId = "123", boardId = "b", boardName = "b", title = "title", storageId = "current",
             thumbnailPath = "thumb/1.jpg", savedAt = 1, postCount = 1, imageCount = 1,
             videoCount = 0, totalSize = 1, status = SaveStatus.COMPLETED
-        )).getOrThrow()
+        ), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         fs.writeBytes("history/current/thumb/1.jpg", byteArrayOf(1)).getOrThrow()
         val missing = HistoryThumbnailFailureCache().also { it.recordMissing(url) }
         val requests = mutableListOf<String>()

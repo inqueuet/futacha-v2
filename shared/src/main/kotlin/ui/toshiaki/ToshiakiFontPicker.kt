@@ -5,7 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
-import com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
+import com.valoser.futacha.shared.mode.ResultLaunch
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.readBytesWithin
 import kotlinx.coroutines.Dispatchers
@@ -25,13 +25,13 @@ internal fun rememberCompatFontPickerLauncher(
     val currentOnSelected = rememberUpdatedState(onSelected)
     val currentOnError = rememberUpdatedState(onError)
     val reads = androidx.compose.runtime.remember(scope) { com.valoser.futacha.shared.util.LatestPickedRead(scope) }
-    // The change this pick is, numbered as the picker opens (a リセット pressed while the font is read comes after it).
-    val asked = androidx.compose.runtime.remember { arrayOfNulls<SharedFontChange>(1) }
-    val launcher = rememberExperienceProfileActivityResultLauncher(
+    // The change this pick is, numbered as the picker opens (a リセット pressed while the font is read comes after it), and
+    // carried as the launch's purpose: a screen made again under the picker still knows it (2026-12-15).
+    val launcher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
         ActivityResultContracts.OpenDocument()
-    ) { uri, _ ->
-        uri ?: return@rememberExperienceProfileActivityResultLauncher
-        val change = asked[0] ?: return@rememberExperienceProfileActivityResultLauncher
+    ) { uri, _, purpose ->
+        uri ?: return@rememberPurposeResultLauncher
+        val change = decodeSharedFontChange(purpose) ?: return@rememberPurposeResultLauncher
         reads.start { isLatest ->
             com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                 // On a worker of its own: a newer pick or a screen closing stops the other app's query and read
@@ -58,11 +58,18 @@ internal fun rememberCompatFontPickerLauncher(
                 .onFailure { if (isLatest()) currentOnError.value(it.message ?: "フォントを読み込めませんでした") }
         }
     }
-    return {
+    return pick@{
+        // A picker of this launcher shows already: no new change is asked for (it would make that pick stale).
+        if (launcher.waiting) return@pick
         reads.cancel()
-        asked[0] = newSharedFontChange()
+        val change = newSharedFontChange()
         com.valoser.futacha.shared.mode.launchPickerOrReport(currentOnError.value) {
-            launcher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream"))
+            val types = arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream")
+            when (launcher.launch(types, purpose = encodeSharedFontChange(change))) {
+                ResultLaunch.STARTED -> Unit
+                // Not on the main thread between the check above and here: nothing to undo.
+                ResultLaunch.ALREADY_WAITING -> Unit
+            }
         }
     }
 }

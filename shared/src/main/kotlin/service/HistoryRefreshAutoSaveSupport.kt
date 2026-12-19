@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.repository.IndexedAutoSave
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -44,6 +45,8 @@ internal data class HistoryRefreshAutoSavePlan(
      * replies): that generation's incomplete media count.
      */
     val continuedIncompleteMediaCount: Int? = null,
+    /** The page's validators and count, remembered only once this save is indexed (a 304 then means nothing is owed). */
+    val donePageOnceIndexed: HistoryDonePage? = null,
     /** The newest indexed generation this save replaces, if any. */
     val previousGeneration: SavedThread? = null
 )
@@ -155,13 +158,20 @@ internal class HistoryRefreshAutoSaveLauncher(
     private val autoSavedThreadRepository: SavedThreadRepository?,
     private val fileSystem: FileSystem?,
     private val commitGate: suspend (commit: suspend () -> Unit) -> Boolean,
+    /**
+     * When the run read which history rows exist, before it fetched any thread: a save is indexed only if its row was
+     * not deleted (nor the history cleared) after this. Not the time the save began, which comes after the fetch.
+     */
+    private val historyKnownSince: Long,
     private val autoSaveThreadTimeoutMillis: Long,
     private val autoSaveDeadline: Long?,
     private val maxAutoSavesPerRefresh: Int,
     private val stats: HistoryRefreshRunStats,
     private val tag: String,
     /** Originals and videos only on an unmetered network; thumbnails always. */
-    private val allowsFullMediaDownloads: () -> Boolean = AutoSaveNetworkPolicy::allowsFullMediaDownloads
+    private val allowsFullMediaDownloads: () -> Boolean = AutoSaveNetworkPolicy::allowsFullMediaDownloads,
+    /** Remembers a page whose save is indexed: a later 304 for it owes nothing. */
+    private val rememberDonePage: suspend (HistoryRefreshKey, HistoryDonePage?) -> Unit = { _, _ -> }
 ) {
     private val continuationSlots = HistoryRefreshContinuationSlots()
 
@@ -212,7 +222,7 @@ internal class HistoryRefreshAutoSaveLauncher(
             )
             try {
                 val stableStorageId = buildThreadStorageId(resolvedBoardId, entry.threadId)
-                val saved = autoSaveSemaphore.withPermit {
+                val seeded = autoSaveSemaphore.withPermit {
                     if (autoSaveDeadline != null && Clock.System.now().toEpochMilliseconds() > autoSaveDeadline) {
                         Logger.w(tag, "Auto-save budget exceeded while waiting permit, skipping ${entry.threadId}")
                         // A taken slot now belongs to the save that took it.
@@ -235,10 +245,11 @@ internal class HistoryRefreshAutoSaveLauncher(
                                 // The previous generation (or the screen's stable save) seeds this
                                 // one, so unchanged media is linked instead of downloaded again.
                                 withIndexedSeedStorageLock(
-                                    resolveSeedStorageId = {
-                                        autoSavedThreadRepository.resolveIndexedStorageId(entry.threadId, resolvedBoardId)
+                                    resolveIndexed = {
+                                        autoSavedThreadRepository.resolveIndexedAutoSave(entry.threadId, resolvedBoardId)
                                     },
-                                    stableStorageId = stableStorageId
+                                    stableStorageId = stableStorageId,
+                                    page = AutoSavePage(plan.posts.size, plan.isTruncated),
                                 ) { seedStorageId ->
                                     autoSaveService.saveThread(
                                         threadId = entry.threadId,
@@ -274,6 +285,16 @@ internal class HistoryRefreshAutoSaveLauncher(
                         }
                     }
                 }
+                if (seeded == SeededAutoSave.KeptFullerSave) {
+                    // Nothing was written: a taken slot is given back, as for a save skipped for the budget.
+                    if (autoSaveSlotReserved && !(isContinuation && continuationSlots.wasPreempted(job))) {
+                        stats.releaseAutoSaveSlotIfReserved()
+                        autoSaveSlotReserved = false
+                    }
+                    Logger.d(tag, "Kept the fuller auto-save of ${entry.threadId} over a page cut short")
+                    return@launch
+                }
+                val saved = (seeded as? SeededAutoSave.Ran)?.value
                 if (saved != null && isContinuation && !continuationSlots.claimCommit(job)) {
                     // Its slot went to a save for new replies; nothing was indexed.
                     withContext(NonCancellable) {
@@ -293,13 +314,15 @@ internal class HistoryRefreshAutoSaveLauncher(
                     )
                     val committed = try {
                         commitGate {
-                            autoSavedThreadRepository.addThreadToIndex(indexed).getOrThrow()
+                            autoSavedThreadRepository.addThreadToIndex(indexed, startedAtMillis = historyKnownSince).getOrThrow()
                         }
                     } catch (error: Throwable) {
                         cleanupRejectedHistoryAutoSave(fileSystem, savedStorageId, tag)
                         throw error
                     }
                     if (committed) {
+                        // The page is saved: a later 304 for it owes nothing (a continuation never asks with validators).
+                        plan.donePageOnceIndexed?.let { rememberDonePage(plan.resolvedEntry.key, it) }
                         runSuspendCatchingPreservingCancellation {
                             updates.put(
                                 plan.resolvedEntry.key,
@@ -381,6 +404,17 @@ private const val SEED_STORAGE_RESOLVE_ATTEMPTS = 3
 
 private class SeedLockedResult<T>(val value: T)
 
+/** What an auto-save is about to write: its posts, and whether the parse that read them was cut short. */
+internal data class AutoSavePage(val postCount: Int, val isTruncated: Boolean)
+
+/** How an auto-save over the indexed save went: it ran, or it was not run because it would lose posts. */
+internal sealed interface SeededAutoSave<out T> {
+    data class Ran<T>(val value: T) : SeededAutoSave<T>
+
+    /** The page was cut short and the indexed save holds more posts (or could not be read): nothing was written. */
+    data object KeptFullerSave : SeededAutoSave<Nothing>
+}
+
 /**
  * Resolves the seed generation only once the caller holds the stable lock, takes
  * the seed's lock and checks the seed is still the indexed one: a generation
@@ -388,23 +422,39 @@ private class SeedLockedResult<T>(val value: T)
  * its seed, so all of its media would be downloaded again. A seed replaced
  * meanwhile is resolved again; after [SEED_STORAGE_RESOLVE_ATTEMPTS] the save
  * runs unseeded. Lock order is as in [withSeedStorageLock].
+ *
+ * Every auto-save goes through here, so here, under the locks, a [page] cut short is refused when the indexed save
+ * holds more posts, or when the index cannot be read: the thread screen's save wrote a cut-short page over its fuller
+ * save (pruning the media of the missing posts), and the history refresh checked only before it began.
  */
 internal suspend fun <T> withIndexedSeedStorageLock(
-    resolveSeedStorageId: suspend () -> String?,
+    resolveIndexed: suspend () -> IndexedAutoSave?,
     stableStorageId: String,
+    page: AutoSavePage,
     block: suspend (seedStorageId: String?) -> T
-): T {
-    suspend fun resolve(): String? =
-        runSuspendCatchingPreservingCancellation { resolveSeedStorageId() }.getOrNull()
+): SeededAutoSave<T> {
+    suspend fun resolve(): Result<IndexedAutoSave?> = runSuspendCatchingPreservingCancellation { resolveIndexed() }
+    fun losesPosts(indexed: IndexedAutoSave?) = page.isTruncated && indexed != null && page.postCount < indexed.postCount
     repeat(SEED_STORAGE_RESOLVE_ATTEMPTS) {
-        val seedStorageId = resolve()
-        if (seedStorageId == null || seedStorageId == stableStorageId) return block(seedStorageId)
+        val indexed = resolve().getOrElse {
+            // Unknown: a page cut short is not written over what may be fuller.
+            return if (page.isTruncated) SeededAutoSave.KeptFullerSave else SeededAutoSave.Ran(block(null))
+        }
+        if (losesPosts(indexed)) return SeededAutoSave.KeptFullerSave
+        val seedStorageId = indexed?.storageId
+        if (seedStorageId == null || seedStorageId == stableStorageId) return SeededAutoSave.Ran(block(seedStorageId))
         val locked = ThreadStorageLockRegistry.withStorageLock(
             buildThreadStorageLockKey(storageId = seedStorageId, baseDirectory = AUTO_SAVE_DIRECTORY)
         ) {
-            if (resolve() == seedStorageId) SeedLockedResult(block(seedStorageId)) else null
+            val again = resolve().getOrNull()
+            when {
+                again?.storageId != seedStorageId -> null
+                losesPosts(again) -> SeedLockedResult(SeededAutoSave.KeptFullerSave)
+                else -> SeedLockedResult(SeededAutoSave.Ran(block(seedStorageId)))
+            }
         }
         if (locked != null) return locked.value
     }
-    return block(null)
+    // The index kept changing: a page cut short is not written over what may be fuller.
+    return if (page.isTruncated) SeededAutoSave.KeptFullerSave else SeededAutoSave.Ran(block(null))
 }

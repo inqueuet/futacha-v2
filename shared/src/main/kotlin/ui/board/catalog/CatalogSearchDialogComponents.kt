@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.util.CuttableSavedText
 import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.Image
@@ -29,11 +32,9 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,12 +53,10 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
-import com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.MediaThumbnailFallbackIcon
 import com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchEmptyMessage
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchIdleMessage
-import com.valoser.futacha.shared.ui.board.buildPastThreadSearchNoticeMessages
 import com.valoser.futacha.shared.ui.board.buildPastThreadSearchNoticeTitle
 import com.valoser.futacha.shared.ui.board.rememberImeClauseHighlight
 import com.valoser.futacha.shared.ui.board.rememberSyncedTextInput
@@ -129,6 +128,7 @@ internal fun CreateThreadDialog(
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun PastThreadSearchNoticeDialog(
+    scope: com.valoser.futacha.shared.network.ArchiveSearchScope?,
     onDismiss: () -> Unit,
     onContinue: (doNotShowAgain: Boolean) -> Unit
 ) {
@@ -151,7 +151,7 @@ internal fun PastThreadSearchNoticeDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    buildPastThreadSearchNoticeMessages().forEach { message ->
+                    com.valoser.futacha.shared.ui.board.pastThreadSearchNoticeMessages(scope).forEach { message ->
                         Text(
                             text = "・$message",
                             style = MaterialTheme.typography.bodyMedium
@@ -205,7 +205,7 @@ internal fun PastThreadSearchDialog(
     onDismiss: () -> Unit,
     onSearch: (query: String) -> Unit
 ) {
-    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
+    var query by rememberSaveable(initialQuery, stateSaver = CuttableSavedText) { mutableStateOf(initialQuery) }
     val queryInputState = rememberSyncedTextInput(
         text = query,
         onTextChange = { query = it }
@@ -262,10 +262,12 @@ internal fun PastThreadSearchResultSheet(
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
     onItemSelected: (ArchiveSearchItem) -> Unit,
-    query: String = "",
-    archiveScope: com.valoser.futacha.shared.network.ArchiveSearchScope? = null
+    query: String,
+    archiveScope: com.valoser.futacha.shared.network.ArchiveSearchScope?,
+    /** The search of every place ([pastSearchAllSourcesOf]); null hides the button (no client, no words, あいもげ). */
+    searchAllSources: (suspend () -> com.valoser.futacha.shared.network.ArchiveSearchAnswer)?
 ) {
-    val client = LocalFutachaSharedFeatures.current?.httpClient
+    val currentSearchAll by androidx.compose.runtime.rememberUpdatedState(searchAllSources)
     val extraScope = androidx.compose.runtime.rememberCoroutineScope()
     var expanded by remember(query, archiveScope, state) { mutableStateOf<ArchiveSearchState?>(null) }
     val shownState = expanded ?: state
@@ -286,16 +288,21 @@ internal fun PastThreadSearchResultSheet(
                 text = "過去スレ検索結果",
                 style = MaterialTheme.typography.titleMedium
             )
-            if (client != null && query.isNotBlank()) TextButton(enabled = shownState !is ArchiveSearchState.Loading, onClick = {
+            // Every place's search: its answer is shown here, and its retry asks every place again (not the usual search).
+            fun searchAllSources() {
+                val search = currentSearchAll ?: return
                 expanded = ArchiveSearchState.Loading
                 extraScope.launch {
-                    expanded = try {
-                        ArchiveSearchState.Success(com.valoser.futacha.shared.network.searchInqueuetArchiveThreads(
-                            client, kotlinx.serialization.json.Json { ignoreUnknownKeys = true }, query, archiveScope, includeAllSources = true))
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (error: Exception) { ArchiveSearchState.Error(error.message ?: "検索に失敗しました") }
+                    // Only leaving the sheet cancels this; a timeout inside is an answer that ends the spinner.
+                    expanded = catalogArchiveSearchStateOf(search())
                 }
-            }) { Text("他の保存先も検索") }
+            }
+            if (searchAllSources != null) {
+                TextButton(enabled = shownState !is ArchiveSearchState.Loading, onClick = { searchAllSources() }) { Text("他の保存先も検索") }
+            }
+            (shownState as? ArchiveSearchState.Success)?.note?.let { note ->
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             when (val state = shownState) {
                 ArchiveSearchState.Idle -> {
                     Text(
@@ -324,7 +331,7 @@ internal fun PastThreadSearchResultSheet(
                             color = MaterialTheme.colorScheme.error
                         )
                         TextButton(onClick = {
-                            onRetry()
+                            if (expanded != null) searchAllSources() else onRetry()
                         }) {
                             Text("再試行")
                         }

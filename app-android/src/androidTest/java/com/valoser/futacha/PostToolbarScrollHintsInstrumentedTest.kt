@@ -66,6 +66,11 @@ class PostToolbarScrollHintsInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("投稿のその他").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("scrollable-toolbar-more-end").assertIsDisplayed()
         rule.onNodeWithTag("scrollable-toolbar-more-start").assertDoesNotExist()
+        // Only drawn: TalkBack finds nothing of the hint to stop on, and the buttons under it keep their names.
+        rule.onNodeWithTag("scrollable-toolbar-more-end", useUnmergedTree = true).onChildren().assertCountEquals(0)
+        rule.onNodeWithTag("scrollable-toolbar-more-end", useUnmergedTree = true)
+            .assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription))
+        rule.onAllNodesWithContentDescription("続きの操作があります", useUnmergedTree = true).assertCountEquals(0)
         rule.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("投稿のその他"))
         rule.onNodeWithContentDescription("投稿のその他").assertIsDisplayed()
         rule.onNodeWithTag("scrollable-toolbar-more-start").assertIsDisplayed()

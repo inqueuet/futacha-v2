@@ -16,6 +16,7 @@ import com.valoser.futacha.shared.state.room.compat.HistoryStoreChoice
 import com.valoser.futacha.shared.state.room.compat.OwnPostChoice
 import com.valoser.futacha.shared.state.room.compat.SavedThreadIndexChoice
 import com.valoser.futacha.shared.state.room.compat.WatchAlertLedgerChoice
+import com.valoser.futacha.shared.util.readTextWithin
 import java.io.File
 import java.io.FileOutputStream
 
@@ -27,7 +28,8 @@ import java.io.FileOutputStream
  * The point is read from `noBackupFilesDir/`[FILE] (`opener.<CompatDatabaseOpener.Point>`, `history.<Point>`,
  * `saved.<Point>`, `ownpost.<Point>`, `ledger.<Point>`, `boards.<AppBoardsImporter.Point>` or
  * `compat_history.<HistoryRouteChoice.ImportPoint>`, and since Phase 14 3-4 `restore.<CompatDatabaseRestore.Point>`,
- * `backup.<CompatUserDataBackup.Point>`, `cleanup.<PreRoomCleanup.Point>`, `watch_result.<ClassicWatchResultRows.Point>`).
+ * `backup.<CompatUserDataBackup.Point>`, `cleanup.<PreRoomCleanup.Point>`, `watch_result.<ClassicWatchResultRows.Point>`),
+ * and `profile.<write>.<before|after>` for the mode switch's writes.
  * The file is deleted before the kill, so the next start runs
  * the move normally; [MARKER] says where it died. Without the file nothing is hooked. Never in a release build.
  */
@@ -35,7 +37,7 @@ class MigrationKillPointProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         val context = context?.applicationContext ?: return true
         val file = File(context.noBackupFilesDir, FILE)
-        val wanted = runCatching { file.readText().trim() }.getOrNull()?.takeIf(String::isNotEmpty) ?: return true
+        val wanted = runCatching { file.readTextWithin(KILL_POINT_FILE_MAX_BYTES).trim() }.getOrNull()?.takeIf(String::isNotEmpty) ?: return true
         val kill: (String) -> Unit = { reached ->
             if (reached == wanted) {
                 file.delete()
@@ -60,6 +62,8 @@ class MigrationKillPointProvider : ContentProvider() {
         CompatDatabases.backupCheckpointForTest = { kill("backup.$it") }
         CompatDatabases.preRoomCleanupCheckpointForTest = { kill("cleanup.$it") }
         CompatDatabases.watchResultImportCheckpointForTest = { kill("watch_result.$it") }
+        // Each write of the mode switch (tools/dev/mode-switch-kill.sh), just before it and just after it.
+        com.valoser.futacha.compat.experienceProfileWritePointForTest = { kill("profile.$it") }
         return true
     }
 
@@ -112,3 +116,6 @@ class MigrationKillPointProvider : ContentProvider() {
         const val MARKER = "migration-kill-marker"
     }
 }
+
+/** A kill point is a short name; a longer file is not one of ours. */
+private const val KILL_POINT_FILE_MAX_BYTES = 256L

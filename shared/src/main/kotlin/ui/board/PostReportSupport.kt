@@ -34,6 +34,7 @@ internal suspend fun registerReportedThreadPostNg(
     registerReportedPostNg(store, url, postNo)
 }
 
+@com.valoser.futacha.shared.util.OutcomeOfARequest
 internal suspend fun sendReportAndOptionalNg(
     alsoNg: Boolean,
     send: suspend () -> Unit,
@@ -43,6 +44,7 @@ internal suspend fun sendReportAndOptionalNg(
 /** The report's words, and whether everything asked for succeeded (ふたちゃ shows a success as a snackbar). */
 internal class ReportOutcome(val text: String, val succeeded: Boolean)
 
+@com.valoser.futacha.shared.util.OutcomeOfARequest
 internal suspend fun sendReportAndOptionalNgOutcome(
     alsoNg: Boolean,
     send: suspend () -> Unit,

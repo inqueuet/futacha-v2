@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.site.boardSiteOf
@@ -140,8 +141,10 @@ internal object AimogeRefreshCursor {
 
     suspend fun read(fs: com.valoser.futacha.shared.util.FileSystem?, path: String): String? {
         fs ?: return null
+        // A cursor: not knowing where the last scan stopped (no file, a lookup that failed, a file that does not read)
+        // starts the next scan from the top, which only looks at more threads.
+        if (fs.presence(path) != com.valoser.futacha.shared.util.FilePresence.Exists) return null
         return com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
-            if (!fs.exists(path)) return@runSuspendCatchingPreservingCancellation null
             json.decodeFromString(PersistedAimogeCursor.serializer(), fs.readStringWithin(path, 4096L).getOrThrow()).threadId
         }.getOrNull()
     }

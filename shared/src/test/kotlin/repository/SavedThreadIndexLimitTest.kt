@@ -47,7 +47,7 @@ abstract class SavedThreadIndexLimitCases {
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         val long = thread("1", savedAt = 100L, title = "あ".repeat(9_000))
         files.saveFolder(AUTO_SAVE_DIRECTORY, long)
-        repository.addThreadToIndex(long).getOrThrow()
+        repository.addThreadToIndex(long, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         val listed = repository.getAllThreads()
         assertEquals(listOf("1"), listed.map { it.threadId })
@@ -62,12 +62,12 @@ abstract class SavedThreadIndexLimitCases {
         val saved = (1..3).map { thread("$it", savedAt = it * 100L) }
         saved.forEach {
             files.saveFolder(AUTO_SAVE_DIRECTORY, it)
-            repository.addThreadToIndex(it).getOrThrow()
+            repository.addThreadToIndex(it, startedAtMillis = Long.MAX_VALUE).getOrThrow()
         }
 
         val newest = thread("4", savedAt = 400L)
         files.saveFolder(AUTO_SAVE_DIRECTORY, newest)
-        repository.addThreadToIndex(newest).getOrThrow()
+        repository.addThreadToIndex(newest, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         assertEquals(listOf("4", "3", "2"), repository.getAllThreads().map { it.threadId })
         assertFalse(files.exists("$AUTO_SAVE_DIRECTORY/${saved.first().storageId}"))
@@ -81,11 +81,11 @@ class SavedThreadIndexLimitTest : SavedThreadIndexLimitCases() {
     fun autoSaveIndexDropsItsOldestSavesToStayReadable() = runBlocking {
         val files = InMemoryFileSystem()
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
-        repository.addThreadToIndex(thread("1", savedAt = 100L, title = "a".repeat(300))).getOrThrow()
-        repository.addThreadToIndex(thread("2", savedAt = 200L, title = "b".repeat(300))).getOrThrow()
+        repository.addThreadToIndex(thread("1", savedAt = 100L, title = "a".repeat(300)), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(thread("2", savedAt = 200L, title = "b".repeat(300)), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         repository.indexByteLimit = files.getFileSize("$AUTO_SAVE_DIRECTORY/index.json") + 50L
 
-        repository.addThreadToIndex(thread("3", savedAt = 300L, title = "c".repeat(300))).getOrThrow()
+        repository.addThreadToIndex(thread("3", savedAt = 300L, title = "c".repeat(300)), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         assertEquals(listOf("3", "2"), repository.getAllThreads().map { it.threadId })
         assertTrue(files.getFileSize("$AUTO_SAVE_DIRECTORY/index.json") <= repository.indexByteLimit)
@@ -96,10 +96,10 @@ class SavedThreadIndexLimitTest : SavedThreadIndexLimitCases() {
         val files = InMemoryFileSystem()
         val repository = SavedThreadRepository(files, baseDirectory = MANUAL_SAVE_DIRECTORY)
         repository.indexEntryLimit = 2
-        repository.addThreadToIndex(thread("1", savedAt = 100L)).getOrThrow()
-        repository.addThreadToIndex(thread("2", savedAt = 200L)).getOrThrow()
+        repository.addThreadToIndex(thread("1", savedAt = 100L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        repository.addThreadToIndex(thread("2", savedAt = 200L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
-        val failure = repository.addThreadToIndex(thread("3", savedAt = 300L)).exceptionOrNull()
+        val failure = repository.addThreadToIndex(thread("3", savedAt = 300L), startedAtMillis = Long.MAX_VALUE).exceptionOrNull()
 
         assertIs<SavedThreadIndexLimitException>(failure)
         assertEquals(listOf("2", "1"), repository.getAllThreads().map { it.threadId })
@@ -117,7 +117,7 @@ class SavedThreadIndexLimitTest : SavedThreadIndexLimitCases() {
         repository.indexEntryLimit = 3
 
         assertEquals(listOf("5", "4", "3"), repository.getAllThreads().map { it.threadId })
-        repository.addThreadToIndex(thread("6", savedAt = 600L)).getOrThrow()
+        repository.addThreadToIndex(thread("6", savedAt = 600L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals(listOf("6", "5", "4"), repository.getAllThreads().map { it.threadId })
     }
 

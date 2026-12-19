@@ -1,9 +1,9 @@
 package com.valoser.futacha.wear.sync
 
+import com.valoser.futacha.wear.WearLog
 import androidx.core.content.edit
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataClient
@@ -29,7 +29,7 @@ internal object LegacyDataItemCleanup {
         val appContext = context.applicationContext
         // Audit 81: the done flag is read on this thread too, not on the main thread before the first frame.
         single.run {
-            val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val prefs = WatchPreferences.open(appContext, PREFS)
             if (prefs.getBoolean(KEY_DONE, false)) return@run
             val client = Wearable.getDataClient(appContext)
             val allDeleted = deleteLegacyDataItems({ path ->
@@ -51,7 +51,7 @@ internal const val LEGACY_DATA_ITEM_DELETE_TIMEOUT_MILLIS = 10_000L
 internal fun deleteLegacyDataItems(delete: (String) -> Task<Int>, timeoutMillis: Long = LEGACY_DATA_ITEM_DELETE_TIMEOUT_MILLIS): Boolean =
     LEGACY_WATCH_DATA_ITEM_PATHS.all { path ->
         runCatching { Tasks.await(delete(path), timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS) }
-            .onFailure { Log.w("LegacyDataItemCleanup", "Failed to delete the old $path items", it) }
+            .onFailure { WearLog.failure("LegacyDataItemCleanup", "Deleting the old $path items", it) }
             .isSuccess
     }
 

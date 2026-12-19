@@ -8,7 +8,7 @@ private val toshiakiMayBoardUrl = Regex("^https?://may\\.2chan\\.net/b/", RegexO
 
 private val toshiakiImgRoleWord = Regex("としあき|スレあき")
 
-private val toshiakiEmptyJapaneseQuote = Regex("「[\\s　]*」")
+private val toshiakiEmptyJapaneseQuote = Regex("「[\\p{IsWhite_Space}　]*」")
 
 /**
  * Optional destination-specific confirmation requested by the compatibility

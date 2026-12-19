@@ -21,20 +21,14 @@ internal object OutdatedWatchNotice {
     private const val KEY_DISMISSED_NODES = "dismissedNodeIds"
     /** Dismissed nodes, oldest first, one per line, so the bound drops the oldest (audit 2). */
     private const val KEY_DISMISSED_ORDER = "dismissedNodeOrder"
-    /** Every outdated watch not yet dismissed, oldest first; the banner shows the first one. */
-    private val pendingNodes = MutableStateFlow<List<String>>(emptyList())
-    private val pendingNode = MutableStateFlow<String?>(null)
+    private val notices = OutdatedWatchNotices(
+        java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "outdated-watch-notice").apply { isDaemon = true } }
+    )
 
-    fun observe(): StateFlow<String?> = pendingNode.asStateFlow()
+    fun observe(): StateFlow<String?> = notices.observe()
 
     fun report(context: Context, nodeId: String) {
-        val dismissed = dismissedNodes(context)
-        if (shouldShowOutdatedWatchNotice(nodeId, dismissed)) {
-            synchronized(this) {
-                pendingNodes.value = withPendingWatchNode(pendingNodes.value, nodeId)
-                pendingNode.value = pendingNodes.value.firstOrNull()
-            }
-        }
+        notices.report(nodeId, readDismissed = { dismissedNodes(context) })
     }
 
     /**
@@ -42,16 +36,12 @@ internal object OutdatedWatchNotice {
      * double tap, or a tap that races the next watch taking the banner, never dismisses a watch that was not seen.
      */
     fun dismiss(context: Context, shownNodeId: String) {
-        val nodeId = synchronized(this) {
-            if (!outdatedWatchDismissApplies(pendingNode.value, shownNodeId)) return
-            pendingNodes.value = pendingNodes.value.filter { it != shownNodeId }
-            pendingNode.value = pendingNodes.value.firstOrNull()
-            shownNodeId
-        }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
-            putString(KEY_DISMISSED_ORDER, withDismissedWatchNode(dismissedNodes(context), nodeId).joinToString("\n"))
-            remove(KEY_DISMISSED_NODES)
-            remove(KEY_DISMISSED_NODE)
+        notices.dismiss(shownNodeId, readDismissed = { dismissedNodes(context) }) { dismissed ->
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
+                putString(KEY_DISMISSED_ORDER, dismissed.joinToString("\n"))
+                remove(KEY_DISMISSED_NODES)
+                remove(KEY_DISMISSED_NODE)
+            }
         }
     }
 
@@ -95,3 +85,47 @@ internal fun withDismissedWatchNode(dismissed: List<String>, nodeId: String, max
  */
 internal fun withPendingWatchNode(pending: List<String>, nodeId: String, max: Int = 4): List<String> =
     if (nodeId.isBlank() || nodeId in pending) pending else (pending + nodeId).takeLast(max)
+
+/**
+ * The outdated watches waiting for the banner, and those dismissed. The dismissed ones are kept in memory under the
+ * same monitor as the waiting ones, read from the disk once (outside the monitor) and written after each dismiss from
+ * the memory as it is then, on one writer, so the last write is the latest list. Before, a report read the dismissed
+ * watches from the disk, then took the monitor: a dismiss that came in between was not seen, and the dismissed watch
+ * came back on the banner.
+ */
+internal class OutdatedWatchNotices(private val writer: java.util.concurrent.Executor) {
+    private val lock = Any()
+    /** Null until the disk was read once; from then on the truth, the disk following it. */
+    private var dismissed: List<String>? = null
+    /** Every outdated watch not yet dismissed, oldest first; the banner shows the first one. */
+    private val pendingNodes = MutableStateFlow<List<String>>(emptyList())
+    private val pendingNode = MutableStateFlow<String?>(null)
+
+    fun observe(): StateFlow<String?> = pendingNode.asStateFlow()
+
+    /** The disk's list when the memory has none yet; read outside the monitor. */
+    private fun fromDiskIfUnknown(readDismissed: () -> List<String>): List<String>? =
+        if (synchronized(lock) { dismissed != null }) null else readDismissed()
+
+    fun report(nodeId: String, readDismissed: () -> List<String>) {
+        val fromDisk = fromDiskIfUnknown(readDismissed)
+        synchronized(lock) {
+            val known = dismissed ?: fromDisk.orEmpty().also { dismissed = it }
+            if (!shouldShowOutdatedWatchNotice(nodeId, known)) return
+            pendingNodes.value = withPendingWatchNode(pendingNodes.value, nodeId)
+            pendingNode.value = pendingNodes.value.firstOrNull()
+        }
+    }
+
+    fun dismiss(shownNodeId: String, readDismissed: () -> List<String>, writeDismissed: (List<String>) -> Unit) {
+        val fromDisk = fromDiskIfUnknown(readDismissed)
+        synchronized(lock) {
+            if (!outdatedWatchDismissApplies(pendingNode.value, shownNodeId)) return
+            dismissed = withDismissedWatchNode(dismissed ?: fromDisk.orEmpty(), shownNodeId)
+            pendingNodes.value = pendingNodes.value.filter { it != shownNodeId }
+            pendingNode.value = pendingNodes.value.firstOrNull()
+        }
+        // The list as it is when the write runs: two dismisses written in either order leave the latest on the disk.
+        writer.execute { writeDismissed(synchronized(lock) { dismissed.orEmpty() }) }
+    }
+}

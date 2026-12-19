@@ -1,11 +1,10 @@
 package com.valoser.futacha.wear.sync
 
-import androidx.core.content.edit
-import android.content.ComponentName
+import com.valoser.futacha.shared.watch.asAllowedNow
+import com.valoser.futacha.wear.WearLog
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import android.content.Context
 import android.net.Uri
-import android.os.SystemClock
-import android.util.Log
 import com.google.android.gms.common.api.Releasable
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.wearable.DataClient
@@ -19,11 +18,6 @@ import com.valoser.futacha.shared.watch.WATCH_SNAPSHOT_PATH
 import com.valoser.futacha.shared.watch.decodeWatchSnapshotTolerant
 import com.valoser.futacha.shared.watch.hasValidTransportShape
 import com.valoser.futacha.shared.watch.shouldAcceptWatchSnapshot
-import com.valoser.futacha.wear.live.ReadAloudLiveUpdateNotifier
-import com.valoser.futacha.wear.tile.FutachaTileService
-import androidx.wear.tiles.TileService
-import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
-import com.valoser.futacha.wear.complication.UnreadComplicationService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,13 +25,17 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.async
+import com.valoser.futacha.shared.util.PreferencesCommit
+import com.valoser.futacha.shared.util.WorkQueue
+import com.valoser.futacha.shared.util.commitEdits
+import com.valoser.futacha.shared.util.writeHeldValues
+import android.content.SharedPreferences
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -45,10 +43,13 @@ import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.json.Json
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
-internal enum class WatchSnapshotSaveResult { Saved, AlreadyCurrent, Rejected }
+/**
+ * [Saved]: on disk. [AlreadyCurrent]: the same snapshot was on disk already. [Rejected]: not taken (older, from the future).
+ * [NotWritten]: taken but not known to be on disk (a commit failed; Android's memory may hold it while the disk does not):
+ * never acknowledged, so the phone sends it again.
+ */
+internal enum class WatchSnapshotSaveResult { Saved, AlreadyCurrent, Rejected, NotWritten }
 
 object WatchSnapshotStore {
     private const val PREFS_NAME = "futacha_watch_snapshot"
@@ -62,11 +63,14 @@ object WatchSnapshotStore {
      * the whole XML with the snapshot in it. The same keys in the snapshot's file are read only as a fallback.
      */
     private const val READ_ALOUD_PREFS_NAME = "futacha_watch_read_aloud"
+    /** What the watch knows of the read-aloud updates it applied ([ReadAloudOrderingState]): a file of its own. */
+    private const val READ_ALOUD_ORDER_PREFS_NAME = "futacha_watch_read_aloud_order"
+    private const val READ_ALOUD_ORDER_KEY = "state_json"
     private const val NEW_REPLY_BASELINES_KEY = "new_reply_baselines_json"
     private val baselinesSerializer = kotlinx.serialization.builtins.MapSerializer(
         String.serializer(), WatchNewReplyBaseline.serializer()
     )
-    private var newReplyBaselines: Map<String, WatchNewReplyBaseline>? = null
+    @Volatile private var newReplyBaselines: Map<String, WatchNewReplyBaseline>? = null
     private val overlaySerializer = ListSerializer(WatchReadAloudStatus.serializer().nullable)
     private const val SNAPSHOT_PAYLOAD_MAX_BYTES = 128 * 1024
     private const val READ_ALOUD_STATUS_PAYLOAD_MAX_BYTES = 4 * 1024
@@ -74,34 +78,101 @@ object WatchSnapshotStore {
     private val storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
     private val snapshotState = MutableStateFlow<WatchSnapshot?>(null)
-    private val saveMutex = Mutex()
-    private val readAloudUpdateOrdering = ReadAloudStatusUpdateOrdering()
-    private val lastTileUpdateRequestElapsedMillis = AtomicLong(0L)
-    private val trailingTileUpdateScheduled = AtomicBoolean(false)
-    /** A change the unread complication shows is waiting for the next spaced request (audit 24). */
-    private val complicationUpdateOwed = AtomicBoolean(false)
+    /**
+     * Every save, read-aloud update, mark as read and the first load, one at a time without a lock
+     * (docs/work-queue-design-2026-12-14.md): each reads what is there, decides, and from its commit point writes and
+     * publishes to its end. What the store shows ([snapshotState], [newReplyBaselines]) is written only by [publish] and
+     * [rememberBaselines], inside the queue's work.
+     */
+    // Every call is free at once when cancelled: no caller lets go of anything the work uses, a cancelled save sends no
+    // acknowledgement (it never got an answer), and the next work queues behind.
+    private val queue = WorkQueue("watch-snapshot", maxRequests = SNAPSHOT_QUEUE_MAX_REQUESTS)
+    /** Read from its file on first use in the queue; null until then (and as a new process). */
+    @Volatile private var readAloudOrdering: ReadAloudStatusUpdateOrdering? = null
+
+    /**
+     * The notice, the tile and the complication, told after a save's commit decided it: their failures never change
+     * what the save answers (2026-12-15).
+     */
+    @Volatile internal var displays = WatchDisplays(storeScope)
+
+    /**
+     * The steps of a save, for the tests' faults: [Decided] (accepted, before the commit point), each SharedPreferences
+     * commit, and [Published] (after the shown state changed).
+     */
+    internal enum class SaveStep { OrderWrite, Decided, HeldWrite, ReadAloudWrite, OverlayCopy, OverlayClear, SnapshotWrite, OverlayCleanup, Published }
+
+    /** Tests: called before ([after] false) and after each step's commit; it may throw, or answer false for the commit. */
+    @Volatile internal var saveStepHookForTest: ((step: SaveStep, after: Boolean) -> Boolean)? = null
+
+
+    /**
+     * The files a commit of this process left not known to be on disk: Android keeps the new values in memory, so what
+     * any read of them shows proves nothing until a later commit of the file is written (it writes the whole memory).
+     * While a file is here, a load first writes its held values ([writeHeld]) and a snapshot read back is never taken
+     * for one on disk.
+     */
+    private val unwritten: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    // Off the main thread only: the store's work runs on its queue's thread, and every read below is inside it or IO.
+    private fun preferences(context: Context, name: String): SharedPreferences = WatchPreferences.open(context, name)
+
 
     fun observe(): StateFlow<WatchSnapshot?> {
         return snapshotState.asStateFlow()
     }
 
+    /**
+     * The phone clock up to which a snapshot shows no titles: set when the phone says its app lock is set
+     * ([hideTitlesUpTo]). A snapshot the phone made later (after the lock was taken off, or made under it) is shown as
+     * sent. Kept in memory only: the phone says it again when the watch comes back in reach.
+     */
+    @Volatile private var titlesHiddenUpTo: Long? = null
+
+    /**
+     * The phone says its app lock is set at its clock [phoneMillis]: the history it holds keeps no title, picture or
+     * preview (as the phone sends it under the lock), written and shown at once in the store's queue, off the caller's
+     * thread. A snapshot made before then that arrives late is hidden the same way.
+     */
+    fun hideTitlesUpTo(context: Context, phoneMillis: Long) {
+        val appContext = context.applicationContext
+        synchronized(this) { titlesHiddenUpTo = maxOf(titlesHiddenUpTo ?: phoneMillis, phoneMillis) }
+        storeScope.launch {
+            queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
+                val held = snapshotState.value ?: load(appContext) ?: return@run
+                if (held.generatedAtMillis > phoneMillis) return@run
+                val hidden = held.asAllowedNow(titlesHiddenNow = true)
+                if (hidden == held) return@run
+                val baselines = loadBaselines(appContext)
+                val (encoded, encodedBaselines) = withContext(Dispatchers.Default) {
+                    json.encodeToString(WatchSnapshot.serializer(), hidden) to json.encodeToString(baselinesSerializer, baselines)
+                }
+                commit {
+                    // Shown hidden whether or not the write went through: the titles are not shown again either way.
+                    val written = withContext(Dispatchers.IO) { commitFullSnapshot(appContext, encoded, encodedBaselines, hidden) }
+                    if (!written) WearLog.w(TAG, "The history without titles could not be written; it is shown without them")
+                    publish(hidden, baselines = null)
+                }
+                displays.shown(appContext, hidden, unreadMayChange = false)
+            }.onFailure { failure -> WearLog.failure(TAG, "Hiding the titles", failure) }
+        }
+    }
+
+    private fun allowedNow(incoming: WatchSnapshot): WatchSnapshot {
+        val upTo = titlesHiddenUpTo ?: return incoming
+        return incoming.asAllowedNow(titlesHiddenNow = incoming.generatedAtMillis <= upTo)
+    }
+
+    /** The stored snapshot, when nothing is shown yet; never in place of one a save published meanwhile. */
     suspend fun loadPersisted(context: Context) {
         if (snapshotState.value != null) return
-        val loaded = load(context) ?: return
-        saveMutex.withLock {
-            // A fresher snapshot may have arrived via save() while load() was
-            // reading disk; never overwrite it with older persisted data.
-            val current = snapshotState.value
-            if (shouldAcceptWatchSnapshot(
-                    current = current,
-                    incoming = loaded,
-                    nowMillis = WatchClockOffsetStore.phoneNowMillis(context),
-                    tolerateIncomingClockSkew = !WatchClockOffsetStore.isCalibrated(context)
-                )
-            ) {
-                snapshotState.value = loaded
-            }
-        }
+        val appContext = context.applicationContext
+        queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
+            if (snapshotState.value != null) return@run
+            val loaded = load(appContext) ?: return@run
+            // The clock checks as before: a stored snapshot from the far future is not shown.
+            if (accepts(appContext, current = null, incoming = loaded)) commit { publish(loaded, baselines = null) }
+        }.onFailure { failure -> WearLog.failure(TAG, "Loading the stored snapshot", failure) }
     }
 
     fun loadDataLayerSnapshotAsync(context: Context) {
@@ -134,12 +205,17 @@ object WatchSnapshotStore {
      * Decodes and saves [encoded]; true when it is to be acknowledged. A snapshot already saved (e.g. read from the Data
      * Layer at app open) is acknowledged too, so the phone's pending ACK completes (audit 03). The listener waits for
      * this before it returns (Gemini 12-07 whole-code audit: a process frozen right after onDataChanged lost the write
-     * and the ACK).
+     * and the ACK). The save itself lives as long as the store: a listener that stops waiting (its 15 seconds) does not
+     * stop it.
      */
     suspend fun saveEncoded(context: Context, encoded: String): Boolean {
         if (!isValidSnapshotPayload(encoded)) return false
         val snapshot = decodeSnapshot(encoded) ?: return false
-        return saveWithResult(context.applicationContext, snapshot) != WatchSnapshotSaveResult.Rejected
+        val appContext = context.applicationContext
+        return when (storeScope.async { saveWithResult(appContext, snapshot) }.await()) {
+            WatchSnapshotSaveResult.Saved, WatchSnapshotSaveResult.AlreadyCurrent -> true
+            WatchSnapshotSaveResult.Rejected, WatchSnapshotSaveResult.NotWritten -> false
+        }
     }
 
     fun saveReadAloudStatusUpdateEncodedAsync(
@@ -155,125 +231,182 @@ object WatchSnapshotStore {
     suspend fun saveReadAloudStatusUpdateEncoded(context: Context, encoded: String) {
         if (!isValidReadAloudStatusPayload(encoded)) return
         val update = decodeReadAloudStatusUpdate(encoded) ?: return
-        applyReadAloudStatusUpdate(context.applicationContext, update)
+        val appContext = context.applicationContext
+        // Whether it was saved is told by the store's state; a refused update needs nothing more here.
+        val _ = storeScope.async { applyReadAloudStatusUpdate(appContext, update) }.await()
     }
 
     suspend fun save(context: Context, snapshot: WatchSnapshot): Boolean =
         saveWithResult(context, snapshot) == WatchSnapshotSaveResult.Saved
 
-    internal suspend fun saveWithResult(context: Context, snapshot: WatchSnapshot): WatchSnapshotSaveResult =
-        saveMutex.withLock { saveLocked(context, snapshot) }
+    internal suspend fun saveWithResult(context: Context, snapshot: WatchSnapshot): WatchSnapshotSaveResult {
+        val appContext = context.applicationContext
+        return queue.run(WorkQueue.CallerCancel.FreeAtOnce) { saveInQueue(appContext, snapshot) }.getOrElse { failure ->
+            WearLog.failure(TAG, "Saving the snapshot", failure)
+            WatchSnapshotSaveResult.Rejected
+        }
+    }
 
-    @Suppress("UseKtx") // The overlay and baseline writes chain on commit()'s result; the KTX edit {} returns Unit.
-    private suspend fun saveLocked(context: Context, incoming: WatchSnapshot): WatchSnapshotSaveResult {
-        // After a listener-only cold start nothing is in memory yet: compare with what is on disk, so an older
-        // snapshot that arrives late never overwrites a newer saved one (audit 02).
-        val currentSnapshot = snapshotState.value ?: load(context)?.also { snapshotState.value = it }
-        val counted = applyWatchNewReplyBaselines(incoming, loadBaselines(context))
+    /**
+     * One save, inside the queue. After a listener-only cold start nothing is in memory yet: it compares with what is on
+     * disk, so an older snapshot that arrives late never overwrites a newer saved one (audit 02), and shows what is on
+     * disk whatever it decides (without writing it back).
+     */
+    private suspend fun WorkQueue.Step.saveInQueue(appContext: Context, sent: WatchSnapshot): WatchSnapshotSaveResult {
+        // A snapshot made before a lock the phone told of keeps no titles, whenever it arrives; one made before the last
+        // read-aloud update applied has that update laid over it again.
+        val incoming = readAloudOrdering(appContext).overFullSnapshot(allowedNow(sent), WatchClockOffsetStore.phoneNowMillis(appContext))
+        val shown = snapshotState.value
+        val currentSnapshot = shown ?: load(appContext)
+        val storedBaselines = loadBaselines(appContext)
+        val counted = applyWatchNewReplyBaselines(incoming, storedBaselines)
         val snapshot = counted.snapshot
-        if (!shouldAcceptWatchSnapshot(
-                current = currentSnapshot,
-                incoming = snapshot,
-                // A watch clock minutes behind the phone made every snapshot look like it came
-                // from the future; use the learned phone time, or skip that check without one.
-                nowMillis = WatchClockOffsetStore.phoneNowMillis(context),
-                tolerateIncomingClockSkew = !WatchClockOffsetStore.isCalibrated(context)
-            )
-        ) {
-            return WatchSnapshotSaveResult.Rejected
-        }
-        // The phone sent a snapshot, so it is serving the watch (again).
-        WatchPhoneModeStore.setUnsupported(false)
-        if (snapshot == currentSnapshot) {
-            return WatchSnapshotSaveResult.AlreadyCurrent
-        }
-        val readAloudOnly = currentSnapshot != null && differsOnlyInReadAloudStatus(currentSnapshot, snapshot)
-        val encoded = withContext(Dispatchers.Default) {
+        // A watch clock minutes behind the phone made every snapshot look like it came from the future; use the learned
+        // phone time, or skip that check without one.
+        if (!accepts(appContext, currentSnapshot, snapshot)) return showStored(shown, currentSnapshot, WatchSnapshotSaveResult.Rejected)
+        // The phone sent a snapshot, so it is serving the watch (again), unless it said otherwise after making this one.
+        WatchPhoneModeStore.snapshotAccepted(snapshot.generatedAtMillis)
+        // Already on disk when it equals what is current: what is shown changes only once every commit that changes what a
+        // load shows was written (a tidy-up after it changes nothing a load shows), and a load writes the values held in
+        // memory first, so neither is ever a snapshot in memory only.
+        if (snapshot == currentSnapshot) return showStored(shown, currentSnapshot, WatchSnapshotSaveResult.AlreadyCurrent)
+        // Only the reading changed and so did no count: the small file alone (one commit). Otherwise the whole snapshot.
+        val readAloudOnly = currentSnapshot != null && differsOnlyInReadAloudStatus(currentSnapshot, snapshot) &&
+            counted.baselines == storedBaselines
+        val (encoded, encodedBaselines) = withContext(Dispatchers.Default) {
             if (readAloudOnly) {
-                json.encodeToString(overlaySerializer, snapshot.threads.map { it.readAloudStatus })
+                json.encodeToString(overlaySerializer, snapshot.threads.map { it.readAloudStatus }) to null
             } else {
-                json.encodeToString(WatchSnapshot.serializer(), snapshot)
+                json.encodeToString(WatchSnapshot.serializer(), snapshot) to json.encodeToString(baselinesSerializer, counted.baselines)
             }
         }
-        val committed = withContext(Dispatchers.IO) {
-            val appContext = context.applicationContext
-            if (readAloudOnly) {
-                val overlayCommitted = appContext.getSharedPreferences(READ_ALOUD_PREFS_NAME, Context.MODE_PRIVATE).edit()
-                    .putString(READ_ALOUD_OVERLAY_KEY, encoded)
-                    .putLong(READ_ALOUD_OVERLAY_BASE_KEY, snapshot.generatedAtMillis)
-                    .commit()
-                // Unchanged baselines leave the snapshot's file unwritten (a commit without changes skips the disk).
-                overlayCommitted && appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                    .putString(NEW_REPLY_BASELINES_KEY, json.encodeToString(baselinesSerializer, counted.baselines))
-                    .commit()
-            } else {
-                commitFullSnapshot(appContext, encoded, json.encodeToString(baselinesSerializer, counted.baselines))
+        hook(SaveStep.Decided)
+        val result = commit {
+            val committed = withContext(Dispatchers.IO) {
+                if (readAloudOnly) commitReadAloud(appContext, encoded, snapshot.generatedAtMillis)
+                else commitFullSnapshot(appContext, encoded, checkNotNull(encodedBaselines), snapshot)
             }
+            if (!committed) {
+                // Not known to be on disk, whatever a read shows now (the memory may hold it): said not saved, and what
+                // was shown stays shown (on a start with nothing shown, what was stored before this save).
+                if (shown == null && currentSnapshot != null) publish(currentSnapshot, baselines = null)
+                return@commit WatchSnapshotSaveResult.NotWritten
+            }
+            publish(snapshot, counted.baselines)
+            hook(SaveStep.Published)
+            WatchSnapshotSaveResult.Saved
         }
-        if (!committed) {
-            return WatchSnapshotSaveResult.Rejected
-        }
-        newReplyBaselines = counted.baselines
+        // A read-aloud-only change keeps the snapshot time and every count, so the unread complication shows the same:
+        // the watch face is not woken for it (audit 24). The tile shows the reading and is updated.
+        if (result == WatchSnapshotSaveResult.Saved) displays.shown(appContext, snapshot, unreadMayChange = !readAloudOnly)
+        return result
+    }
+
+    /** Shows what is on disk when nothing was shown (as a cold start's save did), without writing anything. */
+    private suspend fun WorkQueue.Step.showStored(
+        shown: WatchSnapshot?,
+        stored: WatchSnapshot?,
+        result: WatchSnapshotSaveResult,
+    ): WatchSnapshotSaveResult {
+        if (shown == null && stored != null) commit { publish(stored, baselines = null) }
+        return result
+    }
+
+    private fun accepts(context: Context, current: WatchSnapshot?, incoming: WatchSnapshot): Boolean = shouldAcceptWatchSnapshot(
+        current = current,
+        incoming = incoming,
+        nowMillis = WatchClockOffsetStore.phoneNowMillis(context),
+        tolerateIncomingClockSkew = !WatchClockOffsetStore.isCalibrated(context)
+    )
+
+    /**
+     * The only writer of what the store shows (with [rememberBaselines]); called inside the queue's work, from its commit.
+     * [baselines] null keeps the remembered ones.
+     */
+    private fun publish(snapshot: WatchSnapshot, baselines: Map<String, WatchNewReplyBaseline>?) {
+        if (baselines != null) rememberBaselines(baselines)
         snapshotState.value = snapshot
-        ReadAloudLiveUpdateNotifier.update(context.applicationContext, snapshot)
-        // A read-aloud-only change keeps the snapshot time and every count, so the unread complication shows the
-        // same: the watch face is not woken for it (audit 24). The tile shows the reading and is updated.
-        requestTileUpdateIfAllowed(context.applicationContext, unreadSummaryMayChange = !readAloudOnly)
-        return WatchSnapshotSaveResult.Saved
+    }
+
+    private fun rememberBaselines(baselines: Map<String, WatchNewReplyBaseline>) {
+        newReplyBaselines = baselines
     }
 
     suspend fun applyReadAloudStatusUpdate(
         context: Context,
         update: WatchReadAloudStatusUpdate
     ): Boolean {
-        val persisted = if (snapshotState.value == null) load(context) else null
-        // Read the base and write the result under one lock: two quick updates
-        // must not both start from the same base and let the older one win.
-        return saveMutex.withLock {
-            val baseSnapshot = snapshotState.value ?: persisted ?: return@withLock false
-            val updatedSnapshot = readAloudUpdateOrdering.apply(
+        val appContext = context.applicationContext
+        // The base is read and the result written in one piece of the queue's work: two quick updates never both start
+        // from the same base and let the older one win.
+        return queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
+            val shown = snapshotState.value
+            val baseSnapshot = shown ?: load(appContext) ?: return@run false
+            val ordering = readAloudOrdering(appContext)
+            val (updatedSnapshot, next) = ordering.decide(
                 base = baseSnapshot,
                 update = update,
-                nowMillis = WatchClockOffsetStore.phoneNowMillis(context)
-            ) ?: return@withLock false
-            saveLocked(context, updatedSnapshot) == WatchSnapshotSaveResult.Saved
+                nowMillis = WatchClockOffsetStore.phoneNowMillis(appContext)
+            ) ?: return@run showStored(shown, baseSnapshot, WatchSnapshotSaveResult.Rejected) == WatchSnapshotSaveResult.Saved
+            // What the watch knows of the order is written first: a restart then still drops what came before this
+            // update, whether or not the snapshot below gets written. Not written: the update is not applied.
+            val encodedOrder = json.encodeToString(ReadAloudOrderingState.serializer(), next)
+            val written = withContext(Dispatchers.IO) {
+                writeHeld(appContext) && step(SaveStep.OrderWrite, READ_ALOUD_ORDER_PREFS_NAME, preferences(appContext, READ_ALOUD_ORDER_PREFS_NAME)) {
+                    putString(READ_ALOUD_ORDER_KEY, encodedOrder)
+                }
+            }
+            if (!written) return@run false
+            ordering.take(next)
+            saveInQueue(appContext, updatedSnapshot) == WatchSnapshotSaveResult.Saved
+        }.getOrElse { failure ->
+            WearLog.failure(TAG, "Saving the read-aloud update", failure)
+            false
         }
     }
 
-    /** The thread was opened on the watch: its new-reply count goes to 0 and stays there until more arrive. */
-    suspend fun markThreadRead(context: Context, boardUrl: String, threadId: String) = saveMutex.withLock {
-        val current = snapshotState.value ?: return@withLock
-        val baselines = loadBaselines(context)
-        // Called from viewModelScope (the main thread): the whole snapshot is encoded off it, as a normal save is
-        // (audit 18).
-        val (result, encoded, encodedBaselines) = withContext(Dispatchers.Default) {
-            val marked = markWatchThreadRead(current, baselines, watchNewReplyKey(boardUrl, threadId))
-            if (marked.snapshot == current) {
-                null
-            } else {
-                Triple(
-                    marked,
-                    json.encodeToString(WatchSnapshot.serializer(), marked.snapshot),
-                    json.encodeToString(baselinesSerializer, marked.baselines)
-                )
-            }
-        } ?: return@withLock
-        val committed = withContext(Dispatchers.IO) {
-            commitFullSnapshot(context.applicationContext, encoded, encodedBaselines)
-        }
-        if (!committed) return@withLock
-        newReplyBaselines = result.baselines
-        snapshotState.value = result.snapshot
-        requestTileUpdateIfAllowed(context.applicationContext)
+    /**
+     * The thread was opened on the watch with [shownReplyCount] replies on the screen: those are read (markWatchThreadRead),
+     * and the count stays there until more arrive.
+     */
+    suspend fun markThreadRead(context: Context, boardUrl: String, threadId: String, shownReplyCount: Int) {
+        val appContext = context.applicationContext
+        queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
+            val current = snapshotState.value ?: return@run
+            val baselines = loadBaselines(appContext)
+            // Called from viewModelScope (the main thread): the whole snapshot is encoded off it, as a normal save is
+            // (audit 18).
+            val (result, encoded, encodedBaselines) = withContext(Dispatchers.Default) {
+                val marked = markWatchThreadRead(current, baselines, watchNewReplyKey(boardUrl, threadId), shownReplyCount)
+                if (marked.snapshot == current) {
+                    null
+                } else {
+                    Triple(
+                        marked,
+                        json.encodeToString(WatchSnapshot.serializer(), marked.snapshot),
+                        json.encodeToString(baselinesSerializer, marked.baselines)
+                    )
+                }
+            } ?: return@run
+            hook(SaveStep.Decided)
+            commit {
+                val committed = withContext(Dispatchers.IO) {
+                    commitFullSnapshot(appContext, encoded, encodedBaselines, result.snapshot)
+                }
+                // Not known to be on disk: what was shown stays (marking read answers nothing; the next save writes
+                // the held values with it).
+                if (committed) {
+                    publish(result.snapshot, result.baselines)
+                    hook(SaveStep.Published)
+                }
+                committed
+            }.let { committed -> if (committed) displays.shown(appContext, result.snapshot) }
+        }.onFailure { failure -> WearLog.failure(TAG, "Saving a thread marked read", failure) }
     }
 
     private suspend fun loadBaselines(context: Context): Map<String, WatchNewReplyBaseline> {
         newReplyBaselines?.let { return it }
-        val text = withContext(Dispatchers.IO) {
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(NEW_REPLY_BASELINES_KEY, null)
-        }
-        return (text?.let { runCatching { json.decodeFromString(baselinesSerializer, it) }.getOrNull() } ?: emptyMap())
-            .also { newReplyBaselines = it }
+        return readStoredBaselines(context).also(::rememberBaselines)
     }
 
     suspend fun decodeSnapshot(encoded: String): WatchSnapshot? {
@@ -294,28 +427,115 @@ object WatchSnapshotStore {
         }
     }
 
+    private fun hook(step: SaveStep) {
+        val _ = saveStepHookForTest?.invoke(step, false)
+    }
+
     /**
-     * Writes a full snapshot, then clears the read-aloud statuses saved for the previous one. Should the second commit
-     * not happen, the statuses left name the previous snapshot's time and are not laid over this one.
+     * One commit of the file [name] with the tests' hook around it; true only when it is written. Not written (refused,
+     * failed, thrown, or its answer lost) leaves the file in [unwritten] until a later commit of it is written.
      */
-    private fun commitFullSnapshot(appContext: Context, encoded: String, encodedBaselines: String): Boolean {
-        val committed = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(SNAPSHOT_JSON_KEY, encoded)
-            .remove(READ_ALOUD_OVERLAY_KEY)
-            .remove(READ_ALOUD_OVERLAY_BASE_KEY)
-            .putString(NEW_REPLY_BASELINES_KEY, encodedBaselines)
-            .commit()
-        if (committed) {
-            appContext.getSharedPreferences(READ_ALOUD_PREFS_NAME, Context.MODE_PRIVATE).edit(commit = true) { clear() }
+    private fun step(step: SaveStep, name: String, prefs: SharedPreferences, edits: SharedPreferences.Editor.() -> Unit): Boolean {
+        val hook = saveStepHookForTest
+        val written = try {
+            (hook == null || hook(step, false)) &&
+                when (val result = prefs.commitEdits(edits)) {
+                    PreferencesCommit.Written -> hook == null || hook(step, true)
+                    is PreferencesCommit.NotWritten -> {
+                        result.cause?.let { WearLog.failure(TAG, "The $step commit", it) }
+                        false
+                    }
+                }
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // the tests' hook throws for a fault
+            WearLog.failure(TAG, "The $step commit", failure)
+            false
+        }
+        if (written) unwritten -= name else unwritten += name
+        return written
+    }
+
+    /** The order of the read-aloud updates, read from its file the first time (an unreadable one is none). */
+    private suspend fun readAloudOrdering(appContext: Context): ReadAloudStatusUpdateOrdering =
+        readAloudOrdering ?: withContext(Dispatchers.IO) {
+            val text = preferences(appContext, READ_ALOUD_ORDER_PREFS_NAME).getString(READ_ALOUD_ORDER_KEY, null)
+            val stored = text?.let { runCatching { json.decodeFromString(ReadAloudOrderingState.serializer(), it) }.getOrNull() }
+            ReadAloudStatusUpdateOrdering(stored ?: ReadAloudOrderingState())
+        }.also { readAloudOrdering = it }
+
+    /** Writes the values the memory holds for every file in [unwritten]; true when none is left (the disk shows what a read does). */
+    private fun writeHeld(appContext: Context): Boolean {
+        for (name in unwritten.toList()) {
+            val prefs = preferences(appContext, name)
+            if (!step(SaveStep.HeldWrite, name, prefs) { }) return false
+        }
+        return true
+    }
+
+    private suspend fun readStoredBaselines(context: Context): Map<String, WatchNewReplyBaseline> {
+        val text = withContext(Dispatchers.IO) {
+            preferences(context, PREFS_NAME).getString(NEW_REPLY_BASELINES_KEY, null)
+        }
+        return text?.let { runCatching { json.decodeFromString(baselinesSerializer, it) }.getOrNull() } ?: emptyMap()
+    }
+
+    /** A read-aloud-only change: the statuses in their own small file, laid over the stored snapshot of [generatedAt]. */
+    private fun commitReadAloud(appContext: Context, encoded: String, generatedAt: Long): Boolean =
+        writeHeld(appContext) &&
+            step(SaveStep.ReadAloudWrite, READ_ALOUD_PREFS_NAME, preferences(appContext, READ_ALOUD_PREFS_NAME)) {
+                putString(READ_ALOUD_OVERLAY_KEY, encoded)
+                putLong(READ_ALOUD_OVERLAY_BASE_KEY, generatedAt)
+            }
+
+    /**
+     * Writes a full snapshot so that what a load shows changes in its last commit only, whatever stops it before. Each
+     * step leaves the memory one commit ahead of the disk at most when it fails, so the values held are a state a load
+     * shows as the earlier snapshot or this one, and [writeHeld] may write them as they are.
+     *
+     * The read-aloud statuses saved apart name their snapshot by its time alone, and a snapshot of the same time can
+     * follow (marking read, or the phone's next one). When the statuses left would be laid over [next] and change it,
+     * they are first made unable to: (a) copied to the snapshot file's own read-aloud keys (a load reads those when the
+     * small file has none, so it still shows the same), (b) the small file emptied, (c) the snapshot written with its
+     * own read-aloud keys removed. A failure or a kill at any step leaves the load showing the earlier snapshot with
+     * its statuses; the save says it did not save. Statuses that would not change [next] stay until the tidy-up after
+     * (c), and that tidy-up's result changes nothing a load shows.
+     */
+    private fun commitFullSnapshot(appContext: Context, encoded: String, encodedBaselines: String, next: WatchSnapshot): Boolean {
+        // What is read below decides the steps: a file held unwritten is written first, so that read is the disk's.
+        if (!writeHeld(appContext)) return false
+        val prefs = preferences(appContext, PREFS_NAME)
+        val readAloud = preferences(appContext, READ_ALOUD_PREFS_NAME)
+        val leftOverlay = readAloud.getString(READ_ALOUD_OVERLAY_KEY, null)
+        val leftBase = readAloud.getLong(READ_ALOUD_OVERLAY_BASE_KEY, Long.MIN_VALUE)
+        if (leftOverlay != null && overlaid(next, leftOverlay, leftBase) != next) {
+            if (!step(SaveStep.OverlayCopy, PREFS_NAME, prefs) {
+                    putString(READ_ALOUD_OVERLAY_KEY, leftOverlay)
+                    putLong(READ_ALOUD_OVERLAY_BASE_KEY, leftBase)
+                }
+            ) return false
+            if (!step(SaveStep.OverlayClear, READ_ALOUD_PREFS_NAME, readAloud) { clear() }) return false
+        }
+        val committed = step(SaveStep.SnapshotWrite, PREFS_NAME, prefs) {
+            putString(SNAPSHOT_JSON_KEY, encoded)
+            remove(READ_ALOUD_OVERLAY_KEY)
+            remove(READ_ALOUD_OVERLAY_BASE_KEY)
+            putString(NEW_REPLY_BASELINES_KEY, encodedBaselines)
+        }
+        // Tidy-up: what is left names another snapshot or would not change this one (checked above).
+        if (committed && readAloud.contains(READ_ALOUD_OVERLAY_KEY)) {
+            // Not written: the file stays held, and the next save or load writes it.
+            val _ = step(SaveStep.OverlayCleanup, READ_ALOUD_PREFS_NAME, readAloud) { clear() }
         }
         return committed
     }
 
+    /** What is stored; null when nothing is, or when values held in memory only could not be written (they are not shown). */
     private suspend fun load(context: Context): WatchSnapshot? {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val readAloudPrefs = context.applicationContext.getSharedPreferences(READ_ALOUD_PREFS_NAME, Context.MODE_PRIVATE)
         val (encoded, overlay, overlayBase) = withContext(Dispatchers.IO) {
-            // Statuses saved by an older build are in the snapshot's file.
+            val prefs = preferences(context, PREFS_NAME)
+            val readAloudPrefs = preferences(context, READ_ALOUD_PREFS_NAME)
+            if (!writeHeld(context)) return@withContext Triple(null, null, Long.MIN_VALUE)
+            // Statuses saved by an older build, or copied there by a full save (commitFullSnapshot), are in the
+            // snapshot's file.
             val source = if (readAloudPrefs.contains(READ_ALOUD_OVERLAY_KEY)) readAloudPrefs else prefs
             Triple(
                 prefs.getString(SNAPSHOT_JSON_KEY, null),
@@ -325,15 +545,13 @@ object WatchSnapshotStore {
         }
         if (encoded == null || !isValidSnapshotPayload(encoded)) return null
         val base = decodeSnapshot(encoded) ?: return null
-        return withReadAloudOverlay(base, overlay, overlayBase)
+        return withContext(Dispatchers.Default) { overlaid(base, overlay, overlayBase) }
     }
 
     /** Lays the separately saved read-aloud statuses over [base]; an overlay for another snapshot is ignored. */
-    private suspend fun withReadAloudOverlay(base: WatchSnapshot, overlay: String?, overlayBase: Long): WatchSnapshot {
+    private fun overlaid(base: WatchSnapshot, overlay: String?, overlayBase: Long): WatchSnapshot {
         if (overlay == null || overlayBase != base.generatedAtMillis) return base
-        val statuses = withContext(Dispatchers.Default) {
-            runCatching { json.decodeFromString(overlaySerializer, overlay) }.getOrNull()
-        } ?: return base
+        val statuses = runCatching { json.decodeFromString(overlaySerializer, overlay) }.getOrNull() ?: return base
         if (statuses.size != base.threads.size) return base
         val merged = base.copy(threads = base.threads.zip(statuses) { thread, status -> thread.copy(readAloudStatus = status) })
         return merged.takeIf(WatchSnapshot::hasValidTransportShape) ?: base
@@ -351,7 +569,7 @@ object WatchSnapshotStore {
             .path(WATCH_SNAPSHOT_PATH)
             .build()
         return withContext(Dispatchers.IO) {
-            runCatching {
+            runSuspendCatchingPreservingCancellation {
                 val buffer = awaitDataLayerRead(
                     Wearable.getDataClient(context.applicationContext)
                         .getDataItems(uri, DataClient.FILTER_LITERAL)
@@ -384,7 +602,7 @@ object WatchSnapshotStore {
                         }
                     }
                     latestVersion?.let { version ->
-                        val connected = runCatching {
+                        val connected = runSuspendCatchingPreservingCancellation {
                             awaitDataLayerRead(Wearable.getNodeClient(context.applicationContext).connectedNodes)
                                 .mapTo(mutableSetOf()) { it.id }
                         }.getOrNull()
@@ -395,7 +613,7 @@ object WatchSnapshotStore {
                     buffer.release()
                 }
             }.onFailure {
-                Log.w(TAG, "Failed to load snapshot from Data Layer", it)
+                WearLog.failure(TAG, "Loading the snapshot from the Data Layer", it)
             }.getOrNull()
         }
     }
@@ -409,46 +627,9 @@ object WatchSnapshotStore {
             encoded.encodeToByteArray().size <= READ_ALOUD_STATUS_PAYLOAD_MAX_BYTES
     }
 
-    private fun requestTileUpdateIfAllowed(context: Context, unreadSummaryMayChange: Boolean = true) {
-        if (unreadSummaryMayChange) complicationUpdateOwed.set(true)
-        val nowElapsedMillis = SystemClock.elapsedRealtime()
-        val previousElapsedMillis = lastTileUpdateRequestElapsedMillis.get()
-        if (
-            previousElapsedMillis > 0L &&
-            nowElapsedMillis - previousElapsedMillis in 0 until TILE_UPDATE_REQUEST_MIN_INTERVAL_MILLIS
-        ) {
-            // A dropped request left the tile on the older snapshot until the
-            // next one arrived. Request once more when the interval has passed;
-            // the tile reads the latest snapshot then.
-            if (trailingTileUpdateScheduled.compareAndSet(false, true)) {
-                val appContext = context.applicationContext
-                val waitMillis = TILE_UPDATE_REQUEST_MIN_INTERVAL_MILLIS - (nowElapsedMillis - previousElapsedMillis)
-                storeScope.launch {
-                    delay(waitMillis)
-                    trailingTileUpdateScheduled.set(false)
-                    requestTileUpdateIfAllowed(appContext, unreadSummaryMayChange = false)
-                }
-            }
-            return
-        }
-        if (!lastTileUpdateRequestElapsedMillis.compareAndSet(previousElapsedMillis, nowElapsedMillis)) {
-            return
-        }
-        TileService.getUpdater(context.applicationContext)
-            .requestUpdate(FutachaTileService::class.java)
-        // The unread complication shows the same count (Phase 9, 9-3); same 60-second spacing, and only when a change
-        // it shows is owed.
-        if (!complicationUpdateOwed.getAndSet(false)) return
-        runCatching {
-            ComplicationDataSourceUpdateRequester.create(
-                context.applicationContext,
-                ComponentName(context.applicationContext, UnreadComplicationService::class.java)
-            ).requestUpdateAll()
-        }.onFailure { Log.w(TAG, "Complication update request failed", it) }
-    }
-
     private const val TAG = "WatchSnapshotStore"
-    private const val TILE_UPDATE_REQUEST_MIN_INTERVAL_MILLIS = 60_000L
+    /** Updates come every 5 seconds and marks by hand: 32 waiting is far past what a working watch queues. */
+    private const val SNAPSHOT_QUEUE_MAX_REQUESTS = 32
 }
 
 /** How long each Data Layer read at start-up (the stored snapshot, then the connected nodes) is waited for (Phase 14 3-5). */
@@ -464,7 +645,10 @@ internal const val DATA_LAYER_LOAD_TIMEOUT_MILLIS = 3_000L
  * late DataItemBuffer no longer stays open.
  */
 internal suspend fun <T> awaitDataLayerRead(read: Task<T>, timeoutMillis: Long = DATA_LAYER_LOAD_TIMEOUT_MILLIS): T =
-    runCatching { withTimeout(timeoutMillis) { read.await() } }.getOrElse { failure ->
+    try {
+        withTimeout(timeoutMillis) { read.await() }
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+        // Every ending, a cancel too: what the read gives later is released, and the failure goes on (rethrown below).
         read.addOnSuccessListener({ it.run() }) { result -> (result as? Releasable)?.release() }
         throw when (failure) {
             is TimeoutCancellationException -> TimeoutException("Data Layer read took over $timeoutMillis ms")

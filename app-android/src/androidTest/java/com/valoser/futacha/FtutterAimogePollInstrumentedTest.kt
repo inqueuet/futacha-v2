@@ -70,7 +70,7 @@ class FtutterAimogePollInstrumentedTest {
             assertEquals(postId to "opt-two", tapped.get())
         } finally {
             AimogePollLinks.unregister(handler)
-            com.valoser.futacha.shared.network.aimoge.AimogeNotices.clear()
+            com.valoser.futacha.shared.network.aimoge.AimogeNotices.closeAll()
             rule.runOnUiThread { rule.activity.setContent {} }
             rule.waitForIdle()
             loader.shutdown()

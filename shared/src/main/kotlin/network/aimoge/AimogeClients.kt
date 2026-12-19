@@ -9,29 +9,39 @@ import com.valoser.futacha.shared.network.http.FutachaHttp
  */
 object AimogeSharedClient {
     @Volatile private var factory: () -> FutachaHttp = { createAimogeFutachaHttp(AimogeAppVersion.value) }
-    @Volatile private var httpInstance: FutachaHttp? = null
+    private val httpInstance = java.util.concurrent.atomic.AtomicReference<FutachaHttp?>(null)
 
     /**
      * The あいもげ use through the app's port (10-7), made once. On OkHttp it is the use of the root setup with the
      * 30 s request limit as OkHttp's call timeout (one hop: あいもげ redirects are not followed).
      */
-    fun http(): FutachaHttp = httpInstance ?: synchronized(this) {
-        httpInstance ?: factory().also { httpInstance = it }
-    }
+    fun http(): FutachaHttp = kept(httpInstance) { factory() }
 
     @Volatile private var uploadFactory: () -> FutachaHttp = { createAimogeUploadFutachaHttp(AimogeAppVersion.value) }
-    @Volatile private var uploadInstance: FutachaHttp? = null
+    private val uploadInstance = java.util.concurrent.atomic.AtomicReference<FutachaHttp?>(null)
 
     /** The port for an attachment's upload only: [http]'s setup without the 30 s call timeout (audit 2026-12-08 S05-01). */
-    fun uploadHttp(): FutachaHttp = uploadInstance ?: synchronized(this) {
-        uploadInstance ?: uploadFactory().also { uploadInstance = it }
+    fun uploadHttp(): FutachaHttp = kept(uploadInstance) { uploadFactory() }
+
+    /**
+     * The client [holder] keeps, made by [make] on first use outside any lock (making one sets up TLS, which may read
+     * the system's certificates: a caller on the main thread waited for a worker doing it under a monitor). Two first
+     * uses at once may each make one; the first kept is the one every caller gets, and the other was never used: OkHttp
+     * starts its threads and sockets on the first call, so it holds nothing.
+     */
+    private inline fun kept(holder: java.util.concurrent.atomic.AtomicReference<FutachaHttp?>, make: () -> FutachaHttp): FutachaHttp {
+        while (true) {
+            holder.get()?.let { return it }
+            val made = make()
+            if (holder.compareAndSet(null, made)) return made
+        }
     }
 
     /** [make] last, so a trailing lambda sets it; [makeUpload] defaults to [make]. */
     internal fun resetForTest(makeUpload: (() -> FutachaHttp)? = null, make: (() -> FutachaHttp)? = null) = synchronized(this) {
-        httpInstance = null
+        httpInstance.set(null)
         factory = make ?: { createAimogeFutachaHttp(AimogeAppVersion.value) }
-        uploadInstance = null
+        uploadInstance.set(null)
         uploadFactory = makeUpload ?: make ?: { createAimogeUploadFutachaHttp(AimogeAppVersion.value) }
     }
 }

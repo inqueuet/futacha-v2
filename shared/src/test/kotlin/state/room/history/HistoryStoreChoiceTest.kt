@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state.room.history
 
+import com.valoser.futacha.shared.state.openNow
+
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
@@ -49,7 +51,7 @@ class HistoryStoreChoiceTest {
         context.deleteDatabase(name)
         names += name
         CompatDatabases.openerForTest = { ctx, n, force, onSetAside ->
-            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { Long.MAX_VALUE }, forceHelperForTest = force || atFourteen, onSetAside = onSetAside)
+            CompatDatabaseOpener(ctx, n, null, preRoom, aside, usableSpace = { _, _ -> Long.MAX_VALUE }, forceHelperForTest = force || atFourteen, onSetAside = onSetAside)
         }
         return name
     }
@@ -123,7 +125,7 @@ class HistoryStoreChoiceTest {
         try {
             assertEquals(listOf(entry(5), entry(4)), store.readHistory())
             assertIs<RoomHistoryStore>(routed.current)
-            store.prependOrReplaceHistoryEntry(entry(6))
+            store.openNow(entry(6))
             assertEquals(listOf("6", "5", "4"), store.readHistory().map { it.threadId })
         } finally {
             store.close()

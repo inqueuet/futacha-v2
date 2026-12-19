@@ -22,7 +22,7 @@ class FtutterCookieImportRegressionTest {
 
     @Test fun existingHostOnlyCookieKeepsItsValueAndScopeWithoutADomainDuplicate() = runBlocking {
         val storage = PersistentCookieStorage(InMemoryFileSystem())
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         storage.addCookie(Url("https://may.2chan.net/b/"),
             Cookie("ptmt", "existing", path = "/b", secure = true, httpOnly = true))
         val before = repository.listCookies()
@@ -35,7 +35,7 @@ class FtutterCookieImportRegressionTest {
 
     @Test fun existingDomainCookieAlsoWinsWhileNonconflictingNamesAreImported() = runBlocking {
         val storage = PersistentCookieStorage(InMemoryFileSystem())
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         repository.setCookie("https://www.2chan.net/", "ptmt", "existing", domain = "2chan.net")
         assertEquals(1, ftutterImportCookies(repository, "ptmt=imported; session=new"))
         assertEquals(mapOf("ptmt" to "existing", "session" to "new"),
@@ -48,7 +48,7 @@ class FtutterCookieImportRegressionTest {
             override suspend fun writeString(path: String, content: String): Result<Unit> =
                 Result.failure(IllegalStateException("test disk full"))
         }
-        val repository = CookieRepository(PersistentCookieStorage(fs))
+        val repository = CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies)
         assertFailsWith<IllegalStateException> { ftutterImportCookies(repository, "ptmt=temporary") }
         assertEquals("temporary", repository.getCookiesFor("https://may.2chan.net/b/").single().value)
     }
@@ -57,9 +57,9 @@ class FtutterCookieImportRegressionTest {
         val fs = InMemoryFileSystem()
         val storage = PersistentCookieStorage(fs)
         storage.addCookie(Url("https://2chan.net.example/"), Cookie("ptmt", "unrelated", path = "/"))
-        val repository = CookieRepository(storage)
+        val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
         assertEquals(1, ftutterImportCookies(repository, "ptmt=imported"))
-        val reopened = CookieRepository(PersistentCookieStorage(fs))
+        val reopened = CookieRepository(PersistentCookieStorage(fs), com.valoser.futacha.shared.repository.NoWebViewCookies)
         assertEquals("imported", reopened.getCookiesFor("https://may.2chan.net/b/").single().value)
         assertEquals("imported", reopened.getCookiesFor("https://img.2chan.net/b/").single().value)
         assertEquals("unrelated", reopened.getCookiesFor("https://2chan.net.example/").single().value)

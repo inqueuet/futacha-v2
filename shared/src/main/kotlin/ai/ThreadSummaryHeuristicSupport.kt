@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
@@ -12,12 +15,10 @@ private const val SUMMARY_MAX_HEADLINE_CHARS = 120
 private const val SUMMARY_MAX_BULLET_CHARS = 300
 private const val SUMMARY_MAX_OUTPUT_CHARS = 1_000
 
-private val hexEntityRegex = Regex("&#x([0-9a-fA-F]+);")
-private val numEntityRegex = Regex("&#(\\d+);")
-private val whitespaceRegex = Regex("\\s+")
+private val whitespaceRegex = Regex("\\p{IsWhite_Space}+")
 private val quoteLineRegex = Regex("^>+")
-private val summaryLineMarkerRegex = Regex("""^(\d+[.)、]\s*|[-・*•●]\s*)""")
-private val urlRegex = Regex("""https?://\S+|www\.\S+""", RegexOption.IGNORE_CASE)
+private val summaryLineMarkerRegex = Regex("""^(\p{Nd}+[.)、]\p{IsWhite_Space}*|[-・*•●]\p{IsWhite_Space}*)""")
+private val urlRegex = Regex("""https?://\P{IsWhite_Space}+|www\.\P{IsWhite_Space}+""", RegexOption.IGNORE_CASE)
 
 fun buildExtractiveThreadSummary(
     input: ThreadSummaryInput,
@@ -64,7 +65,7 @@ fun buildThreadSummarySourceText(input: ThreadSummaryInput): String {
         while (iterator.hasNext() && length < SUMMARY_MAX_SOURCE_CHARS) {
             val line = iterator.next()
             if (isNotEmpty()) append('\n')
-            append(line.take(SUMMARY_MAX_SOURCE_CHARS - length))
+            append(line.cutText(SUMMARY_MAX_SOURCE_CHARS - length))
         }
     }.trim()
 }
@@ -76,7 +77,7 @@ fun parseGeneratedThreadSummary(
     generatedTextHasHeadline: Boolean
 ): ThreadSummary {
     val lines = generatedText
-        .take(SUMMARY_MAX_SOURCE_CHARS)
+        .cutText(SUMMARY_MAX_SOURCE_CHARS)
         .lines()
         .map { it.trim().replace(summaryLineMarkerRegex, "").trim() }
         .filter { it.isNotBlank() }
@@ -153,7 +154,7 @@ private fun Post.toSummaryLines(): List<String> {
 private fun Post.toSummaryBodyLines(): List<String> {
     return stripHtmlTagsLinear(
         replaceHtmlBreakTags(
-            messageHtml.take(SUMMARY_MAX_POST_SOURCE_CHARS),
+            postBodyHtmlFor(messageHtml, PostTextUse.LEAVES_THE_SCREEN).cutText(SUMMARY_MAX_POST_SOURCE_CHARS),
             lineBreakReplacement = "\n",
             paragraphReplacement = "\n"
         )
@@ -177,44 +178,15 @@ private fun String.limitSummaryText(maxChars: Int): String {
     } else if (maxChars == 1) {
         "…"
     } else {
-        normalized.take(maxChars - 1).trimEnd() + "…"
+        normalized.cutText(maxChars - 1).trimEnd() + "…"
     }
 }
 
-internal fun String.decodeBasicHtmlEntities(): String {
-    var result = replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#039;", "'")
-        .replace("&nbsp;", " ")
+/**
+ * The references decoded once, left to right, by the shared decoder (as the thread is shown): "&amp;gt;" is the text
+ * "&gt;", never a quote, "&#X3E;" is a quote as "&#x3e;" is, and only Unicode scalar values are made (a reference to a
+ * surrogate stays as written). Before, replace after replace decoded twice, read only a lowercase x, and made a lone
+ * surrogate from "&#xD800;".
+ */
+internal fun String.decodeBasicHtmlEntities(): String = com.valoser.futacha.shared.parser.HtmlEntityDecoder.decode(this)
 
-    result = hexEntityRegex.replace(result) { match ->
-        val value = match.groupValues.getOrNull(1)?.toIntOrNull(16)
-        if (value != null && value in 0x20..0x10FFFF) {
-            codePointToString(value)
-        } else {
-            match.value
-        }
-    }
-    result = numEntityRegex.replace(result) { match ->
-        val value = match.groupValues.getOrNull(1)?.toIntOrNull()
-        if (value != null && value in 0x20..0x10FFFF) {
-            codePointToString(value)
-        } else {
-            match.value
-        }
-    }
-    return result
-}
-
-private fun codePointToString(codePoint: Int): String {
-    return if (codePoint <= 0xFFFF) {
-        codePoint.toChar().toString()
-    } else {
-        val high = ((codePoint - 0x10000) shr 10) + 0xD800
-        val low = ((codePoint - 0x10000) and 0x3FF) + 0xDC00
-        "${high.toChar()}${low.toChar()}"
-    }
-}

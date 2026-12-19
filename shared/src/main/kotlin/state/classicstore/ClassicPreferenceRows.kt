@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.classicstore
 
+import com.valoser.futacha.shared.util.cutText
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -125,7 +126,7 @@ internal fun ClassicSql.readNgRules(): List<ClassicNgRule> = query(
             val scope = cursor.getString(2) ?: continue
             val payload = runCatching { cursor.getString(5)?.let(::JSONObject) }.getOrNull()
             val imageUrl = payload?.optString("imageUrl")?.takeIf(String::isNotBlank)
-            val memo = payload?.optString("memo").orEmpty().take(MAX_COMPAT_NG_MEMO_CHARS)
+            val memo = payload?.optString("memo").orEmpty().cutText(MAX_COMPAT_NG_MEMO_CHARS)
             val isRegex = payload?.optBoolean("regex", false) == true
             add(ClassicNgRule(cursor.getString(0), kind, scope, cursor.getString(3), cursor.getLong(4), imageUrl, memo, isRegex))
         }

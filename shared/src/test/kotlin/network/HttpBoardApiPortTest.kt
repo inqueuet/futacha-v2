@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
@@ -48,11 +49,12 @@ class HttpBoardApiPortTest {
         var status = 404
         FakeHttp(stack) { respond("", status = status) }.use { fake ->
             val api = HttpBoardApi(fake.http)
-            assertTrue(api.probeThreadGone("https://may.2chan.net/b/res/1.htm"), "$stack")
-            assertFalse(api.probeThreadExists("https://may.2chan.net/b/res/1.htm"), "$stack")
+            val url = "https://may.2chan.net/b/res/1.htm"
+            assertEquals(ThreadPresence.GONE, api.probeThread(url), "$stack")
             status = 200
-            assertTrue(api.probeThreadExists("https://may.2chan.net/b/res/1.htm"), "$stack")
-            assertFalse(api.probeThreadGone("https://may.2chan.net/b/res/1.htm"), "$stack")
+            assertEquals(ThreadPresence.ALIVE, api.probeThread(url), "$stack")
+            status = 503
+            assertEquals(ThreadPresence.UNKNOWN, api.probeThread(url), "$stack")
             assertTrue(fake.requests.all { it.method == "HEAD" })
         }
     }

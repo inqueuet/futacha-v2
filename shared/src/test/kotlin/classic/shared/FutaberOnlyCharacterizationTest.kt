@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic.shared
 
+import com.valoser.futacha.shared.state.openNow
+
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
 import com.valoser.futacha.shared.classic.close
 
@@ -12,8 +14,6 @@ import com.valoser.futacha.shared.classic.shared.SingleMode.tutorial
 import com.valoser.futacha.shared.classic.shared.SingleMode.withStores
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.ui.futaber.FUTABER_DRAFT_MAX_COMMENT_CHARS
-import com.valoser.futacha.shared.ui.futaber.FUTABER_DRAFT_MAX_COUNT
 import com.valoser.futacha.shared.ui.futaber.FutaberPostTarget
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 import com.valoser.futacha.shared.ui.futaber.FutaberThreadRef
@@ -61,7 +61,7 @@ class FutaberOnlyCharacterizationTest {
     private suspend fun opened(state: com.valoser.futacha.shared.state.AppStateStore, vararg threads: Pair<BoardSummary, String>): List<ThreadHistoryEntry> {
         threads.forEachIndexed { index, (board, threadId) ->
             val existing = state.history.first().firstOrNull { it.boardId == board.id && it.threadId == threadId }
-            state.prependOrReplaceHistoryEntry(buildFutaberOpenHistoryEntry(existing, board, ref(board, threadId), nowEpochMillis = 1_000L + index))
+            state.openNow(buildFutaberOpenHistoryEntry(existing, board, ref(board, threadId), nowEpochMillis = 1_000L + index))
         }
         return state.history.first()
     }
@@ -137,17 +137,19 @@ class FutaberOnlyCharacterizationTest {
         assertNull(futaberResumeIndex(posts, ref(may, "1")), "a thread never read opens at the top")
     }
 
-    @Test fun futaberOnlyDraftsKeepSixUnderTheSharedBoardKeyAndOutliveTheTab() {
+    /** No draft is pushed out by count or cut; before, the seventh pushed the oldest out and a body was cut at 2,500. */
+    @Test fun futaberOnlyDraftsAreKeptWholeUnderTheSharedBoardKeyAndOutliveTheTab() {
         val boards = SingleMode.boards
         var drafts = emptyList<com.valoser.futacha.shared.ui.futaber.FutaberDraft>()
         (1..7).forEach { drafts = futaberDraftsWithText(drafts, FutaberPostTarget.Reply(may.id, "$it", "t"), boards, "", "本文$it", nowEpochMillis = it.toLong()) }
-        assertEquals(FUTABER_DRAFT_MAX_COUNT, drafts.size)
-        assertEquals((7 downTo 2).map { "r:${futaberCompatBoardKey(may)}:$it" }, drafts.map { it.key }, "the newest first, the oldest goes")
-        val long = futaberDraftsWithText(drafts, FutaberPostTarget.CreateThread(may.id), boards, "題", "あ".repeat(3_000), nowEpochMillis = 8)
-        assertEquals(FUTABER_DRAFT_MAX_COMMENT_CHARS, futaberDraftForTarget(long, FutaberPostTarget.CreateThread(may.id), boards)!!.comment.length)
+        assertEquals((7 downTo 1).map { "r:${futaberCompatBoardKey(may)}:$it" }, drafts.map { it.key }, "the newest first, none goes")
+        val longBody = "あ".repeat(3_000) + "終"
+        val long = futaberDraftsWithText(drafts, FutaberPostTarget.CreateThread(may.id), boards, "題".repeat(150), longBody, nowEpochMillis = 8)
+        assertEquals(longBody, futaberDraftForTarget(long, FutaberPostTarget.CreateThread(may.id), boards)!!.comment, "the body whole")
+        assertEquals("題".repeat(150), futaberDraftForTarget(long, FutaberPostTarget.CreateThread(may.id), boards)!!.subject, "the subject whole")
         val sent = futaberDiscardDraft(drafts, FutaberPostTarget.Reply(may.id, "7", "t"), boards)
         assertNull(futaberDraftForTarget(sent, FutaberPostTarget.Reply(may.id, "7", "t"), boards), "a sent post leaves no draft")
-        assertEquals(5, sent.size)
+        assertEquals(6, sent.size)
     }
 
     @Test fun futaberOnlyNgHidesByTheSharedListsAndTheThreadsRules() = withStores { _, state ->

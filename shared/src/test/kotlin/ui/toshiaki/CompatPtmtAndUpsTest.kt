@@ -42,7 +42,7 @@ class CompatPtmtAndUpsTest {
         // (L59) The reference meant 400 days; 400 days in ms overflowed an Int to
         // 200,261,632 (about 2.3 days). Use the real clock: an expiry in the past is
         // dropped by the storage instead of being stored.
-        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()))
+        val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()), com.valoser.futacha.shared.repository.NoWebViewCookies)
         val now = Clock.System.now().toEpochMilliseconds()
         saveCompatPtmtCookie(repository, "abc-123", now)
         val stored = repository.listCookies().single { it.name == "ptmt" }

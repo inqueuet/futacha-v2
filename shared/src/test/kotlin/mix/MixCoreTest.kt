@@ -50,7 +50,7 @@ class MixCoreTest {
     @Test fun cacheEvictsAndRemoves() {
         val c = MixCatalogSessionCache(maxEntries = 2)
         fun r() = MixFetchResult(1, emptyList(), emptySet(), emptyMap(), emptyMap(), 0)
-        val k = { id: String -> MixCacheKey(id, MixOrderKind.NEW, 1) }
+        val k = { id: String -> MixCacheKey(id, MixOrderKind.NEW, listOf("https://may.2chan.net/b/")) }
         c.put(k("a"), r()); c.put(k("b"), r()); c.put(k("c"), r())
         assertNull(c.get(k("a"))); assertNotNull(c.get(k("b")))
         c.markFinished("b", 5); c.remove("b")

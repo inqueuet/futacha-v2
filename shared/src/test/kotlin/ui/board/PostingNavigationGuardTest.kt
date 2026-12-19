@@ -42,7 +42,8 @@ class PostingNavigationGuardTest {
         )
         var actionInProgress = false
         var busyNoticeAt = 0L
-        val sendingChanges = mutableListOf<Boolean>()
+        val sendingChanges = mutableListOf<Boolean>() // in flight (an attempt) or not
+        var attempt: FutachaSendAttempt? = null
         val replyStarted = CompletableDeferred<Unit>()
         val replyResponse = CompletableDeferred<String?>()
         handleThreadScreenReplySubmit(
@@ -84,12 +85,15 @@ class PostingNavigationGuardTest {
                 snackbarHostState = SnackbarHostState(),
                 onOpenCookieManager = null,
                 showMessage = {},
-                onSendingChanged = { sendingChanges += it }
+                onSendingChanged = { sendingChanges += (it != null); if (it != null) attempt = it }
             )
         )
         replyStarted.await()
         yield()
         assertEquals(listOf(true), sendingChanges)
+        // The attempt holds what was sent: the form showing it is not kept as a draft, an edited one is.
+        assertTrue(attempt!!.isStillShownBy(FutachaDraftFields(comment = "本文")))
+        assertFalse(attempt!!.isStillShownBy(FutachaDraftFields(comment = "本文と追記")))
         assertFalse(dialogState.isVisible)
 
         replyResponse.complete("456")

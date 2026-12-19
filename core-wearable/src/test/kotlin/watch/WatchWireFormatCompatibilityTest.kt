@@ -150,7 +150,7 @@ class WatchWireFormatCompatibilityTest {
         assertEquals(
             listOf(
                 "OpenThreadOnPhone", "Refresh", "SelectBoard", "StartReadAloudOnPhone", "PauseReadAloudOnPhone",
-                "StopReadAloudOnPhone", "NextReadAloudOnPhone", "PreviousReadAloudOnPhone"
+                "StopReadAloudOnPhone", "NextReadAloudOnPhone", "PreviousReadAloudOnPhone", "RemoveFromWatchList"
             ),
             WatchCommandType.entries.map { it.name }
         )

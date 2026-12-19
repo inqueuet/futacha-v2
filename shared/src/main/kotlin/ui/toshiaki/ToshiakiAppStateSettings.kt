@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -104,11 +105,7 @@ internal fun toshiakiAppLockPasswordError(password: String, confirmation: String
 }
 
 /** [limit] chars of the text; a cut between the two halves of a surrogate pair stops one character earlier. */
-internal fun String.toshiakiTakeChars(limit: Int): String {
-    if (limit <= 0) return ""
-    if (length <= limit) return this
-    return if (this[limit - 1].isHighSurrogate() && this[limit].isLowSurrogate()) substring(0, limit - 1) else substring(0, limit)
-}
+internal fun String.toshiakiTakeChars(limit: Int): String = cutText(limit)
 
 internal class ToshiakiAppStateSettingsState(val lockEnabled: Boolean, val icon: AppIconVariant) {
     fun summary(setting: ToshiakiAppStateSetting): String = when (setting) {
@@ -141,8 +138,9 @@ internal fun ToshiakiAppStateSettingDialogs(
 /** Sets, changes or removes the start-up lock password. The password stays in memory only (not saved with the screen state). */
 @Composable
 private fun ToshiakiAppLockDialog(stateStore: AppStateStore, enabled: Boolean, onDismiss: () -> Unit) {
-    var password by remember { mutableStateOf("") }
-    var confirmation by remember { mutableStateOf("") }
+    // A refused paste is told under its field, and nothing is set until it is entered again (MaskedInput).
+    val password = remember { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
+    val confirmation = remember { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     fun save(block: suspend () -> Unit) {
@@ -162,21 +160,23 @@ private fun ToshiakiAppLockDialog(stateStore: AppStateStore, enabled: Boolean, o
                         color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp
                     )
                     OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it.toshiakiTakeChars(APP_LOCK_PASSWORD_MAX_LENGTH); error = null },
+                        value = password.shown,
+                        onValueChange = { password.edit(it); error = null },
                         label = { Text(if (enabled) "新しいパスワード" else "パスワード") },
                         singleLine = true,
+                        isError = password.refused,
+                        supportingText = password.refusal?.let { refusal -> { Text(refusal) } },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("compat-lock-password")
                     )
                     OutlinedTextField(
-                        value = confirmation,
-                        onValueChange = { confirmation = it.toshiakiTakeChars(APP_LOCK_PASSWORD_MAX_LENGTH); error = null },
+                        value = confirmation.shown,
+                        onValueChange = { confirmation.edit(it); error = null },
                         label = { Text("確認") },
                         singleLine = true,
-                        isError = error != null,
-                        supportingText = error?.let { message -> { Text(message) } },
+                        isError = confirmation.refused || error != null,
+                        supportingText = (confirmation.refusal ?: error)?.let { message -> { Text(message) } },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions.Default.copy(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("compat-lock-confirmation")
@@ -186,8 +186,13 @@ private fun ToshiakiAppLockDialog(stateStore: AppStateStore, enabled: Boolean, o
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val problem = toshiakiAppLockPasswordError(password, confirmation)
-                        if (problem != null) error = problem else save { check(stateStore.setAppLockPassword(password)) { "the password was not saved" } }
+                        val problem = if (password.refused || confirmation.refused) {
+                            com.valoser.futacha.shared.ui.maskedInputRefusal(APP_LOCK_PASSWORD_MAX_LENGTH)
+                        } else {
+                            toshiakiAppLockPasswordError(password.text, confirmation.text)
+                        }
+                        val chosen = password.text
+                        if (problem != null) error = problem else save { check(stateStore.setAppLockPassword(chosen)) { "the password was not saved" } }
                     },
                     modifier = Modifier.testTag("compat-lock-save")
                 ) { Text(if (enabled) "変更" else "有効にする") }

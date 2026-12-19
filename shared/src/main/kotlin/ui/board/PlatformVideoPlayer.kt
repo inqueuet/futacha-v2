@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
 
+import com.valoser.futacha.shared.ui.awaitShown
+import com.valoser.futacha.shared.util.OwnedResources
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.*
@@ -104,7 +106,9 @@ fun PlatformVideoPlayer(
     volume: Float = 1f,
     isMuted: Boolean = false,
     onMediaInfoKnown: (VideoMediaInfo) -> Unit = {},
-    onPlaybackError: (VideoPlaybackError) -> Unit = {},
+    // No default: each place that shows a video decides what a failure to play means there (the video editor's check of
+    // an export passed none, and a video that could not play reached no one).
+    onPlaybackError: (VideoPlaybackError) -> Unit,
     isActive: Boolean = true,
     fallbackVideoUrls: List<String> = emptyList(),
     onPlaybackSourceChanged: (String) -> Unit = {}
@@ -278,35 +282,44 @@ internal fun NativePlatformVideoPlayer(
     var softwareRetry by remember(context, videoUrl, playback, editing) { mutableStateOf<SoftwareDecoderRetry?>(null) }
 
     DisposableEffect(context, videoUrl, playback, editing, softwareRetry != null) {
-        val pin = playback?.retain()
-        val editPin = editing?.retain()
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setEnableDecoderFallback(true)
-            .apply {
-                // API 37 emulator images currently expose goldfish hardware decoders that
-                // advertise support but fail while queueing the first buffers. Prefer the
-                // platform software codecs there; physical devices retain hardware decode.
-                if (isAndroidEmulator() || softwareRetry != null) {
-                    setMediaCodecSelector(MediaCodecSelector.PREFER_SOFTWARE)
-                    forceDisableMediaCodecAsynchronousQueueing()
+        // The pins, the player and its audio are owned as each is made: a failure part way closes what was made, and on
+        // dispose every one is closed (latest first) even when one before it fails.
+        val opened = OwnedResources.open {
+            val pin = playback?.retain()?.let { own(it) { pinned -> pinned.close() } }
+            editing?.retain()?.let { own(it) { pinned -> pinned.close() } }
+            val renderersFactory = DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true)
+                .apply {
+                    // API 37 emulator images currently expose goldfish hardware decoders that
+                    // advertise support but fail while queueing the first buffers. Prefer the
+                    // platform software codecs there; physical devices retain hardware decode.
+                    if (isAndroidEmulator() || softwareRetry != null) {
+                        setMediaCodecSelector(MediaCodecSelector.PREFER_SOFTWARE)
+                        forceDisableMediaCodecAsynchronousQueueing()
+                    }
                 }
+            val createdPlayer = own(
+                ExoPlayer.Builder(context, renderersFactory)
+                    .setMediaSourceFactory(
+                        DefaultMediaSourceFactory(
+                            if (pin != null) DataSource.Factory { AndroidOriginalMediaDataSource(pin) }
+                            else AndroidVideoPlaybackCache.createDataSourceFactory(context)
+                        )
+                    )
+                    // Media3 defaults to an asymmetric 5-second rewind and 15-second
+                    // fast-forward.  The reference viewer's gesture is ±10 seconds;
+                    // make the visible controller buttons obey that same contract.
+                    .setSeekBackIncrementMs(REFERENCE_VIDEO_SEEK_STEP_MILLIS)
+                    .setSeekForwardIncrementMs(REFERENCE_VIDEO_SEEK_STEP_MILLIS)
+                    .build()
+            ) { made -> made.release() }
+            val createdAudio = own(AppVideoAudio(createdPlayer, audible = normalizeVideoPlayerVolume(volume, isMuted) > 0f)) { made ->
+                made.release()
             }
-        val createdPlayer = try { ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(
-                    if (pin != null) DataSource.Factory { AndroidOriginalMediaDataSource(pin) }
-                    else AndroidVideoPlaybackCache.createDataSourceFactory(context)
-                )
-            )
-            // Media3 defaults to an asymmetric 5-second rewind and 15-second
-            // fast-forward.  The reference viewer's gesture is ±10 seconds;
-            // make the visible controller buttons obey that same contract.
-            .setSeekBackIncrementMs(REFERENCE_VIDEO_SEEK_STEP_MILLIS)
-            .setSeekForwardIncrementMs(REFERENCE_VIDEO_SEEK_STEP_MILLIS)
-            .build()
-        } catch (failure: Throwable) { pin?.close(); editPin?.close(); throw failure }
-        val createdAudio = AppVideoAudio(createdPlayer, audible = normalizeVideoPlayerVolume(volume, isMuted) > 0f)
-        createdAudio.player.playWhenReady = options.autoPlay
+            createdAudio.player.playWhenReady = options.autoPlay
+            createdPlayer to createdAudio
+        }
+        val (createdPlayer, createdAudio) = opened.value
         player = createdPlayer
         videoAudio = createdAudio
         onDispose {
@@ -314,7 +327,7 @@ internal fun NativePlatformVideoPlayer(
                 player = null
             }
             if (videoAudio === createdAudio) videoAudio = null
-            try { createdAudio.release(); createdPlayer.release() } finally { pin?.close(); editPin?.close() }
+            opened.resources.close()
         }
     }
 
@@ -329,6 +342,7 @@ internal fun NativePlatformVideoPlayer(
     // Read by the panel's listener, so a change of the setting takes effect on the open player (audit 65).
     val currentFollowChrome by rememberUpdatedState(options.controlsFollowChrome)
     val currentControllerExtent by rememberUpdatedState(options.onControllerExtentKnown)
+    val screenShown = com.valoser.futacha.shared.ui.rememberScreenShown()
     LaunchedEffect(mediaItem, player, editing) {
         val activePlayer = player ?: return@LaunchedEffect
         currentCallback(VideoPlayerState.Buffering)
@@ -336,10 +350,14 @@ internal fun NativePlatformVideoPlayer(
         // player must not be interpreted as a request to start playback.
         editing?.let { activePlayer.setVideoEffects(listOf(MosaicEffect(AtomicReference(it.document), it.info.frames.timeAt(0)))) }
         activePlayer.setMediaItem(mediaItem)
-        editing?.let { activePlayer.seekTo(((it.startUs - it.info.frames.timeAt(0)).coerceAtLeast(0)) / 1000) }
         val retry = softwareRetry
-        if (retry != null && editing == null && retry.positionMs > 0) activePlayer.seekTo(retry.positionMs)
-        (videoAudio?.player ?: activePlayer).playWhenReady = resolveVideoPlayWhenReady(editing != null, currentAutoPlay, retry?.wasPlaying)
+        val start = videoStartOf(
+            editingStartMs = editing?.let { ((it.startUs - it.info.frames.timeAt(0)).coerceAtLeast(0)) / 1000 },
+            retryPositionMs = retry?.positionMs, retryWasPlaying = retry?.wasPlaying,
+            autoPlay = currentAutoPlay, screenShown = screenShown.value,
+        )
+        start.seekMs?.let { activePlayer.seekTo(it) }
+        (videoAudio?.player ?: activePlayer).playWhenReady = start.playWhenReady
         activePlayer.prepare()
     }
 
@@ -352,6 +370,8 @@ internal fun NativePlatformVideoPlayer(
         }
         try {
             while (isActive && preview.isActive) {
+                // Not while the screen is stopped (the player is paused then); the preview stays set up for the stop.
+                screenShown.awaitShown()
                 preview.position(activePlayer.currentPosition * 1000 + 999 + preview.info.frames.timeAt(0))
                 if (activePlayer.playbackState == Player.STATE_ENDED) { preview.ended(); break }
                 delay(33)
@@ -447,16 +467,11 @@ internal fun NativePlatformVideoPlayer(
     DisposableEffect(player) {
         val activePlayer = player ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_BUFFERING -> currentCallback(VideoPlayerState.Buffering)
-                    Player.STATE_READY -> currentCallback(resolveReadyVideoPlayerState(activePlayer.isPlaying))
-                    Player.STATE_ENDED -> currentCallback(VideoPlayerState.Idle)
-                }
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                currentCallback(resolveReadyVideoPlayerState(isPlaying))
+            // The state and the playing flag are read together once a batch of changes is applied, whatever order
+            // their own callbacks would come in. The player's idle comes only through an error, told by onPlayerError.
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (!events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) return
+                videoPlayerStateOf(player.playbackState, player.isPlaying)?.let(currentCallback)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -527,12 +542,21 @@ private fun isAndroidEmulator(): Boolean {
 
 private class SoftwareDecoderRetry(val positionMs: Long, val wasPlaying: Boolean)
 
+/** Where a (re)built player starts, and whether it plays. */
+internal data class VideoStart(val seekMs: Long?, val playWhenReady: Boolean)
+
 /**
- * Whether the (re)built player starts playing. A software-decoder retry keeps what the person had (audit 63: a
- * paused video restarted with sound because auto-play is on); auto-play applies to a first start only.
+ * The start of a player, built first or again after its decoder failed. A rebuilt one starts where the one it replaces
+ * was and plays only when that one did (a paused video restarted with sound because auto-play was on; an edit preview
+ * went back to where it began and played, even after the person or the stopped screen had paused it). A first start
+ * opens an edit preview where it was asked and plays it, and a video by the auto-play setting. Nothing plays while the
+ * screen is stopped (it does not resume by itself on return).
  */
-internal fun resolveVideoPlayWhenReady(editing: Boolean, autoPlay: Boolean, retryWasPlaying: Boolean?): Boolean =
-    editing || (retryWasPlaying ?: autoPlay)
+internal fun videoStartOf(editingStartMs: Long?, retryPositionMs: Long?, retryWasPlaying: Boolean?, autoPlay: Boolean,
+    screenShown: Boolean): VideoStart = VideoStart(
+    seekMs = retryPositionMs ?: editingStartMs,
+    playWhenReady = screenShown && (retryWasPlaying ?: (editingStartMs != null || autoPlay)),
+)
 
 private val RETRYABLE_DECODER_ERRORS = setOf(
     PlaybackException.ERROR_CODE_DECODING_FAILED,

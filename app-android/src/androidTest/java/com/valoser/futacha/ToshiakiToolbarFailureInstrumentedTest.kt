@@ -72,7 +72,7 @@ class ToshiakiToolbarFailureInstrumentedTest {
             storage.saveToolbar(surface, custom)
             storage.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "M42 board", "811", "M42 thread",
                 insertedAtEpochMillis = 811, contentUpdatedAtEpochMillis = 811, snapshotRevision = 811))
-            storage.saveThreadSnapshot(ClassicThreadSnapshot(tabKey, 811, 811,
+            storage.saveThreadSnapshotCountingPosts(ClassicThreadSnapshot(tabKey, 811, 811,
                 posts = listOf(ClassicPostSnapshot(position = 0, postNo = "811", timestamp = "", messageHtml = "M42 post"))))
         }
         val wrapped = object : ClassicStore by storage {

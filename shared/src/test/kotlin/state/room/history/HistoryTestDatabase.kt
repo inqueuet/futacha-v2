@@ -27,7 +27,7 @@ internal class HistoryTestDatabase(val name: String) : AutoCloseable {
             aside.deleteRecursively()
         }
         return offMain {
-            CompatDatabaseOpener(context, name, numberFile = null, preRoomDirectory = preRoom, asideDirectory = aside, usableSpace = { Long.MAX_VALUE })
+            CompatDatabaseOpener(context, name, numberFile = null, preRoomDirectory = preRoom, asideDirectory = aside, usableSpace = { _, _ -> Long.MAX_VALUE })
                 .open() as CompatOpenedDatabase.OnRoom
         }
     }

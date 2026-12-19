@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.network.http.FutabaHopInterceptor
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
@@ -55,7 +56,7 @@ class HttpBoardApiAutomaticRetryTest {
         }
         val api = HttpBoardApi(client.http)
         try {
-            assertFalse(api.probeThreadGone("https://may.2chan.net/b/res/123.htm"))
+            assertEquals(ThreadPresence.UNKNOWN, api.probeThread("https://may.2chan.net/b/res/123.htm"))
             assertEquals(1, attempts)
         } finally {
             api.close()

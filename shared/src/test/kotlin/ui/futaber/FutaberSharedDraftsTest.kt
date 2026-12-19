@@ -54,15 +54,20 @@ class FutaberSharedDraftsTest {
                 listOf(draft("r:may-b:1", "ふたばー風", 100), draft("r:may-b:2", "古い", 100), draft("r:may-b:3", "タブ無し", 100)),
                 listOf(may)
             )
-            val shared = futaberApplySharedDrafts(store, plan, emptySet())
+            store.mirrorModeDrafts(com.valoser.futacha.shared.mode.ExperienceProfile.FUTABER.persistedValue, plan, complete = true)
             assertEquals("ふたばー風", store.loadDraft(k1)?.comment)
             assertEquals("他モードの新しい下書き", store.loadDraft(k2)?.comment)
             assertNull(store.loadDraft(k3))
-            assertEquals(setOf(k1), shared)
-            // The draft was sent or thrown away: what this mode shared goes.
-            val after = futaberApplySharedDrafts(store, emptyMap(), shared)
+            // The draft was sent or thrown away: what this mode shared goes, another mode's stays.
+            futaberMirrorSharedDrafts(store, emptyList(), listOf(may))
             assertNull(store.loadDraft(k1))
-            assertEquals(emptySet(), after)
+            assertNotNull(store.loadDraft(k2))
+            // A sent post takes its shared copy off at once, from the send's own handling, on the app's owner of that
+            // work (no screen's scope: a mode switch right after cannot stop it).
+            futaberMirrorSharedDrafts(store, listOf(draft("r:may-b:1", "送る本文", 200)), listOf(may))
+            assertEquals("送る本文", store.loadDraft(k1)?.comment)
+            futaberWithdrawSharedDraft(store, FutaberPostTarget.Reply("may-b", "1", "t1"), listOf(may), FutaberSharedDraftWithdrawals())
+            kotlinx.coroutines.withTimeout(10_000) { while (store.loadDraft(k1) != null) kotlinx.coroutines.delay(10) }
             assertNotNull(store.loadDraft(k2))
         } finally {
             root.deleteRecursively()

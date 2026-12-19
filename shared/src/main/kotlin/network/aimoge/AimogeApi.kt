@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.network.http.retryAfterSeconds
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.http.FutachaHttp
@@ -40,11 +42,11 @@ class AimogeApi(private val http: FutachaHttp) {
         // Read with a limit while receiving: bodyAsText() took the whole answer into memory before the size check
         // (audit 2026-11-12 L2). JSON is UTF-8; the bytes are decoded off the main thread.
         val body = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
-            val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, MAX_BODY_BYTES)
+            val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, BodyStatuses.AnyStatus("a failure is told from its JSON body"), MAX_BODY_BYTES)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { bytes.decodeToString() }
         }.getOrNull()
         if (status !in 200..299) {
-            throw aimogeNetworkException(status, body, parseRetryAfterSeconds(response.headers[HttpHeaders.RetryAfter]))
+            throw aimogeNetworkException(status, body, retryAfterSeconds(response.headers[HttpHeaders.RetryAfter], kotlin.time.Clock.System.now().toEpochMilliseconds(), AIMOGE_RETRY_AFTER_CAP_SECONDS))
         }
         if (body == null || body.length > MAX_BODY_CHARS) throw NetworkException("あいもげの応答を読めませんでした", statusCode = status)
         if (!body.trimStart().startsWith("{") && !body.trimStart().startsWith("[")) {
@@ -89,7 +91,7 @@ class AimogeApi(private val http: FutachaHttp) {
 
 /** Control/write responses are small; bound bytes while receiving, before allocating JSON strings. */
 internal suspend fun readAimogeControlBody(response: HttpResponseView): String {
-    val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, 1024 * 1024)
+    val bytes = com.valoser.futacha.shared.network.readBoundedHttpResponseBytes(response, BodyStatuses.AnyStatus("a control answer is told from its JSON body, a failure too"), 1024 * 1024)
     return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { bytes.decodeToString() }
 }
 

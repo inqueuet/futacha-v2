@@ -3,6 +3,28 @@
 
 package com.valoser.futacha
 
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material.icons.outlined.ManageSearch
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ManageSearch
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.Help
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -74,7 +96,17 @@ class DeprecationReplacementParityInstrumentedTest {
         // The AutoMirrored vectors are drawn through a mirroring group: edge pixels may move by a level or two of
         // anti-aliasing. tools/compare_compat_golden.py's default tolerance (8 per channel) is the bar.
         val pairs = listOf(Icons.Rounded.Sort to Icons.AutoMirrored.Rounded.Sort,
-            Icons.Rounded.HelpOutline to Icons.AutoMirrored.Rounded.HelpOutline)
+            Icons.Rounded.HelpOutline to Icons.AutoMirrored.Rounded.HelpOutline,
+            // The icons toshiaki and futaber moved to (left to right they look as before).
+            Icons.Filled.ArrowBack to Icons.AutoMirrored.Filled.ArrowBack,
+            Icons.Filled.Help to Icons.AutoMirrored.Filled.Help,
+            Icons.Filled.HelpOutline to Icons.AutoMirrored.Filled.HelpOutline,
+            Icons.Filled.Undo to Icons.AutoMirrored.Filled.Undo,
+            Icons.Filled.Redo to Icons.AutoMirrored.Filled.Redo,
+            Icons.Filled.Send to Icons.AutoMirrored.Filled.Send,
+            Icons.Filled.KeyboardArrowLeft to Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+            Icons.Filled.KeyboardArrowRight to Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            Icons.Outlined.ManageSearch to Icons.AutoMirrored.Outlined.ManageSearch)
         rule.setContent {
             FutachaTheme {
                 Surface {
@@ -92,6 +124,31 @@ class DeprecationReplacementParityInstrumentedTest {
         pairs.indices.forEach { index ->
             assertSamePixels("icon $index", capture("old-$index"), capture("new-$index"), channelTolerance = 8)
         }
+    }
+
+    /** Right to left, the mirrored back arrow is the left-to-right one turned over (it points the way back there). */
+    @Test fun theMirroredBackArrowTurnsInARightToLeftLayout() {
+        rule.setContent {
+            FutachaTheme {
+                Surface {
+                    Column(Modifier.safeDrawingPadding()) {
+                        IconBox(Icons.AutoMirrored.Filled.ArrowBack, "ltr")
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            IconBox(Icons.AutoMirrored.Filled.ArrowBack, "rtl")
+                        }
+                    }
+                }
+            }
+        }
+        val ltr = capture("ltr")
+        val rtl = capture("rtl")
+        val turned = Bitmap.createBitmap(ltr.width, ltr.height, Bitmap.Config.ARGB_8888)
+        for (x in 0 until ltr.width) for (y in 0 until ltr.height) turned.setPixel(ltr.width - 1 - x, y, ltr[x, y].toArgb())
+        assertSamePixels("rtl back arrow", turned.asImageBitmap().toPixelMap(), rtl, channelTolerance = 8)
+        // And it is not symmetric, so the check above means something.
+        var differing = 0
+        for (x in 0 until ltr.width) for (y in 0 until ltr.height) if (ltr[x, y].toArgb() != rtl[x, y].toArgb()) differing++
+        assertTrue("the arrow differs once turned ($differing)", differing > 20)
     }
 
     @Test fun valueSliderDrawsAndMovesLikeTheDeprecatedSlider() {

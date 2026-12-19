@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.history
 
+import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.classic.toCompatHistoryEntry
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadStatus
@@ -10,10 +11,12 @@ import com.valoser.futacha.shared.state.AppStateHistoryStore
 import com.valoser.futacha.shared.state.AppStateHistoryTombstonePersistence
 import com.valoser.futacha.shared.state.PersistedHistoryTombstone
 import com.valoser.futacha.shared.state.PersistedHistoryTombstones
+import com.valoser.futacha.shared.state.PersistedOtherModeOpens
 import com.valoser.futacha.shared.state.fnv1a64Hex
 import com.valoser.futacha.shared.state.historyEntryIdentity
 import com.valoser.futacha.shared.state.withLockOnIo
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -209,11 +212,40 @@ internal class RoomHistoryTombstones(private val tables: HistoryTablesAccess) : 
         tables.inTransaction { writeNow(tables, tombstones) }
     }
 
+    override suspend fun readOtherModeOpens(): PersistedOtherModeOpens = withContext(historyDatabaseDispatcher) {
+        val stored = tables.dao.meta(HistoryTables.META_OTHER_MODE_OPENS) ?: return@withContext PersistedOtherModeOpens()
+        decodeOpens(stored) ?: run {
+            // Never written over: kept aside first (a failed keep fails the read, and the next use tries again).
+            tables.dao.setMeta(HistoryMetaEntity(HistoryTables.META_OTHER_MODE_OPENS_UNREADABLE, stored))
+            PersistedOtherModeOpens()
+        }
+    }
+
+    override suspend fun writeOtherModeOpens(opens: PersistedOtherModeOpens) = withContext(historyDatabaseDispatcher) { writeOpensNow(tables, opens) }
+
     companion object {
         fun readNow(tables: HistoryTablesAccess): PersistedHistoryTombstones = PersistedHistoryTombstones(
             clearedAtMillis = tables.dao.meta(HistoryTables.META_CLEARED_AT)?.toLongOrNull() ?: 0L,
-            entries = tables.dao.tombstones(HistoryTables.SIDE_APP).map { PersistedHistoryTombstone(it.identity, it.deletedAt, it.lastVisitedAt) },
+            // No row (tables from before it was kept): nothing was known to be dropped.
+            droppedBeforeMillis = tables.dao.meta(HistoryTables.META_DROPPED_BEFORE)?.toLongOrNull() ?: 0L,
+            entries = tables.dao.tombstones(HistoryTables.SIDE_APP).map { PersistedHistoryTombstone(it.identity, it.deletedAt, it.lastVisitedAt, it.threadUrl) },
         )
+
+        fun writeOpensNow(tables: HistoryTablesAccess, opens: PersistedOtherModeOpens) =
+            tables.dao.setMeta(HistoryMetaEntity(HistoryTables.META_OTHER_MODE_OPENS, Json.encodeToString(PersistedOtherModeOpens.serializer(), opens)))
+
+        /** The kept opens as stored; none when there is no row, null when the row cannot be read. */
+        fun readOpensNow(tables: HistoryTablesAccess): PersistedOtherModeOpens? =
+            tables.dao.meta(HistoryTables.META_OTHER_MODE_OPENS)?.let(::decodeOpens) ?: PersistedOtherModeOpens().takeIf {
+                tables.dao.meta(HistoryTables.META_OTHER_MODE_OPENS) == null
+            }
+
+        private fun decodeOpens(stored: String): PersistedOtherModeOpens? = try {
+            Json.decodeStored(PersistedOtherModeOpens.serializer(), stored)
+        } catch (@Suppress("TooGenericExceptionCaught") unreadable: Exception) { // any decoding failure
+            Logger.w("RoomHistoryTombstones", "Unreadable opens kept for the other mode: ${unreadable.message}")
+            null
+        }
 
         /** Inside a transaction. A key that occurs twice keeps its last values (as loading them into the map does). */
         fun writeNow(tables: HistoryTablesAccess, tombstones: PersistedHistoryTombstones) {
@@ -221,9 +253,10 @@ internal class RoomHistoryTombstones(private val tables: HistoryTablesAccess) : 
             val byKey = LinkedHashMap<String, PersistedHistoryTombstone>()
             tombstones.entries.forEach { byKey[it.key] = it }
             if (byKey.isNotEmpty()) {
-                tables.dao.insertTombstones(byKey.values.map { HistoryTombstoneEntity(HistoryTables.SIDE_APP, it.key, it.atMillis, it.lastVisitedEpochMillis) })
+                tables.dao.insertTombstones(byKey.values.map { HistoryTombstoneEntity(HistoryTables.SIDE_APP, it.key, it.atMillis, it.lastVisitedEpochMillis, it.threadUrl) })
             }
             tables.dao.setMeta(HistoryMetaEntity(HistoryTables.META_CLEARED_AT, tombstones.clearedAtMillis.toString()))
+            tables.dao.setMeta(HistoryMetaEntity(HistoryTables.META_DROPPED_BEFORE, tombstones.droppedBeforeMillis.toString()))
         }
     }
 }

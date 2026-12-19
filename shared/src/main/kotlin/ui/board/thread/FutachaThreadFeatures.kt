@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.board.FutachaThreadTabOutcome
+import com.valoser.futacha.shared.ui.board.saveFutachaThreadBody
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_TAB_SELECTOR_SCALE_KEY
+import com.valoser.futacha.shared.ui.TabStripScale
+import com.valoser.futacha.shared.model.ThreadPresence
 import kotlinx.coroutines.withContext
 import com.valoser.futacha.shared.util.AppDispatchers
 import androidx.compose.foundation.gestures.scrollBy
@@ -159,8 +164,8 @@ internal fun FutachaThreadFeatureHost(
     setActionInProgress: (Boolean) -> Unit = {},
     /** The screen's reply form; kept as the tab's draft while "下書きを端末に保存" is on (FutachaDraftPersistence.kt). */
     replyDraft: ThreadReplyDialogStateBinding? = null,
-    /** True while the reply is being sent (its stored draft goes and is not written meanwhile; audit M19). */
-    replySending: () -> Boolean = { false },
+    /** The reply send in flight, or null (what it took is not kept as a draft meanwhile; audit M19). No default. */
+    replySending: () -> com.valoser.futacha.shared.ui.board.FutachaSendAttempt?,
     content: @Composable () -> Unit
 ) {
     val features = LocalFutachaSharedFeatures.current
@@ -270,19 +275,22 @@ internal fun FutachaThreadFeatureHost(
             val snapshotChanged = withContext(AppDispatchers.parsing) {
                 storedSnapshot?.copy(revision = snapshot.revision, fetchedAtEpochMillis = snapshot.fetchedAtEpochMillis) != snapshot
             }
-            if (snapshotChanged) {
-                features.store.saveSharedThreadSnapshot(sourceUrl, sourceUrl, board.name, threadTitle,
-                    next.page.posts.firstOrNull()?.thumbnailUrl, snapshot)
-            }
-            writeFutachaThreadTab(features.store, FutachaThreadTabWrite(
+            val replyCount = next.page.classicReplyCount()
+            val body = saveFutachaThreadBody(features.store, sourceUrl, board.name, threadTitle,
+                next.page.posts.firstOrNull()?.thumbnailUrl, snapshot, storedSnapshot, snapshotChanged, replyCount)
+            val written = writeFutachaThreadTab(features.store, FutachaThreadTabWrite(
                 tabKey = tabKey, sourceUrl = sourceUrl, boardKey = boardKey, boardName = board.name, threadId = threadId,
-                title = threadTitle, replyCount = next.page.classicReplyCount(), thumbnailUrl = next.page.posts.firstOrNull()?.thumbnailUrl,
-                snapshotChanged = snapshotChanged, snapshotRevision = snapshot.revision, storedSnapshotRevision = storedSnapshot?.revision,
+                title = threadTitle, replyCount = replyCount, thumbnailUrl = next.page.posts.firstOrNull()?.thumbnailUrl,
+                body = body,
                 confirmedGone = next.confirmedGone,
                 confirmedStatus = if (!isCachedPage && !next.isArchived) parseCompatThreadStatusFlags(next.page.deletedNotice) else null,
                 nowEpochMillis = now
             ), closedTabMemory)
-            latestWrittenToTab = true
+            latestWrittenToTab = when (written) {
+                FutachaThreadTabOutcome.OPENED, FutachaThreadTabOutcome.WRITTEN, FutachaThreadTabOutcome.UNCHANGED -> true
+                // Closed while shown (2026-12-15: told as written): the page is in no tab.
+                FutachaThreadTabOutcome.CLOSED -> false
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { message = "追加操作用のスレッドを保存できませんでした" }
     }
@@ -328,7 +336,7 @@ internal fun FutachaThreadFeatureHost(
         if (staticView) { onClose(); return }
         // While this thread's reply is being sent the screen cannot be left, so closing its tab is refused with a word
         // (re-audit L40: only the tab went, and the next load brought it back).
-        if (key == tabKey && replySending()) {
+        if (key == tabKey && replySending() != null) {
             message = FUTACHA_CLOSE_WHILE_SENDING_NOTICE
             return
         }
@@ -394,7 +402,7 @@ internal fun FutachaThreadFeatureHost(
             }
             else { lastFrameNanos = 0L; delay(12_000); if (isActive && Clock.System.now().toEpochMilliseconds() - touchedAt >= 5_000) {
                 val shown = latestState
-                if (futachaAutoReloadConfirmsGone(reloadedFrom, shown) { repository.probeThreadGone(sourceUrl) }) {
+                if (futachaAutoReloadConfirmsGone(reloadedFrom, shown) { repository.probeThread(sourceUrl) == ThreadPresence.GONE }) {
                     goneConfirmedFor = shown
                     return@LaunchedEffect
                 }
@@ -425,7 +433,7 @@ internal fun FutachaThreadFeatureHost(
         FutachaThreadTool("1ページ上へ", Icons.Rounded.ArrowUpward) { scrollPage(-1) },
         FutachaThreadTool("1ページ下へ", Icons.Rounded.ArrowDownward) { scrollPage(1) },
         FutachaThreadTool(if (automatic) "自動スクロールを停止" else "自動スクロール", if (automatic) Icons.Rounded.Stop else Icons.Rounded.SwapVert, !threadGone) { automatic = !automatic },
-        FutachaThreadTool("落ち状態の保存を再試行", Icons.Rounded.Refresh, !goneSaveInProgress, ::retryGoneSave).takeIf { goneSaveFailure != null },
+        FutachaThreadTool("落ち状態の保存を再試行", Icons.Rounded.Refresh, !goneSaveInProgress, { retryGoneSave() }).takeIf { goneSaveFailure != null },
         FutachaThreadTool("画像一覧・選択保存", Icons.Rounded.PhotoLibrary, page != null) { mediaOpen = true },
         FutachaThreadTool("形式を選んでスレッド保存", Icons.Rounded.Archive, page != null && features.fileSystem != null && features.httpClient != null) { pageSaveOpen = true },
         FutachaThreadTool("NGの詳細管理", Icons.Rounded.Block) { ngOpen = true },
@@ -451,6 +459,7 @@ internal fun FutachaThreadFeatureHost(
         bodySmall = baseTypography.bodySmall.copy(fontSize = fontSize.sp, lineHeight = (fontSize * 1.45).sp))
     val strip: (@Composable () -> Unit)? = if (!stripVisible || staticView) null else ({
         ToshiakiTabSelector(tabs, tabKey, true, { onOpenThread(it.toFutachaHistoryEntry()) }, { closing -> closeTab(closing.key) },
+            scale = TabStripScale.of(features.value("design", TOSHIAKI_TAB_SELECTOR_SCALE_KEY)),
             onReply = onReply, onCheckUpdates = { launchAction {
                 refreshCompatTabsInBackground(features.store, repository, maxTabs = 100)
             } }, onReload = onRefresh,
@@ -590,7 +599,7 @@ internal fun FutachaThreadFeatureHost(
             Text(goneSaveFailure.orEmpty())
             Text("端末の空き容量などを確認して再試行してください。閉じた後も操作メニューから再試行できます。")
         } },
-        confirmButton = { TextButton(onClick = ::retryGoneSave, enabled = !goneSaveInProgress) { Text("再試行") } },
+        confirmButton = { TextButton(onClick = { retryGoneSave() }, enabled = !goneSaveInProgress) { Text("再試行") } },
         dismissButton = { TextButton(onClick = { goneSaveFailureOpen = false }) { Text("閉じる") } }
     ) }
     message?.let { text -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { message = null }, text = { Text(text) },

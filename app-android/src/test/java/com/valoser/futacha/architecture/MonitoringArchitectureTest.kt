@@ -25,12 +25,36 @@ class MonitoringArchitectureTest {
         assertEquals("Applications that never install StrictMode", emptyList<String>(), unwatched)
     }
 
-    /** A process that leaves onCreate early (the light AI process) installs it before it leaves. */
+    /**
+     * A process that leaves onCreate early (the light AI process, the saved-HTML viewer's) installs it before it leaves:
+     * every return of onCreate comes right after configureDebugStrictMode().
+     */
     @Test fun anEarlyReturnFromStartIsWatchedToo() {
         val phone = applications.single { it.name == "FutachaApplication" }
         val code = blankCommentsAndStrings(phone.text)
-        val early = Regex("""if\s*\(\s*isLightweightWorkerProcess\(\)\s*\)\s*\{([^}]*)\}""").find(code)
-        assertTrue("the light process's early return was found", early != null)
-        assertTrue("the light process installs StrictMode before it returns", "configureDebugStrictMode()" in early!!.groupValues[1])
+        val start = onCreateBody(code)
+        assertTrue("the early returns were found", Regex("""\breturn\b(?!@)""").findAll(start).count() >= 2)
+        assertEquals("returns not right after StrictMode", emptyList<String>(), returnsWithoutStrictMode(start))
     }
+
+    @Test fun theRuleFindsAnEarlyReturnWithoutStrictMode() {
+        assertEquals(1, returnsWithoutStrictMode("if (a) {\n configureDebugStrictMode()\n return\n}\nif (b) {\n return\n}").size)
+        assertEquals("a lambda's labelled return leaves no start", 0, returnsWithoutStrictMode("run {\n return@run\n}").size)
+    }
+
+    private fun onCreateBody(code: String): String {
+        val open = code.indexOf("{", code.indexOf("override fun onCreate()"))
+        var depth = 0
+        var end = open
+        while (end < code.length) {
+            when (code[end]) { '{' -> depth++; '}' -> if (--depth == 0) break }
+            end++
+        }
+        return code.substring(open, end)
+    }
+
+    private fun returnsWithoutStrictMode(start: String): List<String> =
+        Regex("""\breturn\b(?!@)""").findAll(start).filterNot { found ->
+            start.substring(0, found.range.first).trimEnd().endsWith("configureDebugStrictMode()")
+        }.map { start.substring(maxOf(0, it.range.first - 60), it.range.last + 1) }.toList()
 }

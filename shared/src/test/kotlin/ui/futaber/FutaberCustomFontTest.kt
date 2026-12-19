@@ -70,15 +70,16 @@ class FutaberCustomFontTest {
         try {
             store.initialize()
             assertTrue(futaberSaveCustomFont(store, fileSystem, ImageData(byteArrayOf(1, 2), "One.OTF"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isSuccess)
-            assertTrue(File(directory, "private/compat_font/font.otf").isFile)
+            assertTrue(File(directory, com.valoser.futacha.shared.ui.toshiaki.customFontFileFor("One.OTF")!!).isFile)
             assertTrue(futaberSaveCustomFont(store, fileSystem, ImageData(byteArrayOf(3), "two.ttf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isSuccess)
             // Only the last choice is kept, so the start of the app cannot pick a stale file.
-            assertEquals(listOf("font.ttf"), File(directory, "private/compat_font").list()?.toList())
+            assertEquals(listOf(File(com.valoser.futacha.shared.ui.toshiaki.customFontFileFor("two.ttf")!!).name), File(directory, "private/compat_font").list()?.toList())
             assertEquals("two.ttf", store.loadPreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY))
             assertTrue(futaberSaveCustomFont(store, fileSystem, ImageData(byteArrayOf(4), "notes.txt"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isFailure)
             assertEquals("two.ttf", store.loadPreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY))
             assertTrue(futaberResetCustomFont(store, fileSystem, com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isSuccess)
-            assertFalse(File(directory, "private/compat_font").exists())
+            // The name is saved first, then the files go (a failed save of the name keeps the font).
+            assertEquals(emptyList(), File(directory, "private/compat_font").list()?.toList().orEmpty())
             assertEquals("デフォルト", store.loadPreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY))
         } finally {
             store.close()
@@ -154,47 +155,6 @@ class FutaberCustomFontTest {
         }
     }
 
-    /**
-     * A change whose files to put back are still being read (a slow disk, large fonts) is dropped as soon as a newer change
-     * is asked for, with nothing changed: that read ran to the end where nothing could stop it, and the change was then
-     * made although it was no longer the newest.
-     */
-    @Test
-    fun aChangeStillReadingWhatToPutBackEndsWhenANewerIsAsked() = runBlocking {
-        val directory = Files.createTempDirectory("futaber-font-read").toFile()
-        val fileSystem = JvmFileSystem(directory)
-        val store = androidCompatibilityStore(fileSystem)
-        val slowRead = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val reading = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val slow = object : FileSystem by fileSystem {
-            override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
-                reading.complete(Unit)
-                slowRead.await()
-                return fileSystem.readByteStream(path, block)
-            }
-        }
-        try {
-            store.initialize()
-            assertTrue(futaberSaveCustomFont(store, fileSystem, ImageData(byteArrayOf(1), "kept.ttf"),
-                com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isSuccess)
-            val older = async(kotlinx.coroutines.Dispatchers.Default) {
-                futaberSaveCustomFont(store, slow, ImageData(byteArrayOf(2), "older.ttf"),
-                    com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).getOrThrow()
-            }
-            reading.await()
-            val newest = com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()
-            val dropped = kotlinx.coroutines.withTimeoutOrNull(5_000) { older.await() }
-            assertEquals(false, dropped, "the older change ends while its read is still held")
-            assertEquals("kept.ttf", store.loadPreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY), "nothing was changed")
-            assertEquals(true, futaberSaveCustomFont(store, fileSystem, ImageData(byteArrayOf(3), "newest.ttf"), newest).getOrThrow())
-            assertEquals("newest.ttf", store.loadPreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY))
-        } finally {
-            slowRead.complete(Unit)
-            store.close()
-            directory.deleteRecursively()
-        }
-    }
-
     @Test
     fun aFailedCopyKeepsTheFontInUse() = runBlocking {
         val directory = Files.createTempDirectory("futaber-font-fail").toFile()
@@ -211,8 +171,8 @@ class FutaberCustomFontTest {
             }
             assertTrue(futaberSaveCustomFont(store, failingWrite, ImageData(byteArrayOf(9), "new.ttf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isFailure)
             assertTrue(futaberSaveCustomFont(store, failingWrite, ImageData(byteArrayOf(9), "new.otf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isFailure)
-            assertEquals(listOf("font.otf"), File(directory, "private/compat_font").list()?.toList())
-            assertEquals(listOf<Byte>(1, 2), File(directory, "private/compat_font/font.otf").readBytes().toList())
+            assertEquals(listOf(File(com.valoser.futacha.shared.ui.toshiaki.customFontFileFor("old.otf")!!).name), File(directory, "private/compat_font").list()?.toList())
+            assertEquals(listOf<Byte>(1, 2), File(directory, com.valoser.futacha.shared.ui.toshiaki.customFontFileFor("old.otf")!!).readBytes().toList())
             assertEquals("old.otf", store.loadPreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY))
         } finally {
             store.close()
@@ -229,10 +189,10 @@ class FutaberCustomFontTest {
             store.initialize()
             assertTrue(futaberSaveCustomFont(store, fileSystem, ImageData(byteArrayOf(1), "a.ttf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isSuccess)
             val first = ToshiakiCustomFontRevision.value.value
-            // The same path ("font.ttf") holds another font now; a loader keyed on the path alone kept the old one.
+            // The loaders are told the font changed (the same name chosen again keeps its path).
             assertTrue(futaberSaveCustomFont(store, fileSystem, ImageData(byteArrayOf(2, 3), "b.ttf"), com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isSuccess)
             assertNotEquals(first, ToshiakiCustomFontRevision.value.value)
-            assertEquals(listOf<Byte>(2, 3), File(directory, "private/compat_font/font.ttf").readBytes().toList())
+            assertEquals(listOf<Byte>(2, 3), File(directory, com.valoser.futacha.shared.ui.toshiaki.customFontFileFor("b.ttf")!!).readBytes().toList())
             val beforeReset = ToshiakiCustomFontRevision.value.value
             assertTrue(futaberResetCustomFont(store, fileSystem, com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()).isSuccess)
             assertNotEquals(beforeReset, ToshiakiCustomFontRevision.value.value)

@@ -33,7 +33,7 @@ internal fun rememberFutachaSharedRepository(repository: BoardRepository): Board
     }
 }
 
-private val SUPPLEMENT_SOURCE_THREAD_ID_REGEX = Regex("""/res/(\d+)\.html?""", RegexOption.IGNORE_CASE)
+private val SUPPLEMENT_SOURCE_THREAD_ID_REGEX = Regex("""/res/(\p{Nd}+)\.html?""", RegexOption.IGNORE_CASE)
 
 /** Reads common preferences at the start of each request; no profile-specific copy is stored. */
 internal class FutachaSharedBoardRepository(
@@ -110,15 +110,14 @@ internal class FutachaSharedBoardRepository(
         val preferences = store.preferences.first()
         val expected = store.tabs.first().firstOrNull { it.key == compatTabKey(source) }?.replyCount
         val useCache = canUseCompatCacheServer(preferences[TOSHIAKI_CACHE_ENABLED_KEY] == "ON",
-            preferences[TOSHIAKI_CACHE_AVAILABLE_KEY] == "ON", source, expected ?: 0,
+            toshiakiCacheServerAnswering(preferences), source, expected ?: 0,
             preferences[TOSHIAKI_CACHE_RESPONSE_THRESHOLD_KEY]?.toIntOrNull() ?: DEFAULT_COMPAT_CACHE_RESPONSE_THRESHOLD)
         val cached = if (useCache) buildCompatCacheThreadUrl(source, preferences[TOSHIAKI_CACHE_BASE_URL_KEY])?.let { url ->
             try { withTimeoutOrNull(4_000) { delegate.getThreadContentByUrl(url) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
         } else null
-        val content = cached ?: primary()
-        return content
+        return compatCacheOrOrigin(cached, expected, primary)
     }
 
     suspend fun supplement(source: String, content: ThreadPageContent): ThreadPageContent {
@@ -127,7 +126,7 @@ internal class FutachaSharedBoardRepository(
         // あいもげ leaves removed posts out on purpose: never "fill" them from the Futaba archives (AM-B4).
         if (isAimoge(source)) return content
         val expected = store.tabs.first().firstOrNull { it.key == compatTabKey(source) }?.replyCount
-        val needsSupplement = content.page.isTruncated || expected?.let { content.page.posts.size < it + 1 } == true
+        val needsSupplement = compatThreadPageIsShort(content.page, expected)
         val client = httpClient
         if (!needsSupplement || client == null) return content
         val candidates = buildCompatArchiveThreadCandidates(source)
@@ -199,3 +198,26 @@ internal suspend fun fetchMixCatalogPage(
 ): CatalogPageContent =
     (repository as? FutachaSharedBoardRepository)?.fetchCatalogPageForMix(board, mode)
         ?: fetchMixCatalogPageWith(repository, store, board, mode)
+
+/**
+ * A page that lacks replies known to exist (fewer posts than the opening one plus [expectedReplyCount]) or that was cut
+ * short. The one test of the cache's answer and of the archive supplement.
+ */
+internal fun compatThreadPageIsShort(page: com.valoser.futacha.shared.model.ThreadPage, expectedReplyCount: Int?): Boolean =
+    page.isTruncated || expectedReplyCount?.let { page.posts.size < it + 1 } == true
+
+/**
+ * The cache server's answer stands in for the origin only when it has every reply known: a shorter answer (or one cut
+ * short) goes to the origin, which has the newest replies the archives would not. The cache stays the answer when the
+ * origin fails or has less.
+ */
+internal suspend fun compatCacheOrOrigin(
+    cached: ThreadPageContent?,
+    expectedReplyCount: Int?,
+    origin: suspend () -> ThreadPageContent
+): ThreadPageContent {
+    if (cached != null && !compatThreadPageIsShort(cached.page, expectedReplyCount)) return cached
+    val fromOrigin = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { origin() }
+        .getOrElse { failure -> return cached ?: throw failure }
+    return if (cached != null && cached.page.posts.size > fromOrigin.page.posts.size) cached else fromOrigin
+}

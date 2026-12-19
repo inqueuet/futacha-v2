@@ -25,13 +25,15 @@ internal object ImageEditCodecContract {
             ImageEditSession.open(ImageEditInput(input), gate, loader, context).use { session ->
                 assertEquals(80, session.original.width); assertEquals(48, session.original.height)
                 val doc = ImageEditDocument(regions = listOf(EditRegion(1, style = EditStyle.BLACK)))
-                assertFailsWith<IllegalStateException> { session.export(doc.copy(analysed = true)) }
-                assertTrue(session.export(doc.copy(analysed = true, reviewed = true)).bytes.isNotEmpty())
+                assertFailsWith<IllegalStateException> { session.exportAsShown(doc.copy(analysed = true)) }
+                assertTrue(session.exportAsShown(doc.copy(analysed = true, reviewed = true)).bytes.isNotEmpty())
+                // A save while an older image is on screen (the box not yet drawn) is refused.
+                assertFailsWith<IllegalStateException> { session.export(doc.copy(analysed = true, reviewed = true), ImageEditDocument().pixels) }
                 val rendered = renderImageEdit(session.original, doc)
                 val bitmap = imageEditBitmap(rendered); val pixels = IntArray(rendered.argb.size)
                 bitmap.readPixels(pixels)
                 assertContentEquals(rendered.argb, pixels, "Preview must show the pixels that are exported")
-                val result = session.export(doc)
+                val result = session.exportAsShown(doc)
                 assertEquals(255, result.bytes[0].toInt() and 255); assertEquals(216, result.bytes[1].toInt() and 255)
                 ImageEditSession.open(ImageEditInput(result), gate, loader, context).use { reloaded ->
                     val center = reloaded.original.argb[24 * 80 + 40]
@@ -65,7 +67,7 @@ internal object ImageEditCodecContract {
                         when { red>180 && green>180 -> 3; red>180 -> 0; green>180 -> 1; else -> 2 }
                     }
                     assertEquals(expected[orientation-1], actual, "EXIF $orientation")
-                    val saved = session.export(ImageEditDocument())
+                    val saved = session.exportAsShown(ImageEditDocument())
                     ImageEditSession.open(ImageEditInput(saved), gate, loader, context).use { reopened ->
                         assertEquals(r.width, reopened.original.width)
                         assertEquals(r.height, reopened.original.height)
@@ -89,11 +91,11 @@ internal object ImageEditCodecContract {
             gate.update(MediaFeatureSettings(imageEditorEnabled=true))
             ImageEditSession.open(input,gate,loader,context).use { session ->
                 gate.update(MediaFeatureSettings(imageEditorEnabled=true, promptDisplayEnabled=true, videoEditorEnabled=true))
-                assertTrue(session.export(ImageEditDocument()).bytes.isNotEmpty())
+                assertTrue(session.exportAsShown(ImageEditDocument()).bytes.isNotEmpty())
                 gate.update(MediaFeatureSettings.Disabled)
-                assertFailsWith<IllegalStateException> { session.export(ImageEditDocument()) }
+                assertFailsWith<IllegalStateException> { session.exportAsShown(ImageEditDocument()) }
                 gate.update(MediaFeatureSettings(imageEditorEnabled=true))
-                assertFailsWith<IllegalStateException> { session.export(ImageEditDocument()) }
+                assertFailsWith<IllegalStateException> { session.exportAsShown(ImageEditDocument()) }
             }
         } finally { loader.shutdown() }
     }
@@ -102,7 +104,7 @@ internal object ImageEditCodecContract {
         try {
             ImageEditSession.open(ImageEditInput(ImageData(GenerationImageFixtures.webp,"phone.webp")),gate,loader,context).use { session ->
                 assertEquals(8, session.original.width)
-                assertTrue(session.export(ImageEditDocument()).fileName.endsWith(".jpg"))
+                assertTrue(session.exportAsShown(ImageEditDocument()).fileName.endsWith(".jpg"))
             }
         } finally { loader.shutdown() }
     }
@@ -116,7 +118,7 @@ internal object ImageEditCodecContract {
                 val raw = PreservedImageMetadata.scan(bytes)
                 ImageEditSession.open(ImageEditInput(ImageData(bytes, "phone-image")), gate, loader, context).use { session ->
                     val document = ImageEditDocument(regions = listOf(EditRegion(1, bounds = EditBounds(0f, 0f, 1f, 1f), style = EditStyle.BLACK)))
-                    val output = session.export(document)
+                    val output = session.exportAsShown(document)
                     assertEquals(raw, PreservedImageMetadata.scan(output.bytes))
                     val generation = ImageGenerationMetadataReader().read(output.bytes.size.toLong()) { offset, count ->
                         output.bytes.copyOfRange(offset.toInt(), offset.toInt() + count)
@@ -133,3 +135,6 @@ internal object ImageEditCodecContract {
         } finally { loader.shutdown() }
     }
 }
+
+/** Exports [document] as the editor does once its image is on screen (the shown pixels are the document's). */
+internal suspend fun ImageEditSession.exportAsShown(document: ImageEditDocument) = export(document, document.pixels)

@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.util
 
+import kotlinx.coroutines.withTimeoutOrNull
 import android.content.ContentResolver
 import android.database.Cursor
 import android.net.Uri
@@ -109,6 +110,9 @@ class OutsideCall internal constructor(private val settled: () -> Unit) {
         }
     }
 
+    /** The document's type as its provider tells it (null when it tells none). Blocking, and no signal stops it. */
+    fun type(resolver: ContentResolver, uri: Uri): String? = resolver.getType(uri)
+
     /** The rows [read] makes of a query on [uri] (null when the provider gives no cursor). Blocking. */
     fun <T> query(resolver: ContentResolver, uri: Uri, projection: Array<String>?, sortOrder: String? = null, read: (Cursor) -> T): T? =
         resolver.query(uri, projection, null, null, sortOrder, signal)?.use(read)
@@ -160,6 +164,18 @@ private suspend fun <T> outsideWorkOrThrow(work: suspend OutsideCall.() -> T): T
         }
     }
 }
+
+/** How long [outsideType] waits for another app to tell a document's type. */
+const val OUTSIDE_TYPE_WAIT_MILLIS = 5_000L
+
+/**
+ * The type another app's provider tells for [uri], asked on a worker of its own ([outsideCall]): null when it tells
+ * none, fails, or has not answered within [waitMillis], counted from this call. getType has no form that can be stopped,
+ * so an app that never answers keeps its worker, and its place among [MAX_OUTSIDE_CALLS_IN_FLIGHT], until it does; the
+ * caller is free at the limit, and past the cap a new ask fails at once (null).
+ */
+suspend fun outsideType(resolver: ContentResolver, uri: Uri, waitMillis: Long = OUTSIDE_TYPE_WAIT_MILLIS): String? =
+    withTimeoutOrNull(waitMillis) { outsideCall { type(resolver, uri) }.getOrNull() }
 
 /** At most this many calls whose work has not returned; past it a new call fails at once. */
 const val MAX_OUTSIDE_CALLS_IN_FLIGHT = 16

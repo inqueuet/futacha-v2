@@ -24,13 +24,10 @@ import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.board.FileManagerPickerDialog
-import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CUSTOM_FONT_CANDIDATES
 import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.ui.toshiaki.rememberCompatCustomFontFamily
 import com.valoser.futacha.shared.ui.toshiaki.rememberCompatFontPickerLauncher
 import com.valoser.futacha.shared.ui.toshiaki.changeCompatCustomFont
-import com.valoser.futacha.shared.ui.toshiaki.removeCompatCustomFontFiles
-import com.valoser.futacha.shared.ui.toshiaki.replaceCompatCustomFontFile
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
@@ -97,10 +94,8 @@ internal suspend fun futaberSaveCustomFont(
         // extension is kept, or a font replaced from OTF to TTF would leave two candidates.
         // The file and its name together, even when the screen goes meanwhile (else the new font is used under the
         // old name, or not at all).
-        val made = changeCompatCustomFont(fileSystem, asked) {
-            replaceCompatCustomFontFile(fileSystem, extension, selected.bytes) {
-                store.savePreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY, selected.fileName)
-            }
+        val made = changeCompatCustomFont(asked) {
+            com.valoser.futacha.shared.ui.toshiaki.setCompatCustomFont(store, fileSystem, selected.fileName, selected.bytes)
         }
         Result.success(made != null)
     } catch (cancelled: CancellationException) {
@@ -116,9 +111,9 @@ internal suspend fun futaberResetCustomFont(
     fileSystem: FileSystem?,
     asked: com.valoser.futacha.shared.ui.toshiaki.SharedFontChange,
 ): Result<Boolean> = try {
-    val made = changeCompatCustomFont(fileSystem, asked) {
-        fileSystem?.let { removeCompatCustomFontFiles(it) }
-        store.savePreference(FUTABER_CUSTOM_FONT_PREFERENCE_KEY, "デフォルト")
+    // The name first, then the files (resetCompatCustomFont): a failed save of the name leaves the font as it was.
+    val made = changeCompatCustomFont(asked) {
+        com.valoser.futacha.shared.ui.toshiaki.resetCompatCustomFont(store, fileSystem)
     }
     Result.success(made != null)
 } catch (cancelled: CancellationException) {

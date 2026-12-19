@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.model.ThreadPage
@@ -45,7 +47,7 @@ internal class FtutterQuoteText(
 ) {
     companion object {
         fun of(post: Post): FtutterQuoteText {
-            val lines = messageHtmlToLines(post.messageHtml).map { it.trimEnd() }
+            val lines = messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN)).map { it.trimEnd() }
             return FtutterQuoteText(
                 lines = lines,
                 body = lines.joinToString("\n"),
@@ -56,7 +58,7 @@ internal class FtutterQuoteText(
     }
 }
 
-private val ftutterNoQuotePattern = Regex("^No\\.(\\d+)$")
+private val ftutterNoQuotePattern = Regex("^No\\.(\\p{Nd}+)$")
 
 private fun ftutterIsIdentityQuote(query: String): Boolean =
     query.startsWith("ID:", ignoreCase = true) || query.startsWith("IP:", ignoreCase = true)

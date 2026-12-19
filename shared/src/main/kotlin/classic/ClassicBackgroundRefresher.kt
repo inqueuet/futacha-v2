@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.model.ThreadPresence
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -106,6 +109,45 @@ suspend fun refreshCompatTabsInBackground(
      */
     onWatchMatchesRecorded: (suspend (List<ClassicWatchMatch>) -> Unit)? = null
 ): ClassicBackgroundRefreshResult {
+    val run = ClassicBackgroundRefreshRun(
+        store = store, repository = repository, nowEpochMillis = nowEpochMillis, maxTabs = maxTabs,
+        existenceStaleMillis = existenceStaleMillis, commitGate = commitGate, budgetMillis = budgetMillis,
+        existenceProbeTimeoutMillis = existenceProbeTimeoutMillis, existenceBudgetMillis = existenceBudgetMillis,
+        updateBudgetMillis = updateBudgetMillis, watchCheckBudgetMillis = watchCheckBudgetMillis,
+        onWatchMatchesRecorded = onWatchMatchesRecorded,
+    )
+    // Every live tab: one catalog per board already lists them all, so limiting
+    // the update phase to the oldest tabs only hid the counts of newer ones.
+    val tabs = store.tabs.first().filterNot(ClassicTab::isDead)
+    val boards = store.boards.first()
+    // Shared patrols use the same AppState layout as the modern catalog (L98), independently of the active mode.
+    val catalogSettings = classicCatalogFetchSettingsFromPreferences(store.preferences.first())
+        ?: repository.getCatalogFetchSettings()
+    if (checkWatchWords) run.watchPhase(boards, catalogSettings)
+    if (checkUpdates) run.updatePhase(tabs, boards, catalogSettings)
+    if (checkExistence) run.existencePhase(tabs)
+    return with(run) { ClassicBackgroundRefreshResult(updated, dead, skipped, failures, newWatchMatches, unfinished) }
+}
+
+/**
+ * One run of [refreshCompatTabsInBackground]: its counters, its budget, and each phase in a function of its own. A
+ * coroutine's body grows with each suspension and the variables it keeps, and the one body of all three phases had
+ * passed 60,000 code units (ART stops past 65,535; tools/check-dex-method-sizes.py holds every method well below).
+ */
+private class ClassicBackgroundRefreshRun(
+    val store: ClassicStore,
+    val repository: BoardRepository,
+    val nowEpochMillis: Long,
+    val maxTabs: Int,
+    val existenceStaleMillis: Long,
+    val commitGate: suspend (suspend () -> Unit) -> Boolean,
+    val budgetMillis: Long?,
+    val existenceProbeTimeoutMillis: Long,
+    val existenceBudgetMillis: Long,
+    val updateBudgetMillis: Long?,
+    val watchCheckBudgetMillis: Long,
+    val onWatchMatchesRecorded: (suspend (List<ClassicWatchMatch>) -> Unit)?,
+) {
     var updated = 0
     var dead = 0
     var skipped = 0
@@ -120,16 +162,6 @@ suspend fun refreshCompatTabsInBackground(
         if (allowed <= 0L) return null
         return if (allowed == Long.MAX_VALUE) block() else withTimeoutOrNull(allowed) { block() }
     }
-
-    // Every live tab: one catalog per board already lists them all, so limiting
-    // the update phase to the oldest tabs only hid the counts of newer ones.
-    val tabs = store.tabs.first().filterNot(ClassicTab::isDead)
-    val boards = store.boards.first()
-    // Shared patrols use the same AppState layout as the modern catalog (L98), independently of the active mode.
-    val catalogSettings = classicCatalogFetchSettingsFromPreferences(store.preferences.first())
-        ?: repository.getCatalogFetchSettings()
-    suspend fun fetchCatalog(boardUrl: String, mode: CatalogMode) =
-        repository.getCatalogWithSettings(boardUrl, mode, catalogSettings)
     suspend fun loadCursor(key: String): String? = try {
         store.loadPreference(key)?.takeIf(String::isNotBlank)
     } catch (cancelled: CancellationException) {
@@ -138,7 +170,9 @@ suspend fun refreshCompatTabsInBackground(
         null
     }
 
-    if (checkWatchWords) {
+    suspend fun watchPhase(boards: List<ClassicBoard>, catalogSettings: CatalogFetchSettings) {
+        suspend fun fetchCatalog(boardUrl: String, mode: CatalogMode) =
+            repository.getCatalogWithSettings(boardUrl, mode, catalogSettings)
         val watchPreferences = store.preferences.first()
         val watcher = ClassicWatcherRepository(store)
         val failuresBeforeWatch = failures
@@ -154,7 +188,7 @@ suspend fun refreshCompatTabsInBackground(
         fun watchRemainingMillis(): Long = minOf(remainingMillis(), watchDeadline?.let { (-it.elapsedNow()).inWholeMilliseconds } ?: Long.MAX_VALUE)
         fun crawlRemainingMillis(): Long = minOf(watchRemainingMillis(), crawlDeadline?.let { (-it.elapsedNow()).inWholeMilliseconds } ?: Long.MAX_VALUE)
         try {
-        if (classicWatchRules(watchPreferences).any { it.enabled }) {
+        if (watchRulesToShow(watchPreferences).any { it.enabled }) {
             val existingHistory = store.history.first()
             classicRotatedBackgroundBoards(boards, previousWatchCursor).forEach boardLoop@{ board ->
                 val watchWords = classicWatchWordsForBoard(watchPreferences, board.key)
@@ -210,7 +244,7 @@ suspend fun refreshCompatTabsInBackground(
                     .sortedBy { it.checkedAtEpochMillis }.take(100).forEach { result ->
                         try {
                             val gone = withTimeoutOrNull(existenceProbeTimeoutMillis) {
-                                repository.probeThreadGone(result.history.originalUrl)
+                                repository.probeThread(result.history.originalUrl) == ThreadPresence.GONE
                             }
                             if (gone == null) failures++
                             pendingChecks[result] = gone ?: false
@@ -234,26 +268,27 @@ suspend fun refreshCompatTabsInBackground(
             // when it moved (every run wrote it again, and each write made the settings flow emit).
             withContext(NonCancellable) {
                 if (watchCursor != previousWatchCursor) {
-                    val _ = runCatching { commitGate { store.savePreference("compat.background.watch_board_cursor", watchCursor.orEmpty()) } }
+                    val _ = runSuspendCatchingPreservingCancellation { commitGate { store.savePreference("compat.background.watch_board_cursor", watchCursor.orEmpty()) } }
                 }
             }
             val diagnostics = WatchRunDiagnostics(
                 checkedAt = nowEpochMillis,
                 outcome = if (!watchCompleted) "中断" else if (failures > failuresBeforeWatch) "一部失敗" else "完了",
                 targets = boards.filter { classicWatchWordsForBoard(watchPreferences, it.key).isNotEmpty() }.map { it.name },
-                words = classicWatchRules(watchPreferences).filter { it.enabled }.map { it.word },
+                words = watchRulesToShow(watchPreferences).filter { it.enabled }.map { it.word },
                 matchCount = newWatchMatches.size,
                 failures = if (failures > failuresBeforeWatch) listOf("取得・生存確認の失敗 ${failures - failuresBeforeWatch}件") else emptyList(),
                 matchedTitles = newWatchMatches.map { it.history.title }
             )
             withContext(NonCancellable) {
-                runCatching { commitGate { recordWatchRunDiagnostics(store, WATCH_RUN_CRAWL_KEY, diagnostics) } }
+                runSuspendCatchingPreservingCancellation { commitGate { recordWatchRunDiagnostics(store, WATCH_RUN_CRAWL_KEY, diagnostics) } }
             }
         }
     }
 
-
-    if (checkUpdates) {
+    suspend fun updatePhase(tabs: List<ClassicTab>, boards: List<ClassicBoard>, catalogSettings: CatalogFetchSettings) {
+        suspend fun fetchCatalog(boardUrl: String, mode: CatalogMode) =
+            repository.getCatalogWithSettings(boardUrl, mode, catalogSettings)
         val updateDeadline = updateBudgetMillis?.let { TimeSource.Monotonic.markNow() + it.milliseconds }
         fun updateRemainingMillis(): Long =
             updateDeadline?.let { (-it.elapsedNow()).inWholeMilliseconds } ?: Long.MAX_VALUE
@@ -320,7 +355,7 @@ suspend fun refreshCompatTabsInBackground(
             val save = if (next != null) next != previousBoardCursor else previousBoardCursor != null
             if (save) {
                 withContext(NonCancellable) {
-                    runCatching {
+                    runSuspendCatchingPreservingCancellation {
                         commitGate { store.savePreference(CLASSIC_BACKGROUND_UPDATE_BOARD_CURSOR_KEY, next.orEmpty()) }
                     }
                 }
@@ -328,7 +363,7 @@ suspend fun refreshCompatTabsInBackground(
         }
     }
 
-    if (checkExistence) {
+    suspend fun existencePhase(tabs: List<ClassicTab>) {
         // Bounded like the watcher's probes: slow servers or a captive portal
         // must not use up the run before the history refresh gets its turn.
         // A live probe does not change the tab, so picking the stalest tabs
@@ -362,7 +397,7 @@ suspend fun refreshCompatTabsInBackground(
                                 async {
                                     try {
                                         val gone = withTimeoutOrNull(existenceProbeTimeoutMillis) {
-                                            repository.probeThreadGone(tab.originalUrl)
+                                            repository.probeThread(tab.originalUrl) == ThreadPresence.GONE
                                         }
                                         when (gone) {
                                             null -> ClassicExistenceProbeOutcome.UNKNOWN
@@ -386,13 +421,16 @@ suspend fun refreshCompatTabsInBackground(
                                 ClassicExistenceProbeOutcome.GONE -> try {
                                     var changed = false
                                     val committed = commitGate {
-                                        changed = store.updateTabIfPresent(tab.key) { current ->
+                                        changed = when (store.updateTabIfPresent(tab.key) { current ->
                                             // A body fetched while the probe ran proves the thread is alive.
                                             if (current.isDead || current.contentUpdatedAtEpochMillis > tab.contentUpdatedAtEpochMillis) {
                                                 null
                                             } else {
                                                 current.copy(isDead = true)
                                             }
+                                        }) {
+                                            TabUpdate.Written -> true
+                                            TabUpdate.Unchanged, TabUpdate.Gone -> false
                                         }
                                     }
                                     if (committed && changed) dead++
@@ -415,7 +453,7 @@ suspend fun refreshCompatTabsInBackground(
             val next = cursor
             if (next != null && next != previousCursor && (stale.size > maxTabs.coerceAtLeast(1) || !reachedEnd)) {
                 withContext(NonCancellable) {
-                    runCatching {
+                    runSuspendCatchingPreservingCancellation {
                         commitGate { store.savePreference(CLASSIC_BACKGROUND_EXISTENCE_CURSOR_KEY, next) }
                     }
                 }
@@ -423,9 +461,6 @@ suspend fun refreshCompatTabsInBackground(
         }
         if (!completed) unfinished++
     }
-
-
-    return ClassicBackgroundRefreshResult(updated, dead, skipped, failures, newWatchMatches, unfinished)
 }
 
 /**
@@ -481,7 +516,10 @@ suspend fun ClassicStore.applyCatalogReplyCount(
     updateHistoryIfPresent(canonicalUrl) { current ->
         if (current.replyCount >= replyCount) null else current.copy(replyCount = replyCount)
     }
-    return tabChanged
+    return when (tabChanged) {
+        TabUpdate.Written -> true
+        TabUpdate.Unchanged, TabUpdate.Gone -> false
+    }
 }
 
 /** [applyCatalogReplyCount] for a whole catalog's worth of tabs; returns how many tabs changed. */

@@ -63,7 +63,7 @@ abstract class AppStateStoreHistoryCases {
         assertEquals(22, store.history.first()[1].replyCount)
 
         val prepended = historyEntry("333")
-        store.prependOrReplaceHistoryEntry(prepended)
+        store.openNow(prepended)
         assertEquals(
             listOf("333", "111", "222"),
             store.history.first().map { it.threadId }
@@ -263,7 +263,7 @@ abstract class AppStateStoreHistoryCases {
         )
         store.setHistory((1..3).map { historyEntry("$it").copy(lastVisitedEpochMillis = 100L * it) })
 
-        store.prependOrReplaceHistoryEntry(historyEntry("4").copy(lastVisitedEpochMillis = 50L))
+        store.openNow(historyEntry("4").copy(lastVisitedEpochMillis = 50L))
 
         val expected = listOf("2", "3", "4")
         assertEquals(expected, store.history.first().map { it.threadId }.sorted())
@@ -630,7 +630,7 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         store.setHistory(initial)
         storage.failHistoryUpdate = true
 
-        store.prependOrReplaceHistoryEntry(historyEntry(threadId = "222"))
+        store.openNow(historyEntry(threadId = "222"))
         assertEquals("prependOrReplaceHistoryEntry", store.lastStorageError.value?.operation)
         store.prependOrReplaceHistoryEntries(listOf(historyEntry(threadId = "333")))
         assertEquals("prependOrReplaceHistoryEntries", store.lastStorageError.value?.operation)
@@ -885,7 +885,7 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         fileSystem.entryWriteCount = 0
         fileSystem.manifestWriteCount = 0
 
-        store.prependOrReplaceHistoryEntry(historyEntry(threadId = "222"))
+        store.openNow(historyEntry(threadId = "222"))
 
         assertEquals(listOf("222", "111"), store.history.first().map { it.threadId })
         assertEquals(1, fileSystem.entryWriteCount)
@@ -900,12 +900,14 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         val first = historyEntry(threadId = "111")
         val second = historyEntry(threadId = "222")
         store.setHistory(listOf(first, second))
-        files.readCount = 0
+        files.storeReadCount = 0
         files.backupWriteCount = 0
-        store.prependOrReplaceHistoryEntry(second.copy(lastVisitedEpochMillis = 5000L))
+        store.openNow(second.copy(lastVisitedEpochMillis = 5000L))
         // A reorder only leaves the backup: it still holds every thread (L135).
         assertEquals(0, files.backupWriteCount)
-        assertEquals(0, files.readCount, "Known manifest and entry hashes stay in memory")
+        // The opens kept for the other mode are read once here, at their first use: a file the look-up says is not there
+        // is still read, so a wrong "not there" cannot make it read as empty.
+        assertEquals(0, files.storeReadCount, "Known manifest and entry hashes stay in memory")
         val restarted = AppStateStore(storage, AppStateHistoryFileStore(files, json, "restart"), json)
         assertEquals(listOf("222", "111"), restarted.history.first().map { it.threadId })
         files.backupWriteCount = 0
@@ -930,8 +932,8 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         val second = historyEntry(threadId = "222")
         store.setHistory(listOf(first, second))
         files.failNextBackupWrite = true
-        store.prependOrReplaceHistoryEntry(historyEntry(threadId = "333"))
-        store.prependOrReplaceHistoryEntry(second.copy(lastVisitedEpochMillis = 5000L))
+        store.openNow(historyEntry(threadId = "333"))
+        store.openNow(second.copy(lastVisitedEpochMillis = 5000L))
         files.writeString("private/history_store/manifest.json", "corrupt").getOrThrow()
         val recovered = AppStateStore(storage, AppStateHistoryFileStore(files, json, "recover"), json)
         assertEquals(listOf("222", "333", "111"), recovered.history.first().map { it.threadId })
@@ -949,7 +951,7 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         files.backupWriteCount = 0
         files.backupLinkCount = 0
 
-        store.prependOrReplaceHistoryEntry(historyEntry(threadId = "999"))
+        store.openNow(historyEntry(threadId = "999"))
 
         assertEquals(1, files.entryWriteCount, "only the added entry is written")
         assertEquals(1, files.manifestWriteCount)
@@ -1373,6 +1375,8 @@ private class CountingHistoryFileSystem(
     /** Fails the next independent backup write. */
     var failNextBackupWrite = false
     var readCount = 0
+    /** Reads of the manifest and the entry files (the deletions and the opens kept are files of their own). */
+    var storeReadCount = 0
 
     override suspend fun linkOrCopy(fromPath: String, toPath: String): Result<Unit> {
         if (toPath == "private/history_store/manifest.json.backup") {
@@ -1387,6 +1391,7 @@ private class CountingHistoryFileSystem(
 
     override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
         readCount += 1
+        if (path.startsWith("private/history_store/")) storeReadCount += 1
         return delegate.readByteStream(path, block)
     }
 

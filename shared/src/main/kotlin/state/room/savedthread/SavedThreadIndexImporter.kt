@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.savedthread
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -75,7 +76,7 @@ internal class SavedThreadIndexImporter(
         } catch (failure: Throwable) {
             Logger.e(TAG, "The auto-save index was not moved this time; it stays in index.json", failure)
             val counted = failures + 1
-            runCatching {
+            runSuspendCatchingPreservingCancellation {
                 onDatabase { tables.inTransaction { tables.dao.setMeta(SavedThreadMetaEntity(SavedThreadTables.META_IMPORT_FAILURES, counted.toString())) } }
             }.onFailure { Logger.w(TAG, "Counting the failure failed: ${it.message}") }
             return Outcome.Failed(counted, failure.message ?: failure.javaClass.simpleName)

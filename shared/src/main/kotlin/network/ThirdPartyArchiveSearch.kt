@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.network.http.FutachaHttp
@@ -24,14 +25,14 @@ private const val THIRD_PARTY_TITLE_MAX_CHARS = 512
 private val FUTAPO_SEARCH_BOARDS = setOf("may/b", "img/b")
 private val FUTABA_FOREST_SEARCH_BOARDS = setOf("may/b")
 
-private val THIRD_PARTY_THREAD_ID_REGEX = Regex("""/res/(\d{1,20})\.html?""")
+private val THIRD_PARTY_THREAD_ID_REGEX = Regex("""/res/(\p{Nd}{1,20})\.html?""")
 private val FOREST_ITEM_REGEX = Regex(
-    """<a\s+href=['"]([^'"]*?/res/\d{1,20}\.html?)['"][^>]*>(.*?)</a>""",
+    """<a\p{IsWhite_Space}+href=['"]([^'"]*?/res/\p{Nd}{1,20}\.html?)['"][^>]*>(.*?)</a>""",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 )
-private val FOREST_THUMB_REGEX = Regex("""<img\b[^>]*\bsrc=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+private val FOREST_THUMB_REGEX = Regex("""<img(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])src=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
 private val FOREST_TITLE_REGEX = Regex("""<small>(.*?)</small>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-private val FOREST_REPLY_REGEX = Regex("""<font\b[^>]*>\s*(\d{1,9})\s*</font>""", RegexOption.IGNORE_CASE)
+private val FOREST_REPLY_REGEX = Regex("""<font(?![A-Za-z0-9_])[^>]*>\p{IsWhite_Space}*(\p{Nd}{1,9})\p{IsWhite_Space}*</font>""", RegexOption.IGNORE_CASE)
 private val HTML_TAG_REGEX = Regex("<[^>]+>")
 
 /**
@@ -93,7 +94,7 @@ private suspend fun fetchThirdPartyText(
         retry = RetryOwner.Caller,
     )) { response ->
         check(response.status in 200..299) { "HTTP ${response.status}" }
-        readBoundedHttpResponseText(response, THIRD_PARTY_SEARCH_RESPONSE_MAX_BYTES)
+        readBoundedHttpResponseText(response, BodyStatuses.SuccessOnly, THIRD_PARTY_SEARCH_RESPONSE_MAX_BYTES)
     }
 } ?: throw IllegalStateException("検索がタイムアウトしました")
 
@@ -133,7 +134,7 @@ internal fun parseFutapoSearchResponse(body: String, scope: ArchiveSearchScope, 
             threadId = threadId,
             server = scope.server,
             board = scope.board,
-            title = HtmlEntityDecoder.decode(fields[7]).trim().take(THIRD_PARTY_TITLE_MAX_CHARS).ifBlank { null },
+            title = HtmlEntityDecoder.decode(fields[7]).trim().cutText(THIRD_PARTY_TITLE_MAX_CHARS).ifBlank { null },
             htmlUrl = "https://${scope.server}.2chan.net/${scope.board}/res/$threadId.htm",
             thumbUrl = thumb,
             replyCount = fields[2].trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
@@ -162,7 +163,7 @@ internal fun parseFutabaForestSearchResponse(html: String, scope: ArchiveSearchS
         val cell = match.groupValues[2]
         val title = FOREST_TITLE_REGEX.find(cell)?.groupValues?.getOrNull(1)
             ?.let { HtmlEntityDecoder.decode(it.replace(HTML_TAG_REGEX, "")).trim() }
-            ?.take(THIRD_PARTY_TITLE_MAX_CHARS)?.ifBlank { null }
+            ?.cutText(THIRD_PARTY_TITLE_MAX_CHARS)?.ifBlank { null }
         val thumb = FOREST_THUMB_REGEX.find(cell)?.groupValues?.getOrNull(1)?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?.let {

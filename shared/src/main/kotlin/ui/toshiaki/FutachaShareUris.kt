@@ -20,12 +20,37 @@ import java.io.File
  * [futachaShareUri], a `content://` URI as it is (a file saved to a folder the user chose) unless it is one of the
  * app's own providers - that one would hand out, with the app's own grant, a file the checks above refuse.
  */
-internal fun futachaShareUriFor(context: Context, path: String): Uri {
+internal suspend fun futachaShareUriFor(context: Context, path: String): Uri {
     if (!path.startsWith("content://")) return futachaShareUri(context, File(path))
     val uri = Uri.parse(path)
-    require(!isOwnProvider(context, uri.authority)) { "this file is not shared" }
+    // Asks the package manager for the provider's owner: off the caller's thread, as the path's checks.
+    val own = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        isOwnProvider(context, com.valoser.futacha.shared.util.contentProviderAuthority(uri.authority))
+    }
+    require(!own) { "this file is not shared" }
     return uri
 }
+
+/**
+ * Whether a file another app hands this app in a share ([uri]) may be read. Another app's provider: yes, its own grant
+ * decides. This app's own providers: only a picture or a video it would share itself, outside every never-shared folder,
+ * decided on the file the provider really opens (resolved through its descriptor, so a link or another name of the same
+ * file obeys the same rule). The app reads its own provider with its own rights: another app could otherwise hand it the
+ * address of a private picture (a kept attachment, a drawing being recovered, the wallpaper) and have it attached.
+ */
+fun receivedShareReadable(context: Context, uri: Uri): Boolean {
+    val authority = com.valoser.futacha.shared.util.contentProviderAuthority(uri.authority) ?: return false
+    if (!isOwnProvider(context, authority)) return true
+    val type = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+    val file = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { File(android.system.Os.readlink("/proc/self/fd/${it.fd}")) }
+    }.getOrNull()
+    return receivedOwnFileReadable(type, file) { isNeverShared(context, it) }
+}
+
+/** The rule of [receivedShareReadable] for the app's own provider, from what it found: no file found, no read. */
+internal fun receivedOwnFileReadable(type: String, file: File?, neverShared: (File) -> Boolean): Boolean =
+    (type.startsWith("image/") || type.startsWith("video/")) && file != null && !neverShared(file)
 
 private fun isOwnProvider(context: Context, authority: String?): Boolean {
     if (authority.isNullOrEmpty()) return true
@@ -35,9 +60,13 @@ private fun isOwnProvider(context: Context, authority: String?): Boolean {
     return owner == pkg
 }
 
-internal fun futachaShareUri(context: Context, file: File): Uri {
+/**
+ * A file's content URI, made on the IO thread whatever thread asks (the checks and the provider make the path canonical,
+ * reading the disk): suspending, so no click makes one on the main thread.
+ */
+internal suspend fun futachaShareUri(context: Context, file: File): Uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     require(!isNeverShared(context, file)) { "this file is not shared" }
-    return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }
 
 internal fun isNeverShared(context: Context, file: File): Boolean {
@@ -59,6 +88,7 @@ internal fun isNeverShared(context: Context, file: File): Boolean {
 }
 
 internal val NEVER_SHARED_DIRECTORIES = listOf(
+    // Every private/... place the code names (NeverSharedArchitectureTest).
     "futacha/cookies",
     "futacha/private/cookies",
     "futacha/history_store",
@@ -69,6 +99,16 @@ internal val NEVER_SHARED_DIRECTORIES = listOf(
     "futacha/compat_drawing_recovery",
     "futacha/zip-staging",
     "futacha/zip-resume",
+    "futacha/history_tombstones.json.unreadable",
+    "futacha/history_other_mode_opens.json",
+    "futacha/history_other_mode_opens.json.backup",
+    "futacha/history_other_mode_opens.json.unreadable",
+    "futacha/futaber_favorites",
+    "futacha/futaber_pasteboard",
+    "futacha/futaber_wallpaper",
+    "futacha/futaber_mht_cache",
+    "futacha/futaber_mht_tab_media",
+    "futacha/compat_font",
 )
 
 internal val NEVER_SHARED_NAME_PREFIXES = listOf("futacha/history_refresh_cursor", "futacha/aimoge_refresh_cursor")

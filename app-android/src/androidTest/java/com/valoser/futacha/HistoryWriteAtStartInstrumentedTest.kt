@@ -44,12 +44,12 @@ class HistoryWriteAtStartInstrumentedTest {
         Log.i("HistoryWriteAtStart", "firstRead=${firstRead}ms entries=${saved.size}")
         try {
             repeat(5) { round ->
-                val alone = millis { store.prependOrReplaceHistoryEntry(entry(2_000_000L + round * 2)) }
+                val alone = millis { entry(2_000_000L + round * 2).let { e -> store.prependOrReplaceHistoryEntry(e, store.askHistoryOpen(e.threadId, e.boardId, e.boardUrl)) } }
                 val compat = AndroidCompatibilityStore(context)
                 try {
                     val repair = async(Dispatchers.IO) { millis { compat.initialize() } }
                     HistoryRowWrites.nanos.set(0)
-                    val during = millis { store.prependOrReplaceHistoryEntry(entry(2_000_001L + round * 2)) }
+                    val during = millis { entry(2_000_001L + round * 2).let { e -> store.prependOrReplaceHistoryEntry(e, store.askHistoryOpen(e.threadId, e.boardId, e.boardUrl)) } }
                     Log.i(
                         "HistoryWriteAtStart",
                         "round=${round + 1} alone=${alone}ms duringRepair=${during}ms transaction=${HistoryRowWrites.nanos.get() / 1_000_000}ms repair=${repair.await()}ms",

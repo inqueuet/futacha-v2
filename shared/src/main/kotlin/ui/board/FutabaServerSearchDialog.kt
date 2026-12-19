@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +21,7 @@ import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.util.searchWordEdit
 
 /** Replaced in tests; the real one reads あいもげ's `/search` with its own Cookie-less client. */
 internal var aimogePostSearcher: suspend (slug: String, query: String) -> List<AimogePostSearchRow> =
@@ -43,7 +45,7 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
                 results = aimogeSlug?.let { slug ->
                     kotlinx.coroutines.withTimeout(20_000) { aimogePostSearcher(slug, query) }.map { row ->
                         FutabaServerSearchResult(
-                            CatalogItem(id = row.threadId, title = row.text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty().take(100),
+                            CatalogItem(id = row.threadId, title = row.text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty().cutText(100),
                                 threadUrl = row.threadUrl, thumbnailUrl = row.thumbnailUrl, fullImageUrl = null, replyCount = 0),
                             row.seq?.toString().orEmpty(), row.text, ""
                         )
@@ -60,9 +62,9 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
         AlertDialog(onDismissRequest = onDismiss, title = { Text(if (aimogeSlug != null) "あいもげのレス検索" else "ふたばのレス検索") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (aimogeSlug != null) "この板の今あるスレのレス本文を検索します（最大100件）" else "この板のレス本文を検索します")
-                OutlinedTextField(query, { query = it.take(maxChars) }, label = { Text("検索語") }, singleLine = true,
+                OutlinedTextField(query, { query = searchWordEdit(it, maxChars) }, label = { Text("検索語") }, singleLine = true,
                     enabled = !loading, modifier = Modifier.fillMaxWidth().testTag("futaba-server-search-query"))
-                TextButton(onClick = ::search, enabled = query.isNotBlank() && !loading,
+                TextButton(onClick = { search() }, enabled = query.isNotBlank() && !loading,
                     modifier = Modifier.testTag("futaba-server-search-submit")) { Text("検索") }
                 if (loading) CircularProgressIndicator(Modifier.size(24.dp))
                 error?.let { Text(it) }

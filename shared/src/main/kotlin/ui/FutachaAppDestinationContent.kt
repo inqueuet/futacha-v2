@@ -159,14 +159,22 @@ internal fun FutachaThreadDestination(
     aiCommand: FutachaAiCommand? = null,
     onAiCommandConsumed: (FutachaAiCommand) -> Unit = {}
 ) {
+    // Asked as the thread's screen appears (the person's open), not once the write below begins: a deletion made in
+    // between wins over the write.
+    val visitRequest = remember(props.threadId, props.board.id) {
+        requireNotNull(props.dependencies.stateStore)
+            .askHistoryOpen(props.threadId, props.board.id, props.historyContext.threadUrl)
+    }
     LaunchedEffect(props.threadId, props.board.id) {
-        recordFutachaVisitedThread(
+        // Whether it was written is the store's to tell (lastStorageError); the screen shows the thread either way.
+        val _ = recordFutachaVisitedThread(
             stateStore = requireNotNull(props.dependencies.stateStore),
             history = props.screenContract.history,
             threadId = props.threadId,
             board = props.board,
             context = props.historyContext,
-            currentTimeMillis = Clock.System.now().toEpochMilliseconds()
+            currentTimeMillis = Clock.System.now().toEpochMilliseconds(),
+            request = visitRequest
         )
     }
 

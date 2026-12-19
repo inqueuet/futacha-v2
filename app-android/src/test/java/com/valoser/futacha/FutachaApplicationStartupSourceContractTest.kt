@@ -13,7 +13,10 @@ class FutachaApplicationStartupSourceContractTest {
     // Audit 69: the version was read twice, and the posting approval was set up in the light AI process as well.
     @Test
     fun theLightAiProcessReadsTheVersionOnceAndSetsUpNoPostingApproval() {
-        assertEquals(1, Regex("""getPackageInfo\(""").findAll(onCreate).count())
+        // Since a later re-audit the version is the build's constant: PackageManager is not asked at all (it was on
+        // the main thread at every start), and the constant is read once.
+        assertEquals(0, Regex("""getPackageInfo\(""").findAll(onCreate).count())
+        assertEquals(1, Regex("""BuildConfig\.VERSION_NAME""").findAll(onCreate).count())
         val lightReturn = onCreate.indexOf("if (isLightweightWorkerProcess())")
         val approval = onCreate.indexOf("installAndroidAimogeAuth(")
         assertTrue("the light-process return was not found", lightReturn >= 0)

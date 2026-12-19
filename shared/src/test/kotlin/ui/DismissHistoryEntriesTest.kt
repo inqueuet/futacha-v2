@@ -67,8 +67,8 @@ open class DismissHistoryEntriesTest {
             rows.forEach { compat.recordHistoryVisit(it.toCompatHistoryEntry()!!) }
             store.addSelfPostIdentifier(threadId = "1", identifier = "10", boardId = "img")
             store.addSelfPostIdentifier(threadId = "3", identifier = "30", boardId = "img")
-            repository.addThreadToIndex(saved(1)).getOrThrow()
-            repository.addThreadToIndex(saved(3)).getOrThrow()
+            repository.addThreadToIndex(saved(1), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+            repository.addThreadToIndex(saved(3), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
             dismissHistoryEntries(
                 stateStore = store,

@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_TAB_SELECTOR_SCALE_KEY
+import com.valoser.futacha.shared.ui.TabStripScale
+import com.valoser.futacha.shared.classic.probeVanishedThreadsGone
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -55,7 +59,7 @@ internal val LocalFutachaCatalogSourceTitleLimit = compositionLocalOf<Int?> { nu
 
 /** [display] cut to [limit] when it is the catalog's own title (a head-metadata title was never cut). */
 internal fun futachaCatalogSourceTitle(display: String, item: CatalogItem, limit: Int?): String =
-    if (limit != null && display == item.title) display.take(limit) else display
+    if (limit != null && display == item.title) display.cutText(limit) else display
 
 internal val LocalFutachaCatalogReplyIndicators = compositionLocalOf<Map<String, ClassicCatalogReplyIndicator>> { emptyMap() }
 
@@ -77,7 +81,7 @@ internal fun futachaCatalogLongPressAction(setting: String?): FutachaCatalogLong
 internal suspend fun registerFutachaCatalogNgThread(store: ClassicStore, boardKey: String, item: CatalogItem) {
     val value = item.threadUrl
     check(store.upsertNgRule(ClassicNgRule(classicNgRuleId(ClassicNgKind.CATALOG_REFUSE, boardKey, value),
-        ClassicNgKind.CATALOG_REFUSE, boardKey, value, Clock.System.now().toEpochMilliseconds(), memo = item.title.orEmpty().take(300))))
+        ClassicNgKind.CATALOG_REFUSE, boardKey, value, Clock.System.now().toEpochMilliseconds(), memo = item.title.orEmpty().cutText(300))))
 }
 
 internal suspend fun addFutachaCatalogTab(store: ClassicStore, board: BoardSummary, boardKey: String, item: CatalogItem,
@@ -184,11 +188,15 @@ internal fun FutachaCatalogFeatureHost(
                 }
                 // Generations seen in this session come first; the disk copy may
                 // not yet contain the newest one while its save is still running.
+                // Compared off the main thread: each generation is up to thousands of items (2026-12-15).
                 val latestItems = latest?.content?.items
-                previous = (previous + stored)
-                    .filter { it.content.items != latestItems }
-                    .distinctBy { it.content.items }
-                    .take(4)
+                val seen = previous
+                previous = withContext(AppDispatchers.parsing) {
+                    (seen + stored)
+                        .filter { it.content.items != latestItems }
+                        .distinctBy { it.content.items }
+                        .take(4)
+                }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { message = "カタログ履歴を読み込めませんでした" }
@@ -214,27 +222,18 @@ internal fun FutachaCatalogFeatureHost(
             try {
                 val now = Clock.System.now().toEpochMilliseconds()
                 mode.sharedCatalogSort()?.let { sort ->
-                    val stored = features.store.loadCatalogSnapshot(boardKey, sort)
-                    replyDeltas = buildCompatCatalogReplyDeltas(success.content.items, stored?.items.orEmpty())
                     val trackDropped = futabaBoard && features.value("catalog", "catalogFindThreadDeleted") == "ON"
                     val requestedCount = features.intValue("catalog", "catalogThreadSize", 100..3000) ?: 300
-                    val activeDropped = if (trackDropped && stored != null) {
-                        val candidates = diffCompatCatalogGenerations(success.content.items, stored.items, requestedCount, true).vanishedWithin.take(64)
-                        // Keep what was confirmed before a timeout; threads left
-                        // unprobed are unknown, so they are not recorded as deleted.
-                        val confirmedAlive = mutableSetOf<String>()
-                        var probed = 0
-                        withTimeoutOrNull(5_000) {
-                            candidates.forEach {
-                                if (repository.probeThreadExists(it.threadUrl)) confirmedAlive.add(it.id)
-                                probed += 1
-                            }
-                        }
-                        confirmedAlive + candidates.drop(probed).map { it.id }
-                    } else emptySet()
-                    if (withContext(AppDispatchers.parsing) { stored?.items != success.content.items }) features.store.saveCatalogSnapshot(
-                        ClassicCatalogSnapshot(boardKey, sort, now, now, success.content.items),
-                        trackDropped = trackDropped, requestedThreadCount = requestedCount, activeDroppedThreadIds = activeDropped)
+                    // Only threads a probe found gone are recorded as deleted: one past the 64th, past the 5 s, or whose
+                    // probe told nothing (a failure, a busy server) is not.
+                    val tracking = if (!trackDropped) null else FutachaDroppedTracking(requestedCount) { vanished ->
+                        probeVanishedThreadsGone(vanished, maxProbes = 64, totalTimeoutMillis = 5_000) { repository.probeThread(it.threadUrl) }
+                    }
+                    when (saveFutachaCatalogGeneration(features.store, boardKey, sort, success.content.items, now, tracking) { replyDeltas = it }) {
+                        is FutachaCatalogGeneration.Saved, FutachaCatalogGeneration.Same -> Unit
+                        // Another screen kept saving its catalog: the history keeps that one, and this screen its own list.
+                        FutachaCatalogGeneration.Superseded -> Unit
+                    }
                     dropped = features.store.loadDroppedCatalogItems(boardKey)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -325,15 +324,16 @@ internal fun FutachaCatalogFeatureHost(
             value = emptyMap()
             return@produceState
         }
-        val candidates = items.take(256).mapNotNull { item -> com.valoser.futacha.shared.ui.toshiaki.toshiakiCatalogPhashRequestUrl(item)?.let { item.id to it } }
-        val stored = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
-            features.store.loadImagePhashes(candidates.map { classicImagePhashCachePreferenceKey(it.second) })
-        }.getOrDefault(emptyMap())
-        val cached = candidates.mapNotNull { (id, url) ->
-            stored[classicImagePhashCachePreferenceKey(url)]?.takeIf(::isValidCompatImagePhash)?.let { id to it }
-        }.toMap()
+        // Known hashes for every picture; the 256 fetches are only for the unknown ones.
+        val candidates = withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+            items.mapNotNull { item -> com.valoser.futacha.shared.ui.toshiaki.toshiakiCatalogPhashRequestUrl(item)?.let { item.id to it } }
+        }
+        val lookups = com.valoser.futacha.shared.ui.toshiaki.lookUpImagePhashes(
+            candidates, com.valoser.futacha.shared.ui.toshiaki.storedImagePhashReader(features.store, "FutachaCatalog")
+        )
+        val cached = lookups.known
         value = cached
-        val missing = candidates.filterNot { it.first in cached }
+        val missing = lookups.toFetch
         if (missing.isEmpty()) return@produceState
         val computed = mutableMapOf<String, String>()
         try {
@@ -387,6 +387,7 @@ internal fun FutachaCatalogFeatureHost(
     val strip: (@Composable () -> Unit)? = if (!stripVisible) null else ({
         ToshiakiTabSelector(tabs, null, false, { tab -> onOpenHistoryThread(tab.toFutachaHistoryEntry()) },
             { tab -> action { features.store.closeTabs(setOf(tab.key), Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue)?.let(features.onTabsClosed) } },
+            scale = TabStripScale.of(features.value("design", TOSHIAKI_TAB_SELECTOR_SCALE_KEY)),
             onCheckUpdates = { action { refreshCompatTabsInBackground(features.store, repository, maxTabs = 100) } }, onReload = onRefresh,
             longTapAction = features.displayValue("control", "controlTabSelectorLongTap") ?: "選択メニュー")
     })
@@ -486,11 +487,17 @@ internal fun FutachaCatalogFeatureHost(
                 val store = features.appStateStore ?: return@TextButton
                 val word = titleNgText
                 scope.launch {
-                    val current = store.catalogNgWords.first()
-                    when (val result = futachaAddCatalogNgWord(current, word)) {
+                    // Decided on the stored list and written in one step: a word another screen added meanwhile stays.
+                    val result = store.decideCatalogNgWords { current ->
+                        when (val decided = futachaAddCatalogNgWord(current, word)) {
+                            is FutachaTitleNgResult.Added -> decided.words to decided
+                            is FutachaTitleNgResult.Rejected -> null to decided
+                        }
+                    }
+                    when (result) {
+                        null -> titleNgError = "NGワードを読み込めないため、登録できませんでした"
                         is FutachaTitleNgResult.Rejected -> titleNgError = result.reason
                         is FutachaTitleNgResult.Added -> {
-                            store.setCatalogNgWords(result.words)
                             titleNgItem = null
                             features.notify("NGワード「${word.trim()}」を登録しました")
                         }

@@ -3,10 +3,9 @@
 package com.valoser.futacha.compat
 
 import com.valoser.futacha.shared.mode.ExperienceProfile
-import com.valoser.futacha.shared.mode.ModeSwitchJournal
 import com.valoser.futacha.shared.mode.ModeSwitchPhase
-import com.valoser.futacha.shared.mode.ModeSwitchRollbackStore
 import com.valoser.futacha.shared.mode.recoverInterruptedModeSwitch
+import com.valoser.futacha.shared.mode.ModeSwitchRollback
 import com.valoser.futacha.shared.mode.rollBackFailedModeSwitch
 import com.valoser.futacha.shared.model.AppIconVariant
 import kotlinx.coroutines.Dispatchers
@@ -53,10 +52,13 @@ class AndroidModeSwitchCoordinator(
             withContext(Dispatchers.IO) {
                 profileStore.savePreferredFutachaIcon(preferredFutachaIcon)
             }
+            // The generation the switch began, once known: the rollback starts past it.
+            var begun: Long? = null
             try {
                 var journal = withContext(Dispatchers.IO) {
                     profileStore.beginSwitchWithCommitBarrier(current, target)
                 }
+                begun = journal.generation
                 quiesceOldProfile()
                 journal = withContext(Dispatchers.IO) {
                     profileStore.advanceSwitch(journal, ModeSwitchPhase.OLD_PROFILE_QUIESCED)
@@ -80,7 +82,7 @@ class AndroidModeSwitchCoordinator(
             } catch (failure: Throwable) {
                 // Includes cancellation: an abandoned journal blocks every commit
                 // gate for the rest of the process.
-                rollBackFailedSwitchLocked(current, failure, reconcileAliases)
+                rollBackFailedSwitchLocked(current, target, begun, failure, reconcileAliases)
                 throw failure
             }
         })
@@ -101,30 +103,31 @@ class AndroidModeSwitchCoordinator(
     }
 
     // Gemini 12-07 r2 R2-M08: a switch that left the aliases (H-09) leaves them in its rollback and recovery too.
-    private suspend fun rollBackFailedSwitchLocked(origin: ExperienceProfile, failure: Throwable, reconcileAliases: Boolean = true) {
-        try {
-            withContext(NonCancellable + Dispatchers.IO) {
-                rollBackFailedModeSwitch(rollbackStore, origin) {
-                    if (reconcileAliases) aliasReconciler.reconcile(origin, profileStore.readPreferredFutachaIcon())
-                }
+    /**
+     * Undoes a failed switch to [target] back to [origin]. Only a rollback that wrote [origin] back says so; one left
+     * pending is recorded on [failure] as suppressed, which the screen reads as "restart the app"
+     * ([com.valoser.futacha.shared.mode.modeSwitchFailureMessage]).
+     */
+    private suspend fun rollBackFailedSwitchLocked(
+        origin: ExperienceProfile,
+        target: ExperienceProfile,
+        begunGeneration: Long?,
+        failure: Throwable,
+        reconcileAliases: Boolean = true,
+    ) {
+        val outcome = withContext(NonCancellable + Dispatchers.IO) {
+            rollBackFailedModeSwitch(rollbackStore, origin, target, begunGeneration) {
+                if (reconcileAliases) aliasReconciler.reconcile(origin, profileStore.readPreferredFutachaIcon())
             }
-        } catch (rollbackFailure: Throwable) {
+        }
+        when (outcome) {
+            is ModeSwitchRollback.RolledBack -> Unit
             // The journal stays; the next launch recovers it before showing UI.
-            failure.addSuppressed(rollbackFailure)
+            is ModeSwitchRollback.Pending -> failure.addSuppressed(outcome.cause)
         }
     }
 
-    private val rollbackStore = object : ModeSwitchRollbackStore {
-        override suspend fun readJournal() = profileStore.readJournal()
-        override suspend fun readGeneration() = profileStore.readGeneration()
-        override suspend fun writeJournal(journal: ModeSwitchJournal) {
-            profileStore.advanceSwitch(journal, journal.phase)
-        }
-        override suspend fun persistProfile(journal: ModeSwitchJournal) {
-            profileStore.persistRequestedProfileWithCommitBarrier(journal)
-        }
-        override suspend fun clearJournal(journal: ModeSwitchJournal) = profileStore.completeSwitch(journal)
-    }
+    private val rollbackStore = profileStore.asRollbackStore()
 
     private suspend fun recoverIncompleteSwitchLocked(reconcileAliases: Boolean = true): ExperienceProfile {
         var journal = withContext(Dispatchers.IO) { profileStore.readJournal() }

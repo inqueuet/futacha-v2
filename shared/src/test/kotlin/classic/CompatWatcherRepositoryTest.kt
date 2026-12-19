@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.repo.BoardRepository
 import java.lang.reflect.Proxy
@@ -16,7 +17,7 @@ class CompatWatcherRepositoryTest {
     private fun match(id: Int = 1, now: Long = 100) = ClassicWatchMatch(
         ClassicHistoryEntry("https://may.2chan.net/b/res/$id.htm", "https://may.2chan.net/b/res/$id.htm",
             board.key, board.name, "$id", "猫 $id", replyCount = id, contentUpdatedAtEpochMillis = now),
-        isNew = false, keyword = "猫"
+        isNew = false, words = listOf("猫")
     )
 
     private class Fixture(boards: List<ClassicBoard> = emptyList()) {
@@ -61,7 +62,7 @@ class CompatWatcherRepositoryTest {
         assertEquals(listOf("猫", "犬"), classicWatchWordsForBoard(f.preferences.value, "any"))
         val rules = listOf(ClassicWatchRule("犬", "other"), ClassicWatchRule("猫", board.key), ClassicWatchRule("無効", enabled = false))
         ClassicWatcherRepository(f.store).saveRules(rules)
-        assertEquals(rules, classicWatchRules(f.preferences.value))
+        assertEquals(rules, watchRulesToShow(f.preferences.value))
         assertEquals(listOf("猫"), classicWatchWordsForBoard(f.preferences.value, board.key))
         assertEquals(listOf("犬"), classicWatchWordsForBoard(f.preferences.value, "other"))
         ClassicWatcherRepository(f.store).saveRules(emptyList())
@@ -81,7 +82,7 @@ class CompatWatcherRepositoryTest {
         val rules = listOf(ClassicWatchRule("猫", board.key, false), ClassicWatchRule("犬"))
         ClassicWatcherRepository(f.store).saveRules(rules)
         val backup = ClassicSettingsBackup(exportedAtEpochMillis = 100, preferences = f.preferences.value)
-        assertEquals(rules, classicWatchRules(decodeCompatWatchNgBackup(encodeCompatWatchNgBackup(backup)).preferences))
+        assertEquals(rules, watchRulesToShow(decodeCompatWatchNgBackup(encodeCompatWatchNgBackup(backup)).preferences))
         assertFalse(CLASSIC_WATCH_RULES_KEY in backup.settingsOnly().preferences)
         assertTrue(CLASSIC_WATCH_RULES_KEY in backup.watchAndNgOnly().preferences)
     }
@@ -96,9 +97,9 @@ class CompatWatcherRepositoryTest {
         assertEquals(200L, r.load(200).single().history.contentUpdatedAtEpochMillis)
         assertEquals("猫", r.load(200).single().keyword)
         r.record(match(2, 201))
-        r.delete(match().history.canonicalUrl)
+        r.deleteShown(match().history.canonicalUrl, shownAt = 202)
         assertEquals("2", r.load(202).single().history.threadNo)
-        r.deleteAll()
+        r.deleteEveryShown(shownAt = 202)
         assertTrue(r.load(202).isEmpty())
         assertEquals(listOf(match().history), f.history.value)
     }
@@ -112,12 +113,12 @@ class CompatWatcherRepositoryTest {
         fun url(id: Int) = match(id).history.canonicalUrl
         assertEquals(setOf(url(1), url(2)), r.recordAll(listOf(match(1, now), match(2, now))))
 
-        r.delete(url(1))
+        r.deleteShown(url(1), shownAt = now)
         assertEquals(emptySet(), r.recordAll(listOf(match(1, now + 1), match(2, now + 1))))
         assertEquals(listOf("2"), r.load(now + 1).map { it.history.threadNo })
         assertTrue(r.record(match(3, now + 2)))
 
-        r.deleteAll()
+        r.deleteEveryShown(shownAt = now + 2)
         assertEquals(emptySet(), r.recordAll(listOf(match(1, now + 3), match(2, now + 3), match(3, now + 3))))
         assertTrue(r.load(now + 3).isEmpty())
         assertTrue(r.record(match(4, now + 4)))
@@ -133,7 +134,7 @@ class CompatWatcherRepositoryTest {
             when (method.name) {
                 "getCatalogFetchSettings" -> com.valoser.futacha.shared.model.CatalogFetchSettings()
                 "getCatalog", "getCatalogWithSettings" -> catalog.toList()
-                "probeThreadGone" -> false
+                "probeThread" -> ThreadPresence.ALIVE
                 else -> error("Unexpected repository call: ${method.name}")
             }
         } as BoardRepository
@@ -142,7 +143,7 @@ class CompatWatcherRepositoryTest {
             checkExistence = false, checkWatchWords = true).newWatchMatches.map { it.history.threadNo }
 
         assertEquals(listOf("1"), patrol(now))
-        r.delete(match(1).history.canonicalUrl)
+        r.deleteShown(match(1).history.canonicalUrl, shownAt = now)
         assertEquals(emptyList(), patrol(now + 1))
         assertTrue(r.load(now + 1).isEmpty())
 
@@ -155,14 +156,14 @@ class CompatWatcherRepositoryTest {
         val r = ClassicWatcherRepository(Fixture().store)
         val url = match(1).history.canonicalUrl
         r.record(match(1, 100))
-        r.delete(url, now = 1_000)
+        r.deleteShown(url, shownAt = 1_000)
         assertFalse(r.record(match(1, 2_000)))
         // A word it was not deleted with (a keyword added since) is news: listed and notified again.
-        assertTrue(r.record(match(1, 2_000).copy(keyword = "猫 / 犬")))
+        assertTrue(r.record(match(1, 2_000).copy(words = listOf("猫", "犬"))))
         assertEquals(listOf("猫 / 犬" to 2_000L), r.load(2_000).map { it.keyword to it.insertedAtEpochMillis })
 
-        r.delete(url, now = 3_000)
-        assertFalse(r.record(match(1, 3_000 + CLASSIC_WATCH_RETENTION_MILLIS).copy(keyword = "犬")))
+        r.deleteShown(url, shownAt = 3_000)
+        assertFalse(r.record(match(1, 3_000 + CLASSIC_WATCH_RETENTION_MILLIS).copy(words = listOf("犬"))))
         assertTrue(r.load(3_000 + CLASSIC_WATCH_RETENTION_MILLIS).isEmpty())
         // Counted from the deletion, not from the first detection.
         assertTrue(r.record(match(1, 3_001 + CLASSIC_WATCH_RETENTION_MILLIS)))
@@ -171,14 +172,14 @@ class CompatWatcherRepositoryTest {
     @Test fun deletionRecordsGiveTheirSlotsToNewResultsBeforeAnyShownResult() = runBlocking {
         val r = ClassicWatcherRepository(Fixture().store)
         r.recordAll((0 until MAX_COMPAT_WATCH_RESULTS).map { match(it, 100L + it) })
-        (0 until 100).forEach { r.delete(match(it).history.canonicalUrl, now = 1_000) }
+        (0 until 100).forEach { r.deleteShown(match(it).history.canonicalUrl, shownAt = 1_000) }
         val added = (MAX_COMPAT_WATCH_RESULTS until MAX_COMPAT_WATCH_RESULTS + 100).map { match(it, 2_000) }
         assertEquals(100, r.recordAll(added).size)
         // The 400 results kept are all still listed, as when a deletion freed its slot.
         assertEquals((100 until MAX_COMPAT_WATCH_RESULTS + 100).map(Int::toString).toSet(),
             r.load(2_000).map { it.history.threadNo }.toSet())
 
-        r.deleteAll(now = 3_000)
+        r.deleteEveryShown(shownAt = 3_000)
         assertTrue(r.load(3_000).isEmpty())
         val fresh = (1_000 until 1_000 + MAX_COMPAT_WATCH_RESULTS).map { match(it, 4_000) }
         assertEquals(MAX_COMPAT_WATCH_RESULTS, r.recordAll(fresh).size)
@@ -191,14 +192,14 @@ class CompatWatcherRepositoryTest {
         val rules = listOf(ClassicWatchRule("猫", board.key), ClassicWatchRule("犬", enabled = false))
         r.saveRules(rules)
         r.recordAll(listOf(match(1, 100), match(2, 100)))
-        r.delete(match(1).history.canonicalUrl, now = 200)
-        r.deleteAll(now = 300)
+        r.deleteShown(match(1).history.canonicalUrl, shownAt = 200)
+        r.deleteEveryShown(shownAt = 300)
 
-        assertEquals(rules, classicWatchRules(f.preferences.value))
+        assertEquals(rules, watchRulesToShow(f.preferences.value))
         val backup = ClassicSettingsBackup(exportedAtEpochMillis = 400, preferences = f.preferences.value)
         assertTrue(backup.settingsOnly().preferences.keys.none { it.startsWith("compat.watcher.result.") })
         assertEquals(setOf(CLASSIC_WATCH_RULES_KEY), backup.watchAndNgOnly().preferences.keys)
-        assertEquals(rules, classicWatchRules(decodeCompatWatchNgBackup(encodeCompatWatchNgBackup(backup)).preferences))
+        assertEquals(rules, watchRulesToShow(decodeCompatWatchNgBackup(encodeCompatWatchNgBackup(backup)).preferences))
     }
 
     @Test fun expirationAndCapacityAreBounded() = runBlocking {
@@ -224,7 +225,7 @@ class CompatWatcherRepositoryTest {
         val fresh = r.load(101).first { it.history.threadNo == "1" }
         r.markGone(fresh)
         assertFalse(r.load(101).first { it.history.threadNo == "1" }.active)
-        r.delete(fresh.history.canonicalUrl)
+        r.deleteFound(fresh.found, now = 101)
         r.markGone(fresh)
         assertEquals(19, r.load(101).size)
     }
@@ -238,7 +239,7 @@ class CompatWatcherRepositoryTest {
             when (method.name) {
                 "getCatalogFetchSettings" -> com.valoser.futacha.shared.model.CatalogFetchSettings()
                 "getCatalog", "getCatalogWithSettings" -> listOf(CatalogItem("1", match().history.originalUrl, "猫のスレ", null, null, replyCount = 3))
-                "probeThreadGone" -> if ((args[0] as String).contains("/2.htm")) true else error("offline")
+                "probeThread" -> if ((args[0] as String).contains("/2.htm")) ThreadPresence.GONE else error("offline")
                 else -> error("Unexpected repository call: ${method.name}")
             }
         } as BoardRepository
@@ -301,7 +302,7 @@ class CompatWatcherRepositoryTest {
             when (method.name) {
                 "getCatalogFetchSettings" -> com.valoser.futacha.shared.model.CatalogFetchSettings()
                 "getCatalog", "getCatalogWithSettings" -> emptyList<CatalogItem>()
-                "probeThreadGone" -> false
+                "probeThread" -> ThreadPresence.ALIVE
                 else -> error("Unexpected repository call: ${method.name}")
             }
         } as BoardRepository
@@ -351,7 +352,7 @@ class CompatWatcherRepositoryTest {
                 when (method.name) {
                 "getCatalogFetchSettings" -> com.valoser.futacha.shared.model.CatalogFetchSettings()
                     "getCatalog", "getCatalogWithSettings" -> listOf(CatalogItem("7", "https://may.2chan.net/b/res/7.htm", "猫スレ", null, null, replyCount = 1))
-                    "probeThreadExists" -> true
+                    "probeThread" -> ThreadPresence.ALIVE
                     else -> error("Unexpected repository call: ${method.name}")
                 }
             } as BoardRepository

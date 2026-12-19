@@ -1,5 +1,13 @@
 package com.valoser.futacha.shared.state.classicstore
 
+import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.classic.CatalogDroppedTracking
+import com.valoser.futacha.shared.classic.CatalogSaveAfterRead
+import com.valoser.futacha.shared.classic.CatalogSnapshotSave
+import com.valoser.futacha.shared.classic.SharedThreadSnapshotSave
+import com.valoser.futacha.shared.classic.TabReplyCount
+import com.valoser.futacha.shared.classic.TabUpdate
+import com.valoser.futacha.shared.classic.ThreadSnapshotSave
 import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 import android.content.ContentValues
 import android.content.Context
@@ -24,7 +32,13 @@ import com.valoser.futacha.shared.classic.isCompatImagePhashCacheKey
 import com.valoser.futacha.shared.classic.pinnedTo
 import com.valoser.futacha.shared.classic.ClassicCatalogReplyCountUpdate
 import com.valoser.futacha.shared.classic.ClosedCompatTab
+import com.valoser.futacha.shared.classic.mirrorFingerprint
+import com.valoser.futacha.shared.classic.CLASSIC_CATALOG_LAST_FETCH_COUNT_PREFERENCE_PREFIX
+import com.valoser.futacha.shared.classic.CLASSIC_OWN_POST_PREFERENCE_PREFIX
+import com.valoser.futacha.shared.classic.classicDroppedReferencePreferenceDeletions
+import com.valoser.futacha.shared.classic.classicReferencedOwnPostTabKeys
 import com.valoser.futacha.shared.classic.ClosedTabBatch
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
 import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_MAX_ROWS
 import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_MAINTENANCE_BATCH_ROWS
 import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_MAINTENANCE_START_ROWS
@@ -37,6 +51,7 @@ import com.valoser.futacha.shared.classic.ArchiveReportEnqueueResult
 import com.valoser.futacha.shared.classic.ArchiveReportOutboxBatch
 import com.valoser.futacha.shared.classic.ArchiveReportOutboxStats
 import com.valoser.futacha.shared.classic.ArchiveReportPayload
+import com.valoser.futacha.shared.classic.ArchiveReportTicket
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.classic.ClassicBuildDraft
 import com.valoser.futacha.shared.classic.ClassicCatalogLayout
@@ -66,7 +81,8 @@ import com.valoser.futacha.shared.classic.ClassicSettingsBackup
 import com.valoser.futacha.shared.classic.ClassicSettingsBackupImportReport
 import com.valoser.futacha.shared.classic.ClassicToolbarBackup
 import com.valoser.futacha.shared.classic.ClassicToolbarBackupItem
-import com.valoser.futacha.shared.classic.CLASSIC_THREAD_CACHE_PREFERENCE_KEY
+import com.valoser.futacha.shared.classic.THREAD_CACHE_LIMIT_KEYS
+import com.valoser.futacha.shared.classic.threadCacheLimitBytes
 import com.valoser.futacha.shared.classic.MAX_COMPAT_THREAD_SNAPSHOT_POSTS
 import com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_KEY_CHARS
 import com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS
@@ -407,7 +423,7 @@ class AndroidCompatibilityStore(
         mutex.withLock {
             if (closed) throw CancellationException("Compatibility store is closed")
             if (!com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.isDue(directory, nowMillis)) return@withLock null
-            com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopiesLock {
+            com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopies {
                 com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.copy(
                     opened.writeSql(), directory, nowMillis,
                     checkpoint = { com.valoser.futacha.shared.state.room.compat.CompatDatabases.backupCheckpointForTest(it) },
@@ -473,7 +489,8 @@ class AndroidCompatibilityStore(
             tombstoneAt = { url ->
                 com.valoser.futacha.shared.classic.classicHistoryDeletedAt(
                     db.historyTombstoneAt(url),
-                    db.historyTombstoneAt(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER)
+                    db.historyTombstoneAt(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER),
+                    db.hasHistoryTombstone(com.valoser.futacha.shared.classic.classicHistoryKeptKey(url)),
                 )
             },
             historyLimit = HISTORY_LIMIT_TRIGGER,
@@ -539,6 +556,7 @@ class AndroidCompatibilityStore(
         }
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteBoard(boardKey: String) {
         mutateThenCleanup(
             refresh = setOf(
@@ -680,15 +698,14 @@ class AndroidCompatibilityStore(
         )
     }
 
-    @IgnorableReturnValue // false only means the tab is gone (closed meanwhile); a failure throws
     override suspend fun updateTabIfPresent(
         tabKey: String,
         transform: (ClassicTab) -> ClassicTab?
-    ): Boolean = mutate(refresh = setOf(ClassicObservableState.TABS)) { db ->
-        val current = db.readTab(tabKey) ?: return@mutate false
-        val next = transform(current)?.pinnedTo(current) ?: return@mutate false
+    ): TabUpdate = mutate(refresh = setOf(ClassicObservableState.TABS)) { db ->
+        val current = db.readTab(tabKey) ?: return@mutate TabUpdate.Gone
+        val next = transform(current)?.pinnedTo(current)?.takeIf { it != current } ?: return@mutate TabUpdate.Unchanged
         db.upsertTab(next)
-        true
+        TabUpdate.Written
     }
 
     override suspend fun selectTab(tabKey: String?) = mutate(
@@ -730,7 +747,9 @@ class AndroidCompatibilityStore(
             val currentTabs = db.readTabs()
             val views = db.readAllTabViews().groupBy(ClassicSharedTabView::tabKey)
             val closed = currentTabs.mapIndexedNotNull { index, tab ->
-                if (tab.key !in tabKeys) null else ClosedCompatTab(tab = tab, originalIndex = index, views = views[tab.key].orEmpty())
+                // The draft goes into the record (the row cascades with the tab), so the undo brings it back.
+                if (tab.key !in tabKeys) null
+                else ClosedCompatTab(tab = tab, originalIndex = index, draft = db.readDraft(tab.key), views = views[tab.key].orEmpty())
             }
             if (closed.isEmpty()) {
                 return@mutateThenCleanup AttachmentCleanupMutation<ClosedTabBatch?>(null)
@@ -738,7 +757,7 @@ class AndroidCompatibilityStore(
             observation = nextClosedBatchObservation()
             val previousBatches = db.readClosedBatches()
             val closedDraftAttachments = closed.mapNotNullTo(mutableSetOf()) { db.readDraft(it.tab.key)?.attachmentUri }
-            closed.forEach { db.deleteTabAndRetainSnapshot(it.tab.key) }
+            closed.forEach { db.deleteTabAndRetainSnapshot(it.tab.key, TabDraftFate.KeptInClosedRecord(it)) }
             val workspace = db.readWorkspace()
             val remaining = db.readTabs()
             val selected = workspace.activeTabKey?.takeIf { key -> remaining.any { it.key == key } }
@@ -856,7 +875,15 @@ class AndroidCompatibilityStore(
         refresh = setOf(ClassicObservableState.HISTORY)
     ) { db ->
         if (db.hasHistoryTombstone(entry.canonicalUrl)) return@mutate
+        // A write of a visit before the clear of everything (begun before it) does not make the row again, whether or not
+        // the clear's mark for that address is still kept: the clear's own mark decides.
+        val deletedAt = com.valoser.futacha.shared.classic.classicHistoryDeletedAt(
+            null,
+            db.historyTombstoneAt(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER),
+            db.hasHistoryTombstone(com.valoser.futacha.shared.classic.classicHistoryKeptKey(entry.canonicalUrl)),
+        )
         val current = db.readHistory().firstOrNull { it.canonicalUrl == entry.canonicalUrl }
+        if (current == null && deletedAt != null && entry.lastVisitedEpochMillis <= deletedAt) return@mutate
         db.upsertHistory(mergeCompatHistoryEntry(entry, current))
         db.trimHistory()
     }
@@ -916,6 +943,7 @@ class AndroidCompatibilityStore(
         db.trimHistory()
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteHistory(canonicalUrl: String) = mutate(
         refresh = setOf(ClassicObservableState.HISTORY)
     ) { db ->
@@ -924,6 +952,7 @@ class AndroidCompatibilityStore(
         db.trimHistoryTombstones()
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteHistories(canonicalUrls: Collection<String>) {
         if (canonicalUrls.isEmpty()) return
         mutate(refresh = setOf(ClassicObservableState.HISTORY)) { db ->
@@ -943,11 +972,13 @@ class AndroidCompatibilityStore(
     override suspend fun forgetHistoryTombstones(canonicalUrls: Collection<String>) {
         if (canonicalUrls.isEmpty()) return
         mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
-            canonicalUrls.distinct().forEach { canonicalUrl -> db.deleteHistoryTombstone(canonicalUrl) }
-            db.deleteHistoryTombstone(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER)
+            // Each reopened row alone is excepted from the last clear; the clear's time stays for every other row.
+            canonicalUrls.distinct().forEach { canonicalUrl -> db.keepHistoryRowFromClear(canonicalUrl) }
+            db.trimHistoryTombstones()
         }
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun clearHistory() {
         mutate(
             refresh = setOf(ClassicObservableState.HISTORY)
@@ -956,6 +987,8 @@ class AndroidCompatibilityStore(
                 .distinct()
                 .forEach { canonicalUrl -> db.putHistoryTombstone(canonicalUrl) }
             db.putHistoryTombstone(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER)
+            // The exceptions were from the clear before; this one has none.
+            db.deleteHistoryTombstonesStartingWith(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_KEPT_PREFIX)
             db.deleteAllHistoryRows()
             db.trimHistoryTombstones()
         }
@@ -971,9 +1004,46 @@ class AndroidCompatibilityStore(
 
     override suspend fun loadDraft(tabKey: String): ClassicReplyDraft? = read { it.readDraft(tabKey) }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteDraft(tabKey: String) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
-        db.delete("compat_reply_draft", "tab_key=?", arrayOf(tabKey))
+        db.removeDraftRow(tabKey)
         Unit
+    }
+
+    override suspend fun mirrorModeDrafts(
+        profile: String,
+        drafts: Map<String, com.valoser.futacha.shared.classic.ModeDraftText?>,
+        complete: Boolean,
+        claims: List<com.valoser.futacha.shared.classic.DraftMirrorClaim>
+    ) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+        val prefix = "$DRAFT_MIRROR_KEY_PREFIX$profile:"
+        val records = db.query("compat_metadata", arrayOf("key", "value"), "key GLOB ?", arrayOf("$prefix*"), null, null, null).use { cursor ->
+            buildMap {
+                while (cursor.moveToNext()) {
+                    com.valoser.futacha.shared.classic.DraftMirrorRecord.decode(cursor.getString(1))?.let { put(cursor.getString(0).removePrefix(prefix), it) }
+                }
+            }
+        }.toMutableMap()
+        claims.forEach { claim ->
+            // Taken over only while the row is still the one the writing opened with.
+            if (db.readDraft(claim.tabKey) == claim.seen) {
+                records[claim.tabKey] = com.valoser.futacha.shared.classic.DraftMirrorRecord(claim.seen.mirrorFingerprint(), Long.MIN_VALUE)
+                db.putMetadata(prefix + claim.tabKey, records.getValue(claim.tabKey).encode())
+            }
+        }
+        val keys = LinkedHashSet(drafts.keys).apply { if (complete) addAll(records.keys) }
+        keys.forEach { tabKey ->
+            val step = com.valoser.futacha.shared.classic.classicDraftMirrorStep(
+                tabKey, db.readDraft(tabKey), records[tabKey], drafts[tabKey], db.tabRowExistsForDraft(tabKey)
+            )
+            when (step) {
+                is com.valoser.futacha.shared.classic.DraftMirrorStep.Write -> db.upsertDraft(step.row)
+                com.valoser.futacha.shared.classic.DraftMirrorStep.Remove -> db.removeDraftRow(tabKey)
+                is com.valoser.futacha.shared.classic.DraftMirrorStep.Keep -> Unit
+            }
+            val record = step.record
+            if (record == null) db.delete("compat_metadata", "key=?", arrayOf(prefix + tabKey)) else db.putMetadata(prefix + tabKey, record.encode())
+        }
     }
 
     override suspend fun saveBuildDraft(draft: ClassicBuildDraft) = mutate(
@@ -982,18 +1052,18 @@ class AndroidCompatibilityStore(
 
     override suspend fun loadBuildDraft(boardKey: String): ClassicBuildDraft? = read { it.readBuildDraft(boardKey) }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteBuildDraft(boardKey: String) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
         db.delete("compat_build_draft", "board_key=?", arrayOf(boardKey))
         Unit
     }
 
-    @IgnorableReturnValue // false only means a newer copy is already stored; a failure throws
-    override suspend fun saveThreadSnapshot(snapshot: ClassicThreadSnapshot): Boolean = mutate(
+    override suspend fun saveThreadSnapshot(snapshot: ClassicThreadSnapshot, replyCount: TabReplyCount): ThreadSnapshotSave = mutate(
         refresh = setOf(ClassicObservableState.TABS)
     ) { db ->
         validateThreadSnapshot(snapshot)
-        val saved = db.writeThreadSnapshot(snapshot, rejectStale = true)
-        if (saved) db.enforceThreadSnapshotQuota()
+        val saved = db.writeThreadSnapshot(snapshot, replyCount, rejectStale = true)
+        if (saved is ThreadSnapshotSave.Saved) db.enforceThreadSnapshotQuota()
         saved
     }
 
@@ -1045,30 +1115,34 @@ class AndroidCompatibilityStore(
         else -> !isMostRecentlyAccessed || now < accessedAt
     }
 
-    @IgnorableReturnValue // false only means a newer copy is already stored; a failure throws
     override suspend fun saveSharedThreadSnapshot(
         canonicalUrl: String,
         originalUrl: String,
         boardName: String,
         title: String,
         thumbnailUrl: String?,
-        snapshot: ClassicThreadSnapshot
-    ): Boolean {
-        // The tabs read inside are published after the commit (audit 2026-12-08 S04-03): set inside the transaction, a
-        // commit that then failed (no space) left the screens on rows that were never written.
-        val (saved, tabsAfter) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
-            saveSharedThreadSnapshotLocked(db, canonicalUrl, snapshot)
+        snapshot: ClassicThreadSnapshot,
+        replyCount: TabReplyCount,
+    ): SharedThreadSnapshotSave {
+        // The tabs read inside are shown after the commit (audit 2026-12-08 S04-03): set inside the transaction, a
+        // commit that then failed (no space) left the screens on rows that were never written. They are shown under the
+        // lock, before the next write (2026-12-15): shown once the call returned, a late caller hid a newer write.
+        val (saved, _) = mutate(
+            refresh = NO_COMPAT_OBSERVABLE_STATES,
+            publishLocked = { (_, tabsAfter) -> tabsAfter?.let(::publishTabs) },
+        ) { db ->
+            saveSharedThreadSnapshotLocked(db, canonicalUrl, snapshot, replyCount)
         }
-        tabsAfter?.let { tabsState.value = it }
         return saved
     }
 
     private fun saveSharedThreadSnapshotLocked(
         db: ClassicSql,
         canonicalUrl: String,
-        snapshot: ClassicThreadSnapshot
-    ): Pair<Boolean, List<ClassicTab>?> {
-        val parsed = canonicalizeThreadUrl(canonicalUrl) ?: return false to null
+        snapshot: ClassicThreadSnapshot,
+        replyCount: TabReplyCount,
+    ): Pair<SharedThreadSnapshotSave, List<ClassicTab>?> {
+        val parsed = canonicalizeThreadUrl(canonicalUrl) ?: return SharedThreadSnapshotSave.Unusable to null
         val tabKey = compatTabKey(parsed.canonicalUrl)
         validateThreadSnapshot(snapshot)
         // Body cache writes are not visits. Keep compatibility tabs/history
@@ -1076,16 +1150,17 @@ class AndroidCompatibilityStore(
         val sharedSnapshot = snapshot.copy(tabKey = tabKey)
         val saved = db.writeThreadSnapshot(
             sharedSnapshot,
+            replyCount,
             rejectStale = true,
             allowMissingTab = true
         )
-        if (saved) {
+        if (saved is ThreadSnapshotSave.Saved) {
             db.enforceThreadSnapshotQuota()
             // An already open compatibility tab gets its reply count and
             // snapshot revision updated (and the quota may clear others'
             // revisions). Scroll-anchor writes no longer re-read every tab,
             // so publish the change (after the commit); StateFlow drops an equal list.
-            return true to db.readTabs()
+            return saved to db.readTabs()
         }
         return saved to null
     }
@@ -1094,6 +1169,8 @@ class AndroidCompatibilityStore(
         db.threadSnapshotCacheTotalBytes()
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @IgnorableReturnValue
     override suspend fun clearThreadSnapshotCache(): Long = mutate(
         refresh = setOf(ClassicObservableState.TABS)
     ) { db ->
@@ -1114,11 +1191,30 @@ class AndroidCompatibilityStore(
     // UI's top-level state and recomposed everything. Patch only the affected
     // tab and history entry in memory; every other element keeps its identity.
     override suspend fun updateScrollAnchor(tabKey: String, anchor: ScrollAnchor) {
-        // Which in-memory lists to patch is decided inside, the patch made after the commit (audit 2026-12-08 S04-03).
-        val (historyUrl, tabUpdated) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db -> updateScrollAnchorLocked(db, tabKey, anchor) }
+        // Which in-memory lists to patch is decided inside, the patch made after the commit (audit 2026-12-08 S04-03),
+        // under the lock (2026-12-15: patched once the call returned, a late caller put an older anchor over a newer one).
+        val _ = mutate(
+            refresh = NO_COMPAT_OBSERVABLE_STATES,
+            publishLocked = { (historyUrl, tabUpdated) -> publishScrollAnchor(tabKey, anchor, historyUrl, tabUpdated) },
+        ) { db -> updateScrollAnchorLocked(db, tabKey, anchor) }
+    }
+
+    private fun publishScrollAnchor(tabKey: String, anchor: ScrollAnchor, historyUrl: String?, tabUpdated: Boolean) {
+        checkPublishing()
         historyUrl?.let { historyState.value = historyState.value.withCompatHistoryScrollAnchor(it, anchor) }
         if (tabUpdated) tabsState.value = tabsState.value.withCompatTabScrollAnchor(tabKey, anchor)
     }
+
+    private fun publishTabs(tabs: List<ClassicTab>) {
+        checkPublishing()
+        tabsState.value = tabs
+    }
+
+    /**
+     * What the screens are shown changes only under [mutex], right after the commit that made it (or the read that
+     * found it): shown later, outside, an earlier write could hide a later one.
+     */
+    private fun checkPublishing() = check(mutex.isLocked) { "the store's state is shown only under its lock" }
 
     /** The scroll anchor's writes: the history row's URL when one was updated, and whether the tab was. */
     private fun updateScrollAnchorLocked(db: ClassicSql, tabKey: String, anchor: ScrollAnchor): Pair<String?, Boolean> {
@@ -1176,10 +1272,52 @@ class AndroidCompatibilityStore(
 
     override suspend fun saveCatalogSnapshot(
         snapshot: ClassicCatalogSnapshot,
-        trackDropped: Boolean,
-        requestedThreadCount: Int,
-        activeDroppedThreadIds: Set<String>
-    ): Boolean = mutate(refresh = setOf(ClassicObservableState.TABS)) { db ->
+        dropped: CatalogDroppedTracking,
+    ): CatalogSnapshotSave = mutate(refresh = setOf(ClassicObservableState.TABS)) { db ->
+        val written = db.writeCatalogSnapshotLocked(snapshot, dropped) { current ->
+            snapshot.revision.takeIf { current == null || current < it }
+        }
+        when (written) {
+            is CatalogWrite.Written -> CatalogSnapshotSave.Saved
+            is CatalogWrite.Refused -> CatalogSnapshotSave.Stale(checkNotNull(written.storedRevision))
+        }
+    }
+
+    override suspend fun saveCatalogSnapshotAfter(
+        readRevision: Long?,
+        snapshot: ClassicCatalogSnapshot,
+        dropped: CatalogDroppedTracking,
+    ): CatalogSaveAfterRead = mutate(refresh = setOf(ClassicObservableState.TABS)) { db ->
+        // The store gives the revision: after the stored one whatever the device clock says (2026-12-15: a clock set
+        // back made every later catalog older than the stored one, refused until the clock caught up).
+        val written = db.writeCatalogSnapshotLocked(snapshot, dropped) { current ->
+            if (current != readRevision) null else maxOf(snapshot.revision, (current ?: -1L) + 1L)
+        }
+        when (written) {
+            is CatalogWrite.Written -> CatalogSaveAfterRead.Saved(written.revision)
+            is CatalogWrite.Refused -> CatalogSaveAfterRead.Changed(written.storedRevision)
+        }
+    }
+
+    /** What [writeCatalogSnapshotLocked] did: written at a revision, or refused with the stored one. */
+    private sealed interface CatalogWrite {
+        data class Written(val revision: Long) : CatalogWrite
+        data class Refused(val storedRevision: Long?) : CatalogWrite
+    }
+
+    /**
+     * Under the store's lock: writes [snapshot] as a new generation at the revision [revisionFor] gives for the stored
+     * one (null refuses), keeping the items' states, the dropped threads ([dropped]) and the tabs' reply counts.
+     */
+    private fun ClassicSql.writeCatalogSnapshotLocked(
+        snapshot: ClassicCatalogSnapshot,
+        dropped: CatalogDroppedTracking,
+        revisionFor: (storedRevision: Long?) -> Long?,
+    ): CatalogWrite {
+        val db = this
+        val trackDropped = dropped is CatalogDroppedTracking.On
+        val requestedThreadCount = (dropped as? CatalogDroppedTracking.On)?.requestedThreadCount ?: snapshot.items.size
+        val probedGoneThreadIds = (dropped as? CatalogDroppedTracking.On)?.probedGoneThreadIds.orEmpty()
         require(snapshot.boardKey.isNotBlank()) { "Compatibility catalog snapshot requires a board" }
         require(snapshot.revision >= 0L) { "Compatibility catalog revision must be non-negative" }
         require(snapshot.items.size <= MAX_COMPAT_CATALOG_SNAPSHOT_ITEMS) {
@@ -1201,7 +1339,7 @@ class AndroidCompatibilityStore(
             "1"
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) to cursor.getLong(1) else null }
         val currentRevision = currentHeader?.first
-        if (currentRevision != null && currentRevision >= snapshot.revision) return@mutate false
+        val revision = revisionFor(currentRevision) ?: return CatalogWrite.Refused(currentRevision)
         val previousItems = if (currentRevision != null) {
             db.query(
                 "compat_catalog_item",
@@ -1243,7 +1381,7 @@ class AndroidCompatibilityStore(
             ContentValues().apply {
                 put("board_key", snapshot.boardKey)
                 put("mode", mode)
-                put("revision", snapshot.revision)
+                put("revision", revision)
                 put("fetched_at", snapshot.fetchedAtEpochMillis)
             }
         )
@@ -1254,7 +1392,7 @@ class AndroidCompatibilityStore(
                 ContentValues().apply {
                     put("board_key", snapshot.boardKey)
                     put("mode", mode)
-                    put("revision", snapshot.revision)
+                    put("revision", revision)
                     put("position", position)
                     put(
                         "item_json",
@@ -1267,64 +1405,79 @@ class AndroidCompatibilityStore(
             )
         }
         if (trackDropped) {
-            val currentIds = snapshot.items.mapTo(mutableSetOf()) { it.id }
-            currentIds.forEach { threadId ->
-                db.delete(
-                    "compat_catalog_dropped",
-                    "board_key=? AND thread_id=?",
-                    arrayOf(snapshot.boardKey, threadId)
-                )
-            }
-            val diff = diffCompatCatalogGenerations(
-                current = snapshot.items,
-                previous = previousItems.map(ClassicCatalogSnapshotItem::toCatalogItem),
-                requestedThreadCount = requestedThreadCount,
-                enabled = true
-            )
-            val classified = buildList {
-                diff.vanishedWithin.forEach { item ->
-                    add(
-                        item to if (item.id in activeDroppedThreadIds) {
-                            ClassicCatalogDroppedClass.ISOLATED
-                        } else {
-                            ClassicCatalogDroppedClass.DELETED
-                        }
-                    )
-                }
-                diff.vanishedBottom.forEach { add(it to ClassicCatalogDroppedClass.DIE) }
-            }
-            val previousById = previousItems.associateBy(ClassicCatalogSnapshotItem::id)
-            classified.forEach { (droppedItem, classification) ->
-                    val dropped = previousById[droppedItem.id]
-                        ?: ClassicCatalogSnapshotItem.from(droppedItem)
-                    db.insertWithOnConflict(
-                        "compat_catalog_dropped",
-                        null,
-                        ContentValues().apply {
-                            put("board_key", snapshot.boardKey)
-                            put("thread_id", dropped.id)
-                            put(
-                                "item_json",
-                                json.encodeToString(catalogItemSerializer, dropped)
-                            )
-                            put("dropped_at", snapshot.fetchedAtEpochMillis)
-                            put("last_seen_at", currentHeader?.second ?: 0L)
-                            put("drop_class", classification.name)
-                            put("inserted_at", snapshot.fetchedAtEpochMillis)
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                }
-            db.execSQL(
-                """DELETE FROM compat_catalog_dropped
-                    WHERE board_key=? AND thread_id NOT IN (
-                        SELECT thread_id FROM compat_catalog_dropped
-                        WHERE board_key=? ORDER BY last_seen_at DESC LIMIT ?
-                    )""".trimIndent(),
-                arrayOf<Any?>(snapshot.boardKey, snapshot.boardKey, MAX_COMPAT_CATALOG_DROPPED_ITEMS)
+            db.recordDroppedCatalogItems(snapshot, previousItems, requestedThreadCount, probedGoneThreadIds, currentHeader?.second ?: 0L)
+        }
+        db.pruneCatalogGenerationsAndCountReplies(snapshot, mode)
+        return CatalogWrite.Written(revision)
+    }
+
+    private fun ClassicSql.recordDroppedCatalogItems(
+        snapshot: ClassicCatalogSnapshot,
+        previousItems: List<ClassicCatalogSnapshotItem>,
+        requestedThreadCount: Int,
+        probedGoneThreadIds: Set<String>,
+        lastSeenAt: Long,
+    ) {
+        val currentIds = snapshot.items.mapTo(mutableSetOf()) { it.id }
+        currentIds.forEach { threadId ->
+            delete(
+                "compat_catalog_dropped",
+                "board_key=? AND thread_id=?",
+                arrayOf(snapshot.boardKey, threadId)
             )
         }
-        db.execSQL(
+        val diff = diffCompatCatalogGenerations(
+            current = snapshot.items,
+            previous = previousItems.map(ClassicCatalogSnapshotItem::toCatalogItem),
+            requestedThreadCount = requestedThreadCount,
+            enabled = true
+        )
+        val classified = buildList {
+            diff.vanishedWithin.forEach { item ->
+                add(
+                    item to if (item.id in probedGoneThreadIds) {
+                        ClassicCatalogDroppedClass.DELETED
+                    } else {
+                        ClassicCatalogDroppedClass.ISOLATED
+                    }
+                )
+            }
+            diff.vanishedBottom.forEach { add(it to ClassicCatalogDroppedClass.DIE) }
+        }
+        val previousById = previousItems.associateBy(ClassicCatalogSnapshotItem::id)
+        classified.forEach { (droppedItem, classification) ->
+                val dropped = previousById[droppedItem.id]
+                    ?: ClassicCatalogSnapshotItem.from(droppedItem)
+                insertWithOnConflict(
+                    "compat_catalog_dropped",
+                    null,
+                    ContentValues().apply {
+                        put("board_key", snapshot.boardKey)
+                        put("thread_id", dropped.id)
+                        put(
+                            "item_json",
+                            json.encodeToString(catalogItemSerializer, dropped)
+                        )
+                        put("dropped_at", snapshot.fetchedAtEpochMillis)
+                        put("last_seen_at", lastSeenAt)
+                        put("drop_class", classification.name)
+                        put("inserted_at", snapshot.fetchedAtEpochMillis)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+        execSQL(
+            """DELETE FROM compat_catalog_dropped
+                WHERE board_key=? AND thread_id NOT IN (
+                    SELECT thread_id FROM compat_catalog_dropped
+                    WHERE board_key=? ORDER BY last_seen_at DESC LIMIT ?
+                )""".trimIndent(),
+            arrayOf<Any?>(snapshot.boardKey, snapshot.boardKey, MAX_COMPAT_CATALOG_DROPPED_ITEMS)
+        )
+    }
+
+    private fun ClassicSql.pruneCatalogGenerationsAndCountReplies(snapshot: ClassicCatalogSnapshot, mode: String) {
+        execSQL(
             """DELETE FROM compat_catalog_snapshot
                 WHERE board_key=? AND mode=? AND revision NOT IN (
                     SELECT revision FROM compat_catalog_snapshot
@@ -1341,7 +1494,7 @@ class AndroidCompatibilityStore(
         // The six generations are kept per board and sort; across many boards that is still
         // unbounded, so the oldest-fetched generations of the whole table are dropped
         // beyond a global limit (items go with them through the foreign key cascade).
-        db.execSQL(
+        execSQL(
             """DELETE FROM compat_catalog_snapshot WHERE rowid IN (
                     SELECT rowid FROM compat_catalog_snapshot ORDER BY fetched_at ASC, revision ASC
                     LIMIT MAX(0, (SELECT COUNT(*) FROM compat_catalog_snapshot) - ?)
@@ -1349,14 +1502,13 @@ class AndroidCompatibilityStore(
             arrayOf<Any?>(MAX_COMPAT_CATALOG_SNAPSHOT_TOTAL_GENERATIONS)
         )
         val replyCounts = com.valoser.futacha.shared.classic.catalogReplyCountsByUrl(snapshot.items)
-        db.readTabs().forEach { tab ->
+        readTabs().forEach { tab ->
             val updated = com.valoser.futacha.shared.classic.updatedCatalogReplyCount(tab, replyCounts, snapshot.fetchedAtEpochMillis)
-            if (updated != tab) db.update("compat_tab", ContentValues().apply {
+            if (updated != tab) update("compat_tab", ContentValues().apply {
                 put("reply_count", updated.replyCount)
                 put("content_updated_at", updated.contentUpdatedAtEpochMillis)
             }, "tab_key=?", arrayOf(tab.key))
         }
-        true
     }
 
     override suspend fun loadCatalogSnapshot(
@@ -1443,6 +1595,7 @@ class AndroidCompatibilityStore(
         }
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     @IgnorableReturnValue // the count is for reports; a failure throws
     override suspend fun deleteDroppedCatalogItems(
         boardKey: String,
@@ -1516,7 +1669,7 @@ class AndroidCompatibilityStore(
 
     override suspend fun savePreference(key: String, value: String) = mutate(
         // Tabs change only when the cache-size setting trims snapshots.
-        refresh = if (key == CLASSIC_THREAD_CACHE_PREFERENCE_KEY) {
+        refresh = if (key in THREAD_CACHE_LIMIT_KEYS) {
             setOf(ClassicObservableState.PREFERENCES, ClassicObservableState.TABS)
         } else {
             setOf(ClassicObservableState.PREFERENCES)
@@ -1524,9 +1677,24 @@ class AndroidCompatibilityStore(
     ) { db ->
         requireValidCompatPreference(key, value)
         db.writePreference(key, value)
-        if (key == CLASSIC_THREAD_CACHE_PREFERENCE_KEY) db.enforceThreadSnapshotQuota()
+        if (key in THREAD_CACHE_LIMIT_KEYS) db.enforceThreadSnapshotQuota()
         if (isTransientPreferenceKey(key)) db.trimTransientPreferences()
         Unit
+    }
+
+    override suspend fun savePreferencesIfUnchanged(expected: Map<String, String?>, values: Map<String, String?>): Boolean {
+        values.forEach { (key, value) -> if (value != null) requireValidCompatPreference(key, value) }
+        require(values.keys.none { it in THREAD_CACHE_LIMIT_KEYS || isTransientPreferenceKey(it) }) {
+            "A conditional write is for plain preferences"
+        }
+        var wrote = false
+        mutate(refresh = setOf(ClassicObservableState.PREFERENCES)) { db ->
+            if (expected.all { (key, value) -> db.readPreferenceValue(key).orEmpty() == value.orEmpty() }) {
+                values.forEach { (key, value) -> db.writePreference(key, value) }
+                wrote = true
+            }
+        }
+        return wrote
     }
 
     override suspend fun removePreferencesIfUnchanged(expected: Map<String, String>): Set<String> {
@@ -1543,9 +1711,35 @@ class AndroidCompatibilityStore(
         return removed
     }
 
+    override suspend fun removeUnreferencedMarkers(tabKeys: Set<String>, boardKeys: Set<String>): Set<String> {
+        if (tabKeys.isEmpty() && boardKeys.isEmpty()) return emptySet()
+        val removed = HashSet<String>()
+        mutate(refresh = setOf(ClassicObservableState.PREFERENCES)) { db ->
+            // What references them now, read in the transaction that removes: a tab that moved to the history, or came
+            // back, between the screen's look and this removal keeps its marks.
+            val referencedTabs = classicReferencedOwnPostTabKeys(
+                db.readTabs() + db.readClosedBatches().flatMap { batch -> batch.tabs.map(ClosedCompatTab::tab) },
+                db.readHistory(limit = null),
+                pendingClose = null
+            )
+            val referencedBoards = db.readBoards().mapTo(HashSet(), ClassicBoard::key)
+            val keys = HashMap<String, String>()
+            db.query(
+                "compat_preference", arrayOf("key"), "key LIKE ? OR key LIKE ?",
+                arrayOf("$CLASSIC_OWN_POST_PREFERENCE_PREFIX%", "$CLASSIC_CATALOG_LAST_FETCH_COUNT_PREFERENCE_PREFIX%"),
+                null, null, null
+            ).use { cursor -> while (cursor.moveToNext()) keys[cursor.getString(0)] = "" }
+            classicDroppedReferencePreferenceDeletions(keys, tabKeys - referencedTabs, boardKeys - referencedBoards).keys.forEach { key ->
+                db.writePreference(key, null)
+                removed += key
+            }
+        }
+        return removed
+    }
+
     override suspend fun savePreferences(values: Map<String, String?>) {
         if (values.isEmpty()) return
-        val touchesCacheSize = CLASSIC_THREAD_CACHE_PREFERENCE_KEY in values
+        val touchesCacheSize = THREAD_CACHE_LIMIT_KEYS.any { it in values }
         mutate(
             refresh = if (touchesCacheSize) {
                 setOf(ClassicObservableState.PREFERENCES, ClassicObservableState.TABS)
@@ -1593,7 +1787,14 @@ class AndroidCompatibilityStore(
         }
     }
 
-    override suspend fun exportSettingsBackup(): String = read { db ->
+    override suspend fun exportSettingsBackup(): String = read { db -> encodeCompatSettingsBackup(db.readSettingsBackupData()) }
+
+    override suspend fun exportSettingsBackupPart(part: com.valoser.futacha.shared.classic.SettingsBackupPart): String =
+        read { db -> com.valoser.futacha.shared.classic.encodeSettingsBackupPart(db.readSettingsBackupData(), part) }
+
+    /** Everything a settings backup can hold, read in the caller's transaction and not yet encoded or size-checked. */
+    private fun ClassicSql.readSettingsBackupData(): ClassicSettingsBackup {
+        val db = this
         val boards = db.readBoards()
         val boardKeys = boards.mapTo(mutableSetOf()) { it.key }
         val tabs = db.readTabs()
@@ -1610,8 +1811,7 @@ class AndroidCompatibilityStore(
                 )
             }
         }
-        encodeCompatSettingsBackup(
-            ClassicSettingsBackup(
+        return ClassicSettingsBackup(
                 exportedAtEpochMillis = currentTimeMillis(),
                 boards = boards,
                 tabs = tabs.filter { it.boardKey in boardKeys },
@@ -1635,7 +1835,6 @@ class AndroidCompatibilityStore(
                 workspace = db.readWorkspace(),
                 toolbars = toolbars
             )
-        )
     }
 
     override suspend fun importSettingsBackup(
@@ -1646,7 +1845,14 @@ class AndroidCompatibilityStore(
         val backup = decodeCompatSettingsBackup(payload)
         validateCompatSettingsBackup(backup)
         val cleanup = mutateThenCleanup { db ->
+            // Before any write: every row holds together with the boards it will be stored under (the file's boards
+            // replace the stored ones of the same key).
+            com.valoser.futacha.shared.classic.requireRestorableRows(
+                backup,
+                (db.readBoards().associate { it.key to it.canonicalUrl } + backup.boards.associate { it.key to it.canonicalUrl })::get,
+            )
             val existingBoardKeys = db.readBoards().mapTo(mutableSetOf()) { it.key }
+            var restoredToolbars = 0
             val importedBoards = if (restoreUserSettings) {
                 backup.boards.forEach { board ->
                     require(storeCanonicalBoardUrlOf(board.originalUrl) == board.canonicalUrl) {
@@ -1673,13 +1879,12 @@ class AndroidCompatibilityStore(
             }
             val restoredHistoryUrls = if (restoreUserSettings) {
                 backup.history.filter { it.boardKey in validBoardKeys }.also { entries ->
-                    if (entries.isNotEmpty()) {
-                        db.deleteHistoryTombstone(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER)
-                    }
+                    // Each restored row alone is excepted from the last clear; the clear's time stays for every other row.
                     entries.forEach { entry ->
-                        db.deleteHistoryTombstone(entry.canonicalUrl)
+                        db.keepHistoryRowFromClear(entry.canonicalUrl)
                         db.upsertHistory(entry)
                     }
+                    if (entries.isNotEmpty()) db.trimHistoryTombstones()
                 }.map { it.canonicalUrl }
             } else emptyList()
             val importedPreferences = if (restoreUserSettings) {
@@ -1694,13 +1899,14 @@ class AndroidCompatibilityStore(
                 backup.catalogPreferences.filter { it.boardKey in validBoardKeys }.forEach { preference ->
                     db.upsertCatalogPreference(preference)
                 }
-                backup.toolbars.forEach { toolbar ->
+                // Only the toolbars written are counted (one of another version that does not fit was counted too).
+                restoredToolbars = backup.toolbars.count { toolbar ->
                     val surface = runCatching { ClassicToolbarSurface.valueOf(toolbar.surface) }.getOrNull()
-                        ?: return@forEach
+                        ?: return@count false
                     val items = toolbar.items.map { item ->
                         ClassicToolbarItem(item.key, item.position, item.active, item.hidden)
                     }
-                    if (validateCompatToolbar(surface, items)) db.replaceToolbar(surface, items)
+                    validateCompatToolbar(surface, items).also { fits -> if (fits) db.replaceToolbar(surface, items) }
                 }
                 // Watch/NG-only restores carry no workspace and must keep
                 // the open tabs and selector state as they are.
@@ -1731,6 +1937,16 @@ class AndroidCompatibilityStore(
                     )
                 }
             }
+            if (restoreUserSettings && restoredTabKeys.isNotEmpty()) {
+                // Every tab is kept, or nothing is restored: the restored tabs past what the store keeps were closed at
+                // once (the oldest first, restored or not) and the restore said how many were left. A restore that brings
+                // no tab leaves the device's own trim as it is.
+                val closing = db.planTabTrim()
+                if (closing.isNotEmpty()) throw com.valoser.futacha.shared.classic.ClassicRestoreRefusedException(
+                    "復元するとタブが上限を超え、${closing.size}件が閉じるため、復元しませんでした。" +
+                        "この端末のタブを閉じてから、もう一度復元してください"
+                )
+            }
             val trimmedAttachments = if (restoreUserSettings) {
                 db.trimTabs().also { db.trimHistory() }
             } else emptySet()
@@ -1744,7 +1960,9 @@ class AndroidCompatibilityStore(
                 db.readHistory().mapTo(mutableSetOf()) { it.canonicalUrl }
             ) else 0
             val importedNgRules = if (restoreNgRules) {
-                val tabKeys = db.readTabs().mapTo(mutableSetOf()) { it.key }
+                // The threads the file's rules name, of boards that are here: their rules wait for the thread to be opened.
+                val tabKeys = db.readTabs().mapTo(mutableSetOf()) { it.key } +
+                    com.valoser.futacha.shared.classic.classicNgRuleThreadTabKeys(backup.ngRuleThreads, validBoardKeys)
                 backup.ngRules.filter { rule ->
                     if (!com.valoser.futacha.shared.classic.isCompatNgScopeValid(
                             rule.kind,
@@ -1780,7 +1998,7 @@ class AndroidCompatibilityStore(
                     historyImported = keptHistory,
                     preferencesImported = importedPreferences,
                     ngRulesImported = importedNgRules,
-                    toolbarsImported = if (restoreUserSettings) backup.toolbars.size else 0
+                    toolbarsImported = restoredToolbars
                 ),
                 candidates = trimmedAttachments,
                 retained = db.readRetainedAttachmentLocators()
@@ -1789,13 +2007,25 @@ class AndroidCompatibilityStore(
         return cleanup.value
     }
 
+    override suspend fun archiveReportTicket(): ArchiveReportTicket? = read { db -> db.currentArchiveReportTicket() }
+
+    override suspend fun archiveReportTicketCurrent(ticket: ArchiveReportTicket): Boolean = read { db ->
+        db.currentArchiveReportTicket()?.generation == ticket.generation
+    }
+
     override suspend fun enqueueArchiveReport(
         rawThreadUrl: String,
-        nowEpochMillis: Long
+        nowEpochMillis: Long,
+        ticket: ArchiveReportTicket,
     ): ArchiveReportEnqueueResult {
         val normalized = normalizeArchiveReportThreadUrl(rawThreadUrl)
             ?: return ArchiveReportEnqueueResult(inserted = false, sendableCount = 0)
         return mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+            // The switch is checked in the transaction that notes: turned off (or off and on, or the reports erased)
+            // after the view began, nothing of that view goes in.
+            if (db.currentArchiveReportTicket()?.generation != ticket.generation) {
+                return@mutate ArchiveReportEnqueueResult(inserted = false, sendableCount = 0)
+            }
             // One delete of the expired finalized rows (audit 59): it already covers this thread's own row, which the
             // second, per-thread delete removed again for nothing.
             db.delete(
@@ -1875,6 +2105,8 @@ class AndroidCompatibilityStore(
         nowEpochMillis: Long,
         newRequestId: String
     ): ArchiveReportOutboxBatch? = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+        // Nothing is claimed while the switch is off.
+        if (db.currentArchiveReportTicket() == null) return@mutate null
         val retainedRequestId = db.query(
             "archive_report_outbox",
             arrayOf("batch_request_id"),
@@ -2010,6 +2242,22 @@ class AndroidCompatibilityStore(
     }
 
     @IgnorableReturnValue // the count of rows changed (0: the row is gone); a failure throws
+    override suspend fun releaseArchiveReportBatch(requestId: String, nowEpochMillis: Long): Int = mutate(
+        refresh = NO_COMPAT_OBSERVABLE_STATES
+    ) { db ->
+        db.update(
+            "archive_report_outbox",
+            ContentValues().apply {
+                put("state", "retry")
+                put("next_attempt_at", nowEpochMillis)
+                putNull("sending_started_at")
+                put("last_error", "switched_off")
+            },
+            "state='sending' AND batch_request_id=?",
+            arrayOf(requestId)
+        )
+    }
+
     override suspend fun markArchiveReportRetry(
         requestId: String,
         nextAttemptAt: Long,
@@ -2021,7 +2269,7 @@ class AndroidCompatibilityStore(
                 put("state", "retry")
                 put("next_attempt_at", nextAttemptAt)
                 putNull("sending_started_at")
-                put("last_error", errorCode.take(256))
+                put("last_error", errorCode.cutText(256))
             },
             "state='sending' AND batch_request_id=?",
             arrayOf(requestId)
@@ -2070,7 +2318,7 @@ class AndroidCompatibilityStore(
                 putNull("batch_request_id")
                 putNull("batch_payload_hash")
                 putNull("sending_started_at")
-                put("last_error", errorCode.take(256))
+                put("last_error", errorCode.cutText(256))
             },
             "state='sending' AND batch_request_id=?",
             arrayOf(requestId)
@@ -2108,7 +2356,11 @@ class AndroidCompatibilityStore(
         ).minOrNull()
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @IgnorableReturnValue
     override suspend fun clearArchiveReportOutbox(): Int = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+        // A view or a run begun before the erase can no longer note or send.
+        db.bumpArchiveReportGeneration()
         db.delete("archive_report_outbox", null, null)
     }
 
@@ -2200,6 +2452,7 @@ class AndroidCompatibilityStore(
         return true
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteNgRule(ruleId: String) = mutate(
         refresh = setOf(ClassicObservableState.NG_RULES)
     ) { db ->
@@ -2207,6 +2460,7 @@ class AndroidCompatibilityStore(
         Unit
     }
 
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteNgRules(ruleIds: Collection<String>) = mutate(
         refresh = setOf(ClassicObservableState.NG_RULES)
     ) { db ->
@@ -2238,11 +2492,16 @@ class AndroidCompatibilityStore(
         }
     }
 
+    /**
+     * One write. [publishLocked] shows what the block decided (a patch of the lists the screens see) once the write
+     * committed, under the lock, before any other write: never after the call returned.
+     */
     private suspend fun <T> mutate(
         refresh: Set<ClassicObservableState> = ALL_COMPAT_OBSERVABLE_STATES,
         reconcileSharedTabs: Boolean = false,
+        publishLocked: (T) -> Unit = {},
         block: (ClassicSql) -> T
-    ): T = withContext(writes) { transaction(refresh, block, reconcileSharedTabs) }
+    ): T = withContext(writes) { transaction(refresh, block, reconcileSharedTabs, publishLocked) }
 
     /**
      * [mutate] whose attachments are cleaned once it has committed, even when the caller is cancelled meanwhile (a
@@ -2328,11 +2587,27 @@ class AndroidCompatibilityStore(
     /** Tests: [block] on the store's write connection under its mutex (the history rows' invariants, design 2-3). */
     internal suspend fun <T> withSqlForTest(block: (ClassicSql) -> T): T = locked { opened, _ -> block(opened.writeSql()) }
 
+    /**
+     * Tests: called before each read a decision of the route makes ([DecisionRead]); throwing there is that read failing.
+     */
+    @Volatile
+    internal var decisionReadForTest: (DecisionRead) -> Unit = {}
+
+    /** The reads that decide which rows this store uses (the import's marks, the boards shown once on the table). */
+    internal enum class DecisionRead { HISTORY_MARK, BOARDS_MARK, BOARDS_LIST }
+
+    /**
+     * Decided once, and only after every read it needs went through: a read that fails leaves it undecided, so the next
+     * use reads again (before 2026-12-15 the "decided" mark came first, and one failed read kept the store on the
+     * other rows until the process ended).
+     */
     private fun decideHistoryOnTable(opened: CompatOpenedDatabase) {
         if (historyDecided) return
+        if (opened is CompatOpenedDatabase.OnRoom) {
+            decisionReadForTest(DecisionRead.HISTORY_MARK)
+            if (classicHistoryImportMark(opened.writeSql())) historyOnTable = true
+        }
         historyDecided = true
-        if (opened !is CompatOpenedDatabase.OnRoom) return
-        if (classicHistoryImportMark(opened.writeSql())) historyOnTable = true
     }
 
     private fun classicHistoryImportMark(sql: ClassicSql): Boolean = sql.longForQuery(
@@ -2384,6 +2659,8 @@ class AndroidCompatibilityStore(
 
     /** A preference write ([value] null deletes), the patrol results' slots to their rows once on the table. */
     private fun ClassicSql.writePreference(key: String, value: String?) {
+        // Every change of the archive reports' switch makes the tickets taken before it stale (whatever writes it).
+        if (key == ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY && readPreferenceValue(key) != value) bumpArchiveReportGeneration()
         val slot = watchSlotOnTable(key)
         when {
             slot != null && value == null -> ClassicWatchResultRows.delete(unrecorded(), slot)
@@ -2423,7 +2700,12 @@ class AndroidCompatibilityStore(
     /** Test seam: runs inside each write's transaction, after its changes and before the commit. */
     var beforeCommitForTest: ((CommitHookDatabase) -> Unit)? = null
 
-    private suspend fun <T> transaction(refresh: Set<ClassicObservableState>, block: (ClassicSql) -> T, reconcileSharedTabs: Boolean = false): T {
+    private suspend fun <T> transaction(
+        refresh: Set<ClassicObservableState>,
+        block: (ClassicSql) -> T,
+        reconcileSharedTabs: Boolean = false,
+        publishLocked: (T) -> Unit = {},
+    ): T {
         var pendingCleanup = AttachmentCleanupMutation(Unit)
         var passCleanup = AttachmentCleanupMutation(Unit)
         if (closed) throw CancellationException("Compatibility store is closed")
@@ -2453,7 +2735,7 @@ class AndroidCompatibilityStore(
                     val removed = com.valoser.futacha.shared.classic.classicRemovedTabKeys(beforeTabs, db.readTabs())
                     if (removed.isNotEmpty()) {
                         val attachmentCandidates = removed.mapNotNullTo(mutableSetOf()) { db.readDraft(it)?.attachmentUri }
-                        removed.forEach { db.deleteTabAndRetainSnapshot(it) }
+                        removed.forEach { db.deleteTabAndRetainSnapshot(it, TabDraftFate.AlreadyGone) }
                         pendingCleanup = AttachmentCleanupMutation(Unit, attachmentCandidates, db.readRetainedAttachmentLocators())
                         val workspace = db.readWorkspace()
                         val remaining = db.readTabs()
@@ -2476,6 +2758,7 @@ class AndroidCompatibilityStore(
             }
             publishStates(refreshed)
             refreshedAppBoards?.let { publishAppBoards(it, refreshedInitialized) }
+            publishLocked(result)
             // 12-S6 (design §3-1 3, §3-2): the pass of the mode in use, after the person's write has committed, in its
             // own transaction, the Mutex still held. Only the side's own list starts it, as today's collectors.
             if (boardsOnTable) {
@@ -2504,13 +2787,18 @@ class AndroidCompatibilityStore(
      */
     private fun decideBoardsOnTable(opened: CompatOpenedDatabase) {
         if (boardsDecided) return
-        boardsDecided = true
-        if (opened !is CompatOpenedDatabase.OnRoom) return
-        val sql = opened.writeSql()
-        if (appBoardsImportMark(sql)) {
-            boardsOnTable = true
-            publishAppBoards(sql)
+        if (opened is CompatOpenedDatabase.OnRoom) {
+            val sql = opened.writeSql()
+            decisionReadForTest(DecisionRead.BOARDS_MARK)
+            if (appBoardsImportMark(sql)) {
+                decisionReadForTest(DecisionRead.BOARDS_LIST)
+                val boards = ClassicAppBoardRows.readAppBoards(sql)
+                val initialized = ClassicAppBoardRows.appBoardsInitialized(sql)
+                boardsOnTable = true
+                publishAppBoards(boards, initialized)
+            }
         }
+        boardsDecided = true
     }
 
     private fun appBoardsImportMark(sql: ClassicSql): Boolean = sql.longForQuery(
@@ -2728,6 +3016,7 @@ class AndroidCompatibilityStore(
     internal val appBoardsInitialized: StateFlow<Boolean> = appBoardsInitializedState.asStateFlow()
 
     private fun publishAppBoards(boards: List<BoardSummary>, initialized: Boolean) {
+        checkPublishing()
         appBoardsInitializedState.value = initialized
         appBoardsState.value = boards
     }
@@ -2960,6 +3249,7 @@ class AndroidCompatibilityStore(
     )
 
     private fun publishStates(states: RefreshedStates) {
+        checkPublishing()
         states.boards?.let { boardsState.value = it }
         states.tabs?.let { tabsState.value = it }
         states.history?.let { historyState.value = it }
@@ -3000,9 +3290,10 @@ class AndroidCompatibilityStore(
 
     private fun ClassicSql.writeThreadSnapshot(
         snapshot: ClassicThreadSnapshot,
+        replyCount: TabReplyCount,
         rejectStale: Boolean,
         allowMissingTab: Boolean = false
-    ): Boolean {
+    ): ThreadSnapshotSave {
         val existingTab = readTab(snapshot.tabKey)
         require(allowMissingTab || existingTab != null) { "Unknown compatibility tab: ${snapshot.tabKey}" }
         val currentRevision = query(
@@ -3015,7 +3306,9 @@ class AndroidCompatibilityStore(
             null,
             "1"
         ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else null }
-        if (rejectStale && currentRevision != null && currentRevision >= snapshot.revision) return false
+        if (rejectStale && currentRevision != null && currentRevision >= snapshot.revision) {
+            return ThreadSnapshotSave.Stale(currentRevision)
+        }
 
         val postJsons = snapshot.posts.map { post -> json.encodeToString(ClassicPostSnapshot.serializer(), post) }
         val values = ContentValues().apply {
@@ -3043,7 +3336,10 @@ class AndroidCompatibilityStore(
             check(update(
                 "compat_tab",
                 ContentValues().apply {
-                    put("reply_count", snapshot.posts.size)
+                    when (replyCount) {
+                        is TabReplyCount.Counted -> put("reply_count", replyCount.replies)
+                        TabReplyCount.Kept -> Unit
+                    }
                     put("content_updated_at", snapshot.fetchedAtEpochMillis)
                     put("snapshot_revision", snapshot.revision)
                 },
@@ -3052,7 +3348,7 @@ class AndroidCompatibilityStore(
             ) == 1) { "Compatibility tab disappeared while saving its snapshot" }
         }
         putThreadSnapshotAccess(snapshot.tabKey, currentTimeMillis())
-        return true
+        return ThreadSnapshotSave.Saved(snapshot.revision)
     }
 
     private fun ClassicSql.hasHistoryTombstone(canonicalUrl: String): Boolean = if (historyOnTable) ClassicHistoryRows.hasTombstone(this, canonicalUrl) else query(
@@ -3094,12 +3390,24 @@ class AndroidCompatibilityStore(
     /** Keeps the newest [MAX_HISTORY_TOMBSTONES] deletions, like the iOS and desktop stores. */
     private fun ClassicSql.trimHistoryTombstones() {
         if (historyOnTable) return ClassicHistoryRows.trimTombstones(this, MAX_HISTORY_TOMBSTONES)
+        // The clear's own mark is never trimmed: the marks of each address may be (more than the limit at one clear).
         execSQL(
             "DELETE FROM compat_history_tombstone WHERE canonical_url IN (" +
-                "SELECT canonical_url FROM compat_history_tombstone " +
+                "SELECT canonical_url FROM compat_history_tombstone WHERE canonical_url != ? " +
                 "ORDER BY deleted_at DESC, canonical_url DESC LIMIT -1 OFFSET ?)",
-            arrayOf<Any>(MAX_HISTORY_TOMBSTONES)
+            arrayOf<Any>(com.valoser.futacha.shared.classic.CLASSIC_HISTORY_CLEARED_MARKER, MAX_HISTORY_TOMBSTONES)
         )
+    }
+
+    /** [canonicalUrl]'s own deletion is forgotten, and the row is excepted from the clears made until now. */
+    private fun ClassicSql.keepHistoryRowFromClear(canonicalUrl: String) {
+        deleteHistoryTombstone(canonicalUrl)
+        putHistoryTombstone(com.valoser.futacha.shared.classic.classicHistoryKeptKey(canonicalUrl))
+    }
+
+    private fun ClassicSql.deleteHistoryTombstonesStartingWith(prefix: String) {
+        if (historyOnTable) return ClassicHistoryRows.deleteTombstonesStartingWith(this, prefix)
+        delete("compat_history_tombstone", "substr(canonical_url, 1, ?) = ?", arrayOf(prefix.length.toString(), prefix))
     }
 
     private fun ClassicSql.deleteHistoryTombstone(canonicalUrl: String) {
@@ -3174,7 +3482,7 @@ class AndroidCompatibilityStore(
     private fun ClassicSql.enforceThreadSnapshotQuota() {
         val quota = threadSnapshotQuotaOverrideBytes?.invoke()
             ?: if (threadSnapshotQuotaOverrideBytes == null) {
-                parseCompatThreadCacheQuotaBytes(readPreferenceValue(CLASSIC_THREAD_CACHE_PREFERENCE_KEY))
+                threadCacheLimitBytes { readPreferenceValue(it) }
             } else {
                 null
             }
@@ -3195,6 +3503,17 @@ class AndroidCompatibilityStore(
                 totalBytes -= row.byteCount
             }
     }
+
+    /** The archive reports' switch as stored now, with its generation; null when it is not "ON". */
+    private fun ClassicSql.currentArchiveReportTicket(): ArchiveReportTicket? =
+        if (readPreferenceValue(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY) == "ON") ArchiveReportTicket(archiveReportGeneration()) else null
+
+    private fun ClassicSql.archiveReportGeneration(): Long = query(
+        "compat_metadata", arrayOf("value"), "key=?", arrayOf(ARCHIVE_REPORT_GENERATION_KEY), null, null, null, "1"
+    ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).toLongOrNull() ?: 0L else 0L }
+
+    private fun ClassicSql.bumpArchiveReportGeneration() =
+        putMetadata(ARCHIVE_REPORT_GENERATION_KEY, (archiveReportGeneration() + 1).toString())
 
     private fun ClassicSql.readPreferenceValue(key: String): String? {
         watchSlotOnTable(key)?.let { slot -> return ClassicWatchResultRows.read(unrecorded(), slot, MAX_COMPAT_PREFERENCE_VALUE_CHARS) }
@@ -3269,6 +3588,8 @@ class AndroidCompatibilityStore(
         val restoredKeys = mutableSetOf<String>()
         batch.tabs.filter { it.tab.boardKey in boardKeys }.forEach { closed ->
             classicRestoredTab(closed, readTab(closed.tab.key), batch.closedBy)?.let { upsertTab(it) }
+            // The draft comes back with its tab. A tab opened again meanwhile keeps the draft written there since.
+            closed.draft?.let { draft -> if (readDraft(closed.tab.key) == null) upsertDraft(draft.copy(tabKey = closed.tab.key)) }
             restoredKeys += closed.tab.key
         }
         val views = classicRestoredViews(readAllTabViews(), batch, restoredKeys)
@@ -3583,7 +3904,7 @@ class AndroidCompatibilityStore(
         }
     }
 
-    private fun ClassicSql.readTabs(): List<ClassicTab> = query(
+    private fun ClassicSql.readTabs(limit: Int = MAX_COMPAT_TAB_READ_ROWS): List<ClassicTab> = query(
         "compat_tab",
         TAB_COLUMNS,
         null,
@@ -3591,7 +3912,7 @@ class AndroidCompatibilityStore(
         null,
         null,
         "inserted_at DESC, tab_key ASC",
-        MAX_COMPAT_TAB_READ_ROWS.toString()
+        limit.toString()
     ).use { cursor ->
         // compat_tab.tab_key is a primary key in current schemas, but keep
         // the Flow contract defensive for databases created by an older
@@ -3630,19 +3951,26 @@ class AndroidCompatibilityStore(
     )
 
     private fun ClassicSql.trimTabs(extraExempt: Set<String> = emptySet()): Set<String> {
-        val tabs = readTabs()
+        val trimmed = planTabTrim(extraExempt)
+        if (trimmed.isEmpty()) return emptySet()
+        val attachmentLocators = trimmed.mapNotNullTo(mutableSetOf()) { readDraft(it)?.attachmentUri }
+        trimmed.forEach { deleteTabAndRetainSnapshot(it, TabDraftFate.NothingUnsent) }
+        return attachmentLocators
+    }
+
+    /** The tabs [trimTabs] takes now, read from every row (not only the ones the screens read). */
+    private fun ClassicSql.planTabTrim(extraExempt: Set<String> = emptySet()): Set<String> {
+        val tabs = readTabs(limit = MAX_COMPAT_TAB_TRIM_READ_ROWS)
         // The shared rule of the four modes (plan B4, same as iOS and desktop): stars, the active tab, the modes' own
         // rows and the tabs a screen holds stay, and only the others decide. The trimmed tabs are not a close: no
         // closed-tab record, and the reconciliation finds nothing of them in the modes' rows.
         val preferences = readPreferences()
+        // A tab holding an unsent draft stays too: the trim is not the person's close and keeps no record to undo.
         val exempt = com.valoser.futacha.shared.classic.classicTabTrimExemptKeys(
-            readWorkspace().activeTabKey, preferences, readBoards(), screenHeldTabs.keys() + extraExempt)
-        val trimmed = com.valoser.futacha.shared.classic.planSharedTabTrim(
+            readWorkspace().activeTabKey, preferences, readBoards(), screenHeldTabs.keys() + extraExempt
+        ) + readTabKeysHoldingUnsentDrafts()
+        return com.valoser.futacha.shared.classic.planSharedTabTrim(
             tabs, exempt, com.valoser.futacha.shared.classic.classicSharedTabLimit(preferences), readAllTabViews())
-        if (trimmed.isEmpty()) return emptySet()
-        val attachmentLocators = trimmed.mapNotNullTo(mutableSetOf()) { readDraft(it)?.attachmentUri }
-        trimmed.forEach { deleteTabAndRetainSnapshot(it) }
-        return attachmentLocators
     }
 
     private fun ClassicSql.upsertHistory(entry: ClassicHistoryEntry) {
@@ -3756,3 +4084,9 @@ private fun List<ClosedTabBatch>.attachmentLocators(): Set<String> =
     flatMapTo(mutableSetOf()) { batch ->
         batch.tabs.mapNotNull { closed -> closed.draft?.attachmentUri }
     }
+
+/** compat_metadata rows `draft_mirror:<profile>:<tab key>`: what a mode last wrote into a shared draft (no backup carries them). */
+private const val DRAFT_MIRROR_KEY_PREFIX = "draft_mirror:"
+
+/** The generation of the archive reports' switch ([ArchiveReportTicket]), in compat_metadata: no backup carries it. */
+private const val ARCHIVE_REPORT_GENERATION_KEY = "archive_report.switch_generation"

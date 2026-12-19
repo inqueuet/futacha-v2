@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.ui.semantics.selected
+import com.valoser.futacha.shared.ui.ChoiceKind
+import com.valoser.futacha.shared.ui.choice
+import com.valoser.futacha.shared.ui.ScaledTabCell
 import androidx.compose.ui.semantics.contentDescription
 
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -456,7 +460,7 @@ internal fun ftutterRestoreClosedLabel(remaining: Int): String = "閉じたタ�
 private fun FtutterDrawerCheck(label: String, checked: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = LocalFtutterColors.current
     Row(
-        modifier.fillMaxHeight().clickable(onClick = onClick),
+        modifier.fillMaxHeight().choice(selected = checked, enabled = true, kind = ChoiceKind.ON_OFF, onChoose = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -526,13 +530,15 @@ private fun FtutterDrawerRow(
     Column(
         Modifier.fillMaxWidth().background(colors.background)
             .combinedClickable(onClick = { onOpen(row.url) }, onLongClick = { onLongPress(row.url) })
+            // While choosing rows, the row says whether it is chosen; the box beside it is then only drawn.
+            .semantics { if (checked != null) { selected = checked; role = Role.Checkbox } }
             .testTag(if (checked == true) "ftutter-drawer-row-checked" else "ftutter-drawer-row")
     ) {
         Row(Modifier.fillMaxWidth().height(66.dp).padding(4.dp)) {
             if (checked != null) {
                 Icon(
                     if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
-                    contentDescription = if (checked) "選択中" else "未選択",
+                    contentDescription = null,
                     tint = colors.text,
                     modifier = Modifier.align(Alignment.CenterVertically).padding(end = 4.dp)
                 )
@@ -680,7 +686,9 @@ internal fun FtutterTabStrip(
     val currentOnLongPress by rememberUpdatedState(onLongPress)
     val currentOnSwipeUp by rememberUpdatedState(onSwipeUp)
     val currentOnSwipeDown by rememberUpdatedState(onSwipeDown)
-    LazyRow(
+    // タブの大きさ: the strip is drawn at the chosen size as a whole (height, width, picture, text, swipe distance), so the
+    // drag's width in px stays the drawn one.
+    ScaledTabCell(settings.tabScale, systemFontScale = true) { LazyRow(
         Modifier.fillMaxWidth().height(settings.tabHeight.dp).background(colors.toolBar).testTag("ftutter-tab-strip"),
         state = listState
     ) {
@@ -706,7 +714,7 @@ internal fun FtutterTabStrip(
                             }
                         )
                     }
-                    .pointerInput(tab.url) {
+                    .pointerInput(tab.url, widthPx) {
                         // 長押しで始まる。動かさずに離せばメニュー、横へ動かせば並べ替え。
                         try {
                             detectDragGesturesAfterLongPress(
@@ -792,5 +800,5 @@ internal fun FtutterTabStrip(
                 }
             }
         }
-    }
+    } }
 }

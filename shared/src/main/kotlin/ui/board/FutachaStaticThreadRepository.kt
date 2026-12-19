@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.repo.BoardRepository
@@ -23,7 +24,6 @@ internal class FutachaStaticThreadRepository(
     ): ConditionalThreadFetchResult = ConditionalThreadFetchResult.Modified(page, null)
     override suspend fun getThreadByUrl(threadUrl: String): ThreadPage = page
     override suspend fun getThreadContentByUrl(threadUrl: String): ThreadPageContent = ThreadPageContent(page = page)
-    override suspend fun probeThreadExists(threadUrl: String): Boolean = true
-    override suspend fun probeThreadGone(threadUrl: String): Boolean = false
+    override suspend fun probeThread(threadUrl: String): ThreadPresence = ThreadPresence.ALIVE
     override suspend fun getArchivedThreadContent(board: String, threadId: String): ThreadPageContent = ThreadPageContent(page = page)
 }
