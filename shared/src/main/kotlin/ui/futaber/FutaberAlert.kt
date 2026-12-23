@@ -124,7 +124,9 @@ internal fun FutaberAlert(
 ) {
     val colors = LocalFutaberColors.current
     val back = futaberAlertBackButton(buttons)
-    FutaberBackHandler(onBack = { back?.onClick?.invoke() ?: onDismiss() })
+    // A キャンセル that cannot be pressed now (its work runs) is not gone round by Back either: the alert stays.
+    val waiting = back == null && buttons.any { it.style == FutaberAlertStyle.Cancel }
+    FutaberBackHandler(onBack = { if (!waiting) back?.onClick?.invoke() ?: onDismiss() })
     Box(Modifier.fillMaxSize()) {
         // The veil takes a tap outside and does nothing with it.
         Box(

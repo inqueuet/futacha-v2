@@ -34,14 +34,20 @@ internal const val DEFAULT_BOARD_REPOSITORY_COOKIE_SETUP_FAILURE_TTL_MILLIS = 60
  */
 internal const val DEFAULT_BOARD_REPOSITORY_COOKIE_SETUP_WAIT_MILLIS = 1_000L
 
+/** [unfinished]: as [DefaultBoardRepositoryHelperFetchResult.unfinished]. */
 internal data class DefaultBoardRepositoryOpImageFetchResult(
     val url: String?,
-    val timedOut: Boolean = false
+    val unfinished: Boolean = false
 )
 
+/**
+ * A helper lookup's answer. [unfinished] is true when it did not finish: no permit in time, over its time, or the read
+ * failed (after the auth retry around it had its turn: the read lets its failure through, so a cookie gone stale is set
+ * up again instead of being taken for "none").
+ */
 internal data class DefaultBoardRepositoryHelperFetchResult<T>(
     val value: T?,
-    val timedOut: Boolean
+    val unfinished: Boolean
 )
 
 internal data class DefaultBoardRepositoryBoardInitLock(
@@ -347,7 +353,7 @@ internal suspend fun fetchDefaultBoardRepositoryOpImageWithPermit(
     )
     return DefaultBoardRepositoryOpImageFetchResult(
         url = fetchResult.value,
-        timedOut = fetchResult.timedOut
+        unfinished = fetchResult.unfinished
     )
 }
 
@@ -366,34 +372,27 @@ internal suspend fun <T> runDefaultBoardRepositoryHelperWithPermit(
     val waited = semaphore.withPermitWithin(semaphoreTimeoutMillis) {
         var completed = false
         val value = withTimeoutOrNull(effectiveFetchTimeoutMillis) {
-            val fetched = fetch()
-            completed = true
-            fetched
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { fetch() }
+                .onSuccess { completed = true }
+                .onFailure { failure -> Logger.w("DefaultBoardRepository", "A thread head lookup failed: ${failure.message}") }
+                .getOrNull()
         }
         DefaultBoardRepositoryHelperFetchResult(
             value = value,
-            timedOut = !completed
+            unfinished = !completed
         )
     }
     return when (waited) {
         is Waited.Ran -> waited.value
-        Waited.GaveUp -> DefaultBoardRepositoryHelperFetchResult(value = null, timedOut = true)
+        Waited.GaveUp -> DefaultBoardRepositoryHelperFetchResult(value = null, unfinished = true)
     }
 }
 
 internal suspend fun resolveDefaultBoardRepositoryOpImageUrl(
-    threadId: String,
-    logTag: String,
     fetchThreadHead: suspend () -> String,
     extractOpImageUrl: suspend (String) -> String?
 ): String? {
-    return try {
-        val snippet = fetchThreadHead()
-        extractOpImageUrl(snippet)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        Logger.w(logTag, "Failed to resolve OP image for thread $threadId: ${e.message}")
-        null
-    }
+    // A failed read goes on: the auth retry around the lookup must see it, and the permit helper answers it as unfinished.
+    val snippet = fetchThreadHead()
+    return extractOpImageUrl(snippet)
 }

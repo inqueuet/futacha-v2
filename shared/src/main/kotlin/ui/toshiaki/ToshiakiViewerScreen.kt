@@ -6,6 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.runtime.mutableStateListOf
@@ -95,9 +96,7 @@ import androidx.compose.ui.window.PopupProperties
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
-import com.valoser.futacha.shared.classic.appliesToThreadImage
 import com.valoser.futacha.shared.classic.ClassicImagePhash
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.ClassicTab
@@ -127,9 +126,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.time.Clock
-import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.classic.classicApuSmallThumbnailUrl
-import com.valoser.futacha.shared.classic.normalizeCompatApuSmallMediaUrl
 import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.util.StateRef
 
@@ -162,10 +159,12 @@ internal fun ToshiakiViewerScreen(
     onOpenCommonSettings: () -> Unit,
     onOpenHelp: () -> Unit = {},
     onBack: () -> Unit,
-    saveCoroutineScope: kotlinx.coroutines.CoroutineScope? = null,
+    saveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork? = null,
     returnPosition: ToshiakiViewerReturnPosition? = null,
-    onSaveNotice: (String) -> Unit = {}
+    onSaveNotice: (String) -> Unit
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val viewerLastingWork = saveCoroutineScope ?: compositionLastingWork
     val tabKey = tab.key
     val scope = rememberCoroutineScope()
     val screenPresent = remember { booleanArrayOf(true) }
@@ -183,13 +182,15 @@ internal fun ToshiakiViewerScreen(
     var chromeVisible by remember { mutableStateOf(true) }
     // may 1447447697: a mute for the viewer's videos, kept while the viewer is open.
     var videoMuted by remember { mutableStateOf(false) }
-    var quickMenu by remember { mutableStateOf(false) }
-    var imageSearchSelectorOpen by remember { mutableStateOf(false) }
+    // Each menu is about the picture it was opened on, whatever the page shows by the time a line of it is pressed (NG
+    // that came late takes a picture out, and the page is another one); it closes when that picture leaves the viewer.
+    var quickMenuOn by remember { mutableStateOf<ToshiakiPictureId?>(null) }
+    var imageSearchOn by remember { mutableStateOf<ToshiakiPictureId?>(null) }
     var ascii2dRegistrationOpen by remember { mutableStateOf(false) }
     var ascii2dRegistrationUrl by remember { mutableStateOf("") }
     val imageSearches = remember { ToshiakiImageSearches() }
     var topOverflowOpen by remember { mutableStateOf(false) }
-    var toolbarOverflowOpen by remember { mutableStateOf(false) }
+    var toolbarOverflowOn by remember { mutableStateOf<ToshiakiPictureId?>(null) }
     val messageState = remember { ToshiakiResultMessageState() }
     var message by messageState
 
@@ -245,7 +246,7 @@ internal fun ToshiakiViewerScreen(
     val showDeletedContent = preferences.classicPreferenceValue(
         "thread", "threadAdminDeleteShow", "削除されたレスを表示"
     ) == "ON"
-    val wifiConnected = isCompatWifiConnected(LocalPlatformContext.current)
+    val wifiConnected = rememberUnmeteredNetwork()
     val threadPrivacyEnabled = preferences.toshiakiPrivacyEnabled()
     val threadPrivacyAlpha = parseCompatPercent(
         preferences.classicPreferenceValue("thread", "commonPrivacyAlpha", "プライバシー透明度")
@@ -263,20 +264,16 @@ internal fun ToshiakiViewerScreen(
     )?.filter(Char::isDigit)?.toIntOrNull()
         ?.coerceIn(ClassicImagePhash.MIN_THRESHOLD, ClassicImagePhash.MAX_THRESHOLD)
         ?: ClassicImagePhash.DEFAULT_THRESHOLD
-    val imageNgPhashRules = remember(ngRules, tabKey) {
-        ngRules.filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(tab.boardKey, tabKey) }
-    }
+    val ngChain = toshiakiNgChainEnabled(preferences)
     val hideNgPostMedia = preferences[TOSHIAKI_HIDE_NG_MEDIA_KEY] == "ON" &&
         preferences.classicPreferenceValue("thread", "threadNg", "NG機能") != "OFF"
+    val mediaRules = remember(tab.boardKey, tabKey, ngRules, commonNgRules, imageNgPhashThreshold, hideNgPostMedia, ngChain, upsThumbnailMethod) {
+        ToshiakiMediaRules(tab, ngRules, commonNgRules, imageNgPhashThreshold, hideNgPostMedia, ngChain, upsThumbnailMethod)
+    }
     LaunchedEffect(
         tabKey,
         preparedSnapshot,
-        ngRules,
-        commonNgRules,
-        hideNgPostMedia,
-        upsThumbnailMethod,
-        imageNgPhashThreshold,
-        imageNgPhashRules,
+        mediaRules,
         httpClient,
         showDeletedContent,
         directMediaUrl,
@@ -285,9 +282,6 @@ internal fun ToshiakiViewerScreen(
         initialPostNo
     ) {
         try {
-            val hiddenImages = ngRules.asSequence()
-                .filter { it.kind == ClassicNgKind.THREAD_IMAGE && it.appliesToThreadImage(tab.boardKey, tabKey) }
-                .mapTo(mutableSetOf()) { normalizeCompatApuSmallMediaUrl(it.normalizedValue) }
             val snapshot = preparedSnapshot ?: store.loadThreadSnapshot(tabKey)
             snapshotRevision = snapshot?.revision ?: tab.snapshotRevision
             val rawPosts = snapshot
@@ -300,36 +294,20 @@ internal fun ToshiakiViewerScreen(
                 .let { posts ->
                     presentCompatPostsForDeletedVisibilityOffMain(posts, showDeletedContent)
                 }
-            val mediaPosts = filterCompatNgMediaPosts(rawPosts, hideNgPostMedia, ngRules + commonNgRules, tab)
-            if (directMediaUrl != null) {
-                val directThumbnail = classicApuSmallThumbnailUrl(directMediaUrl)
-                    .takeIf { isCompatVideoMediaUrl(directMediaUrl) }
-                if (toshiakiMediaUrlIsNg(directMediaUrl, hiddenImages) || toshiakiMediaUrlIsNg(directThumbnail, hiddenImages)) {
-                    loadedPosts = emptyList()
-                    return@LaunchedEffect
-                }
+            // One picture opened from a link goes through the same decision as the whole list.
+            val direct = directMediaUrl?.let { url ->
                 val sourcePost = rawPosts.firstOrNull { it.postNo == initialPostNo }
-                if (sourcePost != null && mediaPosts.none { it.postNo == sourcePost.postNo }) {
-                    loadedPosts = emptyList()
-                    return@LaunchedEffect
-                }
-                loadedPosts = listOf(
-                    ClassicPostSnapshot(
-                        position = directSourcePosition ?: sourcePost?.position ?: 0,
-                        postNo = initialPostNo ?: sourcePost?.postNo ?: tab.threadNo,
-                        timestamp = sourcePost?.timestamp.orEmpty(),
-                        messageHtml = sourcePost?.messageHtml.orEmpty(),
-                        imageUrl = directMediaUrl,
-                        thumbnailUrl = directThumbnail,
-                        mediaKey = "direct::$directMediaUrl"
-                    )
+                ClassicPostSnapshot(
+                    position = directSourcePosition ?: sourcePost?.position ?: 0,
+                    postNo = initialPostNo ?: sourcePost?.postNo ?: tab.threadNo,
+                    timestamp = sourcePost?.timestamp.orEmpty(),
+                    messageHtml = sourcePost?.messageHtml.orEmpty(),
+                    imageUrl = url,
+                    thumbnailUrl = classicApuSmallThumbnailUrl(url).takeIf { isCompatVideoMediaUrl(url) },
+                    mediaKey = "direct::$url"
                 )
-                return@LaunchedEffect
             }
-            collectCompatViewerMediaPosts(
-                httpClient, store, mediaPosts, hiddenImages, imageNgPhashRules,
-                imageNgPhashThreshold, upsThumbnailMethod
-            ) { visibleMedia ->
+            collectToshiakiShownMedia(httpClient, store, rawPosts, mediaRules, direct) { visibleMedia ->
                 loadedPosts = visibleMedia
             }
         } catch (cancelled: CancellationException) {
@@ -418,7 +396,7 @@ internal fun ToshiakiViewerScreen(
                         .data(url)
                         .toshiakiImageFallbackPolicy()
                         .crossfade(false)
-                        .size(prefetchSize.width.coerceAtLeast(1), prefetchSize.height.coerceAtLeast(1))
+                        .size(prefetchSize.width.coerceAtLeast(1), prefetchSize.height.coerceAtLeast(1)).scale(coil3.size.Scale.FIT)
                         .build()
                 }
         }
@@ -434,7 +412,7 @@ internal fun ToshiakiViewerScreen(
             messageRef = StateRef({ message }, { message = it }),
             messageState = messageState,
             onSaveNotice = onSaveNotice,
-            saveCoroutineScope = saveCoroutineScope,
+            saveCoroutineScope = saveCoroutineScope ?: compositionLastingWork,
             savingUrls = savingUrls,
             scope = scope,
             screenPresent = screenPresent,
@@ -443,14 +421,20 @@ internal fun ToshiakiViewerScreen(
         )
     }
     val choosePhotoSaveDestination = com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination(httpClient, fileSystem) { message = it }
-    fun saveCurrent(shareAfterSave: Boolean) {
-        val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl) ?: return
+    val pagePicture = posts.getOrNull(pagerState.currentPage)
+    fun pictureAt(id: ToshiakiPictureId?): ClassicPostSnapshot? = id?.let { posts.firstOrNull { post -> post.toshiakiPictureId() == it } }
+    LaunchedEffect(posts, quickMenuOn, imageSearchOn, toolbarOverflowOn) {
+        if (pictureAt(quickMenuOn) == null) quickMenuOn = null
+        if (pictureAt(imageSearchOn) == null) imageSearchOn = null
+        if (toolbarOverflowOn != NO_VIEWER_PICTURE && pictureAt(toolbarOverflowOn) == null) toolbarOverflowOn = null
+    }
+    fun savePicture(picture: ClassicPostSnapshot?, shareAfterSave: Boolean) {
+        val mediaUrl = picture?.let(::resolveCompatViewerMediaUrl) ?: return
         if (mediaUrl in savingUrls) return
         if (shareAfterSave) withSaveDestination { saveCurrentNow(mediaUrl, true, it) }
         else choosePhotoSaveDestination(mediaUrl) { withSaveDestination { saveCurrentNow(mediaUrl, false, it) } }
     }
-    fun searchAscii2dCurrent() {
-        val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+    fun searchAscii2d(mediaUrl: String?) {
         imageSearches.stop()
         if (mediaUrl == null || !isCompatImageSearchableMediaUrl(mediaUrl, allowGif = false)) {
             message = "GIF・WebM・MP4は検索できません"
@@ -470,44 +454,39 @@ internal fun ToshiakiViewerScreen(
         }
         searchToshiakiAscii2dImage(toshiakiAscii2dEndpoint(preferences), mediaUrl, client, imageSearches, scope) { message = it }
     }
-    fun searchGoogleCurrent(
-        mode: ToshiakiGoogleImageSearchMode = ToshiakiGoogleImageSearchMode.LEGACY
-    ) {
-        val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+    fun searchGoogle(mediaUrl: String?, mode: ToshiakiGoogleImageSearchMode) {
         searchToshiakiGoogleImage(mode, mediaUrl, httpClient, imageSearches, scope) { message = it }
     }
     val imageSearchTargets = toshiakiImageSearchActionTargets(preferences[TOSHIAKI_CUSTOM_IMAGE_SEARCH_KEY])
-    fun searchUrlTargetCurrent(target: ToshiakiImageSearchTarget) {
-        val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+    fun searchUrlTarget(mediaUrl: String?, target: ToshiakiImageSearchTarget) {
         searchToshiakiUrlTargetImage(target, mediaUrl, imageSearches) { message = it }
     }
-    fun searchFileTargetCurrent(target: ToshiakiImageSearchTarget) {
-        val mediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+    fun searchFileTarget(mediaUrl: String?, target: ToshiakiImageSearchTarget) {
         searchToshiakiFileTargetImage(target, mediaUrl, httpClient, imageSearches, scope) { message = it }
     }
-    fun searchConfiguredTargetCurrent(target: ToshiakiImageSearchTarget) {
+    fun searchConfiguredTarget(mediaUrl: String?, target: ToshiakiImageSearchTarget) {
         when (target) {
             ToshiakiImageSearchTarget.GOOGLE_FILE ->
-                searchGoogleCurrent(ToshiakiGoogleImageSearchMode.GOOGLE_FILE)
+                searchGoogle(mediaUrl, ToshiakiGoogleImageSearchMode.GOOGLE_FILE)
             ToshiakiImageSearchTarget.GOOGLE_URL ->
-                searchGoogleCurrent(ToshiakiGoogleImageSearchMode.LEGACY)
+                searchGoogle(mediaUrl, ToshiakiGoogleImageSearchMode.LEGACY)
             ToshiakiImageSearchTarget.LENS_FILE ->
-                searchGoogleCurrent(ToshiakiGoogleImageSearchMode.LENS_FILE)
+                searchGoogle(mediaUrl, ToshiakiGoogleImageSearchMode.LENS_FILE)
             ToshiakiImageSearchTarget.LENS_URL ->
-                searchGoogleCurrent(ToshiakiGoogleImageSearchMode.LENS_URL)
-            ToshiakiImageSearchTarget.ASCII2D_URL -> searchAscii2dCurrent()
+                searchGoogle(mediaUrl, ToshiakiGoogleImageSearchMode.LENS_URL)
+            ToshiakiImageSearchTarget.ASCII2D_URL -> searchAscii2d(mediaUrl)
             else -> if (target.method == ToshiakiImageSearchMethod.FILE) {
-                searchFileTargetCurrent(target)
+                searchFileTarget(mediaUrl, target)
             } else {
-                searchUrlTargetCurrent(target)
+                searchUrlTarget(mediaUrl, target)
             }
         }
     }
-    fun searchCurrent() {
+    fun searchPicture(picture: ClassicPostSnapshot?) {
         if (imageSearchTargets.isEmpty()) {
             message = "画像検索が設定されていません"
         } else {
-            imageSearchSelectorOpen = true
+            imageSearchOn = picture?.toshiakiPictureId()
         }
     }
     fun readCurrentInfo() {
@@ -543,14 +522,14 @@ internal fun ToshiakiViewerScreen(
     LaunchedEffect(infoOpen, pagerState.currentPage) {
         if (infoOpen) readCurrentInfo()
     }
-    if (imageSearchSelectorOpen) {
+    pictureAt(imageSearchOn)?.let { picture ->
         ToshiakiLegacyChoiceDialog(
-            onDismiss = { imageSearchSelectorOpen = false },
+            onDismiss = { imageSearchOn = null },
             choices = imageSearchTargets.map { it.label },
             testTag = "compat-viewer-image-search-menu",
             onChoice = { label ->
                 imageSearchTargets.firstOrNull { it.label == label }
-                    ?.let { searchConfiguredTargetCurrent(it) }
+                    ?.let { searchConfiguredTarget(resolveCompatViewerMediaUrl(picture), it) }
             }
         )
     }
@@ -564,7 +543,8 @@ internal fun ToshiakiViewerScreen(
             onInvalid = { message = "アドレスが間違っています" }
         )
     }
-    val viewerActions: Map<String, () -> Unit> = buildMap {
+    fun viewerActionsOn(picture: ClassicPostSnapshot?): Map<String, () -> Unit> = buildMap {
+        val at = posts.indexOfFirst { it === picture }
         if (pagerState.currentPage > 0) {
             put("left") {
                 launchScreenAction { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
@@ -575,36 +555,36 @@ internal fun ToshiakiViewerScreen(
                 launchScreenAction { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
             }
         }
-        put("download") { saveCurrent(shareAfterSave = false) }
-        put("search") { searchCurrent() }
+        put("download") { savePicture(picture, shareAfterSave = false) }
+        put("search") { searchPicture(picture) }
         put("back") {
-            when (val target = toshiakiViewerNavigationTarget("back", posts, pagerState.currentPage, snapshotRevision)) {
+            when (val target = toshiakiViewerNavigationTarget("back", posts, at, snapshotRevision)) {
                 is ToshiakiViewerNavigationTarget.SourcePost -> onShowSourcePost(target.anchor)
                 else -> Unit
             }
         }
         if (directMediaUrl == null) {
             put("gallery") {
-                when (val target = toshiakiViewerNavigationTarget("gallery", posts, pagerState.currentPage, snapshotRevision)) {
+                when (val target = toshiakiViewerNavigationTarget("gallery", posts, at, snapshotRevision)) {
                     is ToshiakiViewerNavigationTarget.Gallery -> onOpenGallery(target.index, target.mediaIdentity)
                     else -> Unit
                 }
             }
         }
-        put("share") { saveCurrent(shareAfterSave = true) }
+        put("share") { savePicture(picture, shareAfterSave = true) }
         put("info") { showCurrentInfo() }
         put("screen") { chromeVisible = !chromeVisible }
         put("privacy") {
             val enabled = threadPrivacyEnabled
             launchScreenAction {
-                store.savePreference(
+                viewerLastingWork.async { store.savePreference(
                     TOSHIAKI_COMMON_PRIVACY_STORAGE_KEY,
                     if (enabled) "OFF" else "ON"
-                )
+                ) }.await()
             }
         }
         put("reload") {
-            posts.getOrNull(pagerState.currentPage)
+            picture
                 ?.let(::resolveCompatViewerMediaUrl)
                 ?.let { mediaUrl ->
                     viewerReloadTokens = viewerReloadTokens +
@@ -613,7 +593,8 @@ internal fun ToshiakiViewerScreen(
                 }
         }
     }
-    val currentViewerMediaUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
+    val viewerActions = viewerActionsOn(pagePicture)
+    val currentViewerMediaUrl = pagePicture?.let(::resolveCompatViewerMediaUrl)
     val viewerTopOverflowLabels = remember { toshiakiViewerTopOverflowLabels() }
     val currentViewerFileName = currentViewerMediaUrl
         ?.substringAfterLast('/')
@@ -640,13 +621,13 @@ internal fun ToshiakiViewerScreen(
         pagerState = pagerState,
         platformContext = platformContext,
         posts = posts,
-        quickMenuRef = StateRef({ quickMenu }, { quickMenu = it }),
+        quickMenuRef = StateRef({ quickMenuOn != null }, { open -> quickMenuOn = if (open) posts.getOrNull(pagerState.currentPage)?.toshiakiPictureId() else null }),
         switchWebmToMp4 = switchWebmToMp4,
         tab = tab,
         threadPrivacyAlpha = threadPrivacyAlpha,
         threadPrivacyEnabled = threadPrivacyEnabled,
         toolbarItemsRef = StateRef({ toolbarItems }, { toolbarItems = it }),
-        toolbarOverflowOpenRef = StateRef({ toolbarOverflowOpen }, { toolbarOverflowOpen = it }),
+        toolbarOverflowOpenRef = StateRef({ toolbarOverflowOn != null }, { open -> toolbarOverflowOn = if (open) posts.getOrNull(pagerState.currentPage)?.toshiakiPictureId() ?: NO_VIEWER_PICTURE else null }),
         topOverflowOpenRef = StateRef({ topOverflowOpen }, { topOverflowOpen = it }),
         verticalDismissAnimatingRef = StateRef({ verticalDismissAnimating }, { verticalDismissAnimating = it }),
         verticalRawOffsetRef = StateRef({ verticalRawOffset }, { verticalRawOffset = it }),
@@ -660,36 +641,37 @@ internal fun ToshiakiViewerScreen(
         viewerTopOverflowLabels = viewerTopOverflowLabels,
     )
     val copyImageUrl = com.valoser.futacha.shared.ui.image.rememberImageCopyAction(httpClient) { message = it }
-    val quickMenuUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl)
-    val copyImage: (() -> Unit)? = copyImageUrl
-        ?.takeIf { com.valoser.futacha.shared.ui.image.isImageCopyTarget(quickMenuUrl) }
-        ?.let { copy -> { quickMenuUrl?.let(copy) } }
-    if (quickMenu) {
+    pictureAt(quickMenuOn)?.let { picture ->
+        val pictureUrl = resolveCompatViewerMediaUrl(picture)
+        val copyImage: (() -> Unit)? = copyImageUrl
+            ?.takeIf { com.valoser.futacha.shared.ui.image.isImageCopyTarget(pictureUrl) }
+            ?.let { copy -> { pictureUrl?.let(copy) } }
         ToshiakiLegacyChoiceDialog(
-            onDismiss = { quickMenu = false },
+            onDismiss = { quickMenuOn = null },
             choices = toshiakiViewerQuickMenuLabels() + if (copyImage != null) listOf("画像をコピー") else emptyList(),
-            enabled = { it == "検索" || posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl) !in savingUrls },
+            enabled = { it == "検索" || pictureUrl !in savingUrls },
             testTag = "compat-viewer-quick-menu",
             onChoice = { choice ->
                 when (choice) {
-                    "保存" -> saveCurrent(shareAfterSave = false)
-                    "共有" -> saveCurrent(shareAfterSave = true)
-                    "検索" -> searchCurrent()
+                    "保存" -> savePicture(picture, shareAfterSave = false)
+                    "共有" -> savePicture(picture, shareAfterSave = true)
+                    "検索" -> searchPicture(picture)
                     "画像をコピー" -> copyImage?.invoke()
                 }
             }
         )
     }
-    if (toolbarOverflowOpen) {
+    val overflowPicture = pictureAt(toolbarOverflowOn)
+    if (overflowPicture != null || toolbarOverflowOn == NO_VIEWER_PICTURE) {
         ViewerToolbarOverflowDialog(
             items = toolbarItems,
-            actions = viewerActions,
-            currentUrl = posts.getOrNull(pagerState.currentPage)?.let(::resolveCompatViewerMediaUrl),
+            actions = viewerActionsOn(overflowPicture),
+            currentUrl = overflowPicture?.let(::resolveCompatViewerMediaUrl),
             onCopyUrl = { url -> clipboard.setText(url) { message = "URLをコピーしました" } },
             onOpenUrl = openUrl,
             onShareUrl = { url -> share(url, "text/plain", null) },
-            onShareImage = { saveCurrent(shareAfterSave = true) },
-            onDismiss = { toolbarOverflowOpen = false }
+            onShareImage = { savePicture(overflowPicture, shareAfterSave = true) },
+            onDismiss = { toolbarOverflowOn = null }
         )
     }
     if (infoOpen) {
@@ -739,7 +721,7 @@ internal fun ToshiakiViewerScreen(
     message?.let { current ->
         val savedAction = messageState.action as? ToshiakiSaveResultAction.Share
         if (savedAction != null) {
-            com.valoser.futacha.shared.ui.board.MediaSaveNotice(current, messageState.shows, onDismiss = { message = null }, onShare = {
+            com.valoser.futacha.shared.ui.board.MediaSaveNotice(messageState.shows, onDismiss = { message = null }, onShare = {
                 launchScreenAction {
                     val path = requireNotNull(fileSystem).resolveSavedFile(savedAction.location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), savedAction.file.relativePath).getOrThrow()
                     share("", if (savedAction.file.mediaType == com.valoser.futacha.shared.service.SavedMediaType.VIDEO) "video/*" else "image/*", path)
@@ -779,8 +761,8 @@ internal fun ToshiakiViewerScreen(
  * Telephoto's; the zoom state lives in this page, so a pointer event never recomposes the Scaffold or the pager.
  * - Unzoomed, a one-finger drag is left to the pager (turn the page) and to the swipe to close.
  * - A double tap cycles fit / width / original, or with [onDoubleTapZoom] zooms in around the tapped point and back.
- * - With [onDoubleTapZoom], tap then touch again and slide up (zoom in) or down (zoom out) with one finger; without
- *   it, Telephoto's own one-finger zoom (slide down zooms in) is there.
+ * - With [onDoubleTapZoom], tap then touch again and slide with one finger to zoom, in the way [quickZoomIn] says;
+ *   without it, Telephoto's own one-finger zoom (slide down zooms in) is there.
  */
 @Composable
 internal fun ToshiakiViewerImagePage(
@@ -799,7 +781,8 @@ internal fun ToshiakiViewerImagePage(
      * ふたばー風 only: a double tap zooms in around the tapped point and again zooms out (the others cycle fit / width /
      * original). Called with true when it zoomed in; null (the default) keeps the cycle.
      */
-    onDoubleTapZoom: ((zoomedIn: Boolean) -> Unit)? = null
+    onDoubleTapZoom: ((zoomedIn: Boolean) -> Unit)? = null,
+    quickZoomIn: ViewerQuickZoomIn = ViewerQuickZoomIn.SLIDING_DOWN
 ) {
     val platformContext = LocalPlatformContext.current
     val imageLoader = LocalFutachaImageLoader.current
@@ -827,7 +810,7 @@ internal fun ToshiakiViewerImagePage(
                     .data(it)
                     .toshiakiImageFallbackPolicy()
                     .crossfade(false)
-                    .size(viewportSize.width, viewportSize.height)
+                    .size(viewportSize.width, viewportSize.height).scale(coil3.size.Scale.FIT)
                     .build()
             }
         }
@@ -937,6 +920,7 @@ internal fun ToshiakiViewerImagePage(
         // Telephoto (its slide and its double tap give up), the pager or the swipe to close. Keyed only on the zoom
         // state; the rest is read through rememberUpdatedState so a recomposition never restarts it mid-gesture.
         val quickScaleEnabled by rememberUpdatedState(onDoubleTapZoom != null && isCurrentPage)
+        val latestQuickZoomIn by rememberUpdatedState(quickZoomIn)
         val gestureScope = rememberCoroutineScope()
         val quickScale = Modifier.pointerInput(zoomableState) {
             var lastUpTime = -1L
@@ -971,7 +955,7 @@ internal fun ToshiakiViewerImagePage(
                         dragging = true
                     }
                     if (dragging && baseScale != null) {
-                        val target = baseScale * toshiakiViewerQuickScale(startZoom, dy)
+                        val target = baseScale * toshiakiViewerQuickScale(startZoom, dy, latestQuickZoomIn)
                         gestureScope.launch {
                             zoomableState.zoomTo(zoomFactor = target, centroid = down.position, animationSpec = snap())
                         }
@@ -1086,6 +1070,9 @@ private sealed interface ToshiakiViewerSourceLoad {
     data class Loaded(val result: coil3.request.SuccessResult) : ToshiakiViewerSourceLoad
     data class Failed(val throwable: Throwable?) : ToshiakiViewerSourceLoad
 }
+
+/** The toolbar's menu opened while the viewer has no picture (it is still loading). */
+private val NO_VIEWER_PICTURE = ToshiakiPictureId("", null)
 
 @Composable
 private fun ViewerToolbarOverflowDialog(

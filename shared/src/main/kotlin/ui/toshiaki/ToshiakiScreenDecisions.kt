@@ -12,12 +12,11 @@ import com.valoser.futacha.shared.util.shouldResolveCatalogItemTitleFromHead
 internal const val TOSHIAKI_CATALOG_TITLE_LOOKUP_LIMIT = 12
 
 /**
- * The (thread id, image URL) pairs image NG hashes: each image once, in catalog order, all of them. The limit on fetches
+ * The (thread id, image URL) pairs image NG hashes, in catalog order, all of them, a repeated picture under each thread. The limit on fetches
  * is applied after the known hashes are found (`lookUpImagePhashes`).
  */
 internal fun toshiakiCatalogPhashCandidates(items: List<CatalogItem>): List<Pair<String, String>> =
     items.mapNotNull { item -> toshiakiCatalogPhashRequestUrl(item)?.let { item.id to it } }
-        .distinctBy { it.second }
 
 /** The threads whose shown title is only the reply count and that have no looked-up title yet, at most [TOSHIAKI_CATALOG_TITLE_LOOKUP_LIMIT]. */
 internal fun toshiakiCatalogTitleLookupCandidates(items: List<CatalogItem>, resolved: Map<String, String>): List<CatalogItem> =
@@ -33,18 +32,6 @@ internal fun toshiakiViewedFirstIsStale(preferenceLoaded: Boolean, heldTag: Stri
     preferenceLoaded && heldTag != null && heldTag != currentTag
 
 // ---- The thread screen (ToshiakiThreadScreen.kt) ----
-
-/** The posts image NG hides: a stored hash within [threshold] of any pHash rule's hash. */
-internal fun toshiakiThreadPhashHiddenPostNos(
-    posts: List<com.valoser.futacha.shared.classic.ClassicPostSnapshot>,
-    hashes: Map<String, String>,
-    rules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
-    threshold: Int,
-): MutableSet<String> =
-    posts.filter { post ->
-        val phash = hashes[post.postNo]
-        phash != null && rules.any { com.valoser.futacha.shared.classic.ClassicImagePhash.isSimilar(phash, it.normalizedValue, threshold) }
-    }.mapTo(mutableSetOf(), com.valoser.futacha.shared.classic.ClassicPostSnapshot::postNo)
 
 /**
  * Whether the thread NG filter runs on the main thread: only a short thread with no regular-expression rule (Android

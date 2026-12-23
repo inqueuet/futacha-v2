@@ -83,6 +83,21 @@ class SiteRefreshRouterTest {
         assertEquals(SITE_PAUSE_MAX_MILLIS, SiteRefreshPause.snapshot().lengthMillis)
     }
 
+    /** Errors while the pause is on (a person's reads go out during it) do not double it: it went 15 → 30 → 60 min. */
+    @Test
+    fun errorsDuringThePauseDoNotDoubleIt() = runTest {
+        SiteRefreshPause.recordSiteError(429, null)
+        val first = SiteRefreshPause.snapshot()
+        assertEquals(SITE_PAUSE_429_MILLIS, first.lengthMillis)
+        now += 1_000
+        SiteRefreshPause.recordSiteError(429, null)
+        SiteRefreshPause.recordSiteError(429, null)
+        assertEquals(SITE_PAUSE_429_MILLIS, SiteRefreshPause.snapshot().lengthMillis, "not doubled while on")
+        now = SiteRefreshPause.snapshot().untilMillis + 1
+        SiteRefreshPause.recordSiteError(429, null)
+        assertEquals(SITE_PAUSE_429_MILLIS * 2, SiteRefreshPause.snapshot().lengthMillis, "doubled once it ended")
+    }
+
     @Test
     fun aBoard404PausesTheBoardForADayWithoutMakingThreadsFallen() = runTest {
         val repo = CountingRepository { _, _ -> throw NetworkException("gone", 404) }

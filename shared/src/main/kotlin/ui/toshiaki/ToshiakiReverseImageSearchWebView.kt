@@ -2,11 +2,15 @@ package com.valoser.futacha.shared.ui.toshiaki
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.TextView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,11 +53,11 @@ internal fun ToshiakiReverseImageSearchWebView(
     var generation by remember { mutableIntStateOf(0) }
     val lastUrl = remember { arrayOfNulls<String>(1) }
     key(generation) {
-    AndroidView(
+    AndroidView<View>(
         modifier = modifier,
         factory = { context ->
             val restoreUrl = if (generation > 0) lastUrl[0] else null
-            com.valoser.futacha.shared.web.FutachaWebViews.create(context).apply {
+            com.valoser.futacha.shared.web.FutachaWebViews.createOrNull(context)?.apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 // SEC-02: no file:// or content:// page (assets stay readable); the default is true for content on every API.
@@ -122,6 +126,10 @@ internal fun ToshiakiReverseImageSearchWebView(
                     WebViewCookieBridge.put(cookieUrl, initialCookies) { if (webView === this) loadInitialContent() }
                 }
                 webView = this
+            } ?: TextView(context).apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.GRAY)
+                text = NO_WEB_VIEW_MESSAGE
             }
         }
     )
@@ -181,6 +189,7 @@ private fun WebView.toshiakiBrowserState(url: String?, loading: Boolean) = Toshi
 )
 
 private const val MAX_RENDER_PROCESS_REBUILDS = 2
+private const val NO_WEB_VIEW_MESSAGE = "この端末では、Webページをアプリの中に表示できません（Android System WebView が使えません）"
 
 private const val TOSHIAKI_REVERSE_SEARCH_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 " +

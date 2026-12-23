@@ -2,8 +2,10 @@ package com.valoser.futacha.shared.util
 
 import com.valoser.futacha.shared.model.SaveLocation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
@@ -14,14 +16,20 @@ import java.io.IOException
  * elsewhere and swap in, so a failed one leaves the old file; a streamed write, and every write to a chosen folder
  * ([SaveLocation.TreeUri]), empties the file first and grows it, so a failed one leaves a cut file. One step (every
  * call is a step, counted from 1) can be made to fail:
- * - a write in place keeps the first half of what it was given, then fails; a swapped-in write changes nothing;
- * - a delete, rename, replace, directory creation or read fails and changes nothing;
+ * - a write in place keeps part of what it was given ([cut]: a byte, half, all but a byte), then fails; a swapped-in
+ *   write changes nothing;
+ * - a delete of a whole tree has removed half of its files ([cutDelete]) when it fails;
+ * - a delete of one file, a rename, replace, directory creation or read fails and changes nothing;
  * - "is it there" answers "no" (as a provider that cannot tell answers), a listing answers "empty", a size 0.
  * [blindLookups] makes every "is it there" answer "no" without counting as the fault.
- * Renames refuse a name that is taken, as on the devices ([renameIfAbsent]).
+ * Two more faults are not a plain failure: a call that does its work and answers a failure all the same ([failAfterAt],
+ * a provider that timed out after it worked), and a rename a provider ends under another name ([otherNameAt]). What was
+ * put into a run is counted by kind ([faultsMade]): a sweep whose fault was never made tried nothing.
+ * Renames refuse a name that is taken, as on the devices ([renameIfAbsent]). FileSystemContractTest runs the same calls
+ * on this one, the other fakes and the real one.
  *
- * The process can be killed at one step ([dieAt]): a write in place keeps the first half of what it was given, any
- * other call does nothing, and from then on every call throws [ProcessDied] without touching the files - the
+ * The process can be killed at one step ([dieAt]): a write in place or a delete of a tree is cut as above, any other
+ * call does nothing, and from then on every call throws [ProcessDied] without touching the files - the
  * clean-ups in catch and finally run, as they would not on a device, but they cannot change anything. [restart] then
  * gives the files to the next start of the app.
  */
@@ -31,6 +39,41 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
 
     /** The step that fails (1 = the first call), or null for none. */
     var failAt: Int? = null
+    /** A second step that fails in the same run (a clean-up the first failure started), or null for none. */
+    var failAlsoAt: Int? = null
+    /** The step whose call does its work and then answers a failure, or null for none. */
+    var failAfterAt: Int? = null
+    /** The step whose rename a chosen folder's provider ends under a name of its own choosing, or null for none. */
+    var otherNameAt: Int? = null
+
+    /** How much of the bytes it is given a write in place that fails (or dies) keeps. */
+    enum class Cut {
+        OneByte, Half, AllButOne;
+
+        fun of(length: Int): Int = when (this) {
+            OneByte -> 1
+            Half -> length / 2
+            AllButOne -> length - 1
+        }.coerceIn(0, (length - 1).coerceAtLeast(0))
+    }
+    var cut = Cut.Half
+
+    /** Which half of a tree's files a delete that fails (or dies) half way has removed: which goes first is not said. */
+    enum class CutDelete { TheFirst, TheLast }
+    var cutDelete = CutDelete.TheFirst
+
+    /** The kinds of fault made in this run, and how often each. */
+    enum class Kind { Failed, CutOneByte, CutHalf, CutAllButOne, TreeCutFirst, TreeCutLast, FailedAfter, OtherName }
+    val faultsMade: MutableMap<Kind, Int> = java.util.EnumMap(Kind::class.java)
+
+    private fun made(kind: Kind) = synchronized(this) { val _ = faultsMade.merge(kind, 1, Int::plus) }
+
+    private fun madeCut() = made(when (cut) {
+        Cut.OneByte -> Kind.CutOneByte
+        Cut.Half -> Kind.CutHalf
+        Cut.AllButOne -> Kind.CutAllButOne
+    })
+
     /** The step at which the process is killed, or null for none (see the class notes). */
     var dieAt: Int? = null
     /** Whether the process was killed: every call throws [ProcessDied] until [restart]. */
@@ -39,8 +82,16 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     var blindLookups = false
     var steps = 0
         private set
+
+    /**
+     * The step this thread's call was counted as. Calls run side by side (a ZIP's pictures are fetched four at a time):
+     * asked of [steps], which another call may have moved on since, a fault hit the wrong call or none.
+     */
+    private val counted = ThreadLocal<Int>()
+    private val own: Int get() = counted.get() ?: steps
     /** Each step's call, for a failing test's message. */
-    val log = ArrayList<String>()
+    val log: List<String> get() = synchronized(this) { lines.toList() }
+    private val lines = ArrayList<String>()
     /** The call that was made to fail, if one was. */
     var failed: String? = null
         private set
@@ -57,33 +108,72 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         private set
 
     private fun anotherAppTakes(p: String) = synchronized(this) {
-        if (steps == takeNameAt && p !in files && p !in directories) {
+        if (own == takeNameAt && p !in files && p !in directories) {
             ensureParent(p)
             files[p] = theirs.copyOf()
             owners[p] = Any()
             takenByAnother = p
-            log += "$steps another app made $p"
+            lines += "$own another app made $p"
         }
     }
 
+    /**
+     * Another app writes [editTo] under the path [editPath] (from the root), whatever is there, just before the step
+     * [editAt]; null for none.
+     */
+    var editAt: Int? = null
+    var editPath: String = ""
+    var editTo: ByteArray = theirs
+    /** Whether that edit was made in this run. */
+    var edited = false
+        private set
+
+    /** What a storage keeps of a write in place that it answers as done ([silentAt]). */
+    enum class Silent {
+        Nothing, Half, OtherBytes;
+
+        fun of(bytes: ByteArray): ByteArray = when (this) {
+            Nothing -> ByteArray(0)
+            Half -> bytes.copyOf(bytes.size / 2)
+            OtherBytes -> ByteArray(bytes.size) { (bytes[it] + 1).toByte() }
+        }
+    }
+
+    /** The step whose write in place is answered as done and keeps only [silent] of its bytes, or null for none. */
+    var silentAt: Int? = null
+    var silent = Silent.Half
+    var silentlyCut = false
+        private set
+
     /** The next start of the app: the files as the killed process left them, nothing failing. */
-    fun restart() {
+    fun restart() = synchronized(this) {
         dead = false
         dieAt = null
         resetCounting()
     }
 
-    fun resetCounting(failAt: Int? = null, takeNameAt: Int? = null, swapAfterMadeAt: Int? = null) {
+    fun resetCounting(failAt: Int? = null, takeNameAt: Int? = null, swapAfterMadeAt: Int? = null) = synchronized(this) {
         cancelAt = null
         cancelLosesAnswer = false
         cancelJob = null
         cancelled = false
         failedOwnStep = false
+        failedAgain = false
+        failAlsoAt = null
+        failAfterAt = null
+        otherNameAt = null
+        editAt = null
+        edited = false
+        silentAt = null
+        silentlyCut = false
+        faultsMade.clear()
+        renamesByAProvider.clear()
         this.takeNameAt = takeNameAt
         this.swapAfterMadeAt = swapAfterMadeAt
         takenByAnother = null
         steps = 0
-        log.clear()
+        counted.remove()
+        lines.clear()
         failed = null
         this.failAt = failAt
     }
@@ -116,6 +206,9 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     /** Whether the step [failAt] was reached (and failed) in this run. */
     var failedOwnStep = false
         private set
+    /** Whether the step [failAlsoAt] was reached (and failed) in this run. */
+    var failedAgain = false
+        private set
     /** Whether the cancel was made in this run. */
     var cancelled = false
         private set
@@ -123,9 +216,9 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     private suspend fun step(call: String): Boolean {
         currentCoroutineContext().ensureActive()
         val fails = countStep(call)
-        if (steps == cancelAt && !cancelled) {
+        if (own == cancelAt && !cancelled) {
             cancelled = true
-            synchronized(this) { log += "$steps the save was cancelled ${if (cancelLosesAnswer) "while" else "before"} $call" }
+            synchronized(this) { lines += "$own the save was cancelled ${if (cancelLosesAnswer) "while" else "before"} $call" }
             checkNotNull(cancelJob) { "a cancel needs the job to cancel" }.cancel()
             if (!cancelLosesAnswer) currentCoroutineContext().ensureActive()
         }
@@ -141,28 +234,65 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     private fun countStep(call: String): Boolean = synchronized(this) {
         if (dead) throw ProcessDied(call)
         steps += 1
-        log += "$steps $call"
-        val dies = steps == dieAt
-        if (steps == failAt) failedOwnStep = true
-        val fail = steps == failAt || dies
-        if (fail) failed = "$steps $call"
-        // A write in place keeps half of what it is given first; any other call dies before it does anything.
-        if (dies && !writesInPlace(call)) {
+        val step = steps
+        counted.set(step)
+        if (step == editAt) {
+            ensureParent(editPath)
+            files[editPath] = editTo.copyOf()
+            owners[editPath] = Any()
+            edited = true
+            lines += "$step another app wrote $editPath"
+        }
+        lines += "$step $call"
+        val dies = step == dieAt
+        if (step == failAt) failedOwnStep = true
+        if (step == failAlsoAt) failedAgain = true
+        val fail = step == failAt || step == failAlsoAt || dies
+        if (step == failAfterAt) failed = "$step $call (which worked)"
+        if (fail) failed = "$step $call"
+        // A write in place or a delete of a tree does part of its work first; any other call dies before it does anything.
+        if (dies && !endsPartWay(call)) {
             dead = true
             throw ProcessDied(call)
         }
         fail
     }
 
-    private fun writesInPlace(call: String) =
-        call.startsWith("writeByteStream ") || call.startsWith("writeBytes(tree) ") || call.startsWith("appendBytes ")
+    /**
+     * A call of another store the same work uses (a database), counted among this disk's steps so one sweep reaches it
+     * too: true when it is the one to fail, [ProcessDied] when the process is dead or dies at it. A cancel at it is
+     * seen by the caller when its blocking work returns, whether made or not.
+     */
+    fun stepOfAnotherStore(call: String): Boolean {
+        val fails = countStep(call)
+        if (own == cancelAt && !cancelled) {
+            cancelled = true
+            checkNotNull(cancelJob) { "a cancel needs the job to cancel" }.cancel()
+        }
+        return fails
+    }
+
+    private fun endsPartWay(call: String) = writesInPlace(call) || removesATree(call)
+
+    /** Whether the step just counted is the one that does its work and answers a failure (asked right after [step]). */
+    private fun failsAfter(): Boolean = synchronized(this) { own == failAfterAt }
+
+    /** What a call that did its work answers: a failure when it is the one to ([failAfterAt]), else [value]. */
+    private suspend fun <T> worked(call: String, failsAfter: Boolean, value: T): Result<T> {
+        if (failsAfter) {
+            made(Kind.FailedAfter)
+            return answer(Result.failure(IOException("no answer to $call, which worked")))
+        }
+        return answer(Result.success(value))
+    }
 
     /** The failure of the failing step; at the step the process dies at, the death. */
     private fun injected(call: String): IOException {
-        if (dieAt != null && steps == dieAt) {
+        if (dieAt != null && own == dieAt) {
             dead = true
             throw ProcessDied(call)
         }
+        made(Kind.Failed)
         return IOException("injected failure at $call")
     }
 
@@ -177,11 +307,13 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     override suspend fun appendBytes(path: String, bytes: ByteArray): Result<Unit> {
         val p = normalize(path)
         if (step("appendBytes $path")) {
-            synchronized(this) { ensureParent(p); files[p] = (files[p] ?: ByteArray(0)) + bytes.copyOf(bytes.size / 2) }
+            synchronized(this) { ensureParent(p); files[p] = (files[p] ?: ByteArray(0)) + bytes.copyOf(cut.of(bytes.size)) }
+            madeCut()
             return Result.failure(injected("appendBytes $path"))
         }
+        val failsAfter = failsAfter()
         synchronized(this) { ensureParent(p); files[p] = (files[p] ?: ByteArray(0)) + bytes }
-        return answer(Result.success(Unit))
+        return worked("appendBytes $path", failsAfter, Unit)
     }
 
     override suspend fun writeByteStream(path: String, block: suspend (FileWriteSink) -> Unit): Result<Unit> =
@@ -202,23 +334,35 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     override suspend fun delete(path: String): Result<Unit> {
         val p = normalize(path)
         if (step("delete $path")) return Result.failure(injected("delete $path"))
+        val failsAfter = failsAfter()
         synchronized(this) {
+            // As File.delete: a folder that holds something is not removed.
+            if (p !in files && children(p).isNotEmpty()) return Result.failure(IOException("$path is a folder that is not empty"))
             owners.remove(p)
-            if (files.remove(p) == null && p in directories && files.keys.none { it.startsWith("$p/") }) directories.remove(p)
+            if (files.remove(p) == null) directories.remove(p)
         }
-        return answer(Result.success(Unit))
+        return worked("delete $path", failsAfter, Unit)
     }
 
     override suspend fun deleteRecursively(path: String): Result<Unit> {
         val p = normalize(path)
-        if (step("deleteRecursively $path")) return Result.failure(injected("deleteRecursively $path"))
+        if (step("deleteRecursively $path")) {
+            val gone = synchronized(this) {
+                val tree = files.keys.filter { it.startsWith("$p/") }
+                val half = if (cutDelete == CutDelete.TheFirst) tree.take(tree.size / 2) else tree.takeLast(tree.size / 2)
+                half.onEach { files.remove(it); owners.remove(it) }
+            }
+            if (gone.isNotEmpty()) made(if (cutDelete == CutDelete.TheFirst) Kind.TreeCutFirst else Kind.TreeCutLast)
+            return Result.failure(injected("deleteRecursively $path"))
+        }
+        val failsAfter = failsAfter()
         synchronized(this) {
             files.remove(p)
             files.keys.removeAll { it.startsWith("$p/") }
             owners.keys.removeAll { it == p || it.startsWith("$p/") }
             directories.removeAll { it == p || it.startsWith("$p/") }
         }
-        return answer(Result.success(Unit))
+        return worked("deleteRecursively $path", failsAfter, Unit)
     }
 
     override suspend fun exists(path: String): Boolean {
@@ -301,15 +445,23 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
             files[p] = ByteArray(0)
             val doc = Any()
             owners[p] = doc
-            if (steps == swapAfterMadeAt) {
+            if (own == swapAfterMadeAt) {
                 files[p] = theirs.copyOf()
                 owners[p] = Any()
                 takenByAnother = p
-                log += "$steps another app replaced $p"
+                lines += "$own another app replaced $p"
             }
             doc
         }
-        fun removeMade() = synchronized(this) { if (owners[p] === made) { files.remove(p); owners.remove(p) } }
+        // A step of its own, which fails as any delete does: the write's failure is told all the same (as on the
+        // devices), and the cut file stays under the name.
+        suspend fun removeMade() = withContext(NonCancellable) {
+            if (step("removeMade $relativePath")) {
+                val _ = injected("removeMade $relativePath")
+            } else {
+                synchronized(this@FaultyFileSystem) { if (owners[p] === made) { files.remove(p); owners.remove(p) } }
+            }
+        }
         val result = try {
             write("writeByteStream $relativePath", p, block, made)
         } catch (failure: Throwable) {
@@ -336,41 +488,66 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         val from = normalize(at(base, fromRelative))
         val to = normalize(at(base, toRelative))
         if (step("replaceAtomically $fromRelative -> $toRelative")) return Result.failure(injected("replaceAtomically"))
+        val failsAfter = failsAfter()
+        if (!supportsAtomicReplace(base)) return Result.failure(UnsupportedOperationException("Atomic replace needs a file path location"))
         synchronized(this) {
             val bytes = files.remove(from) ?: return Result.failure(java.io.FileNotFoundException(fromRelative))
             files[to] = bytes
             moveOwner(from, to)
         }
-        return answer(Result.success(Unit))
+        return worked("replaceAtomically $fromRelative -> $toRelative", failsAfter, Unit)
     }
 
     override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> {
         val from = normalize(at(base, fromRelative))
         val to = normalize(at(base, toRelative))
         if (step("renameIfAbsent $fromRelative -> $toRelative")) return Result.failure(injected("renameIfAbsent"))
+        val failsAfter = failsAfter()
+        if (base is SaveLocation.TreeUri) synchronized(this) { renamesByAProvider += own }
+        val another = base is SaveLocation.TreeUri && synchronized(this) { own == otherNameAt }
+        if (parentOf(from) != parentOf(to)) return Result.failure(IllegalArgumentException("Rename must stay in the same directory"))
         anotherAppTakes(to)
-        synchronized(this) {
+        val given = synchronized(this) {
+            // A provider looks for the file first; a path's rename is refused by the name first.
+            if (base is SaveLocation.TreeUri && from !in files) return Result.failure(java.io.FileNotFoundException(fromRelative))
             if (to in files || to in directories) return Result.success(RenameOutcome.Taken)
-            val bytes = files.remove(from) ?: return Result.failure(java.io.FileNotFoundException(fromRelative))
-            files[to] = bytes
-            moveOwner(from, to)
+            if (from !in files) return Result.failure(java.io.FileNotFoundException(fromRelative))
+            // As a provider that settles a name in its own way ("name (1).zip") and says which it took.
+            val name = if (another) freeNameBeside(toRelative.substringAfterLast('/'), parentOf(to)) else to.substringAfterLast('/')
+            val at = "${parentOf(to)}/$name"
+            files[at] = checkNotNull(files.remove(from))
+            moveOwner(from, at)
+            name
         }
-        return answer(Result.success(RenameOutcome.Renamed(toRelative)))
+        if (another) made(Kind.OtherName)
+        return worked("renameIfAbsent $fromRelative -> $toRelative", failsAfter, RenameOutcome.Renamed(siblingSavedFilePath(toRelative, given)))
     }
 
     // ---- inside ----
 
+    private fun parentOf(p: String) = p.substringBeforeLast('/', "")
+
+    /** The steps that asked a provider for a rename: only it can settle on another name ([otherNameAt]). */
+    val renamesByAProvider = HashSet<Int>()
+
+    private fun freeNameBeside(name: String, folder: String): String {
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        return (1..99).map { "${name.substring(0, dot)} ($it)${name.substring(dot)}" }.first { "$folder/$it" !in files }
+    }
+
     private suspend fun guarded(call: String, action: () -> Unit): Result<Unit> {
         if (step(call)) return Result.failure(injected(call))
+        val failsAfter = failsAfter()
         synchronized(this) { action() }
-        return answer(Result.success(Unit))
+        return worked(call, failsAfter, Unit)
     }
 
     private suspend fun swapIn(call: String, path: String, bytes: ByteArray): Result<Unit> {
         val p = normalize(path)
         if (step(call)) return Result.failure(injected(call))
+        val failsAfter = failsAfter()
         synchronized(this) { ensureParent(p); files[p] = bytes.copyOf(); owners.remove(p) }
-        return answer(Result.success(Unit))
+        return worked(call, failsAfter, Unit)
     }
 
     /** A rename keeps who the file is (as an inode or a document does). */
@@ -391,6 +568,7 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     private suspend fun write(call: String, path: String, block: suspend (FileWriteSink) -> Unit, doc: Any? = null): Result<Unit> {
         val p = normalize(path)
         val fail = step(call)
+        val failsAfter = failsAfter()
         // Into the made file [doc] while it is under the name; once another app replaced it, into nothing.
         fun ours() = doc == null || owners[p] === doc
         synchronized(this) { if (ours()) { ensureParent(p); files[p] = ByteArray(0) } }
@@ -398,11 +576,13 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
         // Whether this write is the step the process dies at, decided now: the block may make other calls before its
         // first byte (a copy says who its file is first), and a death judged by the step counted then became a plain
         // failure, so no sweep ever killed the process in the middle of such a write.
-        val dies = synchronized(this) { steps == dieAt }
+        val dies = synchronized(this) { own == dieAt }
+        val silently = synchronized(this) { own == silentAt }
         fun ending(): Throwable = if (dies) {
             dead = true
             ProcessDied(call)
         } else {
+            made(Kind.Failed)
             IOException("injected failure at $call")
         }
         val sink = object : FileWriteSink {
@@ -410,16 +590,23 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
             override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
                 if (dead) throw ProcessDied(call)
                 require(offset >= 0 && length >= 0 && offset + length <= bytes.size)
-                val keep = if (fail) (length / 2).coerceAtLeast(0) else length
+                val keep = if (fail) cut.of(length) else length
                 synchronized(this@FaultyFileSystem) { if (ours()) files[p] = (files[p] ?: ByteArray(0)) + bytes.copyOfRange(offset, offset + keep) }
                 given += length
-                if (fail) throw ending()
+                if (fail) {
+                    madeCut()
+                    throw ending()
+                }
             }
         }
         return try {
             block(sink)
             if (fail) throw ending()
-            answer(Result.success(Unit))
+            if (silently) synchronized(this) {
+                if (ours()) files[p] = silent.of(files[p] ?: ByteArray(0))
+                silentlyCut = true
+            }
+            worked(call, failsAfter, Unit)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (died: ProcessDied) {
@@ -452,12 +639,86 @@ internal class FaultyFileSystem : WholeReadFileSystemDefaults {
     }
 }
 
+/** Whether [call] (a line of [FaultyFileSystem.log], its number left out) writes into the file itself, so it can be cut. */
+internal fun writesInPlace(call: String) =
+    call.startsWith("writeByteStream ") || call.startsWith("writeBytes(tree) ") || call.startsWith("appendBytes ")
+
+/** Whether [call] removes a whole tree, so it can be cut half way. */
+internal fun removesATree(call: String) = call.startsWith("deleteRecursively ")
+
+/** The ways [sweepFileFaults] disturbs one step of a save. */
+internal enum class StepFault {
+    /** The step fails; a write in place or a delete of a tree is cut, in each way the fake can cut it. */
+    Fails,
+
+    /** The process is killed there, cut in the same ways. */
+    Dies,
+
+    /** The step does its work and answers a failure ([FaultyFileSystem.failAfterAt]). */
+    FailsAfterItWorked,
+
+    /** A chosen folder's provider ends the rename under another name ([FaultyFileSystem.otherNameAt]). */
+    GivesAnotherName,
+}
+
+/** One disturbed run: the step, the way, and how a cut there falls. */
+private class DisturbedRun(
+    val step: Int,
+    val fault: StepFault,
+    val cut: FaultyFileSystem.Cut = FaultyFileSystem.Cut.Half,
+    val cutDelete: FaultyFileSystem.CutDelete = FaultyFileSystem.CutDelete.TheFirst,
+) {
+    fun on(fs: FaultyFileSystem) {
+        fs.resetCounting(failAt = step.takeIf { fault == StepFault.Fails })
+        fs.cut = cut
+        fs.cutDelete = cutDelete
+        when (fault) {
+            StepFault.Fails -> Unit
+            StepFault.Dies -> fs.dieAt = step
+            StepFault.FailsAfterItWorked -> fs.failAfterAt = step
+            StepFault.GivesAnotherName -> fs.otherNameAt = step
+        }
+    }
+
+    fun wasMade(fs: FaultyFileSystem): Boolean = when (fault) {
+        StepFault.Fails -> fs.failedOwnStep
+        StepFault.Dies -> fs.dead
+        StepFault.FailsAfterItWorked -> FaultyFileSystem.Kind.FailedAfter in fs.faultsMade
+        StepFault.GivesAnotherName -> FaultyFileSystem.Kind.OtherName in fs.faultsMade
+    }
+}
+
+/** The runs that disturb the steps of a good run ([steps], its log) in [faults]. */
+private fun disturbedRuns(steps: List<String>, renamesByAProvider: Set<Int>, faults: Set<StepFault>): List<DisturbedRun> = steps.flatMap { line ->
+    val step = line.substringBefore(' ').toInt()
+    val call = line.substringAfter(' ')
+    faults.flatMap { fault ->
+        when (fault) {
+            StepFault.Fails, StepFault.Dies -> when {
+                writesInPlace(call) -> FaultyFileSystem.Cut.entries.map { DisturbedRun(step, fault, cut = it) }
+                removesATree(call) -> FaultyFileSystem.CutDelete.entries.map { DisturbedRun(step, fault, cutDelete = it) }
+                else -> listOf(DisturbedRun(step, fault))
+            }
+            // Only a call that changes something can have worked and answer a failure; a failed read is Fails.
+            StepFault.FailsAfterItWorked -> if (changesFiles(call)) listOf(DisturbedRun(step, fault)) else emptyList()
+            StepFault.GivesAnotherName -> if (step in renamesByAProvider) listOf(DisturbedRun(step, fault)) else emptyList()
+        }
+    }
+}
+
+private val changingCalls = listOf(
+    "createDirectory ", "writeBytes", "writeByteStream ", "appendBytes ", "delete ", "deleteRecursively ", "replaceAtomically ", "renameIfAbsent ",
+)
+
+private fun changesFiles(call: String) = changingCalls.any(call::startsWith)
+
 /**
- * Runs [action] once with no failure to count its steps and see the good result, then once for each step with that
- * step failing (and once with every "is it there" answering "no"), each time on a fresh file system made by [setup].
- * Then once for each step with the process killed there ([FaultyFileSystem.dieAt]). After each faulty run, with the
- * faults off and what a next start finishes done ([finishInterruptedWrites]), [check] gets the file system, the files before the action, the files
- * after the good run, and the failed call (null for the blind run). The usual check is [assertNothingLost].
+ * Runs [action] once with no failure to count its steps and see the good result, then once for each step disturbed in
+ * each way of [faults] (and once with every "is it there" answering "no"), each time on a fresh file system made by
+ * [setup]. After each disturbed run, with the faults off and what a next start finishes done
+ * ([finishInterruptedWrites]), [check] gets the file system, the files before the action, the files after the good
+ * run, and the disturbed call (null for the blind run). The usual check is [assertNothingLost]. Fails when a step was
+ * not disturbed as asked, so no way passes having tried nothing.
  */
 internal suspend fun sweepFileFaults(
     setup: suspend (FaultyFileSystem) -> Unit,
@@ -468,6 +729,7 @@ internal suspend fun sweepFileFaults(
      * them (a store's entries its manifest lists). Each use says why.
      */
     readOnlyOnceNamed: (String) -> Boolean = { false },
+    faults: Set<StepFault> = StepFault.entries.toSet(),
 ) {
     val reference = FaultyFileSystem()
     setup(reference)
@@ -477,11 +739,13 @@ internal suspend fun sweepFileFaults(
     val total = reference.steps
     val good = reference.snapshot()
     check(total > 0) { "the action made no file call" }
-    for (n in 1..total + 1) {
+    val runs = disturbedRuns(reference.log.toList(), reference.renamesByAProvider.toSet(), faults)
+    // A lying provider's lookups count as no step (see [FaultyFileSystem.blindLookups]).
+    for (run in runs.filter { it.fault != StepFault.Dies } + listOf(null)) {
         val fs = FaultyFileSystem()
         setup(fs)
-        fs.resetCounting(failAt = if (n <= total) n else null)
-        fs.blindLookups = n > total
+        if (run != null) run.on(fs) else fs.resetCounting()
+        fs.blindLookups = run == null
         val reported = try {
             action(fs)
             true
@@ -491,8 +755,9 @@ internal suspend fun sweepFileFaults(
             // A failed save may report the failure; what matters is what it left.
             false
         }
-        val failed = if (n <= total) fs.failed ?: "step $n (not reached)" else null
         val steps = fs.log.toList()
+        check(run == null || run.wasMade(fs)) { "step ${run?.step} was not disturbed by ${run?.fault}; the save's steps: $steps" }
+        val failed = if (run == null) null else fs.failed ?: "${run.fault} at step ${run.step}"
         fs.resetCounting()
         fs.blindLookups = false
         // A replace past its commit whose naming failed is said as a failure and finished by the next start (the
@@ -501,25 +766,27 @@ internal suspend fun sweepFileFaults(
         val finishedLater = fs.writeJournalEntries().any { it.entry.state != WriteState.Writing }
         // As the next start does: what the write record says is unfinished is finished or removed.
         fs.finishInterruptedWrites()
-        check(fs, before, good, failed)
-        // A save that told of success keeps what it saved, also when a step after it (the record's removal) failed.
-        // One that told of a failure changed nothing: a step after its commit (a cache removed, a last progress) can
-        // no longer fail it.
         try {
+            check(fs, before, good, failed)
+            // A save that told of success keeps what it saved, also when a step after it (the record's removal) failed.
+            // One that told of a failure changed nothing: a step after its commit (a cache removed, a last progress) can
+            // no longer fail it. When the commit itself worked and answered a failure the save cannot know: not asked.
             if (reported) assertWhatWasSavedStays(fs.snapshot(), before, good, failed)
-            else if (!finishedLater) assertAFailedSaveChangedNothing(fs.snapshot(), before, good, failed, readOnlyOnceNamed)
+            else if (!finishedLater && run?.fault != StepFault.FailsAfterItWorked) {
+                assertAFailedSaveChangedNothing(fs.snapshot(), before, good, failed, readOnlyOnceNamed)
+            }
         } catch (failure: AssertionError) {
             throw AssertionError("${failure.message}; the save's steps: $steps", failure)
         }
     }
     // The process killed at each step: what the next start finds must pass the same check.
-    for (n in 1..total) {
+    for (run in runs.filter { it.fault == StepFault.Dies }) {
         val fs = FaultyFileSystem()
         setup(fs)
-        fs.resetCounting()
-        fs.dieAt = n
+        run.on(fs)
         runUntilDeath { action(fs) }
-        val died = "the process killed at " + (fs.failed ?: "step $n (not reached)")
+        check(run.wasMade(fs)) { "the process did not die at step ${run.step}; the save's steps: ${fs.log}" }
+        val died = "the process killed at " + fs.failed
         fs.restart()
         fs.finishInterruptedWrites()
         check(fs, before, good, died)
@@ -612,9 +879,13 @@ internal fun assertNothingLost(
  * Runs [action] once undisturbed to count its steps and see the good result, then once for each step that takes a free
  * name, with another app making a file under that name just before (see [FaultyFileSystem.takeNameAt]). After each run
  * [check] gets the file system, the files before, the files after the good run, and the path another app took.
- * Returns how many runs another app took a name in. The usual check is [assertTheirsKeptAndNothingLost].
+ * Returns how many runs another app took a name in, and fails when it was none: only an action said to take no free name
+ * ([takesAName] false: a file of the app's own folder is swapped in one step) may have none, and must.
+ * The usual check is [assertTheirsKeptAndNothingLost].
  */
+@IgnorableReturnValue // the count is checked here
 internal suspend fun sweepNameTaking(
+    takesAName: Boolean = true,
     setup: suspend (FaultyFileSystem) -> Unit,
     action: suspend (FaultyFileSystem) -> Unit,
     check: suspend (fs: FaultyFileSystem, before: Map<String, List<Byte>>, good: Map<String, List<Byte>>, taken: String) -> Unit,
@@ -648,6 +919,9 @@ internal suspend fun sweepNameTaking(
             throw AssertionError("another app took $taken; steps: $log", failure)
         }
     }
+    // A sweep that tried nothing fails by itself: a caller that dropped the count passed with no run at all.
+    if (takesAName) kotlin.check(runs > 0) { "another app took a name in no run of $total steps" }
+    else kotlin.check(runs == 0) { "a free name was taken in $runs runs: say so (takesAName)" }
     return runs
 }
 
@@ -709,6 +983,8 @@ internal suspend fun sweepMadeFileSwaps(
     action(reference)
     val total = reference.steps
     val good = reference.snapshot()
+    // A replace that swaps its file in makes none this way: there is nothing for the other app to swap there.
+    val making = reference.log.count { it.substringAfter(' ').startsWith("createNewFile ") }
     var runs = 0
     for (n in 1..total) {
         val fs = FaultyFileSystem()
@@ -732,5 +1008,6 @@ internal suspend fun sweepMadeFileSwaps(
             throw AssertionError("another app replaced $taken after it was made; steps: $log", failure)
         }
     }
+    kotlin.check(runs >= making) { "$making files were made in the good run, and another app replaced one in $runs runs only" }
     return runs
 }

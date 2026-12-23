@@ -6,6 +6,8 @@ import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
 import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE
 import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE
 import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE
+import com.valoser.futacha.shared.classic.PatrolCheck
+import com.valoser.futacha.shared.classic.PatrolEnd
 import com.valoser.futacha.shared.classic.CLASSIC_DEFAULT_CATALOG_THREAD_COUNT
 import com.valoser.futacha.shared.classic.CLASSIC_FOREGROUND_TICK_MILLIS
 import com.valoser.futacha.shared.classic.CLASSIC_THREAD_EXISTENCE_STALE_MILLIS
@@ -20,7 +22,6 @@ import com.valoser.futacha.shared.classic.ClassicCatalogReplyCountUpdate
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
 import com.valoser.futacha.shared.site.siteThreadUrlOnBoard
 import com.valoser.futacha.shared.classic.collectCompatWatchMatches
-import com.valoser.futacha.shared.classic.classicForegroundLastCheckStoredValue
 import com.valoser.futacha.shared.classic.classicWatchAllowed
 import com.valoser.futacha.shared.classic.classicWatchWordsForBoard
 import com.valoser.futacha.shared.classic.parseCompatForegroundLastCheckEpochMillis
@@ -82,12 +83,8 @@ internal class ToshiakiForegroundPassProgress {
 
     fun isDone(step: String): Boolean = step in done
 
-    /**
-     * When the watch may be tried again after a try that did not reach every board (or could not save what it found):
-     * in memory only, so the stored watch time, which the background work reads, is still "due". One interval, as when
-     * a failed try was stored as done.
-     */
-    var watchRetryAtMillis: Long = Long.MIN_VALUE
+    /** When a check that did not reach every board or thread (or could not save what it found) may be tried again. */
+    val retries = com.valoser.futacha.shared.classic.PatrolRetries()
 
     fun markDone(step: String) {
         done += step
@@ -129,7 +126,7 @@ internal suspend fun runCompatForegroundRefreshLoop(
     tabs: () -> List<ClassicTab>,
     boards: () -> List<ClassicBoard>,
     histories: () -> List<ClassicHistoryEntry>,
-    persist: suspend (operation: String, block: suspend () -> Unit) -> Unit,
+    persist: ToshiakiPersist,
     progress: ToshiakiForegroundPassProgress = ToshiakiForegroundPassProgress()
 ) = withAimogeAutomaticFetch {
     // Every request of the patrol is an automatic re-read (the あいもげ repository holds them back; Futaba ignores it).
@@ -142,7 +139,7 @@ internal suspend fun runCompatForegroundRefreshLoop(
         val currentPreferences = preferences()
         val now = Clock.System.now().toEpochMilliseconds()
         val wifiConnected = withContext(AppDispatchers.io) { isCompatWifiConnected(platformContext) }
-        val plan = withContext(AppDispatchers.io) {
+        val planned = withContext(AppDispatchers.io) {
             planCompatForegroundChecks(
                 nowEpochMillis = now,
                 lastUpdateCheckEpochMillis = parseCompatForegroundLastCheckEpochMillis(
@@ -164,9 +161,10 @@ internal suspend fun runCompatForegroundRefreshLoop(
                 isWifiConnected = wifiConnected
             )
         }
-        val watchDue = isCompatForegroundWatchDue(currentPreferences, wifiConnected, now) && now >= progress.watchRetryAtMillis
+        val plan = planned.copy(checkUpdates = planned.checkUpdates && progress.retries.mayTry(PatrolCheck.UPDATE, now),
+            checkExistence = planned.checkExistence && progress.retries.mayTry(PatrolCheck.EXISTENCE, now))
+        val watchDue = isCompatForegroundWatchDue(currentPreferences, wifiConnected, now) && progress.retries.mayTry(PatrolCheck.WATCH, now)
         if (!plan.hasWork && !watchDue) continue
-        val stored = classicForegroundLastCheckStoredValue(now)
         progress.begin(toshiakiForegroundPassKey(currentPreferences))
         val tabsToCheck = tabs().filterNot(ClassicTab::isDead)
         // Same catalog layout as the catalog screen; a different one makes the
@@ -180,7 +178,7 @@ internal suspend fun runCompatForegroundRefreshLoop(
         suspend fun recordMatches(matches: List<ClassicWatchMatch>): Boolean {
             if (matches.isEmpty()) return true
             var saved = false
-            persist("foreground watch history refresh") {
+            persist.persist("foreground watch history refresh") {
                 ClassicWatcherRepository(store).recordAll(matches)
                 saved = true
             }
@@ -196,6 +194,9 @@ internal suspend fun runCompatForegroundRefreshLoop(
         // A board whose catalog was not read, or whose matches were not saved, this time. Only the watch loop below sets
         // it: it goes over every board with words that is not done yet, so also the ones the tab loop could not finish.
         var watchMissed = false
+        // A board whose counts were not read or not saved, and a thread that was not probed or whose end was not saved.
+        var updateMissed = false
+        var probeMissed = false
         val currentBoards = boards()
         if (plan.checkUpdates || watchDue) {
             withContext(AppDispatchers.io) {
@@ -222,10 +223,12 @@ internal suspend fun runCompatForegroundRefreshLoop(
                                 if (item.replyCount == checkedTab.replyCount) return@mapNotNull null
                                 ClassicCatalogReplyCountUpdate(checkedTab.key, checkedTab.canonicalUrl, item.replyCount)
                             }
+                            var countsSaved = replyCountUpdates.isEmpty()
                             if (needCounts && replyCountUpdates.isNotEmpty()) {
                                 // One write per board; iOS and desktop rewrite their whole state per change.
-                                persist("foreground tab refresh") {
+                                persist.persist("foreground tab refresh") {
                                     store.applyCatalogReplyCounts(replyCountUpdates)
+                                    countsSaved = true
                                 }
                             }
                             if (needWatch) {
@@ -242,11 +245,14 @@ internal suspend fun runCompatForegroundRefreshLoop(
                                 // counts the miss there.
                                 if (saved) progress.markDone(watchStep(board))
                             }
-                            progress.markDone("tabs:$boardKey")
+                            if (needCounts) { if (countsSaved) progress.markDone("tabs:$boardKey") else updateMissed = true }
                         }
                         // Not done: the board stays not done and is tried in the next pass.
                         // A watched board not read here is tried again by the watch loop below, which counts the miss.
-                        .onFailure { com.valoser.futacha.shared.util.Logger.w("CompatForegroundRefresh", "catalog not read: ${it::class.simpleName}") }
+                        .onFailure {
+                            if (needCounts) updateMissed = true
+                            com.valoser.futacha.shared.util.Logger.w("CompatForegroundRefresh", "catalog not read: ${it::class.simpleName}")
+                        }
                 }
                 // A watched board can have no open tabs. It still must be checked
                 // and added to the compatibility watcher's history page, but a
@@ -279,11 +285,10 @@ internal suspend fun runCompatForegroundRefreshLoop(
         }
         // Publish only after the catalog walk and match recording have completed, and only when every board was
         // watched and its matches saved: a try that missed one (no network, a failed save) is not a watch done. The
-        // stored time stays "due" for the background work; this loop tries again one interval later.
+        // stored time stays "due" for the background work; this loop tries again a little later.
         // Leaving the foreground mid-pass must not postpone the background watcher.
-        if (watchDue && watchMissed) progress.watchRetryAtMillis = now + CLASSIC_WATCH_INTERVAL_MILLIS
-        if (watchDue && !watchMissed) persist("foreground watch timestamp") {
-            store.savePreference(CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE, stored)
+        com.valoser.futacha.shared.classic.recordPatrolEnds(store, progress.retries, mapOf(PatrolCheck.WATCH to patrolEnd(watchDue, watchMissed)), now) {
+            persist.persist("foreground watch timestamp", it)
         }
         // BackgroundThreadUpdateCheckAsyncTask also performs this stale existence
         // pass; the dedicated 15-minute setting can trigger the same pass alone.
@@ -300,8 +305,8 @@ internal suspend fun runCompatForegroundRefreshLoop(
                         repository.probeThread(checkedTab.originalUrl) == ThreadPresence.GONE
                     }
                         .onSuccess { isGone ->
-                            progress.markDone("probe:${checkedTab.key}")
-                            if (isGone) persist("foreground dead-thread update") {
+                            var saved = !isGone
+                            if (isGone) persist.persist("foreground dead-thread update") {
                                 // Write onto the current stored tab: a copy taken before
                                 // the probe would revert favourites/read counts changed
                                 // meanwhile and re-add a tab closed during the probe.
@@ -309,27 +314,35 @@ internal suspend fun runCompatForegroundRefreshLoop(
                                     toshiakiDeadTabUpdate(current, checkedTab)
                                 }) {
                                     // Marked, alive or marked already, or closed meanwhile (it stays closed).
-                                    TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
+                                    TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> saved = true
                                 }
                             }
+                            if (saved) progress.markDone("probe:${checkedTab.key}") else probeMissed = true
                         }
                         // Not done: the tab stays not done and is probed in the next pass.
-                        .onFailure { com.valoser.futacha.shared.util.Logger.w("CompatForegroundRefresh", "thread not probed: ${it::class.simpleName}") }
+                        .onFailure {
+                            probeMissed = true
+                            com.valoser.futacha.shared.util.Logger.w("CompatForegroundRefresh", "thread not probed: ${it::class.simpleName}")
+                        }
                 }
             }
         }
         // Stored only once the pass has finished. Written first, a pass cancelled by leaving this
         // screen (image viewer, post form, settings) still counted as done and the next check was
         // postponed by the whole 5/15-minute interval.
-        persist("foreground check timestamps") {
-            store.savePreferences(buildMap {
-                if (plan.checkUpdates) put(CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE, stored)
-                if (plan.checkExistence) put(CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE, stored)
-            })
-        }
+        // Only for a check that reached everything: one with no network counted as done, and what it missed waited the
+        // whole interval.
+        com.valoser.futacha.shared.classic.recordPatrolEnds(store, progress.retries, mapOf(
+            PatrolCheck.UPDATE to patrolEnd(plan.checkUpdates, updateMissed),
+            PatrolCheck.EXISTENCE to patrolEnd(plan.checkExistence, probeMissed),
+        ), now) { persist.persist("foreground check timestamps", it) }
         progress.finish()
     }
 }
+
+/** The end of a check that goes over every board or thread here (no time budget): done only when nothing was missed. */
+private fun patrolEnd(asked: Boolean, missed: Boolean): PatrolEnd =
+    if (!asked) PatrolEnd.NOT_ASKED else if (missed) PatrolEnd.FAILED else PatrolEnd.DONE
 
 /**
  * The dead flag a stale existence probe may write, or null for no change. A

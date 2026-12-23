@@ -1,7 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
+import androidx.compose.runtime.remember
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
@@ -75,7 +74,7 @@ class FutachaCatalogReportInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
                     ProvideFutachaSharedFeatures(store, null, repository, null, null, "test") {
                         FutachaCatalogFeatureHost(board, CatalogMode.Catalog,
-                            CatalogUiState.Success(CatalogPageContent(listOf(item))), repository, {}, {}, {}, {}, {}, {}) {
+                            CatalogUiState.Success(CatalogPageContent(listOf(item)), loadedFor = com.valoser.futacha.shared.model.CatalogMode.Catalog), repository, {}, {}, remember { com.valoser.futacha.shared.ui.board.catalog.CatalogShownMarks() }, {}, {}, {}, {}) {
                             longPress.set(LocalFutachaCatalogLongPress.current)
                             observedMode.set(LocalFutachaSharedFeatures.current?.value("control", "controlCatalogLongTap"))
                             TextButton(onClick = { longPress.get()?.invoke(item) }) { Text("長押しを開く") }

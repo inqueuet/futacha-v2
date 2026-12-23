@@ -152,96 +152,99 @@ internal fun FutachaThreadAiCommandEffect(
         if (!shouldConsume) {
             return@LaunchedEffect
         }
-        args.onAiCommandConsumed(command)
-        when (command.action) {
-            FutachaAiAction.RefreshCurrentThread -> {
-                performRefresh()
-            }
-            FutachaAiAction.ScrollThreadToTop -> {
-                handleMenuEntry(ThreadMenuEntryId.ScrollToTop)
-            }
-            FutachaAiAction.ScrollThreadToBottom -> {
-                handleMenuEntry(ThreadMenuEntryId.ScrollToBottom)
-            }
-            FutachaAiAction.StartThreadReadAloud -> {
-                sheetOverlayState = openThreadReadAloudOverlay(sheetOverlayState)
-                startReadAloud()
-            }
-            FutachaAiAction.PauseThreadReadAloud -> {
-                pauseReadAloud()
-            }
-            FutachaAiAction.StopThreadReadAloud -> {
-                stopReadAloud()
-                showMessage(buildReadAloudStoppedMessage())
-            }
-            FutachaAiAction.NextThreadReadAloud -> {
-                seekReadAloudToIndex(
-                    (currentReadAloudIndex + 1).coerceAtMost(readAloudSegments.lastIndex),
-                    true
-                )
-            }
-            FutachaAiAction.PreviousThreadReadAloud -> {
-                seekReadAloudToIndex(
-                    (currentReadAloudIndex - 1).coerceAtLeast(0),
-                    true
-                )
-            }
-            FutachaAiAction.StartThreadSearch -> {
-                isSearchActive = true
-            }
-            FutachaAiAction.SearchThread -> {
-                searchQueryState.value = command.searchQueryParameter().orEmpty()
-                currentSearchResultIndex = -1
-                isSearchActive = true
-            }
-            FutachaAiAction.NextSearchResult -> {
-                isSearchActive = true
-                searchNavigationCallbacks.onSearchNext()
-            }
-            FutachaAiAction.PreviousSearchResult -> {
-                isSearchActive = true
-                searchNavigationCallbacks.onSearchPrev()
-            }
-            FutachaAiAction.OpenHistoryDrawer -> {
-                drawerState.open()
-            }
-            FutachaAiAction.OpenGallery -> {
-                handleMenuEntry(ThreadMenuEntryId.Gallery)
-            }
-            FutachaAiAction.OpenThreadSettings -> {
-                handleMenuEntry(ThreadMenuEntryId.Settings)
-            }
-            FutachaAiAction.OpenThreadExternally -> {
-                handleMenuEntry(ThreadMenuEntryId.ExternalApp)
-            }
-            FutachaAiAction.OpenCookieManagement -> {
-                if (cookieRepository != null) {
-                    modalOverlayState = openThreadCookieManagementOverlay(modalOverlayState)
+        if (command.action != FutachaAiAction.OpenHistoryDrawer) {
+            args.onAiCommandConsumed(command)
+            when (command.action) {
+                FutachaAiAction.RefreshCurrentThread -> {
+                    performRefresh()
                 }
-            }
-            FutachaAiAction.SaveCurrentThread,
-            FutachaAiAction.SaveThread -> {
-                handleMenuEntry(ThreadMenuEntryId.Save)
-            }
-            FutachaAiAction.DraftReply -> {
-                val currentState = replyDialogBinding.currentState()
-                val currentDraft = currentState.draft
-                replyDialogBinding.setState(
-                    openThreadReplyDialog(
-                        state = currentState.copy(
-                            draft = currentDraft.copy(
-                                name = command.draftNameParameter() ?: currentDraft.name,
-                                email = command.draftEmailParameter() ?: currentDraft.email,
-                                subject = command.draftSubjectParameter() ?: currentDraft.subject,
-                                comment = command.draftCommentParameter() ?: currentDraft.comment,
-                                password = command.draftPasswordParameter() ?: currentDraft.password
-                            )
-                        ),
-                        lastUsedDeleteKey = lastUsedDeleteKey
+                FutachaAiAction.ScrollThreadToTop -> {
+                    handleMenuEntry(ThreadMenuEntryId.ScrollToTop)
+                }
+                FutachaAiAction.ScrollThreadToBottom -> {
+                    handleMenuEntry(ThreadMenuEntryId.ScrollToBottom)
+                }
+                FutachaAiAction.StartThreadReadAloud -> {
+                    sheetOverlayState = openThreadReadAloudOverlay(sheetOverlayState)
+                    startReadAloud()
+                }
+                FutachaAiAction.PauseThreadReadAloud -> {
+                    pauseReadAloud()
+                }
+                FutachaAiAction.StopThreadReadAloud -> {
+                    stopReadAloud()
+                    showMessage(buildReadAloudStoppedMessage())
+                }
+                FutachaAiAction.NextThreadReadAloud -> {
+                    seekReadAloudToIndex(
+                        (currentReadAloudIndex + 1).coerceAtMost(readAloudSegments.lastIndex),
+                        true
                     )
-                )
+                }
+                FutachaAiAction.PreviousThreadReadAloud -> {
+                    seekReadAloudToIndex(
+                        (currentReadAloudIndex - 1).coerceAtLeast(0),
+                        true
+                    )
+                }
+                FutachaAiAction.StartThreadSearch -> {
+                    isSearchActive = true
+                }
+                FutachaAiAction.SearchThread -> {
+                    searchQueryState.value = command.searchQueryParameter().orEmpty()
+                    currentSearchResultIndex = -1
+                    isSearchActive = true
+                }
+                FutachaAiAction.NextSearchResult -> {
+                    isSearchActive = true
+                    searchNavigationCallbacks.onSearchNext()
+                }
+                FutachaAiAction.PreviousSearchResult -> {
+                    isSearchActive = true
+                    searchNavigationCallbacks.onSearchPrev()
+                }
+                FutachaAiAction.OpenGallery -> {
+                    handleMenuEntry(ThreadMenuEntryId.Gallery)
+                }
+                FutachaAiAction.OpenThreadSettings -> {
+                    handleMenuEntry(ThreadMenuEntryId.Settings)
+                }
+                FutachaAiAction.OpenThreadExternally -> {
+                    handleMenuEntry(ThreadMenuEntryId.ExternalApp)
+                }
+                FutachaAiAction.OpenCookieManagement -> {
+                    if (cookieRepository != null) {
+                        modalOverlayState = openThreadCookieManagementOverlay(modalOverlayState)
+                    }
+                }
+                FutachaAiAction.SaveCurrentThread,
+                FutachaAiAction.SaveThread -> {
+                    handleMenuEntry(ThreadMenuEntryId.Save)
+                }
+                FutachaAiAction.DraftReply -> {
+                    val currentState = replyDialogBinding.currentState()
+                    val currentDraft = currentState.draft
+                    replyDialogBinding.setState(
+                        openThreadReplyDialog(
+                            state = currentState.copy(
+                                draft = currentDraft.copy(
+                                    name = command.draftNameParameter() ?: currentDraft.name,
+                                    email = command.draftEmailParameter() ?: currentDraft.email,
+                                    subject = command.draftSubjectParameter() ?: currentDraft.subject,
+                                    comment = com.valoser.futacha.shared.ai.draftCommentKeepingTyped(currentDraft.comment, command.draftCommentParameter()),
+                                    password = command.draftPasswordParameter() ?: currentDraft.password
+                                )
+                            ),
+                            lastUsedDeleteKey = lastUsedDeleteKey
+                        )
+                    )
+                }
+                else -> Unit
             }
-            else -> Unit
+            return@LaunchedEffect
         }
+        // Opened first: taking the command away ends this effect, and the drawer stopped before it had moved.
+        com.valoser.futacha.shared.util.moveDrawerUnlessHeld { drawerState.open() }
+        args.onAiCommandConsumed(command)
     }
 }

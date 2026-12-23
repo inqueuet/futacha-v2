@@ -4,8 +4,6 @@ import com.valoser.futacha.shared.web.FutachaWebViews
 import com.valoser.futacha.shared.util.readBytesWithin
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import android.os.Build
 import android.view.WindowManager
 import androidx.lifecycle.lifecycleScope
@@ -179,6 +177,77 @@ internal class SavedHtmlPageGuard(private val context: android.content.Context) 
     }
 }
 
+/** A document read for the viewer, or why it cannot be shown: told, since the window otherwise closed (or a link did nothing) without a word. */
+internal sealed interface SavedHtmlDocument {
+    class Page(val html: String) : SavedHtmlDocument
+
+    enum class Refused(val message: String) : SavedHtmlDocument {
+        TOO_LARGE("ファイルが大きすぎるため、表示できません"),
+        UNREADABLE("ファイルを読み込めませんでした。移動または削除されたか、開く許可が切れています"),
+        CUT_SHORT("ファイルの途中までしか読み込めませんでした。もう一度開いてください"),
+        NOT_ANSWERING("ファイルのアプリが応答しません。しばらく待ってから開き直してください"),
+        NOT_HTML("HTMLファイルではないため、表示できません"),
+        PRIVATE("このファイルは表示できません"),
+    }
+}
+
+/**
+ * Which page the window shows and where on it, from the window made to the page shown, across each way the window is
+ * made again: the system ending the app (before the page was read back too) and the page's renderer lost. One value,
+ * taken before anything is destroyed: the scroll was read off a view already destroyed, and the page came back at its
+ * top.
+ */
+internal class SavedHtmlPlace(private val nowMillis: () -> Long, val page: Uri, scroll: Pair<Int, Int>?, rendererLosses: Int) {
+    /** The page shown now, or being read (the opened document, or a page of its provider followed from it). */
+    var shown: Uri = page
+        private set
+
+    /** Where the next page that finishes loading goes; null once it is there. */
+    private var pending: Pair<Int, Int>? = scroll
+
+    /** Renderers lost with no page shown for long since: the page itself is the trigger. */
+    var losses: Int = rendererLosses
+        private set
+    private var shownSince: Long? = null
+
+    /** The page asked for is another one, at its top. */
+    fun startOver(uri: Uri) {
+        shown = uri
+        pending = null
+    }
+
+    /** [uri] was read and is being drawn. */
+    fun drawing(uri: Uri) {
+        if (uri != shown) startOver(uri)
+    }
+
+    /** The page is on screen: where to scroll it, once. */
+    fun drawn(): Pair<Int, Int>? {
+        if (shownSince == null) shownSince = nowMillis()
+        return pending.also { pending = null }
+    }
+
+    /** What to keep: the place still to go to, or the one [now] on screen. */
+    fun kept(now: () -> Pair<Int, Int>?): Pair<Int, Int>? = pending ?: now()
+
+    /**
+     * The renderer is gone; [now] is the last place on screen. False when the page is to be given up: it lost its
+     * renderer again soon after it was shown. A loss after it stood for a while is the system taking memory back.
+     */
+    fun rendererLost(now: Pair<Int, Int>?): Boolean {
+        pending = kept { now }
+        val stoodFor = shownSince?.let { nowMillis() - it } ?: 0L
+        shownSince = null
+        if (stoodFor >= STOOD_MILLIS) losses = 0
+        losses += 1
+        return losses <= 1
+    }
+
+    internal companion object {
+        const val STOOD_MILLIS = 30_000L
+    }
+}
+
 internal enum class SavedHtmlNavigation { LOAD_IN_VIEW, OPEN_EXTERNALLY, BLOCK }
 
 /**
@@ -217,12 +286,9 @@ class SavedHtmlViewerActivity : ComponentActivity() {
     private val guard by lazy { SavedHtmlPageGuard(this) }
 
     private lateinit var webView: WebView
-    /** The page shown now (the opened document, or a page of its provider followed from it): kept in the saved state. */
-    private var shownUri: Uri? = null
-    /** Where to scroll the next page that finishes loading (a page shown again after the window was made again). */
-    private var pendingScroll: Pair<Int, Int>? = null
+    /** The page shown and where it was, kept in the saved state. */
+    private var place: SavedHtmlPlace? = null
     private var webViewDestroyed = false
-    private var renderProcessGoneCount = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The page is always drawn on white (saved threads are light pages): the bars say so, in dark mode too, or
@@ -232,7 +298,6 @@ class SavedHtmlViewerActivity : ComponentActivity() {
         // This window shows an exported file without the app lock screen, and opening it stops the main activity, which
         // locks the app and stops every page: while it is in front, its page runs.
         FutachaWebViews.keepPagesRunningWhileResumed(this)
-        renderProcessGoneCount = savedInstanceState?.getInt(STATE_RENDER_PROCESS_GONE_COUNT) ?: 0
         val uri = intent?.data
         if (
             intent?.action != Intent.ACTION_VIEW ||
@@ -240,14 +305,20 @@ class SavedHtmlViewerActivity : ComponentActivity() {
             uri.scheme !in setOf("content", "file") ||
             !isSupportedSavedHtmlDocument(intent.type, uri.path)
         ) {
-            finish()
+            giveUp(SavedHtmlDocument.Refused.NOT_HTML)
             return
         }
         // What every request and navigation is judged against, fixed for the window's life: every page shown here is
         // the opened document or one of its provider's (the only pages followed), so no page's request is judged
         // against another page, and no thread reads a value the main thread changes.
         val opened: Uri = uri
-        webView = FutachaWebViews.create(this).apply {
+        val made = FutachaWebViews.createOrNull(this)
+        if (made == null) {
+            android.widget.Toast.makeText(this, "この端末では、保存したページを表示できません（Android System WebView が使えません）", android.widget.Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        webView = made.apply {
             setBackgroundColor(SAVED_HTML_BACKGROUND)
             settings.javaScriptEnabled = false
             settings.domStorageEnabled = false
@@ -267,7 +338,7 @@ class SavedHtmlViewerActivity : ComponentActivity() {
                     if (navigation == SavedHtmlNavigation.LOAD_IN_VIEW) {
                         // Read and sanitize the page like the first document; loadUrl would skip the size limit
                         // and the sanitizer.
-                        loadSavedHtml(target, typeChecked = false, onFailure = {})
+                        loadSavedHtml(target, typeChecked = false, onFailure = ::tell)
                         return true
                     }
                     if (navigation == SavedHtmlNavigation.OPEN_EXTERNALLY) {
@@ -281,8 +352,7 @@ class SavedHtmlViewerActivity : ComponentActivity() {
                 // source); a renderer that dies again means the page itself is
                 // the trigger, so give up instead of looping.
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    val scroll = pendingScroll ?: return
-                    pendingScroll = null
+                    val scroll = place?.drawn() ?: return
                     // After the layout of the page that just loaded, so the place is not cut to its empty height.
                     view?.post { view.scrollTo(scroll.first, scroll.second) }
                 }
@@ -304,23 +374,23 @@ class SavedHtmlViewerActivity : ComponentActivity() {
                 }
             }
         }
-        setContentView(webView)
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
+        setContentView(FutachaWebViews.insideSystemBars(webView, SAVED_HTML_BACKGROUND))
         protectSnapshotsWhileAppLockIsSet()
         val page = savedHtmlPageToRestore(opened, savedInstanceState?.getString(STATE_SHOWN_PAGE))
-        pendingScroll = savedInstanceState?.let { it.getInt(STATE_SCROLL_X) to it.getInt(STATE_SCROLL_Y) }
+        place = SavedHtmlPlace(
+            android.os.SystemClock::elapsedRealtime, page,
+            scroll = savedInstanceState?.let { it.getInt(STATE_SCROLL_X) to it.getInt(STATE_SCROLL_Y) },
+            rendererLosses = savedInstanceState?.getInt(STATE_RENDER_PROCESS_GONE_COUNT) ?: 0,
+        )
         if (page == opened) {
-            loadSavedHtml(opened, typeChecked = true, onFailure = ::finish)
+            loadSavedHtml(opened, typeChecked = true, onFailure = ::giveUp)
         } else {
             // The page followed before is read and checked again; gone or refused, the opened document is shown, at
             // its top.
-            loadSavedHtml(page, typeChecked = false, onFailure = {
-                pendingScroll = null
-                loadSavedHtml(opened, typeChecked = true, onFailure = ::finish)
+            loadSavedHtml(page, typeChecked = false, onFailure = { why ->
+                tell(why)
+                place?.startOver(opened)
+                loadSavedHtml(opened, typeChecked = true, onFailure = ::giveUp)
             })
         }
     }
@@ -331,22 +401,37 @@ class SavedHtmlViewerActivity : ComponentActivity() {
      */
     private val loads by lazy { LatestPickedRead(lifecycleScope) }
 
-    /** [typeChecked]: the opened document, whose type the intent already said; [onFailure] when it cannot be shown. */
-    private fun loadSavedHtml(uri: Uri, typeChecked: Boolean, onFailure: () -> Unit) {
+    private fun tell(why: SavedHtmlDocument.Refused) = Toast.makeText(this, why.message, Toast.LENGTH_LONG).show()
+
+    /** Nothing to show: the window closes, and says why. */
+    private fun giveUp(why: SavedHtmlDocument.Refused) {
+        tell(why)
+        finish()
+    }
+
+    /** [typeChecked]: the opened document, whose type the intent already said; [onFailure] says why it cannot be shown. */
+    private fun loadSavedHtml(uri: Uri, typeChecked: Boolean, onFailure: (SavedHtmlDocument.Refused) -> Unit) {
         val _ = loads.start { isLatest ->
-            val sanitizedHtml = withContext(Dispatchers.IO) {
+            val read = withContext(Dispatchers.IO) {
                 val isHtml = typeChecked || isSupportedSavedHtmlDocument(
                     com.valoser.futacha.shared.util.outsideType(contentResolver, uri),
                     uri.path
                 )
-                if (!isHtml || guard.isPrivateAppUri(uri)) null else readSavedHtmlDocument(uri)?.let(::sanitizeSavedHtmlDocument)
+                when {
+                    !isHtml -> SavedHtmlDocument.Refused.NOT_HTML
+                    guard.isPrivateAppUri(uri) -> SavedHtmlDocument.Refused.PRIVATE
+                    else -> readSavedHtmlDocument(contentResolver, uri, com.valoser.futacha.shared.util.OUTSIDE_DOCUMENT_WAIT)
+                }
             }
             if (!isLatest() || webViewDestroyed || isFinishing || isDestroyed) return@start
-            if (sanitizedHtml == null) {
-                onFailure()
-                return@start
+            val sanitizedHtml = when (read) {
+                is SavedHtmlDocument.Refused -> {
+                    onFailure(read)
+                    return@start
+                }
+                is SavedHtmlDocument.Page -> read.html
             }
-            shownUri = uri
+            place?.drawing(uri)
             webView.loadDataWithBaseURL(
                 savedHtmlDocumentBaseUrl(uri),
                 sanitizedHtml,
@@ -387,52 +472,32 @@ class SavedHtmlViewerActivity : ComponentActivity() {
 
     private fun handleRenderProcessGone(view: WebView?) {
         val gone = view ?: webView
+        // Before the view is destroyed: its place goes with it.
+        val stays = place?.rendererLost((gone.scrollX to gone.scrollY).takeIf { !webViewDestroyed }) == true
         (gone.parent as? ViewGroup)?.removeView(gone)
         if (!webViewDestroyed) {
             webViewDestroyed = true
             FutachaWebViews.destroy(gone)
         }
-        if (renderProcessGoneCount >= 1 || isFinishing || isDestroyed) {
+        if (!stays || isFinishing || isDestroyed) {
             Toast.makeText(this, "保存済みスレを表示できませんでした", Toast.LENGTH_LONG).show()
             finish()
             return
         }
-        renderProcessGoneCount += 1
         recreate()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt(STATE_RENDER_PROCESS_GONE_COUNT, renderProcessGoneCount)
+        val kept = place ?: return
+        outState.putInt(STATE_RENDER_PROCESS_GONE_COUNT, kept.losses)
         // The page shown and where it was: a link followed is shown again, at its place, after a rotation or a new
         // renderer (before, the window went back to the opened document).
-        shownUri?.toString()?.takeIf { it.length <= MAX_SAVED_HTML_PAGE_URI_CHARS }?.let { outState.putString(STATE_SHOWN_PAGE, it) }
-        if (::webView.isInitialized && !webViewDestroyed) {
-            outState.putInt(STATE_SCROLL_X, webView.scrollX)
-            outState.putInt(STATE_SCROLL_Y, webView.scrollY)
+        kept.shown.toString().takeIf { it.length <= MAX_SAVED_HTML_PAGE_URI_CHARS }?.let { outState.putString(STATE_SHOWN_PAGE, it) }
+        kept.kept { if (::webView.isInitialized && !webViewDestroyed) webView.scrollX to webView.scrollY else null }?.let { (x, y) ->
+            outState.putInt(STATE_SCROLL_X, x)
+            outState.putInt(STATE_SCROLL_Y, y)
         }
-    }
-
-    private suspend fun readSavedHtmlDocument(uri: Uri): String? {
-        return runSuspendCatchingPreservingCancellation {
-            // Sized from the file when it tells its size, so the buffer is not grown (and copied) again and again.
-            // On a worker of its own: closing the page stops the other app's open and read instead of waiting on them
-            // (OutsideDocuments).
-            com.valoser.futacha.shared.util.outsideCall { runInterruptible {
-                val knownSize = runCatching { descriptor(contentResolver, uri) { it.statSize } }.getOrNull() ?: -1L
-                if (knownSize > MAX_SAVED_HTML_VIEWER_BYTES) return@runInterruptible null
-                read(contentResolver, uri) { input ->
-                    // Through the shared bounded read: one array of the told size, or pieces with the memory left
-                    // asked for each one; a stream giving nothing ends. A buffer of its own grew and copied itself.
-                    val bytes = try {
-                        input.readBytesWithin(MAX_SAVED_HTML_VIEWER_BYTES.toLong(), "saved page", knownSize.takeIf { it > 0 })
-                    } catch (_: com.valoser.futacha.shared.util.ReadLimitExceededException) {
-                        return@read null
-                    }
-                    bytes.decodeToString()
-                }
-            } }.getOrThrow()
-        }.getOrNull()
     }
 
     override fun onDestroy() {
@@ -441,5 +506,41 @@ class SavedHtmlViewerActivity : ComponentActivity() {
             FutachaWebViews.destroy(webView)
         }
         super.onDestroy()
+    }
+}
+
+/** The page at [uri], or why it is not shown; [wait] is how long an app that gives nothing is waited for. */
+internal suspend fun readSavedHtmlDocument(
+    contentResolver: android.content.ContentResolver,
+    uri: Uri,
+    wait: com.valoser.futacha.shared.util.OutsideWait,
+): SavedHtmlDocument {
+    return runSuspendCatchingPreservingCancellation {
+        // Sized from the file when it tells its size, so the buffer is not grown (and copied) again and again.
+        // On a worker of its own: closing the page stops the other app's open and read instead of waiting on them
+        // (OutsideDocuments). An app that gives nothing any more ends the read: the window said nothing for ever.
+        com.valoser.futacha.shared.util.outsideCall(wait) { runInterruptible {
+            val knownSize = runCatching { descriptor(contentResolver, uri) { it.statSize } }.getOrNull() ?: -1L
+            if (knownSize > MAX_SAVED_HTML_VIEWER_BYTES) return@runInterruptible SavedHtmlDocument.Refused.TOO_LARGE
+            read(contentResolver, uri) { input ->
+                // Through the shared bounded read: one array of the told size, or pieces with the memory left
+                // asked for each one; a stream giving nothing ends. A buffer of its own grew and copied itself.
+                val bytes = try {
+                    input.readBytesWithin(MAX_SAVED_HTML_VIEWER_BYTES.toLong(), "saved page", knownSize.takeIf { it > 0 })
+                } catch (_: com.valoser.futacha.shared.util.ReadLimitExceededException) {
+                    return@read SavedHtmlDocument.Refused.TOO_LARGE
+                }
+                // Fewer than the file has: the read was cut off, and half a thread is not shown as the whole.
+                if (bytes.size < knownSize) return@read SavedHtmlDocument.Refused.CUT_SHORT
+                SavedHtmlDocument.Page(sanitizeSavedHtmlDocument(bytes.decodeToString()))
+            } ?: SavedHtmlDocument.Refused.UNREADABLE
+        } }.getOrThrow()
+    }.getOrElse { failure ->
+        com.valoser.futacha.shared.util.Logger.w("SavedHtmlViewer", "A saved page could not be read: ${failure::class.simpleName}")
+        when (failure) {
+            is com.valoser.futacha.shared.util.OutsideAppSilentException,
+            is com.valoser.futacha.shared.util.OutsideAppNotAnsweringException -> SavedHtmlDocument.Refused.NOT_ANSWERING
+            else -> SavedHtmlDocument.Refused.UNREADABLE
+        }
     }
 }

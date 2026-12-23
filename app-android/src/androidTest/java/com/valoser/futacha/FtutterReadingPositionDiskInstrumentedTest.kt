@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.content.ContextWrapper
@@ -86,8 +85,12 @@ class FtutterReadingPositionDiskInstrumentedTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("ftutter-post").fetchSemanticsNodes().isNotEmpty() }
         if (phase == "read") {
             rule.onNode(hasText("disk-body-180", substring = true) and hasTestTag("ftutter-post-body"), useUnmergedTree = true).assertIsDisplayed()
-            return
+        } else {
+            theLeftPositionIsWrittenToDisk()
         }
+    }
+
+    private fun theLeftPositionIsWrittenToDisk() {
         rule.onNodeWithTag("ftutter-thread-list").performScrollToIndex(81)
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         rule.waitUntil(10_000) { runBlocking { store.readHistory().single().lastReadPostId == "180" } }

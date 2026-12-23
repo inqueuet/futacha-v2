@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -224,7 +226,7 @@ internal fun CatalogScreenOverlayHost(
             title = { Text("モード選択") },
             text = {
                 // Owner 2026-12-09 (standard parts): each row is one radio button for TalkBack, in a group.
-                Column(Modifier.selectableGroup()) {
+                Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                     CatalogMode.entries.forEach { mode ->
                         Row(
                             modifier = Modifier
@@ -358,6 +360,7 @@ internal fun CatalogScreenOverlayHost(
             onRemoveHeader = {},
             onRemoveWord = bindings.overlayBindings.ngManagementCallbacks.onRemoveWord,
             onToggleFiltering = bindings.overlayBindings.ngManagementCallbacks.onToggleFiltering,
+            notices = bindings.snackbarHostState,
             includeHeaderSection = ngSheetState.includeHeaderSection
         )
     }
@@ -374,7 +377,8 @@ internal fun CatalogScreenOverlayHost(
             onAddBoardWord = bindings.overlayBindings.watchWordsCallbacks.onAddBoardWord,
             onRemoveBoardWord = bindings.overlayBindings.watchWordsCallbacks.onRemoveBoardWord,
             onClearBoardOverride = bindings.overlayBindings.watchWordsCallbacks.onClearBoardOverride,
-            onDismiss = bindings.overlayBindings.watchWordsCallbacks.onDismiss
+            onDismiss = bindings.overlayBindings.watchWordsCallbacks.onDismiss,
+            notices = bindings.snackbarHostState,
         )
     }
 }

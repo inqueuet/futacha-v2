@@ -19,7 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.classic.ClassicBoard
-import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.state.AppStateStore
@@ -34,9 +34,9 @@ import com.valoser.futacha.shared.ui.board.boards.toggleBoardSummaryPinned
  * starts unpinned.
  */
 
-/** The compatibility board key a modern board stands for, or null when its URL is not an official board URL. */
+/** The compatibility board key a modern board stands for, or null when its URL is neither a Futaba nor an あいもげ board's. */
 internal fun BoardSummary.toshiakiPinKey(): String? =
-    canonicalizeBoardUrl(url)?.let(::compatBoardKey)
+    siteCanonicalBoardUrlOf(url)?.let(::compatBoardKey)
 
 /** Keys of the compatibility boards whose AppState board is pinned. */
 internal fun toshiakiPinnedBoardKeys(boards: List<BoardSummary>): Set<String> =

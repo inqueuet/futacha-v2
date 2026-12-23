@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -28,12 +27,12 @@ class FtutterGalleryFitInstrumentedTest {
             ClassicPostSnapshot(i, "${100 + i}", timestamp = "", messageHtml = "", imageUrl = "file:///nonexistent/m85-$i.jpg",
                 thumbnailWidth = w, thumbnailHeight = h)
         }
-        val tools = FtutterMediaSaveTools("test folder", {}, {}, { _, _ -> FtutterBatchSaveResult(0, 0) }, false)
+        val tools = FtutterMediaSaveTools("test folder", {}, {}, { _, _, _ -> FtutterBatchSaveResult(0, emptyList()) }, false)
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {
                     FtutterGalleryScreen(media = posts, columns = 2, settings = settings, privacyAlpha = 1f, tools = tools,
-                        onColumns = {}, onOpenViewer = {}, onBackToPost = {}, onClose = {})
+                        onColumns = {}, onOpenViewer = {}, onBackToPost = {}, onClose = {}, onSaveNotice = {})
                 }
             }
         }

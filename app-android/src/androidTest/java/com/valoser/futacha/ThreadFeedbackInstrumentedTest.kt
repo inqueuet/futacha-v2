@@ -1,12 +1,11 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -60,7 +59,7 @@ class ThreadFeedbackInstrumentedTest {
         var shared = 0
         rule.setContent { MaterialTheme {
             Column { Button(onClick = { continued++ }) { Text("閲覧を続ける") } }
-            MediaSaveNotice("saved.jpg", show = 1, onDismiss = {}, onShare = { shared++ })
+            MediaSaveNotice(show = 1, onDismiss = {}, onShare = { shared++ })
         } }
         waitTag("media-save-notice")
         // Popup coordinates are window-relative; verify its screen placement in the captured image.
@@ -175,8 +174,7 @@ class ThreadFeedbackInstrumentedTest {
         rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
     }
     private fun capture(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(250) // Let native window fade-out finish before capturing the returned post.
+        rule.letTimePass(250) // Let native window fade-out finish before capturing the returned post.
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommand("screencap -p /data/local/tmp/thread-feedback-$name.png")
         java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }

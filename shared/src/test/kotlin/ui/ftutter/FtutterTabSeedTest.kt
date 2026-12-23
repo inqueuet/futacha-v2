@@ -34,7 +34,7 @@ class FtutterTabSeedTest {
     }
 
     private fun writer(store: AndroidCompatibilityStore) =
-        FtutterStoreTabWriter(store, { listOf(may) }, { emptyList() }, { _, _ -> }, {}, { 1_000L })
+        FtutterStoreTabWriter(store, { listOf(may) }, { emptyList() }, { _, _ -> FtutterStoredWrite.Written }, {}, { 1_000L })
 
     @Test fun aFirstOpeningKeepsTheTitleThePictureAndTheReplies() = withStore { store ->
         writer(store).open(url, FtutterTabSeed("スレの題名", "https://may.2chan.net/b/cat/99s.jpg", 7))

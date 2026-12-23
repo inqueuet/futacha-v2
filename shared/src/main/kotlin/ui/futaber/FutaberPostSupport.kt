@@ -4,7 +4,6 @@ package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
-import com.valoser.futacha.shared.util.cutText
 import kotlinx.coroutines.async
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.parser.messageHtmlToLines
@@ -84,7 +83,6 @@ private val draftJson = Json { ignoreUnknownKeys = true }
  * is not valid text and breaks the encoding on the way to the server): a cut that would fall between the two halves
  * of a pair stops one character earlier.
  */
-internal fun String.futaberTakeChars(limit: Int): String = cutText(limit)
 
 internal fun encodeFutaberDrafts(drafts: List<FutaberDraft>): String =
     draftJson.encodeToString(ListSerializer(FutaberDraft.serializer()), drafts)
@@ -171,8 +169,48 @@ internal data class FutaberPostSettings(
 }
 
 /** 送信中に別の宛先の書き込み画面を開こうとした時（監査M13）。 */
-/** The write screen's held text and file are [target]'s (they follow the last write screen opened; re-audit L1). */
-internal fun futaberHeldTextBelongsTo(ownerKey: String?, target: FutaberPostTarget): Boolean = ownerKey == target.draftKey
+/** What of the held writing a post that went takes with it, once its screen was left. */
+internal data class FutaberHeldLeftovers(val text: Boolean, val picture: Boolean)
+
+/**
+ * The write screen's held text and file follow the last write screen opened ([ownerKey]; re-audit L1). After a post to
+ * [target] went, only what went is taken: the same text, and the very picture that was sent. The screen may have been
+ * opened again on the same thread meanwhile, and what was typed or picked there since is a new writing.
+ */
+internal fun futaberSentLeftovers(
+    ownerKey: String?,
+    target: FutaberPostTarget,
+    sent: com.valoser.futacha.shared.ui.picker.SentText,
+    sentPicture: Any?,
+    heldSubject: String,
+    heldComment: String,
+    heldPicture: Any?,
+): FutaberHeldLeftovers {
+    val same = ownerKey == target.draftKey
+    return FutaberHeldLeftovers(
+        text = same && heldSubject == sent.subject && heldComment == sent.comment,
+        picture = same && heldPicture != null && heldPicture === sentPicture,
+    )
+}
+
+/**
+ * The posts being sent. Each send holds its own place from its begin to its end: a second send to the same thread that
+ * the record refused at once took the mark off while the first still went, and the screens opened as if none did.
+ */
+private class FutaberSendInFlight(val draftKey: String)
+
+internal class FutaberPostsInFlight {
+    private val sends = androidx.compose.runtime.mutableStateListOf<FutaberSendInFlight>()
+
+    /** The draft key of the post begun first of those still going; null when none is. */
+    val draftKey: String? get() = sends.firstOrNull()?.draftKey
+
+    suspend fun <T> whileSending(target: FutaberPostTarget, send: suspend () -> T): T {
+        val own = FutaberSendInFlight(target.draftKey)
+        androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { sends += own }
+        try { return send() } finally { androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot { sends -= own } }
+    }
+}
 
 /** A write screen for [target] is not opened while a post to another target is being sent (audit M13, re-audit M13). */
 internal fun futaberPostRefusedWhileSending(postInFlight: String?, target: FutaberPostTarget): Boolean =
@@ -201,10 +239,15 @@ internal fun futaberPostFailureMessage(error: Throwable): String =
 /**
  * 書き込みを[scope]（書き込み画面より長く続く）で送り、結果を返す（監査M13）。待っている側（書き込み画面）が取り消されても送信は
  * 最後まで行う。送り終えた時に書き込み画面が外れていれば（[screenStillOpen]が偽）、結果は[onSentAway]・[onFailedAway]で知らせる。
+ *
+ * The result is handled exactly once, by one side: the waiting screen when it takes it (this returns), or the away
+ * handlers when the screen is gone. A screen still shown at the end but taken away before its wait came back (its
+ * scope cancelled) took nothing: the away handlers run then, once the send ended. Before, neither side ran: the screen
+ * looked open when the send ended, and then never took the result.
  */
 internal suspend fun <T> futaberSendOutlivingScreen(
-    scope: kotlinx.coroutines.CoroutineScope,
-    send: suspend () -> Result<T>,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen send: suspend () -> Result<T>,
     screenStillOpen: () -> Boolean,
     onSentAway: (T) -> Unit,
     onFailedAway: (Throwable) -> Unit
@@ -213,6 +256,10 @@ internal suspend fun <T> futaberSendOutlivingScreen(
     // this coroutine's context; the send in [scope] takes them along, as the repository no longer looks elsewhere.
     val extras = kotlinx.coroutines.currentCoroutineContext()[com.valoser.futacha.shared.repo.aimoge.AimogeExtraPictures]
         ?: kotlin.coroutines.EmptyCoroutineContext
+    val awayTold = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun tellAway(result: Result<T>) {
+        if (awayTold.compareAndSet(false, true)) result.onSuccess(onSentAway).onFailure(onFailedAway)
+    }
     val sending = scope.async(extras) {
         val result = try {
             send()
@@ -221,8 +268,18 @@ internal suspend fun <T> futaberSendOutlivingScreen(
         } catch (error: Throwable) {
             Result.failure(error)
         }
-        if (!screenStillOpen()) result.onSuccess(onSentAway).onFailure(onFailedAway)
+        if (!screenStillOpen()) tellAway(result)
         result
     }
-    return sending.await()
+    return try {
+        sending.await()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        // The waiting screen went before it took the result: the away handlers take it once the send ends (at once
+        // when it has). A send that was itself cancelled (the app's lasting work ended) has nothing to tell.
+        val _ = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            val result = try { sending.await() } catch (_: kotlinx.coroutines.CancellationException) { return@launch }
+            tellAway(result)
+        }
+        throw cancelled
+    }
 }

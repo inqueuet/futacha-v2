@@ -7,6 +7,7 @@ import androidx.compose.runtime.saveable.SaverScope
 import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.ui.*
 import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.util.JvmFileSystem
@@ -20,10 +21,13 @@ import com.valoser.futacha.shared.ui.board.mix.calculateMixCatalogProjection
 import com.valoser.futacha.shared.ui.board.mix.firstMixIdOrCreate
 import com.valoser.futacha.shared.ui.board.mix.mixCatalogNgEnabled
 import com.valoser.futacha.shared.ui.board.mix.mixOfferable
+import org.junit.Rule
 
 /** Regression tests for the fifth MIX audit. */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class MixNgAndDefinitionFixesTest {
+    @get:Rule val never = NeverCalled()
+
     private val url = "https://img.2chan.net/b/"
     private val board = BoardSummary("img", "img", "", url, "")
     private val row = MixEntry(board, CatalogItem("1", "${url}res/1.htm", "1", null, null, replyCount = 1),
@@ -88,7 +92,7 @@ class MixNgAndDefinitionFixesTest {
             val urls = listOf(url, "https://may.2chan.net/b/")
             assertIs<MixLoadResult.ReadOnly>(MixStore(store).load())
             assertTrue(mixOfferable(urls, raw))
-            val refused = firstMixIdOrCreate(store, urls, 1) { error("must not confirm a corrupt definition") }
+            val refused = firstMixIdOrCreate(store, urls, 1) { never("must not confirm a corrupt definition") }
             assertIs<MixOpenResult.Refused>(refused)
             var notice: String? = null
             assertNull(refused.idOrReport { notice = it })

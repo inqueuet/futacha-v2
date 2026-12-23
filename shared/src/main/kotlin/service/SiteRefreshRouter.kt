@@ -32,7 +32,9 @@ data class SiteRefreshTarget(val boardUrl: String, val threadId: String)
 data class SiteRefreshOutcome(
     val requests: Int,
     /** The targets no request answered (cap, deadline, pause, error): the next run starts from the first of them. */
-    val notVisited: List<SiteRefreshTarget>
+    val notVisited: List<SiteRefreshTarget>,
+    /** [notVisited] and those whose request timed out or failed: the next run goes on after them, but nothing is known of them. */
+    val unanswered: Int
 )
 
 /**
@@ -50,9 +52,10 @@ class SiteRefreshRouter(
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) {
     suspend fun run(targets: List<SiteRefreshTarget>, onBatch: suspend (List<SiteThreadSummary>) -> Unit): SiteRefreshOutcome {
-        if (targets.isEmpty()) return SiteRefreshOutcome(0, emptyList())
-        if (SiteRefreshPause.sitePausedNow()) return SiteRefreshOutcome(0, targets)
+        if (targets.isEmpty()) return SiteRefreshOutcome(0, emptyList(), 0)
+        if (SiteRefreshPause.sitePausedNow()) return SiteRefreshOutcome(0, targets, targets.size)
         val visited = HashSet<SiteRefreshTarget>()
+        val answered = HashSet<SiteRefreshTarget>()
         var requests = 0
         val byBoard = LinkedHashMap<String, MutableList<SiteRefreshTarget>>()
         targets.forEach { byBoard.getOrPut(it.boardUrl) { mutableListOf() } += it }
@@ -92,13 +95,14 @@ class SiteRefreshRouter(
                     }
                     visited += chunk
                     if (answers != null) {
+                        answered += chunk
                         SiteRefreshPause.recordSuccess()
                         onBatch(answers)
                     }
                 }
             }
         }
-        return SiteRefreshOutcome(requests, targets.filterNot { it in visited })
+        return SiteRefreshOutcome(requests, targets.filterNot { it in visited }, targets.count { it !in answered })
     }
 }
 

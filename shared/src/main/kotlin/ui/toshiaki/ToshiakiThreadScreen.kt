@@ -7,6 +7,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
+import com.valoser.futacha.shared.util.neighborOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.ui.TabStripScale
 import com.valoser.futacha.shared.util.CuttableSavedText
@@ -18,7 +21,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -94,7 +96,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
-import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.util.StateRef
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,7 +119,8 @@ internal fun ToshiakiThreadScreen(
         toolbarRefreshToken = data.toolbarRefreshToken,
         initialToolbarItems = data.initialToolbarItems,
         threadRefreshToken = data.threadRefreshToken,
-        consumePostRefreshRequest = actions.consumePostRefreshRequest,
+        postRefreshRequested = actions.postRefreshRequested,
+        onPostRefreshed = actions.onPostRefreshed,
         reloadOnOpenSuppressed = data.reloadOnOpenSuppressed,
         openingVisit = data.openingVisit,
         archiveBaseUrl = data.archiveBaseUrl,
@@ -180,7 +182,8 @@ private fun ToshiakiThreadScreenContent(
     toolbarRefreshToken: Long = 0L,
     initialToolbarItems: List<ClassicToolbarItem>? = null,
     threadRefreshToken: Long = 0L,
-    consumePostRefreshRequest: () -> Boolean = { false },
+    postRefreshRequested: () -> Boolean = { false },
+    onPostRefreshed: () -> Unit = {},
     /** Shown again after one of this thread's own child screens closed: "スレッドを開いた時に更新" does not apply. */
     reloadOnOpenSuppressed: Boolean = false,
     openingVisit: com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit,
@@ -189,7 +192,7 @@ private fun ToshiakiThreadScreenContent(
     archiveSearchNoticeHidden: Boolean,
     localHistory: List<ClassicHistoryEntry>,
     fileSystem: FileSystem?,
-    longRunningScope: CoroutineScope,
+    longRunningScope: com.valoser.futacha.shared.ui.LastingWork,
     /** The thread save running in the workspace, shown again when its thread comes back (L48). */
     pageSaves: ToshiakiPageSaves,
     onSaveNotice: (String) -> Unit,
@@ -232,6 +235,7 @@ private fun ToshiakiThreadScreenContent(
     val deleteKeyBoardUrl = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl(tab.canonicalUrl)?.canonicalBoardUrl.orEmpty()
     val storedPostDeleteKey = rememberCompatPostDeleteKey(preferences, stateStore, deleteKeyBoardUrl)
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     // Do not seed LazyListState from the persisted anchor while the thread is
     // still empty. Compose clamps that provisional index to zero when the
     // first snapshot arrives, which made restoration intermittent. The
@@ -244,9 +248,8 @@ private fun ToshiakiThreadScreenContent(
     val pagerOffset = remember(tab.key) { Animatable(0f) }
     val pager = remember(tab.key) { ToshiakiThreadPagerState() }
     val tapPager = remember(tab.key) { ToshiakiTapPager() }
-    val tabIndex = tabs.indexOfFirst { it.key == tab.key }
-    val previousTab = tabs.getOrNull(tabIndex - 1)
-    val nextTab = tabs.getOrNull(tabIndex + 1)
+    val previousTab = tabs.neighborOf(-1) { it.key == tab.key }
+    val nextTab = tabs.neighborOf(1) { it.key == tab.key }
     val latestPreviousTab = rememberUpdatedState(previousTab)
     val latestNextTab = rememberUpdatedState(nextTab)
     // Observe only the swipe direction: reading the animated offset here re-ran
@@ -303,6 +306,7 @@ private fun ToshiakiThreadScreenContent(
     val treeDisplayEnabled = preferences.toshiakiThreadTreeEnabled()
     val showDeletedPosts = preferences.classicPreferenceValue("thread", "threadAdminDeleteShow", "削除されたレスを表示") == "ON"
     val hideDeletedRows = preferences.classicPreferenceValue("thread", "threadAdminDeleteShow", "削除されたレスを表示") == "HIDE"
+    val threadNgChain = toshiakiNgChainEnabled(preferences)
     val threadNgEnabled = preferences.classicPreferenceValue("thread", "threadNg", "NG機能") != "OFF"
     val threadPrivacyEnabled = preferences.toshiakiPrivacyEnabled()
     val saidaneExtractThreshold = preferences.classicPreferenceValue("thread", "threadExtractSoudaneNum", "そうだねが多いレス")
@@ -377,8 +381,8 @@ private fun ToshiakiThreadScreenContent(
             .toSet()
     }
     // D-B8: the own posts the other modes recorded (AppState) count too, and this mode's go to AppState.
-    val sharedSelfBoards by (stateStore?.observedBoards ?: remember { kotlinx.coroutines.flow.flowOf(emptyList<com.valoser.futacha.shared.model.BoardSummary>()) }).collectAsState(emptyList())
-    val sharedSelfPosts by (stateStore?.observedSelfPostIdentifiersByThread ?: remember { kotlinx.coroutines.flow.flowOf(emptyMap<String, List<String>>()) }).collectAsState(emptyMap())
+    val sharedSelfBoards by (stateStore?.observedBoards ?: remember { kotlinx.coroutines.flow.flowOf(emptyList<com.valoser.futacha.shared.model.BoardSummary>()) }).collectAsStateWithLifecycle(emptyList())
+    val sharedSelfPosts by (stateStore?.observedSelfPostIdentifiersByThread ?: remember { kotlinx.coroutines.flow.flowOf(emptyMap<String, List<String>>()) }).collectAsStateWithLifecycle(emptyMap())
     val sharedOwnPostNos = remember(sharedSelfBoards, sharedSelfPosts, tab.originalUrl, tab.threadNo) {
         toshiakiSharedSelfPostNos(sharedSelfBoards, sharedSelfPosts, BoardUrlResolver.resolveBoardBaseUrl(tab.originalUrl), tab.threadNo)
     }
@@ -390,13 +394,19 @@ private fun ToshiakiThreadScreenContent(
     LaunchedEffect(ownPostNosOfTab, sharedOwnPostNos, sharedSelfBoards, stateStore) {
         val store = stateStore ?: return@LaunchedEffect
         val board = toshiakiSharedSelfPostBoard(sharedSelfBoards, BoardUrlResolver.resolveBoardBaseUrl(tab.originalUrl)) ?: return@LaunchedEffect
-        toshiakiSelfPostNosToShare(ownPostNosOfTab, sharedOwnPostNos).forEach { store.addSelfPostIdentifier(tab.threadNo, it, board.id) }
+        toshiakiSelfPostNosToShare(ownPostNosOfTab, sharedOwnPostNos).forEach { no ->
+            lastingWork.async { store.addSelfPostIdentifier(tab.threadNo, no, board.id) }.await()
+        }
     }
     val snapshotState = opening.snapshotState
     var snapshot by snapshotState
     LaunchedEffect(openingVisit, stateStore) {
         if (openingVisit.tracker == null) {
-            val entry = stateStore?.observedHistory?.first()?.firstOrNull {
+            // A history that cannot be read now leaves the opening's summary out; it is no thread seen for the first time.
+            val history = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { stateStore?.observedHistory?.first() }
+                .onFailure { Logger.e("ToshiakiThreadScreen", "The history could not be read for the opening's summary", it) }
+                .getOrElse { return@LaunchedEffect }
+            val entry = history?.firstOrNull {
                 com.valoser.futacha.shared.ui.board.thread.matchesViewedThread(it, tab.boardKey, tab.threadNo, BoardUrlResolver.resolveBoardBaseUrl(tab.originalUrl))
             }
             openingVisit.initialize(entry?.lastViewedSnapshot?.postCount) { entry?.lastViewedSnapshot?.lastPostId }
@@ -418,7 +428,10 @@ private fun ToshiakiThreadScreenContent(
     val threadHeaderCount = remember(snapshot?.deletedNotice) {
         if (toshiakiThreadNoticeForDisplay(snapshot?.deletedNotice) != null) 1 else 0
     }
-    val threadAi = rememberCompatThreadAi(stateStore, snapshot, tab.title, ownPostNos, aiRetry, listState, visiblePosts)
+    val summaryOn = stateStore?.isThreadSummaryModeEnabled?.collectAsStateWithLifecycle(false)?.value ?: false
+    val aiFilterOn = stateStore?.isAiPostFilterEnabled?.collectAsStateWithLifecycle(false)?.value ?: false
+    val threadAi = rememberCompatThreadAi(stateStore, snapshot, tab.title, ownPostNos, aiRetry, listState, visiblePosts,
+        shownPosts = rememberToshiakiSummaryPosts(opening.hiding, tab.key, summaryOn), withheld = opening.hiding.rememberWithheld(aiFilterOn))
     com.valoser.futacha.shared.ui.board.OpenAiLimitNotice(threadAi.moderationEnabled)
     var speechSnapshot by opening.speechSnapshotState
     val deletionSummary = remember(snapshot) { snapshot?.let(::toshiakiThreadDeletionSummary) }
@@ -436,8 +449,9 @@ private fun ToshiakiThreadScreenContent(
     with(opening.openingNoticeState) { EndsAfter(running = openingNoticeShown) { 5_000 } }
     // audit2 S17C-02: 削除, del, そうだね and NG registration outlive this screen (they ran in its scope, so Back right
     // after 送信 cancelled them part way); their result goes to this screen while it is shown, else to a notice.
+    val latestOnSaveNotice by rememberUpdatedState(onSaveNotice)
     val outlivingWork = remember(tab.key, longRunningScope) {
-        ToshiakiThreadOutlivingWork(longRunningScope, showOnScreen = { error = it }, showNotice = { onSaveNotice(it) })
+        ToshiakiThreadOutlivingWork(longRunningScope, showOnScreen = { error = it }, showNotice = { latestOnSaveNotice(it) })
     }
     DisposableEffect(outlivingWork) {
         outlivingWork.screenShown = true
@@ -446,7 +460,7 @@ private fun ToshiakiThreadScreenContent(
     fun launchThreadStoreSafely(
         operation: String,
         userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE,
-        block: suspend () -> Unit
+        @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit
     ) {
         outlivingWork.launchStore(operation, userMessage, block)
     }
@@ -530,7 +544,7 @@ private fun ToshiakiThreadScreenContent(
     val runningPageSave = pageSaves.running?.takeIf { it.tabKey == tab.key }
     val savingPage = runningPageSave != null
     val auxiliaryPageSaveProgressFlow = remember(tab.key) { kotlinx.coroutines.flow.MutableStateFlow<SaveProgress?>(null) }
-    val auxiliaryPageSaveProgress by (runningPageSave?.auxiliary ?: auxiliaryPageSaveProgressFlow).collectAsState()
+    val auxiliaryPageSaveProgress by (runningPageSave?.auxiliary ?: auxiliaryPageSaveProgressFlow).collectAsStateWithLifecycle()
     val pageSave = remember(tab.key) { ToshiakiPageSaveState() }
     var mhtSaveFull by pageSave.mhtSaveFullState
     // What the MHT save was asked to save, fixed when it was asked: a reload of the thread while the file is written must not change it.
@@ -562,13 +576,13 @@ private fun ToshiakiThreadScreenContent(
     val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val openExternalUrl = rememberUrlLauncher()
+    val openInBrowser = com.valoser.futacha.shared.ui.rememberBrowserOpener()
     val openUrl: (String) -> Unit = { url ->
-        if (!onOpenInlineUrl(url)) openExternalUrl(url)
+        if (!onOpenInlineUrl(url)) openInBrowser(url)
     }
     val share = rememberCompatShareLauncher()
     val platformContext = LocalPlatformContext.current
-    val compatWifiConnected = isCompatWifiConnected(platformContext)
+    val compatWifiConnected = rememberUnmeteredNetwork()
 
     fun sendPostReport(post: ClassicPostSnapshot, alsoNg: Boolean = false) {
         sendToshiakiPostReport(
@@ -595,7 +609,7 @@ private fun ToshiakiThreadScreenContent(
     val pageSaver = remember(httpClient, fileSystem) {
         if (httpClient != null && fileSystem != null) ThreadSaveService(httpClient, fileSystem) else null
     }
-    val pageSaveProgress = (runningPageSave?.page ?: pageSaver?.saveProgress)?.collectAsState()?.value
+    val pageSaveProgress = (runningPageSave?.page ?: pageSaver?.saveProgress)?.collectAsStateWithLifecycle()?.value
     val visiblePageSaveProgress = auxiliaryPageSaveProgress ?: pageSaveProgress
     val imageZipSaver = remember(httpClient, fileSystem) {
         if (httpClient != null && fileSystem != null) ImageZipSaveService(httpClient, fileSystem) else null
@@ -690,6 +704,7 @@ private fun ToshiakiThreadScreenContent(
             refreshOnActivation = refreshOnActivation,
             bypassCache = bypassCache,
             archiveBaseUrl = archiveBaseUrl,
+            lasting = lastingWork,
             boardDefaultTextRef = StateRef({ boardDefaultText }, { boardDefaultText = it }),
             opening = opening,
             httpClient = httpClient,
@@ -803,6 +818,8 @@ private fun ToshiakiThreadScreenContent(
     val speechAppLock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
     LaunchedEffect(speechAppLock) {
         // App-lock changes must stop speech even while UI recomposition is paused.
+        // The app lock stops a reading in the background too (the screen's frames are paused there).
+        @Suppress("CollectWhileStopped")
         speechAppLock?.sessionUnlocked?.collect { unlocked -> if (!unlocked) stopReadAloud() }
     }
     val viewerHiddenImages = remember(ngRules, tab.key) {
@@ -819,21 +836,12 @@ private fun ToshiakiThreadScreenContent(
         ngRules.filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(tab.boardKey, tab.key) }
     }
     val viewerPosts = remember(tab.key) { ToshiakiThreadViewerPostsState() }
-    var imagePhashes by viewerPosts.imagePhashesState
-    // Cache-backed and progressive: persisted hashes apply at once, and hashes
-    // computed before the batch timeout are kept instead of being discarded.
-    LaunchedEffect(snapshot?.revision, imageNgPhashRules, httpClient) {
-        if (imageNgPhashRules.isEmpty()) {
-            imagePhashes = emptyMap()
-        } else {
-            collectCompatThreadImagePhashes(httpClient, store, snapshot?.posts.orEmpty()) { hashes ->
-                if (hashes != imagePhashes) imagePhashes = hashes
-            }
-        }
-    }
-    val phashHiddenPostNos = remember(snapshot?.revision, imageNgPhashRules, imagePhashes, imageNgPhashThreshold) {
-        toshiakiThreadPhashHiddenPostNos(snapshot?.posts.orEmpty(), imagePhashes, imageNgPhashRules, imageNgPhashThreshold)
-    }
+    ToshiakiThreadPicturesEffect(
+        opening.hiding,
+        com.valoser.futacha.shared.classic.PictureNgInput(snapshot?.posts.orEmpty(), imageNgPhashRules, imageNgPhashThreshold),
+        snapshot?.posts.orEmpty(), httpClient, store
+    )
+    val phashHiddenPostNos = opening.hiding.hiddenByPicture
     var viewerMediaPosts by viewerPosts.viewerMediaPostsState
     ToshiakiViewerPostsEffect(
         compatWifiConnected = compatWifiConnected,
@@ -851,7 +859,6 @@ private fun ToshiakiThreadScreenContent(
     ToshiakiVisiblePostsEffect(
         commonNgRules = commonNgRules,
         hideDeletedRows = hideDeletedRows,
-        imageNgPhashThreshold = imageNgPhashThreshold,
         listState = listState,
         ngRules = ngRules,
         opening = opening,
@@ -864,6 +871,7 @@ private fun ToshiakiThreadScreenContent(
         tab = tab,
         threadAi = threadAi,
         threadHeaderCount = threadHeaderCount,
+        threadNgChain = threadNgChain,
         threadNgEnabled = threadNgEnabled,
         threadNgFilterCache = threadNgFilterCache,
         treeDisplayEnabled = treeDisplayEnabled,
@@ -928,13 +936,14 @@ private fun ToshiakiThreadScreenContent(
     val latestVisiblePosts by rememberUpdatedState(visiblePosts)
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestScrollRestoreCompleted by rememberUpdatedState(scrollRestoreCompleted)
+    val latestOnPersistScrollAnchor by rememberUpdatedState(onPersistScrollAnchor)
     DisposableEffect(tab.key, listState) {
         onDispose {
             if (latestScrollRestoreCompleted && latestVisiblePosts.isNotEmpty()) {
                 // The screen-local rememberCoroutineScope is cancelled as
                 // soon as this destination leaves the composition. Delegate
                 // the final write to the parent workspace scope instead.
-                onPersistScrollAnchor(
+                latestOnPersistScrollAnchor(
                     tab.key,
                     buildCurrentScrollAnchor(latestVisiblePosts, latestSnapshot)
                 )
@@ -1117,13 +1126,15 @@ private fun ToshiakiThreadScreenContent(
     LaunchedEffect(tab.key, repository, threadRefreshToken, reloadOnOpen) {
         // A successful post forces one refresh even when automatic reopening is OFF, and from the live board: the cache
         // server has not seen the post yet, and a copy with the old count was taken as fresh (the post did not show).
-        // Consume it first so ON does not leave the request pending through short-circuiting.
+        // The request is over once its load has answered: moving to another tab during the load left the post out.
+        val afterPost = postRefreshRequested()
         val open = toshiakiOpenLoad(
-            afterPost = consumePostRefreshRequest(),
+            afterPost = afterPost,
             searchJump = searchJumpState?.pending?.matches(tab.canonicalUrl) == true,
             reloadOnOpen = reloadOnOpen && !reloadOnOpenSuppressed
         )
         load(manual = false, refreshOnActivation = open.refresh, bypassCache = open.bypassCache)
+        if (afterPost) onPostRefreshed()
     }
     // Not keyed on the post count or on `loading` once a snapshot exists: a
     // refresh must not cancel and re-run a command. The guard keeps any other
@@ -1164,6 +1175,8 @@ private fun ToshiakiThreadScreenContent(
         threadFooterLabel = threadFooterLabel,
         threadHeaderCount = threadHeaderCount,
         threadListLastIndex = threadListLastIndex,
+        // The rows the commands move over and read: those of the thread just opened are still being made at first.
+        rowsReady = viewerPosts.searchJumpRenderedSnapshot != null && (scrollRestoreCompleted || visiblePosts.isEmpty()),
         visibleReadAloudIndex = { visibleReadAloudIndex() },
     )
     // Android 8/10 IME may consume the first back event without invoking the
@@ -1198,6 +1211,8 @@ private fun ToshiakiThreadScreenContent(
         enabled = !isDrawerOpen && drawerOpeningAllowed && !edgeSwipeGoesBack,
         onOpenDrawer = onOpenDrawer
     )
+    val latestOnScrollAnchorObserved by rememberUpdatedState(onScrollAnchorObserved)
+    val latestPersistScrollAnchor by rememberUpdatedState<suspend (ScrollAnchor) -> Unit> { persistScrollAnchor(it) }
     LaunchedEffect(tab.key, listState) {
         snapshotFlow {
             val anchor = buildCurrentScrollAnchor(visiblePosts, snapshot)
@@ -1208,9 +1223,9 @@ private fun ToshiakiThreadScreenContent(
                 if (!ready) return@collectLatest
                 // Keep the exact close/Undo anchor in the parent's non-observable
                 // holder without invalidating the full workspace on every frame.
-                onScrollAnchorObserved(tab.key, anchor)
+                latestOnScrollAnchorObserved(tab.key, anchor)
                 delay(500)
-                persistScrollAnchor(anchor)
+                latestPersistScrollAnchor(anchor)
             }
     }
     val threadCommands = toshiakiThreadCommandList(
@@ -1260,6 +1275,7 @@ private fun ToshiakiThreadScreenContent(
         manuallyMarkedNos = manuallyMarkedNos,
         newReplyMarkerPostNo = newReplyMarkerPostNo,
         ngRules = ngRules,
+        commonNgRules = commonNgRules,
         onBack = onBack,
         onCheckUpdates = onCheckUpdates,
         onCloseDrawer = onCloseDrawer,
@@ -1316,6 +1332,7 @@ private fun ToshiakiThreadScreenContent(
         threadFontSize = threadFontSize,
         threadFooterLabel = threadFooterLabel,
         threadHeaderCount = threadHeaderCount,
+        threadNgChain = threadNgChain,
         threadNgEnabled = threadNgEnabled,
         threadPrivacyAlpha = threadPrivacyAlpha,
         threadPrivacyEnabled = threadPrivacyEnabled,
@@ -1398,6 +1415,7 @@ private fun ToshiakiThreadScreenContent(
         onOpenCommonNg = onOpenCommonNg,
         onUndoClose = onUndoClose,
         openUrl = openUrl,
+        openInBrowser = openInBrowser,
         otherMenuRouteRef = StateRef({ otherMenuRoute }, { otherMenuRoute = it }),
         otherMenuRouteState = otherMenuRouteState,
         ownPostNos = ownPostNos,
@@ -1577,7 +1595,7 @@ private fun ToshiakiThreadScreenContent(
         mediaSaver = mediaSaver,
         onSaveNotice = onSaveNotice,
         searchUrlTargetFn = { post, target -> searchUrlTarget(post, target) },
-        openUrl = openUrl,
+        openInBrowser = openInBrowser,
         preferences = preferences,
         scope = scope,
         searchAscii2dFn = { searchAscii2d(it) },

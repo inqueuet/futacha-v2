@@ -22,7 +22,10 @@ internal class AbandonedSessions(private val tag: String, private val isSession:
         sweeping.withLock {
             val key = fileSystem.resolveAbsolutePath(root).trimEnd('/')
             if (key !in swept) {
-                fileSystem.listFilesOrNothing(root).filter(isSession).forEach { name ->
+                // A session kept across the process ending (its folder holds the mark) is its owner's to end.
+                fileSystem.listFilesOrNothing(root).filter(isSession)
+                    .filterNot { name -> fileSystem.exists("${root.trimEnd('/')}/$name/$KEPT_SESSION_MARK") }
+                    .forEach { name ->
                     fileSystem.deleteRecursively("${root.trimEnd('/')}/$name").onFailure {
                         Logger.w(tag, "Could not remove an abandoned session $name: ${it.message}")
                     }
@@ -34,6 +37,9 @@ internal class AbandonedSessions(private val tag: String, private val isSession:
     }
 
     companion object {
+        /** The mark of a session kept across the process ending: the sweep of earlier processes leaves its folder. */
+        const val KEPT_SESSION_MARK = ".kept"
+
         /** The video edit's sessions (`device-video-<time>-<random>`). */
         val videoEdits = AbandonedSessions("VideoEditSource") { it.matches(Regex("device-video-[0-9]+-[0-9a-z]+")) }
 

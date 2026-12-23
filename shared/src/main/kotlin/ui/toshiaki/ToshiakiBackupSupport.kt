@@ -291,7 +291,9 @@ internal fun toshiakiBackupDatePreferenceKey(kind: String): String? = when (kind
 internal fun toshiakiBackupSuccessMessage(
     kind: String,
     report: ClassicSettingsBackupImportReport? = null
-): String = when (kind) {
+): String = toshiakiBackupDone(kind, report) + report?.leftOut?.told()?.let { "\n$it" }.orEmpty()
+
+private fun toshiakiBackupDone(kind: String, report: ClassicSettingsBackupImportReport?): String = when (kind) {
     "settings" -> "基本的な設定を復元しました"
     "save_settings" -> "基本的な設定を保存しました"
     "ng" -> buildString {
@@ -312,6 +314,9 @@ internal fun toshiakiBackupSuccessMessage(
 }
 
 internal fun toshiakiBackupFailureMessage(kind: String, error: Throwable): String = when {
+    // The file could not be made at all (too much in it, watch words that cannot be read): the place was not at fault.
+    error is com.valoser.futacha.shared.classic.ClassicBackupNotMadeException && (kind == "save_settings" || kind == "save_ng") ->
+        error.message.orEmpty()
     kind == "save_settings" || kind == "save_ng" -> "書き込みエラーです"
     error is com.valoser.futacha.shared.classic.ClassicRestoreRefusedException -> error.message.orEmpty()
     error is IllegalArgumentException || error is SerializationException -> "ファイルの形式が不明です"
@@ -391,8 +396,8 @@ internal suspend fun importCompatLegacyBackupData(
         nowEpochMillis = now
     )
     val payload = encodeCompatSettingsBackup(plan.backup.copy(boards = legacyBoards))
-    // A failure throws (one transaction); the counts told below are the plan's, as before.
-    val _ = store.importSettingsBackup(
+    // A failure throws (one transaction); the counts told below are the plan's, and what the store left out is told too.
+    val report = store.importSettingsBackup(
         payload,
         restoreUserSettings = true,
         restoreNgRules = true
@@ -401,7 +406,7 @@ internal suspend fun importCompatLegacyBackupData(
     val settingCount = backups.filter { it.fileType == "setting" }.sumOf { it.preferences.size }
     val watchCount = backups.sumOf { it.catalogWatchWords.size }
     return "旧版バックアップを復元しました（設定${settingCount}件、監視${watchCount}件、" +
-        "抽出${plan.catalogExtractCount}件、カタログNG${plan.catalogNgCount}件、スレNG${plan.threadNgCount}件${plan.notTaken.told()}）"
+        "抽出${plan.catalogExtractCount}件、カタログNG${plan.catalogNgCount}件、スレNG${plan.threadNgCount}件${plan.notTaken.told()}）" + report.leftOut.told()?.let { "\n$it" }.orEmpty()
 }
 
 internal data class ToshiakiLegacyRestorePlan(
@@ -427,8 +432,14 @@ internal data class ToshiakiLegacyNotTaken(
      * list that is not a list): not taken, and the current stays.
      */
     val unreadableSettings: Int,
+    /** Words this app cannot use: a regular expression that cannot be read or takes too long, or a word too long. */
+    val unusableWords: Int,
+    /** Rules past the most that can be stored; the rules of this device stay. */
+    val pastLimit: Int,
+    /** Toolbars whose items do not make one of this app's. */
+    val toolbars: Int,
 ) {
-    val total: Int get() = unreadableBoard + boardNotListed + threadNgForOneBoard + unreadableSettings
+    val total: Int get() = unreadableBoard + boardNotListed + threadNgForOneBoard + unreadableSettings + unusableWords + pastLimit + toolbars
 
     /** The words for the person, or "" when nothing was left out. */
     fun told(): String = if (total == 0) "" else buildList {
@@ -436,6 +447,9 @@ internal data class ToshiakiLegacyNotTaken(
         if (boardNotListed > 0) add("今の板一覧に無い板の物${boardNotListed}件")
         if (threadNgForOneBoard > 0) add("1 つの板だけのスレNG${threadNgForOneBoard}件（この版では全板になるため）")
         if (unreadableSettings > 0) add("読めない設定や項目${unreadableSettings}件（今の設定のまま）")
+        if (unusableWords > 0) add("使えないワード${unusableWords}件")
+        if (pastLimit > 0) add("NGの上限を超えた物${pastLimit}件")
+        if (toolbars > 0) add("形の合わないツールバー${toolbars}件（今の並びのまま）")
     }.joinToString("、", prefix = "。入れなかった物：")
 }
 
@@ -490,14 +504,17 @@ internal fun buildCompatLegacyRestorePlan(
     // that exists, and no new rule beyond the NG limit.
     var room = (MAX_COMPAT_NG_RULES - existingNgRuleIds.size).coerceAtLeast(0)
     val acceptedIds = mutableSetOf<String>()
+    var pastLimit = 0
+    var unusableRules = 0
     fun accept(rules: List<ClassicNgRule>): List<ClassicNgRule> = rules.filter { rule ->
-        if (!isValidCompatNgRule(rule) ||
-            !isCompatNgScopeValid(rule.kind, rule.scopeKey, boardKeys, emptySet()) ||
+        if (!isValidCompatNgRule(rule)) return@filter false.also { unusableRules++ }
+        if (!isCompatNgScopeValid(rule.kind, rule.scopeKey, boardKeys, emptySet()) ||
             !acceptedIds.add(rule.id)
         ) return@filter false
         if (rule.id in existingNgRuleIds) return@filter true
         if (room == 0) {
             acceptedIds.remove(rule.id)
+            pastLimit++
             return@filter false
         }
         room--
@@ -514,11 +531,12 @@ internal fun buildCompatLegacyRestorePlan(
         require(key.startsWith("compat.")) { "バックアップの設定キーが不正です" }
         requireValidCompatPreference(key, value)
     }
+    var toolbarsNotFitting = 0
     val toolbars = ClassicToolbarSurface.entries.mapNotNull { surface ->
         backups.asSequence()
             .mapNotNull { backup -> backup.toolbars[surface] }
             .firstOrNull()
-            ?.takeIf { items -> items.size <= 64 && validateCompatToolbar(surface, items) }
+            ?.takeIf { items -> (items.size <= 64 && validateCompatToolbar(surface, items)).also { if (!it) toolbarsNotFitting++ } }
             ?.let { items ->
                 ClassicToolbarBackup(
                     surface = surface.name,
@@ -551,6 +569,12 @@ internal fun buildCompatLegacyRestorePlan(
             },
             threadNgForOneBoard = threadWords.count { it.scope is ClassicLegacyBoardScope.Board },
             unreadableSettings = backups.sumOf { it.refusedSettings.size },
+            unusableWords = unusableRules + backups.sumOf { backup ->
+                (backup.catalogWatchWords + backup.catalogNgWords + backup.threadNgHeaders + backup.threadNgWords)
+                    .count { it.word.isNotBlank() && it.legacyRuleValue() == null }
+            },
+            pastLimit = pastLimit,
+            toolbars = toolbarsNotFitting,
         ),
     )
 }

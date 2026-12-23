@@ -29,7 +29,7 @@ class DetachedWorkArchitectureTest {
     private fun found(regex: Regex): Map<String, Int> = ProductionCode.files.mapNotNull { file ->
         val count = regex.findAll(blankCommentsAndStrings(file.text)).count()
         if (count == 0) null else file.nameWithExtension to count
-    }.toMap()
+    }.sumByName()
 
     @Test fun noWorkIsLaunchedCutFromItsScope() {
         assertEquals("launches with NonCancellable (give the work to the part that owns the data)", emptyMap<String, Int>(), found(launchWithNonCancellable))

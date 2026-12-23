@@ -22,7 +22,7 @@ internal class KeyedMutex<K : Any> {
         try {
             return entry.mutex.withLock { block() }
         } finally {
-            leave(key, entry)
+            withContext(NonCancellable) { leave(key, entry) }
         }
     }
 
@@ -35,7 +35,7 @@ internal class KeyedMutex<K : Any> {
                 Waited.GaveUp -> null
             }
         } finally {
-            leave(key, entry)
+            withContext(NonCancellable) { leave(key, entry) }
         }
     }
 
@@ -51,7 +51,7 @@ internal class KeyedMutex<K : Any> {
             return TryLock.Ran(block())
         } finally {
             entry.mutex.unlock()
-            leave(key, entry)
+            withContext(NonCancellable) { leave(key, entry) }
         }
     }
 
@@ -62,12 +62,12 @@ internal class KeyedMutex<K : Any> {
         entries.getOrPut(key) { Entry() }.also { it.users += 1 }
     }
 
+    /** Called in `withContext(NonCancellable)`: a cancelled caller still gives its place back. */
+    @OnlyCancelFails
     private suspend fun leave(key: K, entry: Entry) {
-        withContext(NonCancellable) {
-            guard.withLock {
-                entry.users -= 1
-                if (entry.users <= 0 && entries[key] === entry) entries.remove(key)
-            }
+        guard.withLock {
+            entry.users -= 1
+            if (entry.users <= 0 && entries[key] === entry) entries.remove(key)
         }
     }
 

@@ -33,7 +33,8 @@ class WatchCommandReceptionComparisonTest {
             val threadId = command.threadId?.takeIf { it.isNotBlank() } ?: return null
             return FutachaAiCommand(
                 action = action,
-                parameters = mapOf("boardId" to boardId, "boardUrl" to boardUrl, "threadId" to threadId) +
+                // Since then the address alone names the board: the id may have been given out again (aBoardIsNamedByItsAddress).
+                parameters = mapOf("boardUrl" to boardUrl, "threadId" to threadId) +
                     command.commandId?.takeIf { it.isNotBlank() }?.let { mapOf("commandId" to it) }.orEmpty(),
                 source = "wear-os",
             )
@@ -52,7 +53,7 @@ class WatchCommandReceptionComparisonTest {
                     FutachaAiCommand(
                         action = FutachaAiAction.OpenBoard,
                         parameters = buildMap {
-                            boardId?.let { put("boardId", it) }
+                            if (boardUrl == null) boardId?.let { put("boardId", it) }
                             boardUrl?.let { put("boardUrl", it) }
                             command.commandId?.takeIf { it.isNotBlank() }?.let { put("commandId", it) }
                         },
@@ -99,6 +100,16 @@ class WatchCommandReceptionComparisonTest {
         assertEquals(before.size * 256, compared)
         // Zero is not a pass: every type acts on some of the commands compared.
         assertEquals(true, acted > before.size)
+    }
+
+    /** The watch keeps the row's id with the address. The id was may's and is img's now: only the address is passed on. */
+    @Test fun aBoardIsNamedByItsAddress() {
+        for (type in listOf(WatchCommandType.OpenThreadOnPhone, WatchCommandType.SelectBoard)) {
+            val command = WatchCommand(type, boardId = "b", boardUrl = "https://may.2chan.net/b/", threadId = "123")
+            val queued = new(command) as Done.Queued
+            assertEquals("https://may.2chan.net/b/", queued.command.parameters["boardUrl"])
+            assertEquals(null, queued.command.parameters["boardId"])
+        }
     }
 
     /** A refused command tells why, where the old one ended silently. */

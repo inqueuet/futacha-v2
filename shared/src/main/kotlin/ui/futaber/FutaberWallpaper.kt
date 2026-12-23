@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.writeNewFile
 import com.valoser.futacha.shared.util.readBytesWithin
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import coil3.compose.AsyncImage
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
+import com.valoser.futacha.shared.ui.startOn
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -100,8 +102,11 @@ internal fun futaberWallpaperOpacityShown(percent: Int): String = "${percent / 1
  * replaces ([current], read as the name is stored) is removed after the new one is stored. A name or size that is not a
  * picture, or bytes that do not decode as one (or whose decoding fails), are refused before anything is written. When
  * the name cannot be stored, or [commit] finds a newer change of the slot (a later picture, 「選択なし」), the new file
- * is removed and what is stored stays. [afterStored] runs with the name, in the same commit.
+ * is removed and what is stored stays. [alsoStore] is stored with the name in the same single write: a second write after
+ * it (the menu's kind) failed on its own, and the person was told the save failed with the name already stored, the
+ * replaced file never removed.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun futaberSaveWallpaper(
     store: ClassicStore,
     fileSystem: FileSystem,
@@ -111,7 +116,7 @@ internal suspend fun futaberSaveWallpaper(
     current: suspend () -> String?,
     commit: com.valoser.futacha.shared.util.ChangeCommit,
     decodes: (ByteArray) -> Boolean = ::futaberWallpaperDecodes,
-    afterStored: suspend () -> Unit = {},
+    alsoStore: Map<String, String> = emptyMap(),
     /** The wall clock of the file's name (tests set it back or fix it: the name is only a hint, never an owner). */
     nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ): Result<String> = com.valoser.futacha.shared.util.resultCatching {
@@ -134,6 +139,7 @@ internal suspend fun futaberSaveWallpaper(
         // A new file, never over one that is there: the same slot, time and extension (a clock set back or fixed) named the
         // file the stored name pointed at, which was replaced before the name was stored and removed when storing failed.
         val stem = "${slot.id}-${nowMillis()}"
+        futaberWallpapersMadeThisRun.note(stem) // before it is written: never taken for a leftover in this run
         fileSystem.createDirectory(FUTABER_WALLPAPER_DIRECTORY).getOrThrow()
         val name = fileSystem.writeNewFile(
             com.valoser.futacha.shared.model.SaveLocation.Path(FUTABER_WALLPAPER_DIRECTORY), "", stem, extension,
@@ -145,9 +151,8 @@ internal suspend fun futaberSaveWallpaper(
         val previous = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             commit.ifLatest {
                 val previous = current()
-                store.savePreference(slot.fileKey, name)
+                store.savePreferences(alsoStore + (slot.fileKey to name))
                 written = null
-                afterStored()
                 previous ?: ""
             }
         }
@@ -158,10 +163,10 @@ internal suspend fun futaberSaveWallpaper(
         if (previous != name) removeReplacedWallpaper(fileSystem, previous)
         Result.success(name)
     } catch (cancelled: CancellationException) {
-        written?.let { removeUnstoredWallpaper(fileSystem, it) }
+        written?.let { cleanUpAfter(cancelled) { removeUnstoredWallpaper(fileSystem, it) } }
         throw cancelled
     } catch (failure: Throwable) {
-        written?.let { removeUnstoredWallpaper(fileSystem, it) }
+        written?.let { cleanUpAfter(failure) { removeUnstoredWallpaper(fileSystem, it) } }
         Result.failure(failure)
     }
 }
@@ -256,6 +261,7 @@ private fun wholePictureDecodes(bytes: ByteArray, sample: Int): Boolean = try {
  * Takes [slot]'s picture away (「選択なし」): the name ([current], read as it is cleared) is cleared first, then the file
  * removed; nothing happens when [commit] finds a newer change of the slot.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun futaberClearWallpaper(
     store: ClassicStore,
     fileSystem: FileSystem?,
@@ -313,7 +319,8 @@ internal fun FutaberWallpaperOverlay(slot: FutaberWallpaperSlot) {
 internal fun FutaberWallpaperSections(
     settings: FutaberDisplaySettings,
     services: FutaberMediaServices?,
-    scope: kotlinx.coroutines.CoroutineScope,
+    /** Where a picture's save or removal runs: it ends even when the settings close. */
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     onSettingChange: (String, String) -> Unit,
     onNotice: (String) -> Unit
 ) {
@@ -325,22 +332,24 @@ internal fun FutaberWallpaperSections(
     val pick = rememberFutaberPurposePhotoPicker(
         maxBytes = FUTABER_WALLPAPER_MAX_BYTES,
         onPicked = { image, purpose ->
-            val request = decodeFutaberWallpaperPick(purpose) ?: return@rememberFutaberPurposePhotoPicker
+            val request = decodeFutaberWallpaperPick(purpose)
+            if (request == null) {
+                onNotice(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST)
+                return@rememberFutaberPurposePhotoPicker
+            }
             val slot = request.key
             val target = services
             val files = target?.fileSystem
             if (!changes.isLatest(request)) Unit // 「選択なし」 or another pick came after it: it decides
             else if (target == null || files == null) onNotice("壁紙を保存できません")
-            else changes.start(scope, request) { commit ->
+            else changes.startOn(lastingWork, request) { commit ->
                 futaberSaveWallpaper(
                     target.store, files, slot, image.fileName, image.bytes,
                     current = { futaberStoredWallpaper(target.store, slot) }, commit = commit,
                     // The menu shows its picture only once there is one: chosen with the picture, not as the picker opens.
-                    afterStored = {
-                        if (slot == FutaberWallpaperSlot.Menu) {
-                            target.store.savePreference(FUTABER_MENU_BACKGROUND_KEY, FutaberMenuBackground.Image.persisted)
-                        }
-                    },
+                    alsoStore = if (slot == FutaberWallpaperSlot.Menu) {
+                        mapOf(FUTABER_MENU_BACKGROUND_KEY to FutaberMenuBackground.Image.persisted)
+                    } else emptyMap(),
                 ).onFailure { onNotice(if (it is IllegalArgumentException) it.message.orEmpty() else "壁紙を保存できませんでした") }
             }
         },
@@ -356,12 +365,16 @@ internal fun FutaberWallpaperSections(
                     FutaberTableCheckRow(
                         kind.label, "futaber-wallpaper-menu-${kind.persisted}", menuKind == kind,
                         last = false
-                    ) { onSettingChange(FUTABER_MENU_BACKGROUND_KEY, kind.persisted) }
+                    ) {
+                        // A picture still being read brings the menu to its picture: a default chosen since stands.
+                        if (kind != FutaberMenuBackground.Image) { val _ = changes.ask(slot) }
+                        onSettingChange(FUTABER_MENU_BACKGROUND_KEY, kind.persisted)
+                    }
                 }
             } else {
                 FutaberTableCheckRow("選択なし", "futaber-wallpaper-${slot.id}-none", !chosen) {
                     val target = services
-                    if (chosen && target != null) changes.start(scope, changes.ask(slot)) { commit ->
+                    if (chosen && target != null) changes.startOn(lastingWork, changes.ask(slot)) { commit ->
                         futaberClearWallpaper(
                             target.store, target.fileSystem, slot, current = { futaberStoredWallpaper(target.store, slot) }, commit = commit
                         ).onFailure { onNotice("壁紙を外せませんでした") }
@@ -387,18 +400,29 @@ internal fun FutaberWallpaperSections(
 }
 
 /** The wallpaper files read so far, by file name; at most one per screen ([FutaberWallpaperSlot]), the oldest dropped. */
-internal class FutaberWallpaperBytesCache(private val capacity: Int) {
-    private val entries = LinkedHashMap<String, ByteArray>()
-    @Synchronized fun get(name: String): ByteArray? = entries[name]
+/**
+ * The wallpapers' bytes, one per screen at most, and [maxBytes] in all (ByteCacheArchitectureTest): kept by count only,
+ * four pictures of up to 8 MB each held 32 MB for the life of the process beside the image loader's decoded ones. A
+ * picture that does not fit is read again when its screen comes back. [clear] lets memory pressure take them all.
+ */
+internal class FutaberWallpaperBytesCache(capacity: Int, maxBytes: Long) {
+    private val entries = com.valoser.futacha.shared.util.SizedLru<String, ByteArray>(capacity, maxBytes) { _, bytes -> bytes.size.toLong() }
+    @Synchronized fun get(name: String): ByteArray? = entries.get(name)
 
     /** A picture that was replaced or taken away: its bytes are not kept for a slot that no longer shows it. */
     @Synchronized fun remove(name: String) { entries.remove(name) }
 
     @Synchronized fun put(name: String, bytes: ByteArray) {
-        entries.remove(name)
-        entries[name] = bytes
-        while (entries.size > capacity) entries.remove(entries.keys.first())
+        val _ = entries.put(name, bytes) // one that does not fit is not kept: read again next time
     }
+
+    @Synchronized fun clear() { entries.clear() }
+
+    @Synchronized internal fun keptBytesForTest(): Long = entries.bytes
 }
 
-internal val futaberWallpaperBytesCache = FutaberWallpaperBytesCache(FutaberWallpaperSlot.entries.size)
+/** One 8 MB picture and the smaller ones of the other screens. */
+internal const val FUTABER_WALLPAPER_KEPT_BYTES = 12L * 1024 * 1024
+
+internal val futaberWallpaperBytesCache =
+    FutaberWallpaperBytesCache(FutaberWallpaperSlot.entries.size, FUTABER_WALLPAPER_KEPT_BYTES)

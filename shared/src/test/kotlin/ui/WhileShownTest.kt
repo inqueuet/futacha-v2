@@ -29,13 +29,13 @@ class WhileShownTest {
         var ticks = -1
         var reads = 0
         var nowShown = 0L
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 ticks = rememberTicksWhileShown(1_000)
                 nowShown = rememberNowWhileShown(1_000) { reads++; reads * 1_000L }
                 BasicText("$ticks $nowShown")
             }
-        }
+        }}
         compose.mainClock.advanceTimeBy(3_500)
         compose.waitForIdle()
         assertEquals(3, ticks)
@@ -59,7 +59,7 @@ class WhileShownTest {
         compose.mainClock.autoAdvance = false
         val owner = Owner().apply { registry.currentState = Lifecycle.State.RESUMED }
         var steps = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 val shown = rememberScreenShown()
                 androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -70,7 +70,7 @@ class WhileShownTest {
                     }
                 }
             }
-        }
+        }}
         compose.mainClock.advanceTimeBy(3_500)
         compose.waitForIdle()
         assertEquals(3, steps)

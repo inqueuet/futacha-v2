@@ -1,11 +1,12 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.ai.PostModerationResult
 import com.valoser.futacha.shared.model.Post
 
 private const val AI_HIDDEN_REASON_MAX_CHARS = 80
-private val AI_HIDDEN_REASON_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}+")
+private val AI_HIDDEN_REASON_WHITESPACE_REGEX = Regex("[${REGEX_SPACE}]+")
 
 internal data class AiHiddenPostState(
     val postIds: Set<String> = emptySet(),

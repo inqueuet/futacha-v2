@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha.testing.video
 
 import com.valoser.futacha.shared.media.analysis.*
@@ -19,7 +18,7 @@ object OpticalFlowContract {
             fs.writeBytes("$root/original.mp4", VideoEditFixtures.bytes("variable")).getOrThrow()
             val source = fs.readByteStream("$root/original.mp4") {
                 VideoEditSource.import(fs, fs.resolveAbsolutePath("$root/work"), "selected.mp4", it, gate,
-                    checkNotNull(gate.permit(MediaFeature.VIDEO_EDITOR)))
+                    checkNotNull(gate.permit(MediaFeature.VIDEO_EDITOR)), null)
             }.getOrThrow()
             try {
                 val info = source.useFile { inspectDeviceVideo(it) }

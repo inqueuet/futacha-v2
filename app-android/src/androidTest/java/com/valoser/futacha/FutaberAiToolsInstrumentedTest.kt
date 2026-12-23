@@ -3,7 +3,6 @@ package com.valoser.futacha
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -164,7 +163,7 @@ class FutaberAiToolsInstrumentedTest {
         assertEquals(1, rule.onAllNodesWithText("AIアプリ操作（アルファ版）").fetchSemanticsNodes().size)
     }
 
-    @Test fun safeCommandsRunOnThisModesScreens() {
+    @Test fun safeCommandsRunOnThisModesScreens() = withSilentSpeech { speech ->
         setAiCommands(true)
         openTutorialCatalog()
         // 板一覧を開く → this mode's board list.
@@ -191,12 +190,15 @@ class FutaberAiToolsInstrumentedTest {
         rule.waitUntil(10_000) { listScroll() == 0f }
         send(FutachaAiAction.SearchThread, "query" to "テスト")
         waitForTag("futaber-filter-chip")
-        // Read-aloud: started (the emulator may have no voice; the reader then says so) and stopped.
+        // Read-aloud: started, really reading, and then really stopped (the notice of the start does not count for it).
         send(FutachaAiAction.StartThreadReadAloud)
         waitForNotice("読み上げを開始しました")
-        rule.waitUntil(20_000) { !absent("futaber-reading-chip") || !absent("futaber-reading-message") }
+        waitForTag("futaber-reading-chip")
+        rule.waitUntil(20_000) { speech.speaking }
         send(FutachaAiAction.StopThreadReadAloud)
-        waitForNotice("読み上げ")
+        waitForNotice("読み上げを停止しました")
+        rule.waitUntil(5_000) { absent("futaber-reading-chip") }
+        rule.waitUntil(5_000) { !speech.speaking }
 
         // 板を開く from the thread goes back to the catalog; スレを開く (number and board) opens the thread again.
         send(FutachaAiAction.OpenBoard, "board" to B8_TUTORIAL_NAME)

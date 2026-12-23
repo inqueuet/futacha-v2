@@ -51,15 +51,13 @@ class WatchNotificationsRefusedTest {
 
     @Test fun aRefusedAlertLeavesTheWatchRunningAndItsNumberUnused() {
         RefusingNotificationManager.refusing = true
-        WatchAlertNotifier.notify(context, alert("一つ目"))
-        runBlocking { WatchAlertNotifier.awaitAlerts() }
+        runBlocking { WatchAlertNotifier.notify(context, alert("一つ目")).join() }
         assertTrue("the system refused the alert", RefusingNotificationManager.refused > 0)
         assertEquals(0, manager.allNotifications.size)
         val refusedId = lastIssuedId()
 
         RefusingNotificationManager.refusing = false
-        WatchAlertNotifier.notify(context, alert("二つ目"))
-        runBlocking { WatchAlertNotifier.awaitAlerts() }
+        runBlocking { WatchAlertNotifier.notify(context, alert("二つ目")).join() }
         val posted = manager.activeNotifications.single()
         assertTrue("a new number, not the refused one's", posted.id != refusedId)
     }
@@ -68,13 +66,11 @@ class WatchNotificationsRefusedTest {
     @Test fun thePhoneIsToldOnlyOfAnAlertTheSystemShows() {
         var told = 0
         RefusingNotificationManager.refusing = true
-        WatchAlertNotifier.notify(context, alert("一つ目")) { told++ }
-        runBlocking { WatchAlertNotifier.awaitAlerts() }
+        runBlocking { WatchAlertNotifier.notify(context, alert("一つ目")) { told++ }.join() }
         assertEquals("refused: not told", 0, told)
 
         RefusingNotificationManager.refusing = false
-        WatchAlertNotifier.notify(context, alert("二つ目")) { told++ }
-        runBlocking { WatchAlertNotifier.awaitAlerts() }
+        runBlocking { WatchAlertNotifier.notify(context, alert("二つ目")) { told++ }.join() }
         assertEquals("shown: told once", 1, told)
     }
 

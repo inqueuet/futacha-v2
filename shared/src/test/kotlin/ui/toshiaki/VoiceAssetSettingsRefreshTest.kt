@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import com.valoser.futacha.shared.audio.SpeechSettings
 import com.valoser.futacha.shared.audio.voicevox.VoiceAssetFailureFixture
 import com.valoser.futacha.shared.audio.voicevox.VoiceAssetStore
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.runner.RunWith
@@ -19,15 +20,17 @@ import kotlin.test.Test
  */
 @RunWith(RobolectricTestRunner::class)
 class VoiceAssetSettingsRefreshTest {
+    @get:Rule val never = NeverCalled()
+
     @get:Rule val compose = createComposeRule()
 
     @Test fun aDeleteByAnotherRuntimeIsShownWithoutReopeningTheScreen() {
         val f = VoiceAssetFailureFixture()
         try {
-            compose.setContent { VoiceAssetSettings(f.runtime, SpeechSettings(), onEngine = {}, onStop = {}) }
+            compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { VoiceAssetSettings(f.runtime, SpeechSettings(), onEngine = {}, onStop = {}) }}
             compose.waitUntil(10_000) { f.assets.state.value.ready }
             compose.onNodeWithTag("speech-zundamon-select").assertIsEnabled()
-            runBlocking { VoiceAssetStore({ f.root }, { Long.MAX_VALUE }, downloader = { error("no transfer") }).delete() }
+            runBlocking { VoiceAssetStore({ f.root }, { Long.MAX_VALUE }, downloader = { never("no transfer") }).delete() }
             compose.waitUntil(10_000) { !f.assets.state.value.ready }
             compose.onNodeWithTag("speech-zundamon-select").assertIsNotEnabled()
         } finally { f.close() }

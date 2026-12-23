@@ -83,11 +83,11 @@ class BodyLinksTest {
     @Test fun aBodyWithItsLinksLooksTheSameAsWithout() {
         var linked by mutableStateOf(false)
         val withLinks = bodyLinksOf(shown(), listOf("quote", "url"), keepAll) {}.text
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             androidx.compose.material3.MaterialTheme {
                 androidx.compose.material3.Text(if (linked) withLinks else shown(), Modifier.width(320.dp).testTag("body"))
             }
-        }
+        }}
         fun pixels(): IntArray = compose.onNodeWithTag("body").captureToImage().let { image ->
             IntArray(image.width * image.height).also { image.readPixels(it) }
         }
@@ -155,7 +155,7 @@ class BodyLinksTest {
      */
     @Test fun everyLinkIsReachedOnItsOwn() {
         val events = mutableListOf<String>()
-        compose.setContent { Probe({ events += "link:${it.item}" }, events) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Probe({ events += "link:${it.item}" }, events) }}
         compose.waitForIdle()
         val nodes = linkNodes()
         assertEquals(4, nodes.size)
@@ -168,7 +168,7 @@ class BodyLinksTest {
     /** The long press on a link is found by the character under it ([bodyCharacterAt]), not by the links' own shapes. */
     @Test fun aLongPressOnALinkIsTheLinksAndItsReleaseOpensNothing() {
         val events = mutableListOf<String>()
-        compose.setContent { Probe({ events += "link:${it.item}" }, events) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Probe({ events += "link:${it.item}" }, events) }}
         compose.waitForIdle()
         compose.onNodeWithTag("body").performTouchInput { longClick(center(one + 2)) }
         compose.runOnIdle { assertEquals(listOf("long:one"), events) }
@@ -180,7 +180,7 @@ class BodyLinksTest {
      */
     @Test fun aTapRunsTheLinkUnderItOnlyAndEveryOtherTapIsTheBodys() {
         val events = mutableListOf<String>()
-        compose.setContent { Probe({ events += "link:${it.item}" }, events) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Probe({ events += "link:${it.item}" }, events) }}
         compose.waitForIdle()
         val quoteEnd = assertNotNull(layout).getBoundingBox(quote + ">quoted line".length - 1)
         val touches = listOf(
@@ -199,10 +199,10 @@ class BodyLinksTest {
     @Test fun aPressRunsTheCallbackThatIsPassedNow() {
         val events = mutableListOf<String>()
         var name by mutableStateOf("first")
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val current = name
             Probe({ events += "$current:${it.item}" }, events)
-        }
+        }}
         compose.waitForIdle()
         name = "second"
         compose.waitForIdle()
@@ -213,7 +213,7 @@ class BodyLinksTest {
 
     /** One table of touches for every mode's body: a character's own box, or nothing. */
     @Test fun aTouchTakesTheCharacterUnderItOrNone() {
-        compose.setContent { Probe({}, mutableListOf()) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Probe({}, mutableListOf()) }}
         compose.waitForIdle()
         val layout = assertNotNull(layout)
         val firstLineEnd = text.indexOf('\n') - 1

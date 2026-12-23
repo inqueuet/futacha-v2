@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +42,7 @@ internal fun ToshiakiNgWordPickDialog(text: String, onDismiss: () -> Unit, onReg
             onDismissRequest = onDismiss,
             title = { Text("NGワードに登録") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("登録する語句を長押しして選んでください。選ばない時はスレ文の全部を登録します。")
                     OutlinedTextField(
                         value = value,

@@ -1,7 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -32,7 +32,7 @@ internal fun rememberViewerImagePainter(
         val painter = rememberAsyncImagePainter(request, imageLoader)
         // Keying only the painter would still let collectAsState retain the old
         // request's Error for the first composition after switching flows.
-        val state by painter.state.collectAsState()
+        val state by painter.state.collectAsStateWithLifecycle()
         ViewerImagePainter(painter, state)
     }
 }

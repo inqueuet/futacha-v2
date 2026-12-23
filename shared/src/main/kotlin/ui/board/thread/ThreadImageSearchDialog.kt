@@ -146,7 +146,7 @@ internal fun ThreadImageSearchDialog(
             onDismissRequest = onDismiss,
             title = { Text("画像検索") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("検索先を選択してください。URL方式は画像URL、File方式は画像を検索先へ送信します。")
                     if (features != null) {
                         TextButton(onClick = { features.openSettings("image_search") }, enabled = pendingTarget == null) {

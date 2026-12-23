@@ -60,18 +60,32 @@ internal fun SavedThread.withMediaEvicted(): SavedThread {
     )
 }
 
+/** The threads in the history, for the auto-save size limit: which ones, or that it is not known. */
+internal sealed interface AutoSaveHistory {
+    /** As [autoSaveRetentionKey]s. */
+    data class Known(val identities: Set<String>) : AutoSaveHistory
+
+    /** Not read yet in this process, or read with entries missing. Not an empty history: every save may be in it. */
+    data object Unknown : AutoSaveHistory
+}
+
 /**
- * R-2b: the threads in the history, as [autoSaveRetentionKey]s, per file system (the history and the auto-saves share
- * it). Published by the history store each time it reads or writes the history; the auto-save size limit keeps their
- * text. Unknown (the history not read yet in this process) means none is kept, as before.
+ * R-2b: the history per file system (the history and the auto-saves share it). Published by the history store each time
+ * it reads or writes the history, with whether every entry of it was read; the auto-save size limit keeps the text of
+ * the threads in it. Unknown was taken for "none is in the history", and the text of threads in it was removed for size.
  */
 internal object AutoSaveHistoryRegistry {
-    private val identities = Collections.synchronizedMap(WeakHashMap<FileSystem, Set<String>>())
+    private val histories = Collections.synchronizedMap(WeakHashMap<FileSystem, AutoSaveHistory>())
 
-    fun publish(fileSystem: FileSystem, history: List<ThreadHistoryEntry>?) {
+    /** [history] null: nothing new is known. [everyEntryRead] false: entries are kept on disk that could not be read. */
+    fun publish(fileSystem: FileSystem, history: List<ThreadHistoryEntry>?, everyEntryRead: Boolean) {
         if (history == null) return
-        identities[fileSystem] = history.mapTo(HashSet(history.size)) { autoSaveRetentionKey(it.threadId, it.boardId) }
+        histories[fileSystem] = if (everyEntryRead) {
+            AutoSaveHistory.Known(history.mapTo(HashSet(history.size)) { autoSaveRetentionKey(it.threadId, it.boardId) })
+        } else {
+            AutoSaveHistory.Unknown
+        }
     }
 
-    fun identities(fileSystem: FileSystem): Set<String> = identities[fileSystem].orEmpty()
+    fun historyOf(fileSystem: FileSystem): AutoSaveHistory = histories[fileSystem] ?: AutoSaveHistory.Unknown
 }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
@@ -33,6 +34,10 @@ internal sealed interface FtutterPrefValue {
     data class Bool(val value: Boolean) : FtutterPrefValue
     data class Number(val value: String) : FtutterPrefValue
     data class Texts(val values: List<String>) : FtutterPrefValue
+    /** A list this app cannot read (the older Base64 form, or broken): counted and told, never taken as "no list". */
+    data object UnreadableList : FtutterPrefValue
+    /** A name the file holds twice with different values: neither is taken for the right one; counted and told. */
+    data object Conflicting : FtutterPrefValue
 }
 
 private const val LIST_PREFIX = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu"
@@ -109,7 +114,7 @@ internal fun ftutterLooksLikeXmlStart(head: ByteArray): Boolean {
 }
 
 private val PREF_ELEMENT = Regex(
-    "<(string|boolean|long|int|float|double)\\p{IsWhite_Space}+name=\"([^\"]*)\"(?:\\p{IsWhite_Space}+value=\"([^\"]*)\")?\\p{IsWhite_Space}*(?:/>|>(.*?)</\\1>)",
+    "<(string|boolean|long|int|float|double)[${REGEX_SPACE}]+name=\"([^\"]*)\"(?:[${REGEX_SPACE}]+value=\"([^\"]*)\")?[${REGEX_SPACE}]*(?:/>|>(.*?)</\\1>)",
     RegexOption.DOT_MATCHES_ALL
 )
 
@@ -128,14 +133,21 @@ private fun decodePreferenceXmlText(raw: String): String = HtmlEntityDecoder.dec
     }
 )
 
-/** 設定XMLを読む。キーは`flutter.`を外したもの。原作のリストは接頭辞＋JSON、実数は別の接頭辞の文字列。 */
+/**
+ * 設定XMLを読む。キーは`flutter.`を外したもの。原作のリストは接頭辞＋JSON、実数は別の接頭辞の文字列。
+ *
+ * The original reads only the `flutter.` names, so one of them is never replaced by an entry of the same name without the
+ * prefix (another library's). One name twice with different values is [FtutterPrefValue.Conflicting].
+ */
 internal fun parseFtutterPreferencesXml(xml: String, ensureActive: () -> Unit = {}): Map<String, FtutterPrefValue> {
     val result = LinkedHashMap<String, FtutterPrefValue>()
+    val prefixed = HashSet<String>()
     PREF_ELEMENT.findAll(xml).forEach { match ->
         ensureActive()
         val (tag, rawName, attrValue, body) = match.destructured
-        val name = decodePreferenceXmlText(rawName).removePrefix("flutter.")
-        val value = when (tag) {
+        val fullName = decodePreferenceXmlText(rawName)
+        val name = fullName.removePrefix("flutter.")
+        val value: FtutterPrefValue = when (tag) {
             "boolean" -> FtutterPrefValue.Bool(attrValue == "true")
             "long", "int", "float", "double" -> FtutterPrefValue.Number(attrValue)
             else -> {
@@ -144,14 +156,21 @@ internal fun parseFtutterPreferencesXml(xml: String, ensureActive: () -> Unit = 
                     text.startsWith("$LIST_PREFIX!") -> runCatching {
                         looseJson.parseToJsonElement(text.removePrefix("$LIST_PREFIX!")).jsonArray
                             .map { (it as? JsonPrimitive)?.content.orEmpty() }
-                    }.getOrNull()?.let { FtutterPrefValue.Texts(it) }
-                    text.startsWith(LIST_PREFIX) -> null // 古い形式（Base64のリスト）は読まない。
+                    }.fold({ FtutterPrefValue.Texts(it) }, { FtutterPrefValue.UnreadableList })
+                    text.startsWith(LIST_PREFIX) -> FtutterPrefValue.UnreadableList // 古い形式（Base64のリスト）は読まない。
                     text.startsWith(DOUBLE_PREFIX) -> FtutterPrefValue.Number(text.removePrefix(DOUBLE_PREFIX))
                     else -> FtutterPrefValue.Text(text)
                 }
             }
         }
-        if (value != null) result[name] = value
+        val own = fullName != name
+        val before = result[name]
+        when {
+            before == null || own && name !in prefixed -> result[name] = value
+            !own && name in prefixed -> Unit
+            before != value -> result[name] = FtutterPrefValue.Conflicting
+        }
+        if (own) { val _ = prefixed.add(name) }
     }
     return result
 }
@@ -200,12 +219,56 @@ private val PLAIN_COLORS = listOf("resuSuu", "onResuSuu", "pickUp", "onPickUp", 
 private fun <T> mapLabels(values: List<String>, entries: List<T>, label: (T) -> String, stored: (T) -> String): List<String> =
     values.map { raw -> raw.trim().removeSurrounding("\"") }.map { name -> entries.firstOrNull { label(it) == name }?.let(stored) ?: name }
 
-/** 取り込む内容。 */
+/** The tabs of a backup: the file's own only, never the tabs open when it was picked. */
+internal data class FtutterImportedTabs(
+    val urls: List<String>,
+    val protected: Set<String>,
+    /** The tab the file had open, when it is one of [urls]. */
+    val opening: String?,
+)
+
+/** Rows of a backup that could not be read or placed: told before the import and after it, never dropped in silence. */
+internal data class FtutterImportSkipped(
+    val boards: Int,
+    val threads: Int,
+    val drafts: Int,
+    /** NG rows that do not read (those that read and cannot be used are [FtutterBackupPlan.rejectedNg]). */
+    val ng: Int,
+    /** Values of a form this app cannot read, or of another form than the setting has. */
+    val lists: Int,
+    /** Names the file holds twice with different values. */
+    val conflicts: Int,
+) {
+    val notice: String?
+        get() = listOfNotNull(
+            "板 ${boards}件".takeIf { boards > 0 },
+            "履歴 ${threads}件".takeIf { threads > 0 },
+            "下書き ${drafts}件".takeIf { drafts > 0 },
+            "NG・ピックアップ ${ng}件".takeIf { ng > 0 },
+            "読めない形式の一覧 ${lists}件".takeIf { lists > 0 },
+            "同じ名前で値が違う設定 ${conflicts}件".takeIf { conflicts > 0 },
+        ).takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "読み取れない、または板が分からないため取り込まないもの：")
+}
+
+/**
+ * 取り込む内容。
+ *
+ * It holds what the FILE holds. What was stored when the file was picked is used only for the counts the confirmation
+ * shows: the person may close a tab, delete a board or take a star off before confirming, and a row of theirs carried in
+ * the plan would come back. Boards and tabs are therefore fields of their own and are not in [preferences].
+ */
 internal data class FtutterBackupPlan(
     val preferences: Map<String, String>,
-    val boards: List<BoardSummary>,
+    /** The file's boards; pinned only where the file has them as a favorite. */
+    val importedBoards: List<BoardSummary>,
+    val importedTabs: FtutterImportedTabs,
+    /** The board the file had open, by its address: its id is the one it has once the boards are stored. */
+    val openBoardUrl: String?,
+    val skipped: FtutterImportSkipped,
     val addedBoards: Int,
     val history: List<ThreadHistoryEntry>,
+    /** The counts the file itself has, by thread: those stored now are met only when the import is written. */
+    val importedReadCounts: Map<String, Int>,
     val marks: List<Pair<String, String>>,
     val ngCount: Int,
     val settingCount: Int,
@@ -217,9 +280,16 @@ internal data class FtutterBackupPlan(
     val cookieHeader: String? = null,
     /** Source drafts remain separate so confirmation-time edits are merged again when saved. */
     val importedDrafts: Map<String, FtutterDraft> = emptyMap(),
+    /** Drafts of the file under a name another of its drafts already has, with another text ([FtutterDraftImport.conflicting]). */
+    val draftConflicts: Int = 0,
     val draftImport: FtutterDraftImport? = null,
     /** 取り込むタブの内訳（L132）。上限で閉じる数も確認の時に出す。 */
-    val tabCounts: FtutterImportTabCounts? = null
+    val tabCounts: FtutterImportTabCounts? = null,
+    /**
+     * Settings the import adds to: written from what is stored when they are written, never from [preferences] (which
+     * was merged with the settings as they were when the file was picked, for the confirmation's counts).
+     */
+    val additions: Map<String, FtutterImportAddition> = emptyMap(),
 ) {
     override fun toString(): String = summary
 
@@ -228,11 +298,12 @@ internal data class FtutterBackupPlan(
             add("設定 ${settingCount}項目")
             add("板 ${addedBoards}件")
             add("履歴 ${history.size}件")
-            tabCounts?.let { add(it.summary) } ?: preferences[FtutterKeys.TABS]?.let { add("タブ ${decodeFtutterList(it).orEmpty().size}件") }
+            tabCounts?.let { add(it.summary) }
             add("NG・ピックアップ ${ngCount}件")
             if (rejectedNg > 0) add("使えないNG ${rejectedNg}件は取り込みません")
             if (marks.isNotEmpty()) add("マーク ${marks.size}件")
             draftImport?.let { add(it.summary) }
+            skipped.notice?.let(::add)
             val cookieCount = com.valoser.futacha.shared.repository.parseWebViewCookieHeader(cookieHeader).size
             if (cookieCount > 0) add("Cookie ${cookieCount}件（全モード共有・ふたば全体。既存Cookieと同名のものは取り込みません）")
         }.joinToString("、") + if (limitations.isEmpty()) "" else "\n引き継ぎの制限：${limitations.joinToString("、")}"
@@ -244,20 +315,48 @@ private fun JsonObject.int(name: String): Int? = (this[name] as? JsonPrimitive)?
 private fun JsonObject.bool(name: String): Boolean? = (this[name] as? JsonPrimitive)?.booleanOrNull
 
 /**
- * `.ftt` の板を今の板一覧へ足す（[FtutterBackupPlan.boards]、取り込みの確定の時）。原作で★の板は、今ある同じ板にも★を付ける。
+ * `.ftt` の板を今の板一覧へ足す（[FtutterBackupPlan.importedBoards]、取り込みの確定の時）。原作で★の板は、今ある同じ板にも★を付ける。
  * 今の板は消さず、並びも変えない。
  */
 internal fun ftutterMergeBackupBoards(current: List<BoardSummary>, imported: List<BoardSummary>): List<BoardSummary> {
     val favorites = imported.filter { it.pinned }.map { it.url }
-    return current.map { board ->
+    val merged = current.mapTo(ArrayList()) { board ->
         if (favorites.any { ftutterBoardForUrl(listOf(board), it) != null }) board.copy(pinned = true) else board
-    } + imported.filter { candidate -> current.none { it.id == candidate.id } && ftutterBoardForUrl(current, candidate.url) == null }
+    }
+    val ids = merged.mapTo(HashSet()) { it.id }
+    imported.forEach { candidate ->
+        if (ftutterBoardForUrl(merged, candidate.url) != null) return@forEach
+        // A board is its address: an id another board took since the file was read is not this board's.
+        val id = generateSequence(1) { it + 1 }.map { if (it == 1) candidate.id else "${candidate.id}-$it" }.first { it !in ids }
+        ids += id
+        merged += if (id == candidate.id) candidate else candidate.copy(id = id)
+    }
+    return merged
 }
+
+/**
+ * The file's history rows under the ids the boards have as stored now ([boards]). The plan's ids were given when the file
+ * was read: a board added, or given its id, while the import was being confirmed left the rows under a board that does not
+ * exist or is another one. Every board of a row is in the plan's boards, so only a board deleted since the merge has none.
+ */
+internal fun ftutterHistoryOnStoredBoards(history: List<ThreadHistoryEntry>, boards: List<BoardSummary>): List<ThreadHistoryEntry> =
+    history.map { row -> ftutterBoardForUrl(boards, row.boardUrl)?.let { row.copy(boardId = it.id, boardName = it.name) } ?: row }
 
 /**
  * 設定XMLの中身から、このモードへ入れる内容を作る。[boards]は今の板（足した後の一覧を返す）、[existingNg]は今のNG
  * （同じものは足さない）、[now]は履歴の時刻（原作の並び順を保つため、先頭ほど新しくする）。
  */
+/**
+ * What the import adds to one stored list: the stored value (as stored when it is written) with the imported rows after
+ * it. Before, the hidden threads and the NG list were written as merged when the file was picked, so an NG added or a
+ * thread unhidden while the import was being confirmed was undone.
+ */
+internal fun interface FtutterImportAddition {
+    fun onto(stored: String?): FtutterImportAdded
+}
+
+internal class FtutterImportAdded(val read: com.valoser.futacha.shared.classic.StoredListRead<*>, val merged: String)
+
 internal fun ftutterBackupPlan(
     prefs: Map<String, FtutterPrefValue>,
     boards: List<BoardSummary>,
@@ -273,14 +372,21 @@ internal fun ftutterBackupPlan(
         is FtutterPrefValue.Bool -> value.value.toString()
         is FtutterPrefValue.Number -> value.value
         is FtutterPrefValue.Text -> value.value
-        is FtutterPrefValue.Texts -> null
+        is FtutterPrefValue.Texts, FtutterPrefValue.UnreadableList, FtutterPrefValue.Conflicting -> null
     }
     FTUTTER_BACKUP_SAME_NAME_SETTINGS.forEach { key ->
         prefs[key.removePrefix(FtutterKeys.PREFIX)]?.let(::scalar)?.let { out[key] = it }
     }
     OVERRIDE_COLORS.forEach { name -> prefs["${name}ColorOverride"]?.let(::scalar)?.let { out[FtutterKeys.colorOverride(name)] = it } }
     PLAIN_COLORS.forEach { name -> prefs["${name}Color"]?.let(::scalar)?.let { out[FtutterKeys.colorOverride(name)] = it } }
-    fun texts(name: String): List<String>? = (prefs[name] as? FtutterPrefValue.Texts)?.values
+    val otherForm = HashSet<String>()
+    fun texts(name: String): List<String>? = when (val value = prefs[name]) {
+        is FtutterPrefValue.Texts -> value.values
+        null -> null
+        // Counted by its value below.
+        FtutterPrefValue.UnreadableList, FtutterPrefValue.Conflicting -> null
+        is FtutterPrefValue.Bool, is FtutterPrefValue.Number, is FtutterPrefValue.Text -> null.also { otherForm += name }
+    }
     texts("catTBOrderName")?.let {
         out[FtutterKeys.CATALOG_TOOLBAR_ORDER] = encodeFtutterList(mapLabels(it, FtutterCatalogTool.entries, { t -> t.label }, { t -> t.stored }))
     }
@@ -296,15 +402,31 @@ internal fun ftutterBackupPlan(
     texts("applyPickupOrderMode")?.let { out[FtutterKeys.PICKUP_ORDER_MODES] = if (it.isEmpty()) FTUTTER_PICKUP_ORDERS_NONE else encodeFtutterList(it) }
     val settingCount = out.size
     var hasDraftAttachment = false
+    var skippedBoards = 0
+    var skippedThreads = 0
+    var skippedDrafts = 0
+    var draftConflicts = 0
     val importedDrafts = LinkedHashMap<String, FtutterDraft>()
     fun importedDraft(element: JsonElement): FtutterDraft? {
+        if (element !is JsonObject && element !is kotlinx.serialization.json.JsonNull) skippedDrafts++
         if ((element as? JsonObject)?.str("upFile")?.isNotBlank() == true) hasDraftAttachment = true
         return draftOf(element)
     }
+    /** Two addresses of one thread can name one draft: the first stays, and another text under the same name is counted. */
+    fun keepDraft(key: String, draft: FtutterDraft) {
+        val first = importedDrafts.getOrPut(key) { draft }
+        if (first != draft) draftConflicts++
+    }
     // 非表示：今のものに足す。
+    val additions = LinkedHashMap<String, FtutterImportAddition>()
     texts("hihyouji")?.let { hidden ->
-        val merged = (parseFtutterHiddenThreads(existingPreferences[FtutterKeys.HIDDEN_THREADS]) + hidden.map(::ftutterCanonicalThreadUrl)).distinct()
+        val imported = hidden.map(::ftutterCanonicalThreadUrl)
+        val merged = (parseFtutterHiddenThreads(existingPreferences[FtutterKeys.HIDDEN_THREADS]) + imported).distinct()
         out[FtutterKeys.HIDDEN_THREADS] = encodeFtutterList(merged)
+        additions[FtutterKeys.HIDDEN_THREADS] = FtutterImportAddition { stored ->
+            val read = readFtutterHiddenThreads(stored)
+            FtutterImportAdded(read, encodeFtutterList((read.items + imported).distinct()))
+        }
     }
     // NG・ピックアップ：1件ずつJSON。今のものに無いものだけ足す。手で登録する時と同じ検査（正規表現が作れるか、照合に
     // 時間がかかりすぎないか等）を通らないものは取り込まない（以前は検査なしで保存し、照合で固まり得た）。
@@ -312,12 +434,24 @@ internal fun ftutterBackupPlan(
     var rejectedNg = 0
     // Looked up in a set: a list of thousands of rules was gone through once per rule.
     val known = existingNg.toHashSet()
-    parseFtutterNgList(texts("NGList").orEmpty().joinToString("\n")).forEach { rule ->
+    var unreadableNg = 0
+    texts("NGList").orEmpty().filter { it.isNotBlank() }.forEach { row ->
         ensureActive()
+        // Row by row: each row is added, there already, refused or unreadable, and the last two are told.
+        val rule = readFtutterNgList(row).items.singleOrNull()
+        if (rule == null) { unreadableNg++; return@forEach }
         if (!known.add(rule)) return@forEach
         if (ftutterNgValidationError(rule, emptyList()) != null) rejectedNg++ else importedNg += rule
     }
-    if (importedNg.isNotEmpty()) out[FtutterKeys.NG_LIST] = encodeFtutterNgList(existingNg + importedNg)
+    if (importedNg.isNotEmpty()) {
+        out[FtutterKeys.NG_LIST] = encodeFtutterNgList(existingNg + importedNg)
+        val addedNg = importedNg.toList()
+        additions[FtutterKeys.NG_LIST] = FtutterImportAddition { stored ->
+            val read = readFtutterNgList(stored)
+            val storedNow = read.items.toHashSet()
+            FtutterImportAdded(read, encodeFtutterNgList(read.items + addedNg.filter { it !in storedNow }))
+        }
+    }
 
     // 板：未登録の板を足し、原作のお気に入りは星を付ける。
     var nextBoards = boards
@@ -327,8 +461,15 @@ internal fun ftutterBackupPlan(
         "resuCount" to FtutterKeys.STATS_REPLIED, "soudaneCount" to FtutterKeys.STATS_SOUDANE
     )
     val counts = mutableMapOf<String, Long>()
-    texts("itaList").orEmpty().mapNotNull { runCatching { looseJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }.forEach { ita ->
-        val url = ita.str("url") ?: return@forEach
+    val fileBoardIds = LinkedHashSet<String>()
+    val fileFavoriteIds = HashSet<String>()
+    texts("itaList").orEmpty().forEach { row ->
+        val ita = runCatching { looseJson.parseToJsonElement(row) as? JsonObject }.getOrNull()
+        val url = ita?.str("url")
+        if (ita == null || url == null) {
+            skippedBoards++
+            return@forEach
+        }
         val name = ita.str("name").orEmpty()
         if (ftutterBoardForUrl(nextBoards, url) == null) {
             val grown = com.valoser.futacha.shared.ui.futaber.futaberAddDiscoveredBoards(nextBoards, listOf(name to url))
@@ -340,9 +481,10 @@ internal fun ftutterBackupPlan(
                 } else grown
             }
         }
-        if (ita.bool("favorite") == true) {
-            val id = ftutterBoardForUrl(nextBoards, url)?.id
-            nextBoards = nextBoards.map { if (it.id == id) it.copy(pinned = true) else it }
+        val boardId = ftutterBoardForUrl(nextBoards, url)?.id
+        if (boardId == null) skippedBoards++ else {
+            fileBoardIds += boardId
+            if (ita.bool("favorite") == true) fileFavoriteIds += boardId
         }
         totals.forEach { (original, target) ->
             ita.int(original)?.takeIf { it >= 0 }?.let { count ->
@@ -350,30 +492,33 @@ internal fun ftutterBackupPlan(
             }
         }
         ita["kakikomiData"]?.let(::importedDraft)?.let { draft ->
-            ftutterBoardForUrl(nextBoards, url)?.let { board ->
-                val _ = importedDrafts.getOrPut(ftutterDraftKey(FtutterPostTarget.Create(board.id), board.url)) { draft }
-            }
+            val board = ftutterBoardForUrl(nextBoards, url)
+            if (board == null) skippedDrafts++ else keepDraft(ftutterDraftKey(FtutterPostTarget.Create(board.id), board.url), draft)
         }
     }
 
     counts.forEach { (key, value) -> out[key] = value.toString() }
-    (prefs["openingCatalogUrl"] as? FtutterPrefValue.Text)?.value?.let { url ->
-        ftutterBoardForUrl(nextBoards, url)?.let { out[FtutterKeys.LAST_BOARD] = it.id }
-    }
+    val openBoardUrl = (prefs["openingCatalogUrl"] as? FtutterPrefValue.Text)?.value?.let { url -> ftutterBoardForUrl(nextBoards, url)?.url }
     // 履歴・既読・保護・マーク・返信の下書き：スレッドのデータ（キー＝スレのURL）から。
     val history = mutableListOf<ThreadHistoryEntry>()
     val readCounts = parseFtutterReadCounts(existingPreferences[FtutterKeys.READ_COUNTS]).toMutableMap()
-    val protected = parseFtutterProtected(existingPreferences).toMutableSet()
+    val fileReadCounts = LinkedHashMap<String, Int>()
+    val fileProtected = LinkedHashSet<String>()
     val marks = mutableListOf<Pair<String, String>>()
     val historyUrls = texts("rirekiUrlList").orEmpty()
     historyUrls.forEachIndexed { order, rawUrl ->
         ensureActive()
         val data = (prefs[rawUrl] as? FtutterPrefValue.Text)?.value?.let {
             runCatching { looseJson.parseToJsonElement(it) as? JsonObject }.getOrNull()
-        } ?: return@forEachIndexed
+        }
         val url = ftutterCanonicalThreadUrl(rawUrl)
-        val board = ftutterBoardForUrl(nextBoards, url) ?: return@forEachIndexed
-        val threadId = ftutterThreadIdFromUrl(url) ?: return@forEachIndexed
+        val board = ftutterBoardForUrl(nextBoards, url)
+        val threadId = ftutterThreadIdFromUrl(url)
+        if (data == null || board == null || threadId == null) {
+            skippedThreads++
+            if (data?.get("kakikomiData")?.let(::importedDraft) != null) skippedDrafts++
+            return@forEachIndexed
+        }
         val posts = (data["resuList"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         history += ThreadHistoryEntry(
             threadId = threadId,
@@ -386,11 +531,14 @@ internal fun ftutterBackupPlan(
             replyCount = maxOf(posts.size, (data.int("resuSuu") ?: 0) + 1),
             isAutoRefreshDisabled = data.bool("sureOti") == true
         )
-        data.int("kokomade")?.takeIf { it >= 0 }?.let { readCounts[url] = maxOf(readCounts[url] ?: 0, it) }
-        if (data.bool("protected") == true) protected += url
+        data.int("kokomade")?.takeIf { it >= 0 }?.let {
+            fileReadCounts[url] = maxOf(fileReadCounts[url] ?: 0, it)
+            readCounts[url] = maxOf(readCounts[url] ?: 0, it)
+        }
+        if (data.bool("protected") == true) fileProtected += url
         posts.filter { it.int("marked") == 1 }.mapNotNull { it.int("no")?.toString() }.forEach { marks += url to it }
         data["kakikomiData"]?.let(::importedDraft)?.let { draft ->
-            val _ = importedDrafts.getOrPut(ftutterDraftKey(FtutterPostTarget.Reply(board.id, threadId), board.url)) { draft }
+            keepDraft(ftutterDraftKey(FtutterPostTarget.Reply(board.id, threadId), board.url), draft)
         }
     }
     if (history.isNotEmpty()) {
@@ -402,10 +550,11 @@ internal fun ftutterBackupPlan(
         out[FtutterKeys.READ_COUNTS] = encodeFtutterReadCounts(ftutterTrimReadCounts(ordered.associate { it.key to it.value },
             importedUrls + ftutterReadRecordsToKeep(existingPreferences)))
     }
-    if (protected.isNotEmpty()) out[FtutterKeys.PROTECTED] = encodeFtutterList(protected.toList())
     // タブ：今のタブの前に、原作のタブを（重複を除いて）入れる。取り込んだ履歴は今の履歴より上に並ぶので、履歴の保存数の
     // 上限は今のタブから隠れる（共有タブは閉じない、計画B7a）。後で黙って隠さず、ここで上限に合わせ、隠れる数を確認の文に出す（L132）。
+    // 今のタブは数を見せるためだけに使う。計画が持つのはファイルのタブだけ（確認の間に閉じたタブを戻さない）。
     var tabCounts: FtutterImportTabCounts? = null
+    var fileTabs = emptyList<String>()
     texts("tabs")?.map(::ftutterCanonicalThreadUrl)?.takeIf { it.isNotEmpty() }?.let { tabs ->
         val current = parseFtutterTabs(existingPreferences).urls
         val merged = (tabs + current).distinct()
@@ -413,16 +562,13 @@ internal fun ftutterBackupPlan(
         val limit = ftutterHistoryLimit(existingPreferences + out)
         val keep = listOfNotNull(existingPreferences[FtutterKeys.OPENING], (prefs["opening"] as? FtutterPrefValue.Text)?.value)
             .filter { it.isNotBlank() }.mapTo(HashSet(), ::ftutterCanonicalThreadUrl)
-        val kept = ftutterLimitTabs(merged, order, protected, limit, keep, dropMissing = false)
-        out[FtutterKeys.TABS] = encodeFtutterList(kept)
+        val kept = ftutterLimitTabs(merged, order, parseFtutterProtected(existingPreferences) + fileProtected, limit, keep, dropMissing = false)
+        val keptUrls = kept.toHashSet()
+        fileTabs = tabs.distinct().filter { it in keptUrls }
         tabCounts = FtutterImportTabCounts(imported = tabs.distinct().size, current = current.size, merged = merged.size,
             closed = merged.size - kept.size, limit = limit)
     }
-    (prefs["opening"] as? FtutterPrefValue.Text)?.value?.let(::ftutterCanonicalThreadUrl)?.let { opening ->
-        if (opening in decodeFtutterList(out[FtutterKeys.TABS] ?: existingPreferences[FtutterKeys.TABS]).orEmpty()) {
-            out[FtutterKeys.OPENING] = opening
-        }
-    }
+    val opening = (prefs["opening"] as? FtutterPrefValue.Text)?.value?.let(::ftutterCanonicalThreadUrl)?.takeIf { it in fileTabs }
     val limitations = linkedSetOf<String>()
     fun hasValue(key: String): Boolean = prefs[key]?.let {
         when (it) {
@@ -448,10 +594,21 @@ internal fun ftutterBackupPlan(
     }
     if (hasDraftAttachment) limitations += "下書きの添付ファイル（本文は取り込みます）"
     val draftImport = importedDrafts.takeIf { it.isNotEmpty() }?.let {
-        ftutterMergeImportedDrafts(existingPreferences[FtutterKeys.DRAFTS], it).also { fit -> out[FtutterKeys.DRAFTS] = fit.encoded }
+        ftutterMergeImportedDrafts(existingPreferences[FtutterKeys.DRAFTS], it, draftConflicts).also { fit -> out[FtutterKeys.DRAFTS] = fit.encoded }
     }
-    return FtutterBackupPlan(out, nextBoards, added, history, marks, importedNg.size, settingCount, rejectedNg,
-        limitations.toList(), (prefs["cookie"] as? FtutterPrefValue.Text)?.value, importedDrafts, draftImport, tabCounts)
+    return FtutterBackupPlan(
+        preferences = out,
+        importedBoards = nextBoards.filter { it.id in fileBoardIds }.map { it.copy(pinned = it.id in fileFavoriteIds) },
+        importedTabs = FtutterImportedTabs(fileTabs, fileProtected, opening),
+        openBoardUrl = openBoardUrl,
+        skipped = FtutterImportSkipped(
+            skippedBoards, skippedThreads, skippedDrafts, unreadableNg,
+            lists = prefs.values.count { it == FtutterPrefValue.UnreadableList } + otherForm.size,
+            conflicts = prefs.values.count { it == FtutterPrefValue.Conflicting }),
+        addedBoards = added, history = history, importedReadCounts = fileReadCounts, marks = marks, ngCount = importedNg.size, settingCount = settingCount,
+        rejectedNg = rejectedNg, limitations = limitations.toList(), cookieHeader = (prefs["cookie"] as? FtutterPrefValue.Text)?.value,
+        importedDrafts = importedDrafts, draftConflicts = draftConflicts, draftImport = draftImport, tabCounts = tabCounts, additions = additions,
+    )
 }
 
 /** 取り込むタブの内訳（L132）。[closed] は履歴の保存数 [limit] を超えてこのモードに出なくなる数（保護したタブは数えない）。 */
@@ -489,17 +646,19 @@ private fun draftOf(element: JsonElement): FtutterDraft? {
 }
 
 /**
- * The read counts an import writes, against the value stored at that moment: the imported threads' counts from the plan,
- * then every other count as stored now (re-audit L28), within the import's limit. An imported thread keeps the larger of
- * the two (external review 12-07: a thread read further while the import was being confirmed went back to the plan's
- * count, as the plan takes the larger only against what was stored when it was made).
+ * The read counts an import writes: the file's own ([imported]), then every other count as stored now (re-audit L28),
+ * within the import's limit. A thread in both keeps the larger (external review 12-07: a thread read further while the
+ * import was being confirmed went back). Nothing of what was stored when the file was read is written: a count reset
+ * since came back from it. When not all fit, the threads in [keepFirst] (the imported ones, the open tabs, the protected
+ * ones) stay, as in every other write.
  */
-internal fun ftutterMergeImportedReadCounts(planValue: String, stored: String?, importedUrls: Set<String>): String {
-    val merged = LinkedHashMap<String, Int>()
-    parseFtutterReadCounts(planValue).forEach { (url, count) -> if (url in importedUrls) merged[url] = count }
+internal fun ftutterMergeImportedReadCounts(
+    imported: Map<String, Int>, stored: String?, keepFirst: Set<String>
+): String {
+    val merged = LinkedHashMap(imported)
     parseFtutterReadCounts(stored).forEach { (url, count) ->
         val planned = merged[url]
         if (planned == null || count > planned) merged[url] = count
     }
-    return encodeFtutterReadCounts(ftutterTrimReadCounts(merged, importedUrls))
+    return encodeFtutterReadCounts(ftutterTrimReadCounts(merged, imported.keys + keepFirst))
 }

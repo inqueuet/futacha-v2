@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.http.retryAfterSeconds
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.imageSignatureOf
@@ -23,7 +24,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -62,6 +62,7 @@ const val AIMOGE_THREAD_NEEDS_ATTACHMENT_MESSAGE = "スレ立てには画像か�
 
 const val AIMOGE_BODY_TOO_LONG_MESSAGE = "本文は4000文字以内で入力してください"
 
+const val AIMOGE_DELETE_KEY_NOT_READ_MESSAGE = "あいもげの削除キーを読み込めませんでした。もう一度お試しください。"
 const val AIMOGE_DELETE_KEY_LENGTH_MESSAGE = "あいもげの削除キーは1〜64文字で入力してください"
 
 const val AIMOGE_SENDING_MESSAGE = "送信中です。終わるまでお待ちください"
@@ -173,7 +174,7 @@ data class AimogeThreadRequest(
  * あいもげにはメール欄が無いので、ふたばと同じ画面のまま選べるようにする。
  */
 fun aimogeMailRequestsR18(mail: String): Boolean =
-    mail.split(Regex("[\\p{IsWhite_Space}　]+")).any { it.replace("-", "").equals("r18", ignoreCase = true) }
+    mail.split(Regex("[${REGEX_SPACE}　]+")).any { it.replace("-", "").equals("r18", ignoreCase = true) }
 
 /**
  * The `moderation` of an R18 thread. Leaving it out keeps the server's default that forbids everything, so only the
@@ -314,8 +315,19 @@ internal class AimogeWriteAnswer(val status: Int, val body: String?, val retryAf
     val json: JsonObject? get() = body?.let { runCatching { writeJson.parseToJsonElement(it).jsonObject }.getOrNull() }
 }
 
-/** Thrown when a request got no answer. [timedOut] decides the kind word of the message; the transport text is dropped. */
-internal class AimogeNoAnswerException(val timedOut: Boolean) : Exception(if (timedOut) "timeout" else "network")
+/**
+ * Thrown when a request got no answer; the transport text is dropped. Two cases, each caller says what each means: a
+ * request refused before anything left the phone ([NotSent]: nothing reached the server, so its result is known) and one
+ * that may have reached it ([Lost]). Every request but the refused one used to be the second, and a refused post or
+ * action was told as 「結果を確認できませんでした」.
+ */
+internal sealed class AimogeNoAnswerException(message: String) : Exception(message) {
+    /** Refused before it was sent ([RequestNotSentException]): the server got nothing. */
+    class NotSent : AimogeNoAnswerException("not sent")
+
+    /** Sent, or perhaps sent, with no answer; [timedOut] decides the kind word of the message. */
+    class Lost(val timedOut: Boolean) : AimogeNoAnswerException(if (timedOut) "timeout" else "network")
+}
 
 private val writeJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -379,7 +391,10 @@ class AimogeWriteApi(private val http: FutachaHttp, private val uploadHttp: Futa
             throw e
         } catch (e: Exception) {
             // The transport's text holds the address (a thread UUID or a signed upload address): only the kind is kept.
-            throw AimogeNoAnswerException(timedOut = isAimogeTimeout(e))
+            if (generateSequence<Throwable>(e) { it.cause }.any { it is com.valoser.futacha.shared.network.RequestNotSentException }) {
+                throw AimogeNoAnswerException.NotSent()
+            }
+            throw AimogeNoAnswerException.Lost(timedOut = isAimogeTimeout(e))
         }
     }
 
@@ -465,7 +480,7 @@ class AimogeRequestLedger(
 ) {
     /** The record as JSON text; replaceable so a test can count how often it is made (audit 48). */
     internal var encode: (AimogeLedgerState) -> String = { ledgerJson.encodeToString(AimogeLedgerState.serializer(), it) }
-    private val mutex = AimogeStoreLock()
+    private val turns = AimogeStoreTurns("aimoge-requests")
     /** Used when the device has no secret store (Desktop, tests): in memory for the process only. */
     private var memory: AimogeLedgerState? = null
 
@@ -515,7 +530,7 @@ class AimogeRequestLedger(
     }
 
     @OptIn(ExperimentalUuidApi::class)
-    internal suspend fun keyOf(canonical: String): String = mutex.withLock {
+    internal suspend fun keyOf(canonical: String): String = turns.inTurn {
         var state = load()
         val secret = state.secret ?: run {
             val fresh = (Uuid.random().toByteArray() + Uuid.random().toByteArray()).toByteString().base64()
@@ -527,26 +542,26 @@ class AimogeRequestLedger(
         canonical.encodeUtf8().hmacSha256(secretBytes).hex()
     }
 
-    internal suspend fun find(key: String): AimogeLedgerEntry? = mutex.withLock { pruned(load()).entries.firstOrNull { it.key == key } }
+    internal suspend fun find(key: String): AimogeLedgerEntry? = turns.inTurn { pruned(load()).entries.firstOrNull { it.key == key } }
 
-    internal suspend fun unconfirmedFor(target: String): AimogeLedgerEntry? = mutex.withLock {
+    internal suspend fun unconfirmedFor(target: String): AimogeLedgerEntry? = turns.inTurn {
         pruned(load()).entries.lastOrNull { it.target == target && it.unconfirmed }
     }
 
     /** Puts [entry] (replacing the same key). False when 200 unconfirmed entries leave no room. */
-    internal suspend fun put(entry: AimogeLedgerEntry): Boolean = mutex.withLock {
+    internal suspend fun put(entry: AimogeLedgerEntry): Boolean = turns.inTurn {
         val state = pruned(load())
         val others = state.entries.filter { it.key != entry.key }
         var kept = others
         while (kept.size >= AIMOGE_LEDGER_MAX_ENTRIES) {
-            val oldestKnown = kept.filter { !it.unconfirmed }.minByOrNull { it.savedAtMillis } ?: return@withLock false
+            val oldestKnown = kept.filter { !it.unconfirmed }.minByOrNull { it.savedAtMillis } ?: return@inTurn false
             kept = kept - oldestKnown
         }
         var next = state.copy(entries = kept + entry)
         // The text measured is the text saved (audit 48): it is made once per candidate, not again to save it.
         var text = encodeChecked(next)
         while (text.encodeToByteArray().size > AIMOGE_LEDGER_MAX_BYTES) {
-            val oldestKnown = kept.filter { !it.unconfirmed }.minByOrNull { it.savedAtMillis } ?: return@withLock false
+            val oldestKnown = kept.filter { !it.unconfirmed }.minByOrNull { it.savedAtMillis } ?: return@inTurn false
             kept = kept - oldestKnown
             next = state.copy(entries = kept + entry)
             text = encodeChecked(next)
@@ -555,7 +570,7 @@ class AimogeRequestLedger(
         true
     }
 
-    internal suspend fun remove(key: String) = mutex.withLock {
+    internal suspend fun remove(key: String) = turns.inTurn {
         val state = pruned(load())
         save(state.copy(entries = state.entries.filter { it.key != key }))
     }
@@ -564,18 +579,18 @@ class AimogeRequestLedger(
      * Drops [key] and, when [confirmTarget] is set, asks for a confirmation on that target, in one save: losing the
      * second of two saves left neither the requestId nor the confirmation, so a resend could post twice (audit 87).
      */
-    internal suspend fun resolve(key: String, confirmTarget: String?) = mutex.withLock {
+    internal suspend fun resolve(key: String, confirmTarget: String?) = turns.inTurn {
         val state = pruned(load())
         val dropped = state.copy(entries = state.entries.filter { it.key != key })
         save(if (confirmTarget == null) dropped else withConfirm(dropped, confirmTarget))
     }
 
-    internal suspend fun needsConfirm(target: String): Boolean = mutex.withLock {
+    internal suspend fun needsConfirm(target: String): Boolean = turns.inTurn {
         val state = load()
         target in state.confirmTargets || nowMillis() < state.confirmAllUntilMillis
     }
 
-    internal suspend fun setConfirm(target: String, on: Boolean) = mutex.withLock {
+    internal suspend fun setConfirm(target: String, on: Boolean) = turns.inTurn {
         val state = load()
         val next = if (on) withConfirm(state, target) else state.copy(confirmTargets = state.confirmTargets - target)
         if (next != state) save(next)
@@ -602,7 +617,7 @@ class AimogeRequestLedger(
 
     internal suspend fun heldKeyLockCount(): Int = keyLocks.keysInUse().size
 
-    internal suspend fun size(): Int = mutex.withLock { pruned(load()).entries.size }
+    internal suspend fun size(): Int = turns.inTurn { pruned(load()).entries.size }
 }
 
 const val AIMOGE_LEDGER_MAX_BYTES = 262_144
@@ -706,13 +721,13 @@ class AimogeWriteRepository(
         val sent = entry.sent?.let { runCatching { writeJson.parseToJsonElement(it).jsonObject }.getOrNull() }
             ?: return AimogeWriteOutcome.Refused(AIMOGE_DELETE_KEY_CHANGED_MESSAGE)
         val authNow = auth() ?: return AimogeWriteOutcome.NeedsApproval
-        val deleteKey = authNow.consentedDeleteKey() ?: return AimogeWriteOutcome.NeedsConsent
+        val deleteKey = authNow.consentedDeleteKey().orLeave({ return AimogeWriteOutcome.NeedsConsent }, { return AimogeWriteOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
         val fields = JsonObject(sent + ("deleteKey" to JsonPrimitive(deleteKey)))
         val attachmentMeta = sent["_attachment"]
         val bare = JsonObject(fields - "_attachment" - EXTRA_ATTACHMENTS_FIELD)
         val canonical = aimogeRequestCanonical(bare, attachmentMeta, sent[EXTRA_ATTACHMENTS_FIELD] as? JsonArray, target)
         if (ledger.keyOf(canonical) != entry.key) return AimogeWriteOutcome.Refused(AIMOGE_DELETE_KEY_CHANGED_MESSAGE)
-        val identity = authNow.writeIdentity() ?: return AimogeWriteOutcome.NeedsApproval
+        val identity = authNow.writeIdentity().orLeave({ return AimogeWriteOutcome.NeedsApproval }, { return AimogeWriteOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
         if (entry.credentialId != null && entry.credentialId != identity.credentialId && !confirmed) {
             return AimogeWriteOutcome.ConfirmFirst(AIMOGE_UNCONFIRMED_POST_LEAD + AIMOGE_CONFIRM_NEW_POST_MESSAGE)
         }
@@ -732,13 +747,13 @@ class AimogeWriteRepository(
         if (!AimogeAvailability.sitesEnabled) return AimogeActionOutcome.Refused(AIMOGE_SITES_OFF_MESSAGE)
         if (reaction == AimogeReaction.DEL && !aimogeUnverifiedDelEnabled()) return AimogeActionOutcome.Refused(AIMOGE_UNVERIFIED_DEL_MESSAGE)
         val authNow = auth() ?: return AimogeActionOutcome.NeedsApproval
-        val deleteKey = authNow.consentedDeleteKey() ?: return AimogeActionOutcome.NeedsConsent
-        val identity = authNow.writeIdentity() ?: return AimogeActionOutcome.NeedsApproval
+        val deleteKey = authNow.consentedDeleteKey().orLeave({ return AimogeActionOutcome.NeedsConsent }, { return AimogeActionOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
+        val identity = authNow.writeIdentity().orLeave({ return AimogeActionOutcome.NeedsApproval }, { return AimogeActionOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
         return appScope.async {
             val answer = try {
                 api.react(boardSlug, postId, reaction.wire, identity.credential, deleteKey)
             } catch (e: AimogeNoAnswerException) {
-                return@async AimogeActionOutcome.Unconfirmed(actionUnconfirmed(reaction.label, e.timedOut))
+                return@async actionWithNoAnswer(reaction.label, e)
             }
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done()
@@ -752,14 +767,18 @@ class AimogeWriteRepository(
     suspend fun deleteOwn(boardSlug: String, postId: String, deleteKey: String? = null): AimogeActionOutcome {
         if (!AimogeAvailability.sitesEnabled) return AimogeActionOutcome.Refused(AIMOGE_SITES_OFF_MESSAGE)
         val authNow = auth() ?: return AimogeActionOutcome.NeedsApproval
-        val key = deleteKey?.takeIf { it.isNotEmpty() } ?: authNow.deleteKey() ?: return AimogeActionOutcome.Refused(AIMOGE_DELETE_KEY_LENGTH_MESSAGE)
+        val key = deleteKey?.takeIf { it.isNotEmpty() } ?: when (val stored = authNow.deleteKey()) {
+            is AimogeStoredDeleteKey.Held -> stored.key
+            AimogeStoredDeleteKey.None -> return AimogeActionOutcome.Refused(AIMOGE_DELETE_KEY_LENGTH_MESSAGE)
+            AimogeStoredDeleteKey.NotRead -> return AimogeActionOutcome.Refused(AIMOGE_DELETE_KEY_NOT_READ_MESSAGE)
+        }
         if (key.length !in 1..64) return AimogeActionOutcome.Refused(AIMOGE_DELETE_KEY_LENGTH_MESSAGE)
-        val identity = authNow.writeIdentity() ?: return AimogeActionOutcome.NeedsApproval
+        val identity = authNow.writeIdentity().orLeave({ return AimogeActionOutcome.NeedsApproval }, { return AimogeActionOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
         return appScope.async {
             val answer = try {
                 api.deleteOwn(boardSlug, postId, identity.credential, key)
             } catch (e: AimogeNoAnswerException) {
-                return@async AimogeActionOutcome.Unconfirmed(actionUnconfirmed("削除", e.timedOut))
+                return@async actionWithNoAnswer("削除", e)
             }
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done(
@@ -782,7 +801,7 @@ class AimogeWriteRepository(
             val answer = try {
                 api.pollVote(boardSlug, postId, optionId, pre.identity.credential, pre.deleteKey)
             } catch (e: AimogeNoAnswerException) {
-                return@async AimogePollOutcome.Other(AimogeActionOutcome.Unconfirmed(actionUnconfirmed("アンケートの回答", e.timedOut)))
+                return@async AimogePollOutcome.Other(actionWithNoAnswer("アンケートの回答", e))
             }
             val json = answer.json
             when {
@@ -814,7 +833,7 @@ class AimogeWriteRepository(
             val answer = try {
                 api.report(boardSlug, threadId, body, pre.identity.credential, pre.deleteKey)
             } catch (e: AimogeNoAnswerException) {
-                return@async AimogeActionOutcome.Unconfirmed(actionUnconfirmed("通報", e.timedOut))
+                return@async actionWithNoAnswer("通報", e)
             }
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done()
@@ -828,13 +847,17 @@ class AimogeWriteRepository(
     suspend fun closeThread(boardSlug: String, threadId: String, deleteKey: String? = null): AimogeActionOutcome {
         if (!AimogeAvailability.sitesEnabled) return AimogeActionOutcome.Refused(AIMOGE_SITES_OFF_MESSAGE)
         val authNow = auth() ?: return AimogeActionOutcome.NeedsApproval
-        val key = deleteKey?.takeIf { it.isNotEmpty() } ?: authNow.deleteKey() ?: return AimogeActionOutcome.Refused(AIMOGE_DELETE_KEY_LENGTH_MESSAGE)
-        val identity = authNow.writeIdentity() ?: return AimogeActionOutcome.NeedsApproval
+        val key = deleteKey?.takeIf { it.isNotEmpty() } ?: when (val stored = authNow.deleteKey()) {
+            is AimogeStoredDeleteKey.Held -> stored.key
+            AimogeStoredDeleteKey.None -> return AimogeActionOutcome.Refused(AIMOGE_DELETE_KEY_LENGTH_MESSAGE)
+            AimogeStoredDeleteKey.NotRead -> return AimogeActionOutcome.Refused(AIMOGE_DELETE_KEY_NOT_READ_MESSAGE)
+        }
+        val identity = authNow.writeIdentity().orLeave({ return AimogeActionOutcome.NeedsApproval }, { return AimogeActionOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
         return appScope.async {
             val answer = try {
                 api.closeThread(boardSlug, threadId, identity.credential, key)
             } catch (e: AimogeNoAnswerException) {
-                return@async AimogeActionOutcome.Unconfirmed(actionUnconfirmed("スレを閉じる操作", e.timedOut))
+                return@async actionWithNoAnswer("スレを閉じる操作", e)
             }
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done()
@@ -853,8 +876,9 @@ class AimogeWriteRepository(
     private suspend fun preAction(): PreAction? {
         if (!AimogeAvailability.sitesEnabled) return PreAction.Refused(AimogeActionOutcome.Refused(AIMOGE_SITES_OFF_MESSAGE))
         val authNow = auth() ?: return null
-        val key = authNow.consentedDeleteKey() ?: return PreAction.Refused(AimogeActionOutcome.NeedsConsent)
-        val identity = authNow.writeIdentity() ?: return null
+        val unread = PreAction.Refused(AimogeActionOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE))
+        val key = authNow.consentedDeleteKey().orLeave({ return PreAction.Refused(AimogeActionOutcome.NeedsConsent) }, { return unread })
+        val identity = authNow.writeIdentity().orLeave({ return null }, { return unread })
         return PreAction.Ready(identity, key)
     }
 
@@ -889,9 +913,9 @@ class AimogeWriteRepository(
         if (1 + extras.size > AIMOGE_MAX_ATTACHMENTS) return AimogeWriteOutcome.Refused(AIMOGE_TOO_MANY_ATTACHMENTS_MESSAGE)
         val typedExtras = extras.map { it to (aimogeAttachmentMime(it.bytes) ?: return AimogeWriteOutcome.Refused(AIMOGE_ATTACHMENT_TYPE_MESSAGE)) }
         val authNow = auth() ?: return AimogeWriteOutcome.NeedsApproval
-        val deleteKey = authNow.consentedDeleteKey() ?: return AimogeWriteOutcome.NeedsConsent
+        val deleteKey = authNow.consentedDeleteKey().orLeave({ return AimogeWriteOutcome.NeedsConsent }, { return AimogeWriteOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
         if (deleteKey.length !in 1..64) return AimogeWriteOutcome.Refused(AIMOGE_DELETE_KEY_LENGTH_MESSAGE)
-        val identity = authNow.writeIdentity() ?: return AimogeWriteOutcome.NeedsApproval
+        val identity = authNow.writeIdentity().orLeave({ return AimogeWriteOutcome.NeedsApproval }, { return AimogeWriteOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
 
         val fields = buildJsonObject {
             put("body", trimmed)
@@ -1022,8 +1046,18 @@ class AimogeWriteRepository(
         val answer = try {
             send(identity.credential, body)
         } catch (e: AimogeNoAnswerException) {
-            markUnconfirmed(entry, recordSent ?: fields)
-            return AimogeWriteOutcome.Unconfirmed(AIMOGE_UNCONFIRMED_POST_LEAD + if (e.timedOut) TIMEOUT_KIND else NETWORK_KIND)
+            return when (e) {
+                is AimogeNoAnswerException.NotSent -> {
+                    // Nothing went out: the record is put back as it was before this send. When it cannot be, it stays
+                    // "may have been sent", the safe side (a later send says to check the earlier one).
+                    val _ = ledger.put(entry)
+                    AimogeWriteOutcome.Failed("投稿$AIMOGE_NOT_SENT_SUFFIX", null, null, kept = true)
+                }
+                is AimogeNoAnswerException.Lost -> {
+                    markUnconfirmed(entry, recordSent ?: fields)
+                    AimogeWriteOutcome.Unconfirmed(AIMOGE_UNCONFIRMED_POST_LEAD + if (e.timedOut) TIMEOUT_KIND else NETWORK_KIND)
+                }
+            }
         }
         if (answer.status in 200..299) {
             val obj = answer.json
@@ -1060,15 +1094,29 @@ class AimogeWriteRepository(
             }
             code in TOKEN_ERRORS && answer.status in setOf(401, 422) -> {
                 forgetRejected(identity.credential)
+                asBeforeThisSend(entry)
                 AimogeWriteOutcome.Failed(AIMOGE_APPROVAL_NEEDED_MESSAGE, code, answer.status, kept = true, needsApproval = true)
             }
-            // Another 409 (the same requestId still being processed), and a 5xx without one of the 17: not known.
-            answer.status == 409 || (answer.status in 500..599) -> {
+            // Another 409 (the same requestId still being processed), and what is no definite refusal: not known.
+            answer.status == 409 || !com.valoser.futacha.shared.network.isDefiniteWriteRefusal(answer.status) -> {
                 markUnconfirmed(entry, recordSent ?: fields)
                 AimogeWriteOutcome.Unconfirmed(AIMOGE_UNCONFIRMED_POST_LEAD + "（${answer.status}）")
             }
-            else -> AimogeWriteOutcome.Failed(text, code, answer.status, kept = true, retryAfterSeconds = answer.retryAfterSeconds)
+            else -> {
+                asBeforeThisSend(entry)
+                AimogeWriteOutcome.Failed(text, code, answer.status, kept = true, retryAfterSeconds = answer.retryAfterSeconds)
+            }
         }
+    }
+
+    /**
+     * This send was refused for certain: the record says what it said before it (an earlier send of the same text whose
+     * result is not known stays so). It kept saying "may have been sent", and the same text sent again after an approval
+     * asked about a post the server had refused. When it cannot be put back it stays on that side, the safe one.
+     */
+    private suspend fun asBeforeThisSend(entry: AimogeLedgerEntry) {
+        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { ledger.put(entry) }
+            .onFailure { com.valoser.futacha.shared.util.Logger.w("AimogeWrite", "Could not put the request record back") }
     }
 
     private suspend fun markUnconfirmed(entry: AimogeLedgerEntry, sent: JsonObject) {
@@ -1116,12 +1164,22 @@ class AimogeWriteRepository(
     private fun actionUnconfirmed(label: String, timedOut: Boolean): String =
         "$label$AIMOGE_ACTION_RESULT_UNCONFIRMED${if (timedOut) TIMEOUT_KIND else NETWORK_KIND}"
 
+    /** An action with no answer: refused before it was sent is a failure (nothing was done); else its result is not known. */
+    private fun actionWithNoAnswer(label: String, noAnswer: AimogeNoAnswerException): AimogeActionOutcome = when (noAnswer) {
+        is AimogeNoAnswerException.NotSent -> AimogeActionOutcome.Failed("$label$AIMOGE_NOT_SENT_SUFFIX", null, null)
+        is AimogeNoAnswerException.Lost -> AimogeActionOutcome.Unconfirmed(actionUnconfirmed(label, noAnswer.timedOut))
+    }
+
     private suspend fun retryOnce(request: suspend () -> AimogeWriteAnswer): AimogeWriteAnswer? {
         repeat(2) { attempt ->
             try {
                 return request()
-            } catch (_: AimogeNoAnswerException) {
-                if (attempt == 1) return null
+            } catch (e: AimogeNoAnswerException) {
+                // One refused before it was sent is refused again the same way.
+                when (e) {
+                    is AimogeNoAnswerException.NotSent -> return null
+                    is AimogeNoAnswerException.Lost -> if (attempt == 1) return null
+                }
             }
         }
         return null
@@ -1132,6 +1190,9 @@ class AimogeWriteRepository(
 
 /** The same words as Futaba's action messages (`HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED`), so screens tell them apart. */
 const val AIMOGE_ACTION_RESULT_UNCONFIRMED = "の結果を確認できませんでした"
+
+/** Said after the name of a post or an action refused before it was sent: nothing reached あいもげ. */
+const val AIMOGE_NOT_SENT_SUFFIX = "を送れませんでした（あいもげには届いていません）"
 
 private fun targetOf(boardSlug: String, threadId: String?): String =
     if (threadId == null) "thread:${boardSlug.lowercase()}" else "reply:${threadId.lowercase()}"

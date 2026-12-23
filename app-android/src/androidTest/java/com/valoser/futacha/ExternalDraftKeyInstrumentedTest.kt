@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -203,12 +202,12 @@ class ExternalDraftKeyInstrumentedTest {
         "futacha://ai?action=${action.id}&boardId=m64&threadId=1001&comment=M64%20local%20command%20body&PaSsWoRd=$externalKey&delete_key=$externalKey&source=android-app-functions"))
     private fun preview(command: FutachaAiCommand): String = runBlocking {
         var navigation = FutachaNavigationState(selectedBoardId = board.id, selectedThreadId = if (command.action == FutachaAiAction.DraftReply) "1001" else null)
-        val inputs = FutachaAiRouterInputs(appStore, listOf(board), emptyList(), navigation, { navigation = it },
+        val inputs = FutachaAiRouterInputs(appStore, listOf(board), emptyList(), navigation, { navigation = it; com.valoser.futacha.shared.ui.FutachaAiMove.Made },
             null, null, null, false, "test", true)
         val outcome = executeFutachaAiCommand(command, inputs)
         check(outcome is FutachaAiCommandOutcome.NeedsConfirmation) { "Expected the production confirmation boundary" }
         assertTrue("Preview must not reveal a key", externalKey !in outcome.request.message)
-        val confirmed = executeFutachaAiCommand(outcome.request.command, inputs, confirmed = true)
+        val confirmed = executeFutachaAiCommand(outcome.request.command, inputs, confirmedBy = outcome.request)
         check(confirmed is FutachaAiCommandOutcome.NeedsForeground) { "Expected delivery to the target screen" }
         outcome.request.message
     }

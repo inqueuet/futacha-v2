@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.content.pm.ActivityInfo
@@ -171,8 +170,7 @@ class ToshiakiDrawingSaveInstrumentedTest {
             else storage.saveDraft(ClassicReplyDraft(tabKey, comment = "keep text", attachmentUri = oldLocator, updatedAtEpochMillis = 1))
         }
         val wrapped = object : ClassicStore by storage {
-            private suspend fun beforeSave(handwriting: Boolean) {
-                if (!handwriting) return
+            private suspend fun beforeSave() {
                 saveAttempts.incrementAndGet()
                 activeWrites.incrementAndGet()
                 try {
@@ -180,8 +178,11 @@ class ToshiakiDrawingSaveInstrumentedTest {
                     if (failDraft.get()) throw IOException("test draft disk full")
                 } finally { activeWrites.decrementAndGet() }
             }
-            override suspend fun saveDraft(draft: ClassicReplyDraft) { beforeSave(draft.attachmentIsHandwriting); storage.saveDraft(draft) }
-            override suspend fun saveBuildDraft(draft: ClassicBuildDraft) { beforeSave(draft.attachmentIsHandwriting); storage.saveBuildDraft(draft) }
+            // The drawing goes into the stored draft in one change with its read.
+            override suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?) =
+                run { beforeSave(); storage.editDraft(tabKey, edit) }
+            override suspend fun editBuildDraft(boardKey: String, edit: (ClassicBuildDraft?) -> ClassicBuildDraft?) =
+                run { beforeSave(); storage.editBuildDraft(boardKey, edit) }
         }
         rule.setContent { MaterialTheme {
             ToshiakiApp(wrapped, repository = null, fileSystem = fs,
@@ -205,24 +206,8 @@ class ToshiakiDrawingSaveInstrumentedTest {
      * keyboard request from a text-field tap instead of the drawing screen; 1 of 20 alone on emulator-5580). Wait
      * until the keyboard is up and [description]'s button has stayed in place for 300 ms.
      */
-    private fun waitForTheKeyboardToSettle(description: String) {
-        rule.waitUntil(10_000) {
-            var shown = false
-            rule.runOnUiThread {
-                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
-                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
-            }
-            shown
-        }
-        var last: androidx.compose.ui.geometry.Rect? = null
-        var since = 0L
-        rule.waitUntil(10_000) {
-            val bounds = rule.onNodeWithContentDescription(description).fetchSemanticsNode().boundsInWindow
-            val now = android.os.SystemClock.uptimeMillis()
-            if (bounds != last) { last = bounds; since = now }
-            now - since >= 300
-        }
-    }
+    private fun waitForTheKeyboardToSettle(description: String) =
+        rule.awaitKeyboardAndStillness { rule.onNodeWithContentDescription(description) }
 
     private fun saveDrawing() {
         rule.onNodeWithContentDescription("その他").performClick()

@@ -40,7 +40,8 @@ internal suspend fun runCompatAutoScroll(
         if (!isAutoScrolling()) break
         when (resolveCompatAutoScrollAction(canScrollForward(), isDead())) {
             ClassicAutoScrollAction.SCROLL -> {
-                scrollStep()
+                // A finger on the list keeps it for now; the scroll goes on once it is let go.
+                com.valoser.futacha.shared.util.scrollUnlessHeld { scrollStep() }
                 delay(stepDelayMillis)
             }
             ClassicAutoScrollAction.WAIT_FOR_RELOAD -> {

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.layout.ContentScale
@@ -12,12 +14,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.classic.classicInlineLinksCached
 import com.valoser.futacha.shared.classic.isCompatApuSmallMediaUrl
 import com.valoser.futacha.shared.ui.toshiaki.isCompatImageMediaUrl
 import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
-import com.valoser.futacha.shared.util.isCompatWifiConnected
 
 internal fun ftutterApuImages(html: String, skipQuotes: Boolean = false): List<String> =
     classicInlineLinksCached(if (skipQuotes) ftutterWithoutQuoteLines(html) else html).map { it.url }
@@ -36,7 +36,7 @@ internal fun ftutterApuMedia(html: String, skipQuotes: Boolean = false): List<St
 internal fun ftutterApuPreviewUrl(url: String): String = url
 
 // Built once, not for each call and line (A21).
-private val FTUTTER_BR_TAG = Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE)
+private val FTUTTER_BR_TAG = Regex("<br[${REGEX_SPACE}]*/?>", RegexOption.IGNORE_CASE)
 private val FTUTTER_ANY_TAG = Regex("<[^>]*>")
 
 /** M9：原作は引用行（`>fu1234567.jpg`）のあぷ小にはサムネイルを出さない。引用の行を除いた本文。 */
@@ -52,7 +52,7 @@ internal fun FtutterApuPreviews(html: String, settings: FtutterThreadSettings, a
     loadedUrls: MutableSet<String>, onOpen: (String) -> Unit) {
     val urls = remember(html) { ftutterApuMedia(html, skipQuotes = true) }
     if (urls.isEmpty()) return
-    val wifi = isCompatWifiConnected(LocalPlatformContext.current)
+    val wifi = rememberUnmeteredNetwork()
     val automatic = ftutterLoadHighResolution(settings.apuAutoLoad, wifi)
     // The rows are recreated when they scroll away, so what was loaded is kept by the thread screen (L24).
     val loaded = urls.all { it in loadedUrls }

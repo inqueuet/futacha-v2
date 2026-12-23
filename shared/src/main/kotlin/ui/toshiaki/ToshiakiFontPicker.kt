@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,12 +32,16 @@ internal fun rememberCompatFontPickerLauncher(
         ActivityResultContracts.OpenDocument()
     ) { uri, _, purpose ->
         uri ?: return@rememberPurposeResultLauncher
-        val change = decodeSharedFontChange(purpose) ?: return@rememberPurposeResultLauncher
+        val change = decodeSharedFontChange(purpose)
+        if (change == null) {
+            currentOnError.value(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST)
+            return@rememberPurposeResultLauncher
+        }
         reads.start { isLatest ->
             com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                 // On a worker of its own: a newer pick or a screen closing stops the other app's query and read
                 // instead of waiting on them (OutsideDocuments).
-                val bytes = com.valoser.futacha.shared.util.outsideCall { runInterruptible {
+                val bytes = com.valoser.futacha.shared.util.outsideCall(com.valoser.futacha.shared.util.OUTSIDE_DOCUMENT_WAIT) { runInterruptible {
                     val name = query(context.contentResolver, uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME)) { cursor ->
                         val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                         if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else null
@@ -53,12 +58,12 @@ internal fun rememberCompatFontPickerLauncher(
                         ?: error("フォントを読み込めませんでした")
                     name to data
                 } }.getOrThrow()
-                ImageData(bytes.second, bytes.first)
+                ImageData(bytes.second, bytes.first, isHandwriting = false)
             }.onSuccess { if (isLatest()) currentOnSelected.value(it, change) }
                 .onFailure { if (isLatest()) currentOnError.value(it.message ?: "フォントを読み込めませんでした") }
         }
     }
-    return pick@{
+    return rememberNewestCall pick@{ ->
         // A picker of this launcher shows already: no new change is asked for (it would make that pick stale).
         if (launcher.waiting) return@pick
         reads.cancel()

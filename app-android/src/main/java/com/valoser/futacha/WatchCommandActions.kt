@@ -14,8 +14,7 @@ internal fun watchAiCommandOf(command: ReceivedWatchCommand.OpenBoard): FutachaA
     parameters = buildMap {
         when (val board = command.board) {
             is WatchBoardAddress.Id -> {
-                put("boardId", board.boardId)
-                board.boardUrl?.let { put("boardUrl", it) }
+                putAll(boardNamedBy(board.boardId, board.boardUrl.orEmpty()))
             }
             is WatchBoardAddress.Url -> put("boardUrl", board.boardUrl)
         }
@@ -33,10 +32,14 @@ internal fun watchAiCommandOf(command: ReceivedWatchCommand.ReducePlayback): Fut
     return threadCommand(command.act.aiAction, command.boardId, boardUrl, command.threadId, command.commandId)
 }
 
+/** The board by its address alone when there is one: the id is the stored row's, and may be another board's by now. */
+private fun boardNamedBy(boardId: String, boardUrl: String): Map<String, String> =
+    if (boardUrl.isBlank()) mapOf("boardId" to boardId) else mapOf("boardUrl" to boardUrl)
+
 private fun threadCommand(action: FutachaAiAction, boardId: String, boardUrl: String, threadId: String, commandId: String?) =
     FutachaAiCommand(
         action = action,
-        parameters = mapOf("boardId" to boardId, "boardUrl" to boardUrl, "threadId" to threadId) +
+        parameters = boardNamedBy(boardId, boardUrl) + mapOf("threadId" to threadId) +
             commandId?.let { mapOf("commandId" to it) }.orEmpty(),
         source = WATCH_COMMAND_SOURCE,
     )

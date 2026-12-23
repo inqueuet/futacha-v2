@@ -13,6 +13,7 @@ import com.valoser.futacha.shared.ui.board.thread.ThreadUiState
 
 class FutachaThreadUndoSnapshotTest {
     private fun state(label: String) = ThreadUiState.Success(
+        isRestoredSnapshot = false,
         ThreadPage(threadId = "1", boardTitle = label, expiresAtLabel = null, deletedNotice = null, posts = emptyList())
     )
 
@@ -39,6 +40,17 @@ class FutachaThreadUndoSnapshotTest {
         snapshots = resolveFutachaThreadUndoSnapshots(snapshots, local, isCachedPage = true, generation = 3, restoring = false)
         assertSame(first, snapshots.previous)
         assertSame(secondSupplemented, snapshots.latest)
+    }
+
+    /** A refresh answered 404 marks the page brought back as fallen: the older page then replaced the newer saved posts. */
+    @Test
+    fun aPageBroughtBackIsNeverStoredWhateverElseChangesOfIt() {
+        val read = state("read")
+        assertSame(read.page, read.pageToStore())
+        val back = read.copy(isRestoredSnapshot = true)
+        for (state in listOf(back, back.copy(confirmedGone = true), back.copy(isArchived = true), back.copy(page = back.page.copy(boardTitle = "x")))) {
+            assertNull(state.pageToStore())
+        }
     }
 
     @Test

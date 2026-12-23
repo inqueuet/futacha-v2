@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -55,7 +54,7 @@ class FutaberRemoteResultDeliveryInstrumentedTest {
         appScope.cancel(); loader.shutdown()
     }
     private fun open() {
-        val tasks = FutaberAppTasks(appScope) { notices += it }
+        val tasks = FutaberAppTasks(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(appScope)) { notices += it }
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader,
                 LocalFutaberAppTasks provides tasks, LocalFutaberDisplaySettings provides FutaberDisplaySettings(extQuickSaidane = true)) {

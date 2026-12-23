@@ -9,27 +9,24 @@ import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
-import android.webkit.WebView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.service.AndroidThreadSaveForegroundService
-import com.valoser.futacha.shared.service.withThreadSavePlatformProtection
+import com.valoser.futacha.shared.service.ProtectedSaveEnd
+import com.valoser.futacha.shared.service.ProtectedThreadSave
+import com.valoser.futacha.shared.service.runProtectedThreadSave
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import com.valoser.futacha.shared.service.THREAD_SAVE_NOTIFICATION_CHANNEL_DESCRIPTION
 import com.valoser.futacha.shared.util.PERSISTENT_ERROR_LOG_FILE_NAME
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 class ThreadSavePlatformContractInstrumentedTest {
@@ -133,9 +130,9 @@ class ThreadSavePlatformContractInstrumentedTest {
                 repeat(IMMEDIATE_SAVE_REPEATS) { index ->
                     // A save that finishes before the service reached startForeground
                     // used to stop the service first, which crashes the process.
-                    assertEquals(index, withThreadSavePlatformProtection("immediate", progress) { index })
+                    assertEquals(ProtectedThreadSave.Ran(index), runProtectedThreadSave("immediate", progress, { ProtectedSaveEnd.SAVED }) { index })
                     runCatching {
-                        withThreadSavePlatformProtection("failing", progress) {
+                        runProtectedThreadSave<Unit>("failing", progress, { ProtectedSaveEnd.SAVED }) {
                             throw IllegalStateException("offline")
                         }
                     }.also { assertTrue(it.exceptionOrNull() is IllegalStateException) }
@@ -156,8 +153,9 @@ class ThreadSavePlatformContractInstrumentedTest {
         }
     }
 
+    /** The button itself, and what it stops, is ThreadSaveCancelButtonTest's. */
     @Test
-    fun progressNotificationExposesADistinctCancelAction() {
+    fun theSaveServicesCommandsDifferAndItsChannelSaysWhenItShows() {
         assertTrue(AndroidThreadSaveForegroundService.ACTION_START != AndroidThreadSaveForegroundService.ACTION_CANCEL)
         assertTrue(AndroidThreadSaveForegroundService.ACTION_FINISH != AndroidThreadSaveForegroundService.ACTION_CANCEL)
         assertEquals(

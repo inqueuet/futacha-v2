@@ -26,7 +26,9 @@ internal interface PhoneReach {
     }
 }
 
-private class WearablePhoneReach(private val context: Context) : PhoneReach {
+private class WearablePhoneReach(context: Context) : PhoneReach {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     private val capabilities by lazy { Wearable.getCapabilityClient(context) }
     override fun addListener(listener: CapabilityClient.OnCapabilityChangedListener): Task<Void> =
         capabilities.addListener(listener, WATCH_PHONE_CAPABILITY)

@@ -412,9 +412,11 @@ class ArchiveSearchTest {
 
     @Test
     fun searchInqueuetArchiveThreads_filtersDirectCandidateReturning404() = runBlocking {
+        val asked = mutableListOf<String>()
         val client = FakeHttp(HttpStack.OkHttp) { request ->
-                    assertEquals("https://may.inqueuet.com/b/res/1415555296.htm", request.url)
-                    respond(
+                    asked += request.url
+                    if ("/res/" !in request.url) respond("""{"results":[]}""", 200, mapOf("Content-Type" to "application/json"))
+                    else respond(
                         body = "not found",
                         status = 404,
                         headers = mapOf("Content-Type" to "text/plain; charset=UTF-8")
@@ -429,6 +431,9 @@ class ArchiveSearchTest {
         )
 
         assertEquals(emptyList(), items)
+        // No thread of that number: the digits are searched as words too, everywhere the others are.
+        assertEquals("https://may.inqueuet.com/b/res/1415555296.htm", asked.first())
+        assertEquals("https://may.inqueuet.com/search?q=1415555296&server=may&board=b&limit=20", asked[1])
     }
 
     @Test

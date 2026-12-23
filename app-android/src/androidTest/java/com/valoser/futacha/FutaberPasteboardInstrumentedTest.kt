@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -88,9 +89,7 @@ class FutaberPasteboardInstrumentedTest {
 
     /** The keyboard slides in after typing and moves the writing's buttons: taps wait until it has. */
     private fun settle() {
-        rule.waitForIdle()
-        Thread.sleep(800)
-        rule.waitForIdle()
+        rule.letTimePass(800)
     }
 
     private fun items(): Int = rule.onAllNodesWithTag("futaber-pasteboard-item").fetchSemanticsNodes().size
@@ -163,7 +162,7 @@ class FutaberPasteboardInstrumentedTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 clipboard.setPrimaryClip(android.content.ClipData.newUri(app.contentResolver, "test image", uri))
             }
-            rule.waitForIdle(); Thread.sleep(500)
+            rule.letTimePass(500)
             rule.onNodeWithTag("futaber-post-paste").performScrollTo().performClick()
             waitForTag("futaber-post-attachment")
             rule.onNodeWithTag("futaber-post-pasteboard").performClick()

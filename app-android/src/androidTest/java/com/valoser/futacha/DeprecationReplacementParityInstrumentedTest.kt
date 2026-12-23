@@ -1,4 +1,4 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 @file:OptIn(ExperimentalMaterial3Api::class)
 
 package com.valoser.futacha

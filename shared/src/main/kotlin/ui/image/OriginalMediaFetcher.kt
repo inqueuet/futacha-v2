@@ -56,7 +56,7 @@ internal class SharedOriginalUriFetcherFactory(private val store: OriginalMediaS
                 // Let Coil check its disk cache too. The cache-only network client
                 // enforces the request policy if that cache also misses.
                 // Preserve memory-only image display when the filesystem is unavailable.
-                // This happens before any original HTTP request; metadata must report
+                // Usually before any original HTTP request (a disk that fills up mid-way fetches once more); metadata must report
                 // source unavailable instead of downloading a second copy independently.
                 null
             }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.inTurn
 import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
@@ -31,7 +32,8 @@ object AimogeBoardIcons {
     private val lastSaved = java.util.concurrent.atomic.AtomicReference<String?>(null)
     /** The store the host loaded from; learned icons are saved there. */
     @kotlin.concurrent.Volatile private var savedTo: ClassicStore? = null
-    private val loadLock = kotlinx.coroutines.sync.Mutex()
+    // One read-change-write of the store at a time, on a queue: no lock is held over the disk (LockIoArchitectureTest).
+    private val loadLock = com.valoser.futacha.shared.util.WorkQueue("aimoge-board-icons", maxRequests = 64)
 
     /**
      * [current] after reading the board list [boards]: each board in it takes its icon now (one with none, or an unsafe
@@ -90,10 +92,10 @@ object AimogeBoardIcons {
     suspend fun load(store: ClassicStore) {
         savedTo = store
         if (loaded) return
-        loadLock.withLock {
-            if (loaded) return
+        loadLock.inTurn {
+            if (loaded) return@inTurn
             val read = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { store.loadPreference(PREFERENCE_KEY) }
-            if (read.isFailure) return
+            if (read.isFailure) return@inTurn
             val text = read.getOrNull()
             val saved = text?.let { runCatching { Json.decodeFromString(serializer, it) }.getOrNull() }
             if (saved != null) {

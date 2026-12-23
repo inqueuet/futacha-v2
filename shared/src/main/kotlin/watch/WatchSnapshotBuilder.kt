@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.watch
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.network.BoardsOfRows
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.cutText
@@ -16,17 +18,15 @@ import kotlin.time.ExperimentalTime
 private const val DEFAULT_MAX_THREADS = WATCH_SNAPSHOT_MAX_THREADS
 private const val DEFAULT_MAX_BOARDS = WATCH_SNAPSHOT_MAX_BOARDS
 private const val DEFAULT_MAX_WATCH_WORDS = WATCH_SNAPSHOT_MAX_WATCH_WORDS
-private const val DEFAULT_MAX_WATCH_WORD_LENGTH = 40
 private const val DEFAULT_MAX_PREVIEW_POSTS = WATCH_SNAPSHOT_MAX_PREVIEW_POSTS_PER_THREAD
 private const val DEFAULT_MAX_PREVIEW_TEXT_LENGTH = 140
 
-private val WATCH_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}+")
+private val WATCH_WHITESPACE_REGEX = Regex("[${REGEX_SPACE}]+")
 
 class WatchSnapshotBuilder(
     private val maxThreads: Int = DEFAULT_MAX_THREADS,
     private val maxBoards: Int = DEFAULT_MAX_BOARDS,
     private val maxWatchWords: Int = DEFAULT_MAX_WATCH_WORDS,
-    private val maxWatchWordLength: Int = DEFAULT_MAX_WATCH_WORD_LENGTH,
     private val maxPreviewPosts: Int = DEFAULT_MAX_PREVIEW_POSTS,
     private val maxPreviewTextLength: Int = DEFAULT_MAX_PREVIEW_TEXT_LENGTH,
     private val nowMillis: () -> Long = ::currentEpochMillis
@@ -39,12 +39,8 @@ class WatchSnapshotBuilder(
         previousReplyCounts: Map<WatchThreadKey, Int> = emptyMap(),
         readAloudStatus: WatchReadAloudStatus? = null
     ): WatchSnapshot {
-        val normalizedWatchWords = normalizeWatchWords(
-            watchWords = watchWords,
-            maxWords = maxWatchWords,
-            maxWordLength = maxWatchWordLength
-        )
-        val boardById = boards.associateBy { it.id }
+        val normalizedWatchWords = watchWordsAsThePhoneMatches(watchWords)
+        val boardsOfRows = BoardsOfRows(boards)
         val watchBoards = boards
             .sortedWith(compareByDescending<BoardSummary> { it.pinned }.thenBy { it.name })
             .take(maxBoards.coerceAtLeast(0))
@@ -61,7 +57,7 @@ class WatchSnapshotBuilder(
             .sortedByDescending { it.lastVisitedEpochMillis }
             .take(maxThreads.coerceAtLeast(0))
             .map { entry ->
-                val board = boardById[entry.boardId]
+                val board = boardsOfRows.of(entry)
                 val key = entry.toWatchThreadKey()
                 val replyCount = entry.replyCount.coerceAtLeast(0)
                 // What the phone read since counts as read too: the watch takes this count as its new baseline when the
@@ -98,7 +94,9 @@ class WatchSnapshotBuilder(
                     previewPosts = previewPosts,
                     readAloudStatus = readAloudStatus?.takeIf {
                         it.matches(key) && it.isFreshAt(nowMillis())
-                    }
+                    },
+                    // What was read on the phone, on its own: a watch that reads it never takes a received count as read.
+                    phoneReadCount = readOnPhone ?: 0,
                 )
             }
 
@@ -106,18 +104,15 @@ class WatchSnapshotBuilder(
             generatedAtMillis = nowMillis(),
             boards = watchBoards,
             threads = threads,
-            watchWords = normalizedWatchWords,
+            watchWords = carriedWatchWords(normalizedWatchWords, maxWords = maxWatchWords),
             unreadTotal = watchUnreadTotal(threads),
             watchMatchTotal = threads.count { it.isWatchWordMatch }
         )
     }
 }
 
-fun ThreadHistoryEntry.toWatchThreadKey(): WatchThreadKey = WatchThreadKey(
-    boardId = boardId,
-    boardUrl = boardUrl,
-    threadId = threadId
-)
+/** The row's thread ([WatchThreadKey.of]): its board in one spelling, whether the row keeps the board's or a thread's address. */
+fun ThreadHistoryEntry.toWatchThreadKey(): WatchThreadKey = WatchThreadKey.of(boardId = boardId, boardUrl = boardUrl, threadId = threadId)
 
 internal fun List<Post>.toWatchPreviewPosts(
     maxPosts: Int,
@@ -164,32 +159,28 @@ internal fun String.toWatchPlainText(maxLength: Int): String {
 private const val WATCH_PLAIN_TEXT_MIN_SOURCE_CHARS = 4 * 1024
 private const val WATCH_PLAIN_TEXT_MAX_SOURCE_CHARS = 12 * 1024
 
-private fun normalizeWatchWords(
-    watchWords: List<String>,
-    maxWords: Int,
-    maxWordLength: Int
-): List<String> {
-    if (maxWords <= 0 || maxWordLength <= 0) return emptyList()
-    val maxWordSourceChars = (maxWordLength.toLong() * 4L)
-        .coerceAtMost(WATCH_PLAIN_TEXT_MAX_SOURCE_CHARS.toLong())
-        .toInt()
-    return watchWords
-        .asSequence()
-        .mapNotNull { word ->
-            word.cutText(maxWordSourceChars)
-                .trim()
-                .cutText(maxWordLength)
-                .takeIf { it.isNotBlank() }
-                ?.lowercase()
-        }
-        .distinct()
-        .take(maxWords)
-        .toList()
-}
+/**
+ * The words as the phone matches them everywhere else ([com.valoser.futacha.shared.model.normalizeWatchWords]: NFKC,
+ * full-width folding, half-width kana, katakana to hiragana), every one of them, each whole. The watch had its own
+ * matching (lowercase only, the first 50 words, each cut to 40 characters): 「がんだむ」 marked 「ガンダム」 on the phone
+ * but not on the watch, and a word cut to its start marked titles the phone did not.
+ */
+private fun watchWordsAsThePhoneMatches(watchWords: List<String>): List<String> =
+    com.valoser.futacha.shared.model.normalizeWatchWords(watchWords)
 
+/**
+ * The words carried in the snapshot: the watch app reads none of them (the marks are decided here), so they are only
+ * kept within the snapshot's limits, [maxWords] words of at most [WATCH_WORD_CARRIED_CHARS] characters each.
+ */
+private fun carriedWatchWords(words: List<String>, maxWords: Int): List<String> =
+    if (maxWords <= 0) emptyList() else words.take(maxWords).map { it.cutText(WATCH_WORD_CARRIED_CHARS) }
+
+private const val WATCH_WORD_CARRIED_CHARS = 40
+
+/** A title matched as the phone matches a catalog title ([com.valoser.futacha.shared.model.normalizeCatalogSearchText]). */
 private fun String.matchesAnyWatchWord(normalizedWatchWords: List<String>): Boolean {
     if (normalizedWatchWords.isEmpty()) return false
-    val target = lowercase()
+    val target = com.valoser.futacha.shared.model.normalizeCatalogSearchText(this)
     return normalizedWatchWords.any { target.contains(it) }
 }
 

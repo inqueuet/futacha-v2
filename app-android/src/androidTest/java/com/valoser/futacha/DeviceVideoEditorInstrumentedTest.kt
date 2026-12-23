@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
 import android.app.Activity
@@ -32,6 +31,7 @@ import com.valoser.futacha.testing.video.VideoEditFixtures
 import org.junit.*
 import org.junit.Assert.*
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import okio.ByteString.Companion.toByteString
@@ -152,10 +152,32 @@ class DeviceVideoEditorInstrumentedTest {
         rule.onNodeWithTag("video-editor-play-pause").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("video-editor-canvas").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("video-editor-playback").assertDoesNotExist()
+        // It waits for the frame the playback stopped at, drawn with the edits.
+        rule.waitUntil(15_000) {
+            rule.onAllNodes(androidx.compose.ui.test.hasTestTag("video-editor-export") and androidx.compose.ui.test.isEnabled())
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithTag("video-editor-export").performClick()
         rule.waitUntil(60_000) { rule.onAllNodesWithTag("video-editor-save").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("video-editor-error").assertDoesNotExist()
         rule.onNodeWithTag("video-editor-save").assertExists()
+        // Into a folder of this test's own: the button waits for a chosen one, and the person's stays as it was.
+        val store = com.valoser.futacha.shared.state.createAppStateStore(context)
+        val before = runBlocking { store.manualSaveLocation.first() }
+        val folder = File(context.cacheDir, "video-editor-saved").apply { deleteRecursively(); mkdirs() }
+        try {
+            assertTrue(runBlocking { store.setManualSaveLocation(com.valoser.futacha.shared.model.SaveLocation.Path(folder.absolutePath)) })
+            rule.waitUntil(15_000) {
+                rule.onAllNodes(androidx.compose.ui.test.hasTestTag("video-editor-save") and androidx.compose.ui.test.isEnabled())
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.onNodeWithTag("video-editor-save").performClick()
+            rule.waitUntil(30_000) { rule.onAllNodesWithText("編集した動画を保存しました").fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(File(folder, "edited_videos").listFiles().orEmpty().single().length() > 0)
+        } finally {
+            val _ = runBlocking { store.setManualSaveLocation(before) }
+            folder.deleteRecursively()
+        }
         assertArrayEquals(VideoEditFixtures.bytes("portrait"), sourceFile.readBytes())
         assertFalse(settings.value.promptDisplayEnabled)
     }

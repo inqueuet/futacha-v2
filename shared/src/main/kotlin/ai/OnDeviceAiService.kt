@@ -6,6 +6,7 @@ package com.valoser.futacha.shared.ai
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.classic.WithheldPosts
 import com.valoser.futacha.shared.model.Post
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -88,13 +89,38 @@ data class AiAvailability(
         }
 }
 
+/**
+ * The posts a summary may read: what the screen shows, each body with its hidden text marked. Made only by [of], with the
+ * posts the screen hides (NG words, the shared rules, look-alike pictures, the hidden deleted rows), so a whole thread
+ * cannot be given to a summary by mistake. Whoever does not know yet what is hidden has no [WithheldPosts], and waits.
+ */
+class ShownPosts private constructor(val posts: List<Post>) {
+    /** Equal when a summary would read the same: votes, pictures and dates do not make another summary. */
+    override fun equals(other: Any?): Boolean = this === other || other is ShownPosts && posts.size == other.posts.size &&
+        posts.indices.all { at -> posts[at].let { mine -> other.posts[at].let { mine.id == it.id && mine.subject == it.subject && mine.messageHtml == it.messageHtml && mine.isDeleted == it.isDeleted } } }
+
+    override fun hashCode(): Int = posts.fold(posts.size) { hash, post -> hash * 31 + post.id.hashCode() }
+
+    companion object {
+        fun of(posts: List<Post>, withheld: WithheldPosts): ShownPosts = ShownPosts(posts.mapNotNull { post ->
+            if (post.id in withheld) null
+            else post.copy(messageHtml = postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
+        })
+
+        /** In the AI's own process: the posts another process sent, which were made by [of] there. */
+        internal fun received(posts: List<Post>): ShownPosts = ShownPosts(posts)
+    }
+}
+
 data class ThreadSummaryInput(
     val threadId: String,
     val title: String?,
-    val posts: List<Post>,
+    val shown: ShownPosts,
     val sourceKey: String = threadId,
     val isTruncated: Boolean = false
-)
+) {
+    val posts: List<Post> get() = shown.posts
+}
 
 @Serializable
 data class ThreadSummary(
@@ -200,8 +226,10 @@ fun createOnDeviceAiService(platformContext: Context? = null): OnDeviceAiService
 }
 
 private class AndroidOnDeviceAiService(
-    private val context: Context?
+    context: Context?
 ) : OnDeviceAiService {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context? = context?.applicationContext
     override fun observeAvailability(): Flow<AiAvailability> = channelFlow {
         val appContext = context?.applicationContext
         if (appContext == null) {
@@ -770,7 +798,11 @@ private class AndroidAiRemoteServiceSession {
             }.getOrDefault(false)
             if (!bound) {
                 // CON-04: answers the request waiting now; the one that started the bind may have been replaced.
-                mainHandler.post { bindWaiters.bindFailed() }
+                // A refused bind still holds the connection until it is unbound (as Android's bindService says).
+                mainHandler.post {
+                    bindWaiters.bindFailed()
+                    unbindNow(appContext, serviceConnection)
+                }
             }
         }
     }
@@ -778,7 +810,9 @@ private class AndroidAiRemoteServiceSession {
     private fun createConnection(appContext: Context): ServiceConnection {
         return object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                remoteMessenger = service?.let(::Messenger)
+                // No binder is a null binding, whichever callback brings it.
+                if (service == null) return onNullBinding(name)
+                remoteMessenger = Messenger(service)
                 // A bind nobody waits for any more (its request was cancelled) is released after the idle delay.
                 if (!bindWaiters.connected(remoteMessenger) && activeDisconnectHandler == null) {
                     scheduleIdleUnbind(appContext)
@@ -790,15 +824,31 @@ private class AndroidAiRemoteServiceSession {
                 activeDisconnectHandler?.invoke()
             }
 
+            // A binding that died never connects again, and a null binding never connects at all: both are unbound at
+            // once, so the next request binds anew. Kept, the next request reused the dead connection and waited out its
+            // whole timeout, and the :ai process stayed bound. (A disconnect alone comes back by itself and is kept.)
             override fun onBindingDied(name: ComponentName?) {
                 clearRemoteConnection()
+                unbindNow(appContext, this)
                 activeDisconnectHandler?.invoke()
             }
 
             override fun onNullBinding(name: ComponentName?) {
                 clearRemoteConnection()
+                unbindNow(appContext, this)
                 activeDisconnectHandler?.invoke()
             }
+        }
+    }
+
+    /** Unbinds [serviceConnection] now and forgets it, on the main thread, as the idle unbind does. */
+    private fun unbindNow(appContext: Context, serviceConnection: ServiceConnection) {
+        // A connection never bound throws here; there is nothing to release then.
+        val _ = runCatching { appContext.unbindService(serviceConnection) }
+        if (connection === serviceConnection) {
+            connection = null
+            remoteMessenger = null
+            bindWaiters.unbound()
         }
     }
 
@@ -857,7 +907,7 @@ private fun Bundle.toThreadSummaryInput(): ThreadSummaryInput {
     return ThreadSummaryInput(
         threadId = getString(KEY_THREAD_ID).orEmpty(),
         title = getString(KEY_THREAD_TITLE),
-        posts = toPosts()
+        shown = ShownPosts.received(toPosts())
     )
 }
 

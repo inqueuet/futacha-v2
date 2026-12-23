@@ -23,7 +23,9 @@ internal class MixCatalogSession(
     private val resolve: suspend (MixDefinition, List<BoardSummary>) -> ResolvedMix,
     private val fetch: suspend (ResolvedMix, Long) -> MixFetchResult,
     private val cacheNamespace: String = "default",
-    private val isEnabled: () -> Boolean = { true }
+    private val isEnabled: () -> Boolean = { true },
+    /** Where kept rows are put in order again (up to 800): never the screen's thread. */
+    private val combineOn: kotlinx.coroutines.CoroutineDispatcher = com.valoser.futacha.shared.util.AppDispatchers.parsing,
 ) {
     private data class Request(val definition: MixDefinition, val boards: List<BoardSummary>)
     private var request: Request? = null
@@ -57,7 +59,7 @@ internal class MixCatalogSession(
         if (!isEnabled()) { close(); request = null; mutableState.value = MixCatalogState(); return }
         val current = request ?: return
         when (mixRefreshDecision(MixRefreshTrigger.MANUAL, state.value.running, null,
-            cache.lastFinishedAt(current.definition.id), nowMillis())) {
+            cache.lastFinishedAt(current.definition.id), nowMillis(), cachedHasFailures = false)) {
             MixRefreshDecision.REFUSE_RUNNING -> return
             MixRefreshDecision.REFUSE_TOO_SOON -> {
                 mutableState.value = state.value.copy(message = "少し待ってから更新してください")
@@ -89,16 +91,15 @@ internal class MixCatalogSession(
                 if (!isEnabled()) return@launchAlwaysCleaning
                 val key = MixCacheKey(request.definition.id, request.definition.order, resolved.boards.map { it.url }, cacheNamespace)
                 val cached = cache.get(key)
-                val reuse = mixRefreshDecision(trigger, false, cached?.fetchedAt, null, nowMillis()) == MixRefreshDecision.USE_CACHED
-                val result = if (reuse) {
-                    // The process cache is shared by modes, whose IDs/names for the same URL can differ.
-                    val boardsByUrl = resolved.boards.associateBy {
-                        com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(it.url) ?: it.url
-                    }
-                    cached!!.copy(skipped = resolved.skipped, entries = cached.entries.mapNotNull { entry ->
-                        boardsByUrl[entry.key.boardUrl]?.let { entry.copy(board = it) }
-                    })
-                } else fetch(resolved, token)
+                val reuse = mixRefreshDecision(trigger, false, cached?.fetchedAt, null, nowMillis(),
+                    cachedHasFailures = cached?.failures?.isNotEmpty() == true) == MixRefreshDecision.USE_CACHED
+                val result = if (reuse) cached!!.onBoardsOf(resolved) else {
+                    // Opened again, the list on show is the kept one: boards that do not answer keep their rows of it.
+                    val earlier = state.value.result ?: cached?.onBoardsOf(resolved)
+                    val fetched = fetch(resolved, token)
+                    if (earlier == null || fetched.failures.isEmpty()) fetched
+                    else kotlinx.coroutines.withContext(combineOn) { fetched.keepingRowsOfFailedBoards(earlier, request.definition.order) }
+                }
                 if (token != generation || pendingOrder != null || !isEnabled()) return@launchAlwaysCleaning
                 if (!reuse) {
                     cache.put(key, result)
@@ -120,4 +121,25 @@ internal class MixCatalogSession(
         activeRequest = null
         job?.cancel()
     }
+}
+
+/** The process cache is shared by modes, whose ids and names for the same address can differ. */
+private fun MixFetchResult.onBoardsOf(resolved: ResolvedMix): MixFetchResult {
+    val boardsByUrl = resolved.boards.associateBy { com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(it.url) ?: it.url }
+    return copy(skipped = resolved.skipped, entries = entries.mapNotNull { entry ->
+        boardsByUrl[entry.key.boardUrl]?.let { entry.copy(board = it) }
+    })
+}
+
+/**
+ * This refresh with the rows [earlier] had of each board that did not answer: they stay on show beside the notice that says
+ * so. A refresh with no answer at all (offline) emptied the list the person was reading.
+ */
+internal fun MixFetchResult.keepingRowsOfFailedBoards(earlier: MixFetchResult, order: MixOrderKind): MixFetchResult {
+    val kept = earlier.entries.filter { it.key.boardUrl in failures }
+    if (kept.isEmpty()) return this
+    return copy(
+        entries = MixOrder.order(entries + kept, order),
+        cutByLimit = cutByLimit + earlier.cutByLimit.filter { it in failures },
+    )
 }

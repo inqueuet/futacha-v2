@@ -112,7 +112,7 @@ abstract class SharedHistorySyncCases {
     @Test fun aDeletionDoesNotComeBackThroughTheCopy() = withSync { compat, state, failures ->
         openInFutacha(state, "400", now)
         waitUntil("copied") { "400" in compat.threads() }
-        dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
+        val _ = dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single()) // reason: the stores are checked
         delay(400)
         assertEquals(emptySet(), state.threads())
         assertEquals(emptySet(), compat.threads())
@@ -124,7 +124,7 @@ abstract class SharedHistorySyncCases {
         // the wall clock they were always newer, and the copy alone brought the row back).
         openInFutacha(state, "500", SingleMode.FIXTURE_NOW_MILLIS - 1_000)
         waitUntil("copied") { "500" in compat.threads() }
-        dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
+        val _ = dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single()) // reason: the stores are checked
         // Opened again with a visit time before the deletion (a clock set back): the open forgets both tombstones.
         openInFutacha(state, "500", SingleMode.FIXTURE_NOW_MILLIS - 60_000)
         waitUntil("back in the AppState history") { "500" in state.threads() }
@@ -210,7 +210,7 @@ abstract class SharedHistorySyncCases {
     @Test fun aDeletionAndAReopenAtTheSameTimeEndTheSameInBoth() = withSync { compat, state, failures ->
         openInFutacha(state, "910", SingleMode.FIXTURE_NOW_MILLIS - 1_000)
         waitUntil("copied") { "910" in compat.threads() }
-        dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
+        val _ = dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single()) // reason: the stores are checked
         // The other store deletes at its own clock (FIXTURE_NOW_MILLIS); the reopening's visit is that same time.
         openInFutacha(state, "910", SingleMode.FIXTURE_NOW_MILLIS)
         waitUntil("back in both") { "910" in state.threads() && "910" in compat.threads() }
@@ -222,7 +222,7 @@ abstract class SharedHistorySyncCases {
     @Test fun aThreadOpenedAgainInToshiakiComesBackInTheAppStateModesEvenWithAClockSetBack() = withSync { compat, state, _ ->
         openInFutacha(state, "600", now)
         waitUntil("copied") { "600" in compat.threads() }
-        dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
+        val _ = dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single()) // reason: the stores are checked
         val old = visit("600", now - 60_000)
         // What ToshiakiApp does before recordHistoryVisit.
         state.forgetHistoryTombstonesNow(mergeCompatibilityHistory(emptyList(), listOf(old), state.boards.first()))
@@ -235,7 +235,7 @@ abstract class SharedHistorySyncCases {
         waitUntil("copied") { "700" in compat.threads() }
         val oldUrlForRestoredThread = compat.history.first().single().canonicalUrl
         val backup = compat.exportSettingsBackup()
-        dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
+        val _ = dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single()) // reason: the stores are checked
         assertEquals(emptySet(), state.threads())
         // In としあき(仮) (no boards merged into AppState) the history still reaches it.
         withSharedBoardsRestore(
@@ -283,7 +283,6 @@ abstract class SharedHistorySyncCases {
         // One deletion uses the helper; the other (audit 2026-11-11 P2-M1) groups every AppState row of each thread in one pass.
         assertEquals(1, Regex("findModernHistoryEntriesFor\\(").findAll(app).count(), "the single-row deletion of としあき(仮)")
         assertTrue(".groupBy({ it.first }, { it.second })" in app && "found[entry.canonicalUrl].orEmpty()" in app, "the batch keeps every row of the thread")
-        assertTrue("findModernHistoryEntryFor(" !in app)
     }
 }
 

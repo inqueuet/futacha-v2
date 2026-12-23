@@ -17,10 +17,9 @@ import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.network.statusCodeOrNull
 import kotlin.coroutines.cancellation.CancellationException
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.PictureVerdicts
+import com.valoser.futacha.shared.classic.appliesToThreadImage
 import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
-import com.valoser.futacha.shared.classic.ClassicImagePhash
-import com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey
-import com.valoser.futacha.shared.classic.isValidCompatImagePhash
 import com.valoser.futacha.shared.classic.ScrollAnchor
 import com.valoser.futacha.shared.classic.toCompatPlainTextCached
 import com.valoser.futacha.shared.classic.classicInlineLinksCached
@@ -30,7 +29,6 @@ import com.valoser.futacha.shared.media.classifyFutabaMedia
 import com.valoser.futacha.shared.media.mediaFileExtension
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.readBoundedHttpResponseBytes
 import com.valoser.futacha.shared.network.readHttpResponsePrefixBytes
 import com.valoser.futacha.shared.network.http.FutachaHttp
@@ -149,6 +147,12 @@ internal fun normalizeCompatThreadSnapshot(snapshot: ClassicThreadSnapshot): Cla
 internal fun toshiakiMediaIdentity(post: ClassicPostSnapshot): String =
     post.mediaKey ?: post.postNo
 
+/** A picture of the viewer, named by its post and its address: neither alone tells it. */
+internal data class ToshiakiPictureId(val identity: String, val url: String?)
+
+internal fun ClassicPostSnapshot.toshiakiPictureId(): ToshiakiPictureId =
+    ToshiakiPictureId(toshiakiMediaIdentity(this), resolveCompatViewerMediaUrl(this))
+
 /**
  * Unique layout keys for a media list. [toshiakiMediaIdentity] can repeat when a
  * cache/archive merge carries duplicate or blank post numbers (#29), and a
@@ -156,19 +160,8 @@ internal fun toshiakiMediaIdentity(post: ClassicPostSnapshot): String =
  * the plain identity so that page retention across list changes is unchanged;
  * only later repeats receive an occurrence suffix.
  */
-internal fun toshiakiUniqueMediaKeys(posts: List<ClassicPostSnapshot>): List<String> {
-    val used = HashSet<String>(posts.size * 2)
-    return posts.map { post ->
-        val identity = toshiakiMediaIdentity(post)
-        var key = identity
-        var occurrence = 0
-        while (!used.add(key)) {
-            occurrence += 1
-            key = "$identity#dup$occurrence"
-        }
-        key
-    }
-}
+internal fun toshiakiUniqueMediaKeys(posts: List<ClassicPostSnapshot>): List<String> =
+    com.valoser.futacha.shared.util.uniqueLazyTextKeys(posts) { toshiakiMediaIdentity(it) }
 
 internal enum class ToshiakiGalleryTapAction {
     OPEN_VIEWER,
@@ -225,6 +218,22 @@ internal fun toshiakiBatchOutputFileNames(urls: List<String>): Map<String, Strin
         url to uniqueCompatMediaOutputName(name, usedNames)
     }.toMap()
 }
+
+/**
+ * The name without its extension for each of [urls], for files whose extension only the answer tells. Unique over the
+ * whole page and the same for a retry of a few of them, so a retried file never lands on another one's name.
+ */
+internal fun toshiakiBatchOutputStems(urls: List<String>): Map<String, String> {
+    val usedNames = mutableSetOf<String>()
+    return urls.distinct().mapIndexed { index, url ->
+        val item = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
+        val stem = item.substringBeforeLast('.', item).ifBlank { "media_${index + 1}" }
+        // The longest extension stands in while the name is cut, so the real one always fits.
+        url to uniqueCompatMediaOutputName(stem + LONGEST_EXTENSION, usedNames).removeSuffix(LONGEST_EXTENSION)
+    }.toMap()
+}
+
+private const val LONGEST_EXTENSION = ".extensio"
 
 internal fun uniqueCompatMediaOutputName(rawName: String, usedNames: MutableSet<String>): String {
     val safeName = rawName.replace(Regex("""[^A-Za-z0-9._()\-]"""), "_").trim('_').ifBlank { "media" }
@@ -300,13 +309,20 @@ internal fun toshiakiViewerPostMatchesMediaUrl(
     ).any { candidate -> toshiakiCanonicalMediaUrl(candidate) == requested }
 }
 
-internal fun toshiakiViewerMediaIndex(posts: List<ClassicPostSnapshot>, url: String): Int {
+/**
+ * Where the picture at [url] tapped in post [postNo] stands in the viewer's list: that post's own when it has it (the same
+ * address may stand in several posts, and the first of them has other words and another place to go back to), else the
+ * post it does belong to (a link to another post's picture). The very address is looked for in every post before one that
+ * is alike without its query: two news pictures differ in the query alone.
+ */
+internal fun toshiakiViewerMediaIndex(posts: List<ClassicPostSnapshot>, url: String, postNo: String): Int {
     val requested = url.substringBefore('#')
-    val exact = posts.indexOfFirst {
-        requested == it.imageUrl?.substringBefore('#') || requested == it.thumbnailUrl?.substringBefore('#')
+    val exact = posts.indices.filter {
+        requested == posts[it].imageUrl?.substringBefore('#') || requested == posts[it].thumbnailUrl?.substringBefore('#')
     }
-    if (exact >= 0) return exact
-    return posts.indices.filter { toshiakiViewerPostMatchesMediaUrl(posts[it], url) }.singleOrNull() ?: -1
+    (exact.firstOrNull { posts[it].postNo == postNo } ?: exact.firstOrNull())?.let { return it }
+    val alike = posts.indices.filter { toshiakiViewerPostMatchesMediaUrl(posts[it], url) }
+    return alike.singleOrNull { posts[it].postNo == postNo } ?: alike.singleOrNull() ?: -1
 }
 
 /**
@@ -427,148 +443,141 @@ internal fun toshiakiViewerMediaPosts(
 internal fun toshiakiMediaUrlIsNg(url: String?, hiddenImages: Set<String>): Boolean =
     hiddenImages.isNotEmpty() && url != null && normalizeCompatApuSmallMediaUrl(url) in hiddenImages
 
-internal suspend fun collectCompatViewerMediaPosts(
+/** The settings and rules the としあき gallery and viewer choose their pictures by. */
+internal class ToshiakiMediaRules(
+    val tab: com.valoser.futacha.shared.classic.ClassicTab,
+    /** The thread's NG rules; its picture rules hide the pictures they match, whatever the switches below say. */
+    val ngRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    /** The rules of the common NG that apply here; they hide posts only. */
+    val commonNgRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    val lookAlikeThreshold: Int,
+    /** 「NGレスの画像を画像一覧・ビューアで隠す」 (off while NG itself is off). */
+    val hideNgPosts: Boolean,
+    /** 連鎖NG. */
+    val chain: Boolean,
+    val upsThumbnailMethod: String?,
+) {
+    /** The addresses the picture rules name. */
+    val hiddenImages: Set<String> = ngRules.asSequence()
+        .filter { it.kind == com.valoser.futacha.shared.classic.ClassicNgKind.THREAD_IMAGE && it.appliesToThreadImage(tab.boardKey, tab.key) }
+        .mapTo(mutableSetOf()) { normalizeCompatApuSmallMediaUrl(it.normalizedValue) }
+    val lookAlikeRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> =
+        ngRules.filter { it.kind == com.valoser.futacha.shared.classic.ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(tab.boardKey, tab.key) }
+}
+
+/**
+ * The pictures of [posts] the gallery and the viewer show, or whether [direct] (one picture opened from a link) may be
+ * shown: the one decision for all of them. Hidden are
+ * - the pictures a picture rule names or that look like one it registered (a post's other pictures stay), and
+ * - with 「NGレスの画像を隠す」, those of the posts the thread's NG hides and, with 連鎖NG, of the replies the thread
+ *   hides with them. The chain starts from every hidden post, also from one hidden for its picture: the gallery left
+ *   those out, and a reply gone from the thread still had its picture here.
+ *
+ * [onUpdate] first has the pictures left by what is already known, then smaller lists as hashes arrive.
+ */
+internal suspend fun collectToshiakiShownMedia(
     httpClient: FutachaHttp?,
     store: com.valoser.futacha.shared.classic.ClassicStore?,
     posts: List<ClassicPostSnapshot>,
-    hiddenImages: Set<String>,
-    imageNgPhashRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
-    threshold: Int,
-    upsThumbnailMethod: String?,
+    rules: ToshiakiMediaRules,
+    direct: ClassicPostSnapshot? = null,
     onUpdate: suspend (List<ClassicPostSnapshot>) -> Unit
 ) {
-    val media = withContext(AppDispatchers.parsing) {
-        toshiakiViewerMediaPosts(posts, hiddenImages, upsThumbnailMethod = upsThumbnailMethod)
+    val left = filterCompatNgMediaPosts(posts, rules.hideNgPosts, rules.ngRules + rules.commonNgRules, rules.tab)
+    val chains = rules.hideNgPosts && rules.chain
+    fun address(media: ClassicPostSnapshot): String = normalizeCompatApuSmallMediaUrl((media.imageUrl ?: media.thumbnailUrl).orEmpty())
+    fun hiddenPicture(media: ClassicPostSnapshot, lookAlikes: Set<String>): Boolean =
+        toshiakiMediaUrlIsNg(media.imageUrl, rules.hiddenImages) || toshiakiMediaUrlIsNg(media.thumbnailUrl, rules.hiddenImages) ||
+            address(media) in lookAlikes
+    val hiddenPosts: Set<String>
+    val media: List<ClassicPostSnapshot>
+    // The pictures that hide their post in the thread, and so start a chain: its own files, not a link in its words.
+    val starts: List<ClassicPostSnapshot>
+    withContext(AppDispatchers.parsing) {
+        val kept = left.mapTo(HashSet()) { it.postNo }
+        hiddenPosts = posts.mapNotNullTo(HashSet()) { post -> post.postNo.takeIf { it !in kept } }
+        media = if (direct != null) listOf(direct) else toshiakiViewerMediaPosts(left, upsThumbnailMethod = rules.upsThumbnailMethod)
+        starts = if (!chains) emptyList() else posts.flatMap(::toshiakiPostPictures)
     }
-    collectCompatImagePhashHiddenPostNos(
-        httpClient, store, media, imageNgPhashRules, threshold, keyByMediaUrl = true
-    ) { hiddenUrls ->
-        onUpdate(if (hiddenUrls.isEmpty()) media else withContext(AppDispatchers.parsing) {
-            media.filterNot { normalizeCompatApuSmallMediaUrl((it.imageUrl ?: it.thumbnailUrl).orEmpty()) in hiddenUrls }
+    var chainedFrom: Set<String>? = null
+    var chained: Set<String> = emptySet()
+    judgeCompatPictures(httpClient, store, starts + media, rules.lookAlikeRules, rules.lookAlikeThreshold, keyByMediaUrl = true) { verdicts ->
+        onUpdate(withContext(AppDispatchers.parsing) {
+            if (chains) {
+                val from = starts.filter { hiddenPicture(it, verdicts.hidden) }.mapTo(HashSet(hiddenPosts)) { it.postNo }
+                if (from != chainedFrom) {
+                    chained = com.valoser.futacha.shared.classic.classicNgChain(posts, from, andHiddenOnes = true)
+                    chainedFrom = from
+                }
+            }
+            media.filter { it.postNo !in hiddenPosts && it.postNo !in chained && !hiddenPicture(it, verdicts.hidden) }
         })
     }
 }
 
-/**
- * Resolve thread-image pHash rules for the gallery/viewer.  The list screen
- * and the thread rows already use the same rule, but the gallery has to do
- * the asynchronous image fetch itself because it is a separate host.
- */
-internal suspend fun toshiakiImagePhashHiddenPostNos(
-    httpClient: FutachaHttp?,
-    posts: List<ClassicPostSnapshot>,
-    rules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
-    threshold: Int,
-    // Optional: when given, hashes already persisted (shared with the catalog and the
-    // viewer) are reused and the newly computed ones are persisted, even on cancellation.
-    store: com.valoser.futacha.shared.classic.ClassicStore? = null
-): Set<String> {
-    val client = httpClient ?: return emptySet()
-    if (rules.isEmpty()) return emptySet()
-    val idsByUrl = toshiakiImagePhashIdsByUrl(posts, keyByMediaUrl = false)
-    val candidates = idsByUrl.map { (url, ids) -> ids.first() to url }
-    val lookups = lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatMedia"))
-    val stored = lookups.known
-    val missing = lookups.toFetch
-    val computed = linkedMapOf<String, String>()
-    if (missing.isNotEmpty()) {
-        try {
-            // The values come through onComputed as they are made, so that the finally saves those of a cut-short run too.
-            val _ = collectCompatImagePhashes(client, missing, onComputed = { id, phash -> computed[id] = phash })
-        } finally {
-            saveComputedCompatImagePhashes(store, missing, computed, "CompatMedia")
-        }
-    }
-    val matches = (stored + computed).filterValues { phash ->
-        rules.any { rule -> ClassicImagePhash.isSimilar(phash, rule.normalizedValue, threshold) }
-    }
-    return idsByUrl.values.filter { it.first() in matches }.flatten().toSet()
-}
+/** A post's own pictures (its first file and the 2nd and 3rd ones), each as a media item; none for a post without one. */
+internal fun toshiakiPostPictures(post: ClassicPostSnapshot): List<ClassicPostSnapshot> =
+    expandCompatInlineApuMedia(post).filter { it.mediaKey?.startsWith("${it.postNo}::apu::") != true && toshiakiPostHasViewerMedia(it) }
 
 /**
- * Progressive variant of [toshiakiImagePhashHiddenPostNos] for the viewer and the
- * gallery, which must not keep a spinner up while up to 256 originals are
- * fetched one by one. [onUpdate] first receives the posts hidden by hashes that
- * are already known (the in-memory hash cache and the persisted image-hash
- * cache shared with the catalog), then growing sets while the remaining hashes
- * are fetched. Newly computed hashes are persisted best-effort.
+ * What picture NG says of [posts] (by post number or, by [keyByMediaUrl], of each media address) under the look-alike
+ * [rules], for the thread rows, the viewer and the gallery, which must not keep a spinner up while the originals are
+ * fetched one by one. Every picture of a post counts, not only its first: one that matches hides the post. [onUpdate]
+ * first receives the answers known at once (the in-memory hash cache and the persisted image-hash cache shared with the
+ * catalog), then more as the remaining hashes are fetched; what is not known yet is told apart
+ * ([PictureVerdicts.undecided]). Newly computed hashes are persisted best-effort.
+ *
+ * [madeFrom] is the list the answers are for, when [posts] was made from another one (the screen's own posts).
  */
-internal suspend fun collectCompatImagePhashHiddenPostNos(
+internal suspend fun judgeCompatPictures(
     httpClient: FutachaHttp?,
     store: com.valoser.futacha.shared.classic.ClassicStore?,
     posts: List<ClassicPostSnapshot>,
     rules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
     threshold: Int,
-    batchTimeoutMillis: Long = TOSHIAKI_PHASH_BATCH_TIMEOUT_MILLIS,
-    requestTimeoutMillis: Long = TOSHIAKI_PHASH_REQUEST_TIMEOUT_MILLIS,
-    publishEvery: Int = 16,
+    fetch: ImagePhashFetch = ImagePhashFetch(),
     keyByMediaUrl: Boolean = false,
-    onUpdate: suspend (Set<String>) -> Unit
+    madeFrom: List<*> = posts,
+    onUpdate: suspend (PictureVerdicts) -> Unit
 ) {
-    val client = httpClient
-    if (client == null || rules.isEmpty()) {
-        onUpdate(emptySet())
+    val input = com.valoser.futacha.shared.classic.PictureNgInput(madeFrom, rules, threshold)
+    if (rules.isEmpty()) {
+        onUpdate(PictureVerdicts.allShown(input))
         return
     }
     val idsByUrl = toshiakiImagePhashIdsByUrl(posts, keyByMediaUrl)
-    val candidates = idsByUrl.map { (url, ids) -> ids.first() to url }
-    fun hiddenBy(hashes: Map<String, String>): Set<String> = idsByUrl.values.filter { ids ->
-        hashes[ids.first()]?.let { phash ->
-            rules.any { rule -> ClassicImagePhash.isSimilar(phash, rule.normalizedValue, threshold) }
-        } == true
-    }.flatten().toSet()
     val inMemory = toshiakiPhashCacheMutex.withLock {
-        candidates.mapNotNull { (_, url) -> toshiakiPhashCache[url]?.let { url to it } }.toMap()
+        idsByUrl.keys.mapNotNull { url -> toshiakiPhashCache[url]?.let { url to it } }.toMap()
     }
-    // Known hashes for every picture (memory first, then the store); the 256 fetches are only for the unknown ones.
-    val lookups = lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatMedia"), memory = inMemory::get)
-    val known = lookups.known
-    onUpdate(hiddenBy(known))
-    val missing = lookups.toFetch
-    if (missing.isEmpty()) return
-    val computed = linkedMapOf<String, String>()
-    try {
-        collectCompatImagePhashesConcurrently(
-            httpClient = client,
-            candidates = missing,
-            batchTimeoutMillis = batchTimeoutMillis,
-            requestTimeoutMillis = requestTimeoutMillis,
-            publishEvery = publishEvery,
-            onComputed = { postNo, phash -> computed[postNo] = phash },
-            onPublish = { onUpdate(hiddenBy(known + computed)) }
-        )
-    } finally {
-        // Also on cancellation: hashes already computed must not be fetched again next time.
-        saveComputedCompatImagePhashes(store, missing, computed, "CompatMedia")
+    val similar = com.valoser.futacha.shared.classic.SimilarPictures.ofRules(rules, threshold)
+    // Asked by address: a post may have several pictures, and several posts the same one.
+    val candidates = idsByUrl.keys.map { it to it }
+    suspend fun answer(found: FoundImagePhashes) {
+        val matching = similar.idsLike(found.hashes)
+        onUpdate(withContext(AppDispatchers.parsing) {
+            val hidden = matching.flatMapTo(HashSet()) { idsByUrl.getValue(it) }
+            PictureVerdicts(input, hidden, found.undecided.flatMapTo(HashSet()) { idsByUrl.getValue(it) } - hidden, found.ended)
+        })
     }
+    if (httpClient == null) {
+        // Nothing can be fetched: what is stored decides, the rest stays undecided.
+        answer(lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatMedia"), inMemory::get).foundWith(emptyMap(), ended = true))
+    } else findImagePhashes(httpClient, store, "CompatMedia", candidates, fetch, memory = inMemory::get) { answer(it) }
 }
 
-private suspend fun toshiakiImagePhashIdsByUrl(
+internal suspend fun toshiakiImagePhashIdsByUrl(
     posts: List<ClassicPostSnapshot>,
     keyByMediaUrl: Boolean
 ): Map<String, List<String>> = withContext(AppDispatchers.parsing) {
-    posts.asSequence().map(::normalizeCompatPostMedia).mapNotNull { post ->
-        (post.imageUrl ?: post.thumbnailUrl)?.let { url -> url to if (keyByMediaUrl) url else post.postNo }
-    }.groupBy({ it.first }, { it.second })
-}
-
-/** Persists [computed] (id -> pHash) best-effort; safe to call from a cancelled coroutine. */
-private suspend fun saveComputedCompatImagePhashes(
-    store: com.valoser.futacha.shared.classic.ClassicStore?,
-    candidates: List<Pair<String, String>>,
-    computed: Map<String, String>,
-    logTag: String
-) {
-    if (store == null || computed.isEmpty()) return
-    val urlById = candidates.toMap()
-    val entries = computed.mapNotNull { (id, phash) ->
-        urlById[id]?.let { classicImagePhashCachePreferenceKey(it) to phash }
-    }.toMap()
-    if (entries.isEmpty()) return
-    withContext(NonCancellable) {
-        runSuspendCatchingPreservingCancellation { store.saveImagePhashes(entries) }
-            .onFailure { Logger.e(logTag, "Failed to save image hashes", it) }
-    }
+    posts.asSequence().map(::normalizeCompatPostMedia).flatMap { post ->
+        // The key stays the media address; what is hashed is an image (a video's thumbnail, as the catalog does).
+        val key = post.imageUrl ?: post.thumbnailUrl
+        val first = toshiakiPhashImageUrl(post.imageUrl, post.thumbnailUrl)?.let { url -> url to if (keyByMediaUrl) key ?: url else post.postNo }
+        // A media item stands for one picture; a post for all its files.
+        val others = if (keyByMediaUrl || post.mediaKey != null) emptyList() else toshiakiExtraAttachments(post)
+            .mapNotNull { file -> toshiakiPhashImageUrl(file.url, file.thumbnailUrl)?.let { it to post.postNo } }
+        listOfNotNull(first) + others
+    }.distinct().groupBy({ it.first }, { it.second })
 }
 
 /**
@@ -656,7 +665,9 @@ internal suspend fun collectCompatImagePhashesConcurrently(
                                     fallbackImageUrl = fallbackImageUrl?.invoke(id),
                                     cachedImageLoader = cachedImageLoader,
                                     resolveMissingUrl = resolveMissingUrl?.let { resolve -> { resolve(id) } }).getOrNull()
-                            } ?: continue
+                            }
+                            if (phash == null) { imagePhashFailures.failed(url); continue }
+                            imagePhashFailures.fetched(url)
                             results.trySend(id to phash)
                         }
                     }
@@ -924,6 +935,10 @@ private val toshiakiApngScanSemaphore = Semaphore(2)
  * App-scope cache for the APNG badge lookup performed by the compatibility
  * gallery. Both positive and negative results are retained: a static PNG must
  * not trigger another Range request every time the gallery is reopened (#73).
+ *
+ * A load runs on the mode's scope, shared by every caller that asks while it runs, and is stopped once the last caller
+ * waiting for it leaves (each counted in and out once): before, a cell scrolled away (or a gallery closed) stopped only
+ * its own wait, and the loads went on queuing for the two permits for minutes after nobody wanted them.
  */
 internal class ToshiakiApngMarkerCache(
     private val scope: CoroutineScope,
@@ -931,7 +946,11 @@ internal class ToshiakiApngMarkerCache(
 ) {
     private val mutex = Mutex()
     private val values = LinkedHashMap<String, Boolean>()
-    private val inFlight = mutableMapOf<String, Deferred<Result<Boolean>>>()
+    private class Flight {
+        lateinit var answer: Deferred<Result<Boolean>>
+        var waiters = 0
+    }
+    private val inFlight = mutableMapOf<String, Flight>()
 
     init {
         require(maxEntries > 0) { "maxEntries must be positive" }
@@ -947,29 +966,42 @@ internal class ToshiakiApngMarkerCache(
     ): Result<Boolean> {
         val key = normalizeKey(url)
         var created = false
-        val request = mutex.withLock {
+        val flight = mutex.withLock {
             takeCached(key)?.let { return Result.success(it) }
-            inFlight[key] ?: scope.async(start = CoroutineStart.LAZY) {
-                try {
-                    loader().also { result ->
-                        mutex.withLock {
-                            if (result.isSuccess) putCached(key, result.getOrThrow())
+            (inFlight[key] ?: Flight().also { made ->
+                made.answer = scope.async(start = CoroutineStart.LAZY) {
+                    try {
+                        loader().also { result ->
+                            mutex.withLock {
+                                if (result.isSuccess) putCached(key, result.getOrThrow())
+                            }
+                        }
+                    } finally {
+                        // Cancellation must not leave a completed/cancelled request in
+                        // the de-duplication map and permanently poison this URL.
+                        withContext(NonCancellable) {
+                            mutex.withLock { if (inFlight[key] === made) inFlight.remove(key) }
                         }
                     }
-                } finally {
-                    // Cancellation must not leave a completed/cancelled request in
-                    // the de-duplication map and permanently poison this URL.
-                    withContext(NonCancellable) {
-                        mutex.withLock { inFlight.remove(key) }
-                    }
                 }
-            }.also {
-                inFlight[key] = it
+                inFlight[key] = made
                 created = true
-            }
+            }).also { it.waiters++ }
         }
-        if (created) request.start()
-        return request.await()
+        if (created) {
+            val _ = flight.answer.start() // true: made lazy just above
+        }
+        try {
+            return flight.answer.await()
+        } finally {
+            // The last caller out takes the load off the map (a new caller starts a fresh one) and stops it.
+            val nobodyWaits = withContext(NonCancellable) {
+                mutex.withLock {
+                    (--flight.waiters == 0).also { last -> if (last && inFlight[key] === flight) inFlight.remove(key) }
+                }
+            }
+            if (nobodyWaits && !flight.answer.isCompleted) flight.answer.cancel()
+        }
     }
 
     suspend fun invalidate(url: String) {
@@ -1170,6 +1202,9 @@ private fun parseCompatExifIfd(
         val entry = entryCountOffset + 2 + index * 12
         if (entry + 12 > end) return@repeat
         val tag = readShort(bytes, entry, littleEndian)
+        // Only what is shown is taken out: thousands of tags may each name the same long text, and a copy of each used up
+        // the memory.
+        if (tag !in COMPAT_EXIF_READ_TAGS) return@repeat
         val type = readShort(bytes, entry + 2, littleEndian)
         val count = readInt(bytes, entry + 4, littleEndian).toLong()
         val byteCount = exifTypeSize(type)?.let { it * count } ?: return@repeat
@@ -1187,7 +1222,7 @@ private fun parseCompatExifIfd(
         // Each type by its own sign (TIFF 6.0): SHORT, LONG and RATIONAL are unsigned, SLONG and SRATIONAL signed.
         // A rational is kept as its two numbers; a zero denominator is no value.
         val value: ExifValue? = when (type) {
-            2 -> bytes.copyOfRange(valueOffset, valueEnd)
+            2 -> bytes.copyOfRange(valueOffset, minOf(valueEnd, valueOffset + COMPAT_EXIF_TEXT_MAX_BYTES))
                 .decodeToString()
                 .trimEnd('\u0000', ' ', '\n', '\r')
                 .takeIf(String::isNotBlank)
@@ -1211,6 +1246,10 @@ private fun parseCompatExifIfd(
 
 private const val UNSIGNED_INT_MASK = 0xFFFF_FFFFL
 private const val EXIF_DECIMAL_PLACES = 2
+
+/** The tags the summary shows, and the one that leads to the camera's own list. */
+private val COMPAT_EXIF_READ_TAGS = setOf(0x0132, 0x9003, 0x829D, 0x829A, 0x8827, 0x920A, 0x010F, 0x0110, 0x0112, 0x8769)
+private const val COMPAT_EXIF_TEXT_MAX_BYTES = 1024
 private const val EXIF_SHORT_EXPOSURE_DECIMAL_PLACES = 6
 
 /**
@@ -1321,19 +1360,32 @@ private val toshiakiPhashCacheMutex = Mutex()
 
 private val toshiakiPhashCache = LinkedHashMap<String, String>()
 
-private val toshiakiPhashRequestLocks = mutableMapOf<String, ToshiakiPhashRequestLock>()
+/** A fetch running now and the callers waiting for it (counted under [toshiakiPhashFlights]' monitor). */
+private class ToshiakiPhashFlight(val answer: kotlinx.coroutines.Deferred<Result<String>>, var waiters: Int = 0)
 
-private class ToshiakiPhashRequestLock(
-    val mutex: Mutex = Mutex(),
-    var holders: Int = 0
-)
+/** The fetches running now, by address (memory only, under its own monitor: nothing waits there). */
+private val toshiakiPhashFlights = HashMap<String, ToshiakiPhashFlight>()
+
+/** Where the shared fetches run: each is bounded by its own timeouts. */
+private val toshiakiPhashScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + AppDispatchers.io)
 
 /** Video originals have no bitmap pHash: register and compare their displayed thumbnail. */
-internal fun toshiakiCatalogPhashRequestUrl(item: com.valoser.futacha.shared.model.CatalogItem): String? {
-    val original = item.fullImageUrl?.takeIf { it.isNotBlank() }
-    val thumbnail = item.thumbnailUrl?.takeIf { it.isNotBlank() }
-    return if (original != null && isCompatVideoMediaUrl(original)) thumbnail else original ?: thumbnail
+internal fun toshiakiCatalogPhashRequestUrl(item: com.valoser.futacha.shared.model.CatalogItem): String? =
+    toshiakiPhashImageUrl(item.fullImageUrl, item.thumbnailUrl)
+
+/**
+ * The address whose image hash stands for a post's media: the original, or for a video its thumbnail (a video is no
+ * bitmap). The catalog, the threads and the gallery of every mode follow this one rule; before, the threads and the
+ * gallery sent a video's address to the bitmap decode, which downloaded it, failed, and did so again on every open.
+ */
+internal fun toshiakiPhashImageUrl(original: String?, thumbnail: String?): String? {
+    val image = original?.takeIf { it.isNotBlank() }
+    val small = thumbnail?.takeIf { it.isNotBlank() && !isCompatVideoMediaUrl(it) }
+    return if (image != null && isCompatVideoMediaUrl(image)) small else image ?: small
 }
+
+/** A video's address was asked for an image hash with no thumbnail to stand for it: nothing is downloaded. */
+internal class NoImageHashOfAVideo : IllegalArgumentException("動画の画像は比べられません")
 
 /** Resolve a missing guessed original through the existing thread head; no extension probing. */
 internal suspend fun resolveCompatCatalogPhashUrl(thumbnail: String?, fetchOriginal: suspend () -> String?): String? {
@@ -1353,89 +1405,119 @@ internal suspend fun fetchCompatImagePhash(
     cachedImageLoader: coil3.ImageLoader? = null,
     resolveMissingUrl: (suspend () -> String?)? = null
 ): Result<String> = runSuspendCatchingPreservingCancellation {
+    // A video is never downloaded for a bitmap hash: its thumbnail (the fallback) stands for it, or nothing does.
+    if (isCompatVideoMediaUrl(url)) {
+        val image = toshiakiPhashImageUrl(url, fallbackImageUrl) ?: throw NoImageHashOfAVideo()
+        return@runSuspendCatchingPreservingCancellation fetchCompatImagePhash(httpClient, image, cachedImageLoader = cachedImageLoader).getOrThrow()
+    }
     toshiakiPhashCacheMutex.withLock { toshiakiPhashCache[url] }
         ?.let { return@runSuspendCatchingPreservingCancellation it }
-    val requestLock = toshiakiPhashCacheMutex.withLock {
-        toshiakiPhashRequestLocks.getOrPut(url) { ToshiakiPhashRequestLock() }.also { it.holders += 1 }
+    // One fetch per address at a time, shared by every caller that asks while it runs, and no lock held over the disk or
+    // the network (LockIoArchitectureTest): a per-address Mutex was held across the cached read, the download (up to 16 MB)
+    // and the decode, while callers waited under their own 3 s limit. The fetch is stopped once the last caller waiting for
+    // it gives up (each caller is counted in and out once), so nothing is left running for nobody; its answer is
+    // remembered when it is a hash.
+    // A fetch made here starts only if it is the one put on the map (outside the monitor: nothing runs under it).
+    val candidate = ToshiakiPhashFlight(
+        toshiakiPhashScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { fetchCompatImagePhashOnce(httpClient, url, cachedImageLoader) }
+    )
+    val flight = synchronized(toshiakiPhashFlights) {
+        val running = toshiakiPhashFlights.getOrPut(url) { candidate }
+        running.waiters++
+        running
     }
-    try {
-        requestLock.mutex.withLock<Any> {
-            val cached = toshiakiPhashCacheMutex.withLock { toshiakiPhashCache[url] }
-            if (cached != null) {
-                cached
-            } else {
-                val hashResult = runSuspendCatchingPreservingCancellation hash@{
-                    val cachedHash = withTimeout(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
-                        readCompatCachedImageBytes(httpClient, cachedImageLoader, url, TOSHIAKI_PHASH_MAX_IMAGE_BYTES.toInt())
-                            ?.let { computeCompatImagePhashFromBytes(it) }
-                    }
-                    if (cachedHash != null) return@hash cachedHash
-                    val bytes = withinTimeFromTheCall(AppDispatchers.io, TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
-                        // Streamed so the 16 MB limit applies while receiving.
-                        httpClient.get(url) { response ->
-                            if (!response.isSuccess) throw ToshiakiPhashHttpException(response.status)
-                            val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                            require(contentLength == null || contentLength <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) {
-                                "画像が大きすぎます"
-                            }
-                            readBoundedHttpResponseBytes(
-                                response = response, statuses = BodyStatuses.SuccessOnly,
-                                maxBytes = TOSHIAKI_PHASH_MAX_IMAGE_BYTES.toInt(),
-                                totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
-                            )
-                        }
-                    } ?: error(TOSHIAKI_MEDIA_INFO_TIMED_OUT)
-                    require(bytes.size.toLong() <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) { "画像が大きすぎます" }
-                    requireNotNull(computeCompatImagePhashFromBytes(bytes)) { "画像をデコードできませんでした" }
-                }
-                hashResult.getOrElse { failure ->
-                    if (!failure.isMissingCompatPhashImage() || (resolveMissingUrl == null && fallbackImageUrl.isNullOrBlank())) throw failure
-                    // The fallbacks are fetched after this address's lock is let go (below): each takes its own lock,
-                    // and two requests whose addresses cross waited for each other until they timed out (audit D4).
-                    return@withLock ToshiakiPhashNeedsFallback(failure)
-                }.also { phash -> rememberCompatPhash(url, phash) }
-            }
-        }.let { primary ->
-            if (primary !is ToshiakiPhashNeedsFallback) return@let primary as String
-            val failure = primary.failure
-            val phash = withTimeout(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
-                // Catalog thumbnails are JPEG even when the original is PNG/GIF. Ask the
-                // existing thread-head resolver for its actual attachment; never guess extensions.
-                val confirmed = resolveMissingUrl?.invoke()?.takeIf { it.isNotBlank() && it != url }
-                var missingFailure = failure
-                if (confirmed != null) {
-                    val result = fetchCompatImagePhash(httpClient, confirmed, cachedImageLoader = cachedImageLoader)
-                    result.getOrNull()?.let { return@withTimeout it }
-                    missingFailure = result.exceptionOrNull() ?: failure
-                    if (!missingFailure.isMissingCompatPhashImage()) throw missingFailure
-                }
-                // The thread can survive a deleted attachment. Try its thumbnail exactly
-                // once, including when the confirmed JPEG was the already-failed URL.
-                val thumbnail = fallbackImageUrl?.takeIf { it.isNotBlank() && it != url && it != confirmed }
-                    ?: throw missingFailure
-                fetchCompatImagePhash(httpClient, thumbnail, cachedImageLoader = cachedImageLoader).getOrThrow()
-            }
-            rememberCompatPhash(url, phash)
-            phash
+    if (flight === candidate) {
+        candidate.answer.invokeOnCompletion {
+            synchronized(toshiakiPhashFlights) { if (toshiakiPhashFlights[url] === candidate) toshiakiPhashFlights.remove(url) }
         }
+        val _ = candidate.answer.start() // true: it was made lazy just above
+    } else {
+        candidate.answer.cancel() // never started: nothing of it runs
+    }
+    val primary = try {
+        flight.answer.await()
     } finally {
-        // Callers commonly time out (3 s) before the request itself (8 s).
-        // A cancelled withLock would skip this bookkeeping and leak the entry.
-        withContext(NonCancellable) {
-            toshiakiPhashCacheMutex.withLock {
-                requestLock.holders -= 1
-                if (requestLock.holders <= 0 && toshiakiPhashRequestLocks[url] === requestLock) {
-                    toshiakiPhashRequestLocks.remove(url)
-                }
-            }
+        // The last caller out takes the fetch off the map at once (a new caller starts a fresh one) and stops it.
+        val nobodyWaits = synchronized(toshiakiPhashFlights) {
+            (--flight.waiters == 0).also { last -> if (last && toshiakiPhashFlights[url] === flight) toshiakiPhashFlights.remove(url) }
         }
+        if (nobodyWaits && !flight.answer.isCompleted) flight.answer.cancel()
+    }
+    primary.getOrNull()?.let { return@runSuspendCatchingPreservingCancellation it }
+    val failure = primary.exceptionOrNull() ?: error("no hash and no failure")
+    // The fallbacks are fetched by this caller with its own addresses (each a fetch of its own: two requests whose
+    // addresses cross never wait for each other, audit D4).
+    if (!failure.isMissingCompatPhashImage() || (resolveMissingUrl == null && fallbackImageUrl.isNullOrBlank())) throw failure
+    val phash = withTimeout(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
+        // Catalog thumbnails are JPEG even when the original is PNG/GIF. Ask the
+        // existing thread-head resolver for its actual attachment; never guess extensions.
+        val confirmed = resolveMissingUrl?.invoke()?.takeIf { it.isNotBlank() && it != url }
+        var missingFailure = failure
+        if (confirmed != null) {
+            val result = fetchCompatImagePhash(httpClient, confirmed, cachedImageLoader = cachedImageLoader)
+            result.getOrNull()?.let { return@withTimeout it }
+            missingFailure = result.exceptionOrNull() ?: failure
+            if (!missingFailure.isMissingCompatPhashImage()) throw missingFailure
+        }
+        // The thread can survive a deleted attachment. Try its thumbnail exactly
+        // once, including when the confirmed JPEG was the already-failed URL.
+        val thumbnail = fallbackImageUrl?.takeIf { it.isNotBlank() && it != url && it != confirmed }
+            ?: throw missingFailure
+        fetchCompatImagePhash(httpClient, thumbnail, cachedImageLoader = cachedImageLoader).getOrThrow()
+    }
+    rememberCompatPhash(url, phash)
+    phash
+}
+
+/** The hash of [url] (from the memory cache, the image cache, or a download), remembered when found; one per address. */
+private suspend fun fetchCompatImagePhashOnce(
+    httpClient: FutachaHttp,
+    url: String,
+    cachedImageLoader: coil3.ImageLoader?,
+): Result<String> {
+    toshiakiPhashFetchesRunning.incrementAndGet()
+    try {
+        return fetchCompatImagePhashOnceCounted(httpClient, url, cachedImageLoader)
+    } finally {
+        toshiakiPhashFetchesRunning.decrementAndGet()
     }
 }
 
-private class ToshiakiPhashHttpException(val statusCode: Int) : IllegalStateException("HTTP $statusCode")
+private suspend fun fetchCompatImagePhashOnceCounted(
+    httpClient: FutachaHttp,
+    url: String,
+    cachedImageLoader: coil3.ImageLoader?,
+): Result<String> {
+    toshiakiPhashCacheMutex.withLock { toshiakiPhashCache[url] }?.let { return Result.success(it) }
+    val hashResult = runSuspendCatchingPreservingCancellation hash@{
+            val cachedHash = withTimeout(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
+                readCompatCachedImageBytes(httpClient, cachedImageLoader, url, TOSHIAKI_PHASH_MAX_IMAGE_BYTES.toInt())
+                    ?.let { computeCompatImagePhashFromBytes(it) }
+            }
+            if (cachedHash != null) return@hash cachedHash
+            val bytes = withinTimeFromTheCall(AppDispatchers.io, TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
+                // Streamed so the 16 MB limit applies while receiving.
+                httpClient.get(url) { response ->
+                    if (!response.isSuccess) throw ToshiakiPhashHttpException(response.status)
+                    val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                    require(contentLength == null || contentLength <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) {
+                        "画像が大きすぎます"
+                    }
+                    readBoundedHttpResponseBytes(
+                        response = response, statuses = BodyStatuses.SuccessOnly,
+                        maxBytes = TOSHIAKI_PHASH_MAX_IMAGE_BYTES.toInt(),
+                        totalTimeoutMillis = TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS
+                    )
+                }
+            } ?: error(TOSHIAKI_MEDIA_INFO_TIMED_OUT)
+            require(bytes.size.toLong() <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) { "画像が大きすぎます" }
+            requireNotNull(computeCompatImagePhashFromBytes(bytes)) { "画像をデコードできませんでした" }
+        }
+    hashResult.getOrNull()?.let { phash -> rememberCompatPhash(url, phash) } // a failure is returned to the callers
+    return hashResult
+}
 
-/** The address itself had no picture; its fallbacks are tried after its lock is let go (audit D4). */
-private class ToshiakiPhashNeedsFallback(val failure: Throwable)
+private class ToshiakiPhashHttpException(val statusCode: Int) : IllegalStateException("HTTP $statusCode")
 
 private suspend fun rememberCompatPhash(url: String, phash: String) {
     toshiakiPhashCacheMutex.withLock {
@@ -1453,9 +1535,13 @@ private suspend fun rememberCompatPhash(url: String, phash: String) {
 private fun Throwable.isMissingCompatPhashImage(): Boolean =
     this is ToshiakiPhashHttpException && (statusCode == 404 || statusCode == 410)
 
-/** Number of in-flight per-URL hash request locks, for tests. */
-internal suspend fun toshiakiPhashRequestLockCountForTest(): Int =
-    toshiakiPhashCacheMutex.withLock { toshiakiPhashRequestLocks.size }
+private val toshiakiPhashFetchesRunning = java.util.concurrent.atomic.AtomicInteger()
+
+/** Number of hash downloads whose work is still running (stopped ones are gone), for tests. */
+internal fun toshiakiPhashFetchesRunningForTest(): Int = toshiakiPhashFetchesRunning.get()
+
+/** Number of hash fetches running now, for tests. */
+internal fun toshiakiPhashRequestLockCountForTest(): Int = synchronized(toshiakiPhashFlights) { toshiakiPhashFlights.size }
 
 internal fun formatCompatMediaByteSize(bytes: Long?): String = when {
     bytes == null -> "不明"
@@ -1473,17 +1559,23 @@ internal fun formatCompatMediaByteSize(bytes: Long?): String = when {
 internal fun toshiakiViewerKeepsScreenOn(
     isCurrentPage: Boolean,
     state: com.valoser.futacha.shared.ui.board.VideoPlayerState
-): Boolean = isCurrentPage && state == com.valoser.futacha.shared.ui.board.VideoPlayerState.Ready
+): Boolean = isCurrentPage && state.isPlaying
 
 internal const val TOSHIAKI_HIDE_NG_MEDIA_KEY = "compat.viewer.hideNgPostMedia"
 
+/** 連鎖NG：NGで隠したレスを引用するレスも隠す（このアプリの追加。最初はOFF）。 */
+internal const val TOSHIAKI_NG_CHAIN_KEY = "compat.thread.ngChain"
+
+internal fun toshiakiNgChainEnabled(preferences: Map<String, String>): Boolean = preferences[TOSHIAKI_NG_CHAIN_KEY] == "ON"
+
 internal const val TOSHIAKI_DRAWER_RETURN_AT_BOTTOM_KEY = "compat.control.drawerReturnAtBottom"
 
+/** [posts] without those the rules other than the picture ones hide; the picture rules and 連鎖NG are [collectToshiakiShownMedia]'s. */
 internal suspend fun filterCompatNgMediaPosts(
     posts: List<com.valoser.futacha.shared.classic.ClassicPostSnapshot>,
     enabled: Boolean,
     rules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
-    tab: com.valoser.futacha.shared.classic.ClassicTab
+    tab: com.valoser.futacha.shared.classic.ClassicTab,
 ): List<com.valoser.futacha.shared.classic.ClassicPostSnapshot> {
     if (!enabled || rules.isEmpty()) return posts
     val postRules = rules.filterNot {

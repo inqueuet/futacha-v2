@@ -77,6 +77,9 @@ class TextCutTest {
         }
         // Never a part of what was typed, at a character's edge or not.
         assertEquals("ab", fieldEdit("ab", "ab😀", 3))
+        // A text kept whole past the limit can be made shorter, never longer.
+        assertEquals("pppp", fieldEdit("ppppp", "pppp", 3))
+        assertEquals("ppppp", fieldEdit("ppppp", "pppppp", 3))
         assertEquals("ab😀", searchWordEdit("ab😀c", 4))
         assertEquals("ab", searchWordEdit("ab😀", 3))
     }

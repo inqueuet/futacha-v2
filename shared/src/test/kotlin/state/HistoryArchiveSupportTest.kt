@@ -158,6 +158,21 @@ class HistoryArchiveSupportTest {
         )
     }
 
+    /** The store's own limit dropped the person's oldest rows, and their auto-saves, for the imported ones. */
+    @Test
+    fun anImportNeverPushesOutTheRowsAlreadyThere() {
+        val own = (1..5).map { historyEntry("$it", visited = it.toLong()) }
+        val imported = (11..13).map { historyEntry("$it", visited = 1_000L + it) } + historyEntry("1", visited = 2_000L)
+        for (limit in 4..9) {
+            val merged = resolveHistoryArchiveImportMergeEntries(own, imported, limit)
+            val room = (limit - own.size).coerceIn(0, 3)
+            assertEquals(own.map { it.threadId }, merged.updatedHistory.take(5).map { it.threadId }, "limit $limit")
+            assertEquals(listOf("13", "12", "11").take(room), merged.updatedHistory.drop(5).map { it.threadId }, "limit $limit")
+            assertEquals(room, merged.addedCount, "limit $limit")
+            assertEquals(3 - room, merged.leftOutByLimitCount, "limit $limit")
+        }
+    }
+
     @Test
     fun historyArchiveManifest_roundTripsVersionedEntries() {
         val json = Json { ignoreUnknownKeys = true }

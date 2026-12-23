@@ -1,10 +1,14 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.ui.board.VideoPlaybackOptions
+import com.valoser.futacha.shared.ui.board.LocalVideoPlaybackOptions
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.media3.common.Player
+import com.valoser.futacha.shared.testing.letTimePass
 import android.net.Uri
 import android.system.Os
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -94,38 +98,59 @@ class FutaberVideoPlayerAndroidTest {
         assertTrue(stopped)
     }
 
+    /** The sample plays over and over (its end would keep the controls), so they hide by themselves and a tap brings them back. */
     @Test
-    fun aVideoThatPlaysKeepsItsControlsUsableWhetherTheyHidAfterStartingOrStayedAfterTheClipEnded() {
+    fun aVideoThatPlaysHidesItsControlsAndATapBringsThemBack() {
         val file = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "futaber-play-${System.nanoTime()}.webm")
         file.writeBytes(VideoPlaybackFixtures.webm())
         try {
             var stopped = false
             rule.setContent {
                 FutaberTheme(FutaberThemeMode.Light) {
-                    FutaberVideoPlayer(
-                        videoUrl = Uri.fromFile(file).toString(), posterUrl = null, active = true,
-                        onStop = { stopped = true }, onOpenExternal = {}
-                    )
+                    CompositionLocalProvider(LocalVideoPlaybackOptions provides VideoPlaybackOptions(loop = true)) {
+                        FutaberVideoPlayer(
+                            videoUrl = Uri.fromFile(file).toString(), posterUrl = null, active = true,
+                            onStop = { stopped = true }, onOpenExternal = {}
+                        )
+                    }
                 }
             }
-            // 読み込みが終わるとスピナーは消える（デコードできない環境では、ここで飛ばす）。
-            val started = runCatching {
-                rule.waitUntil(20_000) { rule.onAllNodesWithTag("futaber-video-spinner").fetchSemanticsNodes().isEmpty() }
-            }.isSuccess
-            org.junit.Assume.assumeTrue("The emulator could not decode the sample video", started)
-            rule.onNodeWithTag("futaber-video-player").assertIsDisplayed()
-            // 再生中ならコントロールは数秒で隠れ、タップで戻る。短い素材が終わった後は、そのまま残る。どちらでも停止が押せる。
-            rule.waitForIdle()
-            if (rule.onAllNodesWithTag("futaber-video-panel").fetchSemanticsNodes().isEmpty()) {
-                rule.onNodeWithTag("futaber-video-player").performClick()
-            }
-            rule.waitUntil(10_000) { rule.onAllNodesWithTag("futaber-video-panel").fetchSemanticsNodes().isNotEmpty() }
+            val player = awaitReadyPlayer()
+            // Stopped, the controls stay however long it takes.
+            rule.letTimePass(6_000)
+            rule.onNodeWithTag("futaber-video-panel").assertIsDisplayed()
+            rule.onNodeWithTag("futaber-video-mute").performClick()
+            rule.runOnIdle { player.play() }
+            rule.waitUntil(10_000) { rule.runOnUiThread { player.isPlaying } }
+            rule.waitUntil(20_000) { rule.onAllNodesWithTag("futaber-video-panel").fetchSemanticsNodes().isEmpty() }
+            assertNoVideoError()
+            assertTrue("still playing", rule.runOnUiThread { player.isPlaying })
+            rule.onNodeWithTag("futaber-video-player").performClick()
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag("futaber-video-panel").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithTag("futaber-video-stop").performClick()
             assertTrue(stopped)
         } finally {
             file.delete()
         }
     }
+
+    private fun player(): Player? = rule.runOnUiThread {
+        rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content).findMedia3PlayerView()
+            ?.let(::media3PlayerFromView) as Player?
+    }
+
+    /** The player with the sample read and ready. A sample this device cannot play fails the test: it then checked nothing. */
+    private fun awaitReadyPlayer(): Player {
+        rule.waitUntil(20_000) {
+            assertNoVideoError()
+            player()?.let { player -> rule.runOnUiThread { player.playbackState == Player.STATE_READY } } == true
+        }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("futaber-video-spinner").fetchSemanticsNodes().isEmpty() }
+        return checkNotNull(player())
+    }
+
+    private fun assertNoVideoError() =
+        assertTrue("the sample video failed", rule.onAllNodesWithTag("futaber-video-error").fetchSemanticsNodes().isEmpty())
 
     @Test
     fun aVideoOpensStoppedAndDoesNotStartPlayingOnItsOwn() {
@@ -140,22 +165,12 @@ class FutaberVideoPlayerAndroidTest {
                     )
                 }
             }
-            rule.waitUntil(20_000) {
-                rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content).findMedia3PlayerView()
-                    ?.let(::media3PlayerFromView) != null
-            }
-            val started = runCatching {
-                rule.waitUntil(20_000) { rule.onAllNodesWithTag("futaber-video-spinner").fetchSemanticsNodes().isEmpty() }
-            }.isSuccess
-            org.junit.Assume.assumeTrue("The emulator could not decode the sample video", started)
+            val player = awaitReadyPlayer()
             // 読み込みが済んでも、再生は始まらない（押して初めて再生する）。
-            Thread.sleep(1_500)
+            rule.letTimePass(1_500)
             rule.runOnIdle {
-                val player = requireNotNull(
-                    media3PlayerFromView(requireNotNull(rule.activity.findViewById<android.view.ViewGroup>(android.R.id.content).findMedia3PlayerView()))
-                )
-                assertEquals(false, player.javaClass.getMethod("getPlayWhenReady").invoke(player))
-                assertEquals(false, player.javaClass.getMethod("isPlaying").invoke(player))
+                assertEquals(false, player.playWhenReady)
+                assertEquals(false, player.isPlaying)
             }
         } finally {
             file.delete()

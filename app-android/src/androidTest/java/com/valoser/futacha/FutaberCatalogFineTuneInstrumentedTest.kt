@@ -1,7 +1,8 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
@@ -182,6 +183,9 @@ class FutaberCatalogFineTuneInstrumentedTest {
 
     // ---- the auto-saved copy of a viewed thread ----
 
+    /** The first save waits [THREAD_AUTO_SAVE_INITIAL_SETTLE_DELAY_MS] after the page is ready, then fetches and writes. */
+    private val FIRST_AUTO_SAVE_MILLIS = com.valoser.futacha.shared.ui.board.thread.THREAD_AUTO_SAVE_INITIAL_SETTLE_DELAY_MS + 30_000
+
     private fun openFirstThread(): String {
         waitForTag("futaber-catalog-item")
         rule.onAllNodesWithTag("futaber-catalog-item")[0].performClick()
@@ -193,8 +197,8 @@ class FutaberCatalogFineTuneInstrumentedTest {
     @Test fun withTheExtensionTheOpenedThreadIsAutoSavedAndItsHistoryRowMarked() {
         host(mapOf("compat.futaber.ext.autoSaveView" to "ON"))
         val threadId = openFirstThread()
-        // The first save waits some 30 seconds after the page is ready (as in ふたちゃ), then writes the index.
-        rule.waitUntil(150_000) { runBlocking { ownAutoSaves() }.any { it.threadId == threadId } }
+        // The same wait as in the test with the extension off: it is long enough for a save, so nothing saved there means off.
+        rule.letTimePass(FIRST_AUTO_SAVE_MILLIS)
         val saved = runBlocking { ownAutoSaves() }
         assertEquals(saved.toString(), 1, saved.size)
         assertEquals(threadId, saved.single().threadId)
@@ -206,12 +210,7 @@ class FutaberCatalogFineTuneInstrumentedTest {
     @Test fun withTheExtensionOffNothingIsAutoSaved() {
         host(emptyMap())
         val threadId = openFirstThread()
-        // Longer than the first save waits with the extension on.
-        val until = System.currentTimeMillis() + 45_000
-        while (System.currentTimeMillis() < until) {
-            rule.waitForIdle()
-            Thread.sleep(1_000)
-        }
+        rule.letTimePass(FIRST_AUTO_SAVE_MILLIS)
         assertTrue(runBlocking { ownAutoSaves() }.isEmpty())
         assertTrue(runBlocking { appState.history.first() }.first { it.boardId == B9_BOARD_ID && it.threadId == threadId }.hasAutoSave.not())
     }

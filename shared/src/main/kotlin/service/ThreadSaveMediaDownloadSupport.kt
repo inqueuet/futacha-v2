@@ -36,7 +36,9 @@ internal data class ThreadSaveMediaDownloadAccumulator(
     var totalSizeBytes: Long = 0L,
     var downloadFailureCount: Int = 0,
     // Failures because the server no longer has the file (404/410), as with a fallen thread.
-    var goneFailureCount: Int = 0
+    var goneFailureCount: Int = 0,
+    /** Files in a row the destination did not take (one that was stored, or failed for another reason, ends the row). */
+    var destinationFailuresInARow: Int = 0
 )
 
 internal suspend fun executeThreadSaveMediaBatch(
@@ -73,6 +75,7 @@ internal fun applyThreadSaveMediaBatchResults(
 
         result
             .onSuccess { fileInfo ->
+                accumulator.destinationFailuresInARow = 0
                 accumulator.totalSizeBytes += fileInfo.byteSize
                 enforceBudget(accumulator.totalSizeBytes)
                 val mediaKey = buildThreadSaveMediaDownloadKey(
@@ -100,6 +103,14 @@ internal fun applyThreadSaveMediaBatchResults(
             }
             .onFailure { error ->
                 accumulator.downloadFailureCount += 1
+                // A full or lost destination takes none of the rest either: the save stops instead of fetching them all.
+                // One picture alone (a name the place refuses, one slow write) still only counts as failed.
+                if (error is ThreadSaveMediaWriteFailure) {
+                    accumulator.destinationFailuresInARow += 1
+                    if (accumulator.destinationFailuresInARow >= MAX_DESTINATION_FAILURES_IN_A_ROW) {
+                        throw MediaSaveDestinationException(error)
+                    }
+                } else accumulator.destinationFailuresInARow = 0
                 if ((error as? ThreadSaveMediaDownloadFailure)?.httpStatus in setOf(404, 410)) accumulator.goneFailureCount += 1
                 Logger.e(
                     logTag,
@@ -109,6 +120,8 @@ internal fun applyThreadSaveMediaBatchResults(
             }
     }
 }
+
+internal const val MAX_DESTINATION_FAILURES_IN_A_ROW = 3
 
 private suspend fun retryThreadSaveMediaDownload(
     mediaItem: ThreadSaveScheduledMediaItem,

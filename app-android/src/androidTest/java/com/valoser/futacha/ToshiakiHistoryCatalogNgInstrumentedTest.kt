@@ -122,7 +122,7 @@ class ToshiakiHistoryCatalogNgInstrumentedTest {
                         repository = null,
                         stateStore = if (withStateStore) sharedStore else null,
                         fileSystem = files,
-                        historyRefresher = app.historyRefresher,
+                        historyRefresher = kotlinx.coroutines.runBlocking { app.awaitHistoryRefresherOrNull() },
                         initialThreadDeepLink = initialThreadDeepLink,
                         onExitApplication = {}
                     )

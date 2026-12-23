@@ -4,7 +4,10 @@ import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandOutcome
 import com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.AiBoardSelector
+import com.valoser.futacha.shared.ai.boardSelector
+import com.valoser.futacha.shared.ai.AiConfirmTargetKind
+import com.valoser.futacha.shared.ai.confirmTargetKind
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.buildFutachaAiConfirmationMessage
@@ -20,6 +23,8 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
+import com.valoser.futacha.shared.network.RowsOfBoard
+import com.valoser.futacha.shared.network.registeredBoardOf
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.service.HistoryRefresher
 import com.valoser.futacha.shared.state.AppStateStore
@@ -31,7 +36,9 @@ import com.valoser.futacha.shared.site.canonicalizeBoardUrl
 import com.valoser.futacha.shared.ui.board.boards.buildAddBoardValidationState
 import com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary
 import com.valoser.futacha.shared.ui.board.ALPHA_AI_POST_FILTER_ENABLED
-import kotlinx.coroutines.flow.first
+import com.valoser.futacha.shared.ai.AiNamedBoard
+import com.valoser.futacha.shared.ai.namedBoard
+import com.valoser.futacha.shared.ai.orShown
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -47,7 +54,7 @@ internal data class FutachaAiRouterInputs(
     val boards: List<BoardSummary>,
     val history: List<ThreadHistoryEntry>,
     val navigationState: FutachaNavigationState,
-    val updateNavigationState: (FutachaNavigationState) -> Unit,
+    val updateNavigationState: FutachaAiScreenMover,
     val historyRefresher: HistoryRefresher?,
     val savedThreadRepository: SavedThreadRepository?,
     val autoSavedThreadRepository: SavedThreadRepository?,
@@ -64,14 +71,53 @@ internal data class FutachaAiRouterInputs(
     val appLock: FutachaAppLockHolder? = null
 )
 
+/** What an AI command's move of the screen came to. */
+internal enum class FutachaAiMove { Made, Refused }
+
+/**
+ * Moves the screen for an AI command. It refuses when the person made a later move while the command ran
+ * ([ScreenMoves.showIfLatest]); the command then stops and says so ([moveTo]). The refusal was dropped: the command said
+ * it opened what it did not, and handed its work to the screen the person had gone to.
+ */
+internal fun interface FutachaAiScreenMover {
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    operator fun invoke(next: FutachaNavigationState): FutachaAiMove
+}
+
+/** The mover of one AI command: it shows a move through [show] only while [move] is still the latest move. */
+internal fun ScreenMoves.aiMover(move: ScreenMove, show: (FutachaNavigationState) -> Unit): FutachaAiScreenMover =
+    FutachaAiScreenMover { next -> if (showIfLatest(move) { show(next) }) FutachaAiMove.Made else FutachaAiMove.Refused }
+
+internal const val AI_MOVE_REFUSED_MESSAGE = "別の画面に移ったので、AIの操作を取りやめました"
+
+/** Moves the screen to [next]: null when it moved, else the outcome that tells the person the command stopped. */
+@com.valoser.futacha.shared.util.OutcomeOfARequest
+private fun FutachaAiRouterInputs.moveTo(next: FutachaNavigationState): FutachaAiCommandOutcome.Failed? =
+    when (updateNavigationState(next)) {
+        FutachaAiMove.Made -> null
+        FutachaAiMove.Refused -> FutachaAiCommandOutcome.Failed(AI_MOVE_REFUSED_MESSAGE)
+    }
+
 internal const val MIX_AI_REFUSED_MESSAGE = "まとめカタログ表示中はAIコマンドを実行できません。板一覧を開いてください"
 
 @OptIn(ExperimentalTime::class)
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun executeFutachaAiCommand(
     command: FutachaAiCommand,
     inputs: FutachaAiRouterInputs,
-    confirmed: Boolean = false
+    /** The confirmation the person said OK to (null: not asked yet). A delete goes on only on its target. */
+    confirmedBy: FutachaAiConfirmationRequest? = null
 ): FutachaAiCommandOutcome {
+    if (confirmedBy != null && confirmedBy.command != command) {
+        return FutachaAiCommandOutcome.Failed(AI_DELETE_TARGET_CHANGED_MESSAGE)
+    }
+    // Goes on only on what the question showed: a screen moved meanwhile would have it act on what is open now. A delete
+    // checks its one row itself (AiDeleteTarget).
+    if (confirmedBy != null && command.action.confirmTargetKind() != AiConfirmTargetKind.DeleteOne &&
+        confirmedBy.target != futachaAiConfirmTarget(command, inputs)
+    ) {
+        return FutachaAiCommandOutcome.Failed(AI_DELETE_TARGET_CHANGED_MESSAGE)
+    }
     if (!inputs.isAppUnlocked || inputs.appLock?.isUnlocked == false) {
         return FutachaAiCommandOutcome.Failed("起動ロックを解除してください")
     }
@@ -85,39 +131,38 @@ internal suspend fun executeFutachaAiCommand(
         return FutachaAiCommandOutcome.Failed(MIX_AI_REFUSED_MESSAGE)
     }
 
-    if (command.requiresConfirmation() && !confirmed) {
-        return FutachaAiCommandOutcome.NeedsConfirmation(
-            buildFutachaAiConfirmationRequest(command, inputs)
-        )
+    if (command.requiresConfirmation() && confirmedBy == null) {
+        // A delete that cannot name one target is refused before anything is asked.
+        return askFutachaAiConfirmation(command, inputs)
     }
 
     return when (command.action) {
         FutachaAiAction.OpenBoardList -> {
-            inputs.updateNavigationState(FutachaNavigationState())
+            inputs.moveTo(FutachaNavigationState())?.let { return it }
             FutachaAiCommandOutcome.Completed("板一覧を開きました")
         }
         FutachaAiAction.OpenBoard,
         FutachaAiAction.SearchAndOpenBoard -> {
             val board = resolveAiBoard(command, inputs) ?: return missingBoardOutcome(command)
-            inputs.updateNavigationState(selectFutachaBoard(inputs.navigationState, board.id))
+            inputs.moveTo(selectFutachaBoard(inputs.navigationState, board.id))?.let { return it }
             FutachaAiCommandOutcome.Completed("${board.name} を開きました")
         }
         FutachaAiAction.RefreshCurrentBoard,
         FutachaAiAction.RefreshCatalog -> {
-            val board = currentOrRequestedBoard(command, inputs) ?: return missingBoardOutcome(command)
-            inputs.updateNavigationState(selectFutachaBoard(inputs.navigationState, board.id))
+            val board = resolveAiBoard(command, inputs) ?: return missingBoardOutcome(command)
+            inputs.moveTo(selectFutachaBoard(inputs.navigationState, board.id))?.let { return it }
             FutachaAiCommandOutcome.NeedsForeground("${board.name} のカタログを更新します")
         }
         FutachaAiAction.OpenHistoryDrawer -> {
             if (inputs.navigationState.isSavedThreadsVisible) {
-                inputs.updateNavigationState(FutachaNavigationState())
+                inputs.moveTo(FutachaNavigationState())?.let { return it }
             }
             FutachaAiCommandOutcome.NeedsForeground("履歴ドロワーを開きます")
         }
         FutachaAiAction.RefreshHistory -> {
             val refresher = inputs.historyRefresher
                 ?: return FutachaAiCommandOutcome.Failed("履歴更新サービスを利用できません")
-            withTimeoutOrNull(AI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+            val refreshed = withTimeoutOrNull(AI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                 refresher.refresh(
                     boardsSnapshot = inputs.boards,
                     historySnapshot = inputs.history,
@@ -125,9 +170,10 @@ internal suspend fun executeFutachaAiCommand(
                     maxThreadsPerRun = AI_HISTORY_REFRESH_MAX_THREADS,
                     maxAutoSavesPerRun = AI_HISTORY_REFRESH_MAX_AUTO_SAVES
                 )
-                true
             } ?: return FutachaAiCommandOutcome.Failed("履歴更新がタイムアウトしました。更新対象を絞って再試行してください")
-            FutachaAiCommandOutcome.Completed("履歴を更新しました")
+            FutachaAiCommandOutcome.Completed(
+                historyRefreshPartlyFailedMessage(refreshed)
+            )
         }
         FutachaAiAction.OpenThread,
         FutachaAiAction.OpenThreadFromUrl,
@@ -136,9 +182,10 @@ internal suspend fun executeFutachaAiCommand(
             if (!isAiThreadUrlAllowed(command, inputs)) {
                 return FutachaAiCommandOutcome.Failed(AI_UNTRUSTED_THREAD_URL_MESSAGE)
             }
+            aiThreadUrlBoardRefusal(command, inputs)?.let { return FutachaAiCommandOutcome.Failed(it) }
             val target = resolveAiThreadSelection(command, inputs)
                 ?: return FutachaAiCommandOutcome.Failed("対象スレを特定できませんでした")
-            inputs.updateNavigationState(applyFutachaThreadSelection(inputs.navigationState, target))
+            inputs.moveTo(applyFutachaThreadSelection(inputs.navigationState, target))?.let { return it }
             val suffix = when (command.action) {
                 FutachaAiAction.SearchThread -> "スレ内検索を開始します"
                 FutachaAiAction.SaveThread -> "スレ保存を開始します"
@@ -167,17 +214,12 @@ internal suspend fun executeFutachaAiCommand(
             if (!isAiThreadUrlAllowed(command, inputs)) {
                 return FutachaAiCommandOutcome.Failed(AI_UNTRUSTED_THREAD_URL_MESSAGE)
             }
-            val current = resolveCurrentThreadSelection(inputs)
-            val target = if (command.hasExplicitThreadTarget()) {
-                resolveAiThreadSelection(command, inputs)
-                    ?.let { requested -> current?.takeIf { it.isSameThreadAs(requested) } ?: requested }
-                    ?: return FutachaAiCommandOutcome.Failed("対象スレを特定できませんでした")
-            } else {
-                current
-                    ?: resolveAiThreadSelection(command, inputs)
-                    ?: return FutachaAiCommandOutcome.Failed("先に対象スレを開いてください")
-            }
-            inputs.updateNavigationState(applyFutachaThreadSelection(inputs.navigationState, target))
+            aiThreadUrlBoardRefusal(command, inputs)?.let { return FutachaAiCommandOutcome.Failed(it) }
+            val target = futachaAiThreadInPlace(command, inputs)
+                ?: return FutachaAiCommandOutcome.Failed(
+                    if (command.hasExplicitThreadTarget()) "対象スレを特定できませんでした" else "先に対象スレを開いてください"
+                )
+            inputs.moveTo(applyFutachaThreadSelection(inputs.navigationState, target))?.let { return it }
             FutachaAiCommandOutcome.NeedsForeground("${target.threadId} を開きました。${command.action.label} を実行します。")
         }
         FutachaAiAction.ScrollCatalogToTop,
@@ -189,8 +231,8 @@ internal suspend fun executeFutachaAiCommand(
         FutachaAiAction.OpenWatchWords,
         FutachaAiAction.OpenBoardExternally,
         FutachaAiAction.DraftThread -> {
-            val board = currentOrRequestedBoard(command, inputs) ?: return missingBoardOutcome(command)
-            inputs.updateNavigationState(selectFutachaBoard(inputs.navigationState, board.id))
+            val board = resolveAiBoard(command, inputs) ?: return missingBoardOutcome(command)
+            inputs.moveTo(selectFutachaBoard(inputs.navigationState, board.id))?.let { return it }
             val suffix = if (command.action == FutachaAiAction.SearchCatalog) {
                 command.searchQueryParameter()
                     ?.takeIf { it.isNotBlank() }
@@ -205,7 +247,7 @@ internal suspend fun executeFutachaAiCommand(
             if (inputs.savedThreadRepository == null) {
                 return FutachaAiCommandOutcome.Failed("保存済みスレ一覧を利用できません")
             }
-            inputs.updateNavigationState(inputs.navigationState.copy(selectedBoardId = null, selectedThreadId = null, isSavedThreadsVisible = true))
+            inputs.moveTo(inputs.navigationState.copy(selectedBoardId = null, selectedThreadId = null, isSavedThreadsVisible = true))?.let { return it }
             FutachaAiCommandOutcome.Completed("保存済みスレ一覧を開きました")
         }
         FutachaAiAction.OpenGlobalSettings,
@@ -220,7 +262,7 @@ internal suspend fun executeFutachaAiCommand(
             if (command.action == FutachaAiAction.OpenCookieManagement &&
                 inputs.navigationState.isSavedThreadsVisible
             ) {
-                inputs.updateNavigationState(FutachaNavigationState())
+                inputs.moveTo(FutachaNavigationState())?.let { return it }
             }
             FutachaAiCommandOutcome.Completed(
                 when (command.action) {
@@ -231,92 +273,96 @@ internal suspend fun executeFutachaAiCommand(
             )
         }
         FutachaAiAction.EnablePrivacyFilter -> {
-            inputs.stateStore.setPrivacyFilterEnabled(true)
-            FutachaAiCommandOutcome.Completed("プライバシーフィルタをONにしました")
+            aiSettingOutcome(inputs.stateStore.setPrivacyFilterEnabled(true), "プライバシーフィルタをONにしました")
         }
         FutachaAiAction.DisablePrivacyFilter -> {
-            inputs.stateStore.setPrivacyFilterEnabled(false)
-            FutachaAiCommandOutcome.Completed("プライバシーフィルタをOFFにしました")
+            aiSettingOutcome(inputs.stateStore.setPrivacyFilterEnabled(false), "プライバシーフィルタをOFFにしました")
         }
         FutachaAiAction.EnableBackgroundRefresh -> {
-            inputs.stateStore.setBackgroundRefreshEnabled(true)
-            FutachaAiCommandOutcome.Completed("バックグラウンド更新をONにしました")
+            aiSettingOutcome(inputs.stateStore.setBackgroundRefreshEnabled(true), "バックグラウンド更新をONにしました")
         }
         FutachaAiAction.DisableBackgroundRefresh -> {
-            inputs.stateStore.setBackgroundRefreshEnabled(false)
-            FutachaAiCommandOutcome.Completed("バックグラウンド更新をOFFにしました")
+            aiSettingOutcome(inputs.stateStore.setBackgroundRefreshEnabled(false), "バックグラウンド更新をOFFにしました")
         }
         FutachaAiAction.EnableThreadSummaryMode -> {
-            inputs.stateStore.setThreadSummaryModeEnabled(true)
-            FutachaAiCommandOutcome.Completed("スレ要約モードをONにしました")
+            aiSettingOutcome(inputs.stateStore.setThreadSummaryModeEnabled(true), "スレ要約モードをONにしました")
         }
         FutachaAiAction.DisableThreadSummaryMode -> {
-            inputs.stateStore.setThreadSummaryModeEnabled(false)
-            FutachaAiCommandOutcome.Completed("スレ要約モードをOFFにしました")
+            aiSettingOutcome(inputs.stateStore.setThreadSummaryModeEnabled(false), "スレ要約モードをOFFにしました")
         }
         FutachaAiAction.EnableAiPostFilter -> {
             if (!ALPHA_AI_POST_FILTER_ENABLED) {
                 return FutachaAiCommandOutcome.Failed("荒らし非表示（アルファ版）は現在有効化できません")
             }
-            inputs.stateStore.setAiPostFilterEnabled(true)
-            FutachaAiCommandOutcome.Completed("荒らし非表示をONにしました")
+            aiSettingOutcome(inputs.stateStore.setAiPostFilterEnabled(true), "荒らし非表示をONにしました")
         }
         FutachaAiAction.DisableAiPostFilter -> {
-            inputs.stateStore.setAiPostFilterEnabled(false)
-            FutachaAiCommandOutcome.Completed("荒らし非表示をOFFにしました")
+            aiSettingOutcome(inputs.stateStore.setAiPostFilterEnabled(false), "荒らし非表示をOFFにしました")
         }
         FutachaAiAction.SetCatalogMode -> {
-            val board = currentOrRequestedBoard(command, inputs) ?: return missingBoardOutcome(command)
+            val board = resolveAiBoard(command, inputs) ?: return missingBoardOutcome(command)
             val mode = resolveCatalogMode(command)
                 ?: return FutachaAiCommandOutcome.Failed("カタログモードを特定できませんでした")
             // Under the board's shared key, as the catalog screen writes it (D-B1).
-            boardSettingKeys(board)?.let { keys -> inputs.stateStore.setCatalogMode(keys, mode) }
-            inputs.updateNavigationState(selectFutachaBoard(inputs.navigationState, board.id))
-            FutachaAiCommandOutcome.Completed("${board.name} のカタログモードを ${mode.label} にしました")
+            val saved = boardSettingKeys(board)?.let { keys -> inputs.stateStore.setCatalogMode(keys, mode) } ?: false
+            // Done already (stored or deleted): a refused move leaves the screen where the person went, and the result stands.
+            when (inputs.updateNavigationState(selectFutachaBoard(inputs.navigationState, board.id))) { FutachaAiMove.Made, FutachaAiMove.Refused -> Unit }
+            aiSettingOutcome(saved, "${board.name} のカタログモードを ${mode.label} にしました")
         }
         FutachaAiAction.AddWatchWord -> {
             val word = command.wordParameter()
                 ?: return FutachaAiCommandOutcome.Failed("追加する監視ワードがありません")
-            inputs.stateStore.updateWatchWords { it.appendDistinct(word) }
-            // A board with its own watch words gets it too.
-            currentOrRequestedBoard(command, inputs)?.let(::boardSettingKeys)?.let { boardKeys ->
-                inputs.stateStore.updateOwnBoardWatchWords(boardKeys) { it.appendDistinct(word) }
+            // A board no one has fails before anything is written (it added the word to the board on screen).
+            val ownBoard = when (val named = aiNamedBoard(command, inputs)) {
+                is AiNamedBoard.Named -> named.board
+                is AiNamedBoard.Unknown -> return missingBoardOutcome(command)
+                AiNamedBoard.None -> shownAiBoard(inputs)
             }
-            FutachaAiCommandOutcome.Completed("監視ワードに「$word」を追加しました")
+            // Told as the writes went: it said 追加しました also when a write was refused or failed.
+            val global = inputs.stateStore.updateWatchWords { it.appendDistinct(word) }
+            // A board with its own watch words gets it too.
+            val own = ownBoard?.let(::boardSettingKeys)?.let { boardKeys ->
+                inputs.stateStore.updateOwnBoardWatchWords(boardKeys) { it.appendDistinct(word) }
+            } ?: com.valoser.futacha.shared.state.WordListEdit.SAVED
+            val failed = listOf(global, own).firstOrNull { it != com.valoser.futacha.shared.state.WordListEdit.SAVED }
+            if (failed == null) FutachaAiCommandOutcome.Completed("監視ワードに「$word」を追加しました")
+            else FutachaAiCommandOutcome.Failed(failed.message(""))
         }
         FutachaAiAction.AddNgWord -> {
             val word = command.wordParameter()
                 ?: return FutachaAiCommandOutcome.Failed("追加するNGワードがありません")
-            inputs.stateStore.updateNgWords { it.appendDistinct(word) }
-            FutachaAiCommandOutcome.Completed("NGワードに「$word」を追加しました")
+            when (val saved = inputs.stateStore.updateNgWords { it.appendDistinct(word) }) {
+                com.valoser.futacha.shared.state.WordListEdit.SAVED -> FutachaAiCommandOutcome.Completed("NGワードに「$word」を追加しました")
+                com.valoser.futacha.shared.state.WordListEdit.UNREADABLE, com.valoser.futacha.shared.state.WordListEdit.NOT_SAVED -> FutachaAiCommandOutcome.Failed(saved.message(""))
+            }
         }
         FutachaAiAction.AddNgHeader -> {
             val header = command.parameter("header") ?: command.wordParameter()
                 ?: return FutachaAiCommandOutcome.Failed("追加するNGヘッダーがありません")
-            inputs.stateStore.updateNgHeaders { it.appendDistinct(header) }
-            FutachaAiCommandOutcome.Completed("NGヘッダーに「$header」を追加しました")
+            when (val saved = inputs.stateStore.updateNgHeaders { it.appendDistinct(header) }) {
+                com.valoser.futacha.shared.state.WordListEdit.SAVED -> FutachaAiCommandOutcome.Completed("NGヘッダーに「$header」を追加しました")
+                com.valoser.futacha.shared.state.WordListEdit.UNREADABLE, com.valoser.futacha.shared.state.WordListEdit.NOT_SAVED -> FutachaAiCommandOutcome.Failed(saved.message(""))
+            }
         }
         FutachaAiAction.DeleteHistoryEntry -> {
-            when (val target = resolveHistoryEntryForDeletion(command, inputs)) {
-                FutachaHistoryEntryResolveResult.Ambiguous -> {
-                    FutachaAiCommandOutcome.Failed("同じ条件の履歴が複数あります。板も指定してください")
-                }
-                FutachaHistoryEntryResolveResult.Missing -> {
-                    FutachaAiCommandOutcome.Failed("削除する履歴を特定できませんでした")
-                }
-                is FutachaHistoryEntryResolveResult.Found -> {
+            when (val target = futachaHistoryToDelete(command, inputs).confirmedBy(confirmedBy)) {
+                is AiDeletePick.Refused -> FutachaAiCommandOutcome.Failed(target.message)
+                is AiDeletePick.Found -> when (
                     dismissHistoryEntry(
                         stateStore = inputs.stateStore,
                         autoSavedThreadRepository = inputs.autoSavedThreadRepository,
                         importedHistoryRepository = inputs.importedHistoryRepository,
                         compatibilityStore = inputs.compatibilityStore,
-                        entry = target.entry
+                        entry = target.row
                     )
-                    FutachaAiCommandOutcome.Completed("履歴から ${target.entry.threadId} を削除しました")
+                ) {
+                    HistoryDeletion.Done -> FutachaAiCommandOutcome.Completed("履歴から ${target.row.threadId} を削除しました")
+                    HistoryDeletion.NotWritten -> FutachaAiCommandOutcome.Failed(HISTORY_DELETION_NOT_WRITTEN_MESSAGE)
+                    is HistoryDeletion.SavedCopiesLeft -> FutachaAiCommandOutcome.Failed(HISTORY_DELETION_COPIES_LEFT_MESSAGE)
                 }
             }
         }
-        FutachaAiAction.ClearHistory -> {
+        FutachaAiAction.ClearHistory -> when (
             clearHistory(
                 stateStore = inputs.stateStore,
                 autoSavedThreadRepository = inputs.autoSavedThreadRepository,
@@ -326,26 +372,24 @@ internal suspend fun executeFutachaAiCommand(
                     inputs.historyRefresher?.clearSkippedThreads()
                 }
             )
-            FutachaAiCommandOutcome.Completed("履歴を全削除しました")
+        ) {
+            HistoryDeletion.Done -> FutachaAiCommandOutcome.Completed("履歴を全削除しました")
+            HistoryDeletion.NotWritten -> FutachaAiCommandOutcome.Failed(HISTORY_DELETION_NOT_WRITTEN_MESSAGE)
+            is HistoryDeletion.SavedCopiesLeft -> FutachaAiCommandOutcome.Failed(HISTORY_DELETION_COPIES_LEFT_MESSAGE)
         }
         FutachaAiAction.DeleteSavedThread -> {
             val repository = inputs.savedThreadRepository
                 ?: return FutachaAiCommandOutcome.Failed("保存済みスレのリポジトリを利用できません")
-            when (val target = resolveSavedThreadSelection(command, inputs, repository)) {
-                FutachaSavedThreadResolveResult.Ambiguous -> {
-                    FutachaAiCommandOutcome.Failed("同じ条件の保存済みスレが複数あります。板も指定してください")
-                }
-                FutachaSavedThreadResolveResult.Missing -> {
-                    FutachaAiCommandOutcome.Failed("削除する保存済みスレを特定できませんでした")
-                }
-                is FutachaSavedThreadResolveResult.Found -> {
-                    repository.deleteThread(target.thread.threadId, target.thread.boardId)
+            when (val target = futachaSavedThreadToDelete(command, inputs, repository).confirmedBy(confirmedBy)) {
+                is AiDeletePick.Refused -> FutachaAiCommandOutcome.Failed(target.message)
+                is AiDeletePick.Found -> {
+                    repository.deleteThread(target.row.threadId, target.row.boardId)
                         .getOrElse { error ->
                             return FutachaAiCommandOutcome.Failed(
-                                "保存済みスレ ${target.thread.threadId} を削除できませんでした: ${error.toAiErrorText()}"
+                                "保存済みスレ ${target.row.threadId} を削除できませんでした: ${error.toAiErrorText()}"
                             )
                         }
-                    FutachaAiCommandOutcome.Completed("保存済みスレ ${target.thread.threadId} を削除しました")
+                    FutachaAiCommandOutcome.Completed("保存済みスレ ${target.row.threadId} を削除しました")
                 }
             }
         }
@@ -364,7 +408,7 @@ internal suspend fun executeFutachaAiCommand(
             val name = command.parameter("name", "board", "title", "label") ?: "新しい板"
             val url = command.boardUrlParameter()
                 ?: return FutachaAiCommandOutcome.Failed("追加する板URLがありません")
-            val currentBoards = inputs.stateStore.boards.first().ifEmpty { inputs.boards }
+            val currentBoards = inputs.stateStore.readBoards().ifEmpty { inputs.boards }
             val validation = buildAddBoardValidationState(
                 name = name,
                 url = url,
@@ -386,8 +430,11 @@ internal suspend fun executeFutachaAiCommand(
             FutachaAiCommandOutcome.Completed("板「${validation.trimmedName}」を追加しました")
         }
         FutachaAiAction.DeleteBoard -> {
-            val board = resolveAiBoard(command, inputs) ?: return missingBoardOutcome(command)
-            val currentBoards = inputs.stateStore.boards.first()
+            val board = when (val picked = futachaBoardToDelete(command, inputs).confirmedBy(confirmedBy)) {
+                is AiDeletePick.Refused -> return FutachaAiCommandOutcome.Failed(picked.message)
+                is AiDeletePick.Found -> picked.row
+            }
+            val currentBoards = inputs.stateStore.readBoards()
             if (currentBoards.none { it.id == board.id }) {
                 return FutachaAiCommandOutcome.Failed("削除する板を特定できませんでした")
             }
@@ -395,7 +442,8 @@ internal suspend fun executeFutachaAiCommand(
             // Not saved: the board is still there, so it stays open.
             if (!saved) return FutachaAiCommandOutcome.Failed("板「${board.name}」を削除できませんでした")
             if (inputs.navigationState.selectedBoardId == board.id) {
-                inputs.updateNavigationState(FutachaNavigationState())
+                // Done already (stored or deleted): a refused move leaves the screen where the person went, and the result stands.
+                when (inputs.updateNavigationState(FutachaNavigationState())) { FutachaAiMove.Made, FutachaAiMove.Refused -> Unit }
             }
             FutachaAiCommandOutcome.Completed("板「${board.name}」を削除しました")
         }
@@ -425,10 +473,32 @@ private fun FutachaAiCommand.isAllowedWatchCommandWhenAiCommandsDisabled(): Bool
         action == FutachaAiAction.StopThreadReadAloud
 }
 
-private fun buildFutachaAiConfirmationRequest(
+/** The question for [command], or the reason it is not asked (a delete that cannot name one target). */
+private suspend fun askFutachaAiConfirmation(
     command: FutachaAiCommand,
     inputs: FutachaAiRouterInputs
-): FutachaAiConfirmationRequest {
+): FutachaAiCommandOutcome {
+    // A delete shows the one target it found, and the run after OK deletes only that one (AiDeleteTarget).
+    val deleting: AiDeletePick<*>? = when (command.action) {
+        FutachaAiAction.DeleteHistoryEntry -> futachaHistoryToDelete(command, inputs)
+        FutachaAiAction.DeleteSavedThread -> inputs.savedThreadRepository?.let { futachaSavedThreadToDelete(command, inputs, it) }
+            ?: AiDeletePick.Refused("保存済みスレのリポジトリを利用できません")
+        FutachaAiAction.DeleteBoard -> futachaBoardToDelete(command, inputs)
+        else -> null
+    }
+    when (deleting) {
+        null -> Unit
+        is AiDeletePick.Refused -> return FutachaAiCommandOutcome.Failed(deleting.message)
+        is AiDeletePick.Found -> return FutachaAiCommandOutcome.NeedsConfirmation(
+            FutachaAiConfirmationRequest(
+                command = command,
+                title = "AI操作の確認",
+                message = buildFutachaAiConfirmationMessage(command, deleting.found.lines()),
+                confirmLabel = "続行",
+                target = deleting.found.key.encode()
+            )
+        )
+    }
     // S4-2: show what will be stored, resolved like the confirmed run resolves it.
     val details = when (command.action) {
         FutachaAiAction.AddBoard -> listOf(
@@ -436,75 +506,154 @@ private fun buildFutachaAiConfirmationRequest(
             "URL: ${command.boardUrlParameter()?.toConfirmationValue() ?: "（指定なし）"}"
         )
         FutachaAiAction.SetCatalogMode -> listOfNotNull(
-            currentOrRequestedBoard(command, inputs)?.let { "板: ${it.name.toConfirmationValue()}" }
-                ?: command.boardSelectorParameter()?.let { "板: ${it.toConfirmationValue()}" },
+            resolveAiBoard(command, inputs)?.let { "板: ${it.name.toConfirmationValue()}" }
+                ?: command.boardSelector()?.value?.let { "板: ${it.toConfirmationValue()}" },
             (resolveCatalogMode(command)?.label ?: command.catalogModeParameter())
                 ?.let { "モード: ${it.toConfirmationValue()}" }
         )
-        FutachaAiAction.DeleteBoard -> resolveAiBoard(command, inputs)
-            ?.let { listOf("板: ${it.name.toConfirmationValue()}") }
-            ?: command.confirmationDetailLines()
         else -> command.confirmationDetailLines()
     }
-    return FutachaAiConfirmationRequest(
-        command = command,
-        title = "AI操作の確認",
-        message = buildFutachaAiConfirmationMessage(command, details),
-        confirmLabel = "続行"
+    return FutachaAiCommandOutcome.NeedsConfirmation(
+        FutachaAiConfirmationRequest(
+            command = command,
+            title = "AI操作の確認",
+            message = buildFutachaAiConfirmationMessage(command, details),
+            confirmLabel = "続行",
+            target = futachaAiConfirmTarget(command, inputs)
+        )
     )
+}
+
+/**
+ * What a confirmed command (not a delete) acts on, resolved as its run resolves it: the question carries it and the run
+ * after OK goes on only on the same one ([AiConfirmTargetKind]).
+ */
+private fun futachaAiConfirmTarget(command: FutachaAiCommand, inputs: FutachaAiRouterInputs): String =
+    when (command.action.confirmTargetKind()) {
+        AiConfirmTargetKind.Thread -> {
+            val thread = if (command.action == FutachaAiAction.SaveThread) resolveAiThreadSelection(command, inputs)
+            else futachaAiThreadInPlace(command, inputs)
+            "thread:" + (thread?.let { "${it.boardId}/${it.threadId}" } ?: "-")
+        }
+        AiConfirmTargetKind.Board -> "board:" + (resolveAiBoard(command, inputs)?.id ?: "-")
+        AiConfirmTargetKind.DeleteOne, AiConfirmTargetKind.Everything, null -> "everything"
+    }
+
+/** The thread a command on "this thread" acts on: the one it names, else the one open, as its run takes it. */
+private fun futachaAiThreadInPlace(command: FutachaAiCommand, inputs: FutachaAiRouterInputs): FutachaThreadSelection? {
+    val current = resolveCurrentThreadSelection(inputs)
+    return if (command.hasExplicitThreadTarget()) {
+        resolveAiThreadSelection(command, inputs)?.let { requested -> current?.takeIf { it.isSameThreadAs(requested) } ?: requested }
+    } else {
+        current ?: resolveAiThreadSelection(command, inputs)
+    }
+}
+
+private fun <T> AiDeletePick<T>.confirmedBy(request: FutachaAiConfirmationRequest?): AiDeletePick<T> =
+    if (request == null) this else confirmedAiDelete(this, request)
+
+private fun BoardSummary.toAiDeleteBoard() = AiDeleteBoard(setOf(id), name, url)
+
+private fun futachaAiShownThread(inputs: FutachaAiRouterInputs): AiShownThread? {
+    val threadId = inputs.navigationState.selectedThreadId ?: return null
+    val boardId = inputs.navigationState.selectedBoardId ?: return null
+    val boardUrl = inputs.boards.firstOrNull { it.id == boardId }?.url.orEmpty()
+    return AiShownThread(setOf(boardId), boardUrl, threadId)
+}
+
+private fun futachaHistoryToDelete(command: FutachaAiCommand, inputs: FutachaAiRouterInputs): AiDeletePick<ThreadHistoryEntry> =
+    pickAiDeleteTarget(
+        command = command,
+        rows = inputs.history,
+        rowOf = { AiDeleteRow(setOf(it.boardId), it.boardUrl, it.boardName, it.threadId, it.title) },
+        boards = inputs.boards.map { it.toAiDeleteBoard() },
+        shown = futachaAiShownThread(inputs),
+        missing = "削除する履歴を特定できませんでした",
+        ambiguous = "同じ条件の履歴が複数あります。板やスレのURLも指定してください"
+    )
+
+private suspend fun futachaSavedThreadToDelete(
+    command: FutachaAiCommand,
+    inputs: FutachaAiRouterInputs,
+    repository: SavedThreadRepository
+): AiDeletePick<SavedThread> {
+    val shown = futachaAiShownThread(inputs)
+    val saved = repository.withAddressesFor(command, shown)
+    return pickAiDeleteTarget(
+        command = command,
+        rows = saved.saves,
+        rowOf = saved::rowOf,
+        boards = inputs.boards.map { it.toAiDeleteBoard() },
+        shown = shown,
+        missing = "削除する保存済みスレを特定できませんでした",
+        ambiguous = "同じ条件の保存済みスレが複数あります。板やスレのURLも指定してください"
+    )
+}
+
+private fun futachaBoardToDelete(command: FutachaAiCommand, inputs: FutachaAiRouterInputs): AiDeletePick<BoardSummary> {
+    val boards = inputs.boards
+    val shown = inputs.navigationState.selectedBoardId?.let { id -> boards.firstOrNull { it.id == id } }
+    return when (val picked = pickAiBoardToDelete(command.boardSelector()?.value, boards.map { it.toAiDeleteBoard() }, shown?.toAiDeleteBoard())) {
+        is AiDeletePick.Refused -> picked
+        is AiDeletePick.Found -> boards.firstOrNull { it.id in picked.row.ids }
+            ?.let { AiDeletePick.Found(it, picked.found) }
+            ?: AiDeletePick.Refused("削除する板を特定できませんでした")
+    }
 }
 
 private fun missingBoardOutcome(command: FutachaAiCommand): FutachaAiCommandOutcome {
     return FutachaAiCommandOutcome.Failed("対象板を特定できませんでした: ${command.action.label}")
 }
 
+/** The board the command is for: the one it names, else the one on screen; null for a name no board has. */
 private fun resolveAiBoard(
     command: FutachaAiCommand,
     inputs: FutachaAiRouterInputs
-): BoardSummary? {
-    val requested = command.boardSelectorParameter()
-    if (requested.isNullOrBlank()) {
-        return inputs.navigationState.selectedBoardId?.let { current ->
-            inputs.boards.firstOrNull { it.id == current }
-        }
-    }
+): BoardSummary? = aiNamedBoard(command, inputs).orShown { shownAiBoard(inputs) }
+
+/** What the command's board says (none, a board, or a name no board has: [AiNamedBoard]). */
+private fun aiNamedBoard(command: FutachaAiCommand, inputs: FutachaAiRouterInputs): AiNamedBoard<BoardSummary> =
+    command.namedBoard { matchAiBoard(it, inputs.boards) }
+
+private fun shownAiBoard(inputs: FutachaAiRouterInputs): BoardSummary? =
+    inputs.navigationState.selectedBoardId?.let { current -> inputs.boards.firstOrNull { it.id == current } }
+
+/** The board [selector] names: exactly, and by part of a name or address only for a board action's selector. */
+private fun matchAiBoard(selector: AiBoardSelector, boards: List<BoardSummary>): BoardSummary? {
+    val requested = selector.value
     val normalized = requested.trim().lowercase()
     val normalizedUrl = normalizeAiBoardUrlForMatching(requested)
-    return inputs.boards.firstOrNull { board ->
+    return boards.firstOrNull { board ->
         val boardUrl = normalizeAiBoardUrlForMatching(board.url)
         board.id.equals(normalized, ignoreCase = true) ||
             board.name.equals(requested, ignoreCase = true) ||
             board.url.equals(requested, ignoreCase = true) ||
             (normalizedUrl.isNotBlank() && boardUrl == normalizedUrl)
-    } ?: inputs.boards.firstOrNull { board ->
+    } ?: if (selector !is AiBoardSelector.Loose) null else boards.firstOrNull { board ->
         val boardUrl = normalizeAiBoardUrlForMatching(board.url)
         board.name.lowercase().contains(normalized) ||
             board.id.lowercase().contains(normalized) ||
             (normalizedUrl.isNotBlank() && boardUrl.isNotBlank() && (
-                boardUrl.contains(normalizedUrl) ||
-                    normalizedUrl.contains(boardUrl)
+                aiUrlContainsAtPathEnd(boardUrl, normalizedUrl) ||
+                    aiUrlContainsAtPathEnd(normalizedUrl, boardUrl)
                 ))
     }
 }
 
-private fun normalizeAiBoardUrlForMatching(value: String): String {
-    return value
-        .trim()
-        .lowercase()
-        .substringBefore('#')
-        .substringBefore('?')
-        .removeSuffix("futaba.php")
-        .trimEnd('/')
-}
+private fun normalizeAiBoardUrlForMatching(value: String): String = aiBoardUrlKey(value)
 
-private fun currentOrRequestedBoard(
-    command: FutachaAiCommand,
-    inputs: FutachaAiRouterInputs
-): BoardSummary? {
-    return resolveAiBoard(command, inputs)
-        ?: inputs.navigationState.selectedBoardId?.let { boardId ->
-            inputs.boards.firstOrNull { it.id == boardId }
-        }
+/** Why a command's thread URL cannot be filed (see AiThreadUrlBoard); null when it can. */
+private fun aiThreadUrlBoardRefusal(command: FutachaAiCommand, inputs: FutachaAiRouterInputs): String? {
+    (command.namedThread() as? AiNamedThread.Refused)?.let { return it.message }
+    val fromUrl = aiThreadUrlBoard(command.threadUrlParameter()?.takeIf { aiAbsoluteUrlHost(it) != null }, inputs.boards)
+    val named = aiNamedBoard(command, inputs)
+    return when {
+        fromUrl is AiThreadUrlBoard.Unregistered -> AI_THREAD_BOARD_NOT_REGISTERED_MESSAGE
+        // A board no one has never agrees with the link's board (it was taken for no board, and the link decided).
+        named is AiNamedBoard.Unknown && fromUrl is AiThreadUrlBoard.Registered -> AI_THREAD_BOARD_MISMATCH_MESSAGE
+        !fromUrl.agreesWith((named as? AiNamedBoard.Named)?.board) -> AI_THREAD_BOARD_MISMATCH_MESSAGE
+        else -> null
+    }
 }
 
 private fun resolveAiThreadSelection(
@@ -516,27 +665,33 @@ private fun resolveAiThreadSelection(
     // thread screen fetches; anything else at most names the thread number.
     if (rawUrl != null && !isAiThreadUrlAllowed(rawUrl, inputs.boards)) return null
     val url = rawUrl?.takeIf { aiAbsoluteUrlHost(it) != null }
-    val parsed = rawUrl?.let(::parseThreadFromUrl)
-    val threadId = command.threadIdParameter()
-        ?: parsed?.second
+    val named = when (val read = command.namedThread()) {
+        is AiNamedThread.Named -> read.threadId
+        is AiNamedThread.Refused -> return null
+        AiNamedThread.None -> null
+    }
+    val linkNamesTheThread = rawUrl != null && FutachaAiCommand(command.action, mapOf("url" to rawUrl)).namedThread() is AiNamedThread.Named
+    val threadId = named
+        ?: command.threadIdParameter()
         ?: inputs.navigationState.selectedThreadId.takeUnless { inputs.navigationState.isSavedThreadsVisible }
         ?: return null
-    val board = resolveAiBoard(command, inputs)
-        ?: parsed?.first?.let { parsedBoardKey ->
-            inputs.boards.firstOrNull { board ->
-                board.url.contains(parsedBoardKey, ignoreCase = true) ||
-                    board.id.equals(parsedBoardKey, ignoreCase = true)
-            }
-        }
-        ?: inputs.navigationState.selectedBoardId?.let { boardId ->
-            inputs.boards.firstOrNull { it.id == boardId }
-        }
-        ?: resolveHistoryEntry(command.copyWithThreadId(threadId), inputs)?.let { entry ->
-            inputs.boards.firstOrNull { it.id == entry.boardId }
+    // A thread URL decides its board (see AiThreadUrlBoard). Every caller has run aiThreadUrlBoardRefusal first, which
+    // refuses a URL of an unregistered board and one that disagrees with a board the command names.
+    // A board's own address beside a thread key names the board too; one alone was refused above (it opened the thread on
+    // screen's number on that board).
+    val board = (aiThreadUrlBoard(url, inputs.boards) as? AiThreadUrlBoard.Registered)?.board
+        ?: when (val named = aiNamedBoard(command, inputs)) {
+            is AiNamedBoard.Named -> named.board
+            // A board no one has is never the board on screen.
+            is AiNamedBoard.Unknown -> return null
+            AiNamedBoard.None -> shownAiBoard(inputs)
+                ?: resolveHistoryEntry(command.copyWithThreadId(threadId), inputs)?.let { entry ->
+                    registeredBoardOf(entry.boardId, entry.boardName, entry.boardUrl, inputs.boards)
+                }
         }
         ?: return null
     val historyEntry = inputs.history.firstOrNull {
-        it.threadId == threadId && (it.boardId == board.id || it.boardUrl.equals(board.url, ignoreCase = true))
+        it.threadId == threadId && RowsOfBoard(board).has(it)
     }
     return FutachaThreadSelection(
         boardId = board.id,
@@ -545,7 +700,8 @@ private fun resolveAiThreadSelection(
         threadTitle = historyEntry?.title ?: command.titleParameter(),
         threadReplies = historyEntry?.replyCount,
         threadThumbnailUrl = historyEntry?.titleImageUrl,
-        threadUrl = url ?: historyEntry?.boardUrl?.let { aiHistoryThreadUrl(it, threadId) },
+        // An あいもげ thread is fetched from its board and id, as its history row is.
+        threadUrl = url?.takeIf { linkNamesTheThread && com.valoser.futacha.shared.site.aimogeThreadShapeOf(it) == null } ?: historyEntry?.boardUrl?.let { aiHistoryThreadUrl(it, threadId) },
         isSavedThreadsVisible = false
     )
 }
@@ -615,10 +771,7 @@ private fun aiAbsoluteUrlHost(url: String): String? {
     return if (port == defaultPort) host else "$host:$port"
 }
 
-private fun FutachaAiCommand.hasExplicitThreadTarget(): Boolean {
-    return parameter("thread", "threadId", "thread_id", "threadNo", "thread_no") != null ||
-        threadUrlParameter()?.let(::parseThreadFromUrl) != null
-}
+private fun FutachaAiCommand.hasExplicitThreadTarget(): Boolean = namedThread() != AiNamedThread.None
 
 private fun FutachaThreadSelection.isSameThreadAs(other: FutachaThreadSelection): Boolean {
     return threadId == other.threadId && boardId == other.boardId
@@ -647,102 +800,15 @@ private fun resolveHistoryEntry(
 ): ThreadHistoryEntry? {
     val threadId = command.threadIdParameter()
         ?: inputs.navigationState.selectedThreadId
-    val board = resolveAiBoard(command, inputs)
+    // A board no one has finds no row (it was taken for no board, and matched a row of any board).
+    val board = when (val named = aiNamedBoard(command, inputs)) {
+        is AiNamedBoard.Named -> named.board
+        is AiNamedBoard.Unknown -> return null
+        AiNamedBoard.None -> shownAiBoard(inputs)
+    }
+    val rows = board?.let(::RowsOfBoard)
     return inputs.history.firstOrNull { entry ->
-        (threadId == null || entry.threadId == threadId) &&
-            (board == null || entry.boardId == board.id || entry.boardUrl.equals(board.url, ignoreCase = true))
-    }
-}
-
-private sealed interface FutachaHistoryEntryResolveResult {
-    data class Found(val entry: ThreadHistoryEntry) : FutachaHistoryEntryResolveResult
-    data object Missing : FutachaHistoryEntryResolveResult
-    data object Ambiguous : FutachaHistoryEntryResolveResult
-}
-
-private fun resolveHistoryEntryForDeletion(
-    command: FutachaAiCommand,
-    inputs: FutachaAiRouterInputs
-): FutachaHistoryEntryResolveResult {
-    val threadId = command.threadIdParameter()
-        ?: inputs.navigationState.selectedThreadId
-    val board = resolveAiBoard(command, inputs)
-    val title = command.titleParameter()
-
-    val matches = inputs.history.filter { entry ->
-        (threadId == null || entry.threadId == threadId) &&
-            (title == null || entry.title.equals(title, ignoreCase = true) || entry.title.contains(title, ignoreCase = true)) &&
-            (board == null || entry.boardId == board.id || entry.boardUrl.equals(board.url, ignoreCase = true))
-    }
-    return when (matches.size) {
-        0 -> FutachaHistoryEntryResolveResult.Missing
-        1 -> FutachaHistoryEntryResolveResult.Found(matches.single())
-        else -> FutachaHistoryEntryResolveResult.Ambiguous
-    }
-}
-
-private sealed interface FutachaSavedThreadResolveResult {
-    data class Found(val thread: SavedThread) : FutachaSavedThreadResolveResult
-    data object Missing : FutachaSavedThreadResolveResult
-    data object Ambiguous : FutachaSavedThreadResolveResult
-}
-
-private suspend fun resolveSavedThreadSelection(
-    command: FutachaAiCommand,
-    inputs: FutachaAiRouterInputs,
-    repository: SavedThreadRepository
-): FutachaSavedThreadResolveResult {
-    val savedThreads = repository.getAllThreads()
-    val threadId = command.threadIdParameter()
-        ?: inputs.navigationState.selectedThreadId
-    val explicitBoardId = command.parameter("boardId", "board_id")
-        ?: resolveAiBoard(command, inputs)?.id
-    val inferredBoardIds = buildList {
-        explicitBoardId?.let(::add)
-        if (explicitBoardId == null) {
-            inputs.navigationState.selectedBoardId?.let(::add)
-            if (threadId != null) {
-                inputs.history
-                    .filter { it.threadId == threadId }
-                    .map { it.boardId }
-                    .forEach(::add)
-            }
-        }
-    }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
-
-    if (threadId != null) {
-        val matches = savedThreads.filter { it.threadId == threadId }
-        val scopedMatches = if (inferredBoardIds.isEmpty()) {
-            matches
-        } else {
-            matches.filter { thread ->
-                inferredBoardIds.any { boardId -> thread.boardId.equals(boardId, ignoreCase = true) }
-            }
-        }
-        return scopedMatches.toSavedThreadResolveResult()
-    }
-
-    val title = command.titleParameter() ?: return FutachaSavedThreadResolveResult.Missing
-    val normalizedTitle = title.lowercase()
-    val exactMatches = savedThreads.filter { it.title.equals(title, ignoreCase = true) }
-    val titleMatches = exactMatches.ifEmpty {
-        savedThreads.filter { it.title.lowercase().contains(normalizedTitle) }
-    }
-    val scopedMatches = if (inferredBoardIds.isEmpty()) {
-        titleMatches
-    } else {
-        titleMatches.filter { thread ->
-            inferredBoardIds.any { boardId -> thread.boardId.equals(boardId, ignoreCase = true) }
-        }
-    }
-    return scopedMatches.toSavedThreadResolveResult()
-}
-
-private fun List<SavedThread>.toSavedThreadResolveResult(): FutachaSavedThreadResolveResult {
-    return when (size) {
-        0 -> FutachaSavedThreadResolveResult.Missing
-        1 -> FutachaSavedThreadResolveResult.Found(single())
-        else -> FutachaSavedThreadResolveResult.Ambiguous
+        (threadId == null || entry.threadId == threadId) && (rows == null || rows.has(entry))
     }
 }
 
@@ -754,20 +820,6 @@ private fun resolveCatalogMode(command: FutachaAiCommand): CatalogMode? {
             mode.label.lowercase() == normalized ||
             mode.sortParam == normalized
     }
-}
-
-private val AI_THREAD_HTM_URL_REGEX = Regex("""/res/(\p{Nd}+)\.htm""")
-private val AI_THREAD_RES_URL_REGEX = Regex("""/res/(\p{Nd}+)(?:[/?#]|$)""")
-private val AI_THREAD_QUERY_URL_REGEX = Regex("""[?&]thread(?:Id|_id)?=(\p{Nd}+)""")
-private val AI_THREAD_BOARD_KEY_URL_REGEX = Regex("""https?://[^/]+/([^/?#]+)/?""")
-
-private fun parseThreadFromUrl(url: String): Pair<String?, String>? {
-    val threadId = AI_THREAD_HTM_URL_REGEX.find(url)?.groupValues?.getOrNull(1)
-        ?: AI_THREAD_RES_URL_REGEX.find(url)?.groupValues?.getOrNull(1)
-        ?: AI_THREAD_QUERY_URL_REGEX.find(url)?.groupValues?.getOrNull(1)
-        ?: return null
-    val boardKey = AI_THREAD_BOARD_KEY_URL_REGEX.find(url)?.groupValues?.getOrNull(1)
-    return boardKey to threadId
 }
 
 private fun List<String>.appendDistinct(value: String): List<String> {
@@ -787,3 +839,8 @@ private fun Throwable.toAiErrorText(): String {
 private fun FutachaAiCommand.copyWithThreadId(threadId: String): FutachaAiCommand {
     return copy(parameters = parameters + ("threadId" to threadId))
 }
+
+/** [done] only when the setting is stored; it was said also when the write had failed. */
+private fun aiSettingOutcome(saved: Boolean, done: String): FutachaAiCommandOutcome =
+    if (saved) FutachaAiCommandOutcome.Completed(done)
+    else FutachaAiCommandOutcome.Failed(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)

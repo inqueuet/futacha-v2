@@ -39,7 +39,9 @@ internal val voiceNativeDispatcher: CoroutineDispatcher by lazy {
 }
 internal fun createVoicePlatform(context: Context?): VoicePlatform = AndroidVoicePlatform(requireNotNull(context).applicationContext)
 
-private class AndroidVoicePlatform(private val context: Context) : VoicePlatform {
+private class AndroidVoicePlatform(context: Context) : VoicePlatform {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     override val available: Boolean get() = Build.VERSION.SDK_INT >= 29 && Process.is64Bit()
     override val unavailableReason = "ずんだもんにはAndroid 10以降の64bit環境が必要です"
     override fun directory(): Path = context.noBackupFilesDir.absolutePath.toPath().resolve("voice_assets")

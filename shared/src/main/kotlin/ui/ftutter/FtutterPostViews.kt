@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
@@ -451,11 +452,17 @@ internal fun FtutterPopupStack(
             )
             Layout(
                 content = {
+                    // Where the layer's posts stand now. One that left the thread is not in the popup any more.
+                    val shown = remember(layer, context.posts) {
+                        val at = HashMap<String, Int>()
+                        context.posts.forEachIndexed { i, post -> if (post.id !in at) at[post.id] = i }
+                        layer.items.mapNotNull { (id, depth) -> at[id]?.let { it to depth } }
+                    }
                     val listState = rememberLazyListState()
                     if (level == layers.lastIndex) onTopListState(listState)
                     LaunchedEffect(layer) {
                         layer.highlight?.let { h ->
-                            val at = layer.items.indexOfFirst { it.first == h }
+                            val at = shown.indexOfFirst { context.posts[it.first].id == h }
                             if (at > 0) listState.scrollToItem(at)
                         }
                     }
@@ -468,14 +475,14 @@ internal fun FtutterPopupStack(
                             .background(colors.popUp)
                             .testTag("ftutter-popup")
                     ) {
-                        items(layer.items, key = { it.first }) { (index, depth) ->
+                        uniqueItems(shown, key = { context.posts[it.first].id }) { (index, depth) ->
                             // ポップアップでは、隠したレスは表示形式に関係なく置換行にする（原作）。
                             val isDeleted = index in context.hidden.deleted
                             val isNg = index in context.hidden.ng || index in context.hidden.removed
                             if (!layer.forceShow && (isDeleted || isNg)) {
                                 FtutterHiddenRowView(index, depth, context.design, isNg = !isDeleted, shownNumber = context.posts.getOrNull(index)?.displayNumber ?: index) { anchor -> actions.onHiddenTap(index, anchor) }
                             } else {
-                                FtutterPostView(index, depth, context, actions, highlighted = layer.highlight == index, inPopup = true)
+                                FtutterPostView(index, depth, context, actions, highlighted = layer.highlight != null && layer.highlight == context.posts[index].id, inPopup = true)
                             }
                         }
                     }

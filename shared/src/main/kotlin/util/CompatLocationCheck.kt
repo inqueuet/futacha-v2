@@ -82,7 +82,7 @@ private suspend fun ensureNoCompatLocationReportingHere(image: ImageData): Resul
     }
     val redrawn = compressCompatPostImage(
         current.copy(isHandwriting = false), maxOf(current.bytes.size, 8 * 1024 * 1024), stripGifMetadata = true
-    ).getOrElse { return Result.failure(CompatLocationNotRemovedException()) }
+    ).getOrElse { return Result.failure(it as? NotEnoughMemoryException ?: CompatLocationNotRemovedException()) }
     Logger.i("CompatLocation", "attachment redrawn to remove its place")
     val kept = if (image.isHandwriting && detectCompatPostImageFormat(redrawn.bytes) == CompatPostImageFormat.PNG) {
         redrawn.copy(isHandwriting = true)
@@ -127,7 +127,7 @@ private fun pictureHasLocation(bytes: ByteArray, format: CompatPostImageFormat):
     return when (format) {
         CompatPostImageFormat.JPEG -> iptcHasPlace(bytes) || mpfPictures(bytes).any { compatExifHasGps(it.slice(bytes), CompatPostImageFormat.JPEG) } ||
             embeddedIsoBmffStart(bytes).let { at ->
-                at > 0 && bytes.copyOfRange(at, bytes.size).let { tail -> stripCompatVideoLocation(ImageData(tail, "motion.mp4")).bytes !== tail }
+                at > 0 && bytes.copyOfRange(at, bytes.size).let { tail -> stripCompatVideoLocation(ImageData(tail, "motion.mp4", isHandwriting = false)).bytes !== tail }
             }
         CompatPostImageFormat.PNG -> pngRawProfileHasGps(bytes)
         else -> false
@@ -248,7 +248,7 @@ private fun removeMpfPicturesGps(image: ImageData): ImageData {
     var out: ByteArray? = null
     for (picture in pictures) {
         val current = out ?: image.bytes
-        val stripped = stripCompatLocationOnly(ImageData(picture.slice(current), "mpf.jpg")).bytes
+        val stripped = stripCompatLocationOnly(ImageData(picture.slice(current), "mpf.jpg", isHandwriting = false)).bytes
         if (stripped.size == picture.end - picture.start && !stripped.contentEquals(picture.slice(current))) {
             stripped.copyInto(out ?: image.bytes.copyOf().also { out = it }, picture.start)
         }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import androidx.lifecycle.flowWithLifecycle
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -203,6 +204,7 @@ fun CatalogScreen(
 private fun CatalogScreenContent(
     args: CatalogScreenContentArgs
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val preparedSetup = rememberCatalogScreenPreparedSetupBundle(args)
     val setupHandles = rememberCatalogScreenPreparedSetupHandles(preparedSetup)
     val contextHandles = setupHandles.contextHandles
@@ -234,6 +236,7 @@ private fun CatalogScreenContent(
     val archiveSearchScope = screenSetupHandles.archiveSearchScope
     val runtimeHandles = setupHandles.runtimeHandles
     val snackbarHostState = runtimeHandles.snackbarHostState
+    val notices = com.valoser.futacha.shared.ui.board.rememberFutachaNotices(snackbarHostState)
     val coroutineScope = runtimeHandles.coroutineScope
     val drawerState = runtimeHandles.drawerState
     val isDrawerOpen = runtimeHandles.isDrawerOpen
@@ -254,8 +257,10 @@ private fun CatalogScreenContent(
     // Read only when a refresh succeeds, kept out of composition (L31: the whole history was collected here, and every
     // change of it recomposed the catalog).
     val latestFeedbackHistory = remember { arrayOf<List<ThreadHistoryEntry>>(emptyList()) }
+    val feedbackLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(feedbackFeatures?.appStateStore) {
-        feedbackFeatures?.appStateStore?.history?.collect { latestFeedbackHistory[0] = it }
+        // Only while the app is started: the catalog refreshes only while shown, and the newest comes again on return.
+        feedbackFeatures?.appStateStore?.history?.flowWithLifecycle(feedbackLifecycle)?.collect { latestFeedbackHistory[0] = it }
     }
     val viewedFirstEnabled = board?.let { feedbackFeatures?.rawValue(viewedThreadFirstKey(it.url)) == "ON" } == true
     LaunchedEffect(viewedFirstEnabled) { if (!viewedFirstEnabled) viewedFirstThreadId = null }
@@ -270,9 +275,23 @@ private fun CatalogScreenContent(
     var createThreadDraft by draftDisplayStateRefs.createThreadDraft
     var createThreadImage by draftDisplayStateRefs.createThreadImage
     var createThreadPendingImage by draftDisplayStateRefs.createThreadPendingImage
+    // The new thread's attachment comes back with its draft after the process ends or the screen returns.
+    var createThreadImageComingBack by remember(board?.id) { mutableStateOf(false) }
+    com.valoser.futacha.shared.ui.board.KeptAttachment(
+        fileSystem = fileSystem,
+        screenKey = "catalog:${board?.id.orEmpty()}",
+        formKey = com.valoser.futacha.shared.ui.board.thread.futachaPostFormKey(isReply = false, board?.url.orEmpty()),
+        attachment = createThreadImage,
+        onRestored = { createThreadImage = it },
+        onComingBack = { createThreadImageComingBack = it },
+        onNotRead = { coroutineScope.launch { notices(com.valoser.futacha.shared.ui.board.KEPT_ATTACHMENT_NOT_READ_NOTICE) } },
+        onNotKept = { coroutineScope.launch { notices(com.valoser.futacha.shared.ui.board.KEPT_ATTACHMENT_NOT_KEPT_NOTICE) } },
+    )
     var isCreateThreadSubmitting by remember(board?.id) { mutableStateOf(false) }
     // The send in flight, from just before its request (after the posting notice), apart from the screen's flag above.
     var createThreadSendAttempt by remember(board?.id) { mutableStateOf<com.valoser.futacha.shared.ui.board.FutachaSendAttempt?>(null) }
+    // Where the send is recorded while it goes (filled by the form's draft persistence).
+    val createThreadSendRecord = remember(board?.id) { com.valoser.futacha.shared.ui.board.FutachaSendRecord() }
     com.valoser.futacha.shared.ui.ReportPostingInFlight(isCreateThreadSubmitting)
     // Leaving the catalog while a thread is being created cancels the request.
     val notifyCreateThreadSending: () -> Unit = {
@@ -306,8 +325,13 @@ private fun CatalogScreenContent(
     val catalogGridState = runtimeHandles.catalogGridState
     val catalogListState = runtimeHandles.catalogListState
     val catalogParseWarning = (uiState.value as? CatalogUiState.Success)?.content?.parseWarning
-    LaunchedEffect(catalogParseWarning?.reason, catalogParseWarning?.diagnosticPath) {
+    // Saved: coming back from a thread shows the same list, whose warning was told.
+    var toldParseWarning by androidx.compose.runtime.saveable.rememberSaveable(board?.id) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(catalogParseWarning) {
         val warning = catalogParseWarning ?: return@LaunchedEffect
+        val told = (uiState.value as? CatalogUiState.Success)?.content?.items?.map { it.id }.hashCode()
+        if (toldParseWarning == told) return@LaunchedEffect
+        toldParseWarning = told
         if (warning.isTruncated && !warning.reason.isNullOrBlank()) {
             snackbarHostState.showSnackbar(warning.reason)
         }
@@ -385,6 +409,7 @@ private fun CatalogScreenContent(
     val catalogDisplayStyle = displaySettings.displayStyle
     val catalogGridColumns = displaySettings.gridColumns
     val interactionBindings = buildCatalogScreenInteractionBindingsBundle(
+        lastingWork = compositionLastingWork,
         mutationInputs = CatalogScreenMutationInputs(
             coroutineScope = coroutineScope,
             stateStore = stateStore,
@@ -398,7 +423,7 @@ private fun CatalogScreenContent(
             setCatalogNgFilteringEnabled = { catalogNgFilteringEnabled = it },
             onFallbackCatalogNgWordsChanged = persistentBindings.onFallbackCatalogNgWordsChanged,
             onFallbackWatchWordsChanged = persistentBindings.onFallbackWatchWordsChanged,
-            showSnackbar = snackbarHostState::showSnackbar,
+            showSnackbar = notices,
             setLocalCatalogDisplayStyle = { localCatalogDisplayStyle = it },
             setLocalCatalogGridColumns = { localCatalogGridColumns = it },
             currentCatalogDisplayStyle = {
@@ -434,7 +459,7 @@ private fun CatalogScreenContent(
                         viewedFirstSkipNext[0] = false
                         viewedFirstThreadId = null
                     } else if (viewedFirstEnabled) {
-                        viewedFirstThreadId = latestFeedbackHistory[0].filter { it.boardId == board.id }
+                        viewedFirstThreadId = latestFeedbackHistory[0].filter(com.valoser.futacha.shared.network.RowsOfBoard(board)::has)
                             .maxByOrNull { it.lastVisitedEpochMillis }?.threadId
                         viewedFirstModeName = catalogMode.name
                     }
@@ -451,6 +476,7 @@ private fun CatalogScreenContent(
             currentIsCreateThreadSubmitting = { isCreateThreadSubmitting },
             setIsCreateThreadSubmitting = { isCreateThreadSubmitting = it },
             setCreateThreadSendAttempt = { createThreadSendAttempt = it },
+            createThreadSendRecord = createThreadSendRecord,
             setCreateThreadDraft = { createThreadDraft = it },
             setCreateThreadImage = { createThreadImage = it },
             setCreateThreadPendingImage = { createThreadPendingImage = it },
@@ -459,7 +485,7 @@ private fun CatalogScreenContent(
             },
             updateLastUsedDeleteKey = updateLastUsedDeleteKey,
             snackbarHostState = snackbarHostState,
-            showSnackbar = snackbarHostState::showSnackbar,
+            showSnackbar = notices,
             onOpenCookieManager = cookieRepository?.let {
                 {
                     overlayState = setCatalogGlobalSettingsVisible(overlayState, false)
@@ -561,7 +587,11 @@ private fun CatalogScreenContent(
     val runtimeBindings = interactionHandles.runtimeBindings
     val performRefresh = interactionHandles.performRefresh
     val initialLoadBindings = interactionHandles.initialLoadBindings
-    val createThreadBindings = interactionHandles.createThreadBindings
+    // A picture on its way back is not left out of a send pressed meanwhile.
+    val createThreadBindings = interactionHandles.createThreadBindings.let { bindings ->
+        if (!createThreadImageComingBack) bindings
+        else bindings.copy(submitCreateThread = { coroutineScope.launch { notices(com.valoser.futacha.shared.ui.picker.POST_FORM_STILL_WORKING) } })
+    }
     val historyDrawerCallbacks = interactionHandles.historyDrawerCallbacks
     val aiCommandAppLock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
     LaunchedEffect(com.valoser.futacha.shared.ui.AiCommandEffectKey(args.aiCommand)) {
@@ -586,7 +616,7 @@ private fun CatalogScreenContent(
                 isSearchActive = true
             }
             FutachaAiAction.OpenHistoryDrawer -> {
-                drawerState.open()
+                com.valoser.futacha.shared.util.moveDrawerUnlessHeld { drawerState.open() }
             }
             FutachaAiAction.OpenCatalogSettings -> {
                 overlayState = setCatalogSettingsMenuVisible(overlayState, true)
@@ -618,14 +648,17 @@ private fun CatalogScreenContent(
                 // rejected external key must not bypass default autofill, even
                 // while the preference collector still has its initial empty value.
                 val savedDefault = if (requestedPassword == null && createThreadDraft.password.isBlank()) {
-                    stateStore?.lastUsedDeleteKey?.first() ?: lastUsedDeleteKey
+                    // A key that cannot be read now is the one shown: the form still opens.
+                    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { stateStore?.lastUsedDeleteKey?.first() }
+                        .onFailure { com.valoser.futacha.shared.util.Logger.e("CatalogScreen", "Failed to read the last delete key", it) }
+                        .getOrNull() ?: lastUsedDeleteKey
                 } else lastUsedDeleteKey
                 if (aiCommandAppLock?.isUnlocked == false) return@LaunchedEffect
                 createThreadDraft = createThreadDraft.copy(
                     name = command.draftNameParameter() ?: createThreadDraft.name,
                     email = command.draftEmailParameter() ?: createThreadDraft.email,
                     title = command.draftSubjectParameter() ?: createThreadDraft.title,
-                    comment = command.draftCommentParameter() ?: createThreadDraft.comment,
+                    comment = com.valoser.futacha.shared.ai.draftCommentKeepingTyped(createThreadDraft.comment, command.draftCommentParameter()),
                     password = requestedPassword ?: resolveCreateThreadDialogOpenPassword(createThreadDraft.password, savedDefault)
                 )
                 overlayState = setCatalogCreateThreadDialogVisible(overlayState, true)
@@ -750,7 +783,7 @@ private fun CatalogScreenContent(
     )
 
     FutachaCatalogFeatureHost(board, catalogMode, uiState.value, activeRepository, onThreadSelected,
-        onRestore = { uiState.value = it },
+        onRestore = { uiState.value = it }, shownMarks = catalogRuntime.shown,
         onScrollPage = { direction -> coroutineScope.launch {
             if (catalogDisplayStyle == com.valoser.futacha.shared.model.CatalogDisplayStyle.Grid) {
                 catalogGridState.animateScrollToItem((catalogGridState.firstVisibleItemIndex + direction * catalogGridColumns * 4)
@@ -769,7 +802,7 @@ private fun CatalogScreenContent(
             // Sending starts just before the request, once the first posting notice (if any) was accepted: until then the
             // stored draft stays (re-audit L32: it went when the send was pressed, and was lost if the app ended after
             // "同意しない"). Told by the send itself, not read from what the screen shows.
-            sending = { createThreadSendAttempt })
+            sending = { createThreadSendAttempt }, sendRecord = createThreadSendRecord)
     ) { projectedState ->
         CatalogScreenScaffold(bindings = scaffoldBindings.copy(uiState = projectedState), modifier = modifier)
         CatalogScreenOverlayHost(bindings = overlayHostBindings)

@@ -9,12 +9,11 @@ import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
-import kotlin.test.assertNull
 import kotlin.test.assertSame
 
 /**
  * 2026-10-20の監査L44：としあき(仮)で履歴を1件消す時、AppStateの履歴（最大2万件）を1行ずつ共有の履歴へ変換しながら、
- * 呼び出し側（画面のスレッド）で探していた。探すのは呼び出し側の外で、最初に一致した行を返すことは変わらない。
+ * 呼び出し側（画面のスレッド）で探していた。探すのは呼び出し側の外で、同じスレの行を全部、並びのまま返す。
  */
 class ToshiakiHistoryEntryLookupDispatcherTest {
     private fun entry(n: Int, title: String = "スレ$n") = ThreadHistoryEntry(
@@ -35,7 +34,7 @@ class ToshiakiHistoryEntryLookupDispatcherTest {
     }
 
     @Test
-    fun theHistoryIsSearchedOffTheCallerThreadAndTheFirstMatchStillWins() = runBlocking {
+    fun theHistoryIsSearchedOffTheCallerThreadAndEveryRowOfTheThreadIsFound() = runBlocking {
         // 20,001 rows: the row looked for near the end, and a second row of the same thread after it.
         val rows = ArrayList<ThreadHistoryEntry>(20_001)
         for (n in 1..19_999) rows += entry(1_000_000 + n)
@@ -49,10 +48,10 @@ class ToshiakiHistoryEntryLookupDispatcherTest {
             withContext(ui) {
                 val caller = Thread.currentThread()
                 val history = CallerForbiddenHistory(rows, caller)
-                val found = findModernHistoryEntryFor(history, target)
+                val found = findModernHistoryEntriesFor(history, target)
                 assertSame(caller, Thread.currentThread(), "The caller must resume on its UI dispatcher")
-                assertSame(first, found, "The first row of the thread is the one deleted, as before")
-                assertNull(findModernHistoryEntryFor(history, "https://may.2chan.net/b/res/7.htm"))
+                assertEquals(listOf(first, duplicate), found, "Both rows of the thread are deleted")
+                assertEquals(emptyList(), findModernHistoryEntriesFor(history, "https://may.2chan.net/b/res/7.htm"))
                 assertSame(caller, Thread.currentThread())
             }
         }

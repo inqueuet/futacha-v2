@@ -16,6 +16,7 @@ import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
 import com.valoser.futacha.shared.ui.board.cookieRepository
@@ -108,6 +109,7 @@ internal data class CatalogScreenRuntimeInputs(
     val currentIsCreateThreadSubmitting: () -> Boolean,
     val setIsCreateThreadSubmitting: (Boolean) -> Unit,
     val setCreateThreadSendAttempt: (com.valoser.futacha.shared.ui.board.FutachaSendAttempt?) -> Unit,
+    val createThreadSendRecord: com.valoser.futacha.shared.ui.board.FutachaSendRecord,
     val setCreateThreadDraft: (CreateThreadDraft) -> Unit,
     val setCreateThreadImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
     val setCreateThreadPendingImage: (ImageData?) -> Unit,
@@ -176,6 +178,7 @@ internal data class CatalogScreenOverlayInputs(
 )
 
 internal fun buildCatalogScreenInteractionBindingsBundle(
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     mutationInputs: CatalogScreenMutationInputs,
     runtimeInputs: CatalogScreenRuntimeInputs,
     overlayInputs: CatalogScreenOverlayInputs
@@ -203,6 +206,7 @@ internal fun buildCatalogScreenInteractionBindingsBundle(
         onCatalogModeWriteFinished = mutationInputs.onCatalogModeWriteFinished
     )
     val runtimeBindings = buildCatalogScreenRuntimeBindingsBundle(
+        lastingWork = lastingWork,
         coroutineScope = runtimeInputs.coroutineScope,
         drawerState = runtimeInputs.drawerState,
         currentBoard = runtimeInputs.currentBoard,
@@ -225,6 +229,7 @@ internal fun buildCatalogScreenInteractionBindingsBundle(
         currentIsCreateThreadSubmitting = runtimeInputs.currentIsCreateThreadSubmitting,
         setIsCreateThreadSubmitting = runtimeInputs.setIsCreateThreadSubmitting,
         setCreateThreadSendAttempt = runtimeInputs.setCreateThreadSendAttempt,
+        createThreadSendRecord = runtimeInputs.createThreadSendRecord,
         setCreateThreadDraft = runtimeInputs.setCreateThreadDraft,
         setCreateThreadImage = runtimeInputs.setCreateThreadImage,
         setCreateThreadPendingImage = runtimeInputs.setCreateThreadPendingImage,
@@ -303,6 +308,9 @@ internal fun buildCatalogScreenInteractionBindingsBundle(
             stateStore = overlayInputs.stateStore,
             isPrivacyFilterEnabled = overlayInputs.isPrivacyFilterEnabled,
             coroutineScope = overlayInputs.coroutineScope,
+            onSettingNotSaved = {
+                overlayInputs.coroutineScope.launch { mutationInputs.showSnackbar(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE) }
+            },
             scrollCatalogToTop = mutationBindings.scrollCatalogToTop,
             setIsNgManagementVisible = overlayInputs.setNgManagementVisible,
             setIsWatchWordsVisible = overlayInputs.setWatchWordsVisible,

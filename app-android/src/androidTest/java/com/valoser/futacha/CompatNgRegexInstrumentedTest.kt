@@ -23,6 +23,7 @@ class CompatNgRegexInstrumentedTest {
             MaterialTheme {
                 ToshiakiNgRuleManagementDialog(
                     title = "ＮＧワード",
+                    notice = null,
                     rules = rules,
                     onDelete = {},
                     onDeleteAll = {},

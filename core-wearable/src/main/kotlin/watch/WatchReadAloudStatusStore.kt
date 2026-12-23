@@ -19,10 +19,7 @@ object WatchReadAloudStatusStore {
         threadId: String
     ) {
         val current = mutableStatus.value ?: return
-        if (current.boardId == boardId &&
-            current.boardUrl == boardUrl &&
-            current.threadId == threadId
-        ) {
+        if (current.matches(WatchThreadKey.of(boardId = boardId, boardUrl = boardUrl, threadId = threadId))) {
             mutableStatus.value = null
         }
     }

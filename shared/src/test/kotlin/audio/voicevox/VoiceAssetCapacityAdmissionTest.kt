@@ -1,13 +1,17 @@
 package com.valoser.futacha.shared.audio.voicevox
 
 import com.valoser.futacha.shared.download.*
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import okio.*
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 /** Real installer/files/offset decisions with a silent downloader that never performs HTTP. */
 class VoiceAssetCapacityAdmissionTest {
+    @get:Rule val never = NeverCalled()
+
     private fun root() = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("voice-capacity-resume-${Random.nextLong()}")
     private fun partial(root: Path) = root.resolve("${VoiceAssetManifest.dictionary.sha256}.part")
     private fun seed(root: Path) {
@@ -42,7 +46,7 @@ class VoiceAssetCapacityAdmissionTest {
         FileSystem.SYSTEM.createDirectories(root)
         val asked = mutableListOf<Long>()
         // Free space on the platform is asked with the size the download needs (the system clears its cache for that).
-        val store = VoiceAssetStore({ root }, { required -> asked += required; 0L }, downloader = { error("no transfer") })
+        val store = VoiceAssetStore({ root }, { required -> asked += required; 0L }, downloader = { never("no transfer") })
         try {
             assertFailsWith<IllegalStateException> { store.install() }
             assertEquals(listOf(voiceAssetRequiredFreeBytes(0L)), asked)
@@ -51,7 +55,7 @@ class VoiceAssetCapacityAdmissionTest {
     @Test fun oneByteBelowTheRemainingBudgetRejectsBeforeCreatingATransportAndKeepsThePartial() = runBlocking {
         val root = root(); seed(root)
         var created = false
-        val store = VoiceAssetStore({ root }, { VoiceAssetManifest.STAGING_SPACE_BYTES - 8 }, downloader = { created = true; error("no transfer") })
+        val store = VoiceAssetStore({ root }, { VoiceAssetManifest.STAGING_SPACE_BYTES - 8 }, downloader = { created = true; never("no transfer") })
         try {
             assertFailsWith<IllegalStateException> { store.install() }
             assertFalse(created)
@@ -97,7 +101,7 @@ class VoiceAssetCapacityAdmissionTest {
         val root = root(); FileSystem.SYSTEM.createDirectories(root)
         val archive = root.resolve("${VoiceAssetManifest.dictionary.sha256}.tar.gz")
         FileSystem.SYSTEM.write(archive) { writeUtf8("corrupt") }
-        val store = VoiceAssetStore({ root }, { VoiceAssetManifest.STAGING_SPACE_BYTES - 7 }, downloader = { error("no credit for unverified archive") })
+        val store = VoiceAssetStore({ root }, { VoiceAssetManifest.STAGING_SPACE_BYTES - 7 }, downloader = { never("no credit for unverified archive") })
         try {
             assertFailsWith<IllegalStateException> { store.install() }
             assertEquals("corrupt", FileSystem.SYSTEM.read(archive) { readUtf8() })

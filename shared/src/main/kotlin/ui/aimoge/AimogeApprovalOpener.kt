@@ -11,12 +11,17 @@ import com.valoser.futacha.shared.network.aimoge.openAimogeApprovalPage
  * address on iOS (ASWebAuthenticationSession), or null when cancelled; on Android the return arrives in
  * AimogeAuthCallbackActivity instead and [onReturn] is not called.
  */
-fun interface AimogeApprovalOpener {
-    fun open(url: String, onReturn: (String?) -> Unit): Boolean
+interface AimogeApprovalOpener {
+    /** Suspends while it asks which browser to use (off the main thread). */
+    suspend fun open(url: String, onReturn: (String?) -> Unit): Boolean
 }
 
 @Composable
 fun rememberAimogeApprovalOpener(): AimogeApprovalOpener {
     val context = LocalContext.current
-    return remember(context) { AimogeApprovalOpener { url, _ -> openAimogeApprovalPage(context, url) } }
+    return remember(context) {
+        object : AimogeApprovalOpener {
+            override suspend fun open(url: String, onReturn: (String?) -> Unit): Boolean = openAimogeApprovalPage(context, url)
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -289,7 +290,8 @@ internal fun futaberPostDetailActions(
     posts: List<Post>,
     close: () -> Unit,
     onOpenPost: (quote: String) -> Unit,
-    openQuote: (FutaberQuoteKind, List<Post>, FutaberAnchor) -> Unit
+    openQuote: (FutaberQuoteKind, List<Post>, FutaberAnchor) -> Unit,
+    onNotice: (String) -> Unit,
 ): List<FutaberPostAction> {
     if (!enabled) return emptyList()
     val position = posts.indexOfFirst { it.id == post.id }.coerceAtLeast(0)
@@ -325,7 +327,9 @@ internal fun futaberPostDetailActions(
                         throw cancelled
                     } catch (error: Throwable) {
                         Logger.e(FUTABER_NG_DETAIL_TAG, "Failed to list the posts of the same poster", error)
-                        emptyList()
+                        // An empty bubble would say that the poster wrote nothing else.
+                        onNotice("${row.second}を集められませんでした")
+                        return@launch
                     }
                     openQuote(futaberIdentityQuoteKind(kind), found, anchor)
                 }
@@ -362,7 +366,7 @@ internal fun FutaberPostDetailOpsHost(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                                .clickable(onClickLabel = if (checked) "選択を外す" else "選択する") {
+                                .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Checkbox) {
                                     ops.selection = current.copy(
                                         selected = if (checked) current.selected - index else current.selected + index
                                     )

@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.state.classicstore
 
+import com.valoser.futacha.shared.util.presence
+import com.valoser.futacha.shared.util.FilePresence
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.readBytesWithin
 import kotlinx.datetime.format
@@ -142,6 +144,24 @@ internal suspend fun restoreCompatDraftAttachment(fileSystem: FileSystem, locato
     return com.valoser.futacha.shared.util.SanitizedAttachment.locationOnly(kept).getOrNull()
 }
 
+/** A draft's picture as read back. Only [Gone] lets go of it: one not read this time is still the person's picture. */
+internal sealed interface KeptDraftPicture {
+    data class Whole(val image: ImageData) : KeptDraftPicture
+    /** No file is there (cleared with the temporary files). */
+    data object Gone : KeptDraftPicture
+    /** The file is there, or whether it is could not be told: the draft keeps it. */
+    data class NotRead(val cause: Throwable) : KeptDraftPicture
+}
+
+internal suspend fun readKeptDraftPicture(fileSystem: FileSystem, locator: String): KeptDraftPicture =
+    loadCompatPostAttachment(fileSystem, locator).fold(
+        onSuccess = { KeptDraftPicture.Whole(it) },
+        onFailure = { failure ->
+            if (isCompatPostAttachmentLocator(locator) && fileSystem.presence(locator) == FilePresence.Missing) KeptDraftPicture.Gone
+            else KeptDraftPicture.NotRead(failure)
+        }
+    )
+
 internal suspend fun loadCompatPostAttachment(
     fileSystem: FileSystem,
     locator: String
@@ -153,7 +173,8 @@ internal suspend fun loadCompatPostAttachment(
     // after, came from before the shared limited read; the look-up also turned a size that could not be read into a
     // failure to read the attachment.
     return fileSystem.readBytesWithin(locator, POST_ATTACHMENT_MAX_BYTES).map { bytes ->
-        ImageData(bytes = bytes, fileName = locator.substringAfterLast('/'))
+        // The draft's row says whether it is a drawing; its reader sets it.
+        ImageData(bytes = bytes, fileName = locator.substringAfterLast('/'), isHandwriting = false)
     }
 }
 

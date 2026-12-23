@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.lifecycle.flowWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -110,7 +111,7 @@ internal fun toshiakiCommonNgAdd(list: List<String>, value: String): List<String
 internal class ToshiakiCommonNg(
     private val stateStore: AppStateStore,
     private val store: ClassicStore,
-    private val scope: CoroutineScope
+    private val scope: com.valoser.futacha.shared.ui.LastingWork
 ) {
     var ngHeaders by mutableStateOf<List<String>>(emptyList())
         internal set
@@ -135,20 +136,20 @@ internal class ToshiakiCommonNg(
 
     fun open(target: ToshiakiCommonNgTarget) { sheet = target }
 
-    fun addHeader(value: String) = edit("NG header") { stateStore.updateNgHeaders { toshiakiCommonNgAdd(it, value) } }
-    fun removeHeader(value: String) = edit("NG header") { stateStore.updateNgHeaders { it - value } }
+    fun addHeader(value: String) = edit("NG header") { stateStore.updateNgHeaders { toshiakiCommonNgAdd(it, value) }.orThrow() }
+    fun removeHeader(value: String) = edit("NG header") { stateStore.updateNgHeaders { it - value }.orThrow() }
     fun addWord(target: ToshiakiCommonNgTarget, value: String) = edit("NG word") {
         if (target == ToshiakiCommonNgTarget.CATALOG) {
-            stateStore.updateCatalogNgWords { toshiakiCommonNgAdd(it, value) }
+            stateStore.updateCatalogNgWords { toshiakiCommonNgAdd(it, value) }.orThrow()
         } else {
-            stateStore.updateNgWords { toshiakiCommonNgAdd(it, value) }
+            stateStore.updateNgWords { toshiakiCommonNgAdd(it, value) }.orThrow()
         }
     }
     fun removeWord(target: ToshiakiCommonNgTarget, value: String) = edit("NG word") {
         if (target == ToshiakiCommonNgTarget.CATALOG) {
-            stateStore.updateCatalogNgWords { it - value }
+            stateStore.updateCatalogNgWords { it - value }.orThrow()
         } else {
-            stateStore.updateNgWords { it - value }
+            stateStore.updateNgWords { it - value }.orThrow()
         }
     }
 
@@ -164,7 +165,7 @@ internal class ToshiakiCommonNg(
         }) { store.savePreference(TOSHIAKI_COMMON_NG_APPLY_STORAGE_KEY, if (next) "ON" else "OFF") }
     }
 
-    private fun edit(operation: String, onFailure: () -> Unit = { failureNotice = "共通NGを保存できませんでした" }, block: suspend () -> Unit) {
+    private fun edit(operation: String, onFailure: () -> Unit = { failureNotice = "共通NGを保存できませんでした" }, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
         scope.launch {
             try {
                 block()
@@ -185,17 +186,20 @@ internal fun rememberCompatCommonNg(
     store: ClassicStore,
     preferences: Map<String, String>
 ): ToshiakiCommonNg? {
-    val scope = rememberCoroutineScope()
+    // An edit the person made goes on when the mode is left (its writes are on the process's lasting work).
+    val scope = com.valoser.futacha.shared.ui.rememberLastingWork()
     val commonNg = remember(stateStore, store, scope) { stateStore?.let { ToshiakiCommonNg(it, store, scope) } }
     val applyEnabled = toshiakiCommonNgApplyEnabled(preferences)
     LaunchedEffect(commonNg, applyEnabled) { commonNg?.applyEnabled = applyEnabled }
     val ftutterNgRaw = preferences[FtutterKeys.NG_LIST]
     LaunchedEffect(commonNg, ftutterNgRaw) { commonNg?.ftutterNgRaw = ftutterNgRaw }
+    // Copied only while the app is started (each comes again, newest, on the return).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(commonNg) {
         val target = commonNg ?: return@LaunchedEffect
-        launch { stateStore?.ngHeaders?.collect { target.ngHeaders = it } }
-        launch { stateStore?.ngWords?.collect { target.ngWords = it } }
-        launch { stateStore?.catalogNgWords?.collect { target.catalogNgWords = it } }
+        launch { stateStore?.ngHeaders?.flowWithLifecycle(lifecycle)?.collect { target.ngHeaders = it } }
+        launch { stateStore?.ngWords?.flowWithLifecycle(lifecycle)?.collect { target.ngWords = it } }
+        launch { stateStore?.catalogNgWords?.flowWithLifecycle(lifecycle)?.collect { target.catalogNgWords = it } }
     }
     return commonNg
 }
@@ -215,6 +219,7 @@ internal fun ToshiakiCommonNgSheetHost(commonNg: ToshiakiCommonNg) {
         onRemoveHeader = commonNg::removeHeader,
         onRemoveWord = { commonNg.removeWord(target, it) },
         onToggleFiltering = commonNg::toggleApply,
+        notices = null, // told by the dialog below, over the sheet
         includeHeaderSection = !catalog
     )
     // Shown over the sheet (a later window), not under it (re-audit M15).

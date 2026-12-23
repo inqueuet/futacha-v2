@@ -43,6 +43,26 @@ class HistoryArchiveExportUnarchivedContentTest {
         assertTrue(result.failedCopyCount > 0, "the saved body and images are not in the archive")
     }
 
+    /** The record is damaged and its backup reads (so the thread still opens): the archive holds the one that reads. */
+    @Test fun aDamagedRecordIsArchivedAsItsBackup() = runBlocking {
+        val fs = InMemoryFileSystem()
+        val repository = SavedThreadRepository(fs, baseDirectory = "autosaved_threads")
+        val storageId = "img__123_payload"
+        repository.saveIndex(SavedThreadIndex(threads = listOf(savedThread(storageId)), totalSize = 3L, lastUpdated = 1L)).getOrThrow()
+        val good = """{"threadId":"123","boardId":"img","boardName":"img","boardUrl":"https://may.2chan.net/img/","title":"t","storageId":"$storageId","savedAt":1,"expiresAtLabel":null,"posts":[],"totalSize":3}"""
+        for (damaged in listOf("{ not json", null)) {
+            if (damaged == null) fs.delete("autosaved_threads/$storageId/metadata.json").getOrThrow()
+            else fs.writeString("autosaved_threads/$storageId/metadata.json", damaged).getOrThrow()
+            fs.writeString("autosaved_threads/$storageId/metadata.json.backup", good).getOrThrow()
+
+            val plan = repository.planHistoryArchivePayload(historyEntry("123"), "archive", "snapshot").getOrThrow()
+
+            val record = plan.sourceFiles.single { it.archiveRelativePath.endsWith("/metadata.json") }
+            assertEquals("$storageId/metadata.json.backup", record.sourceRelativePath)
+            assertEquals(0, plan.unreadableSavedThreadCount)
+        }
+    }
+
     @Test fun aHistoryEntryWithNothingSavedIsNotAFailure() = runBlocking {
         val fs = InMemoryFileSystem()
         val repository = SavedThreadRepository(fs, baseDirectory = "autosaved_threads")
@@ -70,11 +90,11 @@ class HistoryArchiveExportUnarchivedContentTest {
 
         val (fs, repository) = brokenSave()
         val futacha = com.valoser.futacha.shared.ui.exportSelectedFutachaHistoryArchive(
-            store, fs, listOf(repository), "1.0", entries, reportFailedCopies = true
+            store, fs, com.valoser.futacha.shared.ui.HistoryArchiveSources.of(repository, null, null), "1.0", entries, reportFailedCopies = true
         )
         assertTrue(Regex("保存済みのファイル\\d+件を書き出せませんでした").containsMatchIn(futacha), futacha)
         val (otherFs, otherRepository) = brokenSave()
-        val others = com.valoser.futacha.shared.ui.exportSelectedFutachaHistoryArchive(store, otherFs, listOf(otherRepository), "1.0", entries)
+        val others = com.valoser.futacha.shared.ui.exportSelectedFutachaHistoryArchive(store, otherFs, com.valoser.futacha.shared.ui.HistoryArchiveSources.of(otherRepository, null, null), "1.0", entries)
         assertTrue(others.startsWith("履歴アーカイブを作成しました: 1件 ("), others)
         assertTrue("書き出せません" !in others, others)
         assertEquals(

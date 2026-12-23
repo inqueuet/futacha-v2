@@ -285,6 +285,44 @@ class CompatUserDataBackupTest {
         store.closeForTest()
     }
 
+    /** The indexes and the check take seconds on a large database: the store reads and writes meanwhile. */
+    @Test fun theStoreIsFreeWhileTheCopyIsChecked() = runBlocking {
+        val name = "backup-free.db"
+        seeded(name)
+        CompatDatabases.openerForTest = { ctx, n, force, onSetAside ->
+            CompatDatabaseOpener(ctx, n, null, preRoom, aside, forceHelperForTest = force, onSetAside = onSetAside)
+        }
+        val store = AndroidCompatibilityStore(context, databaseName = name)
+        store.initialize()
+        val wrote = mutableListOf<CompatUserDataBackup.Point>()
+        CompatDatabases.backupCheckpointForTest = { point ->
+            if (point == CompatUserDataBackup.Point.CHECKED) runBlocking {
+                kotlinx.coroutines.withTimeout(5_000) { store.savePreference("compat.test.meanwhile", "v") }
+                wrote += point
+            }
+        }
+        try {
+            assertNotNull(store.backUpUserDataIfDue(backups, nowMillis = System.currentTimeMillis()))
+        } finally {
+            CompatDatabases.backupCheckpointForTest = {}
+            store.closeForTest()
+        }
+        assertEquals(listOf(CompatUserDataBackup.Point.CHECKED), wrote)
+    }
+
+    /** The history cleared between the steps erases the copies: the one being made does not land after it. */
+    @Test fun aCopyErasedBetweenItsStepsIsNeverABackup() {
+        val name = "backup-erased.db"
+        seeded(name)
+        val database = open(opener(name))
+        for (point in listOf(CompatUserDataBackup.Point.DETACHED, CompatUserDataBackup.Point.CHECKED)) {
+            backups.deleteRecursively()
+            assertNull(copy(database, 1_000_000L) { if (it == point) assertTrue(backups.deleteRecursively()) }, "$point")
+            assertTrue(CompatUserDataBackup.backups(backups).isEmpty(), "$point")
+        }
+        assertNotNull(copy(database, 2_000_000L))
+    }
+
     @Test fun theUsersDatabaseCountsTwoBackupsInTheSpaceItNeeds() {
         val name = "backup-space.db"
         val file = seeded(name)

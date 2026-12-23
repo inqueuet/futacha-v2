@@ -55,6 +55,7 @@ class CompatUpsPickerReviewTest {
         val start = source.indexOf("applyCompatPickedPictures(")
         assertTrue(start >= 0)
         val block = source.substring(start, source.indexOf("upsBusy = false", start))
+        assertTrue("scope.launch" !in block, "it runs as the pick's change, not in a coroutine of its own")
         assertTrue("catch (e: kotlinx.coroutines.CancellationException)" in block, "a cancellation still ends it")
         assertTrue("catch (e: Exception)" in block && "error = " in block, "a failure becomes the error text")
     }

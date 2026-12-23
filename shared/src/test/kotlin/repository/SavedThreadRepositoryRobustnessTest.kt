@@ -78,7 +78,9 @@ abstract class SavedThreadRepositoryRobustnessCases {
 
         repository.purgeThreadStorage("2", "b").getOrThrow()
         repository.purgeThreadStorage("3", "b").getOrThrow()
-        assertEquals(readsAfterFirst, files.metadataReads)
+        // The scan reads no folder again; each deletion reads once the metadata of the folder it removes, under its
+        // lock, to see whose thread it is now and whether a later save wrote it.
+        assertEquals(readsAfterFirst + 2, files.metadataReads)
 
         assertTrue(!files.delegate.exists("saved_threads/${buildThreadStorageId("b", "2")}"))
         assertTrue(!files.delegate.exists("saved_threads/${buildThreadStorageId("b", "3")}"))

@@ -422,7 +422,7 @@ internal fun ToshiakiViewerScaffold(
                     // aimg seq46: with 「動画の操作パネルを自動で隠す」 ON the panel and bars go away once the video plays,
                     // instead of waiting for a tap (the player's own timer was reset by every recomposition).
                     val autoHideMillis = viewerBehaviour.videoOptions.controlsAutoHideMillis ?: 0
-                    LaunchedEffect(page == pagerState.currentPage, playbackState, chromeVisible, autoHideMillis) {
+                    LaunchedEffect(page == pagerState.currentPage, playbackState.holdsControls, chromeVisible, autoHideMillis) {
                         if (toshiakiViewerShouldAutoHideVideoChrome(
                                 isCurrentPage = page == pagerState.currentPage,
                                 state = playbackState,
@@ -468,8 +468,8 @@ internal fun ToshiakiViewerScaffold(
                             modifier = Modifier.fillMaxSize(),
                             onStateChanged = { state ->
                                 playbackState = state
-                                if (state != VideoPlayerState.Error) playbackError = null
-                                if (state == VideoPlayerState.Error && videoCandidateIndex < videoCandidates.lastIndex) {
+                                if (!state.isFailed) playbackError = null
+                                if (state.isFailed && videoCandidateIndex < videoCandidates.lastIndex) {
                                     videoCandidateIndex++
                                 }
                             },
@@ -516,14 +516,18 @@ internal fun ToshiakiViewerScaffold(
                                 }
                             }
                         }
-                        if (posterUrl != null && playbackState == VideoPlayerState.Buffering) {
-                            val posterPainter = rememberAsyncImagePainter(
-                                model = ImageRequest.Builder(platformContext)
+                        if (posterUrl != null && playbackState.showsPoster) {
+                            // Bounded by the window it fills: the poster was decoded at its own size, however large.
+                            val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+                            val posterRequest = remember(platformContext, posterUrl, window) {
+                                ImageRequest.Builder(platformContext)
                                     .data(posterUrl)
                                     .crossfade(false)
-                                    .build(),
-                                imageLoader = imageLoader
-                            )
+                                    .size(window.width.coerceAtLeast(1), window.height.coerceAtLeast(1)).scale(coil3.size.Scale.FIT)
+                                    .precision(coil3.size.Precision.INEXACT)
+                                    .build()
+                            }
+                            val posterPainter = rememberAsyncImagePainter(model = posterRequest, imageLoader = imageLoader)
                             Image(
                                 painter = posterPainter,
                                 contentDescription = post.let { "No.${it.postNo}の動画プレビュー" },
@@ -547,7 +551,7 @@ internal fun ToshiakiViewerScaffold(
                             PromptInfoAction(videoPromptMetadata, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 72.dp))
                         }
                     }
-                    if (playbackState == VideoPlayerState.Error) {
+                    if (playbackState.isFailed) {
                         Column(
                             modifier = Modifier.background(Color.Black.copy(alpha = 0.72f)).padding(16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally

@@ -67,7 +67,7 @@ class DatabaseDecisionsTest {
         val world = World()
         assertEquals("a", world.choose(first) { DatabaseDecisions.Answer.OnTables("a") })
         assertFailsWith<IllegalStateException> {
-            world.decisions.choose("db", acquire = { error("not open") }) { DatabaseDecisions.Answer.OnTables("never") }
+            world.decisions.choose("db", acquire = { error("the database did not open") }) { DatabaseDecisions.Answer.OnTables("never") }
         }
         assertEquals(listOf(0), world.taken.map { it.released })
         assertEquals(1, world.decisions.keptLeasesForTest())

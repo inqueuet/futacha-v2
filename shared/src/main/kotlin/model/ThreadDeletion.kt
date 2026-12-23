@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.model
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+
 /** Categories reported by Futaba itself; missing details must not be guessed. */
 enum class PostDeletionKind(val label: String, val notice: String) {
     THREAD_OWNER("スレ主", "スレッドを立てた人によって削除されました"),
@@ -30,7 +32,7 @@ fun postDeletionNoticeRanges(plainMessage: String): List<IntRange> = buildList {
     }
 }
 
-private val deletedCountRegex = Regex("""削除された記事が\p{IsWhite_Space}*(\p{Nd}+)\p{IsWhite_Space}*件あります[.。]?(?:\p{IsWhite_Space}*見る)?""")
+private val deletedCountRegex = Regex("""削除された記事が[${REGEX_SPACE}]*(\p{Nd}+)[${REGEX_SPACE}]*件あります[.。]?(?:[${REGEX_SPACE}]*見る)?""")
 
 fun threadNoticeWithoutDeletionCount(notice: String?): String? = notice
     ?.replace(deletedCountRegex, "")?.trim()?.takeIf(String::isNotEmpty)

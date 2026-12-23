@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -13,10 +14,29 @@ import kotlin.test.assertNull
  * showed, and only it; a form forgets the あいもげ pictures it owns, and only those.
  */
 class ClosedByWhatItShowsTest {
+    private val earlierDispatcher = SettingsRecoveryNotices.acknowledgementDispatcher
+
+    @BeforeTest fun inPlace() {
+        SettingsRecoveryNotices.acknowledgementDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+    }
+
     @AfterTest fun clean() {
+        SettingsRecoveryNotices.acknowledgementDispatcher = kotlinx.coroutines.Dispatchers.Unconfined
         while (true) SettingsRecoveryNotices.notice.value?.let(SettingsRecoveryNotices::acknowledge) ?: break
         AimogePendingExtras.clearAll()
         com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = false
+        SettingsRecoveryNotices.acknowledgementDispatcher = earlierDispatcher
+    }
+
+    /** The OK is pressed on the main thread; the file the acknowledgement deletes is deleted on another one. */
+    @Test fun anAcknowledgementRunsOffTheCallersThread() {
+        SettingsRecoveryNotices.acknowledgementDispatcher = earlierDispatcher
+        val ran = java.util.concurrent.CompletableFuture<Thread>()
+        SettingsRecoveryNotices.post("off", key = "off") { ran.complete(Thread.currentThread()) }
+        SettingsRecoveryNotices.acknowledge(SettingsRecoveryNotices.notice.value!!)
+        assertNull(SettingsRecoveryNotices.message.value, "the dialog closes at once")
+        val thread = ran.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        kotlin.test.assertNotSame(Thread.currentThread(), thread)
     }
 
     @Test fun aNoticePostedAgainUnderItsKeyIsNotTakenByTheOldDialogsOk() {

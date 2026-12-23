@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.ui.EndsAfter
@@ -106,10 +107,12 @@ internal class FtutterMediaSaveTools(
     /** 1件を保存する（保存先が未設定なら先に選ぶ）。 */
     val saveOne: (url: String) -> Unit,
     /** まとめて保存する。結果は保存できた数・できなかった数と、途中で止まった理由。 */
-    val saveMany: suspend (urls: List<String>, onProgress: (done: Int) -> Unit) -> FtutterBatchSaveResult,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val saveMany: suspend (urls: List<String>, com.valoser.futacha.shared.model.SaveLocation?, onProgress: (done: Int) -> Unit) -> FtutterBatchSaveResult,
     val isSaving: Boolean,
     /** 画像をコピー（静止画だけ）。HTTP のクライアントが無い時は null。 */
-    val copyImage: ((url: String) -> Unit)? = null
+    val copyImage: ((url: String) -> Unit)? = null,
+    /** Runs [saveMany]'s start with the place to save in, asked for first when there is none yet, as for one picture. */
+    val withDestination: (start: (com.valoser.futacha.shared.model.SaveLocation?) -> Unit) -> Unit = { it(null) }
 )
 
 /** 番号カード（原作 BackToIndexCard）：左上の小さなカードにレスの通し番号。タップでスレのそのレスへ戻る。 */
@@ -176,11 +179,12 @@ internal fun FtutterGalleryScreen(
     tools: FtutterMediaSaveTools,
     onColumns: (Int) -> Unit,
     onOpenViewer: (index: Int) -> Unit,
-    onBackToPost: (position: Int) -> Unit,
+    onBackToPost: (postNo: String) -> Unit,
     onClose: () -> Unit,
-    saveCoroutineScope: kotlinx.coroutines.CoroutineScope? = null,
-    onSaveNotice: (String) -> Unit = {}
+    saveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork? = null,
+    onSaveNotice: (String) -> Unit
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val colors = LocalFtutterColors.current
     val scope = rememberCoroutineScope()
     val screenPresent = remember { booleanArrayOf(true) }
@@ -253,7 +257,7 @@ internal fun FtutterGalleryScreen(
                                 .testTag("ftutter-gallery-image")
                         ) {
                             FtutterMediaCell(post, privacyAlpha, Modifier.fillMaxSize(), thumbnailPixels = settings.thumbnailPixels, useOriginal = !settings.reduceThumbnail)
-                            if (!selecting) FtutterIndexCard(post.position, Modifier.align(Alignment.TopStart)) { onBackToPost(post.position) }
+                            if (!selecting) FtutterIndexCard(post.position, Modifier.align(Alignment.TopStart)) { onBackToPost(post.postNo) }
                         }
                         if (selecting) {
                             Checkbox(checked = selected[keyOf(post)] == true, onCheckedChange = { selected[keyOf(post)] = it }, modifier = Modifier.align(Alignment.TopEnd))
@@ -304,26 +308,30 @@ internal fun FtutterGalleryScreen(
             confirmButton = {
                 TextButton(enabled = progress == null, onClick = {
                     val urls = chosen.mapNotNull(::resolveCompatViewerMediaUrl).distinct()
+                    tools.withDestination { location ->
+                    // A second press before the next frame, or one more while the folder was asked for.
+                    if (progress != null) return@withDestination
                     progress = 0 to urls.size
-                    saveJob = (saveCoroutineScope ?: scope).launch {
+                    // The marks go however the save ends, also when it was cancelled before it started.
+                    saveJob = (saveCoroutineScope ?: compositionLastingWork).asScope.launchAlwaysCleaning(cleanUp = { job ->
+                        progress = null
+                        confirm = false
+                        if (saveJob === job) saveJob = null
+                    }) {
                         try {
-                            val result = tools.saveMany(urls) { done -> progress = done to urls.size }
-                            // A save stopped early (destination lost, another save) keeps the selection for a retry.
-                            if (result.error == null) {
-                                selecting = false
-                                selected.clear()
-                            }
+                            val result = tools.saveMany(urls, location) { done -> progress = done to urls.size }
+                            // What was not saved (refused, or not reached) stays selected for another try.
+                            selected.clear()
+                            result.unsaved.forEach { selected[it] = true }
+                            if (result.unsaved.isEmpty()) selecting = false
                             val text = ftutterBatchSaveMessage(result)
                             if (screenPresent[0]) message = text else onSaveNotice(text)
                         } catch (cancelled: CancellationException) {
                             val text = "保存を中止しました（中止までに保存したファイルは残ります）"
                             if (screenPresent[0]) message = text else onSaveNotice(text)
                             throw cancelled
-                        } finally {
-                            progress = null
-                            confirm = false
-                            saveJob = null
                         }
+                    }
                     }
                 }, modifier = Modifier.testTag("ftutter-gallery-save-ok")) { Text("OK") }
             },
@@ -348,42 +356,60 @@ internal fun FtutterViewerScreen(
     privacyAlpha: Float,
     tools: FtutterMediaSaveTools,
     posts: List<Post>,
-    conversationOf: suspend (position: Int) -> List<Pair<Int, Int>>,
+    /** The posts the thread hides: the conversation covers them, as the thread's own popup does. */
+    hiddenPosts: FtutterHiddenIds,
+    design: FtutterDesignSettings,
+    conversationOf: suspend (postNo: String) -> List<Pair<String, Int>>,
     onToggleStrip: () -> Unit,
     onSearch: (imageUrl: String) -> Unit,
     onOpenBrowser: (url: String) -> Unit,
-    onBackToPost: (position: Int) -> Unit,
+    onBackToPost: (postNo: String) -> Unit,
     onClose: () -> Unit,
-    saveCoroutineScope: kotlinx.coroutines.CoroutineScope? = null,
-    onSaveNotice: (String) -> Unit = {},
+    saveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork? = null,
+    onSaveNotice: (String) -> Unit,
     searchEngines: List<FtutterViewerSearchEngine> = emptyList(),
-    onSaveSearchEngines: (List<FtutterViewerSearchEngine>) -> Unit = {},
+    onSaveSearchEngines: (engines: List<FtutterViewerSearchEngine>, onSaved: () -> Unit) -> Unit = { _, _ -> },
     onSearchWith: (imageUrl: String, engine: FtutterViewerSearchEngine) -> Unit = { _, _ -> },
     onNotice: (String) -> Unit = {}
 ) {
     val colors = LocalFtutterColors.current
     val scope = rememberCoroutineScope()
     var destinationDialog by remember { mutableStateOf(false) }
-    var searchDialog by remember { mutableStateOf(false) }
+    // The picture the search dialog was opened for: it searches that one whatever is on the page when a place is chosen.
+    var searchFor by remember { mutableStateOf<FtutterPictureId?>(null) }
     val keys = remember(media) { toshiakiUniqueMediaKeys(media) }
     val pager = rememberPagerState(initialPage = initialIndex.coerceIn(0, (media.size - 1).coerceAtLeast(0))) { media.size }
     var zoomed by remember { mutableStateOf(false) }
-    var conversation by remember { mutableStateOf<List<Pair<Int, Int>>?>(null) }
+    var openedConversation by remember { mutableStateOf<Pair<FtutterPictureId, List<Pair<String, Int>>>?>(null) }
+    val conversationOpening = remember { com.valoser.futacha.shared.ui.board.boards.LatestOnlyLoad() }
     val stripState = rememberLazyListState()
     BackHandler(enabled = true, onBack = onClose)
     // M59：全幅のレスの間は、戻るでレスだけを閉じる。
-    BackHandler(enabled = conversation != null) { conversation = null }
     // 帯は今の画像を中央へ追う。
     LaunchedEffect(pager.currentPage, settings.showStrip) {
         if (settings.showStrip && media.isNotEmpty()) stripState.animateScrollToItem((pager.currentPage - 2).coerceAtLeast(0))
     }
     val current = media.getOrNull(pager.currentPage)
     val currentUrl = current?.let(::resolveCompatViewerMediaUrl)
+    val currentPicture = current?.ftutterPictureId()
+    val latestPicture by rememberUpdatedState(currentPicture)
+    // A conversation is of the picture it was asked on: turning the page drops one still being worked out, and the one shown.
+    LaunchedEffect(currentPicture) {
+        conversationOpening.cancel()
+        if (openedConversation?.first != currentPicture) openedConversation = null
+    }
+    val conversation = openedConversation?.takeIf { it.first == currentPicture }?.second
+    BackHandler(enabled = conversation != null) { openedConversation = null }
+    // The dialog goes with its picture: NG that came late took it out of the viewer.
+    val searchUrl = searchFor?.takeIf { target -> media.any { it.ftutterPictureId() == target } }?.url
+    LaunchedEffect(searchFor, searchUrl) { if (searchUrl == null) searchFor = null }
     var loop by remember(currentUrl) { mutableStateOf(settings.videoLoop) }
     val isVideo = currentUrl?.let(::isCompatVideoMediaUrl) == true
     // 画像をタップすると下のバーを隠す・出す（このアプリの追加。原作はタップに何も割り当てていない）。動画のページでは
     // 動画の操作と重ならないよう、バーはいつも出す。
     var barsHidden by remember { mutableStateOf(false) }
+    var sound by remember { mutableStateOf(FtutterViewerSound()) }
+    var soundOpen by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).testTag("ftutter-viewer")) {
         // A13: read when the swipe ends, so a new height or callback never needs a restart of the detector.
         val heightPx by rememberUpdatedState(constraints.maxHeight.toFloat())
@@ -444,7 +470,7 @@ internal fun FtutterViewerScreen(
                                 }
                             ) {
                                 FtutterViewerVideoPage(videoUrl = url, isActive = page == pager.currentPage,
-                                    privacyAlpha = privacyAlpha, onOpenBrowser = onOpenBrowser)
+                                    privacyAlpha = privacyAlpha, sound = sound, onOpenBrowser = onOpenBrowser)
                             }
                         } else {
                             ToshiakiViewerImagePage(
@@ -466,6 +492,7 @@ internal fun FtutterViewerScreen(
                 }
             }
             if (ftutterViewerShowsBars(barsHidden, isVideo)) Column(Modifier.fillMaxWidth().background(colors.toolBar).navigationBarsPadding()) {
+                if (isVideo && soundOpen) FtutterViewerSoundRow(sound) { sound = it }
                 if (settings.showStrip) {
                     // M61：原作の帯は少ない時は中央に寄る。
                     LazyRow(state = stripState,
@@ -479,12 +506,12 @@ internal fun FtutterViewerScreen(
                                     .clickable { scope.launch { pager.scrollToPage(index) } }
                             ) {
                                 FtutterMediaCell(post, privacyAlpha, Modifier.fillMaxSize(), thumbnailPixels = settings.thumbnailPixels, useOriginal = !settings.reduceThumbnail)
-                                FtutterIndexCard(post.position, Modifier.align(Alignment.TopStart)) { onBackToPost(post.position) }
+                                FtutterIndexCard(post.position, Modifier.align(Alignment.TopStart)) { onBackToPost(post.postNo) }
                             }
                         }
                     }
                 }
-                ScrollableToolbarRow(itemCount = if (isVideo) 7 else 6, minItemWidth = 48.dp, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                ScrollableToolbarRow(itemCount = if (isVideo) 8 else 6, minItemWidth = 48.dp, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                     // M57・M58：原作はフォルダの印と、下線の付いた保存先の名前。どちらも「保存先選択」を開く。
                     IconButton(onClick = { destinationDialog = true }, modifier = Modifier.testTag("ftutter-save-destination")) {
                         Icon(Icons.Rounded.FolderOpen, contentDescription = "保存先", tint = colors.onToolBar)
@@ -503,15 +530,22 @@ internal fun FtutterViewerScreen(
                         FtutterToggleIcon(Icons.Rounded.Tab, contentDescription = "サムネイルの帯", active = settings.showStrip)
                     }
                     IconButton(onClick = {
-                        current?.let { post -> scope.launch { conversation = conversationOf(post.position).ifEmpty { listOf(post.position to 0) } } }
+                        current?.ftutterPictureId()?.let { asked ->
+                            conversationOpening.start(scope, load = { conversationOf(asked.postNo).ifEmpty { listOf(asked.postNo to 0) } }) { found ->
+                                if (asked == latestPicture) openedConversation = asked to found
+                            }
+                        }
                     }, modifier = Modifier.testTag("ftutter-viewer-res")) {
                         Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = "レスを表示", tint = colors.onToolBar)
                     }
-                    IconButton(onClick = { if (currentUrl != null) searchDialog = true }, modifier = Modifier.testTag("ftutter-viewer-search")) {
+                    IconButton(onClick = { if (currentUrl != null) searchFor = currentPicture }, modifier = Modifier.testTag("ftutter-viewer-search")) {
                         Icon(Icons.Rounded.Search, contentDescription = "画像検索", tint = colors.onToolBar)
                     }
                     if (isVideo) IconButton(onClick = { loop = !loop }, modifier = Modifier.testTag("ftutter-viewer-loop")) {
                         FtutterToggleIcon(Icons.Rounded.Repeat, contentDescription = "ループ再生", active = loop)
+                    }
+                    if (isVideo) IconButton(onClick = { soundOpen = !soundOpen }, modifier = Modifier.testTag("ftutter-viewer-sound-toggle")) {
+                        FtutterToggleIcon(ftutterSoundIcon(sound), contentDescription = "音量", active = soundOpen)
                     }
                     var menu by remember { mutableStateOf(false) }
                     Box {
@@ -532,7 +566,7 @@ internal fun FtutterViewerScreen(
         }
     }
     if (destinationDialog) FtutterSaveDestinationDialog(tools.destinationLabel, onAdd = tools.chooseDestination) { destinationDialog = false }
-    if (searchDialog) currentUrl?.let { url ->
+    searchUrl?.let { url ->
         FtutterViewerSearchDialog(
             engines = searchEngines,
             onGoogle = { onOpenBrowser(ftutterGoogleImageSearchUrl(url)) },
@@ -540,13 +574,13 @@ internal fun FtutterViewerScreen(
             onSaveEngines = onSaveSearchEngines,
             onSharedSearch = { onSearch(url) },
             onNotice = onNotice,
-            onDismiss = { searchDialog = false }
+            onDismiss = { searchFor = null }
         )
     }
     // レス表示（原作 e153）：今の画像のレスを含む会話を出す。中の画像をタップすると、ビューアがその画像へ移る。
     conversation?.let { items ->
-        FtutterViewerConversationPopup(items, posts, media, privacyAlpha, onDismiss = { conversation = null }) { target ->
-            conversation = null
+        FtutterViewerConversationPopup(items, posts, hiddenPosts, design, media, privacyAlpha, onDismiss = { openedConversation = null }) { target ->
+            openedConversation = null
             scope.launch { pager.scrollToPage(target) }
         }
     }
@@ -557,26 +591,37 @@ internal fun FtutterViewerScreen(
  */
 @Composable
 private fun FtutterViewerConversationPopup(
-    items: List<Pair<Int, Int>>,
+    items: List<Pair<String, Int>>,
     posts: List<Post>,
+    hiddenPosts: FtutterHiddenIds,
+    design: FtutterDesignSettings,
     media: List<ClassicPostSnapshot>,
     privacyAlpha: Float,
     onDismiss: () -> Unit,
     onImage: (index: Int) -> Unit
 ) {
     val colors = LocalFtutterColors.current
+    // A hidden post is a covered row until it is pressed, one at a time, as in the thread's popups.
+    var revealed by remember(items) { mutableStateOf(emptySet<String>()) }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onDismiss).testTag("ftutter-viewer-res-scrim")) {
         LazyColumn(
             Modifier.fillMaxWidth().statusBarsPadding().heightIn(max = 560.dp).background(colors.popUp)
                 .border(1.dp, colors.highlight).clickable(enabled = false) {}.testTag("ftutter-viewer-conversation")
         ) {
-            itemsIndexed(items) { _, (position, depth) ->
+            itemsIndexed(items) { _, (postNo, depth) ->
+                val position = posts.indexOfFirst { it.id == postNo }
                 val post = posts.getOrNull(position) ?: return@itemsIndexed
+                if (postNo in hiddenPosts && postNo !in revealed) {
+                    FtutterHiddenRowView(position, depth, design, isNg = postNo !in hiddenPosts.deleted, shownNumber = post.displayNumber ?: position) {
+                        revealed = revealed + postNo
+                    }
+                    return@itemsIndexed
+                }
                 Column(Modifier.fillMaxWidth().padding(start = (8 + ftutterIndentDp(depth)).dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
                     Text("$position  No.${post.id}", color = colors.headerText, fontSize = 13.sp)
                     val plain = remember(post.messageHtml) { messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN)) }
                     Text(plain, color = colors.text, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
-                    val target = media.indexOfFirst { it.position == position }
+                    val target = media.indexOfFirst { it.postNo == postNo }
                     if (target >= 0) {
                         Box(Modifier.padding(top = 6.dp).fillMaxWidth().aspectRatio(ftutterGalleryImageRatio(media[target]).coerceIn(0.5f, 2f))
                             .clickable { onImage(target) }.testTag("ftutter-viewer-conversation-image")) {

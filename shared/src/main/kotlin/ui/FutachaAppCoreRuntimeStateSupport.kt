@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -85,15 +87,17 @@ internal fun rememberFutachaCoreRuntimeState(
         )
     }
 
+    val latestOnRepositoryCloseFailure by rememberUpdatedState(onRepositoryCloseFailure)
     DisposableEffect(repositoryHolder) {
         onDispose {
-            closeOwnedFutachaRepository(repositoryHolder, onRepositoryCloseFailure)
+            closeOwnedFutachaRepository(repositoryHolder, latestOnRepositoryCloseFailure)
         }
     }
 
+    val latestOnHistoryRefresherCloseFailure by rememberUpdatedState(onHistoryRefresherCloseFailure)
     DisposableEffect(historyRefresher) {
         onDispose {
-            runCatching { historyRefresher.close() }.onFailure(onHistoryRefresherCloseFailure)
+            runCatching { historyRefresher.close() }.onFailure(latestOnHistoryRefresherCloseFailure)
         }
     }
 

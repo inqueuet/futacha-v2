@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.network.futabaAddressOfArchive
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.model.BoardSummary
@@ -120,21 +121,8 @@ internal fun resolveHistoryEntryBoardUrl(
     }
 }
 
-private fun isSameHistoryContext(entry: ThreadHistoryEntry, threadId: String, board: BoardSummary): Boolean {
-    if (entry.threadId != threadId) return false
-    if (entry.boardId.isNotBlank() && board.id.isNotBlank()) {
-        return entry.boardId == board.id
-    }
-    return normalizeBoardUrlForIdentity(entry.boardUrl) == normalizeBoardUrlForIdentity(board.url)
-}
-
-private fun normalizeBoardUrlForIdentity(value: String): String {
-    return value
-        .trim()
-        .substringBefore('?')
-        .trimEnd('/')
-        .lowercase()
-}
+private fun isSameHistoryContext(entry: ThreadHistoryEntry, threadId: String, board: BoardSummary): Boolean =
+    entry.threadId == threadId && com.valoser.futacha.shared.network.RowsOfBoard(board).has(entry)
 
 private const val INQUEUET_ARCHIVE_HOST_SUFFIX = ".inqueuet.com"
 
@@ -153,14 +141,8 @@ internal fun isInqueuetArchiveThreadUrl(url: String?): Boolean {
  * the board identity (auto-save folder, history, effective board) stays on
  * `2chan.net`. Other URLs are returned unchanged.
  */
-internal fun resolveFutabaSourceUrlFromArchiveUrl(url: String): String {
-    if (!isInqueuetArchiveThreadUrl(url)) return url
-    return runCatching {
-        val parsed = Url(url.trim())
-        val server = parsed.host.substringBefore('.').takeIf { it.isNotBlank() } ?: return url
-        "https://$server.2chan.net${parsed.encodedPath}"
-    }.getOrDefault(url)
-}
+internal fun resolveFutabaSourceUrlFromArchiveUrl(url: String): String =
+    if (isInqueuetArchiveThreadUrl(url)) futabaAddressOfArchive(url) else url
 
 /**
  * The board URL the thread screen works with. An archive override maps back to

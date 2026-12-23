@@ -52,7 +52,7 @@ data class CatalogScreenDependencies(
 
 data class ThreadScreenDependencies(
     val repository: BoardRepository? = null,
-    val longRunningScope: CoroutineScope? = null,
+    val longRunningScope: com.valoser.futacha.shared.ui.LastingWork? = null,
     override val services: ScreenServiceDependencies = ScreenServiceDependencies()
 ) : ScreenServiceDependenciesOwner
 

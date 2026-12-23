@@ -24,7 +24,7 @@ class CompatWatcherRepositoryTest {
         val preferences = MutableStateFlow<Map<String, String>>(emptyMap())
         val history = MutableStateFlow<List<ClassicHistoryEntry>>(emptyList())
         var savePreferencesCalls = 0
-        val store = Proxy.newProxyInstance(ClassicStore::class.java.classLoader, arrayOf(ClassicStore::class.java)) { _, method, args ->
+        val store = Proxy.newProxyInstance(ClassicStore::class.java.classLoader, arrayOf(ClassicStore::class.java)) { proxy, method, args ->
             when (method.name) {
                 "getCatalogFetchSettings" -> com.valoser.futacha.shared.model.CatalogFetchSettings()
                 "getPreferences" -> preferences
@@ -51,6 +51,9 @@ class CompatWatcherRepositoryTest {
                     history.value = history.value.filterNot { it.canonicalUrl == entry.canonicalUrl } + entry
                     Unit
                 }
+                "loadPreference" -> preferences.value[args[0] as String]
+                "hashCode" -> System.identityHashCode(proxy)
+                "equals" -> proxy === args[0]
                 else -> error("Unexpected store call: ${method.name}")
             }
         } as ClassicStore
@@ -357,13 +360,137 @@ class CompatWatcherRepositoryTest {
                 }
             } as BoardRepository
             val notified = mutableListOf<List<ClassicWatchMatch>>()
-            refreshSharedFeatures(f.store, repository, isWifiConnected = true, onNewMatches = { notified += it })
+            refreshSharedFeatures(f.store, repository, isWifiConnected = true, onNewMatches = { notified += it; true })
             return notified
         }
         val notified = run(notifyOff = false)
         // Delivered from the recording callback, not a second time from the final result.
         assertEquals(listOf("https://may.2chan.net/b/res/7.htm"), notified.flatten().map { it.history.canonicalUrl })
         assertTrue(run(notifyOff = true).isEmpty())
+    }
+
+    /**
+     * Each way a notice ends (told, refused, failed, the process ended before it), then the next patrol: every thread is
+     * told once in all. Notices switched off meanwhile forget what was owed; a patrol by hand, which tells none itself, does not.
+     */
+    @Test fun aThreadWhoseNoticeDidNotHappenIsToldByTheNextPatrolOnce() = runBlocking {
+        val repository = Proxy.newProxyInstance(BoardRepository::class.java.classLoader, arrayOf(BoardRepository::class.java)) { _, method, _ ->
+            when (method.name) {
+                "getCatalogFetchSettings" -> com.valoser.futacha.shared.model.CatalogFetchSettings()
+                "getCatalog", "getCatalogWithSettings" -> listOf(CatalogItem("7", "https://may.2chan.net/b/res/7.htm", "猫スレ", null, null, replyCount = 1))
+                "probeThread" -> ThreadPresence.ALIVE
+                else -> error("Unexpected repository call: ${method.name}")
+            }
+        } as BoardRepository
+        for (first in listOf("told", "refused", "failed", "killed before", "off after a refusal", "by hand after a refusal", "by hand first")) {
+            val f = Fixture(listOf(board))
+            ClassicWatcherRepository(f.store).saveRules(listOf(ClassicWatchRule("猫", board.key)))
+            val told = mutableListOf<String>()
+            suspend fun patrol(at: Long, byHand: Boolean = false, answer: () -> Boolean) {
+                val _ = refreshCompatTabsInBackground(f.store, repository, nowEpochMillis = at, checkUpdates = false, checkExistence = false, checkWatchWords = true,
+                    onWatchMatchesRecorded = if (byHand) null else { found -> answer().also { if (it) told += found.map { match -> match.history.canonicalUrl } } })
+            }
+            if (first == "killed before") {
+                val _ = ClassicWatcherRepository(f.store).recordAll(listOf(match(7, 1_000)), notices = PatrolNotices.TELLS)
+            } else patrol(1_000, byHand = first == "by hand first") { when (first) { "told" -> true; "failed" -> error("the notice failed"); else -> false } }
+            if (first == "off after a refusal") {
+                f.preferences.value += (CLASSIC_WATCH_NOTIFY_KEY to "OFF")
+                patrol(2_000) { true }
+                f.preferences.value -= CLASSIC_WATCH_NOTIFY_KEY
+            }
+            if (first == "by hand after a refusal") patrol(2_000, byHand = true) { true }
+            patrol(3_000) { true }
+            patrol(4_000) { true }
+            // What a patrol by hand found was shown to the person there.
+            val expected = if (first == "off after a refusal" || first == "by hand first") emptyList() else listOf("https://may.2chan.net/b/res/7.htm")
+            assertEquals(expected, told, first)
+        }
+    }
+
+    /** The notice switch turned off at each stage of a run (before the catalog, while it is read, at the telling): no notice. */
+    @Test fun aSwitchTurnedOffDuringThePatrolTellsNothingThenOrLater() = runBlocking {
+        for (stage in listOf("before the catalog", "in the second catalog", "never")) {
+            val f = Fixture(listOf(board))
+            ClassicWatcherRepository(f.store).saveRules(listOf(ClassicWatchRule("猫", board.key)))
+            var catalogs = 0
+            fun off() { f.preferences.value += (CLASSIC_WATCH_NOTIFY_KEY to "OFF") }
+            val repository = Proxy.newProxyInstance(BoardRepository::class.java.classLoader, arrayOf(BoardRepository::class.java)) { _, method, _ ->
+                when (method.name) {
+                    "getCatalogFetchSettings" -> com.valoser.futacha.shared.model.CatalogFetchSettings()
+                    "getCatalog", "getCatalogWithSettings" -> {
+                        catalogs++
+                        if (stage == "before the catalog" || (stage == "in the second catalog" && catalogs == 2)) off()
+                        listOf(CatalogItem("7", "https://may.2chan.net/b/res/7.htm", "猫スレ", null, null, replyCount = 1))
+                    }
+                    "probeThread" -> ThreadPresence.ALIVE
+                    else -> error("Unexpected repository call: ${method.name}")
+                }
+            } as BoardRepository
+            val told = mutableListOf<Int>()
+            suspend fun patrol(at: Long, answer: Boolean) = refreshCompatTabsInBackground(f.store, repository, nowEpochMillis = at, checkUpdates = false, checkExistence = false,
+                checkWatchWords = true, onWatchMatchesRecorded = { told += it.size; answer })
+            // Refused at first, so the notice is still owed when the switch goes off in the second catalog.
+            val _ = patrol(1_000, answer = false)
+            val before = told.size
+            assertEquals(when (stage) { "before the catalog" -> 0; "in the second catalog" -> 1; else -> 2 }, before, stage)
+            f.preferences.value += (CLASSIC_WATCH_NOTIFY_KEY to "ON")
+            catalogs = 10
+            if (stage == "before the catalog") continue // its catalogs turn it off again
+            val _ = patrol(2_000, answer = true)
+            assertEquals(if (stage == "never") before + 1 else before, told.size, "$stage: later")
+        }
+    }
+
+    /**
+     * Each way a check ends, for each check: its time is stored only when it reached everything, and what missed is tried
+     * again once soon, then at its usual interval.
+     */
+    @Test fun aCheckThatMissedSomethingLeavesNoTimeAndIsTriedAgainSoonOnce() = runBlocking {
+        val now = 100L * CLASSIC_THREAD_EXISTENCE_INTERVAL_MILLIS
+        for (check in PatrolCheck.entries) for (end in PatrolEnd.entries) {
+            val f = Fixture()
+            val retries = PatrolRetries()
+            recordPatrolEnds(f.store, retries, mapOf(check to end), now) { it() }
+            assertEquals(end == PatrolEnd.DONE, f.preferences.value.containsKey(check.timeKey), "$check $end")
+            val missed = end == PatrolEnd.CUT_SHORT || end == PatrolEnd.FAILED
+            assertEquals(!missed, retries.mayTry(check, now + 1), "$check $end")
+            assertTrue(retries.mayTry(check, now + PATROL_RETRY_MILLIS), "$check $end")
+            if (!missed) continue
+            assertTrue(retries.mayTry(check, now - 1), "the clock was set back")
+            retries.ended(check, end, now)
+            assertFalse(retries.mayTry(check, now + PATROL_RETRY_MILLIS), "$check $end: a second miss in a row")
+            assertTrue(retries.mayTry(check, now + check.intervalMillis))
+            retries.ended(check, PatrolEnd.DONE, now)
+            assertTrue(retries.mayTry(check, now))
+        }
+    }
+
+    /** No network: the shared patrol stores no check time, and a refresh right after makes no request. */
+    @Test fun aPatrolWithNoNetworkIsNotStoredAsDone() = runBlocking {
+        val f = Fixture(listOf(board))
+        ClassicWatcherRepository(f.store).saveRules(listOf(ClassicWatchRule("猫", board.key)))
+        var requests = 0
+        val repository = Proxy.newProxyInstance(BoardRepository::class.java.classLoader, arrayOf(BoardRepository::class.java)) { _, method, _ ->
+            if (method.name == "getCatalogFetchSettings") com.valoser.futacha.shared.model.CatalogFetchSettings()
+            else { requests++; throw java.io.IOException("no network") }
+        } as BoardRepository
+        assertEquals(PatrolEnd.FAILED, refreshSharedFeatures(f.store, repository, isWifiConnected = true)[PatrolCheck.WATCH])
+        assertFalse(f.preferences.value.containsKey(CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE))
+        val after = requests
+        assertEquals(PatrolEnd.NOT_ASKED, refreshSharedFeatures(f.store, repository, isWifiConnected = true)[PatrolCheck.WATCH])
+        assertEquals(after, requests)
+    }
+
+    @Test fun aResultStoredBeforeTheClockWasSetBackIsUpdatedAndProbed() = runBlocking {
+        val f = Fixture()
+        val watcher = ClassicWatcherRepository(f.store, clock = { 5_000 })
+        watcher.recordAll(listOf(match(1, now = 90_000)))
+        watcher.recordAll(listOf(match(1, now = 4_000).let { it.copy(history = it.history.copy(replyCount = 55)) }))
+        assertEquals(55, watcher.load(5_000).single().history.replyCount)
+        assertEquals(4_000, watcher.load(5_000).single().checkedAtEpochMillis)
+        // An older catalog that arrives late still never replaces a newer one.
+        watcher.recordAll(listOf(match(1, now = 3_000)))
+        assertEquals(55, watcher.load(5_000).single().history.replyCount)
     }
 
     @Test fun matchingFoldsAsciiAndVoicedHalfwidthKana() {

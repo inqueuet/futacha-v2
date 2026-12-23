@@ -267,6 +267,45 @@ abstract class SavedThreadRepositoryCases {
         assertEquals("456", restarted.loadThreadMetadata("456", "b").getOrThrow().threadId)
     }
 
+    /**
+     * A marker that is there but whose read fails is not "no marker": read as none, the interrupted purge was not
+     * finished in that process and its leftover was served again. Hidden, the purge is finished by the next read.
+     */
+    @Test fun aPurgeMarkerThatFailsToReadOnceIsNotReadAsNone() = runBlocking {
+        val files = InMemoryFileSystem()
+        val beforeRestart = object : FileSystem by files {
+            override suspend fun deleteRecursively(path: String): Result<Unit> =
+                if (path == "autosaved_threads") Result.failure(IllegalStateException("storage failure"))
+                else files.deleteRecursively(path)
+        }
+        val deletedId = buildThreadStorageId("b", "123")
+        files.writeString(
+            "autosaved_threads/$deletedId/metadata.json",
+            json.encodeToString(savedMetadata("123", "b", deletedId))
+        ).getOrThrow()
+        assertTrue(SavedThreadRepository(beforeRestart, "autosaved_threads").purgeAllStorage().isFailure)
+        assertTrue(files.exists(PURGE_MARKER))
+
+        var markerReadsToFail = 1
+        val restartedFs = object : FileSystem by files {
+            override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> {
+                if (path == PURGE_MARKER && markerReadsToFail > 0) {
+                    markerReadsToFail--
+                    return Result.failure(java.io.IOException("read failed"))
+                }
+                return files.readByteStream(path, block)
+            }
+        }
+        val restarted = SavedThreadRepository(restartedFs, "autosaved_threads")
+        // The first read could not read the marker: the deleted thread is not served as if no purge had been cut short.
+        val _ = restarted.loadThreadMetadata("123", "b") // reason: its answer while the marker is unknown is not the point
+        assertEquals(0, markerReadsToFail, "the marker read was failed once")
+        assertTrue(restarted.loadThreadMetadata("123", "b").isFailure, "still deleted after the marker could be read")
+        restarted.awaitInterruptedPurgeResume()
+        assertTrue(!files.exists("autosaved_threads/$deletedId"))
+        assertTrue(!files.exists(PURGE_MARKER))
+    }
+
     @Test fun undeletableLeftoverOfAPurgeStaysHiddenUntilSavedAgain() = runBlocking {
         val files = InMemoryFileSystem()
         val failing = object : FileSystem by files {
@@ -288,11 +327,14 @@ abstract class SavedThreadRepositoryCases {
         restarted.awaitInterruptedPurgeResume()
         assertTrue(files.exists(PURGE_MARKER))
 
-        // The thread saved again into the same folder after the purge is shown.
+        // A newer time in its metadata alone does not bring it back (the clock may have been set back).
         files.writeString(
             "autosaved_threads/$storageId/metadata.json",
             json.encodeToString(savedMetadata("123", "b", storageId).copy(savedAt = afterNowMillis()))
         ).getOrThrow()
+        assertTrue(restarted.loadThreadMetadata("123", "b").isFailure)
+        // The thread saved again into the same folder after the purge, and indexed, is shown.
+        restarted.addThreadToIndex(savedThread("123", "b", storageId, afterNowMillis(), 1L), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         assertEquals("123", restarted.loadThreadMetadata("123", "b").getOrThrow().threadId)
     }
 
@@ -961,6 +1003,36 @@ class SavedThreadRepositoryTest : SavedThreadRepositoryCases() {
         assertEquals(2, sanitized.droppedInvalidCount)
     }
 
+    /**
+     * A backup read after a damaged index.json may be minutes older: a save indexed since stays on disk but was no longer
+     * listed, and the next index write made that the primary. The manual-save list now recovers it once; the auto-save
+     * repository never asks.
+     */
+    @Test
+    fun anIndexReadFromAnOlderBackupAsksForRecoveryOnce() = runBlocking {
+        for (base in listOf("saved_threads", com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY)) {
+            val fileSystem = InMemoryFileSystem()
+            val repository = SavedThreadRepository(fileSystem, baseDirectory = base)
+            val older = savedThread(threadId = "1", boardId = "b", storageId = buildThreadStorageId("b", "1"), savedAt = 100L, totalSize = 1L)
+            val laterId = buildThreadStorageId("b", "2")
+            fileSystem.writeString("$base/index.json", "{invalid").getOrThrow()
+            fileSystem.writeString("$base/index.json.backup",
+                json.encodeToString(SavedThreadIndex(threads = listOf(older), totalSize = 1L, lastUpdated = 1L))).getOrThrow()
+            fileSystem.writeString("$base/$laterId/metadata.json",
+                json.encodeToString(savedMetadata("2", "b", laterId).copy(savedAt = afterNowMillis()))).getOrThrow()
+
+            assertEquals(listOf("1"), repository.loadIndex().threads.map { it.threadId })
+            if (base != "saved_threads") {
+                assertEquals(false, repository.needsRecoveryAfterADamagedIndex(), "an auto-save repository is never recovered")
+                continue
+            }
+            assertTrue(repository.needsRecoveryAfterADamagedIndex())
+            assertEquals(1, repository.recoverUnindexedThreads().getOrThrow())
+            assertEquals(setOf("1", "2"), repository.loadIndex().threads.map { it.threadId }.toSet())
+            assertEquals(false, repository.needsRecoveryAfterADamagedIndex(), "asked once")
+        }
+    }
+
     @Test
     fun loadIndex_usesBackupWhenPrimaryIsCorrupted() = runBlocking {
         val fileSystem = InMemoryFileSystem()
@@ -1501,6 +1573,8 @@ internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFil
 
     override suspend fun delete(path: String): Result<Unit> = runCatching {
         val normalized = normalize(path)
+        // As File.delete: a folder that holds something is not removed.
+        if (normalized !in files && listFiles(normalized).isNotEmpty()) throw java.io.IOException("$path is a folder that is not empty")
         files.remove(normalized)
         directories.remove(normalized)
     }
@@ -1647,6 +1721,7 @@ internal class InMemoryFileSystem : com.valoser.futacha.shared.util.WholeReadFil
         runCatching {
             val from = normalize(resolvePath(base, fromRelative))
             val to = normalize(resolvePath(base, toRelative))
+            require(from.substringBeforeLast('/') == to.substringBeforeLast('/')) { "Rename must stay in the same directory" }
             synchronized(files) {
                 if (to in files || to in directories) return@runCatching RenameOutcome.Taken
                 val bytes = files.remove(from) ?: error("Missing file: $fromRelative")

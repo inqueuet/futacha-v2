@@ -78,9 +78,9 @@ class MixEditDialogBusyTest {
             (MixStore(base).load() as MixLoadResult.Ok).mixes.single()
         }
         store = HeldStore(base)
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MixEditDialog(definition, listOf(may, img), store, onDismiss = { dismissed++ }, onDeleted = { deleted++ })
-        }
+        }}
         compose.waitForIdle()
         return definition
     }

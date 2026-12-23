@@ -28,6 +28,7 @@ internal fun FtutterPostRequestHost(
     countStat: (String) -> Unit,
     deleteKey: String?,
     editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
+    editPreferenceNow: suspend (String, com.valoser.futacha.shared.classic.StoredEdit) -> FtutterStoredWrite,
     extensions: FtutterExtensions,
     appDialogs: FtutterAppDialogState,
     httpClient: FutachaHttp?,
@@ -40,10 +41,11 @@ internal fun FtutterPostRequestHost(
     repository: BoardRepository,
     savePreference: (String, String) -> Unit,
     scope: CoroutineScope,
-    sendPost: suspend (FtutterPostTarget, FtutterPostInput) -> Result<String?>,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen sendPost: suspend (FtutterPostTarget, FtutterPostInput) -> Result<String?>,
     appNavigation: FtutterAppNavigationState,
 ) {
-    var failedAttachment by appDialogs.failedAttachmentState
+    val failedPosts = appDialogs.failedPosts
     var notice by noticeRef
     val pickerPreference by pickerPreferenceRef
     var postRequest by appDialogs.postRequestState
@@ -70,11 +72,85 @@ internal fun FtutterPostRequestHost(
                     // 取れなければ板の既定の上限のまま。
                 }
             }
+            // The app ended while this sheet's post was being sent: it may be up already.
+            com.valoser.futacha.shared.ui.picker.PostSendLeftoverNotice(mediaServices?.store, ftutterPostSendKey(target))
+            // The draft this sheet knows to be stored: the one it opened with, then each one it saved.
+            val knownStored = remember(draftKey) { arrayOf(drafts[draftKey] ?: FtutterDraft()) }
+            // The draft stored as this sheet's post began to go: older than the post, it goes with it. The one read at the
+            // opening stood here, and a beginning kept while typing (the rest refused) came back after the post went.
+            val storedAtSend = remember(draftKey) { arrayOfNulls<FtutterDraft>(1) }
+            // [onlyOver]: the write goes only while the stored draft is this or the one at the send's start (a clear after a send).
+            suspend fun saveDraftOver(draft: FtutterDraft, announce: Boolean, onlyOver: FtutterDraft?): FtutterDraftSave {
+                // 下書きは切らず、古いものも落とさない。入らない時は丸ごと断り、閉じる時と、打っている間の最初の 1 回に伝える
+                // （文はまだ欄にある）。保存されている下書きに当てる（監査M5：打っている間も残すので、画面の古い値から作ると
+                // 他の下書きを戻してしまう）。書けたかどうかを答え、シートは書けた時だけ「残した」として閉じる。
+                var refused = false
+                var newer = false
+                val written = editPreferenceNow(FtutterKeys.DRAFTS) { stored ->
+                    val read = readFtutterDrafts(stored)
+                    if (onlyOver != null && !ftutterDraftStillSent(read.items.toMap(), draftKey, onlyOver, storedAtSend[0])) {
+                        newer = true
+                        return@editPreferenceNow null
+                    }
+                    val update = ftutterDraftsUpdate(read.items.toMap(), draftKey, draft)
+                    if (update.refused) {
+                        if (announce || !draftRefusalTold) ftutterDraftsNotice(update)?.let { notice = it }
+                        draftRefusalTold = true
+                        refused = true
+                        return@editPreferenceNow null
+                    }
+                    draftRefusalTold = false
+                    if (update.encoded == stored) null else com.valoser.futacha.shared.classic.StoredRewrite.from(read, update.encoded)
+                }
+                if (written == FtutterStoredWrite.Failed && announce) notice = FTUTTER_DRAFT_WRITE_FAILED_NOTICE
+                if (newer && written != FtutterStoredWrite.Failed) return FtutterDraftSave.Newer
+                return ftutterDraftSaveOf(written, refused).also { saved ->
+                    // The kept draft is newer than a failed post's text: the sheet comes back with it.
+                    if (saved == FtutterDraftSave.Saved) {
+                        knownStored[0] = draft
+                        failedPosts.textKept(draftKey, draft)
+                    }
+                }
+            }
+            val saveDraft = object : FtutterDraftSaver {
+                override suspend fun save(draft: FtutterDraft, announce: Boolean) = saveDraftOver(draft, announce, onlyOver = null)
+                // One end for the open sheet and the one that is gone: the record of the send goes once its text is out of
+                // the draft (cleared, or a newer draft stays). Only the open sheet took it off.
+                @com.valoser.futacha.shared.util.OutcomeOfARequest
+                override suspend fun clearSent(sent: FtutterDraft): FtutterDraftSave = saveDraftOver(FtutterDraft(), false, onlyOver = sent).also { cleared ->
+                    if (cleared == FtutterDraftSave.Saved || cleared == FtutterDraftSave.Newer) mediaServices?.store?.let {
+                        com.valoser.futacha.shared.ui.picker.PostSendMarks(it).sentDraftCleared(ftutterPostSendKey(target))
+                    }
+                }
+                // None stored is the empty draft: an empty sheet left unchanged writes nothing either.
+                override val storedAtOpen: FtutterDraft get() = drafts[draftKey] ?: FtutterDraft()
+            }
+            // スレ立ての後に新しいスレッドを開くのは、書き込み画面が開いたまま送り終えた時だけ（閉じた後は移らない）。
+            fun afterSent(posted: String?, screenOpen: Boolean) {
+                failedPosts.ended(draftKey)
+                when (target) {
+                    is FtutterPostTarget.Reply -> {
+                        countStat(FtutterKeys.STATS_REPLIED)
+                        notice = "書き込みました"
+                        threadRefreshSignal++
+                    }
+                    is FtutterPostTarget.Create -> {
+                        countStat(FtutterKeys.STATS_CREATED)
+                        catalogHolder.afterThreadCreated()
+                        notice = "書き込みました"
+                        // スレ立ての後は新しいスレッドを開く（原作は新順のカタログから探して開く）。
+                        if (screenOpen && !posted.isNullOrBlank()) openThread(board, FtutterThreadRef(board.id, posted, title = ""), FtutterScreen.Catalog(board.id))
+                        else catalogHolder.refreshTick++
+                    }
+                }
+            }
             FtutterPostDialog(
                 target = target,
                 boardUrl = board.url,
                 boardName = board.name,
-                initialDraft = drafts[draftKey] ?: FtutterDraft(),
+                // A post that failed comes back with the text it was sent with, not what the drafts hold (a refused save
+                // left them older).
+                initialDraft = failedPosts.of(draftKey)?.draft ?: drafts[draftKey] ?: FtutterDraft(),
                 quote = quote,
                 deleteKey = deleteKey.orEmpty(),
                 confirmBeforePost = preferences.ftutterBool(FtutterKeys.CONFIRM_BEFORE_POST, false),
@@ -89,48 +165,51 @@ internal fun FtutterPostRequestHost(
                     { image, key -> com.valoser.futacha.shared.ui.toshiaki.uploadCompatUps(client, image, "", key, appVersion) }
                 },
                 onDeleteKeyChange = { savePreference(FtutterKeys.DELETE_KEY, it) },
-                onSaveDraft = { draft, announce ->
-                    // 下書きは切らず、古いものも落とさない。入らない時は丸ごと断り、閉じる時と、打っている間の最初の 1 回に伝える
-                    // （文はまだ欄にある）。保存されている下書きに当てる（監査M5：打っている間も残すので、画面の古い値から作ると
-                    // 他の下書きを戻してしまう）。
-                    editPreference(FtutterKeys.DRAFTS) { stored ->
-                        val read = readFtutterDrafts(stored)
-                        val update = ftutterDraftsUpdate(read.items.toMap(), draftKey, draft)
-                        if (update.refused) {
-                            if (announce || !draftRefusalTold) ftutterDraftsNotice(update)?.let { notice = it }
-                            draftRefusalTold = true
-                            return@editPreference null
-                        }
-                        draftRefusalTold = false
-                        if (update.encoded == stored) null else com.valoser.futacha.shared.classic.StoredRewrite.from(read, update.encoded)
-                    }
+                onSaveDraft = saveDraft,
+                // 送信は書き込み画面より長く続ける。画面を閉じた後に送り終えた時は、下書きを消して結果をアプリの知らせで伝える
+                // （送る前に本文は下書きへ入れてあるので、失敗した時は下書きに残る）。
+                onSend = { input ->
+                    storedAtSend[0] = knownStored[0]
+                    com.valoser.futacha.shared.ui.futaber.futaberSendOutlivingScreen(
+                        scope = lastingWork,
+                        send = { sendPost(target, input) },
+                        screenStillOpen = { postRequest?.first == target },
+                        onSentAway = { posted ->
+                            afterSent(posted, screenOpen = false)
+                            lastingWork.launch {
+                                // Told after the post's own notice: the draft that comes back the next time was sent.
+                                when (saveDraft.clearSent(input.draft)) {
+                                    FtutterDraftSave.Refused, FtutterDraftSave.Failed -> notice = FTUTTER_POSTED_DRAFT_KEPT_NOTICE
+                                    // Cleared, or a draft written since stays (it is not the sent text).
+                                    FtutterDraftSave.Saved, FtutterDraftSave.Newer -> Unit
+                                }
+                            }
+                        },
+                        onFailedAway = { failure ->
+                            // As a failure on the open sheet: the picture is nowhere but here.
+                            val dropped = failedPosts.failed(draftKey, FtutterFailedPost(input.draft, input.image))
+                            notice = listOfNotNull(
+                                ftutterPostFailureToast(failure).text, ftutterFailedPicturesDroppedNotice(dropped).takeIf { dropped > 0 },
+                            ).joinToString("\n")
+                        },
+                    )
                 },
-                onSend = { input -> sendPost(target, input) },
                 onSent = { posted ->
                     postRequest = null
-                    failedAttachment = null
-                    when (target) {
-                        is FtutterPostTarget.Reply -> {
-                            countStat(FtutterKeys.STATS_REPLIED)
-                            notice = "書き込みました"
-                            threadRefreshSignal++
-                        }
-                        is FtutterPostTarget.Create -> {
-                            countStat(FtutterKeys.STATS_CREATED)
-                            catalogHolder.afterThreadCreated()
-                            notice = "書き込みました"
-                            // スレ立ての後は新しいスレッドを開く（原作は新順のカタログから探して開く）。
-                            if (!posted.isNullOrBlank()) openThread(board, FtutterThreadRef(board.id, posted, title = ""), FtutterScreen.Catalog(board.id))
-                            else catalogHolder.refreshTick++
-                        }
-                    }
+                    afterSent(posted, screenOpen = true)
                 },
-                onDismiss = { postRequest = null; failedAttachment = null },
-                initialImage = failedAttachment?.takeIf { it.first == draftKey }?.second,
-                onFailed = { toast, image ->
-                    failedAttachment = image?.let { draftKey to it }
+                onSentDraftKept = { notice = FTUTTER_POSTED_DRAFT_KEPT_NOTICE },
+                onDismiss = { postRequest = null; failedPosts.ended(draftKey) },
+                initialImage = failedPosts.of(draftKey)?.image,
+                onFailed = { toast, draft, image ->
+                    val dropped = failedPosts.failed(draftKey, FtutterFailedPost(draft, image))
                     postRequest = null
                     notice = toast.text
+                    // Said after the server's text, as the follow-up is: older failed posts lost their pictures.
+                    if (dropped > 0) scope.launch {
+                        delay(FTUTTER_POST_FOLLOW_UP_DELAY_MS * (if (toast.followUp != null) 2 else 1))
+                        notice = ftutterFailedPicturesDroppedNotice(dropped)
+                    }
                     // 原作はipの拒否の後に、続けて別のトーストで案内を出す（M37）。
                     toast.followUp?.let { followUp ->
                         scope.launch {
@@ -142,18 +221,18 @@ internal fun FtutterPostRequestHost(
                 handwritingEnabled = FtutterExtension.HANDWRITING in extensions,
                 onHandwritingSaved = { image ->
                     // 失敗の文は書き込み画面の中に出す（L22。アプリの知らせはダイアログの背面に隠れ、4秒で消えていた）。
-                    // コピーはこのモードのスコープで書き、書き込み画面が先に閉じても最後まで書く。その時の失敗はアプリの知らせ（L39）。
+                    // コピーは lastingWork で書き、書き込み画面やモードが先に閉じても最後まで書く。その時の失敗はアプリの知らせ（L39）。
                     val fs = mediaServices?.fileSystem
                     val location = com.valoser.futacha.shared.ui.futaber.futaberDrawingCopyLocation(preferences)
                     if (fs == null || location == null) null else {
                         val copy = kotlinx.coroutines.CompletableDeferred<String?>()
-                        com.valoser.futacha.shared.ui.toshiaki.launchCompatDrawingCopy(scope, fs, location, image,
+                        com.valoser.futacha.shared.ui.toshiaki.launchCompatDrawingCopy(lastingWork, fs, location, image,
                             kotlin.time.Clock.System.now().toEpochMilliseconds()) { copy.complete(FTUTTER_HANDWRITING_COPY_FAILURE) }
                             ?.invokeOnCompletion { copy.complete(null) }
                         try {
                             copy.await()
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                            scope.launch { copy.await()?.let { notice = it } }
+                            val _ = lastingWork.launch { copy.await()?.let { notice = it } }
                             throw cancelled
                         }
                     }

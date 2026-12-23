@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.picker.asPostSendEnd
+import com.valoser.futacha.shared.util.inTurn
+import androidx.compose.runtime.rememberUpdatedState
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.util.SavedTextFiles
 import com.valoser.futacha.shared.util.readBytesWithin
@@ -43,8 +46,6 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
 import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
@@ -52,13 +53,14 @@ import com.valoser.futacha.shared.classic.futaber.futaberCompatTabKey
 import com.valoser.futacha.shared.util.StateRef
 import kotlinx.coroutines.CoroutineScope
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.cutText
 
 internal fun futaberRegisterNgThreadAction(
     board: BoardSummary?,
     boards: List<BoardSummary>,
     mediaServices: FutaberMediaServices?,
     notify: (String) -> Unit,
-    scope: CoroutineScope,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
 ): (CatalogItem) -> Unit {
     return register@{ item ->
         val target = board ?: return@register
@@ -76,12 +78,15 @@ internal fun futaberRegisterNgThreadAction(
                             kind = ClassicNgKind.CATALOG_REFUSE,
                             scopeKey = key,
                             normalizedValue = value,
-                            memo = futaberSafeTake(item.title.orEmpty(), 4),
+                            memo = item.title.orEmpty().cutText(4),
                             createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
                         )
                     )
                     // False: the board of the rule is not in the shared store (nothing was written).
-                    if (!saved) Logger.e(FUTABER_TAG, "The NG thread rule was not saved: its board is not in the shared store (key=$key)")
+                    if (!saved) {
+                        Logger.e(FUTABER_TAG, "The NG thread rule was not saved: its board is not in the shared store (key=$key)")
+                        notify(FUTABER_NG_NOT_SAVED_NOTICE)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -97,7 +102,7 @@ internal fun futaberRegisterNgThreadTargetAction(
     boards: List<BoardSummary>,
     mediaServices: FutaberMediaServices?,
     notify: (String) -> Unit,
-    scope: CoroutineScope,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
 ): (FutaberNgThreadTarget) -> Unit {
     return register@{ target ->
         val store = mediaServices?.store ?: return@register
@@ -115,7 +120,10 @@ internal fun futaberRegisterNgThreadTargetAction(
                         createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
                     )
                 )
-                if (!saved) Logger.e(FUTABER_TAG, "The NG thread rule was not saved: its board is not in the shared store (key=${target.scopeKey})")
+                if (!saved) {
+                    Logger.e(FUTABER_TAG, "The NG thread rule was not saved: its board is not in the shared store (key=${target.scopeKey})")
+                    notify(FUTABER_NG_NOT_SAVED_NOTICE)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -155,25 +163,25 @@ internal fun futaberBulkAddBoardsAction(
 internal fun futaberEditPreferenceThenAction(
     mediaServices: FutaberMediaServices?,
     notify: (String) -> Unit,
-    preferenceMutex: Mutex,
     preferences: Map<String, String>,
     savePreference: (String, String) -> Unit,
-    scope: CoroutineScope,
+    /** Where the edit runs: it ends even when the screen it was asked from goes. */
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
 ): (key: String, transform: com.valoser.futacha.shared.classic.StoredEdit, afterSaved: () -> Unit, afterNotSaved: () -> Unit) -> Unit {
     return { key, transform, afterSaved, afterNotSaved ->
         val store = mediaServices?.store
         if (store == null) {
             try {
                 transform(preferences[key])?.let { savePreference(key, it.value); afterSaved() }
-            } catch (full: FutaberDraftsFullException) {
+            } catch (full: FutaberListFullException) {
                 Logger.e(FUTABER_TAG, "Refused to change $key", full)
-                notify(FUTABER_DRAFT_NOT_SAVED_NOTICE)
+                notify(full.notice)
                 afterNotSaved()
             }
-        } else scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+        } else lastingWork.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
             try {
-                preferenceMutex.withLock {
+                val _ = futaberPreferenceWrites.inTurn {
                     val stored = store.loadPreference(key)
                     transform(stored)?.let { rewrite ->
                         // A stored list that did not read whole (a row that does not decode, a repeat with other
@@ -195,7 +203,7 @@ internal fun futaberEditPreferenceThenAction(
                 notify(
                     when (error) {
                         is com.valoser.futacha.shared.classic.ClassicUnreadableAsideFullException -> FUTABER_UNREADABLE_ASIDE_FULL_NOTICE
-                        is FutaberDraftsFullException -> FUTABER_DRAFT_NOT_SAVED_NOTICE
+                        is FutaberListFullException -> error.notice
                         else -> FUTABER_STORE_FAILURE_NOTICE
                     }
                 )
@@ -204,6 +212,27 @@ internal fun futaberEditPreferenceThenAction(
             }
         }
     }
+}
+
+/**
+ * [edit] (see [futaberEditPreferenceThenAction]), waited for: true once the setting holds the change, also when there was
+ * nothing to change; false when it was not taken (told by the edit).
+ */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
+internal suspend fun futaberEditHolds(
+    edit: (String, com.valoser.futacha.shared.classic.StoredEdit, () -> Unit, () -> Unit) -> Unit,
+    key: String,
+    transform: com.valoser.futacha.shared.classic.StoredEdit,
+): Boolean {
+    val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+    edit(
+        key,
+        // Nothing to write is the one ending neither callback hears.
+        { stored -> transform(stored).also { if (it == null) { val _ = answer.complete(true) } } },
+        { val _ = answer.complete(true) },
+        { val _ = answer.complete(false) },
+    )
+    return answer.await()
 }
 
 internal fun futaberEditPasteboardAction(
@@ -218,12 +247,11 @@ internal fun futaberEditPasteboardAction(
             val before = read.items
             val changed = transform(before)
             if (changed == before) null else {
-                val (encoded, pushedOut) = encodeFutaberPasteboard(changed)
-                val pushedOutIds = pushedOut.mapTo(HashSet()) { it.id }
+                val encoded = encodeFutaberPasteboard(changed)
                 dropped = futaberPasteboardPicturesToDelete(
                     read = read,
-                    gone = before.filter { old -> changed.none { it.id == old.id } } + pushedOut,
-                    kept = changed.filterNot { it.id in pushedOutIds }
+                    gone = before.filter { old -> changed.none { it.id == old.id } },
+                    kept = changed
                 )
                 com.valoser.futacha.shared.classic.StoredRewrite.from(read, encoded)
             }
@@ -258,18 +286,23 @@ internal inline fun rememberFutaberPasteboardLink(
     pasteboardItems: List<FutaberPasteItem>,
     files: FutaberPasteboardFiles,
 ) = run {
+    // The link is kept until the list or the file system changes: its edits and notices go through the newest steps.
+    val latestEditPasteboard = rememberUpdatedState(editPasteboard)
+    val latestEditPasteboardOrElse = rememberUpdatedState(editPasteboardOrElse)
+    val latestNotify = rememberUpdatedState(notify)
     remember(pasteboardItems, pasteboardFileSystem) {
         val fileSystem = pasteboardFileSystem ?: return@remember null
         FutaberPasteboardLink(
             items = pasteboardItems,
             // The kept row shows in the list at once; only a failure is told (a notice would cover the writing's tools).
-            onAddText = { text, folder -> editPasteboard { futaberPasteboardWithText(it, text, futaberNewPasteId(), folder) } },
+            onAddText = { text, folder -> latestEditPasteboard.value { futaberPasteboardWithText(it, text, futaberNewPasteId(), folder) } },
             onAddImage = { image, folder ->
                 // Written and listed together, even when the screen goes meanwhile: a picture written but cancelled
                 // before its row was stored would stay in the folder with nothing pointing at it.
                 files.runToTheEnd("keep a picture") {
                     val id = futaberNewPasteId()
                     val locator = futaberPasteboardImageLocator(id, image.fileName)
+                    futaberPasteboardPicturesMadeThisRun.note(locator.substringAfterLast('/')) // before it is written
                     val written = try {
                         fileSystem.writeBytes(locator, image.bytes)
                     } catch (cancelled: CancellationException) {
@@ -279,26 +312,26 @@ internal inline fun rememberFutaberPasteboardLink(
                     }
                     written.onSuccess {
                         // A row that could not be saved leaves no picture behind it.
-                        editPasteboardOrElse({ futaberPasteboardWithImage(it, locator, image.fileName, id, folder) }) {
+                        latestEditPasteboardOrElse.value({ futaberPasteboardWithImage(it, locator, image.fileName, id, folder) }) {
                             files.runToTheEnd("delete a picture whose row was not saved") {
                                 fileSystem.delete(locator).getOrThrow()
                             }
                         }
                     }.onFailure {
                         Logger.e(FUTABER_TAG, "Failed to keep a pasteboard picture", it)
-                        notify(FUTABER_PASTEBOARD_SAVE_FAILED)
+                        latestNotify.value(FUTABER_PASTEBOARD_SAVE_FAILED)
                     }
                 }
             },
-            onRemove = { item -> editPasteboard { futaberPasteboardWithout(it, item.id) } },
-            onEdit = editPasteboard,
-            onEditOrElse = editPasteboardOrElse,
+            onRemove = { item -> latestEditPasteboard.value { futaberPasteboardWithout(it, item.id) } },
+            onEdit = { latestEditPasteboard.value(it) },
+            onEditOrElse = { edit, orElse -> latestEditPasteboardOrElse.value(edit, orElse) },
             loadImage = { item ->
                 val locator = item.imageLocator
                 if (locator == null || !futaberOwnsPasteboardFile(locator)) {
                     Result.failure(IllegalArgumentException("Not a pasteboard picture"))
                 } else fileSystem.readBytesWithin(locator, com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES).map { bytes ->
-                    com.valoser.futacha.shared.util.ImageData(bytes, item.imageName.ifBlank { locator.substringAfterLast('/') })
+                    com.valoser.futacha.shared.util.ImageData(bytes, item.imageName.ifBlank { locator.substringAfterLast('/') }, isHandwriting = false)
                 }
             }
         )
@@ -320,13 +353,12 @@ internal fun futaberOpenPostAction(
 ): (FutaberPostTarget, String) -> Unit {
     var attachmentOwnerKey by appPosting.attachmentOwnerKeyState
     var postComment by postCommentRef
-    var postInFlight by appPosting.postInFlightState
     var postSubject by postSubjectRef
     var postTarget by postTargetRef
     var quoteMode by quoteModeRef
     return open@{ target, quote ->
         // 送信中は、別の宛先の書き込み画面に差し替えない（送っている本文の画面が消え、結果も分からなくなる）。
-        if (futaberPostRefusedWhileSending(postInFlight, target)) {
+        if (futaberPostRefusedWhileSending(appPosting.postsInFlight.draftKey, target)) {
             notify(FUTABER_POST_IN_FLIGHT_NOTICE)
             return@open
         }
@@ -339,6 +371,10 @@ internal fun futaberOpenPostAction(
         // A file picked for one post is not carried into another thread's reply.
         if (attachmentOwnerKey != target.draftKey) postAttachment.clear()
         attachmentOwnerKey = target.draftKey
+        // A post of this target that failed after its screen went: its picture comes back unless another one is here.
+        futaberFailedPictures.take(target.draftKey)?.let { failed ->
+            if (postAttachment.image == null && !postAttachment.processing) postAttachment.restore(failed)
+        }
         postTarget = target
         // D-B6 (J5): a draft another mode left for this thread is taken over when this mode has none of its own.
         val sharedStore = mediaServices?.store
@@ -375,6 +411,7 @@ internal fun futaberOpenPostAction(
     }
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal fun futaberSendPostNowAction(
     boards: List<BoardSummary>,
     deleteKeyRef: StateRef<String>,
@@ -383,6 +420,8 @@ internal fun futaberSendPostNowAction(
     postSettings: FutaberPostSettings,
     repository: BoardRepository,
     stateStore: AppStateStore,
+    /** Marks the send while it goes ([futaberPostSendKey]); null without a store (the post goes unmarked). */
+    marks: com.valoser.futacha.shared.ui.picker.PostSendMarks?,
 ): suspend (FutaberPostTarget, FutaberPostInput) -> Result<String?> {
     val deleteKey by deleteKeyRef
     return send@{ target, input ->
@@ -403,7 +442,13 @@ internal fun futaberSendPostNowAction(
             return@send Result.failure(IllegalStateException("投稿のご案内に同意すると書き込めます"))
         }
         val password = normalizeDeleteKeyForSubmit(deleteKey)
-        val outcome = when (target) {
+        // Recorded while it goes; a send the record refused did not go, and says why.
+        suspend fun marked(
+            send: suspend () -> ThreadActionRunResult<String?>,
+        ): com.valoser.futacha.shared.ui.picker.PostSendRun<ThreadActionRunResult<String?>> =
+            marks?.whileSending(futaberPostSendKey(target), endOf = { it.asPostSendEnd() }, send = send)
+                ?: com.valoser.futacha.shared.ui.picker.PostSendRun.Sent(send())
+        val run = marked { when (target) {
             is FutaberPostTarget.Reply -> {
                 val config = buildThreadReplyActionConfig(
                     boardUrl = targetBoard.url,
@@ -424,6 +469,10 @@ internal fun futaberSendPostNowAction(
                     attachment = input.image, textOnly = input.image == null
                 )
             }
+        } }
+        val outcome = when (run) {
+            is com.valoser.futacha.shared.ui.picker.PostSendRun.Sent -> run.value
+            is com.valoser.futacha.shared.ui.picker.PostSendRun.NotSent -> return@send Result.failure(IllegalStateException(run.why.shown))
         }
         when (outcome) {
             is ThreadActionRunResult.Success -> {
@@ -435,7 +484,7 @@ internal fun futaberSendPostNowAction(
                         // Remembered so "そうだね" and the like know the post is the user's own.
                         stateStore.addSelfPostIdentifier(target.threadId, posted, targetBoard.id)
                     }
-                    stateStore.setLastUsedDeleteKey(password)
+                    if (!stateStore.setLastUsedDeleteKey(password)) notify(FUTABER_POST_NOTE_FAILED_NOTICE)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
@@ -461,46 +510,46 @@ internal fun futaberSendPostAction(
     appPosting: FutaberAppPostState,
     boards: List<BoardSummary>,
     currentPostTargetRef: StateRef<FutaberPostTarget?>,
-    editDrafts: ((List<FutaberDraft>) -> List<FutaberDraft>) -> Unit,
+    /** Clears the draft of a post that went, and ends its send's record once that is stored. */
+    clearSentDraft: (FutaberPostTarget, com.valoser.futacha.shared.ui.picker.SentText) -> Unit,
     notify: (String) -> Unit,
     postAttachment: FutaberAttachment,
     postCommentRef: StateRef<String>,
     postSubjectRef: StateRef<String>,
-    scope: CoroutineScope,
-    sendPostNow: suspend (FutaberPostTarget, FutaberPostInput) -> Result<String?>,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen sendPostNow: suspend (FutaberPostTarget, FutaberPostInput) -> Result<String?>,
     sharedStore: ClassicStore?,
 ): suspend (FutaberPostTarget, FutaberPostInput) -> Result<String?> {
     var attachmentOwnerKey by appPosting.attachmentOwnerKeyState
     val currentPostTarget by currentPostTargetRef
     var postComment by postCommentRef
-    var postInFlight by appPosting.postInFlightState
     var postSubject by postSubjectRef
     return { target, input ->
-        postInFlight = target.draftKey
+        // As the form and its autosave hold it: the post's own subject is trimmed, and empty where the board shows none.
+        val sent = com.valoser.futacha.shared.ui.picker.SentText(postSubject, postComment, Clock.System.now().toEpochMilliseconds())
         futaberSendOutlivingScreen(
             scope = scope,
-            send = {
-                try {
-                    sendPostNow(target, input)
-                } finally {
-                    postInFlight = null
-                }
-            },
+            send = { appPosting.postsInFlight.whileSending(target) { sendPostNow(target, input) } },
             screenStillOpen = { currentPostTarget?.draftKey == target.draftKey },
             onSentAway = {
-                editDrafts { futaberDiscardDraft(it, target, boards) }
+                clearSentDraft(target, sent)
                 futaberWithdrawSharedDraft(sharedStore, target, boards)
                 // The text and the file still held for this post go too, or they come back in the next reply to the same
-                // thread (re-audit L1). Held for another post (opened since), they stay.
-                if (futaberHeldTextBelongsTo(attachmentOwnerKey, target)) {
+                // thread (re-audit L1). Held for another post, or written since the send, they stay.
+                val gone = futaberSentLeftovers(attachmentOwnerKey, target, sent, input.image, postSubject, postComment, postAttachment.image)
+                if (gone.text) {
                     SavedTextFiles.forget(postSubject, postComment) // long texts kept apart for the saved state go too
                     postSubject = ""
                     postComment = ""
-                    postAttachment.clear()
                 }
+                if (gone.picture) postAttachment.clear()
                 notify(FUTABER_POST_SENT_AWAY_NOTICE)
             },
-            onFailedAway = { notify(futaberPostFailedAwayNotice(it)) }
+            onFailedAway = {
+                // The text is a draft; the picture is held only by the screen, which may be gone with its mode.
+                input.image?.let { image -> futaberFailedPictures.failed(target.draftKey, image) }
+                notify(futaberPostFailedAwayNotice(it))
+            }
         )
     }
 }
@@ -572,27 +621,28 @@ internal fun futaberOpenSavedAction(
     var offlineView by appSaved.offlineViewState
     var savedNotice by appSaved.savedNoticeState
     return { saved ->
-        val target = futaberBoardForSaved(saved, boards)
         val repo = savedRepository
         val fileSystem = savedFileSystem
-        if (target != null && repo != null && fileSystem != null) {
-            appSaved.openSavedJob?.cancel()
-            appSaved.openSavedJob = scope.launch {
-            try {
-                val metadata = repo.loadThreadMetadata(saved.threadId, saved.boardId).getOrThrow()
-                // Every post is converted and the quotes rebuilt: off the main thread, as としあき(仮) does (L101).
-                val location = saveLocation
-                val page = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                    metadata.toThreadPage(fileSystem, (location as? SaveLocation.Path)?.path ?: MANUAL_SAVE_DIRECTORY, location)
-                }
+        if (futaberBoardForSaved(saved, boards) != null && repo != null && fileSystem != null) {
+            // A move: what the person does next wins over this open while it loads (ScreenMoves).
+            appSaved.moves.open(
+                scope,
+                load = {
+                    val metadata = repo.loadThreadMetadata(saved.threadId, saved.boardId).getOrThrow()
+                    val target = futaberBoardOfSave(saved, metadata.boardUrl, boards) ?: throw FutaberSaveBoardUnregisteredException()
+                    // Every post is converted and the quotes rebuilt: off the main thread, as としあき(仮) does (L101).
+                    val location = saveLocation
+                    kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+                        metadata.toThreadPage(fileSystem, (location as? SaveLocation.Path)?.path ?: MANUAL_SAVE_DIRECTORY, location)
+                    }.let { page -> target to page }
+                },
+                failed = { error ->
+                    Logger.e(FUTABER_TAG, "Failed to open a saved thread", error)
+                    savedNotice = futaberSavedOpenFailure(error)
+                },
+            ) { (target, page) ->
                 offlineView = FutaberOfflineView(target, futaberRefForSaved(saved, target), page)
                 managePanelOpen = false
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                Logger.e(FUTABER_TAG, "Failed to open a saved thread", error)
-                savedNotice = futaberFriendlyLoadError(error, "保存したスレッド", "保存したスレッドを開けませんでした")
-            }
             }
         }
     }
@@ -612,31 +662,26 @@ internal fun futaberOpenMhtAction(
     var savedNotice by appSaved.savedNoticeState
     return { entry ->
         val library = mhtLibrary
-        // One slot with a saved thread being opened: the later pick wins, the earlier is cancelled (both used to
-        // run on and the slower one replaced the screen the user had picked last).
+        // A move, as a saved thread's open: the later pick, or any later move, wins (both used to run on and the slower
+        // one replaced the screen the user had picked last). One MHT file is read at a time.
         if (library != null && mhtBusy == null) {
-            appSaved.openSavedJob?.cancel()
-            appSaved.openSavedJob = scope.launch {
             mhtBusy = "開いています…"
-            try {
-            library.open(entry)
-                .onSuccess { opened ->
-                    val target = futaberBoardForMht(opened.thread, boards)
-                    offlineView = FutaberOfflineView(
-                        target,
-                        FutaberThreadRef(target.id, opened.thread.threadId, opened.thread.title, "", opened.page.posts.size),
-                        opened.page
-                    )
-                    managePanelOpen = false
-                }
-                .onFailure { error ->
+            appSaved.moves.open(
+                scope,
+                load = { library.open(entry).getOrThrow() },
+                failed = { error ->
                     Logger.e(FUTABER_TAG, "Failed to open an MHT file", error)
                     savedNotice = futaberFriendlyLoadError(error, "MHTファイル", "MHTファイルを開けませんでした")
-                }
-            } finally {
-                mhtBusy = null
-            }
-            }
+                },
+            ) { opened ->
+                val target = futaberBoardForMht(opened.thread, boards)
+                offlineView = FutaberOfflineView(
+                    target,
+                    FutaberThreadRef(target.id, opened.thread.threadId, opened.thread.title, "", opened.page.posts.size),
+                    opened.page
+                )
+                managePanelOpen = false
+            }.invokeOnCompletion { mhtBusy = null }
         }
     }
 }
@@ -644,3 +689,7 @@ internal fun futaberOpenMhtAction(
 /** Every slot for a list that did not read whole is taken: the change was refused (nothing was lost). */
 internal const val FUTABER_UNREADABLE_ASIDE_FULL_NOTICE =
     "読めなかった保存値が多すぎるため保存できませんでした。設定→拡張機能→「読めなかった保存値」で確かめてください"
+
+/** The form a ふたばー send belongs to, for its mark ([com.valoser.futacha.shared.ui.picker.PostSendMarks]). */
+internal fun futaberPostSendKey(target: FutaberPostTarget): com.valoser.futacha.shared.ui.picker.PostSendKey =
+    com.valoser.futacha.shared.ui.picker.PostSendKey("futaber", target.boardId, (target as? FutaberPostTarget.Reply)?.threadId)

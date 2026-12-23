@@ -86,18 +86,18 @@ class MixPictureHashAndBudgetTest {
         BoardSummary(board, board, "", board, ""), CatalogItem(id, "${board}res/$id.htm", id, thumb, image, replyCount = 1),
         MixEntryKey(board, id), null, false, 0, 80)
 
-    @Test fun budgetIsSharedEquallyEvenWhenDisplayOrderGroupsBoards() = kotlinx.coroutines.runBlocking {
+    @Test fun everyBoardsPicturesComeByTurnsAndAllAreFetched() = kotlinx.coroutines.runBlocking {
         val boards = (1..4).map { "https://s$it.2chan.net/b/" }
         val rows = boards.flatMap { board -> (1..80).map { row(board, "$it") } }
         val rules = listOf(ClassicNgRule("image", ClassicNgKind.CATALOG_IMAGE_PHASH, "*", "0000000000000000", 0L))
-        // Every eligible row is planned; the fetch budget is taken from the unknown ones, still shared by board.
+        // Every eligible row is planned, and every unknown one is fetched, the boards by turns.
         assertEquals(rows.size, planMixImageNgCandidates(rows, rules, boards.reversed()).size)
         val candidates = com.valoser.futacha.shared.ui.toshiaki.lookUpImagePhashes(
             planMixImageNgCandidates(rows, rules, boards.reversed()), { emptyMap() }
         ).toFetch
-        assertEquals(256, candidates.size)
+        assertEquals(rows.size, candidates.size)
         assertEquals(boards.reversed(), candidates.take(4).map { it.first.substringBefore('#') })
-        assertEquals(boards.associateWith { 64 }, candidates.groupingBy { it.first.substringBefore('#') }.eachCount())
+        assertEquals(boards.associateWith { 64 }, candidates.take(256).groupingBy { it.first.substringBefore('#') }.eachCount())
         assertEquals(rows.size, planMixImageNgCandidates(rows, rules, boards, 1000).size)
     }
 

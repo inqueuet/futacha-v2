@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_LEGACY_DEFAULT_BOARD_MENU_URL
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -13,9 +14,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 /** Board changes the store did not save are not reported as made in futaber, and leave nothing waiting to open. */
 class FutaberBoardSaveFailureTest {
+    @get:Rule val never = NeverCalled()
+
     private val existing = BoardSummary(
         id = "b", name = "二次元裏", category = "", url = "https://may.2chan.net/b/futaba.php", description = ""
     )
@@ -64,7 +68,7 @@ class FutaberBoardSaveFailureTest {
         val there = FutaberBoardAddRequest(name = "二次元裏", canonicalBoardUrl = "https://may.2chan.net/b/", threadId = null)
         val controller = FutaberBoardAddController().apply { pending = there }
         storage.failBoardsUpdate = true // nothing is written for a list that does not change
-        futaberSaveRequestedBoard(controller, there, store) { error("no notice: $it") }
+        futaberSaveRequestedBoard(controller, there, store) { never("no notice: $it") }
         assertSame(there, controller.pending)
     }
 

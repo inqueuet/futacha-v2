@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.produceState
@@ -34,12 +36,13 @@ internal fun <K, T> rememberOffMain(
     compute: (key: K, ensureActive: () -> Unit) -> T
 ): T {
     val held = memo.entry?.takeIf { it.first == key || usable(it.first, key) }
+    val latestCompute by rememberUpdatedState(compute)
     val state = produceState(held, key) {
         if (value?.first == key) return@produceState
         memo.entry?.takeIf { it.first == key }?.let { value = it; return@produceState }
         val made = withContext(AppDispatchers.parsing) {
             val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            compute(key) { job?.let { if (!it.isActive) throw kotlinx.coroutines.CancellationException("inputs changed") } }
+            latestCompute(key) { job?.let { if (!it.isActive) throw kotlinx.coroutines.CancellationException("inputs changed") } }
         }
         val entry = key to made
         memo.entry = entry

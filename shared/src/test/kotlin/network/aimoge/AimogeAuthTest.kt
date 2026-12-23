@@ -358,6 +358,22 @@ class AimogeAuthTest {
         assertTrue(a.status.value.hasDeleteKey)
     }
 
+    /** The look for a key fails once, then the store answers again: the person's key and their consent are as they were. */
+    @Test fun aKeyThatCouldNotBeReadIsNeverTakenForNoneNorReplaced() = runTest {
+        val stored = """{"deleteKey":"keep-me","deleteKeyConsentAtMillis":1}"""
+        val storage = FlakySecrets()
+        storage.value = stored
+        val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
+        a.refresh()
+        storage.readFails = true
+        assertEquals(AimogeStoredDeleteKey.NotRead, a.deleteKey())
+        assertFalse(a.ensureDeleteKey(), "whether there is a key cannot be told")
+        storage.readFails = false
+        assertTrue(a.ensureDeleteKey())
+        assertEquals(stored, storage.value, "the key was replaced after one failed read")
+        assertEquals("keep-me", assertIs<AimogeStoredDeleteKey.Held>(a.deleteKey()).key)
+    }
+
     @Test fun aFailedSaveIsAFailureNotAThrow() = runTest {
         val storage = FlakySecrets()
         val a = AimogeAuth(storage, AimogeAuthApi(client().http), persistPending = true, nowMillis = { now })
@@ -383,7 +399,7 @@ class AimogeAuthTest {
         storage.writeFails = true
         assertFalse(a.forgetCredential(credentialValue))
         assertNull(a.credentialForWrite())
-        assertNull(a.writeIdentity())
+        assertEquals(AimogeStored.None, a.writeIdentity())
         assertFalse(a.status.value.approved)
         assertTrue(credentialValue in storage.value.orEmpty(), "the store still holds it")
         // The next use retries the removal.

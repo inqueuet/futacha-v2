@@ -52,7 +52,7 @@ fun initializeAndroidPersistentLogging(context: Context) {
     }
     // Phase 14 11-D4: from API 30 a crash's stack trace is written as it happens (no logcat child follows the process).
     if (android.os.Build.VERSION.SDK_INT >= 30) installCrashRecorder()
-    persistentLogExecutor.execute { resolvePersistentLogFile() }
+    persistentLogExecutor.execute { loggingNeverFails { val _ = resolvePersistentLogFile() } }
 }
 
 @Volatile private var crashRecorderInstalled = false
@@ -313,10 +313,25 @@ internal fun runCommandWithDeadline(start: () -> Process, timeoutMillis: Long, m
 
 private const val LOGCAT_TIMEOUT_MILLIS = 5_000L
 
-private fun appendPersistentLog(level: String, tag: String, message: String, throwable: Throwable? = null) {
+internal fun appendPersistentLog(level: String, tag: String, message: String, throwable: Throwable? = null) {
     if (persistentLogContext == null) return
     if (!shouldPersistAndroidLogLevel(level, persistentLogDebuggable)) return
-    persistentLogExecutor.execute { appendPersistentLogNow(level, tag, message, throwable) }
+    persistentLogExecutor.execute { loggingNeverFails { val _ = appendPersistentLogNow(level, tag, message, throwable) } }
+}
+
+/**
+ * Runs a piece of logging. A log line is never worth the app: whatever goes wrong while one is made or written (a
+ * pattern this Android cannot read, a class whose set-up failed once and is missing from then on, a failure whose own
+ * text throws) loses that line and nothing else. The handlers of failed work log through [Logger] too, and an
+ * exception out of such a handler ends the process, on Android 9 in place of the harmless failure it was told of.
+ */
+internal inline fun loggingNeverFails(write: () -> Unit) {
+    try {
+        write()
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // an Error of a log line too, see above
+        // Straight to logcat with the kind only: the way through this file is what has just failed.
+        val _ = runCatching { Log.e("Logger", "A log line was lost: ${failure.javaClass.name}") }
+    }
 }
 
 /** The record [appendPersistentLogNow] appends: the line(s), then the stack trace; what parsers quote of their input cut. */
@@ -400,13 +415,13 @@ internal const val PERSISTENT_LOG_LOCK_SUFFIX = ".lock"
  * - CancellationExceptionはログ不要（正常なキャンセル）
  */
 object Logger {
-    fun d(tag: String, message: String) {
+    fun d(tag: String, message: String) = loggingNeverFails {
         val said = censorQuotedInput(message)
         androidLogcatMessage("DEBUG", said, persistentLogDebuggable)?.let { Log.d(tag, it) }
         appendPersistentLog("DEBUG", tag, said)
     }
 
-    fun e(tag: String, message: String, throwable: Throwable? = null) {
+    fun e(tag: String, message: String, throwable: Throwable? = null) = loggingNeverFails {
         val said = censorQuotedInput(message)
         val printed = androidLogcatMessage("ERROR", said, persistentLogDebuggable) ?: said
         // Same text Log.e(tag, message, throwable) prints, with the stack trace's URLs cut in release.
@@ -428,13 +443,13 @@ object Logger {
         appendPersistentLog("ERROR", tag, said, throwable)
     }
 
-    fun w(tag: String, message: String) {
+    fun w(tag: String, message: String) = loggingNeverFails {
         val said = censorQuotedInput(message)
         androidLogcatMessage("WARN", said, persistentLogDebuggable)?.let { Log.w(tag, it) }
         appendPersistentLog("WARN", tag, said)
     }
 
-    fun i(tag: String, message: String) {
+    fun i(tag: String, message: String) = loggingNeverFails {
         val said = censorQuotedInput(message)
         androidLogcatMessage("INFO", said, persistentLogDebuggable)?.let { Log.i(tag, it) }
         appendPersistentLog("INFO", tag, said)

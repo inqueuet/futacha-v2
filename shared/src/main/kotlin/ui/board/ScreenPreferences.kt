@@ -65,6 +65,11 @@ data class ScreenPreferencesCallbacks(
     val onAppLockPasswordChanged: suspend (String) -> Boolean = { true },
     val onAppLockCleared: suspend () -> Boolean = { true },
     val onManualSaveDirectoryChanged: (String) -> Unit = {},
+    /**
+     * Stores the folder picked for a save and answers whether it is stored (what was not is told); nothing stores it by
+     * default.
+     */
+    val onSaveFolderPicked: suspend (com.valoser.futacha.shared.model.SaveLocation) -> Boolean = { false },
     val onAttachmentPickerPreferenceChanged: (AttachmentPickerPreference) -> Unit = {},
     val onSaveDirectorySelectionChanged: (SaveDirectorySelection) -> Unit = {},
     val onThreadGalleryTapActionChanged: (ThreadGalleryTapAction) -> Unit = {},
@@ -80,6 +85,7 @@ data class ScreenPreferencesCallbacks(
     val onOpenSaveDirectoryPicker: (() -> Unit)? = null,
     val onFileManagerSelected: ((packageName: String, label: String) -> Unit)? = null,
     val onClearPreferredFileManager: (() -> Unit)? = null,
-    val onThreadMenuEntriesChanged: (List<ThreadMenuEntryConfig>) -> Unit = {},
-    val onCatalogNavEntriesChanged: (List<CatalogNavEntryConfig>) -> Unit = {}
+    /** Nothing stores the list by default: each write answers "not taken", and the stored list stays shown. */
+    val onThreadMenuEntriesChanged: MenuEntriesWrite<ThreadMenuEntryConfig> = MenuEntriesWrite { _, written -> written(false) },
+    val onCatalogNavEntriesChanged: MenuEntriesWrite<CatalogNavEntryConfig> = MenuEntriesWrite { _, written -> written(false) }
 )

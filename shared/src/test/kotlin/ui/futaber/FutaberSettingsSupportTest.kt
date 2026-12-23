@@ -95,13 +95,13 @@ class FutaberSettingsSupportTest {
     }
 
     @Test
-    fun theExtrasPageNamesTheFourThingsThatWorkFromTheStart() {
-        // Most extensions are off by default; these four are not, and the page says so (and where two can be turned off).
+    fun theExtrasPageNamesWhatIsOffAtFirst() {
+        // Most entries are on at first; the page names the ones that are not, the notice of the threads read among them.
         val intro = FUTABER_EXTRAS_NOTE_INTRO
         assertTrue(intro.contains("入口はほとんど最初からオン"))
         assertFalse(intro.contains("動画ビューアを除き"))
         assertTrue(intro.contains("最初オフなのは次です"))
-                assertTrue(intro.contains("過去ログ保存サービスへの通知"))
-        assertTrue(intro.contains("「閲覧スレ通知」でオフにできます"))
+        assertTrue(intro.contains("「閲覧スレ通知」）があり、最初はオフです"))
+        assertFalse(FutaberDisplaySettings.from(emptyMap()).archiveReportEnabled)
     }
 }

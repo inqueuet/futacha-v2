@@ -69,6 +69,7 @@ class HttpBoardApi internal constructor(
 
     companion object {
         private const val TAG = "HttpBoardApi"
+        private const val VOTE_MAY_BE_COUNTED_NOTE = "（加算されている可能性があります）"
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
         private const val DEFAULT_ACCEPT =
@@ -346,7 +347,14 @@ class HttpBoardApi internal constructor(
                 if (response.status !in 200..299) {
                     val detail = readSmallResponseSummary(response)
                     val suffix = detail?.let { ": $it" }.orEmpty()
-                    throw NetworkException("そうだね投票に失敗しました (HTTP ${response.status}$suffix)", statusCode = response.status)
+                    throw if (httpActionResultIsUnknown(response.status)) {
+                        ActionResultUnknownException(
+                            "そうだね$HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED$VOTE_MAY_BE_COUNTED_NOTE (HTTP ${response.status}$suffix)",
+                            statusCode = response.status
+                        )
+                    } else {
+                        NetworkException("そうだね投票に失敗しました (HTTP ${response.status}$suffix)", statusCode = response.status)
+                    }
                 }
                 // A 2xx whose body cannot be read may already have counted the vote:
                 // say so instead of a failure that invites another tap (L83).
@@ -355,7 +363,7 @@ class HttpBoardApi internal constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    throw unconfirmedHttpBoardApiActionResult("そうだね", "（加算されている可能性があります）", e)
+                    throw unconfirmedHttpBoardApiActionResult("そうだね", VOTE_MAY_BE_COUNTED_NOTE, e)
                 }
                 if (!isSuccessfulHttpBoardApiSaidaneResponse(result)) {
                     throw NetworkException("そうだね投票に失敗しました (応答: '${result.cutText(160)}')")
@@ -367,6 +375,7 @@ class HttpBoardApi internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!provesTheActionWasNotSent(e)) throw unconfirmedHttpBoardApiActionResult("そうだね", VOTE_MAY_BE_COUNTED_NOTE, e)
             throw NetworkException("Failed to vote saidane: ${e.message}", cause = e)
         }
     }
@@ -515,9 +524,8 @@ class HttpBoardApi internal constructor(
                     )
                 }
                 val message = detail?.let { buildHttpBoardApiPostingFailureMessage(prefix = prefix, detail = it) } ?: prefix
-                // A server error says neither that the post was taken nor that it was not (a gateway may have passed it
-                // on): its result is unknown. Any other answer is the site's refusal.
-                if (response.status in 500..599) {
+                // Only a definite refusal is told as one; any other answer leaves the result unknown.
+                if (!isDefiniteWriteRefusal(response.status)) {
                     throw PostResultUnknownException(submission.responseMode.kind, message, statusCode = response.status, serverBody = body)
                 }
                 throw NetworkException(message, serverBody = body)

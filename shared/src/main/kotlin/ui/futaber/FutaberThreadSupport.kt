@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.network.RowsOfBoard
+import com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome
 import androidx.compose.ui.graphics.Color
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
@@ -85,9 +87,7 @@ internal fun findFutaberHistoryEntry(
     history: List<ThreadHistoryEntry>,
     board: BoardSummary,
     threadId: String
-): ThreadHistoryEntry? = history.firstOrNull {
-    it.threadId == threadId && (it.boardId == board.id || (it.boardId.isBlank() && it.boardUrl == board.url))
-}
+): ThreadHistoryEntry? = RowsOfBoard(board).let { rows -> history.firstOrNull { it.threadId == threadId && rows.has(it) } }
 
 /** The poster ID is rendered separately, so the date column drops the trailing `ID:xxxx`. */
 internal fun futaberTimestampWithoutId(timestamp: String): String {
@@ -288,7 +288,7 @@ internal fun futaberSaidaneCount(label: String?): Int? {
 
 /**
  * The archived copy of a thread that has fallen off its board, found the way ふたちゃ and としあき(仮) find it
- * (the archive of the board, then FTBucket, ふたばフォレスト and ふたポ); null when none has it or no connection is available.
+ * (the archive of the board, then FTBucket, ふたばフォレスト and ふたポ).
  */
 internal suspend fun futaberArchivedThread(
     httpClient: com.valoser.futacha.shared.network.http.FutachaHttp?,
@@ -296,8 +296,8 @@ internal suspend fun futaberArchivedThread(
     threadId: String,
     boardUrl: String,
     archiveSearchJson: kotlinx.serialization.json.Json
-): com.valoser.futacha.shared.model.ThreadPage? {
-    if (httpClient == null) return null
+): ArchivedThreadAnswer {
+    if (httpClient == null) return ArchivedThreadAnswer.Unreached
     val outcome = try {
         com.valoser.futacha.shared.ui.board.thread.performThreadArchiveFallback(
             httpClient = httpClient,
@@ -311,9 +311,21 @@ internal suspend fun futaberArchivedThread(
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (_: Throwable) {
-        return null
+        return ArchivedThreadAnswer.Unreached
     }
-    return (outcome as? com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome.Success)?.page
+    return when (outcome) {
+        is ArchiveFallbackOutcome.Success ->
+            ArchivedThreadAnswer.Found(com.valoser.futacha.shared.ui.board.thread.ArchivedThreadCopy(outcome.page, threadId))
+        ArchiveFallbackOutcome.NotFound, ArchiveFallbackOutcome.NoMatch -> ArchivedThreadAnswer.None
+        ArchiveFallbackOutcome.Unreached -> ArchivedThreadAnswer.Unreached
+    }
+}
+
+/** What the archives said about a fallen thread. [Unreached] is never told as [None]: they are asked again later. */
+internal sealed interface ArchivedThreadAnswer {
+    data class Found(val copy: com.valoser.futacha.shared.ui.board.thread.ArchivedThreadCopy) : ArchivedThreadAnswer
+    data object None : ArchivedThreadAnswer
+    data object Unreached : ArchivedThreadAnswer
 }
 
 /** The key of the shared setting that says how alike two pictures must be to count as the same NG image. */

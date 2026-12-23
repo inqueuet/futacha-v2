@@ -51,7 +51,10 @@ internal fun rememberCompatManualSaveDestinationLauncher(
             com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                 store.savePreference(classicPreferenceStorageKey("storage", "dummyDownloadDir"),
                     with(SaveLocation.Companion) { location.toRawString() })
-            }.onFailure(onFailure)
+            }.fold(
+                onSuccess = { com.valoser.futacha.shared.ui.board.SaveFolderRecord.RECORDED },
+                onFailure = { onFailure(it); com.valoser.futacha.shared.ui.board.SaveFolderRecord.NOT_RECORDED }
+            )
         }
     )
 }

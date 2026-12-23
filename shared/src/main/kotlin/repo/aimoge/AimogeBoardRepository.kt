@@ -57,6 +57,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import com.valoser.futacha.shared.repo.BackgroundSiteReads
+import com.valoser.futacha.shared.repo.SITE_READS_PAUSED_MESSAGE
+import com.valoser.futacha.shared.repo.SiteBoardPause
 import kotlin.time.Clock
 
 const val AIMOGE_CONSENT_DECLINED_MESSAGE = "削除キーを送らないので、書き込みませんでした。下書きは残っています"
@@ -148,21 +151,31 @@ class AimogeBoardRepository private constructor(
     /** Called with every error answer of a read (AM-B7: 429 / 5xx start the site pause). */
     private val onReadError: (Throwable) -> Unit,
     /** The port for an attachment's upload (no 30 s call timeout on the shared one, audit 2026-12-08 S05-01). */
-    private val uploadClientSource: Lazy<FutachaHttp> = clientSource
+    private val uploadClientSource: Lazy<FutachaHttp> = clientSource,
+    /** The pause of one board that is gone. */
+    private val boardPause: SiteBoardPause = SiteBoardPause.None,
 ) : BoardRepository {
     constructor(
         http: FutachaHttp,
         nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
         pausedNow: () -> Boolean = { false },
-        onReadError: (Throwable) -> Unit = {}
-    ) : this(lazyOf(http), nowMillis, {}, pausedNow, onReadError)
+        onReadError: (Throwable) -> Unit = {},
+        boardPause: SiteBoardPause = SiteBoardPause.None
+    ) : this(lazyOf(http), nowMillis, {}, pausedNow, onReadError, boardPause = boardPause)
 
     private val api by lazy { AimogeApi(clientSource.value) }
     private val mutex = Mutex()
     private val threads = LinkedHashMap<String, Held>()
 
-    /** The copy of one thread held in memory (never saved). */
+    /** Numbers each read of a thread as it begins: the copy of the read begun last is kept ([hold]). */
+    private val readTickets = java.util.concurrent.atomic.AtomicLong()
+
+    /**
+     * The copy of one thread held in memory (never saved). [ticket] is the number its read took as it began (no
+     * default: every read takes its own).
+     */
     private class Held(
+        val ticket: Long,
         val slug: String,
         val thread: AimogeThreadDto,
         val posts: List<AimogePostDto>,
@@ -198,6 +211,25 @@ class AimogeBoardRepository private constructor(
     override suspend fun getCatalogPage(board: String, mode: CatalogMode): com.valoser.futacha.shared.model.CatalogPageContent =
         readCatalog(board, mode, 300)
 
+    /**
+     * The one way every read goes out. While the site or the board asked to wait, a background run's read
+     * ([withBackgroundSiteReads]) is refused before it is sent; a refusal the site answers is told to the pause
+     * ([onReadError]), and in the background a board that is gone ([ofBoard], 404) pauses too. Asked by each caller for
+     * itself, the shared patrol, the watch words and the probes went out during the pause and renewed it.
+     */
+    private suspend fun <T> asked(slug: String, ofBoard: Boolean = false, read: suspend () -> T): T {
+        val board = "https://$AIMOGE_HOST/b/$slug/"
+        val background = currentCoroutineContext()[BackgroundSiteReads.Key] != null
+        if (background && (pausedNow() || boardPause.holds(board))) throw NetworkException(SITE_READS_PAUSED_MESSAGE)
+        try {
+            return read()
+        } catch (e: NetworkException) {
+            onReadError(e)
+            if (background && ofBoard && e.statusCode == 404) boardPause.gone(board)
+            throw e
+        }
+    }
+
     private suspend fun readCatalog(board: String, mode: CatalogMode, count: Int): com.valoser.futacha.shared.model.CatalogPageContent = withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
         val slug = slugOf(board)
         val threads = mutableListOf<com.valoser.futacha.shared.network.aimoge.AimogeThreadDto>()
@@ -205,7 +237,7 @@ class AimogeBoardRepository private constructor(
         val pageSize = minOf(wanted, 300)
         var seed: Long? = null
         for (page in 1..((wanted + pageSize - 1) / pageSize)) {
-            val body = api.catalog(slug, aimogeSortOf(mode), pageSize, page, seed)
+            val body = asked(slug, ofBoard = true) { api.catalog(slug, aimogeSortOf(mode), pageSize, page, seed) }
             val dto = decode { decodeAimogeCatalog(body) }
             threads += dto.threads
             seed = dto.seed ?: seed
@@ -232,14 +264,7 @@ class AimogeBoardRepository private constructor(
 
     override suspend fun resolveCatalogDisplayTitle(board: String, item: CatalogItem, allowFallbackHeadScan: Boolean): String? = item.title
 
-    override suspend fun getThread(board: String, threadId: String): ThreadPage = try {
-        readThread(board, threadId)
-    } catch (e: NetworkException) {
-        onReadError(e)
-        throw e
-    }
-
-    private suspend fun readThread(board: String, threadId: String): ThreadPage {
+    override suspend fun getThread(board: String, threadId: String): ThreadPage {
         val slug = slugOf(board)
         val uuid = uuidOf(threadId)
         if (!isAutomaticFetch()) return readFull(slug, uuid)
@@ -254,18 +279,19 @@ class AimogeBoardRepository private constructor(
         ThreadPageContent(page = getThread(board, threadId))
 
     private suspend fun readFull(slug: String, uuid: String): ThreadPage = withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+        val ticket = readTickets.incrementAndGet()
         val sentAt = nowMillis()
-        val body = api.thread(uuid, slug)
+        val body = asked(slug) { api.thread(uuid, slug) }
         val dto = decode { decodeAimogeThread(body) }
         val posts = withPollStates(slug, uuid, dto.posts)
         val page = aimogeThreadPage(dto, posts, nowMillis(), slug)
-        hold(uuid, Held(slug, dto.copy(posts = emptyList()), posts, null, sentAt, sentAt, page))
-        return@withContext page
+        return@withContext hold(uuid, Held(ticket, slug, dto.copy(posts = emptyList()), posts, null, sentAt, sentAt, page)).page
     }
 
     private suspend fun readDelta(held: Held, uuid: String): ThreadPage = withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+        val ticket = readTickets.incrementAndGet()
         val sentAt = nowMillis()
-        val body = api.threadState(uuid, held.maxSeq, held.slug)
+        val body = asked(held.slug) { api.threadState(uuid, held.maxSeq, held.slug) }
         val state = decode { decodeAimogeState(body) }
         val fresh = state.newPosts.sortedBy { it.seq }
         if (fresh.isNotEmpty() && fresh.first().seq > held.maxSeq + 1) return@withContext readFull(held.slug, uuid)
@@ -292,8 +318,7 @@ class AimogeBoardRepository private constructor(
         val archivedAt = aimogeEpochMillis(state.archivedAt) ?: held.archivedAtMillis
         val base = aimogeThreadPage(held.thread, posts, nowMillis(), held.slug)
         val page = if (archivedAt != null && archivedAt <= nowMillis()) base.copy(archived = true) else base
-        hold(uuid, Held(held.slug, held.thread, posts, archivedAt, held.fullAtMillis, sentAt, page))
-        return@withContext page
+        return@withContext hold(uuid, Held(ticket, held.slug, held.thread, posts, archivedAt, held.fullAtMillis, sentAt, page)).page
     }
 
     /**
@@ -307,7 +332,7 @@ class AimogeBoardRepository private constructor(
         if (posts.none { it.poll != null }) return posts
         val maxSeq = posts.maxOfOrNull { it.seq } ?: return posts
         val polls = try {
-            api.threadState(uuid, maxSeq, slug).let { body -> decode { decodeAimogeState(body) } }.postStates.mapNotNull { s -> s.poll?.let { s.seq to it } }.toMap()
+            asked(slug) { api.threadState(uuid, maxSeq, slug) }.let { body -> decode { decodeAimogeState(body) } }.postStates.mapNotNull { s -> s.poll?.let { s.seq to it } }.toMap()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -325,10 +350,18 @@ class AimogeBoardRepository private constructor(
     /** A new post that is already gone has no row to show (as when `/thread` skips its seq). */
     private fun AimogePostDto.isUnavailableNew(oldMax: Long): Boolean = seq > oldMax && status == "unavailable"
 
-    private suspend fun hold(uuid: String, held: Held) = mutex.withLock {
+    /**
+     * Keeps [held] unless the copy held now came from a read begun later, and returns the copy kept. The check and the
+     * write are one step under [mutex]: a slow automatic read or an older full read that ended after a newer one put
+     * back the older posts and the older last number, and later reads missed posts and post ids.
+     */
+    private suspend fun hold(uuid: String, held: Held): Held = mutex.withLock {
+        val current = threads[uuid]
+        if (current != null && current.slug == held.slug && current.ticket > held.ticket) return@withLock current
         threads.remove(uuid)
         threads[uuid] = held
         while (threads.size > MAX_THREADS) threads.remove(threads.keys.first())
+        held
     }
 
     /** The post UUID for [postId] in [threadId], reading the thread once more when it is not known; null when absent. */
@@ -353,12 +386,7 @@ class AimogeBoardRepository private constructor(
         val slug = slugOf(board)
         val uuid = uuidOf(threadId)
         val held = mutex.withLock { threads[uuid] }?.takeIf { it.slug == slug } ?: return null
-        return try {
-            readDelta(held, uuid)
-        } catch (e: NetworkException) {
-            onReadError(e)
-            throw e
-        }
+        return readDelta(held, uuid)
     }
 
     // ---- Alive checks: `summary`, never HEAD. ----
@@ -391,12 +419,8 @@ class AimogeBoardRepository private constructor(
         if (ask.isEmpty()) return reused
         val answers = ArrayList<SiteThreadSummary>()
         ask.chunked(SUMMARY_IDS).forEach { chunk ->
-            val found = try {
-                api.boardSummary(slug, chunk).let { body -> decode { decodeAimogeSummary(body) } }.associateBy { it.id.lowercase() }
-            } catch (e: NetworkException) {
-                onReadError(e)
-                throw e
-            }
+            val found = asked(slug, ofBoard = true) { api.boardSummary(slug, chunk) }
+                .let { body -> decode { decodeAimogeSummary(body) } }.associateBy { it.id.lowercase() }
             val now = nowMillis()
             chunk.forEach { uuid ->
                 val thread = found[uuid]
@@ -468,9 +492,15 @@ class AimogeBoardRepository private constructor(
     private suspend fun answerProbes(slug: String, batch: List<Pair<String, CompletableDeferred<Alive>>>) {
         val now = nowMillis()
         batch.chunked(SUMMARY_IDS).forEach { chunk ->
+            // A check nobody asked for by hand waits while the site does, also when it began to with the chunk before.
+            val automatic = isAutomaticFetch() || currentCoroutineContext()[BackgroundSiteReads.Key] != null
+            if (automatic && pausedNow()) {
+                chunk.forEach { it.second.complete(Alive.UNKNOWN) }
+                return@forEach
+            }
             val ids = chunk.map { it.first }.distinct()
             val found = try {
-                api.boardSummary(slug, ids).let { body -> decode { decodeAimogeSummary(body) } }.associateBy { it.id.lowercase() }
+                asked(slug, ofBoard = true) { api.boardSummary(slug, ids) }.let { body -> decode { decodeAimogeSummary(body) } }.associateBy { it.id.lowercase() }
             } catch (e: CancellationException) {
                 chunk.forEach { it.second.complete(Alive.UNKNOWN) }
                 throw e
@@ -494,7 +524,7 @@ class AimogeBoardRepository private constructor(
     }
 
     private suspend fun missingThreadAnswer(uuid: String, slug: String): Alive = try {
-        api.thread(uuid, slug)
+        val _ = asked(slug) { api.thread(uuid, slug) }
         Alive.THERE
     } catch (e: CancellationException) {
         throw e
@@ -511,7 +541,7 @@ class AimogeBoardRepository private constructor(
         val slug = slugOf(board)
         val uuid = uuidOf(threadId)
         val body = try {
-            api.archiveSnapshot(slug, uuid)
+            asked(slug) { api.archiveSnapshot(slug, uuid) }
         } catch (e: NetworkException) {
             if (e.statusCode == 404) return@withContext null
             throw e
@@ -524,7 +554,7 @@ class AimogeBoardRepository private constructor(
 
     /** The boards あいもげ lists. */
     suspend fun boards(): List<AimogeBoardInfo> {
-        val body = api.boards()
+        val body = asked("") { api.boards() }
         return decode { aimogeJson.decodeFromString(AimogeBoardsDto.serializer(), body) }.boards.mapNotNull { b ->
             aimogeBoardShapeOf("https://$AIMOGE_HOST/b/${b.slug}/")?.let {
                 AimogeBoardInfo(
@@ -604,9 +634,7 @@ class AimogeBoardRepository private constructor(
                 needsConsent(outcome) -> {
                     if (!AimogePrompts.ask(AimogePromptRequest.DeleteKeyConsent)) throw NetworkException(AIMOGE_CONSENT_DECLINED_MESSAGE)
                     val auth = AimogeAuthRegistry.auth ?: throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
-                    val keySaved = !auth.deleteKey().isNullOrEmpty() ||
-                        auth.setDeleteKey(com.valoser.futacha.shared.network.aimoge.newAimogeDeleteKey())
-                    if (!keySaved || !auth.setDeleteKeyConsent(true)) {
+                    if (!auth.ensureDeleteKey() || !auth.setDeleteKeyConsent(true)) {
                         throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE)
                     }
                 }
@@ -654,7 +682,7 @@ class AimogeBoardRepository private constructor(
             is AimogeActionOutcome.Done -> outcome
             is AimogeActionOutcome.Refused -> throw NetworkException(outcome.message)
             is AimogeActionOutcome.Failed -> throw NetworkException(outcome.message, statusCode = outcome.status)
-            is AimogeActionOutcome.Unconfirmed -> throw AimogeUnconfirmedWriteException(outcome.message)
+            is AimogeActionOutcome.Unconfirmed -> throw com.valoser.futacha.shared.network.ActionResultUnknownException(outcome.message)
             AimogeActionOutcome.NeedsApproval -> throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
             AimogeActionOutcome.NeedsConsent -> throw NetworkException(AIMOGE_CONSENT_DECLINED_MESSAGE)
         }
@@ -664,9 +692,14 @@ class AimogeBoardRepository private constructor(
     private suspend fun ensureWritable() {
         if (!com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled) throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_SITES_OFF_MESSAGE)
         val auth = AimogeAuthRegistry.auth
-        if (auth == null || auth.writeIdentity() == null) {
-            AimogePrompts.ask(AimogePromptRequest.Approval)
-            throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
+        when (auth?.writeIdentity()) {
+            is com.valoser.futacha.shared.network.aimoge.AimogeStored.Held -> Unit
+            com.valoser.futacha.shared.network.aimoge.AimogeStored.NotRead ->
+                throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_UNREADABLE_MESSAGE)
+            com.valoser.futacha.shared.network.aimoge.AimogeStored.None, null -> {
+                AimogePrompts.ask(AimogePromptRequest.Approval)
+                throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
+            }
         }
     }
 
@@ -714,7 +747,12 @@ class AimogeBoardRepository private constructor(
             }
         }
         // Posts sent from this app carry the あいもげ key; the screen's key (Futaba's) is only a fallback.
-        val key = AimogeAuthRegistry.auth?.deleteKey() ?: password.takeIf { it.isNotEmpty() }
+        val key = when (val stored = AimogeAuthRegistry.auth?.deleteKey()) {
+            is com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.Held -> stored.key
+            com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.NotRead ->
+                throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_DELETE_KEY_NOT_READ_MESSAGE)
+            com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.None, null -> password.takeIf { it.isNotEmpty() }
+        }
         action { writer.deleteOwn(slugOf(board), uuid, key) }
     }
 
@@ -751,7 +789,7 @@ class AimogeBoardRepository private constructor(
         // C-4: only the list this post took; another form's newer pick stays.
         if (extras.isNotEmpty()) AimogePendingExtras.clearIfStill(taken)
         mutex.withLock { val now = nowMillis(); lastReplyAt[slug] = now; lastReplyAt["$slug/$uuid"] = now }
-        return runCatching { readFull(slug, uuid) }.onFailure { if (it is CancellationException) throw it }.getOrNull()?.let {
+        return com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { readFull(slug, uuid) }.getOrNull()?.let {
             mutex.withLock { threads[uuid]?.postUuids?.entries?.firstOrNull { e -> e.value == result.postId }?.key }
         }
     }
@@ -854,7 +892,8 @@ class AimogeBoardRepository private constructor(
                 is AimogeActionOutcome.Done -> AIMOGE_POLL_VOTED_MESSAGE
             }
         }
-        runCatching { readFull(slug, held.key) }.onFailure { if (it is CancellationException) throw it }
+        // A re-read that fails leaves the copy as it was: the action itself was done and is answered.
+        val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { readFull(slug, held.key) }
         return message
     }
 
@@ -875,7 +914,8 @@ class AimogeBoardRepository private constructor(
         if (!confirmed) throw NetworkException(AIMOGE_DEL_CANCELLED_MESSAGE)
         action { writer.closeThread(slugOf(board), uuidOf(threadId)) }
         AimogeNotices.show(AIMOGE_CLOSED_MESSAGE)
-        runCatching { readFull(slugOf(board), uuidOf(threadId)) }.onFailure { if (it is CancellationException) throw it }
+        // A re-read that fails leaves the copy as it was: the thread was closed and is answered so.
+        val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { readFull(slugOf(board), uuidOf(threadId)) }
     }
 
     override fun close() {
@@ -885,7 +925,18 @@ class AimogeBoardRepository private constructor(
     }
     override fun closeAsync(): Job { close(); return CompletableDeferred(Unit) }
     override suspend fun clearOpImageCache(board: String?, threadId: String?) {
-        mutex.withLock { if (threadId == null) threads.clear() else threads.remove(threadId.trim().lowercase()) }
+        // Only the board named (a refresh of one board dropped every board's copies, which writes and deletes use to find
+        // post IDs); all of them only when no board is named.
+        val slug = board?.let(::slugOf)
+        mutex.withLock {
+            when {
+                threadId != null -> threads[threadId.trim().lowercase()]
+                    ?.takeIf { slug == null || it.slug == slug }
+                    ?.let { threads.remove(threadId.trim().lowercase()) }
+                slug != null -> threads.values.removeAll { it.slug == slug }
+                else -> threads.clear()
+            }
+        }
     }
     override suspend fun invalidateCookies(board: String) = Unit
 
@@ -896,9 +947,10 @@ class AimogeBoardRepository private constructor(
             nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
             pausedNow: () -> Boolean = { false },
             onReadError: (Throwable) -> Unit = {},
-            uploadClient: () -> FutachaHttp = com.valoser.futacha.shared.network.aimoge.AimogeSharedClient::uploadHttp
+            uploadClient: () -> FutachaHttp = com.valoser.futacha.shared.network.aimoge.AimogeSharedClient::uploadHttp,
+            boardPause: SiteBoardPause = SiteBoardPause.None
         ): AimogeBoardRepository = AimogeBoardRepository(
-            lazy(client), nowMillis, {}, pausedNow = pausedNow, onReadError = onReadError, uploadClientSource = lazy(uploadClient)
+            lazy(client), nowMillis, {}, pausedNow = pausedNow, onReadError = onReadError, uploadClientSource = lazy(uploadClient), boardPause = boardPause
         )
 
         /**

@@ -29,6 +29,7 @@ class PickedPicture private constructor(private val file: File, private val temp
     suspend fun read(): ImageData = withContext(Dispatchers.IO) { template.copy(bytes = file.readBytes()) }
 
     /** Deletes its file; reading it afterwards fails. */
+    @OffMainOnly
     fun discard() {
         val _ = runCatching { file.delete() }
     }

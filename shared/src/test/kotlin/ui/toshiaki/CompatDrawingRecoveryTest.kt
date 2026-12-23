@@ -68,7 +68,7 @@ class CompatDrawingRecoveryTest {
             assertNull(decodeCompatDrawingRecovery(candidate), "case $index")
             val fs = InMemoryFileSystem()
             fs.writeBytes(path, candidate).getOrThrow()
-            assertNull(recovery(fs).load(), "case $index")
+            assertEquals(ToshiakiDrawingKept.Nothing, recovery(fs).load(), "case $index")
             assertFalse(fs.exists(path), "case $index: the unreadable file is deleted")
         }
     }
@@ -92,7 +92,7 @@ class CompatDrawingRecoveryTest {
         val recovery = recovery(fs)
         recovery.keep(snapshot)
         recovery.keep(snapshot.copy(strokes = tooManyStrokes))
-        assertNull(recovery.load())
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load())
         assertFalse(fs.exists(path))
     }
 
@@ -101,22 +101,22 @@ class CompatDrawingRecoveryTest {
         val recovery = recovery(fs)
         recovery.keep(snapshot)
         recovery.discard()
-        assertNull(recovery.load())
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load())
         assertFalse(fs.exists(path))
         recovery.keep(snapshot)
         recovery.keep(snapshot.copy(strokes = emptyList()))
-        assertNull(recovery.load())
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load())
         assertFalse(fs.exists(path))
         // A write handed over before a discard never comes back after it, and one after it does.
         recovery.discard()
         recovery.keep(snapshot)
-        assertEquals(snapshot, recovery.load()?.snapshot)
+        assertEquals(snapshot, (recovery.load() as ToshiakiDrawingRecovered).snapshot)
         // Another screen's recovery shares the order: its read waits for the write handed over before it.
         val later = snapshot.copy(selectedBrushIndex = 0)
         recovery.keep(later)
-        assertEquals(later, recovery(fs).load()?.snapshot)
+        assertEquals(later, (recovery(fs).load() as ToshiakiDrawingRecovered).snapshot)
         recovery.discard()
-        assertNull(recovery(fs).load())
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery(fs).load())
         assertTrue(fs.listFiles("private/compat_drawing_recovery_test").isEmpty())
     }
 
@@ -126,6 +126,7 @@ class CompatDrawingRecoveryTest {
         var failReads = 0
         var failWrites = 0
         var deletes = 0
+        var failDeletes = 0
         override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> =
             if (path == this.path && failReads > 0) { failReads--; Result.failure(java.io.IOException("read failed once")) }
             else fs.readByteStream(path, block)
@@ -134,6 +135,7 @@ class CompatDrawingRecoveryTest {
             else fs.writeBytes(path, bytes)
         override suspend fun delete(path: String): Result<Unit> {
             if (path == this.path) deletes++
+            if (path == this.path && failDeletes > 0) { failDeletes--; return Result.failure(java.io.IOException("delete failed")) }
             return fs.delete(path)
         }
     }
@@ -145,10 +147,26 @@ class CompatDrawingRecoveryTest {
         val recovery = ToshiakiDrawingRecovery(flaky, path, now = { savedAt })
         recovery.keep(snapshot)
         flaky.failReads = 1
-        assertNull(recovery.load())
+        assertEquals(ToshiakiDrawingKept.NotRead, recovery.load())
         assertEquals(0, flaky.deletes)
         assertTrue(fs.exists(path))
         assertEquals(ToshiakiDrawingRecovered(snapshot, savedAt), recovery.load())
+    }
+
+    /** After a read that failed, a new drawing, its screen going and a delete all leave the earlier drawing as it was. */
+    @Test fun aKeptDrawingThatCouldNotBeReadIsNeitherWrittenOverNorDeleted() = runBlocking {
+        val fs = InMemoryFileSystem()
+        val flaky = FlakyFileSystem(fs, path)
+        val recovery = ToshiakiDrawingRecovery(flaky, path, now = { savedAt })
+        recovery.keep(snapshot)
+        flaky.failReads = 1
+        assertEquals(ToshiakiDrawingKept.NotRead, recovery.load())
+        val keeper = ToshiakiDrawingKeeper(recovery).apply { leaveAlone() }
+        assertFalse(keeper.keepIfChanged(other))
+        assertFalse(keeper.keepIfChanged(empty))
+        keeper.discard(other)
+        assertEquals(ToshiakiDrawingRecovered(snapshot, savedAt), recovery.load())
+        assertEquals(0, flaky.deletes)
     }
 
     /** A write that failed is forgotten by the keeper, so the next change (or the screen going) keeps it again. */
@@ -157,12 +175,12 @@ class CompatDrawingRecoveryTest {
         val flaky = FlakyFileSystem(fs, path)
         val recovery = ToshiakiDrawingRecovery(flaky, path, now = { savedAt })
         val keeper = ToshiakiDrawingKeeper(recovery).apply { settle(empty) }
-        flaky.failWrites = 1
-        assertTrue(keeper.keepIfChanged(snapshot, attempts = 1))
-        assertNull(recovery.load()) // waits for the queue: the write has failed by now
-        assertTrue(keeper.keepIfChanged(snapshot, attempts = 1))
+        flaky.failWrites = 2 // the write and its second try
+        assertTrue(keeper.keepIfChanged(snapshot))
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load()) // waits for the queue: the write has failed by now
+        assertTrue(keeper.keepIfChanged(snapshot))
         assertEquals(ToshiakiDrawingRecovered(snapshot, savedAt), recovery.load())
-        assertFalse(keeper.keepIfChanged(snapshot, attempts = 1))
+        assertFalse(keeper.keepIfChanged(snapshot))
     }
 
     private val empty = snapshot.copy(strokes = emptyList())
@@ -191,48 +209,48 @@ class CompatDrawingRecoveryTest {
     /** Drawn, then undone while the drawing's write is still under way: the empty canvas is what stays on file. */
     @Test fun undoingWhileTheWriteIsUnderWayKeepsTheUndoneCanvas() = runBlocking {
         val (held, recovery, keeper) = heldStart()
-        assertTrue(keeper.keepIfChanged(snapshot, attempts = 1))
+        assertTrue(keeper.keepIfChanged(snapshot))
         kotlinx.coroutines.withTimeout(5_000) { held.began.await() }
         // Back to the canvas the screen started with: queued after the write, not taken as already on file.
-        assertTrue(keeper.keepIfChanged(empty, attempts = 1))
+        assertTrue(keeper.keepIfChanged(empty))
         held.hold.complete(Unit)
-        assertNull(recovery.load())
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load())
         // The screen going with the empty canvas writes nothing more.
-        assertFalse(keeper.keepIfChanged(empty, attempts = 2))
+        assertFalse(keeper.keepIfChanged(empty))
     }
 
     /** A, B, C with B's write held: C is on file once the queue has caught up. */
     @Test fun aNewerDrawingHandedOverDuringAWriteEndsOnFile() = runBlocking {
         val (held, recovery, keeper) = heldStart()
-        keeper.keepIfChanged(snapshot, attempts = 1)
+        keeper.keepIfChanged(snapshot)
         kotlinx.coroutines.withTimeout(5_000) { held.began.await() }
-        keeper.keepIfChanged(other, attempts = 1)
+        keeper.keepIfChanged(other)
         held.hold.complete(Unit)
         assertEquals(ToshiakiDrawingRecovered(other, savedAt), recovery.load())
-        assertFalse(keeper.keepIfChanged(other, attempts = 2))
+        assertFalse(keeper.keepIfChanged(other))
     }
 
     /** Left on purpose while a write is under way: the delete comes after it, and the screen going keeps nothing. */
     @Test fun leavingOnPurposeDuringAWriteLeavesNothingOnFile() = runBlocking {
         val (held, recovery, keeper) = heldStart()
-        keeper.keepIfChanged(snapshot, attempts = 1)
+        keeper.keepIfChanged(snapshot)
         kotlinx.coroutines.withTimeout(5_000) { held.began.await() }
         keeper.discard(snapshot)
         held.hold.complete(Unit)
-        assertNull(recovery.load())
-        assertFalse(keeper.keepIfChanged(snapshot, attempts = 2))
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load())
+        assertFalse(keeper.keepIfChanged(snapshot))
     }
 
     /** An older write that fails late does not make the keeper forget a newer drawing handed over since. */
     @Test fun anOlderFailureArrivingLateLeavesTheNewerDrawingHandedOver() = runBlocking {
         val (held, recovery, keeper) = heldStart()
         held.failWrites = 1
-        keeper.keepIfChanged(snapshot, attempts = 1)
+        keeper.keepIfChanged(snapshot)
         kotlinx.coroutines.withTimeout(5_000) { held.began.await() }
-        keeper.keepIfChanged(other, attempts = 1)
+        keeper.keepIfChanged(other)
         held.hold.complete(Unit)
         assertEquals(ToshiakiDrawingRecovered(other, savedAt), recovery.load())
-        assertFalse(keeper.keepIfChanged(other, attempts = 2))
+        assertFalse(keeper.keepIfChanged(other))
     }
 
     /**
@@ -245,10 +263,10 @@ class CompatDrawingRecoveryTest {
         val recovery = ToshiakiDrawingRecovery(flaky, path, now = { savedAt })
         val keeper = ToshiakiDrawingKeeper(recovery).apply { settle(empty) }
         flaky.failWrites = 2
-        assertTrue(keeper.keepIfChanged(snapshot, attempts = 2))
-        assertNull(recovery.load())
+        assertTrue(keeper.keepIfChanged(snapshot))
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load())
         // The save failed as well; the screen goes.
-        assertTrue(keeper.keepIfChanged(snapshot, attempts = 2))
+        assertTrue(keeper.keepIfChanged(snapshot))
         assertEquals(ToshiakiDrawingRecovered(snapshot, savedAt), recovery.load())
     }
 
@@ -260,6 +278,33 @@ class CompatDrawingRecoveryTest {
         flaky.failWrites = 1
         recovery.keep(snapshot)
         assertEquals(ToshiakiDrawingRecovered(snapshot, savedAt), recovery.load())
+    }
+
+    /** Thrown away while its file cannot be deleted: it is not offered again, and a drawing kept later is. */
+    @Test fun aThrownAwayDrawingWhoseFileStaysIsNotOfferedAgain() = runBlocking {
+        val fs = InMemoryFileSystem()
+        val flaky = FlakyFileSystem(fs, path)
+        var clock = savedAt
+        val recovery = ToshiakiDrawingRecovery(flaky, path, now = { clock })
+        recovery.keep(snapshot)
+        assertEquals(ToshiakiDrawingRecovered(snapshot, savedAt), recovery.load())
+        flaky.failDeletes = 3 // both tries of the discard, and the first try of the next look
+        recovery.discard()
+        assertEquals(ToshiakiDrawingKept.Nothing, recovery.load())
+        assertFalse(fs.exists(path), "the next look deletes it")
+        clock++
+        recovery.keep(other)
+        assertEquals(ToshiakiDrawingRecovered(other, savedAt + 1), recovery.load())
+    }
+
+    /** A storage that does not answer: the drawing screen goes on without the kept drawing, and leaves it alone. */
+    @Test fun aReadThatDoesNotAnswerInTimeIsNotReadAndDeletesNothing() = runBlocking {
+        val held = HeldFileSystem(InMemoryFileSystem())
+        val recovery = ToshiakiDrawingRecovery(held, path, now = { savedAt }, readLimitMillis = 50)
+        recovery.keep(snapshot)
+        assertEquals(ToshiakiDrawingKept.NotRead, recovery.load())
+        held.hold.complete(Unit)
+        assertEquals(ToshiakiDrawingRecovered(snapshot, savedAt), ToshiakiDrawingRecovery(held, path, now = { savedAt }).load())
     }
 
     @Test fun theQuestionNamesTheStrokesAndWhenTheDrawingWasKept() {

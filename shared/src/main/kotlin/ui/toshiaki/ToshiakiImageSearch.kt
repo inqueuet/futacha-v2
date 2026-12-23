@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.util.readResponseBody
@@ -349,7 +350,7 @@ private suspend fun downloadCompatSearchImage(
         ?.substringBefore(';')
         ?.trim()
         ?.takeIf { it.startsWith("image/", ignoreCase = true) }
-        ?.let { runCatching { MimeType.parse(it) }.getOrNull() }
+        ?.let(MimeType::parseOrNull)
     return ToshiakiSearchUploadImage(
         bytes = bytes,
         mime = responseMime ?: toshiakiGoogleLensContentType(extension),
@@ -475,12 +476,12 @@ private const val ASCII2D_RESPONSE_TIMEOUT_MILLIS = 20_000L
 private const val ASCII2D_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 
 private val ASCII2D_RESULT_REGEX = Regex(
-    """https?://(?:[A-Za-z0-9-]+\.)*ascii2d\.net/(?:search|details)/[^"'<>\p{IsWhite_Space}]+""",
+    """https?://(?:[A-Za-z0-9-]+\.)*ascii2d\.net/(?:search|details)/[^"'<>${REGEX_SPACE}]+""",
     RegexOption.IGNORE_CASE
 )
 
 private val ASCII2D_RELATIVE_RESULT_REGEX = Regex(
-    """/(?:search|details)/[^"'<>\p{IsWhite_Space}]+""",
+    """/(?:search|details)/[^"'<>${REGEX_SPACE}]+""",
     RegexOption.IGNORE_CASE
 )
 

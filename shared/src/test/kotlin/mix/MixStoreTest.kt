@@ -5,14 +5,18 @@ import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
 import com.valoser.futacha.shared.classic.close
 
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import kotlin.test.*
+import org.junit.Rule
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class MixStoreTest {
+    @get:Rule val never = NeverCalled()
+
     private fun withStore(block: suspend (MixStore, AndroidCompatibilityStore) -> Unit) = runBlocking {
         val root = Files.createTempDirectory("futacha-mix").toFile()
         try {
@@ -37,7 +41,7 @@ class MixStoreTest {
         assertNotNull(id)
         assertEquals(id, (mix.load() as MixLoadResult.Ok).mixes.single().id)
         // Existing MIXs remain openable without a second creation prompt, even with no remaining boards.
-        assertEquals(id, com.valoser.futacha.shared.ui.board.mix.firstMixIdOrCreate(store, emptyList(), 3) { error("must not create") }.idOrReport { error(it) })
+        assertEquals(id, com.valoser.futacha.shared.ui.board.mix.firstMixIdOrCreate(store, emptyList(), 3) { never("must not create") }.idOrReport { error(it) })
     }
 
     @Test fun createLoadUpdateMoveDelete() = withStore { m, _ ->

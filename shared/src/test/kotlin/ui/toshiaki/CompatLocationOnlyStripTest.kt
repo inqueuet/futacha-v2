@@ -295,13 +295,16 @@ class CompatLocationOnlyStripTest {
     /** としあき(仮)'s attachment, its あぷ小 picture and its multiple pick (あいもげ pictures, あぷ小 ones) all go through it. */
     @Test fun toshiakisPostScreenRemovesThePlaceFromEveryPicture() {
         val screen = java.io.File("src/main/kotlin/ui/toshiaki/ToshiakiPostScreen.kt").readText()
-        val accept = screen.substring(screen.indexOf("    fun acceptAttachment(picked: ImageData) {"))
         // SanitizedAttachment step 2: each goes through the strip that ends with the check; since step 5 that is the
-        // type's factory (SanitizedAttachment.locationOnly).
-        assertTrue(accept.substring(0, 600).contains("SanitizedAttachment.locationOnly(picked)"))
-        assertTrue(accept.substring(0, 600).contains("attachmentWork.begin()"), "the send waits for it")
+        // type's factory (SanitizedAttachment.locationOnly). A tap's pick runs it as the form's counted work, which
+        // the send waits for (attachmentWork.busy reads the form's work).
+        val take = screen.substring(screen.indexOf("    suspend fun takeAttachment(picked: ImageData, pick: ToshiakiPick): Boolean {").also { check(it >= 0) })
+        assertTrue(take.substring(0, 600).contains("SanitizedAttachment.locationOnly(picked)"))
+        val accept = screen.substring(screen.indexOf("    fun acceptAttachment(picked: ImageData) {").also { check(it >= 0) })
+        assertTrue(Regex("""formWork\.start\(scope, pick\) \{[^{}]*takeAttachment\(picked, pick\)""").containsMatchIn(accept.substring(0, 500)), "the send waits for it")
+        assertTrue(screen.contains("val busy: Boolean get() = form.isWorking"))
         // Runs inside the pick's own read (suspend), so an older pick never opens the dialog last.
-        val ups = screen.substring(screen.indexOf("    suspend fun acceptUpsAttachment(picked: ImageData) {").also { check(it >= 0) })
+        val ups = screen.substring(screen.indexOf("    suspend fun acceptUpsAttachment(picked: ImageData, pick: ToshiakiPick) {").also { check(it >= 0) })
         assertTrue(ups.indexOf("SanitizedAttachment.locationOnly(picked)") in 0 until ups.indexOf("prepareCompatUpsUpload("))
         // Owner 2026-12-07 (external review 12-07): one at a time from the temp files, in locateCompatPickedPictures.
         assertTrue(screen.contains("val located = locateCompatPickedPictures(picked)"))

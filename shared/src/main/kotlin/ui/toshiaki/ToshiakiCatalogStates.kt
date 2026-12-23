@@ -35,8 +35,29 @@ internal class ToshiakiCatalogDialogState {
 internal class ToshiakiCatalogLoadState(
     preferenceInitial: ClassicCatalogPreference,
 ) {
-    val itemsState = mutableStateOf<List<CatalogItem>>(emptyList())
-    var items by itemsState
+    private val shownItems = mutableStateOf<List<CatalogItem>>(emptyList())
+    /** The list on screen. Written only by [showIfAsked], for the order the person has asked for now. */
+    val itemsState: androidx.compose.runtime.State<List<CatalogItem>> = shownItems
+    val items: List<CatalogItem> get() = shownItems.value
+
+    /** The order the person has asked for now (the sort, and an extra order or none); set by the screen. */
+    internal var askedOrder: () -> ToshiakiCatalogOrder? = { null }
+
+    /** The extra order a load that begins now is to fetch, as asked for at this moment. */
+    fun extraModeAskedForNow(): ToshiakiCatalogExtraMode? = askedOrder()?.extraMode
+
+    /**
+     * Shows [items], loaded for [order], only while [order] is still the one asked for, and then runs [alongside] (the
+     * fields shown with the list). Every load (the cache, a refresh, its committed snapshot, an earlier generation)
+     * ends here, so a load for an order the person has since left never replaces the list of the order now chosen,
+     * whichever ends last. Answers whether it was shown.
+     */
+    fun showIfAsked(order: ToshiakiCatalogOrder, items: List<CatalogItem>, alongside: () -> Unit = {}): Boolean {
+        if (askedOrder() != order) return false
+        shownItems.value = items
+        alongside()
+        return true
+    }
     val catalogReplyDeltasState = mutableStateOf<Map<String, Int>>(emptyMap())
     var catalogReplyDeltas by catalogReplyDeltasState
     val itemsExtraModeState = mutableStateOf<ToshiakiCatalogExtraMode?>(null)
@@ -69,7 +90,30 @@ internal class ToshiakiCatalogLoadState(
     var preference by preferenceState
     val preferenceLoadedState = mutableStateOf(false)
     var preferenceLoaded by preferenceLoadedState
+
+    /**
+     * Stores [next] as the board's settings. Refused (it throws, and the caller tells it) until the stored ones have been
+     * read: before that [next] is a copy of the defaults with one change, and stored it wiped the person's other choices.
+     */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun storePreference(store: com.valoser.futacha.shared.classic.ClassicStore, next: ClassicCatalogPreference) {
+        check(preferenceLoaded) { "カタログ設定を読み込めていないため、変更を保存しませんでした" }
+        store.saveCatalogPreference(next)
+    }
+
+    /** Reading what the board opens with failed: the loader ends (unless a load runs), so a reload is possible. */
+    fun openingFailed(loadRuns: Boolean) {
+        if (loadRuns) return
+        loading = false
+        showLoadingIndicator = false
+    }
     val catalogImagePhashesState = mutableStateOf<Map<String, String>>(emptyMap())
     var catalogImagePhashes by catalogImagePhashesState
     val catalogImageNgProgressState = mutableStateOf<Pair<Int, Int>?>(null)
 }
+
+/** The order a catalog list is in: a sort, and an extra order ("そ順"/"監視") or none for the board's own. */
+internal data class ToshiakiCatalogOrder(
+    val sort: com.valoser.futacha.shared.classic.ClassicCatalogSort,
+    val extraMode: ToshiakiCatalogExtraMode?,
+)

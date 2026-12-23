@@ -1,12 +1,16 @@
 package com.valoser.futacha.shared.audio.voicevox
 
 import com.valoser.futacha.shared.download.*
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.*
 import okio.*
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 class VoiceAssetStoreTest {
+    @get:Rule val never = NeverCalled()
+
     @Test fun cancellationRetainsPartialAndResumesOnlyAfterAnExplicitInstall() = runBlocking {
         val root = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("voice-resume-${Random.nextLong()}")
         val written = CompletableDeferred<Unit>()
@@ -59,7 +63,7 @@ class VoiceAssetStoreTest {
         } finally { FileSystem.SYSTEM.deleteRecursively(root, false) }
     }
     @Test fun anUnavailableStorageDirectoryIsAnErrorInsteadOfAnUncaughtSettingsFailure() = runBlocking {
-        val store = VoiceAssetStore({ throw IOException("storage unavailable") }, { Long.MAX_VALUE }, downloader = { error("no transfer") })
+        val store = VoiceAssetStore({ throw IOException("storage unavailable") }, { Long.MAX_VALUE }, downloader = { never("no transfer") })
         store.refresh()
         assertEquals(VoiceAssetStage.FAILED, store.state.value.stage)
         assertFailsWith<IOException> { store.install() }
@@ -72,7 +76,7 @@ class VoiceAssetStoreTest {
         FileSystem.SYSTEM.createDirectories(root)
         val archive = root.resolve("${VoiceAssetManifest.dictionary.sha256}.tar.gz")
         FileSystem.SYSTEM.write(archive) { writeUtf8("retained archive") }
-        val store = VoiceAssetStore({ root }, { Long.MAX_VALUE }, downloader = { error("no HTTP during refresh") })
+        val store = VoiceAssetStore({ root }, { Long.MAX_VALUE }, downloader = { never("no HTTP during refresh") })
         try {
             store.refresh()
             assertEquals(VoiceAssetStage.PAUSED, store.state.value.stage)
@@ -86,7 +90,7 @@ class VoiceAssetStoreTest {
 
     @Test fun lowStorageIsRejectedBeforeStartingAnyTransfer() = runBlocking {
         val root = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("voice-capacity-${Random.nextLong()}")
-        val store = VoiceAssetStore({ root }, { 1 }, downloader = { error("must not download") })
+        val store = VoiceAssetStore({ root }, { 1 }, downloader = { never("must not download") })
         try { assertFails { store.install() }; assertEquals(VoiceAssetStage.FAILED, store.state.value.stage) }
         finally { FileSystem.SYSTEM.deleteRecursively(root, false) }
     }

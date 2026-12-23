@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -26,7 +25,7 @@ class FtutterToolbarEditorInstrumentedTest {
 
     private fun editor(kind: FtutterOrderEditorKind) = rule.setContent {
         MaterialTheme { FtutterTheme(null, FtutterBrightness.LIGHT) {
-            if (!closed) FtutterOrderEditorHost(kind, prefs, { k, v -> prefs[k] = v }, onClose = { closed = true })
+            if (!closed) FtutterOrderEditorHost(kind, prefs, { values, onSaved -> prefs.putAll(values); onSaved() }, onClose = { closed = true })
         } }
     }
 

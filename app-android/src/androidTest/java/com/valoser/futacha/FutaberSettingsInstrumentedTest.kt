@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.PixelMap
@@ -139,8 +140,7 @@ class FutaberSettingsInstrumentedTest {
     private val white = Rgb(0xFF, 0xFF, 0xFF)
 
     private fun capture(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(1_000)
+        rule.letTimePass(1_000)
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommand("screencap -p /data/local/tmp/futaber-settings-$name.png")
         java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }

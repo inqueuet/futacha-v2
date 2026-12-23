@@ -46,6 +46,7 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
             SanitizedAttachment(template.copy(bytes = file.readBytes()), policy)
         }
 
+        @OffMainOnly
         fun discard() {
             val _ = runCatching { file.delete() }
         }
@@ -114,7 +115,7 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
             }
 
         private fun rememberMadeFrom(made: ImageData, from: ImageData) {
-            if (made !== from) pictureMadeFrom[made] = originOfPicture(from)
+            if (made !== from) synchronized(pictureOrigins) { pictureOrigins[made] = originOfPicture(from) }
         }
     }
 }
@@ -123,9 +124,14 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
  * Which picture each one the factories made came from, first in its line of copies: a stripped, compressed or converted
  * copy of a picked picture has new bytes and often the same name, and only this tells it from another picture of the
  * same name (あいもげ's 2nd and 3rd pictures go only with a copy of the first one they were picked with). Weak keys: an
- * entry goes with the picture it describes.
+ * entry goes with the picture it describes. The value is a mark, not the first picture itself: held here, its bytes (with
+ * the place it was taken still in them) stayed in memory as long as any copy made from it.
  */
-private val pictureMadeFrom: MutableMap<ImageData, ImageData> = java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+private val pictureOrigins = java.util.WeakHashMap<ImageData, PictureOrigin>()
 
-/** The picture [image] was made from by [SanitizedAttachment]'s factories (through any number of copies), or [image]. */
-internal fun originOfPicture(image: ImageData): ImageData = pictureMadeFrom[image] ?: image
+/** Names one picked picture and every copy made of it; it holds nothing of the picture. Compared by identity. */
+internal class PictureOrigin
+
+/** The one mark of [image] and of what it was made from by [SanitizedAttachment]'s factories, through any number of copies. */
+internal fun originOfPicture(image: ImageData): PictureOrigin =
+    synchronized(pictureOrigins) { pictureOrigins.getOrPut(image) { PictureOrigin() } }

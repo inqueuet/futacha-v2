@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.InputDevice
@@ -10,9 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
@@ -108,8 +107,7 @@ class FutaberSystemNavigationInstrumentedTest {
         waitForTag("futaber-thread-title")
         waitForTag("futaber-post")
         // The swipe is read from the posts, which settle once their pictures are laid out.
-        SystemClock.sleep(500)
-        rule.waitForIdle()
+        rule.letTimePass(500)
     }
 
     /** A horizontal swipe through Android's input dispatcher (so SystemUI's edge recognizer sees it), across the middle. */
@@ -128,8 +126,7 @@ class FutaberSystemNavigationInstrumentedTest {
             inject(MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * step / 16f)
         }
         inject(MotionEvent.ACTION_UP, toX)
-        SystemClock.sleep(600)
-        rule.waitForIdle()
+        rule.letTimePass(600)
     }
 
     /** The back key through ViewRootImpl, as the 3-button bar sends it. */
@@ -142,8 +139,7 @@ class FutaberSystemNavigationInstrumentedTest {
                 0, 0, -1, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD
             ), true))
         }
-        SystemClock.sleep(400)
-        rule.waitForIdle()
+        rule.letTimePass(400)
     }
 
     private fun insets(): WindowInsetsCompat? {
@@ -151,8 +147,6 @@ class FutaberSystemNavigationInstrumentedTest {
         rule.runOnUiThread { insets = ViewCompat.getRootWindowInsets(rule.activity.window.decorView) }
         return insets
     }
-
-    private fun imeVisible() = insets()?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
     private fun bounds(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
@@ -220,9 +214,7 @@ class FutaberSystemNavigationInstrumentedTest {
         systemSwipe(0.8f, 0.2f)
         waitForTag("futaber-post-screen")
         // The keyboard comes up with the screen, as in futaber.
-        rule.waitUntil(5_000) { imeVisible() }
-        SystemClock.sleep(600) // the keyboard's slide
-        rule.waitForIdle()
+        rule.awaitRisenKeyboard()
         // L-B8 (M36): the original's six places (カメラ／ｶﾅ／用紙／紙飛行機の空き／×／歯車) and 送信 fit; this app's tools
         // (画像の貼り付け・引用モード) come after them and are reached by scrolling the tools sideways.
         val tools = listOf(
@@ -248,9 +240,8 @@ class FutaberSystemNavigationInstrumentedTest {
 
         // Back hides the keyboard first; the bar then sits above the navigation bar / gesture handle.
         pressBackKey()
-        rule.waitUntil(5_000) { !imeVisible() }
-        SystemClock.sleep(600)
-        rule.waitForIdle()
+        rule.awaitNoKeyboard()
+        rule.letTimePass(600)
         assertTrue("[$modeName] Back closed the writing screen instead of the keyboard", present("futaber-post-screen"))
         val navigationBar = insets()!!.getInsets(WindowInsetsCompat.Type.navigationBars())
         assertAllAbove(height - navigationBar.bottom, "navigation bar")
@@ -270,13 +261,11 @@ class FutaberSystemNavigationInstrumentedTest {
         openFirstThread()
         systemSwipe(0.8f, 0.2f)
         waitForTag("futaber-post-screen")
-        rule.waitUntil(5_000) { imeVisible() }
-        SystemClock.sleep(600) // the keyboard's slide
+        rule.awaitRisenKeyboard()
         rule.onNodeWithTag("futaber-post-attach").performClick()
         waitForTag("futaber-callout-recent")
-        SystemClock.sleep(600)
-        rule.waitForIdle()
-        assertTrue("[$modeName] the keyboard went away when the menu opened", imeVisible())
+        rule.letTimePass(600)
+        assertTrue("[$modeName] the keyboard went away when the menu opened", keyboardShown())
         val keyboardTop = height - insets()!!.getInsets(WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.navigationBars()).bottom
         val menu = bounds("futaber-callout")
         val camera = bounds("futaber-post-attach")
@@ -298,7 +287,7 @@ class FutaberSystemNavigationInstrumentedTest {
         shot.close()
         // Back: the keyboard first (Android's convention), then the menu.
         pressBackKey()
-        rule.waitUntil(5_000) { !imeVisible() }
+        rule.awaitNoKeyboard()
         assertTrue("[$modeName] Back closed the menu before the keyboard", present("futaber-callout"))
         pressBackKey()
         waitGone("futaber-callout")
@@ -318,8 +307,7 @@ class FutaberSystemNavigationInstrumentedTest {
         systemSwipe(0.8f, 0.2f)
         waitForTag("futaber-post-comment")
         rule.onNodeWithTag("futaber-post-comment").performTextInput("右スワイプの下書き")
-        rule.waitUntil(5_000) { imeVisible() }
-        SystemClock.sleep(600)
+        rule.awaitRisenKeyboard()
         systemSwipe(0.3f, 0.85f, y = 0.3f)
         waitGone("futaber-post-screen")
         rule.waitUntil(10_000) {
@@ -329,11 +317,10 @@ class FutaberSystemNavigationInstrumentedTest {
         systemSwipe(0.8f, 0.2f)
         waitForTag("futaber-post-comment")
         rule.waitUntil(5_000) { rule.onAllNodesWithText("右スワイプの下書き").fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(5_000) { imeVisible() }
-        SystemClock.sleep(600)
+        rule.awaitRisenKeyboard()
         systemSwipe(0.0f, 0.7f, y = 0.3f)
         if (gestureNavigation) {
-            rule.waitUntil(5_000) { !imeVisible() }
+            rule.awaitNoKeyboard()
             assertTrue("[$modeName] the edge's Back closed the writing instead of the keyboard", present("futaber-post-screen"))
             systemSwipe(0.0f, 0.7f, y = 0.3f)
         }

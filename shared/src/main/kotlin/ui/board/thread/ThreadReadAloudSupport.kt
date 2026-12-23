@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_CLASS
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -47,7 +48,7 @@ private val READ_ALOUD_SKIPPED_PHRASES = listOf(
 private val READ_ALOUD_URL_REGEX = Regex(
     "(?iu)(?<![A-Za-z0-9_])(?:https?|ftp)://$CLASSIC_URL_BODY_CHAR_CLASS+|(?<![A-Za-z0-9_])ttps?://$CLASSIC_URL_BODY_CHAR_CLASS+|(?<![A-Za-z0-9_])ttp://$CLASSIC_URL_BODY_CHAR_CLASS+"
 )
-private val READ_ALOUD_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}{2,}")
+private val READ_ALOUD_WHITESPACE_REGEX = Regex("[${REGEX_SPACE}]{2,}")
 
 internal suspend fun buildReadAloudSegments(
     posts: List<Post>,
@@ -152,12 +153,17 @@ internal suspend fun speakWithQuoteVoice(
     quoteSettings: com.valoser.futacha.shared.audio.SpeechSettings?
 ) {
     if (!text.contains(com.valoser.futacha.shared.ui.futaber.FUTABER_QUOTE_MARK)) { speaker.speak(text); return }
-    for (run in com.valoser.futacha.shared.ui.futaber.futaberSpeechRuns(text)) {
-        val settings = if (run.quoted && quoteSettings != null) quoteSettings else base
-        speaker.configure(settings)
-        speaker.speak(run.text)
+    try {
+        for (run in com.valoser.futacha.shared.ui.futaber.futaberSpeechRuns(text)) {
+            val settings = if (run.quoted && quoteSettings != null) quoteSettings else base
+            speaker.configure(settings)
+            speaker.speak(run.text)
+        }
+    } finally {
+        // Also when the reading is paused or stopped in a quoted run (from the notification, in the background): the
+        // lower voice stayed for every body after it, with no recomposition there to put [base] back.
+        speaker.configure(base)
     }
-    speaker.configure(base)
 }
 
 /** What ずんだもん makes ahead for [text]: its first run, without the marks. */

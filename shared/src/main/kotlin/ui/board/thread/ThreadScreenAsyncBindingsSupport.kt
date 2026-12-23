@@ -58,7 +58,7 @@ internal fun resolveThreadScreenAsyncHandles(
 
 internal data class ThreadScreenAsyncBindingsInputs(
     val coroutineScope: CoroutineScope,
-    val manualSaveCoroutineScope: CoroutineScope = coroutineScope,
+    val manualSaveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork,
     val repository: BoardRepository,
     val history: List<ThreadHistoryEntry>,
     val currentHistory: () -> List<ThreadHistoryEntry> = { history },
@@ -344,7 +344,7 @@ internal fun buildThreadScreenAsyncBindingsBundle(
 
 internal fun buildThreadScreenAsyncBindingsBundle(
     coroutineScope: CoroutineScope,
-    manualSaveCoroutineScope: CoroutineScope = coroutineScope,
+    manualSaveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork,
     repository: BoardRepository,
     history: List<ThreadHistoryEntry>,
     currentHistory: () -> List<ThreadHistoryEntry> = { history },
@@ -464,7 +464,7 @@ internal fun buildThreadScreenAsyncBindingsBundle(
 @Composable
 internal fun rememberThreadScreenAsyncBindingsBundle(
     coroutineScope: CoroutineScope,
-    manualSaveCoroutineScope: CoroutineScope = coroutineScope,
+    manualSaveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork = com.valoser.futacha.shared.ui.rememberLastingWork(),
     activeRepository: BoardRepository,
     history: List<ThreadHistoryEntry>,
     threadId: String,

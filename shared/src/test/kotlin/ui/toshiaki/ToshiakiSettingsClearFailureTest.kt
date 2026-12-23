@@ -30,8 +30,9 @@ import kotlin.test.assertEquals
 
 /**
  * A clear the person asked for on the settings screen (the archive reports' data, the thread cache) that fails is said,
- * and its dialog stays open to try again; what is left stays shown as left. Before, the archive reports' delete closed
- * its dialog as if done and said nothing, and a failed cache clear only read the usage again.
+ * and its dialog closes, so that the words, which the screen shows behind that window, are read; what is left stays shown
+ * as left. Before, the archive reports' delete closed its dialog as if done and said nothing, and a failed cache clear
+ * only read the usage again; then the dialog stayed open over the words that told the failure.
  */
 @RunWith(RobolectricTestRunner::class)
 class ToshiakiSettingsClearFailureTest {
@@ -56,13 +57,13 @@ class ToshiakiSettingsClearFailureTest {
     }
 
     private fun show(path: String, store: ClassicStore) {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme {
                 CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                     ToshiakiSettingsScreen(path, store, emptyMap(), null, onNavigate = {}, onBack = {})
                 }
             }
-        }
+        }}
     }
 
     private fun open(path: String, key: String) {
@@ -84,7 +85,7 @@ class ToshiakiSettingsClearFailureTest {
         val _ = storage.noteViewed("https://may.2chan.net/b/res/1.htm", nowEpochMillis = 1_700_000_000_000L)
     }
 
-    @Test fun aFailedDeleteOfTheArchiveReportsIsSaidAndItsDialogStays() {
+    @Test fun aFailedDeleteOfTheArchiveReportsIsSaidAndItsDialogCloses() {
         makeStore()
         enqueueOne()
         val before = stored()
@@ -95,7 +96,7 @@ class ToshiakiSettingsClearFailureTest {
         open("root", "archiveReportClear")
         compose.onNodeWithText("削除する").performClick()
         failureIsSaid()
-        compose.onNodeWithText("未送信、再送待ち", substring = true).assertExists()
+        compose.onNodeWithText("未送信、再送待ち", substring = true).assertDoesNotExist()
         assertEquals(before, stored())
     }
 
@@ -111,7 +112,7 @@ class ToshiakiSettingsClearFailureTest {
         assertEquals(0, stored().total)
     }
 
-    @Test fun aFailedClearOfTheThreadCacheIsSaidAndItsDialogStays() {
+    @Test fun aFailedClearOfTheThreadCacheIsSaidAndItsDialogCloses() {
         makeStore()
         show("storage", object : ClassicStore by storage {
             override suspend fun clearThreadSnapshotCache(): Long = throw IOException("disk full")
@@ -119,7 +120,7 @@ class ToshiakiSettingsClearFailureTest {
         open("storage", "dummyThreadCacheClear")
         compose.onNodeWithText("削除する").performClick()
         failureIsSaid()
-        compose.onNodeWithText("保存済みのスレッド本文を削除します", substring = true).assertExists()
+        compose.onNodeWithText("保存済みのスレッド本文を削除します", substring = true).assertDoesNotExist()
     }
 }
 

@@ -412,6 +412,8 @@ fun rememberFutachaImageLoader(
             level = activeSignal.level
         )
         pressureGate.updatePolicy(policy)
+        // The wallpapers' raw bytes are kept beside the decoded pictures: under pressure they go too (read again later).
+        if (activeSignal.level != ImageMemoryPressureLevel.NORMAL) com.valoser.futacha.shared.ui.futaber.futaberWallpaperBytesCache.clear()
         withContext(AppDispatchers.imageDecode(1)) {
             memoryCache.maxSize = policy.memoryCacheBytes
             memoryCache.trimToSize(policy.memoryCacheBytes)
@@ -834,6 +836,7 @@ private fun FutabaExtensionFallbackPolicy.cacheSignature(): String {
     ).joinToString(separator = "|")
 }
 
+@com.valoser.futacha.shared.util.OffMainOnly
 fun resolveImageCacheDirectory(
     platformContext: android.content.Context?,
     location: CompatibilityCacheLocation = CompatibilityCacheLocation.INTERNAL,
@@ -844,9 +847,11 @@ fun resolveImageCacheDirectory(
     directoryName = directoryName,
     reportFailure = ::reportImageDiskCacheFailure
 ) {
+    @Suppress("OffMainOnlyCall") // this function is itself OffMainOnly: its callers are checked
     ensureCacheDirectory(platformContext, location, directoryName)
 }
 
+@com.valoser.futacha.shared.util.OffMainOnly
 private suspend fun createImageDiskCache(
     platformContext: android.content.Context?,
     maxBytes: Long,
@@ -877,11 +882,12 @@ private val imageDiskCacheReleaseScope = kotlinx.coroutines.CoroutineScope(kotli
 
 private fun releaseImageLoaderDiskCache(cache: DiskCache) {
     imageDiskCacheReleaseScope.launch {
-        runCatching { SharedImageDiskCaches.release(cache) }
+        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { SharedImageDiskCaches.release(cache) }
             .onFailure { Logger.e("ImageLoader", "Failed to release image disk cache", it) }
     }
 }
 
+@com.valoser.futacha.shared.util.OffMainOnly
 private fun ensureCacheDirectory(
     platformContext: android.content.Context?,
     location: CompatibilityCacheLocation,
@@ -1013,6 +1019,8 @@ internal fun compatFixtureResourceTypeAndName(raw: String, packageName: String):
     return rest.substring(0, slash) to rest.substring(slash + 1)
 }
 
+/** Asks the storage service (getExternalFilesDirs) and the disk: never on the main thread (OffMainOnlyCall). */
+@com.valoser.futacha.shared.util.OffMainOnly
 fun getPlatformDiskCacheDirectory(
     platformContext: Context?,
     location: CompatibilityCacheLocation = CompatibilityCacheLocation.INTERNAL
@@ -1026,6 +1034,8 @@ fun getPlatformDiskCacheDirectory(
  * The free space the compat settings show beside each cache location (the reference app's number). It is shown, not used
  * to decide whether to write, so it stays the plain free space: allocatable bytes would add other apps' clearable cache.
  */
+/** Asks the storage service (getExternalFilesDirs) and the disk: never on the main thread (OffMainOnlyCall). */
+@com.valoser.futacha.shared.util.OffMainOnly
 @SuppressLint("UsableSpace")
 fun getPlatformCacheAvailableBytes(
     platformContext: Context?,
@@ -1053,6 +1063,8 @@ private fun resolvePlatformCacheRoot(
     }
 }
 
+/** Asks the storage service (getExternalFilesDirs) and the disk: never on the main thread (OffMainOnlyCall). */
+@com.valoser.futacha.shared.util.OffMainOnly
 fun isPlatformRemovableCacheAvailable(platformContext: Context?): Boolean {
     val context = platformContext ?: return false
     return getExternalFilesDirsSafely(context)

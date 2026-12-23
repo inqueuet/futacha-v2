@@ -42,10 +42,8 @@
     <ID>LongMethod:CatalogScreenRuntimeBindingsSupport.kt:internal fun buildCatalogScreenRuntimeBindingsBundle: CatalogScreenRuntimeBindingsBundle</ID>
     <ID>LongMethod:CatalogSearchDialogComponents.kt:@Composable private fun PastSearchResultRow</ID>
     <ID>LongMethod:CatalogSettingsDialogComponents.kt:@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class) @Composable internal fun WatchWordsSheet</ID>
-    <ID>LongMethod:ClassicLegacyBackup.kt:private fun parseLegacySettingBackup: ClassicLegacyBackupData</ID>
     <ID>LongMethod:ClassicReducer.kt:fun reduceCompatibilityWorkspace: ClassicReduction</ID>
     <ID>LongMethod:CookieManagementScreen.kt:@Composable @OptIn(ExperimentalMaterial3Api::class) fun CookieManagementScreen</ID>
-    <ID>LongMethod:DefaultBoardRepositoryExecutionSupport.kt:internal suspend fun initializeDefaultBoardRepositoryCookies</ID>
     <ID>LongMethod:FtutterApp.kt:@Composable private fun FtutterAppContent</ID>
     <ID>LongMethod:FtutterAppFrame.kt:@Composable internal fun FtutterMainFrame</ID>
     <ID>LongMethod:FtutterAppHosts.kt:@Composable internal fun FtutterPostRequestHost</ID>
@@ -85,7 +83,7 @@
     <ID>LongMethod:FutaberThreadParts.kt:@Composable internal fun FutaberThreadOverlays</ID>
     <ID>LongMethod:FutaberVideoPlayer.kt:@Composable fun FutaberVideoPlayer</ID>
     <ID>LongMethod:FutaberViewerScreen.kt:@Composable internal fun FutaberViewerScreen</ID>
-    <ID>LongMethod:FutachaAiCommandRouter.kt:@OptIn(ExperimentalTime::class) internal suspend fun executeFutachaAiCommand: FutachaAiCommandOutcome</ID>
+    <ID>LongMethod:FutachaAiCommandRouter.kt:@OptIn(ExperimentalTime::class) @com.valoser.futacha.shared.util.OutlivesTheScreen internal suspend fun executeFutachaAiCommand: FutachaAiCommandOutcome</ID>
     <ID>LongMethod:FutachaApp.kt:@OptIn(ExperimentalTime::class) @Composable fun FutachaApp</ID>
     <ID>LongMethod:FutachaApp.kt:@OptIn(ExperimentalTime::class) @Composable private fun FutachaAppContent</ID>
     <ID>LongMethod:FutachaAppBindingsRuntimeStateSupport.kt:@Composable internal fun rememberFutachaBindingsRuntimeState: FutachaBindingsRuntimeState</ID>
@@ -111,14 +109,12 @@
     <ID>LongMethod:HistoryFilterComponents.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable internal fun HistoryFilterSheet</ID>
     <ID>LongMethod:HistoryRefreshAutoSaveSupport.kt:HistoryRefreshAutoSaveLauncher$fun launch</ID>
     <ID>LongMethod:HistoryRefreshSupport.kt:HistoryRefreshRunProcessor$private suspend fun refreshResolvedEntry</ID>
-    <ID>LongMethod:HistoryRefresher.kt:HistoryRefresher$@OptIn(ExperimentalTime::class) suspend fun refresh</ID>
-    <ID>LongMethod:HttpBoardApi.kt:HttpBoardApi$private suspend fun submitPost: String?</ID>
+    <ID>LongMethod:HistoryRefresher.kt:HistoryRefresher$@OptIn(ExperimentalTime::class) suspend fun refresh: RefreshResult</ID>
     <ID>LongMethod:ImageEditorDialog.kt:@Composable internal fun ImageEditorDialog</ID>
     <ID>LongMethod:ImageEditorDialog.kt:@Composable private fun EditorCanvas</ID>
     <ID>LongMethod:ImageLoaderProvider.kt:@Composable @OptIn(ExperimentalCoilApi::class, ExperimentalCoroutinesApi::class) fun rememberFutachaImageLoader: ImageLoader</ID>
-    <ID>LongMethod:ImagePicker.kt:private suspend fun readImageDataFromUriWithinTimeout: ImageData?</ID>
     <ID>LongMethod:ImagePickerButton.kt:@Composable fun rememberPurposeAttachmentPickerLauncher: (purpose: String?) -&gt; Unit</ID>
-    <ID>LongMethod:ImageZipSaveService.kt:ImageZipSaveService$suspend fun save: Result&lt;ImageZipSaveResult&gt;</ID>
+    <ID>LongMethod:ImageZipSaveService.kt:ImageZipSaveService$@com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun save: Result&lt;ImageZipSaveResult&gt;</ID>
     <ID>LongMethod:NgManagementComponents.kt:@OptIn(ExperimentalMaterial3Api::class) @Composable internal fun NgManagementSheet</ID>
     <ID>LongMethod:OpenAiConnectionControls.kt:@Composable internal fun OpenAiConnectionControls</ID>
     <ID>LongMethod:OriginalMediaStore.kt:OriginalMediaStore$private suspend fun load: Asset</ID>
@@ -131,13 +127,12 @@
     <ID>LongMethod:ThreadHtmlReferenceSupport.kt:internal fun buildThreadReferenceData: ThreadReferenceData</ID>
     <ID>LongMethod:ThreadImagePreviewComponents.kt:@Composable internal fun ImagePreviewPage</ID>
     <ID>LongMethod:ThreadMediaPreviewComponents.kt:@Composable internal fun ThreadMediaPreviewPager</ID>
-    <ID>LongMethod:ThreadMessageComponents.kt:@Composable internal fun ThreadMessageText</ID>
     <ID>LongMethod:ThreadPostActionDialogs.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class) @Composable internal fun ThreadPostActionSheet</ID>
     <ID>LongMethod:ThreadPostComponents.kt:@Composable private fun ThreadPostMetadataBody</ID>
     <ID>LongMethod:ThreadPostComponents.kt:@OptIn(ExperimentalFoundationApi::class) @Composable internal fun ThreadPostCard</ID>
     <ID>LongMethod:ThreadQuoteDialogs.kt:@Composable internal fun QuoteSelectionDialog</ID>
     <ID>LongMethod:ThreadQuotePreviewComponents.kt:@Composable internal fun QuotePreviewDialog</ID>
-    <ID>LongMethod:ThreadSaveService.kt:ThreadSaveService$@Suppress("UNUSED_PARAMETER") suspend fun saveThread: Result&lt;SavedThread&gt;</ID>
+    <ID>LongMethod:ThreadSaveService.kt:ThreadSaveService$@Suppress("UNUSED_PARAMETER") @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun saveThread: Result&lt;SavedThread&gt;</ID>
     <ID>LongMethod:ThreadScreen.kt:@OptIn(ExperimentalMaterial3Api::class, ExperimentalTime::class, FlowPreview::class) @Composable private fun ThreadScreenContent</ID>
     <ID>LongMethod:ThreadScreenContentHost.kt:@Composable internal fun ThreadScreenContentHost</ID>
     <ID>LongMethod:ThreadScreenDerivedRuntimeSupport.kt:@Composable internal fun rememberThreadScreenDerivedRuntimeState: ThreadScreenDerivedRuntimeState</ID>
@@ -146,7 +141,6 @@
     <ID>LongMethod:ThreadScreenInteractionUiAggregateSupport.kt:internal fun buildThreadScreenControllerInteractionInputs: ThreadScreenControllerInteractionInputs</ID>
     <ID>LongMethod:ThreadScreenInteractionUiAggregateSupport.kt:internal fun buildThreadScreenInteractionUiWiring: ThreadScreenInteractionUiAggregateBundle</ID>
     <ID>LongMethod:ThreadScreenLoadBindingsSupport.kt:internal fun buildThreadScreenLoadBindings: ThreadScreenLoadBindings</ID>
-    <ID>LongMethod:ThreadScreenOverlayActionBindingsSupport.kt:internal fun buildThreadScreenOverlayActionCallbacks: ThreadScreenOverlayActionCallbacks</ID>
     <ID>LongMethod:ThreadScreenOverlayHost.kt:@Composable internal fun ThreadScreenOverlayHost</ID>
     <ID>LongMethod:ThreadScreenReadAloudExecutionBindingsSupport.kt:internal fun buildThreadScreenReadAloudBindings: ThreadScreenReadAloudBindings</ID>
     <ID>LongMethod:ThreadScreenSaveExecutionBindingsSupport.kt:internal fun buildThreadScreenManualSaveBindings: ThreadScreenManualSaveBindings</ID>
@@ -204,7 +198,6 @@
     <ID>LongMethod:ToshiakiTabSelector.kt:@Composable internal fun ToshiakiTabSelector</ID>
     <ID>LongMethod:ToshiakiThreadActions.kt:internal fun saveToshiakiPageNow</ID>
     <ID>LongMethod:ToshiakiThreadActions.kt:internal fun startToshiakiReadAloud</ID>
-    <ID>LongMethod:ToshiakiThreadDialogs.kt:@Composable @NonRestartableComposable internal fun ToshiakiThreadMediaContextDialog</ID>
     <ID>LongMethod:ToshiakiThreadDialogs.kt:@Composable @NonRestartableComposable internal fun ToshiakiThreadNgManagementDialog</ID>
     <ID>LongMethod:ToshiakiThreadDialogs.kt:@Composable @NonRestartableComposable internal fun ToshiakiThreadOtherMenuDialog</ID>
     <ID>LongMethod:ToshiakiThreadDialogs.kt:@Composable @NonRestartableComposable internal fun ToshiakiThreadQuotePopups</ID>
@@ -232,7 +225,6 @@
     <ID>SwallowedException:AimogeAuth.kt:AimogeAuth$e: Exception</ID>
     <ID>SwallowedException:AimogeBoardRepository.kt:AimogeBoardRepository$e: Exception</ID>
     <ID>SwallowedException:AimogeSettingsDialog.kt:failure: Exception</ID>
-    <ID>SwallowedException:AndroidFileSystem.kt:AndroidFileSystem$e: Exception</ID>
     <ID>SwallowedException:AndroidRemoteVideoFrameFetcher.kt:e: Exception</ID>
     <ID>SwallowedException:ArchiveSearch.kt:e: CancellationException</ID>
     <ID>SwallowedException:ArchiveSearch.kt:e: Throwable</ID>
@@ -246,14 +238,12 @@
     <ID>SwallowedException:FutaberPostScreen.kt:error: Throwable</ID>
     <ID>SwallowedException:FutachaAppDialogs.kt:failure: Exception</ID>
     <ID>SwallowedException:FutachaCatalogFeatures.kt:error: Exception</ID>
-    <ID>SwallowedException:FutachaDraftPersistence.kt:failure: Throwable</ID>
     <ID>SwallowedException:FutachaNgManagement.kt:timeout: kotlinx.coroutines.TimeoutCancellationException</ID>
     <ID>SwallowedException:FutachaPostToolbar.kt:failure: Exception</ID>
     <ID>SwallowedException:FutachaTabLimitSetting.kt:failure: Exception</ID>
     <ID>SwallowedException:FutachaTabsAndWatcher.kt:failure: Exception</ID>
     <ID>SwallowedException:FutachaThreadFeatures.kt:failure: Exception</ID>
     <ID>SwallowedException:HttpBoardApi.kt:HttpBoardApi$e: Exception</ID>
-    <ID>SwallowedException:ImageZipSaveService.kt:ImageZipSaveService$failure: Throwable</ID>
     <ID>SwallowedException:MixCatalogFetcher.kt:MixCatalogFetcher$e: TimeoutCancellationException</ID>
     <ID>SwallowedException:OpenAiService.kt:OpenAiService$e: IllegalArgumentException</ID>
     <ID>SwallowedException:OpenAiService.kt:OpenAiService$e: ResponseTooLargeException</ID>
@@ -270,12 +260,10 @@
     <ID>ThrowingExceptionFromFinally:FileWriteCompletion.kt:throw closeError</ID>
     <ID>ThrowingExceptionsWithoutMessageOrCause:CompatPostImageCompression.kt:CappedByteArrayOutputStream$IndexOutOfBoundsException()</ID>
     <ID>TooGenericExceptionCaught:AiConnectionStore.kt:AiConnectionStore$failure: Exception</ID>
-    <ID>TooGenericExceptionCaught:AiConnectionStore.kt:AndroidAiConnectionStorage$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AiModelDownloadSupport.kt:AiModelDownloadController$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AimogeAddBoardsDialog.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:AimogeApi.kt:AimogeApi$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AimogeAuth.kt:AimogeAuth$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:AimogeAuth.kt:AndroidAimogeSecretStorage$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AimogeBoardRepository.kt:AimogeBoardRepository$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AimogeSettingsDialog.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:AimogeWrite.kt:AimogeRequestLedger$error: Exception</ID>
@@ -294,9 +282,7 @@
     <ID>TooGenericExceptionCaught:AndroidRemoteVideoFrameFetcher.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:AndroidSpeechPlaybackService.kt:AndroidSpeechPlaybackService$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:AndroidSpeechPlaybackService.kt:AndroidSpeechPlaybackService.Companion$failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:AndroidThreadSaveForegroundService.kt:AndroidThreadSaveForegroundService$e: RuntimeException</ID>
     <ID>TooGenericExceptionCaught:AppBoardsImporter.kt:AppBoardsImporter$failure: Exception</ID>
-    <ID>TooGenericExceptionCaught:AppStateCachedSnapshotSupport.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppStatePersistenceSupport.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:AppStatePreferenceOperationsSupport.kt:AppStatePreferenceOperations$e: Exception</ID>
     <ID>TooGenericExceptionCaught:AppStatePreferenceOperationsSupport.kt:AppStatePreferenceOperations$error: Exception</ID>
@@ -315,10 +301,8 @@
     <ID>TooGenericExceptionCaught:CatalogScreenBindingsSupport.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:CatalogScreenExecutionSupport.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:CatalogScreenExecutionSupport.kt:error: Throwable</ID>
-    <ID>TooGenericExceptionCaught:CatalogSearchDialogComponents.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:CatalogViewTransformer.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:CatalogWatchAlertRefresher.kt:CatalogWatchAlertRefresher$failure: Exception</ID>
-    <ID>TooGenericExceptionCaught:ClassicPostAttachmentFiles.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:ClassicWatchResultRows.kt:ClassicWatchResultRows$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:ClipboardImage.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:CompatDatabaseOpener.kt:CompatDatabaseOpener$error: Throwable</ID>
@@ -330,8 +314,6 @@
     <ID>TooGenericExceptionCaught:CompatUserDataBackup.kt:CompatUserDataBackup$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:DataMigrationNotice.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:DefaultBoardRepositoryExecutionSupport.kt:e: Exception</ID>
-    <ID>TooGenericExceptionCaught:DefaultBoardRepositoryExecutionSupport.kt:e: Throwable</ID>
-    <ID>TooGenericExceptionCaught:DefaultBoardRepositorySupport.kt:e: Throwable</ID>
     <ID>TooGenericExceptionCaught:DeviceVideoPicker.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:EditedVideoPreview.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:ExperienceProfileActivityResultLauncher.kt:error: Throwable</ID>
@@ -342,21 +324,17 @@
     <ID>TooGenericExceptionCaught:FtutterApp.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FtutterAppActions.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FtutterCatalog.kt:error: Throwable</ID>
-    <ID>TooGenericExceptionCaught:FtutterExtensions.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FtutterHtmlSave.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:FtutterMediaBatchSave.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:FtutterPost.kt:failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:FtutterPreferenceWriter.kt:FtutterPreferenceWriter$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FtutterThreadHost.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FtutterThreadMemory.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FtutterThreadParts.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutabaHopInterceptor.kt:FutabaHopInterceptor$e: RuntimeException</ID>
-    <ID>TooGenericExceptionCaught:FutabaHopInterceptor.kt:FutabaHopInterceptor$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberAiHost.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberApp.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberAppActions.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberAppHosts.kt:error: Throwable</ID>
-    <ID>TooGenericExceptionCaught:FutaberArchiveSearch.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberAttachment.kt:FutaberAttachment$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:FutaberBoardAdd.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberCatalog.kt:error: Throwable</ID>
@@ -375,7 +353,6 @@
     <ID>TooGenericExceptionCaught:FutaberNgDetail.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberOpenRefresh.kt:FutaberCatalogOpener$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberPostMedia.kt:error: Exception</ID>
-    <ID>TooGenericExceptionCaught:FutaberPostMedia.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberPostScreen.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberPostSupport.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberPostToolsPanel.kt:failure: Throwable</ID>
@@ -384,22 +361,17 @@
     <ID>TooGenericExceptionCaught:FutaberSettingsLists.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberSettingsScreen.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberStoredState.kt:error: Throwable</ID>
-    <ID>TooGenericExceptionCaught:FutaberThreadParts.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberViewerPlatform.kt:error: Exception</ID>
-    <ID>TooGenericExceptionCaught:FutaberViewerPlatform.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberVolumeKeysAndSorts.kt:FutaberMediaSaver$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberVolumeKeysAndSorts.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutaberWallpaper.kt:failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:FutachaApp.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutachaAppAiCommandQueueSupport.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutachaAppBindingsRuntimeStateSupport.kt:error: Throwable</ID>
-    <ID>TooGenericExceptionCaught:FutachaAppDialogs.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutachaAppDialogs.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:FutachaAppRepositoryRuntimeSupport.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:FutachaArchiveReport.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:FutachaArchiveReport.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutachaCatalogFeatures.kt:error: Exception</ID>
-    <ID>TooGenericExceptionCaught:FutachaDraftPersistence.kt:FutachaDraftWriter$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutachaDraftPersistence.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:FutachaGoneTabPersistence.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:FutachaHttp.kt:e: Exception</ID>
@@ -440,7 +412,6 @@
     <ID>TooGenericExceptionCaught:ImageZipSaveService.kt:StreamingStoredZipWriter$sourceFailure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ImageZipSaveService.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:MediaSaveSource.kt:failure: Exception</ID>
-    <ID>TooGenericExceptionCaught:MigrationStamp.kt:MigrationNumberFile$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:MixCatalogFetcher.kt:MixCatalogFetcher$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:MobileSamSegmenter.kt:MobileSamSegmenter$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:MobileSamSegmenter.kt:MobileSamSegmenter.Companion$failure: Throwable</ID>
@@ -466,7 +437,6 @@
     <ID>TooGenericExceptionCaught:PlainTextClipboard.kt:PlainTextClipboard$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:PlatformStateStorage.kt:AndroidPlatformStateStorage$e: Exception</ID>
     <ID>TooGenericExceptionCaught:PlatformVideoPlayer.kt:failure: Exception</ID>
-    <ID>TooGenericExceptionCaught:PlatformVideoPlayer.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:PostReportSupport.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:PostingBrowser.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:PostingPreparationRetry.kt:failure: Exception</ID>
@@ -494,7 +464,6 @@
     <ID>TooGenericExceptionCaught:SiteArchive.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:SiteRefreshRouter.kt:SiteRefreshRouter$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SupportPurchase.kt:SupportPurchaseClient$error: Exception</ID>
-    <ID>TooGenericExceptionCaught:SuspendResultSupport.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:TextSpeaker.kt:SystemSpeechEngine$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ThreadActionRunnerSupport.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:ThreadArchiveFallbackSupport.kt:error: Throwable</ID>
@@ -528,7 +497,6 @@
     <ID>TooGenericExceptionCaught:ToshiakiCatalogScreen.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiCommonNg.kt:ToshiakiCommonNg$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiCustomFont.kt:failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:ToshiakiDrawingRecovery.kt:ToshiakiDrawingRecoveryQueue$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiDrawingSave.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiDroppedCatalogScreen.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiGalleryActions.kt:failure: Throwable</ID>
@@ -538,7 +506,6 @@
     <ID>TooGenericExceptionCaught:ToshiakiMediaSupport.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:ToshiakiMultiPictures.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:ToshiakiNavigationDrawer.kt:failure: Exception</ID>
-    <ID>TooGenericExceptionCaught:ToshiakiPlatformAiTargets.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiPostDrawingScreen.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiPostEffects.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiPostScreen.kt:failure: Throwable</ID>
@@ -557,22 +524,18 @@
     <ID>TooGenericExceptionCaught:ToshiakiViewerScreen.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ToshiakiWatcherManager.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:UrlLauncher.kt:e: Exception</ID>
-    <ID>TooGenericExceptionCaught:VersionChecker.kt:AndroidVersionChecker$e: Exception</ID>
     <ID>TooGenericExceptionCaught:VersionChecker.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:VideoAnalysisFramesMedia3.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:VideoEditEngine.kt:cleanup: Throwable</ID>
     <ID>TooGenericExceptionCaught:VideoEditEngine.kt:failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:VideoEditSource.kt:VideoEditSource.Companion$cleanup: Throwable</ID>
     <ID>TooGenericExceptionCaught:VideoEditSource.kt:VideoEditSource.Companion$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:VideoEditorDialog.kt:failure: Exception</ID>
     <ID>TooGenericExceptionCaught:VideoEditorDialog.kt:failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:VideoThumbnailPriorityGate.kt:VideoThumbnailPriorityGate$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:VoiceAssetInstallation.kt:failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:VoiceAssetStore.kt:VoiceAssetStore$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:VoicePcmPlayer.kt:AndroidVoicePcmPlayer$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:VoicevoxSpeechEngine.kt:VoicevoxSpeechEngine$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:VoicevoxSpeechEngine.kt:VoicevoxSpeechEngine$failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:WatchAlertLedgerChoice.kt:WatchAlertLedgerChoice$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:WatchAlertLedgerImporter.kt:WatchAlertLedgerImporter$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:WatchDiagnosticsDialog.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:XmpXmlParser.kt:failure: Throwable</ID>

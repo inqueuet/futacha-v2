@@ -148,6 +148,9 @@ class SaveFaultSweepTest {
     fun theSharedFontOfTheSameExtensionIsTheOldOrTheNewAfterAnyFailure() = sharedFontSweep("new.ttf")
 
     private fun sharedFontSweep(newName: String) = runBlocking {
+        // Whole fonts: anything else is refused before the first step.
+        val old = com.valoser.futacha.shared.ui.toshiaki.testFont(1)
+        val new = com.valoser.futacha.shared.ui.toshiaki.testFont(2)
         var saved: String? = null
         val store = java.lang.reflect.Proxy.newProxyInstance(
             com.valoser.futacha.shared.classic.ClassicStore::class.java.classLoader,
@@ -192,7 +195,7 @@ class SaveFaultSweepTest {
             val board = com.valoser.futacha.shared.model.BoardSummary("may27", "test", "", "https://may.2chan.net/27/", "")
             suspend fun FaultyFileSystem.saveThread(id: String, now: Long) {
                 val ref = com.valoser.futacha.shared.ui.futaber.FutaberThreadRef("may27", id, "Thread $id", "", 1)
-                val post = com.valoser.futacha.shared.model.Post(id, 0, null, null, "test", null, "hello $now", null, null)
+                val post = com.valoser.futacha.shared.model.Post(id, 0, null, null, "test", null, "hello", null, null)
                 com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary(this, fake.http)
                     .save(board, ref, com.valoser.futacha.shared.model.ThreadPage(id, null, null, null, listOf(post)), false, now)
                     .getOrThrow()

@@ -51,11 +51,38 @@ class ToshiakiAiReplyDraftFailureTest {
     fun aWriteOrAReadThatFailsKeepsTheFormShut() = withStore { real ->
         val failingWrite = object : ClassicStore by real {
             override suspend fun saveDraft(draft: ClassicReplyDraft) = throw IOException("disk full")
+            override suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?): ClassicReplyDraft? =
+                throw IOException("disk full")
         }
         assertTrue(persistCompatPlatformAiReplyDraft(failingWrite, tab, command).isFailure)
         val failingRead = object : ClassicStore by real {
             override suspend fun loadDraft(tabKey: String): ClassicReplyDraft? = throw IOException("unreadable")
+            override suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?): ClassicReplyDraft? =
+                throw IOException("unreadable")
         }
         assertTrue(persistCompatPlatformAiReplyDraft(failingRead, tab, command).isFailure)
+    }
+
+    /**
+     * The form writes the draft while the request's draft is being made: the form's text is the base, and only the
+     * values the request carries replace it. A draft read before and written after put back the older copy.
+     */
+    @Test
+    fun theFormsWriteMeanwhileIsKept() = withStore { real ->
+        real.saveDraft(ClassicReplyDraft(tab, name = "前の名前", comment = "前", updatedAtEpochMillis = 1))
+        // The form's write lands at the request's first touch of the draft: after a plain read, or before the one change
+        // (which then reads it). Only a read and a write in one change keep it.
+        suspend fun formWrites() = real.saveDraft(ClassicReplyDraft(tab, name = "フォームの名前", comment = "前", updatedAtEpochMillis = 2))
+        val meddling = object : ClassicStore by real {
+            override suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?): ClassicReplyDraft? {
+                formWrites()
+                return real.editDraft(tabKey, edit)
+            }
+            override suspend fun loadDraft(tabKey: String): ClassicReplyDraft? = real.loadDraft(tabKey).also { formWrites() }
+        }
+        assertTrue(persistCompatPlatformAiReplyDraft(meddling, tab, command).isSuccess)
+        val stored = real.loadDraft(tab)
+        assertEquals("AIの本文", stored?.comment)
+        assertEquals("フォームの名前", stored?.name, "the form's write was put back to the older copy")
     }
 }

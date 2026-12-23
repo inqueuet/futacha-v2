@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.url.encodeURLPathPart
-import com.valoser.futacha.shared.network.url.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.url.encodeURLParameter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
@@ -47,7 +47,8 @@ internal fun parseAimogeArchiveSearch(body: String, slug: String): List<ArchiveS
             server = "aimoge",
             board = slug,
             // The first line of the OP, as the catalog shows it.
-            title = dto.opExcerpt?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty),
+            // The excerpt may hold the marks of hidden text, which a list of results does not cover itself.
+            title = dto.opExcerpt?.let(::aimogeTextLeavingTheScreen)?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty),
             htmlUrl = "${boardUrl}thread/$id",
             thumbUrl = dto.thumbnailUrl?.takeIf { it.startsWith("https://") } ?: aimogeNewsPreviewUrl(slug, dto.news),
             replyCount = dto.replyCount?.coerceAtLeast(0) ?: 0,
@@ -95,7 +96,7 @@ internal fun parseAimogePostSearch(body: String, slug: String): List<ArchiveSear
     return byThread.map { (id, hits) ->
         val op = hits.firstOrNull { it.seq == 0 }
         val first = op ?: hits.first()
-        val line = first.body?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty).orEmpty()
+        val line = first.body?.let(::aimogeTextLeavingTheScreen)?.lineSequence()?.map(String::trim)?.firstOrNull(String::isNotEmpty).orEmpty()
         ArchiveSearchItem(
             threadId = id,
             server = "aimoge",
@@ -115,7 +116,8 @@ internal fun parseAimogePostSearchRows(body: String, slug: String): List<AimogeP
     aimogeSearchJson.decodeFromString(AimogeSearchDto.serializer(), body).posts.mapNotNull { post ->
         if (post.status != null && post.status != "public") return@mapNotNull null
         val id = post.threadId?.trim()?.lowercase()?.takeIf { it.matches(AIMOGE_UUID_REGEX) } ?: return@mapNotNull null
-        AimogePostSearchRow(id, "https://nijiurachan.net/b/$slug/thread/$id", post.seq, post.body.orEmpty().cutText(4000),
+        AimogePostSearchRow(id, "https://nijiurachan.net/b/$slug/thread/$id", post.seq,
+            aimogeTextLeavingTheScreen(post.body.orEmpty()).cutText(4000),
             post.previewUrl(slug))
     }
 
@@ -127,14 +129,14 @@ internal suspend fun searchAimogePostRowsWithOwnClient(
 ): List<AimogePostSearchRow> = withContext(Dispatchers.Default) {
     val q = query.trim()
     require(q.isNotEmpty() && q.length <= AIMOGE_SEARCH_QUERY_MAX_CHARS) { "検索語は1〜${AIMOGE_SEARCH_QUERY_MAX_CHARS}字で入力してください" }
-    parseAimogePostSearchRows(AimogeApi(http()).get("/search?q=${q.encodeURLQueryComponent()}&scope=all", boardKey = slug), slug)
+    parseAimogePostSearchRows(AimogeApi(http()).get("/search?q=${q.encodeURLParameter()}&scope=all", boardKey = slug), slug)
 }
 
 /** Reads `/search?q=&scope=all` with [api]: the posts of the live threads. */
 suspend fun searchAimogeLiveThreads(api: AimogeApi, slug: String, query: String): List<ArchiveSearchItem> {
     val q = query.trim()
     require(q.isNotEmpty() && q.length <= AIMOGE_SEARCH_QUERY_MAX_CHARS) { "q" }
-    val body = api.get("/search?q=${q.encodeURLQueryComponent()}&scope=all", boardKey = slug)
+    val body = api.get("/search?q=${q.encodeURLParameter()}&scope=all", boardKey = slug)
     return withContext(Dispatchers.Default) { parseAimogePostSearch(body, slug) }
 }
 
@@ -166,7 +168,7 @@ suspend fun searchAimogeArchiveThreads(api: AimogeApi, slug: String, query: Stri
     val q = query.trim()
     require(q.isNotEmpty() && q.length <= AIMOGE_SEARCH_QUERY_MAX_CHARS) { "q" }
     val body = api.get(
-        "/archive/${slug.encodeURLPathPart()}?q=${q.encodeURLQueryComponent()}&page=1&limit=${limit.coerceIn(1, AIMOGE_ARCHIVE_SEARCH_MAX_LIMIT)}",
+        "/archive/${slug.encodeURLPathPart()}?q=${q.encodeURLParameter()}&page=1&limit=${limit.coerceIn(1, AIMOGE_ARCHIVE_SEARCH_MAX_LIMIT)}",
         boardKey = slug
     )
     return withContext(Dispatchers.Default) { parseAimogeArchiveSearch(body, slug) }

@@ -74,11 +74,11 @@ class ReadAloudContinueShortcutInstrumentedTest {
         onMain { registration!!.publish(state.copy(index = 4, postId = "127", isPlaying = false)) }
         waitFor { dynamic().singleOrNull()?.intent?.getStringExtra(EXTRA_READ_ALOUD_POST_ID) == "127" }
         try {
-            ReadAloudContinueShortcuts.setTitleHidden(context, hidden = true)
+            com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(true); ReadAloudContinueShortcuts.titlesChanged(context)
             waitFor { dynamic().single().longLabel.toString() == "読み上げの続き" }
             assertEquals("127", dynamic().single().intent.getStringExtra(EXTRA_READ_ALOUD_POST_ID))
         } finally {
-            ReadAloudContinueShortcuts.setTitleHidden(context, hidden = false)
+            com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(false); ReadAloudContinueShortcuts.titlesChanged(context)
         }
 
         // A reader without a post (a frozen mode) leaves a shortcut without one.
@@ -130,7 +130,7 @@ class ReadAloudContinueShortcutInstrumentedTest {
             assertEquals("鍵の中のスレ", dynamic().single().longLabel.toString())
 
             // The lock is set while the titled shortcut is there: it is relabelled.
-            ReadAloudContinueShortcuts.setTitleHidden(context, hidden = true)
+            com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(true); ReadAloudContinueShortcuts.titlesChanged(context)
             waitFor { dynamic().single().longLabel.toString() == "読み上げの続き" }
             assertEquals(url, dynamic().single().intent.dataString)
 
@@ -143,7 +143,7 @@ class ReadAloudContinueShortcutInstrumentedTest {
             waitFor { dynamic().singleOrNull()?.intent?.dataString == other }
             assertEquals("読み上げの続き", dynamic().single().longLabel.toString())
         } finally {
-            ReadAloudContinueShortcuts.setTitleHidden(context, hidden = false)
+            com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(false); ReadAloudContinueShortcuts.titlesChanged(context)
         }
     }
 }

@@ -52,8 +52,15 @@ class FutaberMhtPickerReadTest {
         assertEquals(0, spool.listFiles()!!.size)
     }
 
-    @Test fun aFileShorterThanReportedIsReadWhole() = runBlocking {
-        assertContentEquals(payload, readMhtLimited(Trickle(payload), payload.size * 2L, spool))
+    /** A provider that ends early gives a part of a file, at every length: it was taken in as the whole one. */
+    @Test fun aFileShorterThanReportedIsNotTakenForAWholeOne() {
+        for (missing in listOf(1, payload.size / 2, payload.size - 1)) {
+            val failure = assertFailsWith<IllegalStateException> {
+                runBlocking { readMhtLimited(Trickle(payload.copyOf(payload.size - missing)), payload.size.toLong(), spool) }
+            }
+            assertEquals(MHT_READ_CUT_MESSAGE, failure.message, "$missing bytes short")
+            assertEquals(0, spool.listFiles()!!.size)
+        }
     }
 
     @Test fun aFileOverTheLimitIsRefusedAndLeavesNoSpool() {

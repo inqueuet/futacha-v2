@@ -12,11 +12,18 @@ import org.junit.Test
 class ReceivedShareArchitectureTest {
     private val takes = Regex("""get(Parcelable|ParcelableArrayList)Extra\s*(<[^>]*>)?\s*\(\s*(Intent\.)?EXTRA_STREAM""")
 
+    private val asks = Regex("""(?<!fun )\bsharedAttachmentOf\(""")
+
     /** File → why it takes a share. */
     private val receivers = mapOf("MainActivity.kt" to "a picture or a video shared to a post")
 
+    /** The extra is read in one place, whose answer tells no share, one that cannot be read and a file apart. */
+    @Test fun theStreamIsTakenFromAShareInOnePlace() {
+        assertEquals(listOf("SharedAttachment.kt"), ProductionCode.files.filter { takes.containsMatchIn(it.text) }.map { it.nameWithExtension })
+    }
+
     @Test fun everyReceiverIsListedAndAsksBeforeItReads() {
-        val found = ProductionCode.files.filter { takes.containsMatchIn(it.text) }
+        val found = ProductionCode.files.filter { asks.containsMatchIn(it.text) }
         assertEquals(receivers.keys, found.map { it.nameWithExtension }.toSet())
         found.forEach { file ->
             assertTrue(file.path, file.text.contains("receivedShareReadable(") && file.text.contains("IncomingSharedAttachment.receive("))

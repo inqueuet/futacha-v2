@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -106,11 +107,27 @@ internal fun WatchWordsSheet(
     onAddBoardWord: (String) -> Unit,
     onRemoveBoardWord: (String) -> Unit,
     onClearBoardOverride: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    notices: androidx.compose.material3.SnackbarHostState?,
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var globalInput by remember { mutableStateOf("") }
     var boardInput by remember { mutableStateOf("") }
+    // A word added leaves its field once the list holds it: a word that could not be stored stays, to be added again.
+    var globalAsked by remember { mutableStateOf<String?>(null) }
+    var boardAsked by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(globalAsked, globalWatchWords) {
+        val asked = globalAsked ?: return@LaunchedEffect
+        if (addWatchWord(globalWatchWords, asked).shouldPersist) return@LaunchedEffect
+        if (globalInput == asked) globalInput = ""
+        globalAsked = null
+    }
+    androidx.compose.runtime.LaunchedEffect(boardAsked, boardWatchWordsOverride, effectiveBoardWatchWords) {
+        val asked = boardAsked ?: return@LaunchedEffect
+        if (addWatchWord(boardWatchWordsOverride ?: effectiveBoardWatchWords, asked).shouldPersist) return@LaunchedEffect
+        if (boardInput == asked) boardInput = ""
+        boardAsked = null
+    }
     val globalInputState = rememberSyncedTextInput(
         text = globalInput,
         onTextChange = { globalInput = it }
@@ -162,6 +179,7 @@ internal fun WatchWordsSheet(
                 }
             }
 
+            com.valoser.futacha.shared.ui.board.SheetNotice(notices)
             if (features != null) TextButton(onClick = { diagnosticsOpen = true }) { Text("監視の確認状況・今すぐ確認") }
 
             WatchWordsSection(
@@ -170,8 +188,8 @@ internal fun WatchWordsSheet(
                 words = globalWatchWords,
                 input = globalInputState,
                 onAddWord = {
+                    globalAsked = globalInput
                     onAddGlobalWord(globalInput)
-                    globalInput = ""
                 },
                 onRemoveWord = onRemoveGlobalWord,
                 emptyMessage = "共通の監視ワードは登録されていません",
@@ -218,8 +236,8 @@ internal fun WatchWordsSheet(
                 words = boardWords,
                 input = boardInputState,
                 onAddWord = {
+                    boardAsked = boardInput
                     onAddBoardWord(boardInput)
-                    boardInput = ""
                 },
                 onRemoveWord = onRemoveBoardWord,
                 emptyMessage = if (isBoardOverridden) {
@@ -304,7 +322,7 @@ private fun WatchWordsSection(
                     .defaultMinSize(minHeight = 72.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(
+                uniqueItems(
                     items = words,
                     key = { entry -> "$title:$entry" }
                 ) { entry ->
@@ -343,7 +361,7 @@ internal fun DisplayStyleDialog(
         title = { Text("表示スタイル") },
         text = {
             // Owner 2026-12-09 (standard parts): each row is one radio button for TalkBack, in a group.
-            Column(Modifier.selectableGroup()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
                 CatalogDisplayStyle.entries.forEach { style ->
                     Row(
                         modifier = Modifier

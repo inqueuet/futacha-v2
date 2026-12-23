@@ -49,8 +49,13 @@ class FirebaseStartLockOrderTest {
         Thread.setDefaultUncaughtExceptionHandler { thread, error -> System.err.println("Uncaught in ${thread.name}: $error") }
     }
 
-    @AfterTest fun deleteTheApps() {
-        FirebaseApp.getApps(app).forEach { runCatching { it.delete() } }
+    /**
+     * Forgotten, not deleted: Firebase's parts are still starting on their own threads, and a part that then found its app
+     * deleted failed there, in whichever later test the JVM was running.
+     */
+    @Suppress("VisibleForTests")
+    @AfterTest fun forgetTheApps() {
+        FirebaseApp.clearInstancesForTest()
         Thread.setDefaultUncaughtExceptionHandler(handlerBefore)
     }
 

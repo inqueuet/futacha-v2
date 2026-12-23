@@ -1,4 +1,5 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
+// The guarded class is the Compose library's own: no friend of ours can see it.
+@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 
 package com.valoser.futacha
 

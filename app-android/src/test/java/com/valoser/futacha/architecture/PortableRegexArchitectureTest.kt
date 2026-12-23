@@ -8,10 +8,14 @@ import org.junit.Test
  * A regular expression means on the device what it means in the unit tests. The shorthand classes (`\s \S \d \D \w \W
  * \b \B`), the POSIX names (`\p{Alpha}`, `\p{Space}`...) and an inline `(?i)` without `u` mean ASCII on the JVM and
  * Unicode on the device (ICU), so a test passed what the device did otherwise: a URL right after a kanji was not hidden
- * in the stored log, and a search split an ideographic space only on the device. Written instead: `\p{IsWhite_Space}`,
- * `\p{Nd}`, the word class spelled out, an ASCII edge `(?<![A-Za-z0-9_])`, `(?iu)`. Each means the same on both
+ * in the stored log, and a search split an ideographic space only on the device. Written instead: `[${REGEX_SPACE}]` and
+ * `[${REGEX_WORD}]` (`RegexClasses.kt`), `\p{Nd}`, an ASCII edge `(?<![A-Za-z0-9_])`, `(?iu)`. Each means the same on both
  * (`RegexPlatformInstrumentedTest`, `PortableRegexClassesTest`). Every string literal of the production code is read,
  * as a regular expression is often a plain string passed on.
+ *
+ * A property is one of [READ_BY_EVERY_ANDROID] only. `\p{IsWhite_Space}` was the form this rule asked for before: Android 8
+ * and 9 cannot read any `\p{Is...}`, the pattern threw, and 15.0 ended at its start there. A name not in the list is
+ * tried on the oldest Android first (`RegexPlatformInstrumentedTest`).
  */
 class PortableRegexArchitectureTest {
     @Test fun noRegularExpressionMeansOneThingInTheTestsAndAnotherOnTheDevice() {
@@ -29,14 +33,15 @@ class PortableRegexArchitectureTest {
             private val c = "(?is)<a\\b[^>]*>"
             private val d = Regex("[\\w-]+\\d{2}")
             private val e = Regex("\\p{Alpha}+")
+            private val f = Regex("[^\\p{IsWhite_Space}]\\P{IsWhite_Space}")
         """
         assertEquals(
-            listOf("\\s", "\\b", "\\s", "(?is)", "\\b", "\\w", "\\d", "\\p{Alpha}"),
+            listOf("\\s", "\\b", "\\s", "(?is)", "\\b", "\\w", "\\d", "\\p{Alpha}", "\\p{IsWhite_Space}", "\\P{IsWhite_Space}"),
             stringLiterals(earlier).flatMap(::breaches)
         )
         val now = """
-            private val a = Regex("\\p{IsWhite_Space}+\\\\s\\.")
-            private val b = Regex(""${'"'}(?<![A-Za-z0-9_])([A-Za-z]+)://[^\p{IsWhite_Space}]*\\d""${'"'})
+            private val a = Regex("[${'$'}{REGEX_SPACE}]+\\\\s\\.")
+            private val b = Regex(""${'"'}(?<![A-Za-z0-9_])([A-Za-z]+)://[^${'$'}{REGEX_SPACE}]*\\d""${'"'})
             private val c = "(?ius)<a(?![A-Za-z0-9_])[^>]*>"
             private val f = "\\\"" + '\\' + "\n\t${'$'}{x("\\p{Nd}")}"
             // Regex("\\s") in a comment
@@ -106,7 +111,7 @@ class PortableRegexArchitectureTest {
             if (regex[at] == '\\' && at + 1 < regex.length) {
                 val next = regex[at + 1]
                 if (next in SHORTHAND) found += "\\$next"
-                if (next == 'p' || next == 'P') POSIX.matchAt(regex, at)?.let { found += it.value }
+                if (next == 'p' || next == 'P') PROPERTY.matchAt(regex, at)?.let { if (it.groupValues[1] !in READ_BY_EVERY_ANDROID) found += it.value }
                 at += 2
                 continue
             }
@@ -121,7 +126,9 @@ class PortableRegexArchitectureTest {
 
     private companion object {
         const val SHORTHAND = "sSdDwWbB"
-        val POSIX = Regex("""\\[pP]\{(?:Is)?(?:Lower|Upper|ASCII|Alpha|Digit|Alnum|Punct|Graph|Print|Blank|Cntrl|XDigit|Space)\}""")
+        val PROPERTY = Regex("""\\[pP]\{([^}]*)\}""")
+        /** The general categories in use: the same on the JVM and on every Android from 8 on. */
+        val READ_BY_EVERY_ANDROID = setOf("L", "M", "N", "Nd", "Nl", "Pc")
         val INLINE_FLAGS = Regex("""\(\?([imsxdu-]+)[):]""")
     }
 }

@@ -144,24 +144,18 @@ class BigFileMemoryTest {
         assertTrue(allocated < 4L * 1024 * 1024, "allocated $allocated for a file of ${file.size}")
     }
 
-    /**
-     * A file shorter than its reported size: the copy at its real size is made beside the array of the reported size,
-     * so it is asked for too. Here the memory left fits the first array and not the copy beside it.
-     */
+    /** A file shorter than its reported size fails with no second array of it. */
     @Test
-    fun aFileShorterThanReportedAsksAgainBeforeItsCopy() = runBlocking {
+    fun aFileShorterThanReportedMakesNoCopyOfWhatCame() = runBlocking {
         val reported = 20L * 1024 * 1024
-        val real = 19 * 1024 * 1024
         var asked = 0
-        HeapHeadroom.available = { if (asked++ == 0) reported else 10L * 1024 * 1024 }
-        val failure = assertFailsWith<NotEnoughMemoryException> {
-            readMhtLimited(ByteArrayInputStream(ByteArray(real)), reported, spool)
+        HeapHeadroom.available = { asked++; reported }
+        val failure = assertFailsWith<IllegalStateException> {
+            readMhtLimited(ByteArrayInputStream(ByteArray(19 * 1024 * 1024)), reported, spool)
         }
-        assertEquals(real.toLong(), failure.neededBytes)
+        assertEquals(MHT_READ_CUT_MESSAGE, failure.message)
+        assertEquals(1, asked, "only the array of the reported size was asked for")
         assertTrue(spool.listFiles().isNullOrEmpty(), "no spool file is left")
-        // With the memory there, the file is read at its real size.
-        HeapHeadroom.available = realHeadroom
-        assertEquals(real, readMhtLimited(ByteArrayInputStream(ByteArray(real)), reported, spool).size)
     }
 
     @Test

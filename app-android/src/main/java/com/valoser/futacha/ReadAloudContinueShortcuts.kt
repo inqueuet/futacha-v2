@@ -45,6 +45,7 @@ internal object ReadAloudContinueShortcuts {
         owner ?: ContinueShortcutOwner(
             AndroidContinueShortcutLauncher(context.applicationContext),
             later = { delayMillis, retry -> worker.schedule(retry, delayMillis, TimeUnit.MILLISECONDS) },
+            titleHidden = { com.valoser.futacha.shared.service.TitlesOutsideTheApp.hidden.value },
             onFailure = { Logger.w(TAG, "Could not update the continue-reading shortcut: ${it::class.simpleName}") },
         ).also { owner = it }
     }
@@ -66,13 +67,14 @@ internal object ReadAloudContinueShortcuts {
     }
 
     /**
-     * The app lock was set or cleared. Whether the thread's title must stay off the launcher: with the app lock on, the
-     * title of what was read would be readable from the launcher's long-press menu while the app itself is locked
-     * (Phase 11 audit). A shortcut already shown, pinned ones included, loses its title; a refused change is tried again.
+     * Whether titles are hidden outside the app ([com.valoser.futacha.shared.service.TitlesOutsideTheApp]) may have
+     * changed (each value of the lock setting, and once at each start): with the app lock on, the title of what was read
+     * would be readable from the launcher's long-press menu while the app itself is locked. A shortcut already shown,
+     * pinned ones included, loses its title; a refused change is tried again.
      */
-    fun setTitleHidden(context: Context, hidden: Boolean) {
+    fun titlesChanged(context: Context) {
         val owner = ownerFor(context)
-        worker.execute { owner.setTitleHidden(hidden) }
+        worker.execute { owner.titlesChanged() }
     }
 
     /**
@@ -101,7 +103,9 @@ internal object ReadAloudContinueShortcuts {
     }
 
     /** The launcher as [ContinueShortcutOwner] asks it: the one place that calls [ShortcutManagerCompat]. */
-    private class AndroidContinueShortcutLauncher(private val context: Context) : ContinueShortcutLauncher {
+    private class AndroidContinueShortcutLauncher(context: Context) : ContinueShortcutLauncher {
+        /** The application's context: a given Activity is never kept past it. */
+        private val context: Context = context.applicationContext
         override fun shown(): ShownContinueShortcut? {
             val same = ShortcutManagerCompat.getShortcuts(
                 context, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_PINNED

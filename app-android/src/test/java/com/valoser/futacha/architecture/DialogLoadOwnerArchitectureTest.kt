@@ -8,11 +8,12 @@ import org.junit.Test
  * the dialog cancels the load, so a slow load never opens a dialog that was closed, replaced or turned off meanwhile.
  * A `LatestOnlyLoad` held next to a dialog state of its own let a write that forgot the cancel do exactly that.
  *
- * The one other holder is the ftutter thread's picture viewer: its load makes the list of pictures, not a dialog, and
- * each tap starts it again (a newer tap cancels the older one).
+ * The other holders are the ftutter thread's, none of them a dialog's: the list of pictures its viewer opens with, its
+ * reply popups, and the conversation its viewer shows. Each tap starts the load again (a newer tap cancels the older
+ * one), and what it brings is dropped when the thread's list or the viewer's picture is no longer the one asked about.
  */
 class DialogLoadOwnerArchitectureTest {
-    private val holders = mapOf("DialogWithLoad.kt" to 1, "FtutterThread.kt" to 1)
+    private val holders = mapOf("DialogWithLoad.kt" to 1, "FtutterThread.kt" to 2, "FtutterMedia.kt" to 1)
 
     private val made = Regex("""\bLatestOnlyLoad\(\)""")
 

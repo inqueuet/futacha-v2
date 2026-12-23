@@ -10,48 +10,51 @@ fun sharedFeatureRefreshEnabled(preferences: Map<String, String>): Boolean =
         classicForegroundPolicyEnabled(preferences["compat.background.backgroundThreadExistCheck"]) ||
         classicWatchEnabled(preferences)
 
-/** Uses the same policies and commit guard in either presentation mode. */
+/**
+ * Uses the same policies and commit guard in either presentation mode. The answer says how each check ended; one that is
+ * not due yet, or waits for its next try ([PatrolRetries]), was not asked for.
+ */
 suspend fun refreshSharedFeatures(
     store: ClassicStore, repository: BoardRepository, isWifiConnected: Boolean,
     maxTabs: Int = 20,
-    onNewMatches: suspend (List<ClassicWatchMatch>) -> Unit = {},
+    /** Whether the matches were told (or are not wanted); see [refreshCompatTabsInBackground]. */
+    onNewMatches: suspend (List<ClassicWatchMatch>) -> Boolean = { true },
     commitGate: suspend (suspend () -> Unit) -> Boolean = { commit -> commit(); true },
     /** See [refreshCompatTabsInBackground]; background hosts leave time for the history refresh. */
     budgetMillis: Long? = null
-) {
+): Map<PatrolCheck, PatrolEnd> {
     val preferences = store.preferences.first()
     val now = Clock.System.now().toEpochMilliseconds()
-    val plan = planCompatForegroundChecks(now,
+    val retries = patrolRetriesOf(store)
+    val planned = planCompatForegroundChecks(now,
         parseCompatForegroundLastCheckEpochMillis(preferences[CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE]),
         parseCompatForegroundLastCheckEpochMillis(preferences[CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE]),
         parseCompatForegroundNetworkPolicy(preferences["compat.background.backgroundThreadUpdateCheck"]),
         parseCompatForegroundNetworkPolicy(preferences["compat.background.backgroundThreadExistCheck"]), isWifiConnected)
+    val plan = planned.copy(checkUpdates = planned.checkUpdates && retries.mayTry(PatrolCheck.UPDATE, now),
+        checkExistence = planned.checkExistence && retries.mayTry(PatrolCheck.EXISTENCE, now))
     // Persisted like the other check times, so returning to the foreground or a
     // new process does not restart the interval (the foreground loop ticks every minute).
     val watch = classicWatchAllowed(preferences, isWifiConnected) && hasEpochIntervalElapsed(
         nowMillis = now,
         startedAtMillis = parseCompatForegroundLastCheckEpochMillis(preferences[CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE]),
         intervalMillis = CLASSIC_WATCH_INTERVAL_MILLIS
-    )
-    if (!plan.hasWork && !watch) return
-    val notifyWatchMatches = preferences[CLASSIC_WATCH_NOTIFY_KEY] != "OFF"
+    ) && retries.mayTry(PatrolCheck.WATCH, now)
+    if (!plan.hasWork && !watch) return PatrolCheck.entries.associateWith { PatrolEnd.NOT_ASKED }
     val phases = sharedFeaturePhaseBudgets(budgetMillis, plan.checkUpdates, plan.checkExistence, watch)
     // Notify right after each batch is recorded (and marked seen): notifying only
     // from the final result lost the alerts when a later phase timed out (G9).
-    refreshCompatTabsInBackground(store, repository, maxTabs = maxTabs,
+    val result = refreshCompatTabsInBackground(store, repository, maxTabs = maxTabs,
         checkUpdates = plan.checkUpdates, checkExistence = plan.checkExistence,
         checkWatchWords = watch, commitGate = commitGate, budgetMillis = budgetMillis,
         updateBudgetMillis = phases.updateMillis, existenceBudgetMillis = phases.existenceMillis,
         watchCheckBudgetMillis = phases.watchCheckMillis,
-        onWatchMatchesRecorded = if (notifyWatchMatches) { recorded -> val _ = commitGate { onNewMatches(recorded) } } else null)
-    val _ = commitGate {
-        val completed = classicForegroundLastCheckStoredValue(now)
-        store.savePreferences(buildMap {
-            if (plan.checkUpdates) put(CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE, completed)
-            if (plan.checkExistence) put(CLASSIC_BACKGROUND_EXISTENCE_TIME_PREFERENCE, completed)
-            if (watch) put(CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE, completed)
+        onWatchMatchesRecorded = { recorded ->
+            var told = false
+            commitGate { told = onNewMatches(recorded) } && told
         })
-    }
+    recordPatrolEnds(store, retries, result.ends, now) { write -> val _ = commitGate(write) }
+    return result.ends
 }
 
 /** Caps of the phases of one shared-feature run, within its total budget. */

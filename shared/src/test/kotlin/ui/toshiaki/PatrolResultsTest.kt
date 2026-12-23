@@ -168,15 +168,17 @@ class PatrolResultsTest {
         val results = PatrolResults(watcher, kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
         backgroundScope.launch { results.show() }
         settle()
-        results.delete(ShownPatrolResult.InNijilog("k"))
+        // The answer says the row was not deleted: a row swiped away is put back.
+        assertEquals(false, results.delete(ShownPatrolResult.InNijilog("k")))
         settle()
         assertEquals("外部にじろぐの結果", results.snapshot?.message)
         assertEquals("削除失敗", results.notice)
         // A delete that found nothing to remove says so too.
         val nijilog = Nijilog(listOf("a"))
         val other = PatrolResults(nijilog, kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
-        other.delete(ShownPatrolResult.InNijilog("gone"))
+        assertEquals(false, other.delete(ShownPatrolResult.InNijilog("gone")))
         assertTrue(other.notice!!.startsWith("削除する結果が見つかりませんでした"))
+        assertEquals(true, other.delete(ShownPatrolResult.InNijilog("a")), "a row deleted says so")
     }
 
     /** A source whose deletes wait for [gate]; [asked] counts the deletes it received. */

@@ -28,19 +28,21 @@ internal fun UnreadableWordListsDialog(stateStore: AppStateStore?) {
     val list = unreadable.firstOrNull { it !in postponed } ?: return
     val scope = rememberCoroutineScope()
     var resetting by remember(list) { mutableStateOf(false) }
+    var refused by remember(list) { mutableStateOf(false) }
     FutachaAppLockAwareWindow {
         AlertDialog(
             // An explicit choice, so the notice is not lost to a stray tap.
             onDismissRequest = {},
             title = { Text(unreadableWordListTitle(list)) },
-            text = { Text(unreadableWordListMessage(list)) },
+            text = { Text(unreadableWordListMessage(list) + if (refused) "\n\n初期化できませんでした。もう一度お試しください。" else "") },
             confirmButton = {
                 TextButton(enabled = !resetting, onClick = {
                     resetting = true
+                    refused = false
                     scope.launch {
                         // Once reset (or readable again) the list leaves the set and the dialog closes.
-                        // Not reset: the list stays in the set, so the dialog stays open for another try.
-                        try { val _ = stateStore.resetUnreadableWordList(list) } finally { resetting = false }
+                        // Not reset: the list stays in the set, so the dialog stays open, says so, and takes another try.
+                        try { refused = !stateStore.resetUnreadableWordList(list) } finally { resetting = false }
                     }
                 }) { Text("初期化する") }
             },

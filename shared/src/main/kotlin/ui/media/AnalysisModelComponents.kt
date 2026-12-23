@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.media
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.ui.awaitShown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -67,7 +68,8 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
         finally { checking = false }
     }
     fun cancel() { cancelling = true; if (importing) picker.cancel() else job?.cancel() }
-    FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { if (checking) onDismiss() else if (busy) cancel() else onDismiss() }, title = { Text("自動編集用モデル") },
+    FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { if (checking) onDismiss() else if (busy) cancel() else onDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = checking || !busy), title = { Text("自動編集用モデル") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag("analysis-model-dialog"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("導入したモデルで端末内の画像・動画を解析します。画像や動画は送信しません。モデルなしでも手動編集は使えます。")
@@ -75,7 +77,7 @@ internal fun AnalysisModelDialog(feature: MediaFeature, onDismiss: () -> Unit) {
                 if (checking) Text("導入済みモデルを確認しています…")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("analysis-model-error")) }
                 for (spec in AnalysisModels.all) {
-                    val progress by store.progress(spec.id).collectAsState()
+                    val progress by store.progress(spec.id).collectAsStateWithLifecycle()
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(spec.title, style = MaterialTheme.typography.titleSmall)
                         Text("${spec.license}・約${(spec.distribution.bytes / 1_000_000f).roundToInt()}MB", style = MaterialTheme.typography.bodySmall)
@@ -176,10 +178,11 @@ internal fun AiFeatureInstallSection(
     runtimePresent: () -> Boolean = { CpuInferenceBackends.current() != null }
 ) {
     if (installer == null) return
-    val state by installer.state.collectAsState()
+    val state by installer.state.collectAsStateWithLifecycle()
     // Looked up off the main thread: its first look loads the runtime's classes from disk. Nothing is shown until known.
+    val latestRuntimePresent = androidx.compose.runtime.rememberUpdatedState(runtimePresent)
     val present by produceState<Boolean?>(initialValue = null, state) {
-        value = withContext(com.valoser.futacha.shared.util.AppDispatchers.io) { runtimePresent() }
+        value = withContext(com.valoser.futacha.shared.util.AppDispatchers.io) { latestRuntimePresent.value() }
     }
     if (present != false) return
     val text = aiFeatureInstallText(state) ?: return
@@ -188,7 +191,7 @@ internal fun AiFeatureInstallSection(
     // G32: each news (a download's progress too, even with the same values) starts the wait again. How long is the
     // installer's to say (its own clock): a screen made again does not count a fresh minute, and 再試行 shows exactly
     // when pressing it makes a request.
-    val news by installer.news.collectAsState()
+    val news by installer.news.collectAsStateWithLifecycle()
     var stalled by remember(state, news) { mutableStateOf(false) }
     val shown = com.valoser.futacha.shared.ui.rememberScreenShown()
     LaunchedEffect(state, news) {

@@ -23,30 +23,34 @@ fun parseFutachaAiDeepLink(raw: String, source: String = "deep-link"): FutachaAi
             segment != "futacha" && segment != "ai"
         }?.let(::decodeAiQueryValue)
     val action = FutachaAiAction.fromId(actionId) ?: return null
+    // Every pair is kept whole or the link is refused: a value over the limit, a pair past the count, a NUL.
+    val accepted = acceptFutachaAiCommandParameters(params) as? FutachaAiParameters.Accepted ?: return null
     return FutachaAiCommand(
         action = action,
-        parameters = sanitizeFutachaAiCommandParameters(params),
+        parameters = accepted.parameters,
         source = source
     )
 }
 
+/**
+ * The link of [action] with every one of [parameters], or null when they are refused or the link would pass its size
+ * limit: a link that leaves a parameter out is never made (the pairs that did not fit were dropped, and the link ran
+ * without them, its text and the boards after it gone).
+ */
 fun buildFutachaAiDeepLink(
     action: FutachaAiAction,
     parameters: Map<String, String> = emptyMap()
-): String {
-    val safeParameters = sanitizeFutachaAiCommandParameters(parameters)
-    val query = buildString {
-        append("action=")
+): String? {
+    val accepted = acceptFutachaAiCommandParameters(parameters) as? FutachaAiParameters.Accepted ?: return null
+    val link = buildString {
+        append("futacha://ai?action=")
         append(encodeAiQueryValue(action.id))
-        for ((key, value) in safeParameters) {
-            val encodedPair = "&${encodeAiQueryValue(key)}=${encodeAiQueryValue(value)}"
-            if (length + encodedPair.length > FUTACHA_AI_DEEP_LINK_MAX_CHARS - "futacha://ai?".length) {
-                break
-            }
-            append(encodedPair)
+        for ((key, value) in accepted.parameters) {
+            append('&').append(encodeAiQueryValue(key)).append('=').append(encodeAiQueryValue(value))
+            if (length > FUTACHA_AI_DEEP_LINK_MAX_CHARS) return null
         }
     }
-    return "futacha://ai?$query"
+    return link
 }
 
 private fun String.hasValidFutachaAiScheme(): Boolean {
@@ -61,15 +65,16 @@ private fun String.hasValidFutachaAiScheme(): Boolean {
 
 /**
  * The query's pairs, or null when the link cannot be read whole: more than [FUTACHA_AI_QUERY_MAX_PAIRS] pairs, or one
- * name twice (also written another way: commandId and command_id). The whole link is refused, never a part taken: the
+ * name twice (also written another way: commandId and command_id), or a piece that is no pair ("text=a&b" with its "&"
+ * not escaped: "b" was dropped and the text ran cut). The whole link is refused, never a part taken: the
  * first pairs alone dropped a commandId after them, so a link delivered twice ran twice, and of a name given twice the
  * last silently won. The link's size is limited before (FUTACHA_AI_DEEP_LINK_MAX_CHARS), so every pair is looked at.
  */
 private fun parseFutachaAiQuery(query: String): Map<String, String>? {
     if (query.isBlank()) return emptyMap()
-    val pairs = query.split('&', ';').mapNotNull { pair ->
+    val pairs = query.split('&', ';').filter { it.isNotBlank() }.map { pair ->
         val rawKey = pair.substringBefore('=', missingDelimiterValue = "").trim()
-        if (rawKey.isEmpty()) return@mapNotNull null
+        if (rawKey.isEmpty()) return null
         val rawValue = pair.substringAfter('=', missingDelimiterValue = "")
         decodeAiQueryValue(rawKey) to decodeAiQueryValue(rawValue)
     }

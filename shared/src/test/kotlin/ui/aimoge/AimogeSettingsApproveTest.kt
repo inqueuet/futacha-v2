@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.aimoge
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.valoser.futacha.shared.testing.letTimePass
 import com.valoser.futacha.shared.network.aimoge.AimogeAuth
 import com.valoser.futacha.shared.network.aimoge.AimogeAuthApi
 import com.valoser.futacha.shared.network.aimoge.AimogeSecretStorage
@@ -46,15 +47,18 @@ class AimogeSettingsApproveTest {
             val auth = AimogeAuth(MemorySecrets(), AimogeAuthApi(client.http), persistPending = true, nowMillis = { 1_800_000_000_000L })
             val opened = AtomicInteger()
             compose.setContent {
-                AimogeSettingsContent(auth, "aimg", onDismiss = {}, opener = AimogeApprovalOpener { _, _ -> opened.incrementAndGet(); true })
+                com.valoser.futacha.shared.ui.WithTestLastingWork {
+                    AimogeSettingsContent(auth, "aimg", onDismiss = {}, opener = object : AimogeApprovalOpener {
+                        override suspend fun open(url: String, onReturn: (String?) -> Unit): Boolean { opened.incrementAndGet(); return true }
+                    })
+                }
             }
             compose.waitForIdle()
             val approve = compose.onNodeWithTag("aimoge-settings-approve", useUnmergedTree = true)
             approve.performClick()
             approve.performClick()
             compose.waitUntil(5_000) { opened.get() >= 1 }
-            Thread.sleep(1_000) // a second approval, if one was started, finishes in this time
-            compose.waitForIdle()
+            compose.letTimePass(1_000) // a second approval, if one was started, finishes in this time
             assertEquals(1, starts.get())
             assertEquals(1, opened.get())
         } finally {

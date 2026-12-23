@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -102,10 +101,7 @@ class CompatDrawerBackOrderInstrumentedTest {
         rule.waitForIdle()
         // The first back of a shown keyboard only hides it (the platform's own); the back looked at here comes after.
         Espresso.closeSoftKeyboard()
-        rule.waitUntil(5_000) {
-            rule.activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == false
-        }
-        rule.waitForIdle()
+        rule.awaitNoKeyboard()
 
         Espresso.pressBack()
         rule.waitUntil(5_000) { !drawerShown() }

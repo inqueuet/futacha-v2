@@ -276,7 +276,8 @@ internal fun FutaberViewerScreen(
                         // A long press on the image opens the share sheet at once, as in the original (where the finger stayed: G27).
                         onLongClick = { if (page == pagerState.currentPage && mediaUrl != null) latestLongPress(mediaUrl) },
                         // G26: a double tap zooms in around the tapped point and the bars go; another one brings both back.
-                        onDoubleTapZoom = { zoomedIn -> chromeVisible = !zoomedIn }
+                        onDoubleTapZoom = { zoomedIn -> chromeVisible = !zoomedIn },
+                        quickZoomIn = com.valoser.futacha.shared.ui.toshiaki.ViewerQuickZoomIn.SLIDING_UP
                     )
                 }
                 if (mediaUrl != null && isCompatVideoMediaUrl(mediaUrl)) {

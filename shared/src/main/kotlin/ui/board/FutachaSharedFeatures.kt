@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.valoser.futacha.shared.state.orSettingNotSaved
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
@@ -62,7 +64,7 @@ internal class FutachaSharedFeatures(
     val ngRulesState: State<List<com.valoser.futacha.shared.classic.ClassicNgRule>?>? = null,
     val appStateStore: com.valoser.futacha.shared.state.AppStateStore? = null,
     /** Work that must outlive a screen (the copy of a handwritten picture, L39); null runs it on the caller's scope. */
-    val lastingScope: kotlinx.coroutines.CoroutineScope? = null,
+    val lastingScope: com.valoser.futacha.shared.ui.LastingWork? = null,
     /** The mode's notice at the bottom of the screen. */
     val notify: (String) -> Unit = {},
     /** The host's sender of "閲覧スレ通知" (FutachaArchiveReport.kt); kept current by [ProvideFutachaSharedFeatures]. */
@@ -118,6 +120,7 @@ internal class FutachaClosedTabsUndo {
     fun isRestored(batch: com.valoser.futacha.shared.classic.ClosedTabBatch): Boolean = batch.id in restoredIds
 
     /** Restores [batch] unless it was restored already; true when it was restored now. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun restore(store: ClassicStore, batch: com.valoser.futacha.shared.classic.ClosedTabBatch): Boolean =
         mutex.withLock {
             if (batch.id in restoredIds) return@withLock false
@@ -148,12 +151,13 @@ internal fun ProvideFutachaSharedFeatures(
         content()
         return
     }
-    val preferencesState = store.preferences.collectAsState(emptyMap())
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val preferencesState = store.preferences.collectAsStateWithLifecycle(emptyMap())
     // null until the store has loaded: an empty placeholder list would show
     // posts that shared NG rules hide.
     val ngRulesState = remember(store) {
         kotlinx.coroutines.flow.combine(store.isLoaded, store.ngRules) { loaded, rules -> rules.takeIf { loaded } }
-    }.collectAsState(initial = null)
+    }.collectAsStateWithLifecycle(initialValue = null)
     // Use the existing shared destination for every modern save action as well.
     // Migrate the modern destination only when the shared setting has never been saved.
     // The sync is bidirectional: a destination chosen in this mode is written
@@ -168,13 +172,22 @@ internal fun ProvideFutachaSharedFeatures(
         // The value present now is not a change made in this mode. It is read here, before the shared side can
         // change it: dropping "the first emission" depended on when the collector subscribed, and a late
         // subscription dropped a real change (or let the start value through).
-        val startLocation = appStateStore.manualSaveLocation.first()
+        // Not read: the save location is not shared this time (the effect starts again with the screen); the failure
+        // went up to no one, and the app ended.
+        val startLocation = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+            appStateStore.manualSaveLocation.first()
+        }.getOrElse { failure ->
+            com.valoser.futacha.shared.util.Logger.e("FutachaSharedFeatures", "Save destination could not be read", failure)
+            return@LaunchedEffect
+        }
         // The location this effect last copied from the shared side. The modern side then emits it back; that
         // echo is not a change made in this mode. Writing it could put a folder back that the shared side had
         // already replaced (the shared value moves on between this collector's checks). Both collectors run
         // in this effect's coroutine scope, so a plain variable is enough.
         var appliedFromShared: SaveLocation? = null
         launch {
+            // The two stores' save location kept in agreement: a change made meanwhile must be shared too.
+            @Suppress("CollectWhileStopped")
             appStateStore.manualSaveLocation
                 .dropWhile { it == startLocation }
                 .distinctUntilChanged()
@@ -187,10 +200,16 @@ internal fun ProvideFutachaSharedFeatures(
                         val raw = store.preferences.first()
                             .classicPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
                         if (resolveFutachaSharedSaveLocation(raw, initial = false, modernLocation = location) != location) {
-                            store.savePreference(
-                                classicPreferenceStorageKey("storage", "dummyDownloadDir"),
-                                location.toRawString()
-                            )
+                            // On the lasting work: a setting the person chose is shared even when the screen goes.
+                            // A failure is thrown here, on this screen's effect: the lasting work itself never fails.
+                            lastingWork.async {
+                                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                                    store.savePreference(
+                                        classicPreferenceStorageKey("storage", "dummyDownloadDir"),
+                                        location.toRawString()
+                                    )
+                                }
+                            }.await().getOrThrow()
                         }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) {
@@ -200,6 +219,8 @@ internal fun ProvideFutachaSharedFeatures(
         }
         var lastSharedRaw: String? = null
         var hasObservedShared = false
+        // The other direction of the same agreement.
+        @Suppress("CollectWhileStopped")
         store.preferences.collect { values ->
             try {
             val raw = values.classicPreferenceValue("storage", "dummyDownloadDir", "保存ファイルの保存先")
@@ -211,9 +232,14 @@ internal fun ProvideFutachaSharedFeatures(
             val location = resolveFutachaSharedSaveLocation(raw, initial, modern)
             appliedFromShared = location
             if (raw == null && initial) {
-                store.savePreference(classicPreferenceStorageKey("storage", "dummyDownloadDir"), location.toRawString())
+                lastingWork.async {
+                    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                        store.savePreference(classicPreferenceStorageKey("storage", "dummyDownloadDir"), location.toRawString())
+                    }
+                }.await().getOrThrow()
             } else if (modern != location) {
-                appStateStore.setManualSaveLocation(location)
+                // Told as the failure below, and applied again the next time the shared value is read.
+                appStateStore.setManualSaveLocation(location).orSettingNotSaved()
             }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
@@ -233,7 +259,7 @@ internal fun ProvideFutachaSharedFeatures(
     val features = remember(store, preferencesState, httpClient, activeRepository, fileSystem, cookieRepository, appVersion, appStateStore) {
         FutachaSharedFeatures(store, preferencesState, httpClient, activeRepository, fileSystem,
             cookieRepository, appVersion, openSettings = { settingsPaths = listOf(it) }, onTabsClosed = { closedBatch = it }, ngRulesState = ngRulesState, appStateStore = appStateStore,
-            lastingScope = scope, notify = { notifications.add(it) })
+            lastingScope = lastingWork, notify = { notifications.add(it) })
     }
     SideEffect {
         features.archiveReport.onEnqueued = onArchiveReportEnqueued
@@ -241,12 +267,14 @@ internal fun ProvideFutachaSharedFeatures(
     }
     var foreground by remember { mutableStateOf(true) }
     ToshiakiForegroundLifecycleEffect { foreground = it }
+    // A closed tab brought back runs on lasting work: the notice leaving never stops it half way.
+    val undoLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val noticeLock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
-    val noticeUnlocked by (noticeLock?.sessionUnlocked?.collectAsState() ?: remember { mutableStateOf(true) })
+    val noticeUnlocked by (noticeLock?.sessionUnlocked?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(true) })
     // Owner 2026-12-09 (standard components): the notices go through one SnackbarHostState, shown in the screen's own
     // Scaffold snackbar slot (FutachaScreenSnackbarHost), so they queue, sit above the screen's bottom bars, never
     // overlap the screen's own snackbar, and a plain notice hides by itself (Long, which TalkBack's timeouts lengthen).
-    val sharedSnackbar = remember { FutachaSharedSnackbar() }
+    val sharedSnackbar = remember { FutachaSharedSnackbar(notifications) }
     // A batch already restored (from the tab list) is no longer offered.
     val offeredBatch = closedBatch?.takeUnless(features.closedTabsUndo::isRestored)
     LaunchedEffect(offeredBatch, foreground, noticeUnlocked) {
@@ -264,7 +292,7 @@ internal fun ProvideFutachaSharedFeatures(
             )
         }
         if (result == SnackbarResult.ActionPerformed) {
-            try { features.closedTabsUndo.restore(store, batch) }
+            try { undoLastingWork.async { features.closedTabsUndo.restore(store, batch) }.await() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { notifications.add("タブを復元できませんでした") }
         }
@@ -299,8 +327,11 @@ internal fun ProvideFutachaSharedFeatures(
         val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
         val check = toshiakiCacheHealthCheckDue(preferencesState.value, now) ?: return@LaunchedEffect
         try {
-            // Not stored when the switch or the address changed meanwhile: not a failure.
-            val _ = runToshiakiCacheHealthCheck(store, client, check, now)
+            // Not stored when the switch or the address changed meanwhile: not a failure. On lasting work, so a result it
+            // reached is stored even when the screen goes; the check itself is asked for again on the next start.
+            val _ = lastingWork.async {
+                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { runToshiakiCacheHealthCheck(store, client, check, now) }
+            }.await().getOrThrow()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { com.valoser.futacha.shared.util.Logger.e("FutachaSharedFeatures", "Cache status check failed", failure) }
     }
@@ -310,7 +341,7 @@ internal fun ProvideFutachaSharedFeatures(
             try {
                 com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch {
                     com.valoser.futacha.shared.classic.refreshSharedFeatures(store, activeRepository, isCompatWifiConnected(context),
-                        onNewMatches = { notifications.add("巡回で${it.size}件のスレッドが見つかりました") })
+                        onNewMatches = { notifications.add("巡回で${it.size}件のスレッドが見つかりました"); true })
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { com.valoser.futacha.shared.util.Logger.e("FutachaSharedFeatures", "Shared refresh failed", failure) }
@@ -340,7 +371,7 @@ internal fun ProvideFutachaSharedFeatures(
     ) {
         MaterialTheme(typography = toshiakiTypography(font, MaterialTheme.typography)) {
         com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(store, appStateStore, compatibilityMode = false) {
-        CompositionLocalProvider(LocalFutachaSharedSnackbar provides sharedSnackbar) {
+        CompositionLocalProvider(LocalFutachaSharedSnackbar provides sharedSnackbar, com.valoser.futacha.shared.ui.LocalAppNotice provides sharedSnackbar::tell) {
         Box(Modifier.fillMaxSize()) {
             content()
             // No futacha screen's Scaffold shows the notices (a dialog-only host, a test): shown here as before.
@@ -374,7 +405,7 @@ internal fun ProvideFutachaSharedFeatures(
                         // Only for the restore: the boards it brings are added to the AppStateStore's list (the AI page keeps its state).
                         restoreBoardsInto = appStateStore,
                         // Work started here goes on after the settings are closed, its result told here (L58).
-                        lastingScope = scope,
+                        lastingScope = lastingWork,
                         onLastingNotice = { notifications.add(it) },
                         futachaSpeechQuoteOptions = true
                     )
@@ -387,7 +418,12 @@ internal fun ProvideFutachaSharedFeatures(
 }
 
 /** ふたちゃ's notices (owner 2026-12-09: standard components): one SnackbarHostState for every screen. */
-internal class FutachaSharedSnackbar {
+internal class FutachaSharedSnackbar(private val waiting: MutableList<String>) {
+    /** Shows [message] after those waiting; one already waiting is not added twice (two settings of one press). */
+    fun tell(message: String) {
+        if (message !in waiting) waiting.add(message)
+    }
+
     val state = SnackbarHostState()
     /** How many futacha screens show it in their Scaffold now. */
     var screenHosts by mutableIntStateOf(0)
@@ -405,6 +441,21 @@ internal class FutachaSharedSnackbar {
 }
 
 internal val LocalFutachaSharedSnackbar = staticCompositionLocalOf<FutachaSharedSnackbar?> { null }
+
+/**
+ * Where a ふたちゃ screen tells how work ended: ふたちゃ's shared notices, which every screen shows. Lasting work ends after
+ * its screen is gone, and told to that screen's own [screenHost] its failure was never seen (and the work waited for ever
+ * for the notice to go). Outside ふたちゃ's host (a test, another mode's) the screen's own is all there is.
+ */
+@Composable
+internal fun rememberFutachaNotices(screenHost: SnackbarHostState): suspend (String) -> Unit {
+    val shared = LocalFutachaSharedSnackbar.current
+    return remember(shared, screenHost) { futachaNotices(shared, screenHost) }
+}
+
+internal fun futachaNotices(shared: FutachaSharedSnackbar?, screenHost: SnackbarHostState): suspend (String) -> Unit = { message ->
+    if (shared != null) shared.tell(message) else { val _ = screenHost.showSnackbar(message) }
+}
 
 /**
  * A futacha screen's Scaffold snackbar slot: its own snackbars, and ふたちゃ's shared notices above them (the two never

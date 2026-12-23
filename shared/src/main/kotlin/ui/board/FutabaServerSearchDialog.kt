@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -60,7 +62,7 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
     }
     FutachaAppLockAwareWindow {
         AlertDialog(onDismissRequest = onDismiss, title = { Text(if (aimogeSlug != null) "あいもげのレス検索" else "ふたばのレス検索") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (aimogeSlug != null) "この板の今あるスレのレス本文を検索します（最大100件）" else "この板のレス本文を検索します")
                 OutlinedTextField(query, { query = searchWordEdit(it, maxChars) }, label = { Text("検索語") }, singleLine = true,
                     enabled = !loading, modifier = Modifier.fillMaxWidth().testTag("futaba-server-search-query"))

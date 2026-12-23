@@ -8,7 +8,7 @@ import kotlinx.coroutines.coroutineScope
 /**
  * The port's counterpart of Ktor's `channel.readAvailable` for callers that stream a body chunk by chunk (10-7c):
  * up to [length] bytes, -1 at the end. The blocking read runs on IO; when the caller is cancelled (also by a
- * `withTimeoutOrNull` idle limit around this call) the body is closed, which ends the blocked read on either stack.
+ * `withTimeoutOrNull` idle limit around this call) the response is cancelled, which ends the blocked read.
  * A body cut off mid-way is an IOException (OkHttpFutachaHttp).
  */
 suspend fun HttpResponseView.readBodyChunk(buffer: ByteArray, offset: Int = 0, length: Int = buffer.size - offset): Int {
@@ -18,17 +18,15 @@ suspend fun HttpResponseView.readBodyChunk(buffer: ByteArray, offset: Int = 0, l
         val result = try {
             pending.await()
         } catch (e: CancellationException) {
-            val _ = runCatching { source.close() }
+            cancel()
             throw e
         }
         result.getOrThrow()
     }
 }
 
-/** Ends the body early (Ktor: `channel.cancel()`); never fails. */
-fun HttpResponseView.cancelBody() {
-    val _ = runCatching { body.close() }
-}
+/** Ends the body early (Ktor: `channel.cancel()`); never fails, from any thread. */
+fun HttpResponseView.cancelBody() = cancel()
 
 /**
  * The whole-request time limit ran out (10-7c): the hop watch's [HopTimeoutException] (Ktor's

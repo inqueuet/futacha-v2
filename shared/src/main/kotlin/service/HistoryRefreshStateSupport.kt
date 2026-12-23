@@ -151,7 +151,7 @@ internal class HistoryRefreshRunStats {
         if (failureCount < threshold.minFailures) return null
         val failureRate = failureCount.toFloat() / attemptedCount.toFloat()
         if (failureRate < threshold.failureRateThreshold) return null
-        val ratePercent = (failureRate * 100).toInt()
+        val ratePercent = com.valoser.futacha.shared.util.wholePercent(failureRate.toDouble())
         return "Aborting history refresh due to persistent ${threshold.label} failures " +
             "($failureCount/$attemptedCount, ${ratePercent}%)"
     }

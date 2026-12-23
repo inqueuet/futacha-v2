@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.valoser.futacha.shared.ui.media
 
+import kotlinx.coroutines.flow.drop
 import androidx.compose.foundation.Canvas
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
@@ -52,19 +53,33 @@ internal fun ImageEditorDialog(
     confirmLabel: String = "保存",
     exportEnabled: Boolean = true,
     dismissAfterResult: Boolean = true,
-    destination: @Composable () -> Unit = {}
+    destination: @Composable () -> Unit = {},
+    /** Where the history starts: a session brought back after the process ended (EditSessionFiles). */
+    initialDocument: ImageEditDocument? = null,
+    /** Told the document after each committed edit, undo and redo, to keep it (EditSessionFiles). */
+    onCommitted: (ImageEditDocument) -> Unit = {},
 ) {
     val gate = LocalMediaFeatureGate.current
     val settings = LocalMediaFeatureSettings.current
     // The root applies the permit in SideEffect after composition. Checking it here
     // could close a newly enabled editor before that effect runs; open/export check it.
     if (!settings.imageEditorEnabled || gate == null) {
-        LaunchedEffect(Unit) { onDismiss() }; return
+        // "Off" on the screen may only mean "not read yet": the edit is given up for an "off" that was read.
+        val off = gate == null || com.valoser.futacha.shared.ui.image.rememberMediaFeatureSwitch(MediaFeature.IMAGE_EDITOR) ==
+            com.valoser.futacha.shared.media.MediaFeatureSwitch.OFF
+        LaunchedEffect(off) { if (off) onDismiss() }
+        return
     }
     val loader = LocalFutachaImageLoader.current
     val context = LocalPlatformContext.current
     val scope = rememberCoroutineScope()
-    val history = remember(input) { ImageEditHistory() }
+    val history = remember(input) { ImageEditHistory(initialDocument ?: ImageEditDocument()) }
+    val latestOnCommitted by rememberUpdatedState(onCommitted)
+    LaunchedEffect(history) {
+        // The editor's own document: it changes only by edits made on this screen.
+        @Suppress("CollectWhileStopped")
+        history.committedDocument.drop(1).collect { latestOnCommitted(it) }
+    }
     val document by history.document.collectAsStateWithLifecycle()
     val availability by history.availability.collectAsStateWithLifecycle()
     var session by remember(input) { mutableStateOf<ImageEditSession?>(null) }
@@ -112,6 +127,8 @@ internal fun ImageEditorDialog(
     LaunchedEffect(session, history) {
         val active = session ?: return@LaunchedEffect
         val masks = com.valoser.futacha.shared.media.edit.ImageEditMaskCache()
+        // The editor's own document: it changes only by edits made on this screen.
+        @Suppress("CollectWhileStopped")
         history.document.collect { snapshot ->
             try {
                 preview = ShownImage(snapshot.pixels, withContext(Dispatchers.Default) { imageEditBitmap(renderImageEdit(active.original, snapshot, masks)) })
@@ -236,8 +253,7 @@ internal fun ImageEditorDialog(
                     } else {
                         Row {
                             TextButton(enabled = !busy && session != null && document.regions.size < 16, onClick = {
-                                val id = (document.regions.maxOfOrNull { it.id } ?: 0) + 1
-                                history.change { it.copy(regions = it.regions + EditRegion(id)) }; selected = id
+                                history.addRegion()?.let { selected = it }
                                 contourTool = MosaicMaskTool.MOVE
                             }, modifier = Modifier.testTag("image-editor-add-region")) { Text("枠を追加") }
                             TextButton(enabled = !busy && document.regions.any { it.id == selected }, onClick = {
@@ -368,6 +384,7 @@ private fun EditorCanvas(
             var regionId: Int? = null
             var resizing = false
             var painting = false
+            var gesture: ImageEditHistory.Gesture? = null
             fun change(block: () -> Unit) {
                 try { block() } catch (failure: IllegalArgumentException) { history.cancelGesture(); painting = false; latestOnError(failure.message ?: "編集の上限です") }
             }
@@ -375,6 +392,8 @@ private fun EditorCanvas(
                 onDragStart = { offset ->
                     val point = viewport.point(offset.x, offset.y)
                     start = point; painting = false; regionId = null
+                    val begun = history.beginGesture()
+                    gesture = begun
                     if (point != null) {
                         if (tool == EditorTool.REGIONS) {
                             if (contourTool != MosaicMaskTool.MOVE) {
@@ -390,7 +409,7 @@ private fun EditorCanvas(
                             latestOnSelected(hit?.id); regionId = hit?.id; bounds = hit?.bounds
                             resizing = hit != null && nearHandle(hit)
                         } else change {
-                            history.preview { it.copy(strokes = it.strokes + EditStroke(listOf(point), brush, tool == EditorTool.ERASE)) }
+                            history.beginStroke(begun, point, brush, tool == EditorTool.ERASE)
                             painting = true
                         }
                     }
@@ -398,6 +417,8 @@ private fun EditorCanvas(
                 onDrag = { pointer, _ ->
                     pointer.consume()
                     val point = viewport.point(pointer.position.x, pointer.position.y, clamp = true)
+                    // An undo or a cancel with another finger ended this drag: the rest of it changes nothing.
+                    val open = gesture?.takeIf(history::isOpen) ?: return@detectDragGestures
                     if (point != null) change {
                         if (tool == EditorTool.REGIONS) {
                             if (contourTool != MosaicMaskTool.MOVE) {
@@ -412,12 +433,9 @@ private fun EditorCanvas(
                                     else b.copy(left = b.left + dx, top = b.top + dy)).constrained()
                                 history.preview { it.copy(regions = it.regions.map { r -> if (r.id == regionId) r.copy(bounds = next) else r }) }
                             }
-                        } else if (painting) history.preview { d ->
-                            val last = d.strokes.last()
-                            d.copy(strokes = d.strokes.dropLast(1) + last.copy(points = last.points + point))
-                        }
+                        } else if (painting) history.extendStroke(open, point)
                     }
-                }, onDragEnd = { history.commit() }, onDragCancel = { history.cancelGesture() }
+                }, onDragEnd = { if (history.isOpen(gesture)) history.commit() }, onDragCancel = { if (history.isOpen(gesture)) history.cancelGesture() }
             )
         }.pointerInput(history, tool, brush, enabled, viewport, contourTool, contourBrush) {
             if (!enabled || tool == EditorTool.VIEW) return@pointerInput

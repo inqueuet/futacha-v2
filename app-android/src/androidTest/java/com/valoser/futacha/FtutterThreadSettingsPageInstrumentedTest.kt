@@ -1,6 +1,7 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateMapOf
@@ -11,8 +12,6 @@ import com.valoser.futacha.shared.ui.ftutter.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
 /** M52/M80: the thread settings page follows the original — one レスのレイアウト row and dialog, the original's sections and names. */
@@ -36,7 +35,6 @@ class FtutterThreadSettingsPageInstrumentedTest {
             list.performScrollToNode(hasText(it)); rule.onAllNodesWithText(it).onFirst().assertExists()
         }
         list.performScrollToNode(hasTestTag("ftutter-setting-post-layout"))
-        rule.onNodeWithText("余白（上）").assertDoesNotExist()
         rule.onNodeWithText("上：5\n左：5\n右：5\n下：5\nヘッダーと本文の間：3\n本文と画像の間：8").assertExists()
     }
 

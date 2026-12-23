@@ -41,11 +41,11 @@ class CookieClearAllScreenTest {
     private fun show(repository: CookieRepository, clearAll: CookieClearAll) {
         if (shown.value == null) {
             shown.value = repository to clearAll
-            compose.setContent {
+            compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
                 shown.value?.let { (r, c) ->
                     androidx.compose.runtime.key(r) { CookieManagementScreen(onBack = {}, repository = r, clearAll = c) }
                 }
-            }
+            }}
         } else {
             shown.value = repository to clearAll
         }

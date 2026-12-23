@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import android.content.Context
@@ -52,7 +50,7 @@ class CompatDrawingRecoveryInstrumentedTest {
         rule.setContent {
             MaterialTheme {
                 if (shown.value) ToshiakiPostDrawingScreen(
-                    onSaved = { saved += it; shown.value = false },
+                    onSaved = { saved += it; shown.value = false; com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached },
                     onBack = { shown.value = false },
                     forceLandscape = false,
                     recoveryFileSystem = fileSystem

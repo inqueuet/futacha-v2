@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.TakenRanges
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -25,10 +26,10 @@ private const val DICE_OPEN = ''
 private const val DICE_CLOSE = ''
 private const val SPOILER_OPEN = ''
 private const val SPOILER_CLOSE = ''
-private val decorationTagRegex = Regex("<(/?)(b|span|font)(\\p{IsWhite_Space}[^>]*)?>", RegexOption.IGNORE_CASE)
+private val decorationTagRegex = Regex("<(/?)(b|span|font)([${REGEX_SPACE}][^>]*)?>", RegexOption.IGNORE_CASE)
 
 /** Futaba's dice result: `dice2d100=<font color="#ff0000">73 75 (148)</font>` (the font right after `diceNdM=`). */
-private val futabaDiceBeforeFont = Regex("""dice\p{Nd}+d\p{Nd}+=\p{IsWhite_Space}*$""", RegexOption.IGNORE_CASE)
+private val futabaDiceBeforeFont = Regex("""dice\p{Nd}+d\p{Nd}+=[${REGEX_SPACE}]*$""", RegexOption.IGNORE_CASE)
 
 /**
  * The dice and hidden-text ranges of each line of [messageHtmlToLines]`(html)`, or null when [html] has none (every

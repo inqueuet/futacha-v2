@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.classic
 
 import com.valoser.futacha.shared.model.ThreadPage
@@ -13,13 +15,17 @@ import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl
  * a failure is logged and treated as no copy so the existing fallback still runs).
  */
 internal suspend fun siteArchivedThreadContent(repository: BoardRepository, boardUrl: String, threadId: String): ThreadPageContent? =
+    readSiteArchive(repository, boardUrl, threadId).getOrNull()
+
+/** The same, with why it could not be read: a site that did not answer is not one without the thread. */
+internal suspend fun readSiteArchive(repository: BoardRepository, boardUrl: String, threadId: String): Result<ThreadPageContent?> =
     try {
-        repository.getArchivedThreadContent(boardUrl, threadId)
+        Result.success(repository.getArchivedThreadContent(boardUrl, threadId))
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Throwable) {
         Logger.w("SiteArchive", "The site's archived copy could not be read: ${failure.message}")
-        null
+        Result.failure(failure)
     }
 
 /** The site-archive step of としあき(仮)'s thread loading: only for an あいもげ thread address, else null. */

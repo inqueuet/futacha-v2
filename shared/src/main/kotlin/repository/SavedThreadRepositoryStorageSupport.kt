@@ -2,8 +2,8 @@
 
 package com.valoser.futacha.shared.repository
 
-import com.valoser.futacha.shared.util.readBytesWithin
-import com.valoser.futacha.shared.util.readStringWithin
+import com.valoser.futacha.shared.util.FilePresence
+import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.util.replaceFile
 import com.valoser.futacha.shared.util.readBytesWithin
 import com.valoser.futacha.shared.util.readStringWithin
@@ -82,6 +82,19 @@ internal suspend fun SavedThreadRepository.existsAt(relativePath: String): Boole
         fileSystem.exists(buildStoragePath(relativePath))
     }
 }
+
+/** [existsAt] with a failed lookup kept apart from "not there". */
+internal suspend fun SavedThreadRepository.presenceAt(relativePath: String): FilePresence =
+    if (useSaveLocationApi) fileSystem.presence(resolvedSaveLocation, relativePath)
+    else fileSystem.presence(buildStoragePath(relativePath))
+
+/**
+ * Whether [relativePath] is known not to be there, asked of the storage after something failed on it. It used to be read
+ * from the text of the failure ("not found"), which another failure can carry too: a folder that was still there was
+ * then taken for deleted, and an index that could not be read for one that was never written.
+ */
+internal suspend fun SavedThreadRepository.isKnownMissingAt(relativePath: String): Boolean =
+    presenceAt(relativePath) == FilePresence.Missing
 
 internal suspend fun SavedThreadRepository.listFilesAt(relativePath: String): List<String> {
     return if (useSaveLocationApi) {

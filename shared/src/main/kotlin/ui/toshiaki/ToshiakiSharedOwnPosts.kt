@@ -1,6 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
-import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 import com.valoser.futacha.shared.model.BoardSummary
 
 /*
@@ -11,8 +11,8 @@ import com.valoser.futacha.shared.model.BoardSummary
 
 /** The AppState board [boardUrl] is, or null when AppState does not hold it. */
 internal fun toshiakiSharedSelfPostBoard(boards: List<BoardSummary>, boardUrl: String): BoardSummary? {
-    val canonical = canonicalizeBoardUrl(boardUrl) ?: return null
-    return boards.firstOrNull { canonicalizeBoardUrl(it.url) == canonical }
+    val canonical = storeCanonicalBoardUrlOf(boardUrl) ?: return null
+    return boards.firstOrNull { storeCanonicalBoardUrlOf(it.url) == canonical }
 }
 
 /** The own post numbers AppState holds for [threadNo] of [boardUrl]. */

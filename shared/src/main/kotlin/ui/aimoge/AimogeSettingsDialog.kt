@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.aimoge
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,12 +85,21 @@ internal fun AimogeSettingsContent(
 ) {
     val status by auth.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var beginning by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    var message by remember { mutableStateOf<String?>(null) }
+    val messages = com.valoser.futacha.shared.ui.rememberScreenMessage()
+    var message by messages.state
     var keyShown by remember { mutableStateOf(false) }
     var editingKey by remember { mutableStateOf<String?>(null) }
     var shownKey by remember { mutableStateOf<String?>(null) }
+    // A key that could not be read is told, never taken for "none" (a new one was offered in its place).
+    suspend fun withStoredKey(use: (String?) -> Unit) = when (val stored = auth.deleteKey()) {
+        is com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.Held -> use(stored.key)
+        com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.None -> use(null)
+        com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.NotRead ->
+            message = com.valoser.futacha.shared.network.aimoge.AIMOGE_DELETE_KEY_NOT_READ_MESSAGE
+    }
     var saveFailed by remember { mutableStateOf(false) }
     var confirmRevoke by remember { mutableStateOf(false) }
     LaunchedEffect(auth) { auth.refresh() }
@@ -127,7 +137,7 @@ internal fun AimogeSettingsContent(
                         modifier = Modifier.testTag("aimoge-settings-reset"),
                         onClick = {
                             if (!confirmReset) confirmReset = true
-                            else scope.launch { saveFailed = !auth.resetUnreadable(); confirmReset = false }
+                            else lastingWork.asScope.launchAlwaysCleaning(cleanUp = { confirmReset = false }) { saveFailed = !auth.resetUnreadable() }
                         }
                     ) { Text(if (confirmReset) "消して初期化する" else "初期化する") }
                 }
@@ -142,27 +152,27 @@ internal fun AimogeSettingsContent(
                             // Audit 46: a second tap while the first approval starts would replace its pending state.
                             if (beginning) return@TextButton
                             beginning = true
-                            scope.launch {
-                                try { when (val begin = auth.begin(boardSlug)) {
-                                    is AimogeBeginResult.Failed -> message = begin.message
+                            lastingWork.asScope.launchAlwaysCleaning(cleanUp = { beginning = false }) {
+                                when (val begin = auth.begin(boardSlug)) {
+                                    is AimogeBeginResult.Failed -> messages.tell(begin.message)
                                     is AimogeBeginResult.Open -> {
                                         val opened = opener.open(begin.authorizationUrl) { returned ->
-                                            scope.launch {
+                                            lastingWork.launch {
                                                 if (returned == null) {
-                                                    if (!auth.cancelPending()) message = com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE
+                                                    if (!auth.cancelPending()) messages.tell(com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE)
                                                 } else when (val r = auth.handleReturn(returned)) {
-                                                    AimogeReturnResult.Approved -> message = "あいもげの承認が済みました"
-                                                    is AimogeReturnResult.Failed -> message = r.message
+                                                    AimogeReturnResult.Approved -> messages.tell("あいもげの承認が済みました")
+                                                    is AimogeReturnResult.Failed -> messages.tell(r.message)
                                                     AimogeReturnResult.Ignored -> Unit
                                                 }
                                             }
                                         }
                                         if (!opened) {
                                             auth.cancelPending()
-                                            message = "ブラウザを開けませんでした"
+                                            messages.tell("ブラウザを開けませんでした")
                                         }
                                     }
-                                } } finally { beginning = false }
+                                }
                             }
                         }
                     ) { Text(if (status.approved) "承認し直す" else "承認する") }
@@ -172,7 +182,7 @@ internal fun AimogeSettingsContent(
                         onClick = { confirmRevoke = true }
                     ) { Text("承認を取り消す") }
                 }
-                if (slug == null) Text("「板を追加」のURL欄からあいもげの板を足すと承認できます。", style = MaterialTheme.typography.bodySmall)
+                if (slug == null) Text("板を追加する画面のURL欄からあいもげの板を足すと承認できます。", style = MaterialTheme.typography.bodySmall)
                 message?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("aimoge-settings-message")) }
 
                 HorizontalDivider()
@@ -193,7 +203,7 @@ internal fun AimogeSettingsContent(
                             modifier = Modifier.testTag("aimoge-settings-key-save"),
                             onClick = {
                                 val value = editing.trim()
-                                scope.launch {
+                                lastingWork.launch {
                                     if (!auth.setDeleteKey(value.ifEmpty { null })) {
                                         saveFailed = true
                                         return@launch
@@ -221,15 +231,17 @@ internal fun AimogeSettingsContent(
                         if (status.hasDeleteKey) {
                             TextButton(onClick = {
                                 if (keyShown) { keyShown = false; shownKey = null }
-                                else scope.launch { shownKey = auth.deleteKey(); keyShown = true }
+                                else scope.launch {
+                                    withStoredKey { shownKey = it; keyShown = it != null }
+                                }
                             }) { Text(if (keyShown) "隠す" else "表示") }
                             TextButton(onClick = {
-                                scope.launch { auth.deleteKey()?.let { key -> val _ = copySensitiveText(context, key) } }
+                                scope.launch { withStoredKey { key -> if (key != null && !copySensitiveText(context, key)) message = AIMOGE_KEY_NOT_COPIED_MESSAGE } }
                             }) { Text("コピー") }
                         }
                         TextButton(
                             modifier = Modifier.testTag("aimoge-settings-key-edit"),
-                            onClick = { scope.launch { editingKey = auth.deleteKey() ?: newAimogeDeleteKey() } }
+                            onClick = { scope.launch { withStoredKey { editingKey = it ?: newAimogeDeleteKey() } } }
                         ) { Text(if (status.hasDeleteKey) "変える" else "作る") }
                     }
                 }
@@ -241,7 +253,7 @@ internal fun AimogeSettingsContent(
                     Checkbox(
                         checked = status.deleteKeyConsented,
                         enabled = status.hasDeleteKey,
-                        onCheckedChange = { agreed -> scope.launch { saveFailed = !auth.setDeleteKeyConsent(agreed) } },
+                        onCheckedChange = { agreed -> lastingWork.launch { saveFailed = !auth.setDeleteKeyConsent(agreed) } },
                         modifier = Modifier.testTag("aimoge-settings-consent")
                     )
                     Text("説明を読み、同意します")
@@ -260,11 +272,11 @@ internal fun AimogeSettingsContent(
             confirmButton = {
                 TextButton(modifier = Modifier.testTag("aimoge-settings-revoke-confirm"), onClick = {
                     confirmRevoke = false
-                    scope.launch {
-                        message = when (val r = auth.revoke()) {
+                    lastingWork.launch {
+                        messages.tell(when (val r = auth.revoke()) {
                             AimogeRevokeResult.Revoked -> "承認を取り消しました"
                             is AimogeRevokeResult.ServerUnconfirmed -> r.message
-                        }
+                        })
                     }
                 }) { Text("取り消す") }
             },
@@ -274,11 +286,14 @@ internal fun AimogeSettingsContent(
     }
 }
 
+internal const val AIMOGE_KEY_NOT_COPIED_MESSAGE = "削除キーをコピーできませんでした。「表示」で確かめてください"
+
 /**
  * Copies a secret with the sensitive flag, so Android 13+ does not show it in the copy preview. False when the system
  * refused it (P12-29.3, as NAV-10 for PlainTextClipboard: a managed-profile SecurityException, a too-large
  * transaction) instead of ending the app. Nothing is logged: auth sources never log (AimogeAuthSourceContractTest). [setClip]: tests only.
  */
+@com.valoser.futacha.shared.util.OutcomeOfARequest
 internal fun copySensitiveText(
     context: android.content.Context,
     text: String,

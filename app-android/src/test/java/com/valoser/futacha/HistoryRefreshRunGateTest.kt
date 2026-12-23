@@ -21,15 +21,20 @@ class HistoryRefreshRunGateTest {
 
     private suspend fun run(key: String, release: CompletableDeferred<Unit>? = null, result: String = "ok", runs: MutableList<String>) =
         gate.runExclusive(
-            key = key,
             maxWaitMillis = 5_000L,
-            isSuccess = { it == "ok" },
-            onSkipped = { "skipped" }
+            wanted = { key },
+            doneWork = { key.takeIf { _ -> it == "ok" } }
         ) {
             runs += key
             release?.await()
             result
-        }
+        }.text()
+
+    private fun GateAnswer<String>.text() = when (this) {
+        is GateAnswer.Ran -> value
+        GateAnswer.CoveredByAnother -> "covered"
+        GateAnswer.GaveUp -> "gave up"
+    }
 
     @Test
     fun overlappingRunOfTheSameGenerationIsSkippedAfterTheFirstFinishes() = runBlocking {
@@ -44,7 +49,7 @@ class HistoryRefreshRunGateTest {
         release.complete(Unit)
 
         assertEquals("ok", periodic.await())
-        assertEquals("skipped", oneTime.await())
+        assertEquals("covered", oneTime.await())
         assertEquals(listOf("futacha:3"), runs)
     }
 
@@ -78,6 +83,43 @@ class HistoryRefreshRunGateTest {
         assertEquals(2, runs.size)
     }
 
+    /** A feature turned on while a run works: its work was read before, so it covers no run that wants the feature. */
+    @Test
+    fun aRunCoversOnlyTheWorkItReadAtItsStart() = runBlocking {
+        val settings = java.util.concurrent.atomic.AtomicReference("history")
+        val release = CompletableDeferred<Unit>()
+        val ran = mutableListOf<String>()
+        suspend fun once(wait: CompletableDeferred<Unit>?) = gate.runExclusive(5_000L, { settings.get() }, { it }) {
+            val work = settings.get()
+            ran += work
+            wait?.await()
+            work
+        }
+        val first = async { once(release) }
+        yield()
+        settings.set("history+watch")
+        val second = async { once(null) }
+        yield()
+        release.complete(Unit)
+        val _ = first.await()
+        assertEquals("history+watch", second.await().text())
+        assertEquals(listOf("history", "history+watch"), ran)
+    }
+
+    /** Settings that cannot be read: the run runs (and says so itself), it is not taken for covered. */
+    @Test
+    fun aRunWhoseWorkIsNotKnownIsNotCovered() = runBlocking {
+        val release = CompletableDeferred<Unit>()
+        val runs = mutableListOf<String>()
+        val first = async { run("futacha:3", release, runs = runs) }
+        yield()
+        val second = async { gate.runExclusive(5_000L, { null }, { null }) { "ran" } }
+        yield()
+        release.complete(Unit)
+        assertEquals("ok", first.await())
+        assertEquals("ran", second.await().text())
+    }
+
     @Test
     fun laterRunAfterAFinishedRunIsNotSkipped() = runBlocking {
         val runs = mutableListOf<String>()
@@ -87,18 +129,17 @@ class HistoryRefreshRunGateTest {
     }
 
     @Test
-    fun waitLimitSkipsWithoutLosingTheGate() = runBlocking {
+    fun aWaitThatGaveUpIsNotACoveredRunAndDoesNotLoseTheGate() = runBlocking {
         val release = CompletableDeferred<Unit>()
         val runs = mutableListOf<String>()
         val holder = async { run("futacha:3", release, runs = runs) }
         yield()
         val timedOut = gate.runExclusive(
-            key = "futacha:5",
             maxWaitMillis = 50L,
-            isSuccess = { true },
-            onSkipped = { "skipped" }
+            wanted = { "futacha:3" },
+            doneWork = { "futacha:3" }
         ) { "ran" }
-        assertEquals("skipped", timedOut)
+        assertEquals("the same work, and nobody did it", GateAnswer.GaveUp, timedOut)
         release.complete(Unit)
         holder.await()
         assertEquals("ok", run("futacha:5", runs = runs))
@@ -171,10 +212,9 @@ class HistoryRefreshRunGateTest {
         // A manual history refresh held the refresher: the worker skipped only that step (H4-4).
         val busy = async {
             gate.runExclusive(
-                key = "futacha:3",
                 maxWaitMillis = 5_000L,
-                isSuccess = { it == "ok" && coverage.isComplete },
-                onSkipped = { "skipped" }
+                wanted = { "futacha:3" },
+                doneWork = { "futacha:3".takeIf { coverage.isComplete } }
             ) {
                 runs += "busy"
                 release.await()
@@ -190,7 +230,7 @@ class HistoryRefreshRunGateTest {
         yield()
         release.complete(Unit)
 
-        assertEquals("ok", busy.await())
+        assertEquals("ok", busy.await().text())
         assertEquals("ok", waiting.await())
         assertEquals(listOf("busy", "later steps", "futacha:3"), runs)
     }

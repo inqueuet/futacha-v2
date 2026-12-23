@@ -57,9 +57,12 @@ class FutaberCatalogPreferenceFailureTest {
         }
         var extras: FutaberCatalogExtras? = null
         compose.setContent {
+            // The save runs on lasting work: the test's own, which it drives (the process's never runs in a test).
+            com.valoser.futacha.shared.ui.WithTestLastingWork {
             extras = rememberFutaberCatalogExtras(
                 board, CatalogMode.Catalog, FutaberDisplaySettings(), emptyMap(), emptyList(), listOf(board), store, {}, {}
             )
+            }
         }
         compose.waitForIdle()
         assertEquals(1, loads)
@@ -89,9 +92,12 @@ class FutaberCatalogPreferenceFailureTest {
         }
         var extras: FutaberCatalogExtras? = null
         compose.setContent {
+            // The save runs on lasting work: the test's own, which it drives (the process's never runs in a test).
+            com.valoser.futacha.shared.ui.WithTestLastingWork {
             extras = rememberFutaberCatalogExtras(
                 board, CatalogMode.Catalog, FutaberDisplaySettings(), emptyMap(), emptyList(), listOf(board), store, {}, { notices += it }
             )
+            }
         }
         compose.waitForIdle()
         extras!!.refreshActions.first { it.id == "reply-priority" }.onClick()

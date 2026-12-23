@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
 import android.content.Context
@@ -146,7 +145,9 @@ class BulkReadPerfInstrumentedTest {
                     posts = media.mapIndexed { index, path -> SavedPost("$index", index, null, null, "", "body", null, path, null, null, null, null) })
                 fs.writeBytes(zipBase, "$id/metadata.json", Json.encodeToString(metadata).encodeToByteArray()).getOrThrow()
             }
-            measure("zipSavedThread$count media=100KiB", 5) { runBlocking { ftutterZipSavedThread(fs, zipBase, id, media.toSet()) } }
+            measure("zipSavedThread$count media=100KiB", 5) { runBlocking { ftutterZipSavedThread(fs, zipBase, id,
+                com.valoser.futacha.shared.ui.ftutter.FtutterHtmlOptions(thumbnails = true, files = true, apu = true, zip = true),
+                com.valoser.futacha.shared.service.ThreadSaveFiles(media.toSet(), com.valoser.futacha.shared.service.ThreadSaveHtmlOutcome.NotAsked), whenWritten = {}) } }
         }
     }
 }

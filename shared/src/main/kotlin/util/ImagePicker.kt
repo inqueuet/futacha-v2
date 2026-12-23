@@ -25,6 +25,10 @@ data class PreferredFileManager(
     val label: String
 )
 
+/**
+ * A picture (or another picked file) on its way. [isHandwriting]: a drawing made in the app, which decides whether a board
+ * takes it. Production code always says it (PictureDataArchitectureTest): one built again without it went out as a photo.
+ */
 data class ImageData(
     val bytes: ByteArray,
     val fileName: String,

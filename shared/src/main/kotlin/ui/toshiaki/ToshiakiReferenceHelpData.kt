@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.text.REGEX_ANY
+
 internal fun toshiakiReferenceHelpHtml(palette: ToshiakiPalette): String {
     val referenceAccent = when (palette.chrome) {
         androidx.compose.ui.graphics.Color(0xFF222222),
@@ -21,6 +24,7 @@ internal fun toshiakiReferenceHelpHtml(palette: ToshiakiPalette): String {
         .replace("<label for=\"drawer\"", com.valoser.futacha.shared.ui.media.mediaHelpHtmlSection() + "<label for=\"drawer\"")
         .replace("<label for=\"background\"", watcherHelpHtmlSection() + "<label for=\"background\"")
         .replace("<label for=\"network\"", thumbnailHelpHtmlSection() + "<label for=\"network\"")
+        .replace("<label for=\"question\"", settingsHelpHtmlSection() + sharedFeatureHelpHtmlSection() + "<label for=\"question\"")
 }
 
 /**
@@ -33,7 +37,7 @@ internal fun toshiakiReferenceHelpSectionHtml(palette: ToshiakiPalette, sectionI
     val start = html.indexOf("<label for=\"$sectionId\"")
     if (start < 0) return html
     // Matched from the section's own label only; its body has no nested div, so the lazy match ends at its own </div>.
-    val section = Regex("(<label(?![A-Za-z0-9_])[^>]*>[\\p{IsWhite_Space}\\P{IsWhite_Space}]*?</label>)\\p{IsWhite_Space}*(<input(?![A-Za-z0-9_])[^>]*>)\\p{IsWhite_Space}*(<div(?![A-Za-z0-9_])[^>]*>[\\p{IsWhite_Space}\\P{IsWhite_Space}]*?</div>)")
+    val section = Regex("(<label(?![A-Za-z0-9_])[^>]*>${REGEX_ANY}*?</label>)[${REGEX_SPACE}]*(<input(?![A-Za-z0-9_])[^>]*>)[${REGEX_SPACE}]*(<div(?![A-Za-z0-9_])[^>]*>${REGEX_ANY}*?</div>)")
         .find(html, start)
         ?.takeIf { it.range.first == start && "id=\"$sectionId\"" in it.groupValues[2] }
         ?: return html
@@ -152,10 +156,10 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">ふたばちゃんねるのアドレスを指定して一括登録が行えます<br />または二次裏の心得である○○○でも可能です</p>
 
 		<p class="title">新規追加</p>
-		<p class="explain">新しい板を追加する事ができます<br />ブラウザーからURLを受け取ることも可能です<br />あいもげの板のURL（https://nijiurachan.net/b/板/）も入れられます。表示名は空でもよく、あいもげの板一覧から取ります。R18の板は追加の前に確認します（あいもげを使えない版では追加しません）</p>
+		<p class="explain">新しい板を追加する事ができます<br />ブラウザーで登録していない板のスレッドを開くと、確認のあとその板を追加して開けます<br />あいもげの板のURL（https://nijiurachan.net/b/板/）も入れられます。表示名は空でもよく、あいもげの板一覧から取ります。R18の板は追加の前に確認します</p>
 
 		<p class="title">まとめカタログ</p>
-		<p class="explain">登録した板（10個まで）のスレッドを1つのカタログにまとめて見られます。メニューの「まとめカタログ」から開き、「編集」で名前と板を変えます。並び順は交互・新しい順・古い順・レスの多い順・少ない順・勢い順・そうだね順から選べます。更新は10秒以上あけてください<br />上部の虫眼鏡で、まとめた板のスレを題名で絞り込めます（全角・半角、カタカナ・ひらがなを区別しません）</p>
+		<p class="explain">登録した板（10個まで）のスレッドを1つのカタログにまとめて見られます。メニューの「まとめカタログ」から開き、「編集」で名前と板を変えます。並び順は交互・新しい順・古い順・レスが多い順・レスが少ない順・勢い順・そうだね順から選べます。更新は10秒以上あけてください<br />上部の虫眼鏡で、まとめた板のスレを題名で絞り込めます（全角・半角、カタカナ・ひらがなを区別しません）</p>
 
 		<p class="title">並び替え</p>
 		<p class="explain">つまみをドラッグして並び替えることができます</p>
@@ -244,7 +248,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">アプリ内でカタログのタイトルを検索します。設定の「巡回管理」でキーワードを登録してください。標準機能ににじろぐは不要です。詳しくは「履歴・巡回の使い方」を参照してください。</p>
 
 		<p class="title">過去スレ検索</p>
-		<p class="explain">キャッシュサーバーに残っている落ちたスレッドを検索します<br />見そびれた前スレや特定の日時に立てられたスレを探し出せます</p>
+		<p class="explain">過去ログを保存しているサイト（あいもげの板ではあいもげの過去ログ）と端末の履歴から、落ちたスレッドを検索します<br />見そびれた前スレをスレッド名やキーワードで探し出せます</p>
 
 		<p class="title">表示の切り替え</p>
 		<p class="explain">グリッドビューとリストビューを切り替えます</p>
@@ -285,7 +289,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">メール欄のリンクに対応します</p>
 
 		<p class="title">レスヘッダーのロングタッチ</p>
-		<p class="explain">返信レス、IP、IDから<br />抽出メニューが表示されます</p>
+		<p class="explain">返信レス、IP、IDから抽出します<br />2つ以上ある時は抽出メニューが表示されます</p>
 
 		<p class="title">レス本文のロングタッチ</p>
 		<p class="explain">レス本文メニューを表示します</p>
@@ -301,13 +305,13 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">単語を抽出してweb検索をします</p>
 
 		<p class="title">抽出</p>
-		<p class="explain">抽出メニューを表示します</p>
+		<p class="explain">返信レス、IP、IDから抽出します（2つ以上ある時は抽出メニューを表示します）</p>
 
 		<p class="title">NG登録</p>
-		<p class="explain">NGヘッダーに登録します</p>
+		<p class="explain">題名・名前・ID・IP・No.や本文の行を選んで、NGヘッダーまたはNGワードに登録します</p>
 
 		<p class="title">DEL</p>
-		<p class="explain">理由を選んでdelを送信します</p>
+		<p class="explain">確認してからdelを送信します（同時にNGにも登録できます）</p>
 
 		<p class="title">削除</p>
 		<p class="explain">書き込みを削除します</p>
@@ -322,7 +326,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">引用する行を選択して送信画面に転送します</p>
 
 		<p class="title">コピー</p>
-		<p class="explain">コピーする行を選択して送信画面に転送します</p>
+		<p class="explain">コピーする行を選択してコピーします（「追加」「上書き」で送信画面に転送もできます）</p>
 
 		<hr />
 
@@ -332,7 +336,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">メール欄のリンクに対応します</p>
 
 		<p class="title">レスヘッダーのロングタッチ</p>
-		<p class="explain">返信レス、IP、IDから<br />抽出メニューが表示されます</p>
+		<p class="explain">返信レス、IP、IDから抽出します<br />2つ以上ある時は抽出メニューが表示されます</p>
 
 		<p class="title">レス本文のロングタッチ</p>
 		<p class="explain">レス本文メニューを表示します</p>
@@ -345,7 +349,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">メール欄のリンクに対応します</p>
 
 		<p class="title">レスヘッダーのロングタッチ</p>
-		<p class="explain">返信レス、IP、IDから<br />抽出メニューが表示されます</p>
+		<p class="explain">返信レス、IP、IDから抽出します<br />2つ以上ある時は抽出メニューが表示されます</p>
 
 		<p class="title">レス本文のロングタッチ</p>
 		<p class="explain">レス本文メニューを表示します</p>
@@ -414,41 +418,41 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">HTMLや画像を保存します</p>
 
 		<p class="title">NG管理 → NGヘッダー</p>
-		<p class="explain">ヘッダーからチェックします<br />題名、おなまえ、ID、IP、NOなど</p>
+		<p class="explain">ヘッダーからチェックします<br />題名、おなまえ、メール、日時、ID、IP。レス番号は「No.」と番号だけの行で登録します</p>
 
 		<p class="title">NG管理 → NGワード</p>
 		<p class="explain">本文からチェックします</p>
 
-		<p class="explain">NG機能は1レス目以降のみ有効です</p>
+		<p class="explain">NG機能はスレ文にも有効です</p>
 
 		<p class="title">URL → コピー</p>
 		<p class="explain">スレッドのURLをコピーします</p>
 
-		<p class="title">URL → 外部アプリ</p>
-		<p class="explain">スレッドを別のアプリで開きます</p>
+		<p class="title">URL → ブラウザ</p>
+		<p class="explain">スレッドをブラウザーで開きます</p>
 
 		<p class="title">URL → 共有</p>
 		<p class="explain">スレッドを共有できるアプリで開きます</p>
 
-		<p class="title">抽出 → 自分の書き込み</p>
+		<p class="title">レス抽出 → 自分の書き込み</p>
 		<p class="explain">書き込んだレスを表示します</p>
 
-		<p class="title">抽出 → そうだねが多い</p>
+		<p class="title">レス抽出 → そうだねが多い</p>
 		<p class="explain">そうだねが多いレスを表示します</p>
 
-		<p class="title">抽出 → 返信が多い</p>
+		<p class="title">レス抽出 → 返信が多い</p>
 		<p class="explain">返信が多いレスを表示します</p>
 
-		<p class="title">抽出 → 削除されたレス</p>
+		<p class="title">レス抽出 → 削除されたレス</p>
 		<p class="explain">削除されたレスを表示します</p>
 
-		<p class="title">抽出 → URLを含んだレス</p>
+		<p class="title">レス抽出 → URLを含むレス</p>
 		<p class="explain">URLがあるレスを表示します</p>
 
-		<p class="title">抽出 → 画像レス</p>
+		<p class="title">レス抽出 → 画像レス</p>
 		<p class="explain">画像があるレスを表示します</p>
 
-		<p class="title">抽出 → キーワード</p>
+		<p class="title">レス抽出 → キーワード</p>
 		<p class="explain">指定された単語で探します</p>
 
 		<p class="title">読み上げ</p>
@@ -526,7 +530,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<hr />
 
 		<p class="title">カラーパレット</p>
-		<p class="explain">二種類のブラシを保存して利用できます</p>
+		<p class="explain">主筆・副筆の二種類のブラシを切り替えて使えます（画面を閉じると元に戻ります）</p>
 
 		<p class="explain"><img src="data:image/png;base64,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" class="on_button" /> <span class="vb">色見本を表示します</span></p>
 
@@ -541,7 +545,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="midashi">操作</p>
 
 		<p class="title">タッチ</p>
-		<p class="explain">画像ビューアを表示します<br />保存モード時はダウンロードを行います</p>
+		<p class="explain">画像ビューアを表示します<br />保存モード時は保存する画像を選びます</p>
 
 		<p class="title">ロングタッチ</p>
 		<p class="explain">メニューを表示します</p>
@@ -550,7 +554,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 
 		<p class="midashi">ツールバー</p>
 
-		<p class="explain"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAAkFBMVEX///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////9oY44IAAAAMHRSTlMAmf82Zg/SG9sk6jDwQvlO/HiQpQa0CckS4VRpe5a6FdXkJ/ZagQOovQwt7Uhsh664LcKpAAAB9UlEQVR42u3Z6U7CUBRF4UNLKSJDgSoqQhnK4Pz+b6eJMWq8lZZe7qDr+29yVhTYVBEAAAAAAAAAAAAAAP6rRknOBgQlEUAAAQQQQAABBBBAAAEEEEAAAQQQQAABBBBAAAEEEEAAAYaFTbWyAQU/HhoLiFrBCbQic7+CuK3//nZs8o/orKP7/s6Z2ZfBeVfv/d1z0y/kXl/n/f2e+beiQaLv/mRg4820qS+gaefjYKjr/qGtD7SRnvtH9j6SxzruH1vcFOlF/fsvUpur6HJS9/7Jpd1dd1VzFrWubC/T+LrO/dexWFdnFpkeQAXfDo6eRd1QnHDsLLIxgNRujppFyY07X4anxwRMXfo6f1v9/lu3HkjMqt4/c+2RytifAVQwi+ZV7p+nzgVUmkW2B5Batih7/yJz88livCx3/zIWR61KzaLOytmHuxKuD9+/DsVhh2eROwNILT8wi5JcHDf1aACpbX67fyMemHk0gJS2u6L7d1svAiTdq+/fp+KJO+UsmtyJNzLFv6DamXjk5yxydwCp3T98v//hXjzzfRa5PYDUHr/Mov6jeCj/DMjFS08f9z+Jp57f738Wb838GUAFs+glCF62Hge8zSJ/BpBaFAkAANCqcTKGAoKTIYAAAggggAACCCCANQoAAAAAAAAAAAAA+LteAY6PM8FhxCYiAAAAAElFTkSuQmCC" class="toolbar_button" /> <span class="vb">ワンタッチで保存するモードに移行します</span></p>
+		<p class="explain"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAAkFBMVEX///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////9oY44IAAAAMHRSTlMAmf82Zg/SG9sk6jDwQvlO/HiQpQa0CckS4VRpe5a6FdXkJ/ZagQOovQwt7Uhsh664LcKpAAAB9UlEQVR42u3Z6U7CUBRF4UNLKSJDgSoqQhnK4Pz+b6eJMWq8lZZe7qDr+29yVhTYVBEAAAAAAAAAAAAAAP6rRknOBgQlEUAAAQQQQAABBBBAAAEEEEAAAQQQQAABBBBAAAEEEEAAAYaFTbWyAQU/HhoLiFrBCbQic7+CuK3//nZs8o/orKP7/s6Z2ZfBeVfv/d1z0y/kXl/n/f2e+beiQaLv/mRg4820qS+gaefjYKjr/qGtD7SRnvtH9j6SxzruH1vcFOlF/fsvUpur6HJS9/7Jpd1dd1VzFrWubC/T+LrO/dexWFdnFpkeQAXfDo6eRd1QnHDsLLIxgNRujppFyY07X4anxwRMXfo6f1v9/lu3HkjMqt4/c+2RytifAVQwi+ZV7p+nzgVUmkW2B5Batih7/yJz88livCx3/zIWR61KzaLOytmHuxKuD9+/DsVhh2eROwNILT8wi5JcHDf1aACpbX67fyMemHk0gJS2u6L7d1svAiTdq+/fp+KJO+UsmtyJNzLFv6DamXjk5yxydwCp3T98v//hXjzzfRa5PYDUHr/Mov6jeCj/DMjFS08f9z+Jp57f738Wb838GUAFs+glCF62Hge8zSJ/BpBaFAkAANCqcTKGAoKTIYAAAggggAACCCCANQoAAAAAAAAAAAAA+LteAY6PM8FhxCYiAAAAAElFTkSuQmCC" class="toolbar_button" /> <span class="vb">画像を選んでまとめて保存するモードに移行します</span></p>
 
 		<hr />
 
@@ -562,7 +566,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 
 """,
     """
-		<p class="title">URLリンクをコピー</p>
+		<p class="title">リンクURLをコピー</p>
 		<p class="explain">画像のアドレスをコピーします</p>
 
 		<p class="title">ブラウザーで開く</p>
@@ -575,11 +579,11 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">ファイルをアプリに渡します</p>
 
 
-		<p class="title">Google画像検索</p>
-		<p class="explain">類似画像を検索します</p>
+		<p class="title">Google Lens・Google画像検索</p>
+		<p class="explain">類似画像を検索します。表示する検索先は設定の「画像検索」で選べます</p>
 
-		<p class="title">画像詳細検索</p>
-		<p class="explain">アドレスを知っている必要があります</p>
+		<p class="title">二次元画像類似検索 (URL)</p>
+		<p class="explain">初めて使う時に検索先のURLを登録します。「初期値に戻す」を押すと標準のURLが入ります</p>
 	</div>
 
 	<label for="viewer" class="index">画像ビューア</label>
@@ -589,10 +593,10 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="midashi">操作</p>
 
 		<p class="title">ダブルタップ</p>
-		<p class="explain">縦または横合わせ → 拡大 → リセット</p>
+		<p class="explain">全体表示 → 横幅に合わせる → 原寸 → 全体表示の順に切り替えます。設定の「画像ビューアのダブルタップで拡大」をONにすると、押した所の拡大と元に戻すの切り替えになります</p>
 
 		<p class="title">ダブルタップしたままスワイプ</p>
-		<p class="explain">拡大率を調節します</p>
+		<p class="explain">拡大率を調節します。下へ動かすと大きく、上へ動かすと小さくなります</p>
 
 		<p class="title">ピンチ操作</p>
 		<p class="explain">拡大率を調節します</p>
@@ -637,7 +641,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 
 		<p class="midashi">下部メニュー</p>
 
-		<p class="title">URLをコピー</p>
+		<p class="title">URLコピー</p>
 		<p class="explain">画像のアドレスをコピーします</p>
 
 		<p class="title">ブラウザーで開く</p>
@@ -660,7 +664,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 
 		<hr />
 
-		<p class="midashi">ツールバー</span></p>
+		<p class="midashi">ツールバー</p>
 
 		<p class="explain"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAAElBMVEX///////////////////////+65XQCAAAABnRSTlMA/6WZZkKHwEbIAAAApUlEQVR42u3b2w2AQAhFQXz137IdbDDe1RjnNEAGvqmSJEmSJEmSJEmSJElSryXSCgAAAAAAAAAAkG4bNQPQGRjb7gxAZyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAjw+WfQ21e6CngjAAAAAAAAAIA/A/ZIR0mSJEmSJEmSJEmSJD3TCVJJMPLRjo8EAAAAAElFTkSuQmCC" class="toolbar_button" /> <span class="vb">閲覧中のスレッドを表示します</span></p>
 
@@ -677,7 +681,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="midashi">閲覧中のスレッド</p>
 
 		<p class="title">表示順</p>
-		<p class="explain">更新日時順に並んでいます</p>
+		<p class="explain">タブに追加した順に並んでいます（新しいものが上、50件まで）</p>
 
 		<p class="title">右にスワイプ</p>
 		<p class="explain">スレッドを削除します</p>
@@ -691,7 +695,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<hr />
 
 		<p class="title">お気に入り</p>
-		<p class="explain">削除から保護します</p>
+		<p class="explain">このメニューの削除から保護します（「お気に入りを保護する」にチェックがある時）。右スワイプの削除も防ぐ時は「スレを保護」を使います</p>
 
 		<p class="title">削除する</p>
 		<p class="explain">選択したスレッドを削除します</p>
@@ -702,11 +706,11 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="title">他のスレを全て削除する</p>
 		<p class="explain">選択したスレッド以外を削除します</p>
 
-		<p class="title">落ちたスレを削除</p>
-		<p class="explain">落ちたスレッドだけ削除します</p>
+		<p class="title">落ちたスレを削除する</p>
+		<p class="explain">スレッドが落ちているかを確認して、落ちたスレッドだけ削除します</p>
 
 		<p class="title">全て削除する</p>
-		<p class="explain">全ての履歴を削除します</p>
+		<p class="explain">一覧のスレッドを全て削除します（お気に入りと保護したスレは残せます。標準では履歴は消えません）</p>
 
 		<p class="midashi">履歴</p>
 
@@ -715,11 +719,11 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 
 		<p class="midashi">巡回結果</p>
 
-		<p class="title">導入方法</p>
-		<p class="explain">標準はアプリ内巡回です。Androidのみ、任意で外部にじろぐの結果表示に切り替えられます。</p>
+		<p class="title">結果の種類</p>
+		<p class="explain">標準はアプリ内巡回です。巡回管理で、任意で外部アプリ「にじろぐ」の結果表示に切り替えられます。</p>
 
 		<p class="title">操作</p>
-		<p class="explain">閲覧中のスレッドと同じです</p>
+		<p class="explain">タッチで開き、右にスワイプで削除します。ロングタッチで「削除する」「全て削除する」「巡回管理」を選べます</p>
 
 	</div>
 
@@ -754,113 +758,16 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 
 		<p class="title">仕様</p>
 
-		<p class="explain">本来のHTMLからタグを削除したり内容をコンパクトにした解析済みのデータを取得します<br />サーバーが事前に取得したデータなので実際のスレッドと少しだけ遅延があります<br />※遅延の間隔は日々変更されます</p>
+		<p class="explain">サーバーが事前に取得したスレッドのページを取得します<br />その為、実際のスレッドと少しだけ遅延があります<br />取得した内容がカタログのレス数より少ない時は、元のサイトも確認します</p>
 
 		<p class="title">過去ログ検索</p>
-		<p class="explain">読む前に落ちてしまったカタログ上のスレッドや目を離した隙に落ちてしまったスレッドの続きを後から取得して読む事が可能です<br />ただし落ちたスレッドの過去ログは短い期間しか保持しません<br />あいもげの板では、あいもげの過去ログと、今あるスレッドのレス（100件まで）を探します。今あるスレッドが先に並び、押すとスレッドの先頭から開きます</p>
+		<p class="explain">読む前に落ちてしまったカタログ上のスレッドや目を離した隙に落ちてしまったスレッドの続きを後から取得して読む事が可能です<br />ただし落ちたスレッドの過去ログは短い期間しか保持しません<br />あいもげの板では、あいもげの過去ログと、今あるスレッドのレス（100件まで）を探します。今あるスレッドが先に並び、押すとスレッドの先頭（タブにあるスレッドは前に読んだ所）から開きます</p>
 
 		<p class="title">注意点</p>
-		<p class="explain">サーバーが重い場合は通信部分で時間が掛かってしまう可能性があります<br />負荷軽減の為に大きな板のレスの多いスレッドのみ対応しています<br />※判定する閾値は日々変更されます<br /><br />これらの機能は予告無く仕様の変更または終了する場合がありますのでご了承下さい</p>
+		<p class="explain">サーバーが重い場合は通信部分で時間が掛かってしまう可能性があります<br />負荷軽減の為に、may/b・img/b・jun/jun・dec/bの500レス以上のスレッドのみ対応しています<br /><br />これらの機能は予告無く仕様の変更または終了する場合がありますのでご了承下さい</p>
 
 	</div>
 
-
-	<label for="setting" class="index">設定画面</label>
-	<input type="checkbox" id="setting" class="on-off" />
-	<div class="explain">
-
-		<p class="midashi">デザイン</p>
-
-		<p class="title">カラーテーマ</p>
-		<p class="explain">見た目を変更します</p>
-
-		<p class="title">ナビゲーションバー背景色</p>
-		<p class="explain">カラーテーマを適用します</p>
-
-
-		<p class="title">ローディング</p>
-		<p class="explain">アイコンを変更します</p>
-
-		<p class="title">カスタムフォント</p>
-		<p class="explain">フォントを変更します<br />ttfまたはotf形式に対応しています</p>
-
-		<hr />
-
-		<p class="midashi">コントロール</p>
-
-		<p class="title">ボリュームキー</p>
-		<p class="explain">スクロールなどに利用する事ができます</p>
-
-		<p class="title">カタログのロングタップ</p>
-		<p class="explain">任意の動作または選択メニューを表示します</p>
-
-		<p class="title">レスをタッチしてドロワー</p>
-		<p class="explain">手早くドロワーを表示する事ができます</p>
-
-		<p class="title">スレッドを閉じたら前画面に戻る</p>
-		<p class="explain">タブを更新せずに前の画面に戻ります</p>
-
-		<p class="title">タブ一覧のロングタップ</p>
-		<p class="explain">任意の動作または選択メニューを表示します</p>
-
-		<p class="title">送信時の確認</p>
-		<p class="explain">確認ダイアログを表示します</p>
-
-		<p class="title">下にスワイプして閉じる</p>
-		<p class="explain">画像ビューアを終了します</p>
-
-		<hr />
-
-		<p class="midashi">ストレージ</p>
-
-		<p class="title">ダウンロード・一時ファイル</p>
-		<p class="explain">スレッドや画像の保存先を指定します<br />手書き画像やリサイズ画像にも利用します</p>
-
-		<p class="title">ファイル操作を無効にする</p>
-		<p class="explain">保存先の存在確認や重複の確認<br />ファイル移動をスキップして<br />単純なダウンロードを行います</p>
-
-		<p class="title">画像キャッシュ上限</p>
-		<p class="explain">指定サイズを超えたら終了時にクリアーします</p>
-
-		<p class="title">画像キャッシュクリア</p>
-		<p class="explain">キャッシュを削除します</p>
-
-		<p class="title">スレッドキャッシュ上限</p>
-		<p class="explain">指定サイズを超えたら終了時にクリアーします</p>
-
-		<p class="title">スレッドキャッシュクリア</p>
-		<p class="explain">キャッシュを削除します</p>
-
-		<p class="title">その他のクリア</p>
-		<p class="explain">一時ファイル等を削除します</p>
-
-		<hr />
-
-		<p class="midashi">バックアップ</p>
-
-		<p class="title">基本的な設定</p>
-		<p class="explain">カスタマイズ、板一覧、ツールバーを取り扱います</p>
-
-		<p class="title">監視･ＮＧワード</p>
-		<p class="explain">各種キーワードを取り扱います<br />登録数が多いほど復元に時間が掛かります</p>
-
-		<hr />
-
-		<p class="midashi">その他</p>
-
-		<p class="title">更新情報</p>
-		<p class="explain">これまでのアップデートを表示します</p>
-
-		<p class="title">ライセンス</p>
-		<p class="explain">利用中のライブラリを表示します</p>
-
-		<p class="title">Twitter</p>
-		<p class="explain">開発者のTwitterを表示します</p>
-
-		<p class="title">バージョン</p>
-		<p class="explain">現在のアプリ情報を表示します</p>
-
-	</div>
 
 	<label for="question" class="index">よくある質問</label>
 	<input type="checkbox" id="question" class="on-off" />
@@ -870,7 +777,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">プライバシーモードが有効になっています<br />メニューからプライバシーを選択して下さい</p>
 
 		<p class="title">新着レスが直ぐに取得できない</p>
-		<p class="explain">サーバー機能を有効にしている場合はキャッシュされたデータを表示しています<br />読み上げ機能や回転の速いスレをリアルタイムで閲覧したい場合は無効にして下さい</p>
+		<p class="explain">「通信の軽量化」をONにしている場合は、サーバーにキャッシュされたデータを表示することがあります<br />回転の速いスレをリアルタイムで閲覧したい場合はOFFにして下さい（読み上げ中の更新は元のサイトから取得します）</p>
 
 	</div>
 

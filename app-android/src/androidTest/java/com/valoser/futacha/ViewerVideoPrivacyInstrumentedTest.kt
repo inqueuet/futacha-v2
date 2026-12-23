@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.graphics.Bitmap
@@ -75,8 +74,9 @@ class ViewerVideoPrivacyInstrumentedTest {
                             playVideoInApp = true, onClose = {})
                     } else FtutterTheme(null, FtutterBrightness.LIGHT) {
                         FtutterViewerScreen(listOf(post), 0, FtutterMediaSettings(showStrip = false), legacyAlpha.value,
-                            FtutterMediaSaveTools("fixture", {}, {}, { _, _ -> FtutterBatchSaveResult(0, 0) }, false), emptyList(), { emptyList() },
-                            onToggleStrip = {}, onSearch = {}, onOpenBrowser = {}, onBackToPost = {}, onClose = {})
+                            FtutterMediaSaveTools("fixture", {}, {}, { _, _, _ -> FtutterBatchSaveResult(0, emptyList()) }, false), emptyList(),
+                            FtutterHiddenIds(emptySet(), emptySet()), FtutterDesignSettings(), { emptyList() },
+                            onToggleStrip = {}, onSearch = {}, onOpenBrowser = {}, onBackToPost = {}, onClose = {}, onSaveNotice = {})
                     }
                 }
             }

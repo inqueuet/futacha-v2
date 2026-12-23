@@ -25,10 +25,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A send fixes what it took from the form. While it is in flight that text stays the stored draft, marked as being sent
- * (it may not go through, and an end of the app before the send ended lost it: the draft used to go when the send
- * began); a start after such an end says the post may have gone. What is written in the form after the send began is a
- * draft of its own and is kept.
+ * A send fixes what it took from the form. While it is in flight that text stays the stored draft (it may not go
+ * through, and an end of the app before the send ended lost it: the draft used to go when the send began). The record
+ * of the send is FutachaSendRecordTest's. What is written in the form after the send began is a draft of its own and is
+ * kept.
  */
 @RunWith(RobolectricTestRunner::class)
 class FutachaDraftSendAttemptTest {
@@ -56,22 +56,22 @@ class FutachaDraftSendAttemptTest {
             var fields by mutableStateOf(FutachaDraftFields())
             var sending by mutableStateOf<FutachaSendAttempt?>(null)
             var shown by mutableStateOf(true)
-            val form = FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { sending })
-            compose.setContent {
+            val form = FutachaDraftFormBinding(sendRecord = FutachaSendRecord(), read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { sending })
+            compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
                 if (shown) {
                     FutachaDraftPersistenceEffect(
                         store, fileSystem, FutachaDraftOwner.Reply(tabKey), enabled = true, form = form, onMessage = {}
                     )
                 }
-            }
+            }}
             // The restore reads the store off the main thread, which waitForIdle does not wait for.
             compose.waitUntil(5_000) { fields == sent }
-            runBlocking { FutachaDraftWriter.run { } }
+            runBlocking { FutachaDraftWriter.answer { } }
             assertEquals(sent, fields, "the stored draft was restored into the form")
             steps({ fields = it; compose.waitForIdle() }, { sending = it; compose.waitForIdle() })
             shown = false
             compose.waitForIdle()
-            runBlocking { FutachaDraftWriter.run { } }
+            runBlocking { FutachaDraftWriter.answer { } }
             return runBlocking { store.loadDraft(tabKey)?.comment }
         } finally {
             store.close()
@@ -83,61 +83,7 @@ class FutachaDraftSendAttemptTest {
         assertEquals(sent.comment, storedAfter { _, setSending -> setSending(FutachaSendAttempt(sent)) })
     }
 
-    /** The app ends with the send in flight: the next start keeps the text and says the post may have gone, once. */
-    @Test fun aStartAfterAnEndInFlightKeepsTheTextAndSaysItMayHaveGone() {
-        val directory = Files.createTempDirectory("futacha-draft-send-end").toFile()
-        val fileSystem = JvmFileSystem(directory)
-        val store = androidCompatibilityStore(fileSystem)
-        try {
-            runBlocking {
-                store.initialize()
-                store.upsertBoard(ClassicBoard(boardKey, "may/b", boardUrl, boardUrl, 0))
-                store.openTab(ClassicTab(tabKey, threadUrl, threadUrl, boardKey, "may/b", "1001", "スレ",
-                    insertedAtEpochMillis = 1L, contentUpdatedAtEpochMillis = 1L))
-            }
-            var fields by mutableStateOf(sent)
-            var sending by mutableStateOf<FutachaSendAttempt?>(null)
-            var screen by mutableStateOf(1)
-            val messages = mutableListOf<String>()
-            val form = FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { sending })
-            compose.setContent {
-                // A new screen (a start after the end) is a new composition of the effect.
-                if (screen != 0) androidx.compose.runtime.key(screen) {
-                    FutachaDraftPersistenceEffect(store, fileSystem, FutachaDraftOwner.Reply(tabKey), enabled = true, form = form, onMessage = { messages += it })
-                }
-            }
-            compose.waitForIdle()
-            runBlocking { FutachaDraftWriter.run { } }
-            sending = FutachaSendAttempt(sent)
-            compose.waitForIdle()
-            runBlocking { FutachaDraftWriter.run { } }
-            assertEquals(sent.comment, runBlocking { store.loadDraft(tabKey)?.comment }, "kept while in flight")
-            assertTrue(runBlocking { store.loadSharedData() }.containsKey(futachaSendInFlightKey(FutachaDraftOwner.Reply(tabKey))))
-            // The end: the screen goes with the send still in flight (nothing of the send ends); the next screen starts
-            // with an empty form and no send.
-            screen = 0
-            compose.waitForIdle()
-            runBlocking { FutachaDraftWriter.run { } }
-            assertEquals(sent.comment, runBlocking { store.loadDraft(tabKey)?.comment }, "kept when the screen went")
-            sending = null
-            fields = FutachaDraftFields()
-            screen = 2
-            // The stored draft is read in the writer's queue, off the main thread: let that read end before waiting.
-            compose.waitForIdle()
-            runBlocking { FutachaDraftWriter.run { } }
-            compose.waitForIdle()
-            compose.waitUntil(5_000) { fields == sent }
-            runBlocking { FutachaDraftWriter.run { } }
-            compose.waitForIdle()
-            assertEquals(listOf(FUTACHA_DRAFT_SEND_UNKNOWN_NOTICE), messages)
-            assertFalse(runBlocking { store.loadSharedData() }.containsKey(futachaSendInFlightKey(FutachaDraftOwner.Reply(tabKey))), "told once")
-        } finally {
-            store.close()
-            directory.deleteRecursively()
-        }
-    }
-
-    @Test fun aSendThatWentThroughTakesTheDraftAndItsMark() {
+    @Test fun aSendThatWentThroughTakesTheDraft() {
         assertNull(storedAfter { setFields, setSending ->
             setSending(FutachaSendAttempt(sent))
             setFields(FutachaDraftFields()) // the form cleared by the success
@@ -167,14 +113,14 @@ class FutachaDraftSendAttemptTest {
             }
             var fields by mutableStateOf(sent)
             var sending by mutableStateOf<FutachaSendAttempt?>(null)
-            val form = FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { sending })
-            compose.setContent {
+            val form = FutachaDraftFormBinding(sendRecord = FutachaSendRecord(), read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { sending })
+            compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
                 FutachaDraftPersistenceEffect(store, fileSystem, FutachaDraftOwner.Reply(tabKey), enabled = true, form = form, onMessage = {})
-            }
+            }}
             compose.waitForIdle()
             // The stored draft is read in the writer's queue, off the main thread: the clock below must not move before
             // that read ends (the wait for the delayed write starts only then, and a slow store missed it).
-            runBlocking { FutachaDraftWriter.run { } }
+            runBlocking { FutachaDraftWriter.answer { } }
             compose.waitForIdle()
             sending = FutachaSendAttempt(sent)
             compose.waitForIdle()
@@ -182,7 +128,7 @@ class FutachaDraftSendAttemptTest {
             compose.waitForIdle()
             compose.mainClock.advanceTimeBy(FUTACHA_DRAFT_DEBOUNCE_MILLIS + 500L)
             compose.waitForIdle()
-            runBlocking { FutachaDraftWriter.run { } }
+            runBlocking { FutachaDraftWriter.answer { } }
             assertEquals("送る本文\n追記", runBlocking { store.loadDraft(tabKey)?.comment })
         } finally {
             store.close()

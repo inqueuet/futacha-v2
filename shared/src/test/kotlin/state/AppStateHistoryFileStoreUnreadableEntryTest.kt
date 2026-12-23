@@ -85,6 +85,31 @@ class AppStateHistoryFileStoreUnreadableEntryTest {
         assertEquals(all.map { it.threadId }.toSet(), roomy.readHistorySnapshot { null }.map { it.threadId }.toSet())
     }
 
+    /** A file that was read but does not decode (cut, other content), or is over the limit, is the only copy: it stays as it is. */
+    @Test
+    fun anEntryThatDoesNotDecodeStaysAsItIsAcrossLaterWrites() = runBlocking {
+        val whole = json.encodeToString(ThreadHistoryEntry.serializer(), entry("b"))
+        for (damaged in listOf(whole.dropLast(1), whole.take(1), "", "[]", "null", " ".repeat(2 * 1024 * 1024 + 1))) {
+            val files = FlakyReadFileSystem()
+            AppStateHistoryFileStore(files, json, "first").persistHistorySnapshot(listOf(entry("a"), entry("b"), entry("c")))
+            val bPath = pathOfEntry(files, "b")
+            files.delegate.writeString(bPath, damaged).getOrThrow()
+
+            val second = AppStateHistoryFileStore(files, json, "second")
+            assertEquals(listOf("a", "c"), second.readHistorySnapshot { null }.map { it.threadId })
+            second.persistHistorySnapshot(listOf(entry("d"), entry("a")))
+            val third = AppStateHistoryFileStore(files, json, "third")
+            assertEquals(listOf("d", "a"), third.readHistorySnapshot { null }.map { it.threadId })
+            third.persistHistorySnapshot(listOf(entry("a")))
+            val kept = files.delegate.readString(bPath).getOrNull()
+            assertEquals(damaged, kept, "damaged as ${damaged.take(20)} (${damaged.length})")
+
+            // Opened again, the thread writes its own file anew.
+            third.persistHistorySnapshot(listOf(entry("b"), entry("a")))
+            assertEquals(listOf("b", "a"), AppStateHistoryFileStore(files, json, "fourth").readHistorySnapshot { null }.map { it.threadId })
+        }
+    }
+
     @Test
     fun aMissingEntryFileIsStillDroppedAndAClearStillDeletesEverything() = runBlocking {
         val files = FlakyReadFileSystem()

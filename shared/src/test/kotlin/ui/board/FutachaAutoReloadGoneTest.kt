@@ -13,6 +13,7 @@ import com.valoser.futacha.shared.ui.board.thread.ThreadUiState
 /** C5: the auto-scroll reload of a dead thread whose archive was not found. */
 class FutachaAutoReloadGoneTest {
     private fun state(label: String) = ThreadUiState.Success(
+        isRestoredSnapshot = false,
         ThreadPage(threadId = "1", boardTitle = label, expiresAtLabel = null, deletedNotice = null, posts = emptyList())
     )
 

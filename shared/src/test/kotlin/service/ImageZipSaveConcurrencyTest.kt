@@ -37,7 +37,7 @@ class ImageZipSaveConcurrencyTest {
         val urls = (0 until 10).map { "https://may.2chan.net/b/src/m$it.jpg" }
 
         val saved = ImageZipSaveService(client.http, fileSystem).save(
-            mediaUrls = urls, boardId = "b", threadId = "1", baseDirectory = "manual"
+            mediaUrls = urls, boardId = "b", threadId = "1", baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         assertEquals(10, saved.savedItems)
@@ -66,7 +66,7 @@ class ImageZipSaveConcurrencyTest {
         }
         val urls = (0 until 6).map { "https://may.2chan.net/b/src/m$it.jpg" }
         val saved = ImageZipSaveService(client.http, InMemoryFileSystem()).save(
-            mediaUrls = urls, boardId = "b", threadId = "2", baseDirectory = "manual"
+            mediaUrls = urls, boardId = "b", threadId = "2", baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
         assertEquals(4, saved.savedItems)
         assertEquals(listOf(urls[1], urls[4]), saved.failedUrls)

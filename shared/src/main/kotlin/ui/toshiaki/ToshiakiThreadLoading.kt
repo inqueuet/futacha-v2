@@ -7,6 +7,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.classic.TabReplyCount
 import com.valoser.futacha.shared.classic.ThreadSnapshotSave
 import com.valoser.futacha.shared.classic.TabUpdate
@@ -72,7 +75,7 @@ private suspend fun toshiakiInferThreadTitle(
         .takeIf { it.isNotEmpty() && !toshiakiIsCatalogTitlePlaceholder(tab, it, posts) }
     val opFirstLine = posts.firstOrNull()
         ?.messageHtml
-        ?.toCompatPlainText()
+        ?.let { postBodyHtmlFor(it, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText() }
         ?.let { extractFirstUsableTitleLine(it, keepJoiners = true) }
     catalogTitle ?: opFirstLine ?: existingTitle
 }
@@ -80,6 +83,7 @@ private suspend fun toshiakiInferThreadTitle(
 internal suspend fun loadToshiakiThreadLocked(
     manual: Boolean, refreshOnActivation: Boolean, bypassCache: Boolean,
     archiveBaseUrl: String?,
+    lasting: com.valoser.futacha.shared.ui.LastingWork,
     boardDefaultTextRef: StateRef<ClassicBoardDefaultText>,
     opening: ToshiakiThreadOpeningState,
     httpClient: FutachaHttp?,
@@ -119,29 +123,32 @@ internal suspend fun loadToshiakiThreadLocked(
                // Cache/archive responses do not have a catalog row to seed the
                // OP thumbnail. Persist the first post's media so tabs and history
                // do not stay transparent after opening a cached/dead thread.
+               var unstored = false
                if (tab.thumbnailUrl.isNullOrBlank()) {
-                   toshiakiSnapshotThumbnail(cached, tab.threadNo)?.let { thumbnail ->
-                       when (store.updateTabIfPresent(tab.key) { current ->
-                           current.takeIf { it.thumbnailUrl.isNullOrBlank() }?.copy(thumbnailUrl = thumbnail)
-                       }) {
-                           // The history keeps its own row whether the tab is open or was closed meanwhile.
-                           TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
-                       }
-                       store.upsertHistory(
-                           ClassicHistoryEntry(
-                               canonicalUrl = tab.canonicalUrl,
-                               originalUrl = tab.originalUrl,
-                               boardKey = tab.boardKey,
-                               boardName = tab.boardName,
-                               threadNo = tab.threadNo,
-                               title = tab.title,
-                               thumbnailUrl = thumbnail,
-                               replyCount = tab.replyCount,
-                               contentUpdatedAtEpochMillis = tab.contentUpdatedAtEpochMillis,
-                               scrollAnchor = tab.scrollAnchor,
-                               lastVisitedEpochMillis = askedAt
+                   unstored = !storedOrLogged(lasting, "the thread's thumbnail") {
+                       toshiakiSnapshotThumbnail(cached, tab.threadNo)?.let { thumbnail ->
+                           when (lasting.async { store.updateTabIfPresent(tab.key) { current ->
+                               current.takeIf { it.thumbnailUrl.isNullOrBlank() }?.copy(thumbnailUrl = thumbnail)
+                           } }.await()) {
+                               // The history keeps its own row whether the tab is open or was closed meanwhile.
+                               TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
+                           }
+                           store.upsertHistory(
+                               ClassicHistoryEntry(
+                                   canonicalUrl = tab.canonicalUrl,
+                                   originalUrl = tab.originalUrl,
+                                   boardKey = tab.boardKey,
+                                   boardName = tab.boardName,
+                                   threadNo = tab.threadNo,
+                                   title = tab.title,
+                                   thumbnailUrl = thumbnail,
+                                   replyCount = tab.replyCount,
+                                   contentUpdatedAtEpochMillis = tab.contentUpdatedAtEpochMillis,
+                                   scrollAnchor = tab.scrollAnchor,
+                                   lastVisitedEpochMillis = askedAt
+                               )
                            )
-                       )
+                       }
                    }
                }
                // A tab restored from a snapshot may still carry the direct-link
@@ -150,41 +157,44 @@ internal suspend fun loadToshiakiThreadLocked(
                // needed, otherwise a force-stop/relaunch keeps the wrong title
                // forever.
                if (cached != null && toshiakiIsCatalogTitlePlaceholder(tab, tab.title, cached.posts)) {
-                   val inferredTitle = toshiakiInferThreadTitle(tab, tab.title, cached.posts)
-                   if (inferredTitle != tab.title) {
-                       when (store.updateTabIfPresent(tab.key) { current -> current.copy(title = inferredTitle) }) {
-                           // The history keeps its own row whether the tab is open or was closed meanwhile.
-                           TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
-                       }
-                       store.upsertHistory(
-                           ClassicHistoryEntry(
-                               canonicalUrl = tab.canonicalUrl,
-                               originalUrl = tab.originalUrl,
-                               boardKey = tab.boardKey,
-                               boardName = tab.boardName,
-                               threadNo = tab.threadNo,
-                               title = inferredTitle,
-                               thumbnailUrl = tab.thumbnailUrl,
-                               replyCount = tab.replyCount,
-                               contentUpdatedAtEpochMillis = tab.contentUpdatedAtEpochMillis,
-                               scrollAnchor = tab.scrollAnchor,
-                               lastVisitedEpochMillis = askedAt
+                   unstored = !storedOrLogged(lasting, "the thread's title") {
+                       val inferredTitle = toshiakiInferThreadTitle(tab, tab.title, cached.posts)
+                       if (inferredTitle != tab.title) {
+                           when (lasting.async { store.updateTabIfPresent(tab.key) { current -> current.copy(title = inferredTitle) } }.await()) {
+                               // The history keeps its own row whether the tab is open or was closed meanwhile.
+                               TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
+                           }
+                           store.upsertHistory(
+                               ClassicHistoryEntry(
+                                   canonicalUrl = tab.canonicalUrl,
+                                   originalUrl = tab.originalUrl,
+                                   boardKey = tab.boardKey,
+                                   boardName = tab.boardName,
+                                   threadNo = tab.threadNo,
+                                   title = inferredTitle,
+                                   thumbnailUrl = tab.thumbnailUrl,
+                                   replyCount = tab.replyCount,
+                                   contentUpdatedAtEpochMillis = tab.contentUpdatedAtEpochMillis,
+                                   scrollAnchor = tab.scrollAnchor,
+                                   lastVisitedEpochMillis = askedAt
+                               )
                            )
-                       )
-                   }
+                       }
+                   } || unstored
                }
                // A cached body is shown immediately, but a tab activation still
                // needs one live request. Otherwise returning from another thread
                // (or from the post screen) leaves this tab at its old reply count.
                if (shouldFetchCompatThread(manual, refreshOnActivation, cached?.posts?.size ?: 0)) {
                    loadToshiakiThreadLive(
-                       manual = manual, bypassCache = bypassCache, archiveBaseUrl = archiveBaseUrl,
+                       manual = manual, bypassCache = bypassCache, archiveBaseUrl = archiveBaseUrl, lasting = lasting,
                        boardDefaultTextRef = boardDefaultTextRef, opening = opening, httpClient = httpClient,
                        latestOwnPostNos = latestOwnPostNos, onArchiveReportEnqueued = onArchiveReportEnqueued,
                        preferences = preferences, readAloud = readAloud, repository = repository, store = store,
                        tab = tab, cached = cached, previousSnapshot = previousSnapshot, askedAt = askedAt,
                    )
                }
+               if (unstored && error == null) error = TOSHIAKI_THREAD_NOT_STORED_MESSAGE
            } catch (cancelled: CancellationException) {
                throw cancelled
            } catch (failure: Throwable) {
@@ -200,12 +210,29 @@ internal suspend fun loadToshiakiThreadLocked(
        } 
 }
 
+internal const val TOSHIAKI_THREAD_NOT_STORED_MESSAGE = "スレッドを表示していますが、端末に保存できませんでした"
+
+/**
+ * Runs a store write of a load on [lasting], to its end also when the screen goes; false when it failed (logged). The load
+ * goes on: what was fetched is shown all the same.
+ */
+private suspend fun storedOrLogged(
+    lasting: com.valoser.futacha.shared.ui.LastingWork,
+    what: String,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen write: suspend () -> Unit,
+): Boolean = lasting.async {
+    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { write() }
+        .onFailure { Logger.e("CompatibilityThread", "Could not store $what", it) }
+        .isSuccess
+}.await()
+
 // The live request of a load (the cache server, the origin and the archive), in a function of its own: a coroutine's
 // body grows with each suspension and the variables it keeps, and one past 65,535 code units stops ART (the size
 // check of the built reference app holds every method well below it).
 private suspend fun loadToshiakiThreadLive(
     manual: Boolean, bypassCache: Boolean,
     archiveBaseUrl: String?,
+    lasting: com.valoser.futacha.shared.ui.LastingWork,
     boardDefaultTextRef: StateRef<ClassicBoardDefaultText>,
     opening: ToshiakiThreadOpeningState,
     httpClient: FutachaHttp?,
@@ -286,20 +313,26 @@ private suspend fun loadToshiakiThreadLive(
                                serverDropsRemovedPosts = canonicalizeSiteThreadUrl(tab.originalUrl)?.site == BoardSite.AIMOGE
                            )
                        }
+                       // The page came: it is shown whatever of it can be stored (a full disk, a thread longer than the store takes).
+                       var unstored = false
                        if (!loadedFromArchive) {
                            val learnedDefaultText = withContext(AppDispatchers.parsing) {
                                learnCompatBoardDefaultText(boardDefaultText, newSnapshot.posts)
                            }
                            if (learnedDefaultText != boardDefaultText) {
                                boardDefaultText = learnedDefaultText
-                               store.savePreference(
-                                   classicBoardDefaultSubjectPreferenceKey(tab.boardKey),
-                                   learnedDefaultText.defaultSubject
-                               )
-                               store.savePreference(
-                                   classicBoardDefaultNamePreferenceKey(tab.boardKey),
-                                   learnedDefaultText.defaultName
-                               )
+                               unstored = !storedOrLogged(lasting, "the board's default name and subject") {
+                                   lasting.async {
+                                       store.savePreference(
+                                           classicBoardDefaultSubjectPreferenceKey(tab.boardKey),
+                                           learnedDefaultText.defaultSubject
+                                       )
+                                       store.savePreference(
+                                           classicBoardDefaultNamePreferenceKey(tab.boardKey),
+                                           learnedDefaultText.defaultName
+                                       )
+                                   }.await()
+                               }
                            }
                        }
                        // A direct thread URL has no catalog item from which to
@@ -323,11 +356,16 @@ private suspend fun loadToshiakiThreadLive(
                        )
                        // The tab gets the replies counted from the page (2026-12-15: the save wrote the number of
                        // posts, one more, until the tab write below put it right).
-                       val saved = if (preserveLocalSnapshot) null
-                           else store.saveThreadSnapshot(newSnapshot, TabReplyCount.Counted(page.classicReplyCount()))
-                       val committedRevision = when (saved) {
+                       var saved: ThreadSnapshotSave? = null
+                       var bodyUnstored = false
+                       if (!preserveLocalSnapshot) {
+                           bodyUnstored = !storedOrLogged(lasting, "the thread's body") {
+                               saved = store.saveThreadSnapshot(newSnapshot, TabReplyCount.Counted(page.classicReplyCount()))
+                           }
+                       }
+                       val committedRevision = when (val outcome = saved) {
                            null -> null
-                           is ThreadSnapshotSave.Saved -> saved.revision
+                           is ThreadSnapshotSave.Saved -> outcome.revision
                            // A newer body is stored: it is read back below.
                            is ThreadSnapshotSave.Stale -> null
                        }
@@ -344,7 +382,7 @@ private suspend fun loadToshiakiThreadLive(
                            // before the thread changed. Never replace a fuller device copy
                            // with that shorter response.
                            visibleLocalSnapshot ?: newSnapshot
-                       } else if (committed) {
+                       } else if (committed || bodyUnstored) {
                            newSnapshot
                        } else {
                            // A slower request must not replace a newer committed revision.
@@ -377,55 +415,60 @@ private suspend fun loadToshiakiThreadLive(
                            // Applied to the stored tab, not the copy captured when this
                            // (up to 75 s) load started: a favourite toggled meanwhile must
                            // survive, and a tab closed meanwhile must stay closed.
-                           when (store.updateTabIfPresent(tab.key) { current ->
-                               current.copy(
-                                   title = resolvedThreadTitle,
-                                   thumbnailUrl = thumbnailUrl,
-                                   replyCount = replyCount,
-                                   checkedReplyCount = replyCount,
-                                   contentUpdatedAtEpochMillis = now,
-                                   // The revision the store kept (the same as now: the body's revision is its fetch time).
-                                   snapshotRevision = checkNotNull(committedRevision),
-                                   // An archive response can be valid even after
-                                   // the live board has returned 404/410. Keep
-                                   // that distinction for the tab and TTS poller.
-                                   isDead = primaryThreadGone,
-                                   isDeleted = if (loadedFromArchive) current.isDeleted else statusFlags.isDeleted,
-                                   isIsolated = if (loadedFromArchive) current.isIsolated else statusFlags.isIsolated,
-                                   isExploded = if (loadedFromArchive) current.isExploded else statusFlags.isAdminDeleted,
-                                   isOld = loadedFromArchive || archiveSupplemented
+                           unstored = !storedOrLogged(lasting, "the thread's tab and history") {
+                               when (lasting.async { store.updateTabIfPresent(tab.key) { current ->
+                                   current.copy(
+                                       title = resolvedThreadTitle,
+                                       thumbnailUrl = thumbnailUrl,
+                                       replyCount = replyCount,
+                                       checkedReplyCount = replyCount,
+                                       contentUpdatedAtEpochMillis = now,
+                                       // The revision the store kept (the same as now: the body's revision is its fetch time).
+                                       snapshotRevision = checkNotNull(committedRevision),
+                                       // An archive response can be valid even after
+                                       // the live board has returned 404/410. Keep
+                                       // that distinction for the tab and TTS poller.
+                                       isDead = primaryThreadGone,
+                                       isDeleted = if (loadedFromArchive) current.isDeleted else statusFlags.isDeleted,
+                                       isIsolated = if (loadedFromArchive) current.isIsolated else statusFlags.isIsolated,
+                                       isExploded = if (loadedFromArchive) current.isExploded else statusFlags.isAdminDeleted,
+                                       isOld = loadedFromArchive || archiveSupplemented
+                                   )
+                               } }.await()) {
+                                   // The history below keeps its own row whether the tab is open or was closed meanwhile.
+                                   TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
+                               }
+                               store.upsertHistory(
+                                   ClassicHistoryEntry(
+                                       canonicalUrl = tab.canonicalUrl,
+                                       originalUrl = tab.originalUrl,
+                                       boardKey = tab.boardKey,
+                                       boardName = tab.boardName,
+                                       threadNo = tab.threadNo,
+                                       title = resolvedThreadTitle,
+                                       thumbnailUrl = thumbnailUrl,
+                                       replyCount = replyCount,
+                                       contentUpdatedAtEpochMillis = now,
+                                       scrollAnchor = tab.scrollAnchor,
+                                       lastVisitedEpochMillis = askedAt
+                                   )
                                )
-                           }) {
-                               // The history below keeps its own row whether the tab is open or was closed meanwhile.
-                               TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
-                           }
-                           store.upsertHistory(
-                               ClassicHistoryEntry(
-                                   canonicalUrl = tab.canonicalUrl,
-                                   originalUrl = tab.originalUrl,
-                                   boardKey = tab.boardKey,
-                                   boardName = tab.boardName,
-                                   threadNo = tab.threadNo,
-                                   title = resolvedThreadTitle,
-                                   thumbnailUrl = thumbnailUrl,
-                                   replyCount = replyCount,
-                                   contentUpdatedAtEpochMillis = now,
-                                   scrollAnchor = tab.scrollAnchor,
-                                   lastVisitedEpochMillis = askedAt
-                               )
-                           )
+                           } || unstored
                        }
                        readAloudThreadGone = primaryThreadGone
                        // The switch is the store's, checked in the transaction that notes (not this load's copy of
                        // the settings, read before the fetch: turned off since, the thread was noted all the same).
-                       com.valoser.futacha.shared.ui.board.enqueueViewedThreadArchiveReport(
-                           store = store,
-                           threadUrl = tab.originalUrl,
-                           liveFetch = committed && !loadedFromArchive,
-                           nowEpochMillis = now,
-                           onEnqueued = onArchiveReportEnqueued,
-                       )
+                       val _ = storedOrLogged(lasting, "the archive report's note") {
+                           com.valoser.futacha.shared.ui.board.enqueueViewedThreadArchiveReport(
+                               store = store,
+                               threadUrl = tab.originalUrl,
+                               liveFetch = committed && !loadedFromArchive,
+                               nowEpochMillis = now,
+                               onEnqueued = onArchiveReportEnqueued,
+                           )
+                       }
                        error = when {
+                           bodyUnstored || unstored -> TOSHIAKI_THREAD_NOT_STORED_MESSAGE
                            primaryThreadGone -> "スレッドは落ちました（過去ログから表示中）"
                            preserveLocalSnapshot -> "端末キャッシュを優先表示（サーバー側の本文が途中まで）"
                            loadedFromCache -> "キャッシュサーバーから表示中"
@@ -439,9 +482,9 @@ private suspend fun loadToshiakiThreadLive(
                        val primaryFailure = (throwable as? ToshiakiThreadFetchException)?.primaryFailure
                        if (isCompatThreadGoneFailure(primaryFailure)) {
                            readAloudThreadGone = true
-                           when (store.updateTabIfPresent(tab.key) { current ->
+                           when (lasting.async { store.updateTabIfPresent(tab.key) { current ->
                                current.takeUnless(ClassicTab::isDead)?.copy(isDead = true)
-                           }) {
+                           } }.await()) {
                                // Marked, marked already, or closed meanwhile: nothing more to do for the tab.
                                TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
                            }

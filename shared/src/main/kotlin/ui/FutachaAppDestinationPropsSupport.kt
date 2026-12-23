@@ -19,7 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 
 internal data class FutachaSavedThreadsDestinationProps(
     val repository: SavedThreadRepository,
-    val onThreadClick: (SavedThread) -> Unit,
+    val onThreadClick: (SavedThread, String) -> Unit,
     val onBack: () -> Unit,
     val preferencesState: ScreenPreferencesState,
     /** The MHT files shown with the saved threads; null where files cannot be kept. */
@@ -48,7 +48,7 @@ internal data class FutachaDestinationAssemblyContext(
     val compatibilityStore: ClassicStore? = null,
     val navigationState: FutachaNavigationState,
     val shouldUseLightweightMode: Boolean,
-    val longRunningScope: CoroutineScope? = null
+    val longRunningScope: com.valoser.futacha.shared.ui.LastingWork? = null
 )
 
 internal data class FutachaBoardManagementDestinationProps(
@@ -113,7 +113,7 @@ internal fun buildFutachaDestinationAssemblyContext(
     navigationState: FutachaNavigationState,
     shouldUseLightweightMode: Boolean = false,
     compatibilityStore: ClassicStore? = null,
-    longRunningScope: CoroutineScope? = null
+    longRunningScope: com.valoser.futacha.shared.ui.LastingWork? = null
 ): FutachaDestinationAssemblyContext {
     return FutachaDestinationAssemblyContext(
         screenContract = screenBindings.screenContract,

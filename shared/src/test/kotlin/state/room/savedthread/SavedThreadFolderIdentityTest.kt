@@ -61,12 +61,13 @@ class SavedThreadFolderIdentityTest {
 
         val before = files.metadataReads
         process(files).purgeThreadStorage("2", "b").getOrThrow()
-        assertEquals(before, files.metadataReads, "nothing changed: no metadata.json is read again")
+        // The folder about to be deleted is looked at once more under its lock (a later save, another thread's); no other is.
+        assertEquals(before + 1, files.metadataReads, "nothing changed: only the metadata.json of the folder that goes is read")
         assertTrue(!files.delegate.exists("$base/${buildThreadStorageId("b", "2")}"))
 
         files.folder(buildThreadStorageId("b", "4"), metadata("4", title = "書き直した"))
         process(files).purgeThreadStorage("3", "b").getOrThrow()
-        assertEquals(before + 1, files.metadataReads, "only the metadata.json written since is read")
+        assertEquals(before + 3, files.metadataReads, "only the metadata.json written since, and the one of the folder that goes, are read")
         assertEquals(setOf(buildThreadStorageId("b", "3"), buildThreadStorageId("b", "4")), keptFolders().keys, "the folders that went left the table")
         assertTrue(files.delegate.exists("$base/${buildThreadStorageId("b", "4")}"))
     }

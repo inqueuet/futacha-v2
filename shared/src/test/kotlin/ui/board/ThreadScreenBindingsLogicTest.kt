@@ -21,6 +21,7 @@ import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.IMPORTED_HISTORY_DIRECTORY
 import com.valoser.futacha.shared.repository.SavedThreadRepository
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.service.SavedMediaFile
@@ -33,6 +34,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
@@ -154,8 +156,11 @@ import com.valoser.futacha.shared.ui.board.thread.ThreadSearchMatch
 import com.valoser.futacha.shared.ui.board.thread.buildThreadSettingsSheetCallbacks
 import com.valoser.futacha.shared.ui.board.thread.ThreadSingleMediaSaveRunResult
 import com.valoser.futacha.shared.ui.board.thread.ThreadSingleMediaSaveRunnerCallbacks
+import org.junit.Rule
 
 class ThreadScreenBindingsLogicTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun threadSettingsAndReadAloudCallbackBuilders_routeActionsAndControls() {
         var dismissed = false
@@ -286,8 +291,8 @@ class ThreadScreenBindingsLogicTest {
                 selectedFileManager = packageName to label
             },
             onClearPreferredFileManager = { clearedFileManager = true },
-            onThreadMenuEntriesChanged = { updatedThreadMenuEntries = it },
-            onCatalogNavEntriesChanged = { updatedCatalogNavEntries = it }
+            onThreadMenuEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> updatedThreadMenuEntries = entries; written(true) },
+            onCatalogNavEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> updatedCatalogNavEntries = entries; written(true) }
         )
 
         val globalSettingsCallbacks = buildThreadGlobalSettingsCallbacks(
@@ -307,8 +312,8 @@ class ThreadScreenBindingsLogicTest {
         globalSettingsCallbacks.onOpenCookieManager?.invoke()
         globalSettingsCallbacks.onFileManagerSelected?.invoke("pkg", "label")
         globalSettingsCallbacks.onClearPreferredFileManager?.invoke()
-        globalSettingsCallbacks.onThreadMenuEntriesChanged(threadMenuEntries)
-        globalSettingsCallbacks.onCatalogNavEntriesChanged(catalogNavEntries)
+        globalSettingsCallbacks.onThreadMenuEntriesChanged.write(threadMenuEntries) {}
+        globalSettingsCallbacks.onCatalogNavEntriesChanged.write(catalogNavEntries) {}
 
         assertTrue(backed)
         assertEquals(true, backgroundRefreshEnabled)
@@ -630,7 +635,7 @@ class ThreadScreenBindingsLogicTest {
         assertNotNull(bundle.manualSaveRepository)
         assertNotNull(bundle.legacyManualSaveRepository)
         assertEquals(listOf("b", null), bundle.offlineLookupContext.boardIdCandidates)
-        assertEquals(setOf("https://may.2chan.net/b"), bundle.offlineLookupContext.expectedBoardKeys)
+        assertEquals(setOf("may.2chan.net/b"), bundle.offlineLookupContext.expectedBoardKeys)
         assertEquals(AUTO_SAVE_DIRECTORY, bundle.offlineSources[0].baseDirectory)
         assertEquals(IMPORTED_HISTORY_DIRECTORY, bundle.offlineSources[1].baseDirectory)
         assertEquals("/tmp/futacha", bundle.offlineSources[2].baseDirectory)
@@ -688,6 +693,7 @@ class ThreadScreenBindingsLogicTest {
         )
 
         val bundle = buildThreadScreenAsyncBindingsBundle(
+            manualSaveCoroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             coroutineScope = this,
             repository = FakeBoardRepository(),
             history = emptyList(),
@@ -760,7 +766,7 @@ class ThreadScreenBindingsLogicTest {
                 )
             )
         )
-        val successState = ThreadUiState.Success(page)
+        val successState = ThreadUiState.Success(isRestoredSnapshot = false, page)
         val historyEntry = ThreadHistoryEntry(
             threadId = "123",
             boardId = "b",
@@ -848,10 +854,10 @@ class ThreadScreenBindingsLogicTest {
                 offlineFallbackTimeoutMillis = 1L
             ),
             loadRunnerCallbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unexpected by-url load") },
+                loadRemoteByUrl = { never("unexpected by-url load") },
                 loadRemoteByBoard = { _, _ -> ThreadPageContent(page = page) },
-                loadArchiveFallback = { error("unexpected archive fallback") },
-                loadOfflineFallback = { error("unexpected offline fallback") },
+                loadArchiveFallback = { never("unexpected archive fallback") },
+                loadOfflineFallback = { never("unexpected offline fallback") },
                 loadLocalStalePage = { null }
             ),
             history = emptyList(),
@@ -970,12 +976,12 @@ class ThreadScreenBindingsLogicTest {
                 localStaleLoadTimeoutMillis = 100L
             ),
             loadRunnerCallbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unexpected by-url load") },
+                loadRemoteByUrl = { never("unexpected by-url load") },
                 loadRemoteByBoard = { _, _ ->
                     ThreadPageContent(page = remotePage)
                 },
-                loadArchiveFallback = { error("unexpected archive fallback") },
-                loadOfflineFallback = { error("unexpected offline fallback") },
+                loadArchiveFallback = { never("unexpected archive fallback") },
+                loadOfflineFallback = { never("unexpected offline fallback") },
                 loadLocalStalePage = { localPage },
                 supplementRemote = { result ->
                     supplementStarted.complete(Unit)
@@ -1005,8 +1011,8 @@ class ThreadScreenBindingsLogicTest {
                 currentUiState = { uiState }
             ),
             uiCallbacks = ThreadScreenLoadUiCallbacks(
-                onManualRefreshSuccess = { _, _, _ -> error("unexpected manual refresh") },
-                onManualRefreshFailure = { error("unexpected manual refresh failure") },
+                onManualRefreshSuccess = { _, _, _ -> never("unexpected manual refresh") },
+                onManualRefreshFailure = { never("unexpected manual refresh failure") },
                 onInitialLoadSuccess = { outcome ->
                     outcome.uiState?.let {
                         uiState = it
@@ -1047,7 +1053,7 @@ class ThreadScreenBindingsLogicTest {
         fun page(vararg ids: String) = ThreadPage(threadId = "123", boardTitle = "board",
             expiresAtLabel = null, deletedNotice = null, posts = ids.map(::post))
         // "2" came from an archive supplement; the fresh server page lacks it.
-        var uiState: ThreadUiState = ThreadUiState.Success(page("1", "2", "3"))
+        var uiState: ThreadUiState = ThreadUiState.Success(isRestoredSnapshot = false, page("1", "2", "3"))
         var refreshThreadJob: Job? = null
         val shownPostIds = mutableListOf<List<String>>()
         var supplementCalls = 0
@@ -1058,10 +1064,10 @@ class ThreadScreenBindingsLogicTest {
                 allowOfflineFallback = true, archiveFallbackTimeoutMillis = 1L, offlineFallbackTimeoutMillis = 1L
             ),
             loadRunnerCallbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unexpected by-url load") },
+                loadRemoteByUrl = { never("unexpected by-url load") },
                 loadRemoteByBoard = { _, _ -> ThreadPageContent(page = page("1", "3", "4")) },
-                loadArchiveFallback = { error("unexpected archive fallback") },
-                loadOfflineFallback = { error("unexpected offline fallback") },
+                loadArchiveFallback = { never("unexpected archive fallback") },
+                loadOfflineFallback = { never("unexpected offline fallback") },
                 supplementRemote = { result ->
                     supplementCalls++
                     result.copy(page = page("1", "2", "3", "4"))
@@ -1090,14 +1096,14 @@ class ThreadScreenBindingsLogicTest {
                         shownPostIds += it.page.posts.map(Post::id)
                     }
                 },
-                onManualRefreshFailure = { error("unexpected manual refresh failure") },
+                onManualRefreshFailure = { never("unexpected manual refresh failure") },
                 onInitialLoadSuccess = { outcome ->
                     (outcome.uiState as? ThreadUiState.Success)?.let {
                         uiState = it
                         shownPostIds += it.page.posts.map(Post::id)
                     }
                 },
-                onInitialLoadFailure = { error("unexpected initial load failure") }
+                onInitialLoadFailure = { never("unexpected initial load failure") }
             )
         )
 
@@ -1180,7 +1186,7 @@ class ThreadScreenBindingsLogicTest {
                 buildSaveRuntime = { _, _ ->
                     buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
                 },
-                performAutoSave = { config, _, onInitialSavedThread ->
+                performAutoSave = { config, _, onInitialSavedThread, _ ->
                     autoSaveRunCount += 1
                     assertEquals("123", config.threadId)
                     onInitialSavedThread(savedThread.copy(status = SaveStatus.DOWNLOADING))
@@ -1213,6 +1219,103 @@ class ThreadScreenBindingsLogicTest {
 
         assertEquals(1, autoSaveRunCount)
         assertEquals(listOf(savedThread), indexedThreads)
+    }
+
+    @Test
+    fun threadScreenExecutionBindingsSupport_anAutoSaveCancelledAfterItsRecordIsIndexed() = runBlocking {
+        val reached = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val fileSystem = InMemoryFileSystem()
+        val autoSaveRepository = SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+        val savedThread = SavedThread(
+            threadId = "123",
+            boardId = "test",
+            boardName = "Test",
+            title = "title",
+            storageId = "storage",
+            thumbnailPath = null,
+            savedAt = 100L,
+            postCount = 1,
+            imageCount = 0,
+            videoCount = 0,
+            totalSize = 10L,
+            status = com.valoser.futacha.shared.model.SaveStatus.COMPLETED
+        )
+        var autoSaveJob: Job? = null
+        var lastAutoSaveTimestamp = 0L
+        var lastAutoSavePosts: String? = null
+        var nowMillis = 100_000L
+        var autoSaveRunCount = 0
+        val indexedThreads = mutableListOf<SavedThread>()
+        val page = ThreadPage(
+            threadId = "123",
+            boardTitle = "board",
+            expiresAtLabel = null,
+            deletedNotice = null,
+            posts = listOf(
+                Post(
+                    id = "1",
+                    author = null,
+                    subject = "subject",
+                    timestamp = "now",
+                    messageHtml = "body",
+                    imageUrl = null,
+                    thumbnailUrl = null
+                )
+            )
+        )
+        val bindings = buildThreadScreenAutoSaveBindings(
+            coroutineScope = this,
+            minIntervalMillis = AUTO_SAVE_INTERVAL_MS,
+            stateBindings = ThreadScreenAutoSaveStateBindings(
+                currentAutoSaveJob = { autoSaveJob },
+                setAutoSaveJob = { autoSaveJob = it },
+                currentLastAutoSaveTimestampMillis = { lastAutoSaveTimestamp },
+                setLastAutoSaveTimestampMillis = { lastAutoSaveTimestamp = it },
+                currentLastAutoSavePosts = { lastAutoSavePosts },
+                setLastAutoSavePosts = { lastAutoSavePosts = it },
+                currentIsShowingOfflineCopy = { false }
+            ),
+            dependencies = ThreadScreenAutoSaveDependencies(
+                autoSaveRepository = autoSaveRepository,
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
+                fileSystem = fileSystem,
+                threadId = "123",
+                threadTitle = "title",
+                board = BoardSummary(
+                    id = "test",
+                    name = "Test",
+                    category = "cat",
+                    url = "https://example.com/test",
+                    description = "desc"
+                ),
+                effectiveBoardUrl = "https://example.com/test",
+                currentTimeMillis = { nowMillis },
+                buildSaveRuntime = { _, _ ->
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
+                },
+                performAutoSave = { _, _, _, whenWritten ->
+                    autoSaveRunCount += 1
+                    // The record of the thread's folder is written; the screen is left before the save returns.
+                    whenWritten(savedThread)
+                    reached.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                },
+                indexSavedThread = { _, indexedThread, failureMessage ->
+                    indexedThread?.let(indexedThreads::add)
+                    assertEquals(buildThreadAutoSaveIndexFailureMessage("123"), failureMessage)
+                    Result.success(Unit)
+                }
+            )
+        )
+
+        bindings.startAutoSave(page)
+        reached.await()
+        autoSaveJob?.cancel()
+        autoSaveJob?.join()
+
+        assertEquals(1, autoSaveRunCount)
+        assertEquals(listOf(savedThread), indexedThreads, "indexed once, after the cancel")
+        assertNull(autoSaveJob)
     }
 
     @Test
@@ -1271,7 +1374,7 @@ class ThreadScreenBindingsLogicTest {
                     fingerprintCalls += 1
                     buildThreadAutoSavePostsFingerprint(it)
                 },
-                performAutoSave = { _, _, _ -> error("auto-save should not run while throttled") }
+                performAutoSave = { _, _, _, _ -> error("auto-save should not run while throttled") }
             )
         )
 
@@ -1326,7 +1429,8 @@ class ThreadScreenBindingsLogicTest {
                 }
             ),
             dependencies = ThreadScreenReadAloudDependencies(
-                currentSegments = { segments }
+                currentSegments = { segments },
+                mayBeRead = { true }
             )
         )
 
@@ -1401,6 +1505,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             dependencies = ThreadScreenReadAloudDependencies(
                 currentSegments = { segments },
+                mayBeRead = { true },
                 runSession = { startIndex, activeSegments, _, _, callbacks ->
                     runCount += 1
                     callbacks.onSegmentStart(activeSegments[startIndex], startIndex)
@@ -1462,7 +1567,7 @@ class ThreadScreenBindingsLogicTest {
         val indexedThreads = mutableListOf<SavedThread>()
         var appliedErrorState: ThreadManualSaveErrorState? = null
         val bindings = buildThreadScreenManualSaveBindings(
-            coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             stateBindings = ThreadScreenManualSaveStateBindings(
                 currentManualSaveJob = { manualSaveJob },
                 setManualSaveJob = { manualSaveJob = it },
@@ -1472,6 +1577,7 @@ class ThreadScreenBindingsLogicTest {
                 setSaveProgress = { saveProgress = it },
                 currentUiState = {
                     ThreadUiState.Success(
+                        isRestoredSnapshot = false,
                         ThreadPage(
                             threadId = "123",
                             boardTitle = "board",
@@ -1514,7 +1620,7 @@ class ThreadScreenBindingsLogicTest {
                 buildSaveRuntime = { _, _ ->
                     buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
                 },
-                performManualSave = { config, _ ->
+                performManualSave = { config, _, _ ->
                     assertEquals("123", config.threadId)
                     ThreadManualSaveRunResult.Success(savedThread)
                 },
@@ -1542,7 +1648,14 @@ class ThreadScreenBindingsLogicTest {
     }
 
     @Test
-    fun threadScreenExecutionBindingsSupport_warnsWhenManualSaveIndexingFails() = runBlocking {
+    fun aManualSaveWhileAnotherSaveRunsIsAPlainNotice() = runBlocking {
+        val otherStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseOther = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val other = this.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            com.valoser.futacha.shared.service.runExclusiveUserThreadSave { otherStarted.complete(Unit); releaseOther.await() }
+        }
+        otherStarted.await()
+        var saves = 0
         val fileSystem = InMemoryFileSystem()
         val savedThread = SavedThread(
             threadId = "123",
@@ -1556,23 +1669,26 @@ class ThreadScreenBindingsLogicTest {
             imageCount = 0,
             videoCount = 0,
             totalSize = 10L,
-            status = SaveStatus.COMPLETED
+            status = com.valoser.futacha.shared.model.SaveStatus.COMPLETED
         )
         var manualSaveJob: Job? = null
         var isManualSaveInProgress = false
+        var saveProgress: com.valoser.futacha.shared.model.SaveProgress? = null
         val shownMessages = mutableListOf<String>()
-
+        val indexedThreads = mutableListOf<SavedThread>()
+        var appliedErrorState: ThreadManualSaveErrorState? = null
         val bindings = buildThreadScreenManualSaveBindings(
-            coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             stateBindings = ThreadScreenManualSaveStateBindings(
                 currentManualSaveJob = { manualSaveJob },
                 setManualSaveJob = { manualSaveJob = it },
                 setIsManualSaveInProgress = { isManualSaveInProgress = it },
                 currentIsManualSaveInProgress = { isManualSaveInProgress },
                 currentIsSingleMediaSaveInProgress = { false },
-                setSaveProgress = { },
+                setSaveProgress = { saveProgress = it },
                 currentUiState = {
                     ThreadUiState.Success(
+                        isRestoredSnapshot = false,
                         ThreadPage(
                             threadId = "123",
                             boardTitle = "board",
@@ -1615,7 +1731,112 @@ class ThreadScreenBindingsLogicTest {
                 buildSaveRuntime = { _, _ ->
                     buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
                 },
-                performManualSave = { _, _ ->
+                performManualSave = { _, _, _ ->
+                    saves++
+                    ThreadManualSaveRunResult.Success(savedThread)
+                },
+                indexSavedThread = { _, indexedThread, failureMessage ->
+                    indexedThread?.let(indexedThreads::add)
+                    assertEquals(buildThreadManualSaveIndexFailureMessage("123"), failureMessage)
+                    Result.success(Unit)
+                }
+            ),
+            callbacks = ThreadScreenManualSaveCallbacks(
+                showMessage = { shownMessages += it },
+                applySaveErrorState = { appliedErrorState = it }
+            )
+        )
+
+        bindings.handleThreadSaveRequest()
+        manualSaveJob?.join()
+        releaseOther.complete(Unit)
+        other.await()
+
+        assertEquals(0, saves, "the save did not run")
+        assertFalse(isManualSaveInProgress)
+        assertNull(saveProgress)
+        assertNull(manualSaveJob)
+        assertNull(appliedErrorState, "not shown as an error")
+        assertEquals(emptyList<SavedThread>(), indexedThreads)
+        assertEquals(listOf("別の保存を実行中です"), shownMessages)
+    }
+
+    @Test
+    fun threadScreenExecutionBindingsSupport_warnsWhenManualSaveIndexingFails() = runBlocking {
+        val fileSystem = InMemoryFileSystem()
+        val savedThread = SavedThread(
+            threadId = "123",
+            boardId = "test",
+            boardName = "Test",
+            title = "title",
+            storageId = "storage",
+            thumbnailPath = null,
+            savedAt = 100L,
+            postCount = 1,
+            imageCount = 0,
+            videoCount = 0,
+            totalSize = 10L,
+            status = SaveStatus.COMPLETED
+        )
+        var manualSaveJob: Job? = null
+        var isManualSaveInProgress = false
+        val shownMessages = mutableListOf<String>()
+
+        val bindings = buildThreadScreenManualSaveBindings(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
+            stateBindings = ThreadScreenManualSaveStateBindings(
+                currentManualSaveJob = { manualSaveJob },
+                setManualSaveJob = { manualSaveJob = it },
+                setIsManualSaveInProgress = { isManualSaveInProgress = it },
+                currentIsManualSaveInProgress = { isManualSaveInProgress },
+                currentIsSingleMediaSaveInProgress = { false },
+                setSaveProgress = { },
+                currentUiState = {
+                    ThreadUiState.Success(
+                        isRestoredSnapshot = false,
+                        ThreadPage(
+                            threadId = "123",
+                            boardTitle = "board",
+                            expiresAtLabel = null,
+                            deletedNotice = null,
+                            posts = listOf(
+                                Post(
+                                    id = "1",
+                                    author = null,
+                                    subject = "subject",
+                                    timestamp = "now",
+                                    messageHtml = "body",
+                                    imageUrl = null,
+                                    thumbnailUrl = null
+                                )
+                            )
+                        )
+                    )
+                }
+            ),
+            dependencies = ThreadScreenManualSaveDependencies(
+                manualSaveRepository = SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
+                fileSystem = fileSystem,
+                threadId = "123",
+                threadTitle = "title",
+                board = BoardSummary(
+                    id = "test",
+                    name = "Test",
+                    category = "cat",
+                    url = "https://example.com/test",
+                    description = "desc"
+                ),
+                effectiveBoardUrl = "https://example.com/test",
+                manualSaveDirectory = "/manual",
+                manualSaveLocation = SaveLocation.Path("/manual"),
+                resolvedManualSaveDirectory = "/manual",
+                requiresManualLocationSelection = false,
+                shouldRequireManualSaveDirectoryChange = false,
+                buildSaveRuntime = { _, _ ->
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
+                },
+                performManualSave = { _, _, _ ->
                     ThreadManualSaveRunResult.Success(savedThread)
                 },
                 indexSavedThread = { _, _, _ ->
@@ -1624,7 +1845,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             callbacks = ThreadScreenManualSaveCallbacks(
                 showMessage = { shownMessages += it },
-                applySaveErrorState = { error("should not apply save error state on index failure") }
+                applySaveErrorState = { never("should not apply save error state on index failure") }
             )
         )
 
@@ -1635,6 +1856,118 @@ class ThreadScreenBindingsLogicTest {
             listOf("スレッドを保存しました\n保存先: /manual/storage\n" + buildThreadManualSaveIndexWarningMessage("/manual/storage")),
             shownMessages
         )
+    }
+
+    @Test
+    fun threadScreenExecutionBindingsSupport_aSaveCancelledAfterItsRecordIsIndexedAndSaysSaved() = runBlocking {
+        for (cancelAfterTheRecord in listOf(true, false)) {
+        val reached = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val indexed = mutableListOf<SavedThread>()
+        val fileSystem = InMemoryFileSystem()
+        val savedThread = SavedThread(
+            threadId = "123",
+            boardId = "test",
+            boardName = "Test",
+            title = "title",
+            storageId = "storage",
+            thumbnailPath = null,
+            savedAt = 100L,
+            postCount = 1,
+            imageCount = 0,
+            videoCount = 0,
+            totalSize = 10L,
+            status = SaveStatus.COMPLETED
+        )
+        var manualSaveJob: Job? = null
+        var isManualSaveInProgress = false
+        val shownMessages = mutableListOf<String>()
+
+        val bindings = buildThreadScreenManualSaveBindings(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
+            stateBindings = ThreadScreenManualSaveStateBindings(
+                currentManualSaveJob = { manualSaveJob },
+                setManualSaveJob = { manualSaveJob = it },
+                setIsManualSaveInProgress = { isManualSaveInProgress = it },
+                currentIsManualSaveInProgress = { isManualSaveInProgress },
+                currentIsSingleMediaSaveInProgress = { false },
+                setSaveProgress = { },
+                currentUiState = {
+                    ThreadUiState.Success(
+                        isRestoredSnapshot = false,
+                        ThreadPage(
+                            threadId = "123",
+                            boardTitle = "board",
+                            expiresAtLabel = null,
+                            deletedNotice = null,
+                            posts = listOf(
+                                Post(
+                                    id = "1",
+                                    author = null,
+                                    subject = "subject",
+                                    timestamp = "now",
+                                    messageHtml = "body",
+                                    imageUrl = null,
+                                    thumbnailUrl = null
+                                )
+                            )
+                        )
+                    )
+                }
+            ),
+            dependencies = ThreadScreenManualSaveDependencies(
+                manualSaveRepository = SavedThreadRepository(fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY),
+                httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
+                fileSystem = fileSystem,
+                threadId = "123",
+                threadTitle = "title",
+                board = BoardSummary(
+                    id = "test",
+                    name = "Test",
+                    category = "cat",
+                    url = "https://example.com/test",
+                    description = "desc"
+                ),
+                effectiveBoardUrl = "https://example.com/test",
+                manualSaveDirectory = "/manual",
+                manualSaveLocation = SaveLocation.Path("/manual"),
+                resolvedManualSaveDirectory = "/manual",
+                requiresManualLocationSelection = false,
+                shouldRequireManualSaveDirectoryChange = false,
+                buildSaveRuntime = { _, _ ->
+                    buildThreadSaveRuntime(ThreadSaveService(com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()), fileSystem), resolveIndexedAutoSave = { _, _ -> null })
+                },
+                performManualSave = { _, _, whenWritten ->
+                    // The save's record is written (or not yet), then the cancel comes before the save returns.
+                    if (cancelAfterTheRecord) whenWritten(savedThread)
+                    reached.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                },
+                indexSavedThread = { _, thread, _ ->
+                    thread?.let(indexed::add)
+                    Result.success(Unit)
+                }
+            ),
+            callbacks = ThreadScreenManualSaveCallbacks(
+                showMessage = { shownMessages += it },
+                applySaveErrorState = { error("a cancel is no error") }
+            )
+        )
+
+        bindings.handleThreadSaveRequest()
+        reached.await()
+        // The person presses the cancel button.
+        manualSaveJob?.cancel()
+        manualSaveJob?.join()
+
+        if (cancelAfterTheRecord) {
+            assertEquals(listOf(savedThread), indexed, "indexed once")
+            assertEquals(listOf("スレッドを保存しました\n保存先: /manual/storage"), shownMessages)
+        } else {
+            assertEquals(emptyList<SavedThread>(), indexed)
+            assertEquals(listOf("保存をキャンセルしました"), shownMessages)
+        }
+        assertFalse(isManualSaveInProgress)
+        }
     }
 
     @Test
@@ -1676,7 +2009,7 @@ class ThreadScreenBindingsLogicTest {
         val errorLogs = mutableListOf<String>()
         var successValue: String? = null
         val bindings = buildThreadScreenActionBindings(
-            coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             stateBindings = ThreadScreenActionStateBindings(
                 currentActionInProgress = { actionInProgress },
                 setActionInProgress = { actionInProgress = it },
@@ -1715,7 +2048,7 @@ class ThreadScreenBindingsLogicTest {
             successMessage = "ok",
             failurePrefix = "ng"
         ) {
-            error("should not launch while busy")
+            never("should not launch while busy")
         }
 
         assertEquals(1_000L, lastBusyNoticeAtMillis)
@@ -1729,7 +2062,7 @@ class ThreadScreenBindingsLogicTest {
         val shownMessages = mutableListOf<String>()
         var appliedErrorState: ThreadManualSaveErrorState? = null
         val bindings = buildThreadScreenSingleMediaSaveBindings(
-            coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             stateBindings = ThreadScreenSingleMediaSaveStateBindings(
                 currentSingleMediaSaveJob = { singleMediaSaveJob },
                 setSingleMediaSaveJob = { singleMediaSaveJob = it },
@@ -1739,7 +2072,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             dependencies = ThreadScreenSingleMediaSaveDependencies(
                 saveRunnerCallbacks = ThreadSingleMediaSaveRunnerCallbacks(
-                    saveMedia = { error("unused") }
+                    saveMedia = { never("unused") }
                 ),
                 boardId = "test",
                 threadId = "123",
@@ -1796,7 +2129,7 @@ class ThreadScreenBindingsLogicTest {
         val shownMessages = mutableListOf<String>()
         var appliedErrorState: ThreadManualSaveErrorState? = null
         val bindings = buildThreadScreenSingleMediaSaveBindings(
-            coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             stateBindings = ThreadScreenSingleMediaSaveStateBindings(
                 currentSingleMediaSaveJob = { singleMediaSaveJob },
                 setSingleMediaSaveJob = { singleMediaSaveJob = it },
@@ -1806,7 +2139,7 @@ class ThreadScreenBindingsLogicTest {
             ),
             dependencies = ThreadScreenSingleMediaSaveDependencies(
                 saveRunnerCallbacks = ThreadSingleMediaSaveRunnerCallbacks(
-                    saveMedia = { error("unused") }
+                    saveMedia = { never("unused") }
                 ),
                 boardId = "test",
                 threadId = "123",
@@ -1861,6 +2194,7 @@ class ThreadScreenBindingsLogicTest {
         val shownMessages = mutableListOf<String>()
 
         val bundle = buildThreadScreenSaveExecutionBindingsBundle(
+            manualSaveCoroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             coroutineScope = this,
             minIntervalMillis = AUTO_SAVE_INTERVAL_MS,
             autoSaveStateBindings = ThreadScreenAutoSaveStateBindings(
@@ -1971,6 +2305,7 @@ class ThreadScreenBindingsLogicTest {
         )
 
         val bundle = buildThreadScreenActionExecutionBindingsBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             coroutineScope = this,
             actionStateBindings = ThreadScreenActionStateBindings(
                 currentActionInProgress = { actionInProgress },
@@ -2004,7 +2339,8 @@ class ThreadScreenBindingsLogicTest {
                 cancelActiveReadAloud = {}
             ),
             readAloudDependencies = ThreadScreenReadAloudDependencies(
-                currentSegments = { emptyList() }
+                currentSegments = { emptyList() },
+                mayBeRead = { true }
             )
         )
 
@@ -2078,7 +2414,7 @@ class ThreadScreenBindingsLogicTest {
     }
 
     @Test
-    fun threadScreenOverlayActionBindingsSupport_handlesDeleteAndReplySubmit() = runBlocking {
+    fun threadScreenOverlayActionBindingsSupport_handlesDelete() = runBlocking {
         val targetPost = Post(
             id = "55",
             author = null,
@@ -2100,25 +2436,14 @@ class ThreadScreenBindingsLogicTest {
             ),
             quoteSelectionState = ThreadQuoteSelectionState(targetPost = targetPost)
         )
-        var replyState = ThreadReplyDialogState(
-            isVisible = true,
-            draft = ThreadReplyDraft(
-                name = "name",
-                email = "sage",
-                subject = "subject",
-                comment = "comment",
-                password = " 5678 "
-            )
-        )
         val shownMessages = mutableListOf<String>()
         val updatedDeleteKeys = mutableListOf<String>()
         val deleteConfigs = mutableListOf<ThreadDeleteByUserActionConfig>()
-        val replyConfigs = mutableListOf<ThreadReplyActionConfig>()
         var refreshCount = 0
         var actionInProgress = false
         var lastBusyNoticeAtMillis = 0L
         val actionBindings = buildThreadScreenActionBindings(
-            coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             stateBindings = ThreadScreenActionStateBindings(
                 currentActionInProgress = { actionInProgress },
                 setActionInProgress = { actionInProgress = it },
@@ -2140,15 +2465,8 @@ class ThreadScreenBindingsLogicTest {
                 currentPostOverlayState = { overlayState },
                 setPostOverlayState = { overlayState = it },
                 isSelfPost = { false },
-                replyDialogBinding = ThreadReplyDialogStateBinding(
-                    currentState = { replyState },
-                    setState = { replyState = it }
-                ),
                 effectiveBoardUrl = "https://example.com/test",
                 threadId = "123",
-                boardId = "board",
-                stateStore = null,
-                coroutineScope = this,
                 updateLastUsedDeleteKey = { updatedDeleteKeys += it },
                 showMessage = { shownMessages += it },
                 refreshThread = { refreshCount += 1 },
@@ -2156,10 +2474,6 @@ class ThreadScreenBindingsLogicTest {
                 threadDeleteByUserActionCallbacks = ThreadDeleteByUserActionCallbacks { config ->
                     deleteConfigs += config
                 },
-                threadReplyActionCallbacks = ThreadReplyActionCallbacks { config ->
-                    replyConfigs += config
-                    "999"
-                }
             )
         )
 
@@ -2170,27 +2484,21 @@ class ThreadScreenBindingsLogicTest {
         callbacks.onDeleteDialogConfirm(targetPost)
         yield()
         yield()
-        callbacks.onReplySubmit()
-        yield()
-        yield()
 
         assertFalse(overlayState.actionSheetState.isActionSheetVisible)
         assertNull(overlayState.quoteSelectionState.targetPost)
         assertNull(overlayState.deleteDialogState.targetPost)
         assertEquals("55", deleteConfigs.single().postId)
         assertEquals(false, deleteConfigs.single().imageOnly)
-        assertEquals("comment", replyConfigs.single().comment)
-        assertEquals(listOf("9999", "5678"), updatedDeleteKeys)
-        assertEquals(2, refreshCount)
-        assertFalse(replyState.isVisible)
-        assertEquals("", replyState.draft.comment)
+        assertEquals(listOf("9999"), updatedDeleteKeys)
+        assertEquals(1, refreshCount)
         assertTrue(shownMessages.contains("本人削除を実行しました"))
-        assertTrue(shownMessages.contains("返信を送信しました"))
     }
 
     @Test
     fun threadScreenDerivedStateSupport_buildsHeaderAndReadAloudState() {
         val successState = ThreadUiState.Success(
+            isRestoredSnapshot = false,
             ThreadPage(
                 threadId = "123",
                 boardTitle = "board",
@@ -2246,6 +2554,7 @@ class ThreadScreenBindingsLogicTest {
     @Test
     fun threadScreenDerivedStateSupport_marksTruncatedPagesInStatusLabel() {
         val successState = ThreadUiState.Success(
+            isRestoredSnapshot = false,
             ThreadPage(
                 threadId = "123",
                 boardTitle = "board",
@@ -2281,6 +2590,7 @@ class ThreadScreenBindingsLogicTest {
     @Test
     fun threadScreenDerivedRuntimeSupport_buildsSnapshot() {
         val successState = ThreadUiState.Success(
+            isRestoredSnapshot = false,
             ThreadPage(
                 threadId = "1",
                 boardTitle = "board",

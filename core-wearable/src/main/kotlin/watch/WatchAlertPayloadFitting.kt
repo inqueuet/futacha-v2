@@ -15,8 +15,8 @@ fun fitWatchAlertWithinPayload(alert: WatchAlert, maxBytes: Int, size: (WatchAle
     if (size(alert) <= maxBytes) return alert
     val shortened = alert.copy(matches = alert.matches.map { match ->
         match.copy(
-            title = match.title.cutForWatch(WATCH_ALERT_FITTED_TITLE_CHARS),
-            boardName = match.boardName.cutForWatch(WATCH_ALERT_FITTED_BOARD_NAME_CHARS)
+            title = match.title.cutTextMarked(WATCH_ALERT_FITTED_TITLE_CHARS),
+            boardName = match.boardName.cutTextMarked(WATCH_ALERT_FITTED_BOARD_NAME_CHARS)
         )
     })
     if (size(shortened) <= maxBytes) return shortened
@@ -26,9 +26,6 @@ fun fitWatchAlertWithinPayload(alert: WatchAlert, maxBytes: Int, size: (WatchAle
     }
     return null
 }
-
-/** At most [maxChars] characters, ending in "…" when cut, never splitting a surrogate pair. */
-internal fun String.cutForWatch(maxChars: Int): String = cutTextMarked(maxChars)
 
 /**
  * The snapshot as sent to the watch (audit 23): the watch-word list and the thumbnail URLs are emptied, as no watch

@@ -1,12 +1,15 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.ui.awaitShown
 import com.valoser.futacha.shared.ui.board.thread.ThreadReplyDraft
+import com.valoser.futacha.shared.util.charactersLostFrom
 import com.valoser.futacha.shared.util.startOfTextWithLostRest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,22 +19,19 @@ import androidx.compose.runtime.snapshotFlow
 import com.valoser.futacha.shared.classic.ClassicBuildDraft
 import com.valoser.futacha.shared.classic.ClassicReplyDraft
 import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.DraftChange
 import com.valoser.futacha.shared.state.classicstore.deleteCompatPostAttachment
-import com.valoser.futacha.shared.state.classicstore.loadCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.KeptDraftPicture
+import com.valoser.futacha.shared.state.classicstore.readKeptDraftPicture
 import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
-import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.NewestWriteQueue
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
 /*
@@ -56,6 +56,8 @@ private const val FUTACHA_DRAFT_TAG = "FutachaDraft"
 internal const val FUTACHA_DRAFT_DEBOUNCE_MILLIS = 1_500L
 internal const val FUTACHA_DRAFT_LOAD_FAILED_NOTICE = "下書きを読み込めませんでした"
 internal const val FUTACHA_DRAFT_ATTACHMENT_REPLACED_NOTICE = "保存していた添付は、新しく選んだ添付に置き換えました"
+internal const val FUTACHA_DRAFT_ATTACHMENT_JOINED_NOTICE = "保存していた下書きの続きに書き足しました。前の添付も付いています"
+internal const val FUTACHA_DRAFT_ATTACHMENT_NOT_READ_NOTICE = "下書きの添付ファイルを今は読み込めませんでした。添付は下書きに残しています"
 internal const val FUTACHA_DRAFT_ATTACHMENT_LOST_NOTICE = "下書きの添付ファイルを読み込めなかったため、添付が外れました"
 
 /** The fields of a reply or a new-thread form that the draft keeps (the delete key is not kept). */
@@ -90,10 +92,30 @@ internal sealed interface FutachaFormAtRead {
 
 /**
  * The text of a form field restored after the process was killed, unless it says its rest was lost
- * ([startOfTextWithLostRest]) and the stored text holds that start: then the stored one is the whole text.
+ * ([startOfTextWithLostRest]) and the stored text holds that start: then the stored one is taken. It is the whole text when
+ * it is as long as the form's was; else it may be an earlier one, and that is told ([takesAnEarlierText]).
  */
 private fun wholeOf(formText: String, storedText: String): String =
     if (startOfTextWithLostRest(formText)?.let(storedText::startsWith) == true) storedText else formText
+
+/** Whether [mergeFutachaDraftFields] takes a stored text that is not the one the form lost the rest of. */
+internal fun takesAnEarlierText(stored: FutachaDraftFields, form: FutachaFormAtRead): Boolean =
+    listOf(form.fields.name to stored.name, form.fields.email to stored.email, form.fields.subject to stored.subject, form.fields.comment to stored.comment)
+        .any { (formText, storedText) ->
+            val start = startOfTextWithLostRest(formText)
+            start != null && storedText.startsWith(start) && storedText.length != start.length + charactersLostFrom(formText)
+        }
+
+/**
+ * What is told of the stored draft's picture when the form was not empty: the one chosen since took its place, or it now
+ * goes with words that were typed before it was seen (it went out with them unnoticed). Null: nothing to tell.
+ */
+internal fun joinedPictureNotice(stored: FutachaDraftFields, form: FutachaFormAtRead): String? = when {
+    stored.image == null -> null
+    form.fields.image != null -> FUTACHA_DRAFT_ATTACHMENT_REPLACED_NOTICE
+    form is FutachaFormAtRead.TypedWhileReading -> FUTACHA_DRAFT_ATTACHMENT_JOINED_NOTICE
+    else -> null
+}
 
 /** The stored draft merged with the form as it was when the draft was read ([FutachaFormAtRead]). */
 internal fun mergeFutachaDraftFields(stored: FutachaDraftFields, form: FutachaFormAtRead): FutachaDraftFields = when (form) {
@@ -147,38 +169,42 @@ internal sealed interface FutachaDraftOwner {
 internal class FutachaDraftSession {
     var locator: String? = null
     var image: ImageData? = null
-    /** The delete key another mode wrote into the record; kept as it was. */
-    var storedDeleteKey: String = ""
     /**
      * Whether the stored draft has been read (or found to be none). Until then nothing is written: a form whose read
      * failed wrote its text over the stored draft (keeping only its delete key), and the stored text and picture were lost.
      */
     var storedDraftRead: Boolean = false
     /** Main thread only: whether the form has been compared with the record. */
-    var loaded: Boolean = false
+    var loaded: Boolean by mutableStateOf(false)
     /** What was last handed to the writer; cleared by the writer when that could not be written for want of a tab / board. */
     @kotlin.concurrent.Volatile
     var lastEnqueued: FutachaDraftFields? = null
-    /** Main thread only: whether the mark of a send in flight was last asked to be there ([futachaSendInFlightKey]). */
-    var sendMarked: Boolean = false
+    /**
+     * The stored draft has a picture that could not be read this time (whether it is a handwriting is kept with it): the
+     * form shows none, and that is not the person taking it off. The record and the file stay until another is chosen.
+     */
+    @kotlin.concurrent.Volatile
+    var pictureNotRead: PictureNotRead? = null
 }
 
-internal data class FutachaDraftRestore(val fields: FutachaDraftFields, val attachmentLost: Boolean)
+internal data class PictureNotRead(val isHandwriting: Boolean)
+
+internal data class FutachaDraftRestore(val fields: FutachaDraftFields, val attachmentLost: Boolean, val updatedAtEpochMillis: Long)
 
 /** [NoOwner]: the tab / board is not in the store yet, so the form stays in memory only (and is tried again later). */
 internal enum class FutachaDraftWrite { Saved, Deleted, Skipped, NoOwner }
 
 private data class StoredFutachaDraft(
     val name: String, val email: String, val subject: String, val comment: String,
-    val attachmentUri: String?, val attachmentIsHandwriting: Boolean, val deleteKey: String
+    val attachmentUri: String?, val attachmentIsHandwriting: Boolean, val deleteKey: String, val updatedAtEpochMillis: Long
 )
 
 private suspend fun readStoredDraft(store: ClassicStore, owner: FutachaDraftOwner): StoredFutachaDraft? = when (owner) {
     is FutachaDraftOwner.Reply -> store.loadDraft(owner.key)?.let {
-        StoredFutachaDraft(it.name, it.email, it.subject, it.comment, it.attachmentUri, it.attachmentIsHandwriting, it.deleteKey)
+        StoredFutachaDraft(it.name, it.email, it.subject, it.comment, it.attachmentUri, it.attachmentIsHandwriting, it.deleteKey, it.updatedAtEpochMillis)
     }
     is FutachaDraftOwner.Build -> store.loadBuildDraft(owner.key)?.let {
-        StoredFutachaDraft(it.name, it.email, it.subject, it.comment, it.attachmentUri, it.attachmentIsHandwriting, it.deleteKey)
+        StoredFutachaDraft(it.name, it.email, it.subject, it.comment, it.attachmentUri, it.attachmentIsHandwriting, it.deleteKey, it.updatedAtEpochMillis)
     }
 }
 
@@ -193,14 +219,21 @@ internal suspend fun loadFutachaDraft(
     session.storedDraftRead = true
     if (stored == null) return null
     session.locator = stored.attachmentUri
-    session.storedDeleteKey = stored.deleteKey
-    val image = stored.attachmentUri?.let { locator ->
-        fileSystem?.let { fs -> loadCompatPostAttachment(fs, locator).getOrNull()?.copy(isHandwriting = stored.attachmentIsHandwriting) }
+    val read = stored.attachmentUri?.let { locator -> fileSystem?.let { readKeptDraftPicture(it, locator) } }
+    session.pictureNotRead = null
+    val image = when (read) {
+        is KeptDraftPicture.Whole -> read.image.copy(isHandwriting = stored.attachmentIsHandwriting)
+        is KeptDraftPicture.NotRead -> {
+            Logger.e(FUTACHA_DRAFT_TAG, "A draft's picture could not be read; it stays kept", read.cause)
+            session.pictureNotRead = PictureNotRead(stored.attachmentIsHandwriting)
+            null
+        }
+        KeptDraftPicture.Gone, null -> null
     }
     session.image = image
     val fields = FutachaDraftFields(stored.name, stored.email, stored.subject, stored.comment, image)
     val lost = stored.attachmentUri != null && image == null
-    return if (fields.hasDraftContent() || lost) FutachaDraftRestore(fields, lost) else null
+    return if (fields.hasDraftContent() || lost) FutachaDraftRestore(fields, lost, stored.updatedAtEpochMillis) else null
 }
 
 private suspend fun ownerExists(store: ClassicStore, owner: FutachaDraftOwner): Boolean = when (owner) {
@@ -220,6 +253,7 @@ private suspend fun deleteAttachmentFile(fileSystem: FileSystem?, locator: Strin
  * only), the record and its file are deleted when the fields are empty, else the record is saved with the attachment
  * written once per picture. The old file goes after the record no longer points at it.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun persistFutachaDraft(
     store: ClassicStore,
     fileSystem: FileSystem?,
@@ -230,63 +264,85 @@ internal suspend fun persistFutachaDraft(
 ): FutachaDraftWrite {
     if (!ownerExists(store, owner)) return FutachaDraftWrite.NoOwner
     if (!session.storedDraftRead) return FutachaDraftWrite.Skipped
-    if (!fields.hasDraftContent()) {
-        when (owner) {
-            is FutachaDraftOwner.Reply -> store.deleteDraft(owner.key)
-            is FutachaDraftOwner.Build -> store.deleteBuildDraft(owner.key)
-        }
-        val old = session.locator
-        session.locator = null
-        session.image = null
-        deleteAttachmentFile(fileSystem, old)
-        return FutachaDraftWrite.Deleted
-    }
-    // The delete key as stored now (としあき(仮) writes it): a screen whose read failed knew none and wrote it back empty
-    // (audit L31). Unreadable now too: nothing is written, so it is not lost.
-    val deleteKey = try {
-        readStoredDraft(store, owner)?.deleteKey ?: session.storedDeleteKey
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Throwable) {
-        session.storedDeleteKey
-    }
-    session.storedDeleteKey = deleteKey
     val image = fields.image
+    // The picture is the form's to write only when the person changed it since it was read (chose one, or took it off).
+    // Otherwise the row keeps what it holds when written: one that could not be read here, or one another mode set
+    // since. Before, the write put back the picture this screen read, or none, over it.
+    // A picture whose file was found gone (named, neither read nor unreadable) is let go of, as taking it off.
+    val pictureGone = session.locator != null && session.image == null && session.pictureNotRead == null
+    val pictureChanged = image !== session.image || pictureGone
     var written: String? = null
-    val locator = when {
-        image == null -> null
-        image === session.image && session.locator != null -> session.locator
-        fileSystem != null -> persistCompatPostAttachment(fileSystem, owner.key, image).getOrThrow().also { written = it }
-        else -> null
+    if (pictureChanged && image != null) {
+        written = fileSystem?.let { persistCompatPostAttachment(it, owner.key, image).getOrThrow() }
     }
-    try {
+    val picture = if (pictureChanged) FutachaDraftPicture.Set(written, image?.isHandwriting == true) else FutachaDraftPicture.AsStored
+    // The picture this screen read: taking it off takes only that one, not one another mode set since.
+    val readUri = session.locator
+    var replaced: String? = null
+    var kept: String? = null
+    val change = try {
+        // One change with the read: the delete key, which としあき(仮) writes, is the row's as it is now, never one read
+        // before (a key changed since, or a row removed since, was written back from this screen's copy).
+        fun <T> decide(stored: T?, uriOf: (T) -> String?, rowOf: (uri: String?, handwriting: Boolean) -> T, handwritingOf: (T) -> Boolean): DraftChange<T> {
+            val storedUri = stored?.let(uriOf)
+            val (uri, handwriting) = when (picture) {
+                FutachaDraftPicture.AsStored -> storedUri to (stored?.let(handwritingOf) == true)
+                is FutachaDraftPicture.Set ->
+                    if (picture.uri == null && storedUri != null && storedUri != readUri) storedUri to (stored?.let(handwritingOf) == true)
+                    else picture.uri to (picture.uri != null && picture.isHandwriting)
+            }
+            replaced = storedUri?.takeIf { it != uri }
+            kept = uri
+            return if (!fields.hasDraftContent() && uri == null) DraftChange.Remove else DraftChange.Store(rowOf(uri, handwriting))
+        }
         when (owner) {
-            is FutachaDraftOwner.Reply -> store.saveDraft(
-                ClassicReplyDraft(
-                    tabKey = owner.key, name = fields.name, email = fields.email, subject = fields.subject,
-                    comment = fields.comment, attachmentUri = locator,
-                    attachmentIsHandwriting = locator != null && image?.isHandwriting == true,
-                    deleteKey = deleteKey, updatedAtEpochMillis = nowEpochMillis
-                )
-            )
-            is FutachaDraftOwner.Build -> store.saveBuildDraft(
-                ClassicBuildDraft(
-                    boardKey = owner.key, name = fields.name, email = fields.email, subject = fields.subject,
-                    comment = fields.comment, attachmentUri = locator,
-                    attachmentIsHandwriting = locator != null && image?.isHandwriting == true,
-                    deleteKey = deleteKey, updatedAtEpochMillis = nowEpochMillis
-                )
-            )
+            is FutachaDraftOwner.Reply -> store.changeDraft(owner.key) { stored ->
+                decide(stored, { it.attachmentUri }, { uri, handwriting ->
+                    ClassicReplyDraft(
+                        tabKey = owner.key, name = fields.name, email = fields.email, subject = fields.subject,
+                        comment = fields.comment, attachmentUri = uri, attachmentIsHandwriting = handwriting,
+                        deleteKey = stored?.deleteKey.orEmpty(), updatedAtEpochMillis = nowEpochMillis
+                    )
+                }, { it.attachmentIsHandwriting })
+            }
+            is FutachaDraftOwner.Build -> store.changeBuildDraft(owner.key) { stored ->
+                decide(stored, { it.attachmentUri }, { uri, handwriting ->
+                    ClassicBuildDraft(
+                        boardKey = owner.key, name = fields.name, email = fields.email, subject = fields.subject,
+                        comment = fields.comment, attachmentUri = uri, attachmentIsHandwriting = handwriting,
+                        deleteKey = stored?.deleteKey.orEmpty(), updatedAtEpochMillis = nowEpochMillis
+                    )
+                }, { it.attachmentIsHandwriting })
+            }
         }
     } catch (failure: Throwable) {
-        deleteAttachmentFile(fileSystem, written)
+        cleanUpAfter(failure) { deleteAttachmentFile(fileSystem, written) }
         throw failure
     }
-    val old = session.locator
-    session.locator = locator
-    session.image = if (locator != null) image else null
-    if (old != null && old != locator) deleteAttachmentFile(fileSystem, old)
-    return FutachaDraftWrite.Saved
+    session.locator = kept
+    when (picture) {
+        // The form still shows the picture it had: it stays the one compared with, whatever the row holds now.
+        FutachaDraftPicture.AsStored -> if (kept == null) session.pictureNotRead = null
+        is FutachaDraftPicture.Set -> {
+            session.image = if (kept != null) image else null
+            session.pictureNotRead = null
+        }
+    }
+    // The files the row no longer names go once the row is written: the one it named, and the one this screen read
+    // (when another mode named another picture since, ours is named by nothing).
+    setOfNotNull(replaced, readUri).minus(setOfNotNull(kept)).forEach { deleteAttachmentFile(fileSystem, it) }
+    return when (change) {
+        DraftChange.Remove -> FutachaDraftWrite.Deleted
+        is DraftChange.Store, DraftChange.Leave -> FutachaDraftWrite.Saved
+    }
+}
+
+/** What a futacha draft write does with the row's picture ([persistFutachaDraft]). */
+private sealed interface FutachaDraftPicture {
+    /** The person did not change the picture: the row keeps the one it holds when written. */
+    data object AsStored : FutachaDraftPicture
+    /** The person chose [uri]'s picture (written for this write), or took it off (null). */
+    data class Set(val uri: String?, val isHandwriting: Boolean) : FutachaDraftPicture
 }
 
 /**
@@ -299,10 +355,11 @@ internal suspend fun persistFutachaDraft(
  * same fields and skip the retry (audit 2026-12-08 G10).
  */
 @Suppress("TooGenericExceptionCaught") // any write failure is told; a cancellation is rethrown
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun writeEnqueuedFutachaDraft(
     session: FutachaDraftSession,
     fields: FutachaDraftFields,
-    write: suspend () -> FutachaDraftWrite,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen write: suspend () -> FutachaDraftWrite,
     onFailure: (Throwable) -> Unit,
 ) {
     try {
@@ -322,6 +379,7 @@ internal suspend fun writeEnqueuedFutachaDraft(
  * nothing, so the stored draft is not overwritten (audit 2026-12-08 G09).
  */
 @Suppress("TooGenericExceptionCaught") // any read or write failure is told; a cancellation is rethrown
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun writeFutachaDraftTypedWhileLoading(
     store: ClassicStore,
     fileSystem: FileSystem?,
@@ -341,40 +399,8 @@ internal suspend fun writeFutachaDraftTypedWhileLoading(
     }
 }
 
-internal object FutachaDraftWriter {
-    private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
-    private val tasks = Channel<suspend () -> Unit>(Channel.UNLIMITED)
-
-    init {
-        scope.launch {
-            for (task in tasks) {
-                try {
-                    task()
-                } catch (cancelled: CancellationException) {
-                    Logger.e(FUTACHA_DRAFT_TAG, "A draft task was cancelled", cancelled)
-                } catch (failure: Throwable) {
-                    Logger.e(FUTACHA_DRAFT_TAG, "A draft task failed", failure)
-                }
-            }
-        }
-    }
-
-    fun enqueue(task: suspend () -> Unit) {
-        tasks.trySend(task)
-    }
-
-    suspend fun <T> run(block: suspend () -> T): T {
-        val result = CompletableDeferred<T>()
-        enqueue {
-            try {
-                result.complete(block())
-            } catch (failure: Throwable) {
-                result.completeExceptionally(failure)
-            }
-        }
-        return result.await()
-    }
-}
+/** The drafts' one queue, outliving the screens: writes, the marks of sends, and the reads that come after them. */
+internal val FutachaDraftWriter = NewestWriteQueue(FUTACHA_DRAFT_TAG)
 
 /**
  * What one send took from its form: every field and its picture, fixed when the send began. The draft store keeps it
@@ -383,12 +409,19 @@ internal object FutachaDraftWriter {
 internal class FutachaSendAttempt(private val sent: FutachaDraftFields) {
     /**
      * Whether [fields] still shows only what this send took (nothing edited since). The stored draft is kept while the
-     * send is in flight (it may not go through) and marked as being sent ([futachaSendInFlightKey]). The picture is
+     * send is in flight (it may not go through), and the send is recorded ([FutachaSendRecord]). The picture is
      * compared by what it is, not by object ([samePostPicture]).
      */
     fun isStillShownBy(fields: FutachaDraftFields): Boolean =
         fields.name == sent.name && fields.email == sent.email && fields.subject == sent.subject &&
             fields.comment == sent.comment && samePostPicture(fields.image, sent.image)
+
+    /**
+     * Whether [fields], of a form made again since, are the sent text come back: its picture may be missing (the saved
+     * state cannot carry one).
+     */
+    fun isTextOf(fields: FutachaDraftFields): Boolean = fields.subject == sent.subject && fields.comment == sent.comment &&
+        (fields.image == null || samePostPicture(fields.image, sent.image))
 }
 
 /** How the persistence reads and fills one form. */
@@ -405,6 +438,8 @@ internal class FutachaDraftFormBinding(
      * kept. If the send fails the form's text is written again when it ends.
      */
     val sending: () -> FutachaSendAttempt?,
+    /** Where this form's sends are recorded; filled while its draft is kept here. No default. */
+    val sendRecord: FutachaSendRecord,
 )
 
 /** The draft fields of a reply form: the picture kept is the restored one until the form took it. */
@@ -416,9 +451,11 @@ internal fun ThreadReplyDraft.toDraftFields(): FutachaDraftFields =
 internal fun futachaReplyDraftFormBinding(
     binding: ThreadReplyDialogStateBinding,
     sending: () -> FutachaSendAttempt?,
+    sendRecord: FutachaSendRecord,
 ): FutachaDraftFormBinding =
     FutachaDraftFormBinding(
         sending = sending,
+        sendRecord = sendRecord,
         read = { binding.currentState().draft.toDraftFields() },
         isOpen = { binding.currentState().isVisible },
         restore = { stored ->
@@ -450,8 +487,10 @@ internal fun futachaCreateThreadDraftFormBinding(
     setPendingImage: (ImageData?) -> Unit,
     isOpen: () -> Boolean,
     sending: () -> FutachaSendAttempt?,
+    sendRecord: FutachaSendRecord,
 ): FutachaDraftFormBinding = FutachaDraftFormBinding(
     sending = sending,
+    sendRecord = sendRecord,
     read = {
         val draft = currentDraft()
         FutachaDraftFields(draft.name, draft.email, draft.title, draft.comment, currentPendingImage() ?: currentImage()?.image)
@@ -481,6 +520,25 @@ internal fun futachaCreateThreadDraftFormBinding(
  * Keeps one form's draft in the shared store while [enabled]: restores it when the screen opens (only into an empty
  * form), writes it 1.5 s after the last edit, at once when the form closes, and when the screen leaves.
  */
+
+/**
+ * The record of this form's sends ([FutachaSendRecord]): the send writes it before its request and ends it; the draft
+ * effect reads what an earlier process left, and ends an accepted send's record once the emptied draft is written. The
+ * form's sends are recorded while its draft is kept here (and only then: nothing else reads the record).
+ */
+@Composable
+private fun FutachaSendRecordKept(
+    record: FutachaSendRecord,
+    sendMarks: com.valoser.futacha.shared.ui.picker.PostSendMarks,
+    sendKey: com.valoser.futacha.shared.ui.picker.PostSendKey,
+    enabled: Boolean,
+) {
+    DisposableEffect(record, sendMarks, sendKey, enabled) {
+        record.keptBy(sendMarks.takeIf { enabled }, sendKey)
+        onDispose { record.keptBy(null, null) }
+    }
+}
+
 @Composable
 internal fun FutachaDraftPersistenceEffect(
     store: ClassicStore,
@@ -495,6 +553,8 @@ internal fun FutachaDraftPersistenceEffect(
     val formOfOwner = remember(owner, store) { form }
     val latestEnabled by rememberUpdatedState(enabled)
     val latestMessage by rememberUpdatedState(onMessage)
+    // Writes queued later (after the read, at the dispose) go to the file system of the newest composition.
+    val latestFileSystem by rememberUpdatedState(fileSystem)
     val session = remember(owner, store) { FutachaDraftSession() }
     val screenShown = com.valoser.futacha.shared.ui.rememberScreenShown()
     // Whether this form has been compared with the stored draft. Saved with the form, so a form that comes back from the
@@ -503,28 +563,33 @@ internal fun FutachaDraftPersistenceEffect(
     // Whether the form held a picture when last seen. Saved with the form (the picture itself is not), so a picture the
     // person removed before the app ended is told from one the saved state could not carry.
     var heldPicture by rememberSaveable(owner.key, owner is FutachaDraftOwner.Reply) { mutableStateOf(false) }
+    // When the form was last seen changed. An emptied form that comes back empty after a kill was emptied by the person,
+    // unless the stored draft is newer than that (written by another mode since).
+    var changedAt by rememberSaveable(owner.key, owner is FutachaDraftOwner.Reply) { mutableLongStateOf(0L) }
     fun formAtRead(fields: FutachaDraftFields): FutachaFormAtRead =
         if (compared) FutachaFormAtRead.Restored(fields, heldPicture = fields.image != null || heldPicture)
         else FutachaFormAtRead.TypedWhileReading(fields)
-    /** The mark of a send in flight, in the same queue as the draft's writes and after them. A failure is only logged. */
-    fun enqueueSendMark(inFlight: Boolean) {
-        if (session.sendMarked == inFlight) return
-        session.sendMarked = inFlight
-        FutachaDraftWriter.enqueue {
-            try {
-                store.saveSharedData(mapOf(futachaSendInFlightKey(owner) to if (inFlight) FUTACHA_SEND_IN_FLIGHT else null))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                Logger.e(FUTACHA_DRAFT_TAG, "Failed to keep the mark of a send", failure)
-            }
-        }
-    }
+    val sendMarks = remember(store) { com.valoser.futacha.shared.ui.picker.PostSendMarks(store) }
+    val sendKey = remember(owner) { com.valoser.futacha.shared.ui.picker.PostSendKey.futacha(owner is FutachaDraftOwner.Reply, owner.key) }
+    FutachaSendRecordKept(formOfOwner.sendRecord, sendMarks, sendKey, enabled)
+    FutachaSendEndTaken(sendKey, formOfOwner, ready = { !latestEnabled || session.loaded }, onMessage)
     fun enqueueWrite(fields: FutachaDraftFields) {
         if (!session.loaded || fields == session.lastEnqueued) return
         session.lastEnqueued = fields
-        FutachaDraftWriter.enqueue {
-            writeEnqueuedFutachaDraft(session, fields, write = { persistFutachaDraft(store, fileSystem, owner, fields, session) }) { failure ->
+        // Asked now: only a write asked once the send was taken holds what came after it (an emptied form, or text
+        // written since). A form made again during the send can still show the sent text: its write ends nothing.
+        val endsAcceptedRecord = com.valoser.futacha.shared.ui.picker.PostSendsInThisProcess.awaitsDraftClear(sendKey) &&
+            FutachaFormSends.ended(sendKey)?.let { it.accepted && it.send.attempt.isStillShownBy(fields) } != true
+        FutachaDraftWriter.write(session) {
+            writeEnqueuedFutachaDraft(session, fields, write = {
+                persistFutachaDraft(store, latestFileSystem, owner, fields, session).also { written ->
+                    // Stored (written or removed): the sent text is gone from the draft. Skipped and no owner say nothing.
+                    when (written) {
+                        FutachaDraftWrite.Saved, FutachaDraftWrite.Deleted -> if (endsAcceptedRecord) sendMarks.sentDraftCleared(sendKey)
+                        FutachaDraftWrite.Skipped, FutachaDraftWrite.NoOwner -> Unit
+                    }
+                }
+            }) { failure ->
                 Logger.e(FUTACHA_DRAFT_TAG, "Failed to keep the draft", failure)
                 latestMessage("下書きを保存できませんでした")
             }
@@ -533,9 +598,9 @@ internal fun FutachaDraftPersistenceEffect(
     LaunchedEffect(owner, store, enabled) {
         session.loaded = false
         if (!enabled) return@LaunchedEffect
-        // Read in the same turn of the queue as the draft (no later hop delays the form's start): whether a send of this
-        // form was in flight when the app ended (or the screen went), so it may have gone through.
-        var markedSending = false
+        // Read in the same turn of the queue as the draft (no later hop delays the form's start): what an earlier process
+        // left of a send of this form. A record that cannot be read is read again with the draft, never taken for none.
+        var leftover: com.valoser.futacha.shared.ui.picker.PostSendLeftover = com.valoser.futacha.shared.ui.picker.PostSendLeftover.None
         // A read that fails is tried again, ever more slowly, until it goes through: the form is written only once the
         // stored draft is known (what was typed meanwhile is then merged with it, as text typed during a read).
         var failedReads = 0
@@ -544,8 +609,9 @@ internal fun FutachaDraftPersistenceEffect(
             // Read (and tried again) only while the screen is shown: a stopped screen is read when it comes back.
             screenShown.awaitShown()
             try {
-                restored = FutachaDraftWriter.run {
-                    markedSending = readFutachaSendMark(store, owner)
+                restored = FutachaDraftWriter.answer {
+                    leftover = sendMarks.leftover(sendKey)
+                    if (leftover == com.valoser.futacha.shared.ui.picker.PostSendLeftover.NotRead) throw java.io.IOException("a send's record not read")
                     loadFutachaDraft(store, fileSystem, owner, session)
                 }
                 break
@@ -560,50 +626,59 @@ internal fun FutachaDraftPersistenceEffect(
             }
         }
         val current = formOfOwner.read()
-        if (restored != null && current.hasDraftContent()) {
+        // (A form that held a picture is not empty: the saved state cannot carry it.)
+        val emptiedSince = compared && !heldPicture && restored != null && !current.hasDraftContent() && !restored.attachmentLost &&
+            restored.updatedAtEpochMillis <= changedAt
+        if (emptiedSince) {
+            // Emptied just before the app ended, and not written yet: the draft goes now instead of coming back.
+            session.lastEnqueued = null
+        } else if (restored != null && current.hasDraftContent()) {
             // Typed while the stored draft was still being read (audit L31: the stored text was then overwritten 1.5 s
             // later). Both are kept: what was typed goes after the stored text, an empty field takes the stored value.
             formOfOwner.restore(mergeFutachaDraftFields(restored.fields, formAtRead(current)))
             session.lastEnqueued = null
+            if (takesAnEarlierText(restored.fields, formAtRead(current))) latestMessage(FUTACHA_DRAFT_EARLIER_TEXT_NOTICE)
             // Told here too (re-audit L31): the stored picture could not be read, or the one chosen since replaced it.
             when {
-                restored.attachmentLost -> latestMessage(FUTACHA_DRAFT_ATTACHMENT_LOST_NOTICE)
-                restored.fields.image != null && current.image != null -> latestMessage(FUTACHA_DRAFT_ATTACHMENT_REPLACED_NOTICE)
+                restored.attachmentLost -> latestMessage(if (session.pictureNotRead != null) FUTACHA_DRAFT_ATTACHMENT_NOT_READ_NOTICE else FUTACHA_DRAFT_ATTACHMENT_LOST_NOTICE)
+                else -> joinedPictureNotice(restored.fields, formAtRead(current))?.let { latestMessage(it) }
             }
         } else if (restored != null) {
             formOfOwner.restore(restored.fields)
-            if (restored.attachmentLost) latestMessage(FUTACHA_DRAFT_ATTACHMENT_LOST_NOTICE)
+            if (restored.attachmentLost) latestMessage(if (session.pictureNotRead != null) FUTACHA_DRAFT_ATTACHMENT_NOT_READ_NOTICE else FUTACHA_DRAFT_ATTACHMENT_LOST_NOTICE)
             session.lastEnqueued = formOfOwner.read()
         } else if (!current.hasDraftContent()) {
             // Nothing stored and nothing typed: opening the screen writes nothing.
             session.lastEnqueued = current
         }
-        if (markedSending) {
-            session.sendMarked = true
-            // The screen made again while the send is still in flight: the send ends it as usual.
-            if (formOfOwner.sending() == null) {
-                latestMessage(FUTACHA_DRAFT_SEND_UNKNOWN_NOTICE)
-                enqueueSendMark(inFlight = false)
-            }
-        }
+        // A send of this form still running in this process (the screen made again) is no leftover: its record stays
+        // for the send to end. Told once, as ふたちゃ tells, then removed. One that ended in this process while no screen
+        // of the form was up is told with its own words ([FutachaSendEndTaken]), not as something left from before.
+        if (leftover.shown.isNotEmpty() && FutachaFormSends.ended(sendKey) == null) { latestMessage(leftover.shown); sendMarks.seen(sendKey) }
         session.loaded = true
         compared = true
         var wasOpen = formOfOwner.isOpen()
-        snapshotFlow { Triple(formOfOwner.read(), formOfOwner.isOpen(), formOfOwner.sending()) }.collectLatest { (fields, open, sending) ->
+        var lastSeen: FutachaDraftFields? = null
+        var wasSending = false
+        snapshotFlow { Triple(formOfOwner.read(), formOfOwner.isOpen(), formOfOwner.sending() ?: FutachaFormSends.running(sendKey)?.attempt) }.collectLatest { (fields, open, sending) ->
             heldPicture = fields.image != null
+            if (lastSeen != null && lastSeen != fields) changedAt = Clock.System.now().toEpochMilliseconds()
+            lastSeen = fields
             val closed = wasOpen && !open
             wasOpen = open
+            // The send just ended: what the form holds now (emptied after a post that went) is written at once, so the
+            // record of an accepted send is not left for a kill in the wait.
+            val sendEnded = wasSending && sending == null
+            wasSending = sending != null
             if (sending?.isStillShownBy(fields) == true) {
                 // Being sent: the stored draft stays until the post is known to have gone (the form is then cleared and
                 // the draft goes with it), and it is marked as being sent, so a start after the app ended meanwhile says
                 // it may have gone. Before, the draft went here, and an end of the app before a failure wrote it again
                 // lost what was not sent.
                 enqueueWrite(fields)
-                enqueueSendMark(inFlight = true)
                 return@collectLatest
             }
-            if (sending == null) enqueueSendMark(inFlight = false)
-            if (!closed) delay(FUTACHA_DRAFT_DEBOUNCE_MILLIS)
+            if (!closed && !sendEnded) delay(FUTACHA_DRAFT_DEBOUNCE_MILLIS)
             enqueueWrite(fields)
         }
     }
@@ -619,7 +694,7 @@ internal fun FutachaDraftPersistenceEffect(
                 val typed = leftWith
                 if (typed.hasDraftContent()) {
                     FutachaDraftWriter.enqueue {
-                        writeFutachaDraftTypedWhileLoading(store, fileSystem, owner, session, formAtRead(typed)) { failure ->
+                        writeFutachaDraftTypedWhileLoading(store, latestFileSystem, owner, session, formAtRead(typed)) { failure ->
                             Logger.e(FUTACHA_DRAFT_TAG, "Failed to keep the draft typed while it was read", failure)
                         }
                     }
@@ -634,23 +709,13 @@ internal fun FutachaDraftPersistenceEffect(
 internal fun futachaDraftReadRetryMillis(failedReads: Int): Long =
     (1_000L shl (failedReads - 1).coerceIn(0, 5)).coerceAtMost(30_000L)
 
-/** Whether a send of [owner]'s form is marked as in flight; an unreadable mark is logged and read as none. */
-private suspend fun readFutachaSendMark(store: ClassicStore, owner: FutachaDraftOwner): Boolean = try {
-    store.loadSharedData()[futachaSendInFlightKey(owner)] != null
-} catch (cancelled: CancellationException) {
-    throw cancelled
-} catch (failure: Throwable) {
-    Logger.e(FUTACHA_DRAFT_TAG, "Failed to read the mark of a send", failure)
-    false
-}
-
-/** The mark of a send of [owner]'s form in flight (shared data: no backup carries it). */
+/** The key of [owner]'s form's send record ([com.valoser.futacha.shared.ui.picker.PostSendKey.futacha]). */
 internal fun futachaSendInFlightKey(owner: FutachaDraftOwner): String =
-    com.valoser.futacha.shared.classic.CLASSIC_SHARED_DATA_KEY_PREFIX + "futacha.sending." +
-        (if (owner is FutachaDraftOwner.Reply) "reply." else "build.") + owner.key
+    com.valoser.futacha.shared.ui.picker.PostSendKey.futacha(owner is FutachaDraftOwner.Reply, owner.key).storageKey
 
-private const val FUTACHA_SEND_IN_FLIGHT = "1"
+/** Told when the rest of a long text was lost with the app and the stored draft that took its place is not the same text. */
+internal const val FUTACHA_DRAFT_EARLIER_TEXT_NOTICE =
+    "アプリが閉じられたため、前に保存した下書きに戻しました。最後に書いた分が抜けていることがあります"
 
 /** Told when a form opens whose send was in flight when the app ended: it may have been posted. */
-internal const val FUTACHA_DRAFT_SEND_UNKNOWN_NOTICE =
-    "前回はこの書き込みを送っている途中で終わりました。送れたかどうかをスレで確かめてから送ってください"
+internal const val FUTACHA_DRAFT_SEND_UNKNOWN_NOTICE = com.valoser.futacha.shared.ui.picker.POST_SEND_UNKNOWN_NOTICE

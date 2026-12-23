@@ -23,9 +23,9 @@ class FtutterChoiceDialogScrollTest {
     @Test fun theLastOfManyChoicesCanBeScrolledToAndChosen() {
         val choices = FtutterGestureAction.entries.map { it.name }
         var chosen = -1
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             FtutterChoiceDialog("ジェスチャー", choices, onDismiss = {}) { chosen = it }
-        }
+        }}
         compose.waitForIdle()
 
         compose.onNodeWithTag("ftutter-choice-${choices.lastIndex}").performScrollTo().performClick()

@@ -27,7 +27,9 @@ sealed interface ConditionalTextFetchResult {
 internal fun HttpResponseView.conditionalValidatorsOrNull(): HttpConditionalValidators? {
     fun header(name: String): String? = headers[name]
         ?.trim()
-        ?.takeIf { it.isNotEmpty() && it.length <= MAX_CONDITIONAL_VALIDATOR_LENGTH && '\n' !in it && '\r' !in it }
+        // Only a value that can be sent back: one with obs-text or a control character failed every later fetch of the
+        // thread (OkHttp refuses it in a request), and only a changed page cleared it, which never came.
+        ?.takeIf { it.isNotEmpty() && it.length <= MAX_CONDITIONAL_VALIDATOR_LENGTH && isSendableHeaderValue(it) }
     return HttpConditionalValidators(
         etag = header(HttpHeaders.ETag),
         lastModified = header(HttpHeaders.LastModified)

@@ -102,6 +102,71 @@ class RestoreKeepsEverythingOrNothingTest {
         assertEquals(listOf("10001"), store.history.first().map { it.threadNo }, "a visit after the clear is history again")
     }
 
+    private fun rules(prefix: String, count: Int, createdAt: Long) = List(count) {
+        ClassicNgRule("$prefix-$it", ClassicNgKind.CATALOG_WORD, boardKey, "$prefix$it", createdAt + it)
+    }
+
+    private suspend fun AndroidCompatibilityStore.restoreRules(rules: List<ClassicNgRule>) = importSettingsBackup(
+        encodeCompatSettingsBackup(ClassicSettingsBackup(exportedAtEpochMillis = 1, ngRules = rules, workspace = null)),
+        restoreUserSettings = false, restoreNgRules = true
+    )
+
+    @Test fun ngRulesThatWouldPassTheLimitRefuseTheWholeRestoreWhicheverSideIsOlder() {
+        // The rules of the file older than the device's (the file's were lost), and newer (the device's were lost).
+        for ((held, brought) in listOf(1_000_000L to 1L, 1L to 1_000_000L)) for (over in listOf(-1, 0, 1)) withStore { store, _ ->
+            val own = rules("own", MAX_COMPAT_NG_RULES - 5, held)
+            assertEquals(own.size, store.restoreRules(own).ngRulesImported)
+            val file = rules("file", 5 + over, brought)
+            if (over > 0) {
+                val refused = assertFailsWith<ClassicRestoreRefusedException> { store.restoreRules(file) }
+                assertTrue("上限" in refused.message.orEmpty(), refused.message)
+                assertEquals(own.map { it.id }.toSet(), store.ngRules.first().map { it.id }.toSet(), "nothing changed")
+            } else {
+                val report = store.restoreRules(file)
+                assertEquals(file.size, report.ngRulesImported)
+                assertEquals(null, report.leftOut.told())
+                assertEquals((own + file).map { it.id }.toSet(), store.ngRules.first().map { it.id }.toSet())
+            }
+        }
+    }
+
+    @Test fun whatARestoreLeavesOutIsCounted() = withStore { store, _ ->
+        val away = ClassicNgRule("away", ClassicNgKind.CATALOG_WORD, "no-such-board", "x", 1)
+        val payload = ClassicSettingsBackup(
+            exportedAtEpochMillis = 1, workspace = null,
+            tabs = listOf(tab(1), tab(2).copy(boardKey = "no-such-board")),
+            history = listOf(row(1, 50), row(2, 50).copy(boardKey = "no-such-board")),
+            catalogPreferences = listOf(ClassicCatalogPreference("no-such-board")),
+            ngRules = listOf(away), toolbars = listOf(ClassicToolbarBackup(ClassicToolbarSurface.THREAD.name, emptyList())),
+        )
+        val report = store.importSettingsBackup(encodeCompatSettingsBackup(payload), restoreUserSettings = true, restoreNgRules = true)
+        assertEquals(ClassicRestoreLeftOut(tabs = 1, history = 1, boardSettings = 1, ngRules = 1, toolbars = 1), report.leftOut)
+    }
+
+    @Test fun everyFileMadeCanBeRestoredAndTheRowsLeftOutOfItAreCounted() {
+        val good = ClassicSettingsBackup(exportedAtEpochMillis = 1, boards = listOf(board), tabs = listOf(tab(1)), history = listOf(row(1, 50)))
+        val badRows = listOf(
+            good.copy(tabs = good.tabs + tab(2).copy(threadNo = "3")), good.copy(tabs = good.tabs + tab(2).copy(replyCount = -1)),
+            good.copy(tabs = good.tabs + tab(2).copy(key = "odd")), good.copy(history = good.history + row(2, 50).copy(originalUrl = "x")),
+            good.copy(history = good.history + row(2, -1)),
+        )
+        assertEquals(0, encodeSettingsBackupPart(good, SettingsBackupPart.SETTINGS).unrestorableRows)
+        badRows.forEachIndexed { index, stored ->
+            val file = encodeSettingsBackupPart(stored, SettingsBackupPart.SETTINGS)
+            val read = decodeCompatSettingsBackup(file.payload)
+            assertEquals(1, file.unrestorableRows, "case $index")
+            assertEquals(listOf(tab(1).key) to listOf(url(1)), read.tabs.map { it.key } to read.history.map { it.canonicalUrl }, "case $index")
+        }
+    }
+
+    @Test fun asManyNgRulesAsCanBeStoredFitTheirFile() {
+        val all = ClassicSettingsBackup(exportedAtEpochMillis = 1, boards = listOf(board),
+            ngRules = List(MAX_COMPAT_NG_RULES) { ClassicNgRule(classicNgRuleId(ClassicNgKind.CATALOG_WORD, boardKey, "ふつうの長さのワード$it"),
+                ClassicNgKind.CATALOG_WORD, boardKey, "ふつうの長さのワード$it", it.toLong(), memo = "メモ".repeat(20)) })
+        val file = encodeSettingsBackupPart(all, SettingsBackupPart.WATCH_AND_NG)
+        assertEquals(MAX_COMPAT_NG_RULES, decodeCompatWatchNgBackup(file.payload).ngRules.size)
+    }
+
     @Test fun theToolbarsSaidToBeRestoredAreTheOnesWritten() = withStore { store, _ ->
         val surface = ClassicToolbarSurface.entries.first()
         val fits = ClassicToolbarBackup(surface.name, classicToolbarMaster(surface).mapIndexed { index, item ->
@@ -120,10 +185,35 @@ class RestoreKeepsEverythingOrNothingTest {
         withStore { store, _ ->
             store.openTab(tab(7))
             assertTrue(store.upsertNgRule(rule))
-            file = store.exportSettingsBackupPart(SettingsBackupPart.WATCH_AND_NG)
+            file = store.exportSettingsBackupPart(SettingsBackupPart.WATCH_AND_NG).payload
         }
         withStore { store, _ ->
             // The same board, the thread not open here.
+            store.importSettingsBackup(encodeCompatSettingsBackup(decodeCompatWatchNgBackup(file)),
+                restoreUserSettings = true, restoreNgRules = true)
+            assertEquals(listOf(rule.id), store.ngRules.first().map { it.id }, "kept for when the thread is opened")
+        }
+    }
+
+    @Test fun aThreadRuleOfAnAimogeThreadMovesInTheWatchAndNgFile() {
+        // A rule on an あいもげ thread: the file was refused whole when written (the thread taken for a broken address), and
+        // a file holding it was refused when read.
+        val aimogeBoard = "https://nijiurachan.net/b/img/"
+        val aimogeBoardKey = compatBoardKey(aimogeBoard)
+        val threadUrl = "${aimogeBoard}thread/0b1c2d3e-4f50-4617-8899-aabbccddeeff"
+        val thread = ClassicTab(compatTabKey(threadUrl), threadUrl, threadUrl, aimogeBoardKey, "あいもげ", "0b1c2d3e-4f50-4617-8899-aabbccddeeff",
+            "題", insertedAtEpochMillis = 1, contentUpdatedAtEpochMillis = 1)
+        val rule = ClassicNgRule("rule-aimoge", ClassicNgKind.THREAD_WORD, compatTabKey(threadUrl), "テスト", createdAtEpochMillis = 1)
+        var file = ""
+        withStore { store, _ ->
+            store.upsertBoard(ClassicBoard(aimogeBoardKey, "あいもげ", aimogeBoard, aimogeBoard, 1))
+            store.openTab(thread)
+            assertTrue(store.upsertNgRule(rule))
+            file = store.exportSettingsBackupPart(SettingsBackupPart.WATCH_AND_NG).payload
+        }
+        assertEquals(listOf(threadUrl), decodeCompatWatchNgBackup(file).ngRuleThreads)
+        withStore { store, _ ->
+            store.upsertBoard(ClassicBoard(aimogeBoardKey, "あいもげ", aimogeBoard, aimogeBoard, 1))
             store.importSettingsBackup(encodeCompatSettingsBackup(decodeCompatWatchNgBackup(file)),
                 restoreUserSettings = true, restoreNgRules = true)
             assertEquals(listOf(rule.id), store.ngRules.first().map { it.id }, "kept for when the thread is opened")

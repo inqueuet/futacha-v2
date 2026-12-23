@@ -185,9 +185,11 @@ class ThreadScreenInteractionLogicTest {
         val keys = buildThreadPostLazyListKeys(posts)
 
         assertEquals(keys.distinct(), keys)
-        assertEquals("thread-post-100-0", keys.first())
-        assertEquals("thread-post-100-1", keys[1])
+        // The first keeps the plain key (as the fallback for a stale lookup gives it); a repeat gets one no post has.
+        assertEquals("thread-post-100", keys.first())
         assertEquals("thread-post-101", keys[2])
+        val withLookAlike = buildThreadPostLazyListKeys(posts + posts[0].copy(id = "100-0") + posts[0].copy(id = "100-1"))
+        assertEquals(withLookAlike.distinct(), withLookAlike)
     }
 
     @Test
@@ -707,8 +709,8 @@ class ThreadScreenInteractionLogicTest {
                 selectedFileManager = packageName to label
             },
             onClearPreferredFileManager = { clearedPreferredFileManager = true },
-            onThreadMenuEntriesChanged = { updatedThreadMenuEntries = it },
-            onCatalogNavEntriesChanged = { updatedCatalogNavEntries = it }
+            onThreadMenuEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> updatedThreadMenuEntries = entries; written(true) },
+            onCatalogNavEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> updatedCatalogNavEntries = entries; written(true) }
         )
         val bundle = buildThreadScreenUiBindingsBundle(
             topBarInputs = ThreadScreenTopBarUiInputs(
@@ -805,8 +807,8 @@ class ThreadScreenInteractionLogicTest {
         bundle.globalSettingsCallbacks.onOpenCookieManager?.invoke()
         bundle.globalSettingsCallbacks.onFileManagerSelected?.invoke("pkg", "label")
         bundle.globalSettingsCallbacks.onClearPreferredFileManager?.invoke()
-        bundle.globalSettingsCallbacks.onThreadMenuEntriesChanged(emptyList())
-        bundle.globalSettingsCallbacks.onCatalogNavEntriesChanged(emptyList())
+        bundle.globalSettingsCallbacks.onThreadMenuEntriesChanged.write(emptyList()) {}
+        bundle.globalSettingsCallbacks.onCatalogNavEntriesChanged.write(emptyList()) {}
         bundle.globalSettingsCallbacks.onBack()
         bundle.cookieManagementCallbacks.onBack()
 
@@ -1123,9 +1125,11 @@ class ThreadScreenInteractionLogicTest {
             cancelActiveReadAloud = {}
         )
         val readAloudDependencies = ThreadScreenReadAloudDependencies(
-            currentSegments = { emptyList() }
+            currentSegments = { emptyList() },
+            mayBeRead = { true }
         )
         val bundle = buildThreadScreenControllerBindingsBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             actionInputs = ThreadScreenControllerActionInputs(
                 coroutineScope = this,
                 actionStateBindings = actionStateBindings,
@@ -1325,7 +1329,8 @@ class ThreadScreenInteractionLogicTest {
             cancelActiveReadAloud = {}
         )
         val readAloudDependencies = ThreadScreenReadAloudDependencies(
-            currentSegments = { emptyList() }
+            currentSegments = { emptyList() },
+            mayBeRead = { true }
         )
         val preferencesCallbacks = ScreenPreferencesCallbacks(
             onBackgroundRefreshChanged = { backgroundRefreshChanged = it },
@@ -1337,11 +1342,12 @@ class ThreadScreenInteractionLogicTest {
                 selectedFileManager = packageName to label
             },
             onClearPreferredFileManager = { clearedPreferredFileManager = true },
-            onThreadMenuEntriesChanged = { updatedThreadMenuEntries = it },
-            onCatalogNavEntriesChanged = { updatedCatalogNavEntries = it }
+            onThreadMenuEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> updatedThreadMenuEntries = entries; written(true) },
+            onCatalogNavEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> updatedCatalogNavEntries = entries; written(true) }
         )
 
         val bundle = buildThreadScreenInteractionUiAggregateBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             mediaInputs = ThreadScreenAggregateMediaInputs(
                 currentPreviewState = { previewState },
                 setPreviewState = { previewState = it },
@@ -1466,8 +1472,8 @@ class ThreadScreenInteractionLogicTest {
         bundle.uiBindings.globalSettingsCallbacks.onOpenCookieManager?.invoke()
         bundle.uiBindings.globalSettingsCallbacks.onFileManagerSelected?.invoke("pkg", "label")
         bundle.uiBindings.globalSettingsCallbacks.onClearPreferredFileManager?.invoke()
-        bundle.uiBindings.globalSettingsCallbacks.onThreadMenuEntriesChanged(emptyList())
-        bundle.uiBindings.globalSettingsCallbacks.onCatalogNavEntriesChanged(emptyList())
+        bundle.uiBindings.globalSettingsCallbacks.onThreadMenuEntriesChanged.write(emptyList()) {}
+        bundle.uiBindings.globalSettingsCallbacks.onCatalogNavEntriesChanged.write(emptyList()) {}
         bundle.uiBindings.globalSettingsCallbacks.onBack()
         bundle.uiBindings.cookieManagementCallbacks.onBack()
 

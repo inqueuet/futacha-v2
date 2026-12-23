@@ -11,7 +11,7 @@ import com.valoser.futacha.shared.audio.TextSpeaker
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.board.thread.ReadAloudSegment
 import com.valoser.futacha.shared.ui.board.thread.buildReadAloudCompletedMessage
-import com.valoser.futacha.shared.ui.board.thread.buildThreadReadAloudRunnerCallbacks
+import com.valoser.futacha.shared.ui.board.thread.ThreadReadAloudRunnerCallbacks
 import com.valoser.futacha.shared.ui.board.thread.findFirstVisibleReadAloudSegmentIndex
 import com.valoser.futacha.shared.ui.board.thread.runThreadReadAloudSession
 import kotlinx.coroutines.CancellationException
@@ -106,7 +106,8 @@ internal class FutaberReadAloud(
             field = value
             segmentCount = value.size
         }
-    private var scrollToRow: (suspend (Int) -> Unit)? = null
+    private var scrollToPost: (suspend (String) -> Unit)? = null
+    private var shownNow: (suspend (String) -> Post?)? = null
     private var currentSegmentIndex: Int
         get() = currentIndex
         set(value) { currentIndex = value }
@@ -122,11 +123,22 @@ internal class FutaberReadAloud(
     }
 
     /**
-     * Starts from [firstVisibleRow] of [posts] (the list as shown). [scrollToRow] receives the
-     * row index of each post as it is read.
+     * Starts from [firstVisibleRow] of [posts] (the list as shown). [shownNow] answers the post as the screen shows it at
+     * that moment, null when it no longer does: asked right before each post is spoken, so a post hidden or deleted since
+     * the start is not read. [scrollToPost] receives the number of each post as it is read (the list may have changed).
+     *
+     * With [loadNewPosts] (every post of the thread as it is now; null once it has fallen) the reading then waits for new
+     * posts: those not in [receivedPostIds] and not seen since. A post that was only hidden is not a new one.
      */
     @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
-    fun start(posts: List<Post>, firstVisibleRow: Int, loadNewPosts: (suspend () -> List<Post>?)? = null, scrollToRow: suspend (Int) -> Unit) {
+    fun start(
+        posts: List<Post>,
+        firstVisibleRow: Int,
+        shownNow: suspend (postId: String) -> Post?,
+        receivedPostIds: Collection<String> = emptyList(),
+        loadNewPosts: (suspend () -> List<Post>?)? = null,
+        scrollToPost: suspend (postId: String) -> Unit
+    ) {
         if (isReading) return
         message = null
         stoppedByUser = false
@@ -137,10 +149,12 @@ internal class FutaberReadAloud(
         currentSegmentIndex = -1
         waitingForNew = false
         val run = ++generation
-        this.scrollToRow = scrollToRow
+        this.scrollToPost = scrollToPost
+        this.shownNow = shownNow
         this.loadNewPosts = loadNewPosts
         seenPostIds.clear()
         seenPostIds.addAll(posts.map { it.id })
+        seenPostIds.addAll(receivedPostIds)
         // ATOMIC: a stop right after the start still runs the body up to its first check, so the state is reset below
         // (a coroutine cancelled before it ran would never reach its `finally`).
         job = scope.launch(start = CoroutineStart.ATOMIC) {
@@ -174,7 +188,8 @@ internal class FutaberReadAloud(
     }
 
     private suspend fun read(speaker: FutaberSpeechEngine, startIndex: Int, runId: Int) {
-        val scroll = scrollToRow ?: return
+        val scroll = scrollToPost ?: return
+        val shown = shownNow ?: return
         val context = currentCoroutineContext()
         var nextIndex = startIndex
         while (context.isActive && !stoppedByUser) {
@@ -183,16 +198,21 @@ internal class FutaberReadAloud(
             segments = segments,
             isRunnerActive = { context.isActive && !stoppedByUser },
             wasCancelledByUser = { stoppedByUser },
-            callbacks = buildThreadReadAloudRunnerCallbacks(
+            segmentNow = { planned ->
+                shown(planned.postId)?.let { post ->
+                    withContext(AppDispatchers.parsing) { futaberReadAloudSegments(listOf(post)) }.firstOrNull()
+                }?.copy(postIndex = planned.postIndex)
+            },
+            callbacks = ThreadReadAloudRunnerCallbacks(
                 onSegmentStart = { segment, index ->
                     // A run that was paused or replaced while it moved on must not move the position of the one in charge.
                     if (runId == generation) { currentPostId = segment.postId; currentSegmentIndex = index }
                 },
                 // With the screen off no frame is drawn, so a scroll animation never finishes and the reading stalled there.
-                scrollToPostIndex = { index -> kotlinx.coroutines.withTimeoutOrNull(1_500) { scroll(index) } },
-                speakText = { text -> speaker.speak(text) },
+                scrollToSegment = { segment -> val _ = kotlinx.coroutines.withTimeoutOrNull(1_500) { scroll(segment.postId) } },
+                speakSegment = { segment -> speaker.speak(segment.body) },
                 onFailure = { error -> message = error.message ?: JAPANESE_TTS_UNAVAILABLE_MESSAGE },
-                hintNextText = speaker::hintNext
+                hintNextSegment = { next -> speaker.hintNext(next?.body) }
             )
         )
         if (!result.completedNormally) return
@@ -220,7 +240,7 @@ internal class FutaberReadAloud(
                 // on the main thread every poll; audit A1).
                 val seen = seenPostIds.toSet()
                 val additions = withContext(AppDispatchers.parsing) { futaberReadAloudSegments(posts, skippedPostIds = seen) }
-                    .distinctBy { it.postId }
+                    .distinctBy { it.postId }.filter { shown(it.postId) != null }
                 seenPostIds.addAll(posts.map { it.id })
                 segments = segments + additions
             }
@@ -291,10 +311,10 @@ internal class FutaberReadAloud(
         pausedIndex = target
         currentSegmentIndex = target
         currentPostId = segment.postId
-        val scroll = scrollToRow ?: return
+        val scroll = scrollToPost ?: return
         scope.launch {
             try {
-                scroll(segment.postIndex)
+                scroll(segment.postId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {

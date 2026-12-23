@@ -7,12 +7,16 @@ import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 class CompatCatalogCacheSearchDialogTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun modeLabelsMatchTheReferenceRadioButtons() {
         assertEquals("OR検索", toshiakiCatalogCacheSearchModeLabel(ToshiakiCatalogCacheSearchMode.OR))
@@ -227,7 +231,7 @@ class CompatCatalogCacheSearchDialogTest {
         var legacyAsked = false
         val matched = mutableMapOf<String, MutableSet<String>>()
         val result = searchCompatCatalogCacheRemote(
-            httpClient = FakeHttp(HttpStack.OkHttp) { error("no network") }.http,
+            httpClient = FakeHttp(HttpStack.OkHttp) { never("no network") }.http,
             boardUrl = "https://may.2chan.net/b/futaba.php",
             query = "猫  鳥",
             searchArchive = { term, scope ->
@@ -299,7 +303,7 @@ class CompatCatalogCacheSearchDialogTest {
         var legacyAsked = false
         val started = kotlin.time.TimeSource.Monotonic.markNow()
         val result = searchCompatCatalogCacheRemote(
-            httpClient = FakeHttp(HttpStack.OkHttp) { error("no network") }.http,
+            httpClient = FakeHttp(HttpStack.OkHttp) { never("no network") }.http,
             boardUrl = "https://may.2chan.net/b/",
             query = "猫 鳥 犬",
             searchArchive = { term, _ -> asked += term; kotlinx.coroutines.awaitCancellation() },
@@ -313,7 +317,7 @@ class CompatCatalogCacheSearchDialogTest {
 
         // A board without an archive scope goes to the old server under the same limit.
         val legacyOnly = searchCompatCatalogCacheRemote(
-            httpClient = FakeHttp(HttpStack.OkHttp) { error("no network") }.http,
+            httpClient = FakeHttp(HttpStack.OkHttp) { never("no network") }.http,
             boardUrl = "tutorial",
             query = "猫",
             searchLegacy = { kotlinx.coroutines.awaitCancellation() },

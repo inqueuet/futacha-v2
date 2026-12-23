@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.notification.AppNotifications
 import com.valoser.futacha.shared.notification.NotificationPost
@@ -26,6 +27,7 @@ import kotlinx.coroutines.delay
 import com.valoser.futacha.wear.R
 import com.valoser.futacha.wear.WearLog
 import com.valoser.futacha.wear.WearMainActivity
+import com.valoser.futacha.wear.sync.WatchTitlesHiddenUpTo
 
 /**
  * The phone sends at most this many matches (WatchSyncManager WATCH_ALERT_MAX_MATCHES). A phone before 11-9 sends no
@@ -42,6 +44,12 @@ internal fun watchAlertTitle(count: Int, total: Int? = null): String = when {
     else -> "監視ワードに $count 件一致"
 }
 
+/**
+ * Each call answers the work it started (a [Job]), and the answer must be read: the listener service waits for it before
+ * it returns, as the system may freeze or end the process once it has (the alert, the hiding of the titles and the reply
+ * to the phone were left running, and could be lost).
+ */
+@MustUseReturnValues
 object WatchAlertNotifier {
     // canPostNotifications() checks POST_NOTIFICATIONS before anything is posted through AppNotifications.
     /**
@@ -49,20 +57,46 @@ object WatchAlertNotifier {
      * tell the phone; null when the phone did not ask (an older phone). Looked for [SHOWN_LOOKS] times, [SHOWN_PAUSE_MILLIS]
      * apart; not seen by then, the phone is not told, and bridges its own alert.
      */
-    fun notify(context: Context, alert: WatchAlert, shown: (() -> Unit)? = null) {
+    fun notify(context: Context, alert: WatchAlert, shown: (suspend () -> Unit)? = null): Job {
         val appContext = context.applicationContext
-        if (alert.matches.isEmpty() || !canPostNotifications(appContext)) return
+        if (alert.matches.isEmpty() || !canPostNotifications(appContext)) return Job().apply { complete() }
         ensureChannel(appContext)
-        val first = alert.matches.first()
         val title = watchAlertTitle(alert.matches.size, alert.totalMatches)
-        // Detected before the phone said its lock was set: no boards or titles, even arriving now.
-        val titlesHidden = titlesHiddenFor(alert.detectedAtMillis)
+        // Each alert keeps its own id (like the phone), so a second one does not replace the first unseen. The id is
+        // issued (and kept on disk) on its own queue, off the listener's thread; one that could not be kept is not used.
+        // What it shows is decided there too: whether the titles are hidden reads the cutoff kept on disk.
+        return alertScope.launch {
+            val notification = build(appContext, alert, title)
+            WatchAlertIds.of(appContext).issue()
+                .onSuccess { id ->
+                    val notifications = AppNotifications.of(appContext)
+                    val answer = notifications.post(id, notification)
+                    // The phone's lock set while this was made: made count-only once shown (LockedAlertTitles).
+                    titles(appContext).posted(id, answer, notification)
+                    // The phone's alert is bridged to the watch when the watch has none of its own.
+                    if (answer is NotificationPost.Refused) WearLog.w("WatchAlertNotifier", "The alert could not be posted: ${answer.kind}")
+                    if (answer is NotificationPost.Accepted && shown != null && seenWithin(notifications, id, answer)) shown()
+                }
+                .onFailure { WearLog.w("WatchAlertNotifier", "The alert was not posted: no id could be kept (${it::class.simpleName})") }
+        }
+    }
+
+    /**
+     * The alert to post: no boards or titles when the phone made it before a lock it told of (on disk, so also in a
+     * later process). Reads the disk: called on the alerts' own scope only.
+     */
+    private fun build(appContext: Context, alert: WatchAlert, title: String): android.app.Notification {
+        val first = alert.matches.first()
+        // Detected before the phone said its lock was set: no boards or titles, even arriving now. Placed by the phone's
+        // order when the alert and the lock both carry one (no clock), else by the phone's clock.
+        val titlesHidden = WatchTitlesHiddenUpTo.hidden(appContext, alert.detectedAtMillis, alert.madeOrder)
+        noteDetected(alert.detectedAtMillis, WatchTitlesHiddenUpTo.placeByOrder(alert.madeOrder))
         val body = when {
             titlesHidden -> WATCH_ALERT_COUNT_ONLY_BODY
             alert.matches.size == 1 && (alert.totalMatches ?: 1) <= 1 -> "${first.boardName}: ${first.title}"
             else -> "${first.boardName}: ${first.title} ほか"
         }
-        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+        return NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_futacha)
             .setContentTitle(title)
             .setContentText(body)
@@ -81,21 +115,6 @@ object WatchAlertNotifier {
             .setContentIntent(buildContentIntent(appContext))
             .setAutoCancel(true)
             .build()
-        // Each alert keeps its own id (like the phone), so a second one does not replace the first unseen. The id is
-        // issued (and kept on disk) on its own queue, off the listener's thread; one that could not be kept is not used.
-        alertScope.launch {
-            WatchAlertIds.of(appContext).issue()
-                .onSuccess { id ->
-                    val notifications = AppNotifications.of(appContext)
-                    val answer = notifications.post(id, notification)
-                    // The phone's lock set while this was made: made count-only once shown (LockedAlertTitles).
-                    titles(appContext).posted(id, answer, notification)
-                    // The phone's alert is bridged to the watch when the watch has none of its own.
-                    if (answer is NotificationPost.Refused) WearLog.w("WatchAlertNotifier", "The alert could not be posted: ${answer.kind}")
-                    if (answer is NotificationPost.Accepted && shown != null && seenWithin(notifications, id, answer)) shown()
-                }
-                .onFailure { WearLog.w("WatchAlertNotifier", "The alert was not posted: no id could be kept (${it::class.simpleName})") }
-        }
     }
 
     private suspend fun seenWithin(notifications: AppNotifications<android.app.Notification>, id: Int, post: NotificationPost.Accepted): Boolean {
@@ -107,30 +126,41 @@ object WatchAlertNotifier {
     }
 
     /**
-     * The phone clock up to which alerts show no titles: set when the phone says its app lock is set
-     * ([hideShownTitles]), cleared by an alert detected after it (the lock was taken off since). Kept in memory only:
-     * the phone says it again when the watch comes back in reach.
+     * The newest time the phone detected an alert this process was given since the phone's last lock word. The phone sends
+     * no alert under its lock, so one detected after the cutoff ([WatchTitlesHiddenUpTo]) says the lock was taken off
+     * since: alerts posted meanwhile show their titles again ([titlesHiddenNow]). The cutoff itself stays on disk. The lock
+     * word starts it again ([hideShownTitles]): an alert detected before the word under a phone clock set back later
+     * carries a time past the cutoff, and is no sign the lock was taken off (it kept the shown alerts' titles).
      */
-    @Volatile private var titlesHiddenUpTo: Long? = null
+    @Volatile private var newestDetected: Long = Long.MIN_VALUE
 
+    /**
+     * [placed]: where the alert stands against the lock's order with no clock (null: none to compare). One placed before
+     * it is no sign the lock was taken off, whatever its time; one placed after it is (the phone sends no alert under its
+     * lock), whatever its time.
+     */
     @Synchronized
-    private fun titlesHiddenFor(detectedAtMillis: Long): Boolean {
-        val upTo = titlesHiddenUpTo ?: return false
-        if (detectedAtMillis > upTo) {
-            titlesHiddenUpTo = null
-            return false
+    private fun noteDetected(detectedAtMillis: Long, placed: Int?) {
+        newestDetected = when {
+            placed == null -> maxOf(newestDetected, detectedAtMillis)
+            placed <= 0 -> newestDetected
+            else -> Long.MAX_VALUE
         }
-        return true
     }
 
-    private fun titlesHidden(): Boolean = titlesHiddenUpTo != null
+    /**
+     * Whether the phone's lock is set as far as the watch knows: a cutoff no alert detected later has passed. From memory
+     * (any thread); a cutoff not loaded yet counts as set.
+     */
+    private fun titlesHiddenNow(): Boolean =
+        WatchTitlesHiddenUpTo.upToKnown()?.let { newestDetected <= it } ?: false
 
     @Volatile private var lockedTitles: LockedAlertTitles<android.app.Notification>? = null
 
     private fun titles(context: Context): LockedAlertTitles<android.app.Notification> =
         lockedTitles ?: synchronized(this) {
             lockedTitles ?: LockedAlertTitles(
-                AppNotifications.of(context), ::titlesHidden, { shown -> countOnlyCopyOf(context, shown) }, RecentAlerts(), alertScope,
+                AppNotifications.of(context), { titlesHiddenNow() }, { shown -> countOnlyCopyOf(context, shown) }, RecentAlerts(), alertScope,
             ).also { lockedTitles = it }
         }
 
@@ -138,10 +168,15 @@ object WatchAlertNotifier {
      * The phone says its app lock is set ([com.valoser.futacha.shared.watch.WATCH_TITLES_HIDDEN_PATH]) at its clock
      * [phoneMillis]: every alert shown with titles, or about to be, becomes count-only, off the caller's thread.
      */
-    fun hideShownTitles(context: Context, phoneMillis: Long) {
+    fun hideShownTitles(context: Context, phoneMillis: Long): Job {
         val appContext = context.applicationContext
-        synchronized(this) { titlesHiddenUpTo = maxOf(titlesHiddenUpTo ?: phoneMillis, phoneMillis) }
-        alertScope.launch {
+        synchronized(this) {
+            WatchTitlesHiddenUpTo.raiseInMemory(phoneMillis)
+            newestDetected = Long.MIN_VALUE
+        }
+        return alertScope.launch {
+            // Kept on disk for a later process (failures logged there); the store writes it as well.
+            val _ = WatchTitlesHiddenUpTo.write(appContext)
             val done = titles(appContext).hideAll()
             if (done.listUnreadable) WearLog.w("WatchAlertNotifier", "The shown alerts could not be listed; some may keep their titles")
         }

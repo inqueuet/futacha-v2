@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.audio
 
 import com.valoser.futacha.shared.util.closeEach
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.*
@@ -52,19 +53,18 @@ internal class SpeechRuntime(context: android.content.Context?, val platform: Vo
         stop()
         val transfer = downloadJob?.also { it.cancel() }
         mutableDeletion.value = VoiceDeletionState(removing = true)
-        return assetTasks.launch {
-            var failure: String? = null
-            try {
-                transfer?.join()
-                val committed = try { commitSystemEngine(); true }
+        var failure: String? = null
+        // Said as ended however it ends, also when it was cancelled before it started.
+        return assetTasks.launchAlwaysCleaning(cleanUp = { mutableDeletion.value = VoiceDeletionState(error = failure) }) {
+            transfer?.join()
+            val committed = try { commitSystemEngine(); true }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { failure = VOICE_DELETE_PREFERENCE_FAILURE; false }
+            if (committed) {
+                try { assets.delete() }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { failure = VOICE_DELETE_PREFERENCE_FAILURE; false }
-                if (committed) {
-                    try { assets.delete() }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { failure = VOICE_DELETE_FAILURE }
-                }
-            } finally { mutableDeletion.value = VoiceDeletionState(error = failure) }
+                catch (_: Exception) { failure = VOICE_DELETE_FAILURE }
+            }
         }.also { deleteJob = it }
     }
     fun clearVoiceDeletionError() { mutableDeletion.update { it.copy(error = null) } }

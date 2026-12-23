@@ -46,7 +46,7 @@ class FutachaAppViewModelTest {
     private fun TestScope.store() = AppStateStore(BaseInMemoryPlatformStateStorage())
 
     @Test fun noStoredPasswordOpensTheSessionAndARetryReadsAgain() = runTest(dispatcher) {
-        val viewModel = FutachaAppViewModel(store(), compatibilityStore = null)
+        val viewModel = FutachaAppViewModel(store(), compatibilityStore = null, lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())))
         assertEquals(APP_LOCK_HASH_LOADING, viewModel.appLockHash.value)
         advanceUntilIdle()
         assertNull(viewModel.appLockHash.value)
@@ -65,7 +65,7 @@ class FutachaAppViewModelTest {
     @Test fun aNewCompositionStartsLockedWhenAPasswordIsSetAndOpenWhenNoneIs() = runTest(dispatcher) {
         val store = store()
         store.setAppLockPassword("audit-password")
-        val viewModel = FutachaAppViewModel(store, compatibilityStore = null)
+        val viewModel = FutachaAppViewModel(store, compatibilityStore = null, lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())))
         viewModel.onAppContentEntersComposition()
         advanceUntilIdle()
         assertTrue(viewModel.appLockHash.value != null && viewModel.appLockHash.value != APP_LOCK_HASH_LOADING)
@@ -76,7 +76,7 @@ class FutachaAppViewModelTest {
         viewModel.onAppContentEntersComposition()
         assertTrue(!viewModel.appLockHolder.sessionUnlocked.value, "the session stayed unlocked across compositions")
 
-        val open = FutachaAppViewModel(store(), compatibilityStore = null)
+        val open = FutachaAppViewModel(store(), compatibilityStore = null, lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())))
         open.onAppContentEntersComposition()
         advanceUntilIdle()
         assertTrue(open.appLockHolder.sessionUnlocked.value)
@@ -88,7 +88,7 @@ class FutachaAppViewModelTest {
     @Test fun theUpdateCheckRunsOnceAndAgainOnlyWhenTheSettingChanges() = runTest(dispatcher) {
         val checker = Checker()
         val enabled = MutableStateFlow(true)
-        val viewModel = FutachaAppViewModel(store(), null, updateCheckEnabled = enabled)
+        val viewModel = FutachaAppViewModel(store(), null, updateCheckEnabled = enabled, lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())))
         viewModel.setVersionChecker(checker)
         viewModel.startUpdateCheck()
         viewModel.startUpdateCheck()
@@ -118,7 +118,7 @@ class FutachaAppViewModelTest {
     // null and the update notice never appeared.
     @Test fun theUpdateCheckRunsWhenTheCheckerArrivesAfterItWasStarted() = runTest(dispatcher) {
         val checker = Checker()
-        val viewModel = FutachaAppViewModel(store(), null, updateCheckEnabled = MutableStateFlow(true))
+        val viewModel = FutachaAppViewModel(store(), null, updateCheckEnabled = MutableStateFlow(true), lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())))
         viewModel.startUpdateCheck()
         advanceUntilIdle()
         assertNull(viewModel.updateInfo.value)
@@ -137,7 +137,7 @@ class FutachaAppViewModelTest {
 
     @Test fun compatBridgeCommandsAreReceivedOnlyWhileUnlockedAndTakenInOrder() = runTest(dispatcher) {
         val channel = Channel<FutachaAiQueuedCommand>(Channel.UNLIMITED)
-        val viewModel = FutachaAppViewModel(store(), null, receiveBridgeCommand = { channel.receive() })
+        val viewModel = FutachaAppViewModel(store(), null, receiveBridgeCommand = { channel.receive() }, lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())))
         val first = FutachaAiQueuedCommand(FutachaAiCommand(FutachaAiAction.RefreshHistory), TimeSource.Monotonic.markNow(), null)
         val second = FutachaAiQueuedCommand(FutachaAiCommand(FutachaAiAction.OpenBoardList), TimeSource.Monotonic.markNow(), null)
         channel.send(first)

@@ -4,14 +4,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.ui.LastingWork
+import com.valoser.futacha.shared.ui.rememberLastingWork
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 internal sealed interface MhtSaveStep {
     data object Choose : MhtSaveStep
@@ -31,15 +30,15 @@ internal sealed interface MhtSaveStep {
 internal class FutaberMhtSaveController(
     private val library: FutaberMhtLibrary,
     private val request: () -> FutaberMhtSaveRequest,
-    private val scope: CoroutineScope,
+    private val lastingWork: LastingWork,
     initial: MhtSaveStep = MhtSaveStep.Choose
 ) {
     constructor(
         library: FutaberMhtLibrary,
         request: FutaberMhtSaveRequest,
-        scope: CoroutineScope,
+        lastingWork: LastingWork,
         initial: MhtSaveStep = MhtSaveStep.Choose
-    ) : this(library, { request }, scope, initial)
+    ) : this(library, { request }, lastingWork, initial)
 
     var step: MhtSaveStep by mutableStateOf(initial)
         private set
@@ -53,7 +52,7 @@ internal class FutaberMhtSaveController(
         if (step !is MhtSaveStep.Choose) return
         step = MhtSaveStep.Running(0, 0)
         val saved = request()
-        job = scope.launch {
+        job = lastingWork.launch {
             try {
                 library.saveProtected(saved, fullImages, Clock.System.now().toEpochMilliseconds()) { done, total ->
                     step = MhtSaveStep.Running(done, total)
@@ -87,11 +86,12 @@ internal fun rememberFutaberMhtSaveController(
     /** Null waits for the choice; a value starts the save at once (the other modes ask in their own dialog). */
     startWith: Boolean? = null
 ): FutaberMhtSaveController {
-    val scope = rememberCoroutineScope()
+    // The save ends though the dialog goes away with its screen (an outside link opens another thread): the notification tells its end.
+    val lastingWork = rememberLastingWork()
     // The request is read when the save starts. A new request (the thread was reloaded) does not make a new controller:
     // that would start the save a second time ("別の保存を実行中です") and lose the running one's result.
     val latestRequest by rememberUpdatedState(request)
     return remember(library, startWith) {
-        FutaberMhtSaveController(library, { latestRequest }, scope).also { controller -> startWith?.let(controller::start) }
+        FutaberMhtSaveController(library, { latestRequest }, lastingWork).also { controller -> startWith?.let(controller::start) }
     }
 }

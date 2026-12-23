@@ -40,7 +40,7 @@ internal fun saveToshiakiGalleryPostNow(
     messageRef: StateRef<String?>,
     messageState: ToshiakiResultMessageState,
     onSaveNotice: (String) -> Unit,
-    saveCoroutineScope: CoroutineScope?,
+    saveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork,
     savingMediaKeyRef: StateRef<String?>,
     scope: CoroutineScope,
     screenPresent: BooleanArray,
@@ -64,7 +64,7 @@ internal fun saveToshiakiGalleryPostNow(
     // Claim the guard before the coroutine is dispatched, so a second tap
     // in the same frame cannot start another save (E-13).
     savingMediaKey = toshiakiMediaIdentity(post)
-    (saveCoroutineScope ?: scope).launchCompatScreenAction("CompatGallerySave", { failure ->
+    saveCoroutineScope.asScope.launchCompatScreenAction("CompatGallerySave", { failure ->
         val text = failure.toCompatUserMessage("メディアを保存できませんでした")
         if (screenPresent[0]) message = text else onSaveNotice(text)
     }) {
@@ -75,7 +75,8 @@ internal fun saveToshiakiGalleryPostNow(
                 tab.threadNo,
                 baseSaveLocation = selectedLocation,
                 storageDirectoryOverride = "",
-                useTypeSubdirectory = false
+                useTypeSubdirectory = false,
+                whenWritten = {}
             )
             val text = result.fold(
                 onSuccess = { toshiakiMediaSaveCompletionMessage(it, requireNotNull(fileSystem), selectedLocation) },
@@ -92,6 +93,11 @@ internal fun saveToshiakiGalleryPostNow(
 
 }
 
+/** Starts the save on work that outlives the screen. Its block is marked, so Lint keeps the saves inside it. */
+internal fun interface ToshiakiGalleryLastingLaunch {
+    fun launch(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): Job
+}
+
 internal fun startToshiakiGalleryBatchSave(
     targets: List<ClassicPostSnapshot>, format: ToshiakiGalleryBatchSaveFormat, isRetry: Boolean, selectedLocation: SaveLocation?,
     attachBatchRetry: (ToshiakiGalleryBatchSaveFormat, Set<String>) -> Unit,
@@ -101,7 +107,7 @@ internal fun startToshiakiGalleryBatchSave(
     batchSaveFormatDialogRef: StateRef<Boolean>,
     batchSaveJobRef: StateRef<Job?>,
     fileSystem: FileSystem?,
-    launchScreenAction: (suspend kotlinx.coroutines.CoroutineScope.() -> Unit) -> Job,
+    launchLastingAction: ToshiakiGalleryLastingLaunch,
     mediaSaver: SingleMediaSaveService?,
     mediaZipSaver: ImageZipSaveService?,
     messageRef: StateRef<String?>,
@@ -130,11 +136,14 @@ internal fun startToshiakiGalleryBatchSave(
     batchSaveFormatDialog = false
     batchSaveCancelRequested = false
     if (!isRetry) batchRetryAttempt = 0 else batchRetryAttempt += 1
-    batchSaveJob = launchScreenAction {
+    batchSaveJob = launchLastingAction.launch {
         val failedUrls = mutableSetOf<String>()
         var succeeded = 0
+        var committedZip: com.valoser.futacha.shared.service.ImageZipSaveResult? = null
         try {
-            com.valoser.futacha.shared.service.runProtectedThreadSave(tab.title, batchProtectionProgress) {
+            val ran = com.valoser.futacha.shared.service.runProtectedThreadSave(tab.title, batchProtectionProgress, ended = {
+                com.valoser.futacha.shared.service.ProtectedSaveEnd.of(succeeded, failedUrls.size)
+            }) {
                 when (format) {
                     ToshiakiGalleryBatchSaveFormat.ZIP -> {
                         val saver = mediaZipSaver ?: error("ZIP保存機能を初期化できませんでした")
@@ -159,7 +168,9 @@ internal fun startToshiakiGalleryBatchSave(
                                     itemBytes,
                                     itemTotalBytes
                                 )
-                            }
+                            },
+                            // A ZIP cancelled after it took its name says it saved (the cancel reads [committedZip]).
+                            whenWritten = { committedZip = it }
                         ).getOrThrow()
                         succeeded = result.savedItems
                         failedUrls += result.failedUrls
@@ -191,6 +202,8 @@ internal fun startToshiakiGalleryBatchSave(
                                     outputFileNameOverride = outputNames[url],
                                     lockPerFile = true,
                                     skipIfAlreadySaved = true,
+                                    // Counted as the file takes its name: a cancel just after still counts it.
+                                    whenWritten = { synchronized(done) { succeeded += 1 } },
                                     onProgress = { itemBytes, itemTotalBytes ->
                                         batchProtectionProgress.value = SaveProgress(
                                             SavePhase.DOWNLOADING,
@@ -203,8 +216,8 @@ internal fun startToshiakiGalleryBatchSave(
                                     }
                                 ).also { result ->
                                     result.exceptionOrNull()?.let { if (it is MediaSaveDestinationException) throw it }
-                                    // Counted as each file lands, so a cancellation can tell how many were saved.
-                                    if (result.isSuccess) synchronized(done) { succeeded += 1 }
+                                    // A file already there was not written now, so no notice counted it.
+                                    if (result.getOrNull()?.alreadySaved == true) synchronized(done) { succeeded += 1 }
                                     batchProtectionProgress.value = SaveProgress(SavePhase.DOWNLOADING, done.incrementAndGet(), urls.size, item)
                                 }
                             }
@@ -217,6 +230,15 @@ internal fun startToshiakiGalleryBatchSave(
                                 results.count { it.getOrNull()?.alreadySaved == true }
                             )
                     }
+                }
+            }
+            when (ran) {
+                is com.valoser.futacha.shared.service.ProtectedThreadSave.Ran -> Unit
+                // Nothing was saved or failed while another save runs: told so, with no "失敗分を再試行"; the selection
+                // stays for a later try (L142).
+                is com.valoser.futacha.shared.service.ProtectedThreadSave.AnotherSaveRunning -> {
+                    message = ran.message
+                    return@launch
                 }
             }
             // R-1c: name the media that failed, next to 「失敗分を再試行」.
@@ -233,7 +255,14 @@ internal fun startToshiakiGalleryBatchSave(
                 saveMode = false
             }
         } catch (cancelled: CancellationException) {
-            if (cancelled.isCompatInternalTimeout()) {
+            val zip = committedZip
+            if (zip != null) {
+                // The ZIP took its name before the cancel or the timeout: saved, said as a finished save says it.
+                message = buildCompatGalleryBatchSaveMessage(format, zip.savedItems, zip.failedItems) +
+                    com.valoser.futacha.shared.ui.board.compatFailedMediaListNote(zip.failedUrls) +
+                    "\n保存先: " + manualSaveDestinationLabel(requireNotNull(fileSystem), selectedLocation)
+                if (!cancelled.isCompatInternalTimeout()) throw cancelled
+            } else if (cancelled.isCompatInternalTimeout()) {
                 // An internal timeout is a failed save, not a user cancel.
                 message = IllegalStateException(TOSHIAKI_ACTION_TIMEOUT_MESSAGE, cancelled)
                     .toCompatUserMessage("一括保存できませんでした")
@@ -246,10 +275,6 @@ internal fun startToshiakiGalleryBatchSave(
                 }
                 throw cancelled
             }
-        } catch (busy: com.valoser.futacha.shared.service.ThreadSaveAlreadyRunningException) {
-            // Nothing was saved or failed while another save runs: told so, with no "失敗分を再試行"; the selection
-            // stays for a later try (L142).
-            message = busy.toCompatUserMessage("一括保存できませんでした")
         } catch (failure: Throwable) {
             message = failure.toCompatUserMessage("一括保存できませんでした")
             attachBatchRetry(format, targetByUrl.mapTo(mutableSetOf()) { toshiakiMediaIdentity(it.second) })

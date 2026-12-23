@@ -54,6 +54,38 @@ abstract class SavedThreadIndexLimitCases {
         assertEquals("あ".repeat(8_192), listed.single().title)
     }
 
+    /**
+     * Every writer of the list, with a title and a board name longer than the list reads back: each entry stays, cut.
+     * The snapshot add and the update wrote them whole, and the entry was dropped on the next read.
+     */
+    @Test
+    fun everyWriterKeepsAVeryLongTitleInTheList() = runBlocking {
+        val writers: Map<String, suspend (SavedThreadRepository, SavedThread) -> Unit> = mapOf(
+            "addThreadToIndex" to { repository, thread -> repository.addThreadToIndex(thread, startedAtMillis = Long.MAX_VALUE).getOrThrow() },
+            "addThreadSnapshotToIndexKeepingComplete" to { repository, thread ->
+                repository.addThreadSnapshotToIndexKeepingComplete(thread, Long.MAX_VALUE, null, null, keepCompleteRevision = false).getOrThrow()
+            },
+            "updateThread" to { repository, thread ->
+                repository.addThreadToIndex(thread.copy(title = "short"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+                repository.updateThread(thread).getOrThrow()
+            },
+            "saveIndex" to { repository, thread ->
+                repository.saveIndex(SavedThreadIndex(listOf(thread), thread.totalSize, thread.savedAt)).getOrThrow()
+            },
+        )
+        writers.forEach { (writer, write) ->
+            val files = InMemoryFileSystem()
+            val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
+            val long = thread("1", savedAt = 100L, title = "あ".repeat(9_000)).copy(boardName = "い".repeat(9_000))
+            files.saveFolder(AUTO_SAVE_DIRECTORY, long)
+            write(repository, long)
+            val listed = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY).getAllThreads()
+            assertEquals(listOf("1"), listed.map { it.threadId }, writer)
+            assertEquals("あ".repeat(8_192), listed.single().title, writer)
+            assertEquals("い".repeat(8_192), listed.single().boardName, writer)
+        }
+    }
+
     @Test
     fun autoSaveIndexDropsItsOldestSavesAtTheEntryCap() = runBlocking {
         val files = InMemoryFileSystem()
@@ -145,6 +177,31 @@ class SavedThreadIndexLimitTest : SavedThreadIndexLimitCases() {
         threads.drop(2).forEach { kept ->
             assertTrue(files.exists("$AUTO_SAVE_DIRECTORY/${kept.storageId}/metadata.json"))
         }
+    }
+
+    /**
+     * A folder is queued for its clean-up once in the process and leaves the queue when the clean-up ends: the queue was
+     * a set of each repository that only grew, and a repository is made for every manual save.
+     */
+    @Test
+    fun aDroppedFolderLeavesTheQueueOnceItsCleanUpEnds() = runBlocking {
+        val files = InMemoryFileSystem()
+        val threads = (1..5).map { thread("$it", savedAt = it * 100L) }
+        threads.forEach { files.saveFolder(AUTO_SAVE_DIRECTORY, it) }
+        files.writeString(
+            "$AUTO_SAVE_DIRECTORY/index.json",
+            Json.encodeToString(SavedThreadIndex.serializer(), SavedThreadIndex(threads, 50L, 1L))
+        ).getOrThrow()
+        val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
+        repository.indexEntryLimit = 3
+        repository.getAllThreads()
+
+        withTimeout(5_000L) {
+            while (files.exists("$AUTO_SAVE_DIRECTORY/${threads[1].storageId}") || SavedThreadCleanups.queuedForTest() > 0) {
+                delay(10L)
+            }
+        }
+        assertEquals(0, SavedThreadCleanups.queuedForTest())
     }
 
     @Test

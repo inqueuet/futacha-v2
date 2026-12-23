@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import com.valoser.futacha.shared.util.BoundedSavedText
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
@@ -43,7 +45,7 @@ fun OpenThreadUrlDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("URLから開く") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = fieldEdit(text, it, 2048); error = null },

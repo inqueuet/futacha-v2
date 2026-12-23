@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import android.webkit.JavascriptInterface
@@ -33,7 +31,7 @@ class WebViewLockInstrumentedTest {
     private fun startCountingPage() {
         val loaded = CountDownLatch(1)
         instrumentation.runOnMainSync {
-            val webView = FutachaWebViews.create(instrumentation.targetContext).also { view = it }
+            val webView = checkNotNull(FutachaWebViews.createOrNull(instrumentation.targetContext)).also { view = it }
             webView.settings.javaScriptEnabled = true
             webView.addJavascriptInterface(Ticks(), "Ticks")
             webView.webViewClient = object : WebViewClient() {
@@ -90,7 +88,7 @@ class WebViewLockInstrumentedTest {
     @Test fun aPageMadeUnderTheLockDoesNotRunUntilTheUnlock() {
         instrumentation.runOnMainSync { FutachaWebViews.setAppLocked(true) }
         instrumentation.runOnMainSync {
-            val webView = FutachaWebViews.create(instrumentation.targetContext).also { view = it }
+            val webView = checkNotNull(FutachaWebViews.createOrNull(instrumentation.targetContext)).also { view = it }
             webView.settings.javaScriptEnabled = true
             webView.addJavascriptInterface(Ticks(), "Ticks")
             webView.loadDataWithBaseURL(
@@ -111,7 +109,7 @@ class WebViewLockInstrumentedTest {
         val running = checkNotNull(FutachaWebViews.hold())
         var post: WebView? = null
         instrumentation.runOnMainSync {
-            post = FutachaWebViews.create(instrumentation.targetContext)
+            post = checkNotNull(FutachaWebViews.createOrNull(instrumentation.targetContext))
             FutachaWebViews.setAppLocked(true)
         }
         assertTrue("the hold keeps the page running", countMovesInThreeSeconds() > 0)

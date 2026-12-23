@@ -57,7 +57,7 @@ class StoredWatchRulesTest {
     }
 
     @Test fun unreadableRulesAreNotExportedAsAnEmptyList() {
-        val error = assertFailsWith<IllegalStateException> {
+        val error = assertFailsWith<ClassicBackupNotMadeException> {
             encodeCompatWatchNgBackup(ClassicSettingsBackup(exportedAtEpochMillis = 1, preferences = broken))
         }
         assertEquals(UNREADABLE_WATCH_RULES_NOTICE, error.message)

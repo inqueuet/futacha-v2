@@ -22,6 +22,37 @@ class MixCatalogSessionTest {
     }, emptySet(), emptyMap(), mix.skipped, 1_000)
     private data class Pending(val mix: ResolvedMix, val token: Long, val complete: CompletableDeferred<Unit> = CompletableDeferred())
 
+    /** Every set of boards that fail a refresh: their rows stay, the others' are the new ones, and each failure is told. */
+    @Test fun aRefreshThatFailsKeepsTheRowsOfTheBoardsThatDidNotAnswer() = runTest {
+        val boards = listOf(may, img)
+        for (order in MixOrderKind.entries) for (failing in listOf(emptySet(), setOf(may.url), setOf(img.url), setOf(may.url, img.url))) {
+            val cache = MixCatalogSessionCache()
+            var now = 1_000L
+            var round = 0
+            val session = MixCatalogSession(backgroundScope, cache, { now },
+                resolve = { definition, shown -> ResolvedMix(definition, shown, emptyMap()) },
+                fetch = { mix, token ->
+                    round++
+                    val down = if (round == 1) emptySet() else failing
+                    val all = result(mix, token)
+                    all.copy(
+                        entries = all.entries.filter { it.key.boardUrl !in down }.map { it.copy(item = it.item.copy(replyCount = round)) },
+                        failures = down.associateWith { MixFetchFailure.TIMEOUT },
+                    )
+                }, combineOn = kotlinx.coroutines.Dispatchers.Unconfined)
+            session.show(definition(boards, order), boards)
+            runCurrent()
+            now += 3_600_000L
+            session.refresh()
+            runCurrent()
+            val shown = session.state.value.result!!
+            assertEquals(2, round, "$order $failing")
+            assertEquals(boards.associate { it.url to if (it.url in failing) 1 else 2 }, shown.entries.associate { it.key.boardUrl to it.item.replyCount }, "$order $failing")
+            assertEquals(failing, shown.failures.keys)
+            session.close()
+        }
+    }
+
     @Test fun obsoleteOrderResponseCannotPolluteNewOrderCache() = runTest {
         val pending = Channel<Pending>(Channel.UNLIMITED)
         val cache = MixCatalogSessionCache()
@@ -176,4 +207,42 @@ class MixCatalogSessionTest {
         session.close()
     }
 
+    /**
+     * Opened again after no board answered (offline): the last list stays on show, its failures told, and the boards are
+     * asked again soon. The empty answer was kept as the list for five minutes, in place of the good one.
+     */
+    @Test fun anOpeningNoBoardAnsweredKeepsTheLastListAndIsAskedAgainSoon() = runTest {
+        val boards = listOf(may, img)
+        val cache = MixCatalogSessionCache()
+        var now = 1_000L
+        var offline = false
+        var asked = 0
+        fun open(): MixCatalogState {
+            val session = MixCatalogSession(backgroundScope, cache, { now },
+                resolve = { definition, shown -> ResolvedMix(definition, shown, emptyMap()) },
+                fetch = { mix, token ->
+                    asked++
+                    val all = result(mix, token).copy(fetchedAt = now)
+                    if (!offline) all else all.copy(entries = emptyList(), failures = boards.associate { it.url to MixFetchFailure.NETWORK })
+                }, combineOn = kotlinx.coroutines.Dispatchers.Unconfined)
+            session.show(definition(boards), boards)
+            runCurrent()
+            return session.state.value.also { session.close() }
+        }
+        assertEquals(2, open().result!!.entries.size)
+        now += MIX_CACHE_REUSE_MILLIS
+        offline = true
+        open().result!!.let { shown ->
+            assertEquals(2, shown.entries.size, "the last list stays")
+            assertEquals(boards.map { it.url }.toSet(), shown.failures.keys)
+        }
+        assertEquals(2, asked)
+        now += MIX_FAILED_REUSE_MILLIS - 1
+        assertEquals(2, open().result!!.entries.size)
+        assertEquals(2, asked, "not on every opening")
+        now += 1
+        offline = false
+        assertTrue(open().result!!.failures.isEmpty())
+        assertEquals(3, asked)
+    }
 }

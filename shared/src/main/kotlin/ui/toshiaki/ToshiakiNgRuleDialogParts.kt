@@ -7,6 +7,11 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.isCompatTypedThreadReference
 import com.valoser.futacha.shared.classic.classicTypedThreadReferenceEditValue
@@ -102,6 +107,8 @@ import com.valoser.futacha.shared.util.searchWordEdit
 
 @Composable
 internal fun ToshiakiNgRuleListWindow(
+    /** The host's result notice, drawn in this window: behind it nobody saw that a word was refused. */
+    notice: String?,
     addOpenRef: StateRef<Boolean>,
     addValidationMessageRef: StateRef<String?>,
     barContent: Color,
@@ -128,7 +135,7 @@ internal fun ToshiakiNgRuleListWindow(
     onDelete: (ClassicNgRule) -> Unit,
     onDismiss: () -> Unit,
     onEdit: ((ClassicNgRule, String, Boolean, String, Boolean) -> Unit)?,
-    onPhashThresholdChange: ((Int) -> Unit)?,
+    onPhashThresholdChange: ((Int, saved: () -> Unit) -> Unit)?,
     pendingReferenceDeleteRuleRef: StateRef<ClassicNgRule?>,
     phashThreshold: Int?,
     referenceKind: ClassicNgKind?,
@@ -309,7 +316,7 @@ internal fun ToshiakiNgRuleListWindow(
                         )
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            items(filteredRules, key = ClassicNgRule::id) { rule ->
+                            uniqueItems(filteredRules, key = ClassicNgRule::id) { rule ->
                                 val isImageRule = isImageReference || rule.imageUrl != null
                                 val openEditor = {
                                     if (onEdit != null) {
@@ -481,6 +488,17 @@ internal fun ToshiakiNgRuleListWindow(
                 }
             }
         }
+        notice?.let {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    it,
+                    modifier = Modifier.background(Color(0xFF646464), RoundedCornerShape(22.dp)).padding(12.dp)
+                        .testTag("compat-ng-window-notice")
+                        .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+                    color = Color.White
+                )
+            }
+        }
     } }
 }
 
@@ -523,7 +541,7 @@ internal fun ToshiakiNgRuleAddDialogHost(
                 )
             },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (isWordReference) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("単語", fontSize = 18.sp, modifier = Modifier.padding(10.dp))
@@ -652,7 +670,7 @@ internal fun ToshiakiNgRuleAddDialogHost(
 
 @Composable
 internal fun ToshiakiNgRuleThresholdDialogHost(
-    onPhashThresholdChange: ((Int) -> Unit)?,
+    onPhashThresholdChange: ((Int, saved: () -> Unit) -> Unit)?,
     phashThreshold: Int?,
     thresholdDraftRef: StateRef<Int>,
     thresholdOpenRef: StateRef<Boolean>,
@@ -666,7 +684,7 @@ internal fun ToshiakiNgRuleThresholdDialogHost(
             onDismissRequest = { thresholdOpen = false },
             title = { Text("類似判定のしきい値") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -715,9 +733,9 @@ internal fun ToshiakiNgRuleThresholdDialogHost(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onPhashThresholdChange(thresholdDraft)
+                    // Said once it is stored; a failure is told by the host's notice instead.
+                    onPhashThresholdChange(thresholdDraft) { thresholdSavedMessage = true }
                     thresholdOpen = false
-                    thresholdSavedMessage = true
                 }) { Text("保存") }
             },
             dismissButton = {
@@ -780,7 +798,7 @@ internal fun ToshiakiNgRuleEditDialogHost(
                 )
             },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (isImageReference) {
                         AsyncImage(
                             model = classicImageNgFirstUrl(rule),

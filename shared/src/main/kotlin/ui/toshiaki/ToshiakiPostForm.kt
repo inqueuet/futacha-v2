@@ -94,6 +94,9 @@ internal class ToshiakiRetiredAttachments(private val remove: suspend (String) -
     }
 }
 
+/** The send refused while the draft's picture is named but not read: sending would drop it and then delete it. */
+internal const val TOSHIAKI_DRAFT_ATTACHMENT_NOT_HELD_REFUSAL = "下書きの添付ファイルを読み込めていないので送りません。画面を開き直すか、添付を選び直すか外してください"
+
 /** Told when a draft's picture cannot be read as the form opens: the draft keeps it, and a picture chosen replaces it. */
 internal const val TOSHIAKI_DRAFT_ATTACHMENT_UNREAD_NOTICE = "下書きの添付ファイルを読み込めませんでした。下書きには残してあります（選び直すと置き換わります）"
 
@@ -124,7 +127,7 @@ internal fun toshiakiDraftOverUnreadStored(
     )
 }
 
-private fun joinTypedAfterStored(stored: String, typed: String): String = when {
+internal fun joinTypedAfterStored(stored: String, typed: String): String = when {
     stored.isBlank() -> typed
     typed.isBlank() || typed == stored || typed.startsWith(stored) -> if (typed.isBlank()) stored else typed
     else -> stored.trimEnd('\n') + "\n" + typed

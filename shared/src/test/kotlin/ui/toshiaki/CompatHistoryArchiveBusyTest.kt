@@ -45,7 +45,7 @@ class CompatHistoryArchiveBusyTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val messages = CopyOnWriteArrayList<String>()
         try {
-            val tools = ToshiakiHistoryTools(mutableStateOf(HistoryViewSettings()), scope, state)
+            val tools = ToshiakiHistoryTools(mutableStateOf(HistoryViewSettings()), scope, com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope), state)
             tools.fileSystem = fs
             tools.onMessage = { messages += it }
 

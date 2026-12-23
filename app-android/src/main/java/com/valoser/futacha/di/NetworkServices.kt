@@ -135,6 +135,12 @@ class NetworkServices @Inject constructor(
         return if (awaitReady()) watchSyncManager else null
     }
 
+    /** The history refresher, waited for as [awaitWatchSyncManagerOrNull]. */
+    suspend fun awaitHistoryRefresherOrNull(): HistoryRefresher? {
+        historyRefresher?.let { return it }
+        return if (awaitReady()) historyRefresher else null
+    }
+
     private suspend fun awaitReady(): Boolean =
         combine(ready, error) { ready, error -> ready to error }
             .first { (ready, error) -> ready || error != null }
@@ -155,101 +161,113 @@ class NetworkServices @Inject constructor(
             val compatibilityStore = compatibilityStoreProvider.get()
             val autoSavedThreadRepository = autoSavedThreadRepositoryProvider.get()
             var initializingImages: FutachaImageTransport? = null
-            runCatching {
-                // 10-4: both clients are uses of the one root OkHttpClient and share one cookie jar; the hop
-                // interceptor does the per-hop work (10-9: OkHttp only).
-                val root = rootOkHttpClientProvider.get()
-                val futaba = createFutabaHttpClients(context, cookieStorage, root)
-                val images = com.valoser.futacha.shared.media.transport.createAndroidImageTransport(cookieStorage, root)
-                    .also { initializingImages = it }
-                com.valoser.futacha.shared.ui.image.initializeOriginalMediaCache(
-                    images.originalMediaSession,
-                    context,
-                    appStateStore.isLightweightModeEnabled.first() ||
-                        com.valoser.futacha.shared.util.detectDevicePerformanceProfile(context).isLowSpec
-                )
-                // The screens hold the Futaba port itself (its posting browser is bound by FutabaHttpClients).
-                val screens = futaba.http.also { it.bindOriginalMediaSource(images.originalMediaSession) }
-                val repository = withAimogeRouting(DefaultBoardRepository(
-                    api = futaba.boardApi(),
-                    parser = createHtmlParser(),
-                    cookieRepository = cookieRepositoryProvider.get(),
-                    diagnosticFileSystem = fileSystem,
-                    catalogFetchSettingsProvider = {
-                        val modernSettings = CatalogFetchSettings(
-                            rows = appStateStore.catalogFetchRows.first()
-                        ).normalized()
-                        if (!experienceProfileStore.activeProfile.value.usesAppStateData) {
-                            val requestedThreads = compatibilityStore.loadPreference(
-                                "compat.catalog.catalogThreadSize"
-                            )?.filter(Char::isDigit)?.toIntOrNull()
-                                ?.coerceIn(50, 3_000)
-                                ?: 300
-                            // The compatibility reference app encodes the catalog
-                            // size as `${size / 25}x25x256x0x1`. Keep the
-                            // background/watch refresh path identical to the
-                            // foreground compatibility catalog. Match the
-                            // reference app's integer division exactly.
-                            CatalogFetchSettings(
-                                columns = (requestedThreads / 25).coerceIn(2, 120),
-                                rows = 25,
-                                titleLines = 256,
-                                showVisitedHistory = true
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                try {
+                    // 10-4: both clients are uses of the one root OkHttpClient and share one cookie jar; the hop
+                    // interceptor does the per-hop work (10-9: OkHttp only).
+                    val root = rootOkHttpClientProvider.get()
+                    val futaba = createFutabaHttpClients(context, cookieStorage, root)
+                    val images = com.valoser.futacha.shared.media.transport.createAndroidImageTransport(cookieStorage, root)
+                        .also { initializingImages = it }
+                    com.valoser.futacha.shared.ui.image.initializeOriginalMediaCache(
+                        images.originalMediaSession,
+                        context,
+                        appStateStore.isLightweightModeEnabled.first() ||
+                            com.valoser.futacha.shared.util.detectDevicePerformanceProfile(context).isLowSpec
+                    )
+                    // The screens hold the Futaba port itself (its posting browser is bound by FutabaHttpClients).
+                    val screens = futaba.http.also { it.bindOriginalMediaSource(images.originalMediaSession) }
+                    val repository = withAimogeRouting(DefaultBoardRepository(
+                        api = futaba.boardApi(),
+                        parser = createHtmlParser(),
+                        cookieRepository = cookieRepositoryProvider.get(),
+                        diagnosticFileSystem = fileSystem,
+                        catalogFetchSettingsProvider = {
+                            val modernSettings = CatalogFetchSettings(
+                                rows = appStateStore.catalogFetchRows.first()
                             ).normalized()
-                        } else {
-                            modernSettings
+                            if (!experienceProfileStore.activeProfile.value.usesAppStateData) {
+                                val requestedThreads = compatibilityStore.loadPreference(
+                                    "compat.catalog.catalogThreadSize"
+                                )?.filter(Char::isDigit)?.toIntOrNull()
+                                    ?.coerceIn(50, 3_000)
+                                    ?: 300
+                                // The compatibility reference app encodes the catalog
+                                // size as `${size / 25}x25x256x0x1`. Keep the
+                                // background/watch refresh path identical to the
+                                // foreground compatibility catalog. Match the
+                                // reference app's integer division exactly.
+                                CatalogFetchSettings(
+                                    columns = (requestedThreads / 25).coerceIn(2, 120),
+                                    rows = 25,
+                                    titleLines = 256,
+                                    showVisitedHistory = true
+                                ).normalized()
+                            } else {
+                                modernSettings
+                            }
                         }
-                    }
-                ))
-                val history = HistoryRefresher(
-                    stateStore = appStateStore,
-                    repository = repository,
-                    dispatcher = Dispatchers.IO,
-                    autoSavedThreadRepository = autoSavedThreadRepository,
-                    httpClient = screens,
-                    fileSystem = fileSystem,
-                    maxConcurrency = 1
-                )
-                val catalogWatch = CatalogWatchAlertRefresher(
-                    stateStore = appStateStore,
-                    repository = repository,
-                    diagnosticsStore = compatibilityStore,
-                    dispatcher = Dispatchers.IO
-                )
-                val watchSync = WatchSyncManager(
-                    context = context,
-                    stateStore = appStateStore,
-                    historyRefresher = history,
-                    autoSavedThreadRepository = autoSavedThreadRepository,
-                    fileSystem = fileSystem,
-                    scope = scope,
-                    isModernProfileActive = {
-                        experienceProfileStore.activeProfile.value == ExperienceProfile.FUTACHA
-                    },
-                    currentModernProfileGeneration = {
-                        experienceProfileStore.captureGenerationIfCommitAllowed(ExperienceProfile.FUTACHA)
-                    },
-                    runIfModernProfileGenerationCurrent = { generation, commit ->
-                        experienceProfileStore.runIfGenerationCurrent(
-                            ExperienceProfile.FUTACHA,
-                            generation,
-                            commit
-                        )
-                    },
-                    startedMainActivities = startedMainActivities,
-                    watchList = WatchListSources(store = { compatibilityStore.also { it.ensureInitialized() } }),
-                )
-                imageTransport = images
-                futabaHttp = futaba.http
-                screenHttp = screens
-                boardRepository = repository
-                historyRefresher = history
-                catalogWatchAlertRefresher = catalogWatch
-                watchSyncManager = watchSync
-                readyValue.value = true
+                    ))
+                    val history = HistoryRefresher(
+                        stateStore = appStateStore,
+                        repository = repository,
+                        dispatcher = Dispatchers.IO,
+                        autoSavedThreadRepository = autoSavedThreadRepository,
+                        httpClient = screens,
+                        fileSystem = fileSystem,
+                        maxConcurrency = 1
+                    )
+                    val catalogWatch = CatalogWatchAlertRefresher(
+                        stateStore = appStateStore,
+                        repository = repository,
+                        diagnosticsStore = compatibilityStore,
+                        dispatcher = Dispatchers.IO
+                    )
+                    val watchSync = WatchSyncManager(
+                        context = context,
+                        stateStore = appStateStore,
+                        historyRefresher = history,
+                        autoSavedThreadRepository = autoSavedThreadRepository,
+                        fileSystem = fileSystem,
+                        scope = scope,
+                        isModernProfileActive = {
+                            experienceProfileStore.activeProfile.value == ExperienceProfile.FUTACHA
+                        },
+                        currentModernProfileGeneration = {
+                            experienceProfileStore.captureGenerationIfCommitAllowed(ExperienceProfile.FUTACHA)
+                        },
+                        runIfModernProfileGenerationCurrent = { generation, commit ->
+                            experienceProfileStore.runIfGenerationCurrent(
+                                ExperienceProfile.FUTACHA,
+                                generation,
+                                commit
+                            )
+                        },
+                        startedMainActivities = startedMainActivities,
+                        watchList = WatchListSources(store = { compatibilityStore.also { it.ensureInitialized() } }),
+                        checkWatchWordMatches = { gate ->
+                            // Asked for by a watch: one is there.
+                            com.valoser.futacha.checkWatchWordMatchesForTheWatch(
+                                compatibilityStore, watchIsThere = { true },
+                                probe = { repository.probeThread(it.history.originalUrl) }, commitGate = gate,
+                            )
+                        },
+                    )
+                    imageTransport = images
+                    futabaHttp = futaba.http
+                    screenHttp = screens
+                    boardRepository = repository
+                    historyRefresher = history
+                    catalogWatchAlertRefresher = catalogWatch
+                    watchSyncManager = watchSync
+                    readyValue.value = true
+                } catch (cancelled: CancellationException) {
+                    // A cancel goes on (the shared catch hands it on); the transport made so far is closed first.
+                    initializingImages?.close()
+                    throw cancelled
+                }
             }.onFailure { error ->
                 initializingImages?.close()
-                if (error is CancellationException) throw error
                 errorValue.value = error.message ?: error::class.simpleName
                 com.valoser.futacha.shared.util.Logger.e(
                     "FutachaApplication",

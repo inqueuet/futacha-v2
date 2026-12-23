@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
@@ -77,8 +77,7 @@ class CompatPostDraftLoadFailureInstrumentedTest {
         rule.waitForIdle()
         assertEquals(null, runBlocking { storage.loadDraft(tab.key) })
         rule.onNodeWithTag("compat-post-comment-field").performTextInput("L51 typed")
-        Thread.sleep(1_500)
-        rule.waitForIdle()
+        rule.letTimePass(1_500)
         assertEquals(null, runBlocking { storage.loadDraft(tab.key) })
         // Readable again: the next save lays what was typed over what is stored (nothing here).
         readable.set(true)

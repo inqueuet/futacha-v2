@@ -276,7 +276,10 @@ private suspend fun reconcileSharedBoardsLocked(
     compatBoards: List<ClassicBoard>?,
     nowEpochMillis: () -> Long
 ) {
-    val appState = appStateBoards ?: stateStore.boards.first()
+    val appState = appStateBoards ?: stateStore.readBoards()
+    // Empty because it could not be read, not because the person deleted every board: taking it so deleted the boards of
+    // the other modes with their tabs and drafts.
+    if (appState.isEmpty() && stateStore.storedBoardsUnreadable()) return
     // Existing boards need their legacy ids recorded too, even when nothing has to be imported.
     compat.rememberModernBoardAliases(appState)
     val compatList = compatBoards ?: compat.boards.first()
@@ -426,6 +429,8 @@ internal suspend fun liftRestoredBoardTombstones(compat: ClassicStore): Boolean 
 }
 
 private const val TOMBSTONE_LIFT_ATTEMPTS = 2
+private const val RESTORED_BOARDS_NOT_KEPT_MESSAGE = "控えから戻した板の一部が消えることがあります。もう一度戻してください"
+private const val RESTORED_HISTORY_NOT_SHARED_MESSAGE = "控えから戻した履歴を、ほかのモードへ反映できませんでした"
 
 private suspend fun <T> restoreHeld(
     compat: ClassicStore,
@@ -437,14 +442,19 @@ private suspend fun <T> restoreHeld(
 ): T {
     val result = block()
     if (keep(result)) {
-        val _ = liftRestoredBoardTombstones(compat)
+        val toTell = appStateStore ?: historyStore
+        // The held pass can still delete the boards just restored: the restore's own answer cannot say so.
+        if (!liftRestoredBoardTombstones(compat)) toTell?.tellFailure(RESTORED_BOARDS_NOT_KEPT_MESSAGE)
         com.valoser.futacha.shared.state.shareddata.mergeRestoredBoardsIntoAppState(compat, appStateStore)
         // The restored history in every mode at once, a row deleted earlier included (plan B3). In としあき(仮) the boards
         // are not merged here ([appStateStore] is null) but the history still is ([historyStore]).
         val historyUrls = restoredHistoryUrls()
         if (historyStore != null && historyUrls.isNotEmpty()) {
             runSuspendCatchingPreservingCancellation { mergeRestoredHistoryIntoAppState(compat, historyStore, historyUrls) }
-                .onFailure { error -> Logger.e("SharedBoards", "Failed to merge the restored history", error) }
+                .onFailure { error ->
+                    Logger.e("SharedBoards", "Failed to merge the restored history", error)
+                    toTell?.tellFailure(RESTORED_HISTORY_NOT_SHARED_MESSAGE)
+                }
         }
         // AM-B5: an earlier-form あいもげ board brought back by the restore is moved now, not at the next start.
         val stageStore = appStateStore ?: historyStore

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+
 
 
 private val toshiakiImgBoardUrl = Regex("^https?://img\\.2chan\\.net/b/", RegexOption.IGNORE_CASE)
@@ -8,7 +10,7 @@ private val toshiakiMayBoardUrl = Regex("^https?://may\\.2chan\\.net/b/", RegexO
 
 private val toshiakiImgRoleWord = Regex("としあき|スレあき")
 
-private val toshiakiEmptyJapaneseQuote = Regex("「[\\p{IsWhite_Space}　]*」")
+private val toshiakiEmptyJapaneseQuote = Regex("「[${REGEX_SPACE}　]*」")
 
 /**
  * Optional destination-specific confirmation requested by the compatibility

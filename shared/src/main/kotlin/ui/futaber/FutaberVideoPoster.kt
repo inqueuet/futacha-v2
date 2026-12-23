@@ -43,7 +43,7 @@ internal fun FutaberVideoPoster(posterUrl: String?, modifier: Modifier = Modifie
             val context = LocalPlatformContext.current
             val request = remember(context, source, size) {
                 ImageRequest.Builder(context).data(source)
-                    .size(size.width, size.height).precision(Precision.INEXACT)
+                    .size(size.width, size.height).scale(coil3.size.Scale.FIT).precision(Precision.INEXACT)
                     .futabaExtensionFallbackPolicy(FutabaExtensionFallbackPolicy(
                         maxAttempts = 0, allowVideoFallback = false, maxVideoAttempts = 0))
                     .skipArchiveImageFallback().boundedOriginalDecoding().build()

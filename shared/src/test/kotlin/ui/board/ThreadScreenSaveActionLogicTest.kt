@@ -77,7 +77,6 @@ import com.valoser.futacha.shared.ui.board.thread.sortThreadPosts
 import com.valoser.futacha.shared.ui.board.thread.stableNormalizedListFingerprint
 import com.valoser.futacha.shared.ui.board.thread.stableThreadFilterOptionSetFingerprint
 import com.valoser.futacha.shared.ui.board.thread.updateThreadFilterSelection
-import com.valoser.futacha.shared.ui.board.thread.buildThreadHistoryBatchDeleteMessage
 import com.valoser.futacha.shared.ui.board.thread.buildThreadHistoryRefreshAlreadyRunningMessage
 import com.valoser.futacha.shared.ui.board.thread.buildThreadHistoryRefreshFailureMessage
 import com.valoser.futacha.shared.ui.board.thread.buildThreadHistoryRefreshSuccessMessage
@@ -697,16 +696,18 @@ class ThreadScreenSaveActionLogicTest {
             performThreadManualSave(
                 config = config,
                 callbacks = ThreadManualSaveRunnerCallbacks(
-                    saveThread = { Result.success(savedThread) }
-                )
+                    saveThread = { _, _ -> Result.success(savedThread) }
+                ),
+                whenWritten = {}
             )
         )
 
         val expectedFailure = performThreadManualSave(
             config = config,
             callbacks = ThreadManualSaveRunnerCallbacks(
-                saveThread = { Result.failure(IllegalStateException("fail")) }
-            )
+                saveThread = { _, _ -> Result.failure(IllegalStateException("fail")) }
+            ),
+            whenWritten = {}
         )
         assertTrue(expectedFailure is ThreadManualSaveRunResult.Failure)
         assertEquals(false, expectedFailure.isUnexpected)
@@ -715,8 +716,9 @@ class ThreadScreenSaveActionLogicTest {
         val unexpectedFailure = performThreadManualSave(
             config = config,
             callbacks = ThreadManualSaveRunnerCallbacks(
-                saveThread = { throw IllegalStateException("boom") }
-            )
+                saveThread = { _, _ -> throw IllegalStateException("boom") }
+            ),
+            whenWritten = {}
         )
         assertTrue(unexpectedFailure is ThreadManualSaveRunResult.Failure)
         assertEquals(true, unexpectedFailure.isUnexpected)
@@ -724,8 +726,8 @@ class ThreadScreenSaveActionLogicTest {
     }
 
     @Test
-    fun threadSaveRunnerConfigBuilders_mapInputsDirectly() {
-        val manualStorageOptions = buildManualThreadSaveStorageOptions("b", "123")
+    fun threadSaveRunnerConfigBuilders_mapInputsDirectly() = runBlocking {
+        val manualStorageOptions = buildManualThreadSaveStorageOptions(com.valoser.futacha.shared.repository.InMemoryFileSystem(), "b", "123", null)
         assertEquals(buildThreadStorageId("b", "123"), manualStorageOptions.storageIdOverride)
         assertFalse(manualStorageOptions.clearExistingOutput)
         assertTrue(manualStorageOptions.reuseExistingMedia)
@@ -1311,7 +1313,6 @@ class ThreadScreenSaveActionLogicTest {
             "履歴の更新に失敗しました: boom",
             buildThreadHistoryRefreshFailureMessage(IllegalStateException("boom"))
         )
-        assertEquals("履歴を一括削除しました", buildThreadHistoryBatchDeleteMessage())
     }
 
     @Test

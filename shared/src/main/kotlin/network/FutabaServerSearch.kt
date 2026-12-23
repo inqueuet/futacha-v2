@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
 import com.valoser.futacha.shared.model.CatalogItem
@@ -58,7 +59,7 @@ internal suspend fun searchFutabaPosts(client: FutachaHttp, boardUrl: String, qu
 /** Extract only JSON, never execute the page's scripts or follow response-provided links. */
 internal fun parseFutabaServerSearch(html: String, boardUrl: String): List<FutabaServerSearchResult> {
     val base = requireNotNull(futabaServerSearchBase(boardUrl))
-    val assignment = Regex("""(?<![A-Za-z0-9_])var\p{IsWhite_Space}+ret\p{IsWhite_Space}*=\p{IsWhite_Space}*""").find(html) ?: error("検索結果を読み取れませんでした")
+    val assignment = Regex("""(?<![A-Za-z0-9_])var[${REGEX_SPACE}]+ret[${REGEX_SPACE}]*=[${REGEX_SPACE}]*""").find(html) ?: error("検索結果を読み取れませんでした")
     val start = assignment.range.last + 1
     check(html.getOrNull(start) == '{') { "検索結果を読み取れませんでした" }
     var depth = 0

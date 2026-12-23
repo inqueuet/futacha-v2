@@ -4,7 +4,6 @@ import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.mock.SharedFakeBoardRepository
 import com.valoser.futacha.shared.repository.IMPORTED_HISTORY_DIRECTORY
@@ -43,22 +42,8 @@ internal fun buildThreadScreenEnvironmentBundle(
 ): ThreadScreenEnvironmentBundle {
     val activeRepository = repository ?: SharedFakeBoardRepository
     val effectiveBoardUrl = resolveThreadScreenEffectiveBoardUrl(resolvedThreadUrlOverride, board.url)
-    fun normalizeHistoryBoardUrl(url: String): String = runCatching {
-        BoardUrlResolver.resolveBoardBaseUrl(url)
-    }.getOrElse { url }
-        .substringBefore('?')
-        .trimEnd('/')
-        .lowercase()
-    val normalizedBoardUrlForHistory = normalizeHistoryBoardUrl(board.url)
-    val initialHistoryEntry = history.firstOrNull { entry ->
-        if (entry.threadId != threadId) {
-            false
-        } else if (entry.boardId.isNotBlank() && board.id.isNotBlank()) {
-            entry.boardId == board.id
-        } else {
-            normalizeHistoryBoardUrl(entry.boardUrl) == normalizedBoardUrlForHistory
-        }
-    }
+    val rows = com.valoser.futacha.shared.network.RowsOfBoard(board)
+    val initialHistoryEntry = history.firstOrNull { it.threadId == threadId && rows.has(it) }
     val manualSaveRepository = repositories?.manualSaveRepository ?: fileSystem?.let { fs ->
         StoreFactory.savedThreadRepository(
             fs,

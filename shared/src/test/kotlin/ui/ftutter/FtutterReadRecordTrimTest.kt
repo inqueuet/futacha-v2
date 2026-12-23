@@ -36,4 +36,15 @@ class FtutterReadRecordTrimTest {
         assertTrue(raw!!.length <= FTUTTER_READ_RECORD_MAX_CHARS)
         assertEquals("123", ftutterReadBoundaryId(raw, tab, 3), "The open tab's boundary survives")
     }
+
+    /** The write of an import keeps what its plan kept: the open tabs' counts, though they are the oldest and not imported. */
+    @Test fun anImportKeepsTheOpenTabsCounts() {
+        val stored = (0 until 500).associate { url(it) to it }
+        val imported = (1000 until 1100).associate { url(it) to 7 }
+        val tabs = setOf(url(498), url(499))
+        val merged = parseFtutterReadCounts(ftutterMergeImportedReadCounts(
+            imported, encodeFtutterReadCounts(stored), tabs))
+        assertTrue(merged.size < stored.size + imported.size, "not all fit")
+        assertTrue((tabs + imported.keys).all { it in merged })
+    }
 }

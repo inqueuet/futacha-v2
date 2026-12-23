@@ -54,7 +54,8 @@ class CatalogLoadTimeoutTest {
             setIsRefreshing = {},
             setCatalogUiState = { uiState = it },
             setLastCatalogItems = {},
-            loadCatalogItems = { _, _, _ -> throw timeout }
+            loadCatalogItems = { _, _, _ -> throw timeout },
+            showSnackbar = {}
         )
 
         bindings.loadInitialCatalog()
@@ -81,7 +82,8 @@ class CatalogLoadTimeoutTest {
             setIsRefreshing = {},
             setCatalogUiState = { uiState = it },
             setLastCatalogItems = {},
-            loadCatalogItems = { _, _, _ -> awaitCancellation() }
+            loadCatalogItems = { _, _, _ -> awaitCancellation() },
+            showSnackbar = {}
         )
 
         bindings.loadInitialCatalog()
@@ -209,6 +211,6 @@ class CatalogLoadTimeoutTest {
         bindings.performRefresh()
         captured!!.join()
 
-        assertEquals<List<CatalogUiState>>(listOf(CatalogUiState.Success(step, partial = true), CatalogUiState.Success(finished)), states)
+        assertEquals<List<CatalogUiState>>(listOf(CatalogUiState.Success(step, loadedFor = com.valoser.futacha.shared.model.CatalogMode.default, partial = true), CatalogUiState.Success(finished, loadedFor = com.valoser.futacha.shared.model.CatalogMode.default)), states)
     }
 }

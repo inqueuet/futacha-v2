@@ -2,17 +2,21 @@ package com.valoser.futacha.shared.audio.voicevox
 
 import com.valoser.futacha.shared.download.AssetDistribution
 import com.valoser.futacha.shared.download.AssetDownloader
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.*
 import okio.*
 import okio.Path.Companion.toPath
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 /**
  * The voice data's turns: a mark belongs to its pack, the state is shown in the turn that decided it and checked again
  * after any change, a slow verification holds up no other reader, and an install's clean-up never changes how it ended.
  */
 class VoiceAssetTurnsTest {
+    @get:Rule val never = NeverCalled()
+
     private val pack = VoicePack("/fixture/0.vvm".toPath(), "/fixture/dict".toPath())
 
     /** A pack that failed verification is marked; a replacement whose removal of the former pack fails is ready. */
@@ -66,7 +70,7 @@ class VoiceAssetTurnsTest {
             f.assets.refresh()
             assertTrue(f.assets.state.value.ready)
             val before = f.assets.changes.value
-            VoiceAssetStore({ f.root }, { Long.MAX_VALUE }, downloader = { error("no transfer") }).delete()
+            VoiceAssetStore({ f.root }, { Long.MAX_VALUE }, downloader = { never("no transfer") }).delete()
             assertEquals(before + 1, f.assets.changes.value)
             f.assets.refresh()
             assertEquals(VoiceAssetStage.MISSING, f.assets.state.value.stage)

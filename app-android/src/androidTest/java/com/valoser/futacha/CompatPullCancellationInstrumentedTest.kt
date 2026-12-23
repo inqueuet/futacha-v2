@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -63,5 +62,33 @@ class CompatPullCancellationInstrumentedTest {
         surface.performTouchInput { up() }
         rule.waitUntil(5_000) { refreshCalls == 1 }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("指を離して更新…").fetchSemanticsNodes().isEmpty() }
+    }
+
+    /** The refresh ran in the work that only moves the hint back: a touch lifted while it loaded ended the load. */
+    @Test fun aFingerLiftedWhileThePullLoadsLeavesTheLoadRunning() {
+        val refreshing = mutableStateOf(false)
+        val answer = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val ended = java.util.concurrent.atomic.AtomicReference<String>()
+        rule.setContent {
+            FutachaTheme {
+                ToshiakiBidirectionalPullRefresh(true, refreshing.value, { false }, { false }, {
+                    refreshing.value = true
+                    try { answer.await(); ended.set("loaded") }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { ended.set("cancelled"); throw cancelled }
+                    finally { refreshing.value = false }
+                }, Modifier.fillMaxSize()) { Text("content") }
+            }
+        }
+        val surface = rule.onNodeWithTag("compat-pull-refresh")
+        surface.performTouchInput { down(center); repeat(8) { moveBy(Offset(0f, 120f), 30) }; up() }
+        rule.waitUntil(5_000) { refreshing.value }
+        surface.performTouchInput { down(center); up() }
+        surface.performTouchInput { down(center); moveBy(Offset(0f, 60f), 50); up() }
+        rule.waitForIdle()
+        org.junit.Assert.assertNull("the load goes on under the touches", ended.get())
+        answer.complete(Unit)
+        rule.waitUntil(5_000) { ended.get() != null }
+        org.junit.Assert.assertEquals("loaded", ended.get())
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("読み込み中…").fetchSemanticsNodes().isEmpty() }
     }
 }

@@ -37,12 +37,10 @@ internal data class GlobalSettingsCallbackBundleInputs(
     val onManualSaveDirectoryChanged: (String) -> Unit,
     val onSaveDirectorySelectionChanged: (SaveDirectorySelection) -> Unit,
     val onFileManagerSelected: ((packageName: String, label: String) -> Unit)?,
-    val currentCatalogEntries: () -> List<CatalogNavEntryConfig>,
-    val setLocalCatalogEntries: (List<CatalogNavEntryConfig>) -> Unit,
-    val onCatalogNavEntriesChanged: (List<CatalogNavEntryConfig>) -> Unit,
-    val currentThreadEntries: () -> List<ThreadMenuEntryConfig>,
-    val setLocalThreadEntries: (List<ThreadMenuEntryConfig>) -> Unit,
-    val onThreadMenuEntriesChanged: (List<ThreadMenuEntryConfig>) -> Unit,
+    val catalogEntries: com.valoser.futacha.shared.ui.board.EditsOverStored<List<CatalogNavEntryConfig>>,
+    val writeCatalogEntries: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<CatalogNavEntryConfig>,
+    val threadEntries: com.valoser.futacha.shared.ui.board.EditsOverStored<List<ThreadMenuEntryConfig>>,
+    val writeThreadEntries: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<ThreadMenuEntryConfig>,
     val onOpenCookieManager: (() -> Unit)?,
     val urlLauncher: (String) -> Unit,
     val onBack: () -> Unit,
@@ -56,29 +54,29 @@ internal data class GlobalSettingsCallbackBundleInputs(
 )
 
 internal data class GlobalSettingsCatalogMenuInputs(
-    val currentEntries: () -> List<CatalogNavEntryConfig>,
-    val setLocalEntries: (List<CatalogNavEntryConfig>) -> Unit,
-    val onCatalogNavEntriesChanged: (List<CatalogNavEntryConfig>) -> Unit
+    /** The list shown and the steps asked on it; its stored value comes from the store's flow. */
+    val entries: com.valoser.futacha.shared.ui.board.EditsOverStored<List<CatalogNavEntryConfig>>,
+    val write: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<CatalogNavEntryConfig>
 )
 
 internal fun buildGlobalSettingsCatalogMenuCallbacks(
     inputs: GlobalSettingsCatalogMenuInputs
 ): GlobalSettingsCatalogMenuCallbacks {
-    fun updateCatalogEntries(newConfig: List<CatalogNavEntryConfig>) {
-        val normalized = resolveCatalogMenuConfigState(newConfig).allEntries
-        inputs.setLocalEntries(normalized)
-        inputs.onCatalogNavEntriesChanged(normalized)
+    // Each step is made on the list shown (the last step asked), and the store's answer ends it.
+    fun updateCatalogEntries(change: (List<CatalogNavEntryConfig>) -> List<CatalogNavEntryConfig>) {
+        val next = inputs.entries.step { shown -> resolveCatalogMenuConfigState(change(shown)).allEntries } ?: return
+        inputs.write.write(next) { taken -> inputs.entries.written(next, taken) }
     }
 
     return GlobalSettingsCatalogMenuCallbacks(
         resetEntries = {
-            updateCatalogEntries(defaultCatalogNavEntries())
+            updateCatalogEntries { defaultCatalogNavEntries() }
         },
         moveEntry = { id, delta ->
-            updateCatalogEntries(moveCatalogMenuEntry(inputs.currentEntries(), id, delta))
+            updateCatalogEntries { moveCatalogMenuEntry(it, id, delta) }
         },
         setPlacement = { id, placement ->
-            updateCatalogEntries(setCatalogMenuEntryPlacement(inputs.currentEntries(), id, placement))
+            updateCatalogEntries { setCatalogMenuEntryPlacement(it, id, placement) }
         }
     )
 }
@@ -98,16 +96,14 @@ internal fun buildGlobalSettingsCallbackBundle(
     )
     val catalogMenuCallbacks = buildGlobalSettingsCatalogMenuCallbacks(
         inputs = GlobalSettingsCatalogMenuInputs(
-            currentEntries = inputs.currentCatalogEntries,
-            setLocalEntries = inputs.setLocalCatalogEntries,
-            onCatalogNavEntriesChanged = inputs.onCatalogNavEntriesChanged
+            entries = inputs.catalogEntries,
+            write = inputs.writeCatalogEntries
         )
     )
     val threadMenuCallbacks = buildGlobalSettingsThreadMenuCallbacks(
         inputs = GlobalSettingsThreadMenuInputs(
-            currentEntries = inputs.currentThreadEntries,
-            setLocalEntries = inputs.setLocalThreadEntries,
-            onThreadMenuEntriesChanged = inputs.onThreadMenuEntriesChanged
+            entries = inputs.threadEntries,
+            write = inputs.writeThreadEntries
         )
     )
     val linkCallbacks = buildGlobalSettingsLinkCallbacks(
@@ -143,29 +139,29 @@ internal data class GlobalSettingsThreadMenuCallbacks(
 )
 
 internal data class GlobalSettingsThreadMenuInputs(
-    val currentEntries: () -> List<ThreadMenuEntryConfig>,
-    val setLocalEntries: (List<ThreadMenuEntryConfig>) -> Unit,
-    val onThreadMenuEntriesChanged: (List<ThreadMenuEntryConfig>) -> Unit
+    /** The list shown and the steps asked on it; its stored value comes from the store's flow. */
+    val entries: com.valoser.futacha.shared.ui.board.EditsOverStored<List<ThreadMenuEntryConfig>>,
+    val write: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<ThreadMenuEntryConfig>
 )
 
 internal fun buildGlobalSettingsThreadMenuCallbacks(
     inputs: GlobalSettingsThreadMenuInputs
 ): GlobalSettingsThreadMenuCallbacks {
-    fun updateMenuEntries(newConfig: List<ThreadMenuEntryConfig>) {
-        val normalized = resolveThreadMenuConfigState(newConfig).allEntries
-        inputs.setLocalEntries(normalized)
-        inputs.onThreadMenuEntriesChanged(normalized)
+    // Each step is made on the list shown (the last step asked), and the store's answer ends it.
+    fun updateMenuEntries(change: (List<ThreadMenuEntryConfig>) -> List<ThreadMenuEntryConfig>) {
+        val next = inputs.entries.step { shown -> resolveThreadMenuConfigState(change(shown)).allEntries } ?: return
+        inputs.write.write(next) { taken -> inputs.entries.written(next, taken) }
     }
 
     return GlobalSettingsThreadMenuCallbacks(
         resetEntries = {
-            updateMenuEntries(defaultThreadMenuEntries())
+            updateMenuEntries { defaultThreadMenuEntries() }
         },
         moveWithinPlacement = { id, delta, placement ->
-            updateMenuEntries(moveThreadMenuEntryWithinPlacement(inputs.currentEntries(), id, delta, placement))
+            updateMenuEntries { moveThreadMenuEntryWithinPlacement(it, id, delta, placement) }
         },
         setPlacement = { id, placement ->
-            updateMenuEntries(setThreadMenuEntryPlacement(inputs.currentEntries(), id, placement))
+            updateMenuEntries { setThreadMenuEntryPlacement(it, id, placement) }
         }
     )
 }

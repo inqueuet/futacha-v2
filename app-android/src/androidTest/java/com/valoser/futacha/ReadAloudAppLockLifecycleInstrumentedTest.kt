@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -73,7 +72,7 @@ class ReadAloudAppLockLifecycleInstrumentedTest {
         } }
         assertTrue("Real Android composition must mount", composed.await(5, TimeUnit.SECONDS))
         waitForIdle()
-        onUi { reader.start(listOf(post), 0) {} }
+        onUi { reader.start(listOf(post), 0, shownNow = { post }) {} }
         assertTrue("Real Android reader must start: ${driver.events}", driver.speaking.await(5, TimeUnit.SECONDS))
         waitForIdle()
     }

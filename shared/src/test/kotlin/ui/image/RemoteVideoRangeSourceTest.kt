@@ -19,6 +19,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * 2026-12-09 (A1): a remote video's first frame is read in ranges through the app's image OkHttpClient, not an
@@ -42,7 +43,7 @@ class RemoteVideoRangeSourceTest {
     }
 
     private fun base() = "http://127.0.0.1:${server.port}"
-    private fun source(url: String) = RemoteVideoRangeSource(url, job = null, client = transport.okHttp)
+    private fun source(url: String) = RemoteVideoRangeSource(url, client = transport.okHttp)
 
     @Test fun aRangeIsReadThroughTheImageClient() {
         val bytes = ByteArray(1000) { it.toByte() }
@@ -58,6 +59,32 @@ class RemoteVideoRangeSourceTest {
         assertEquals("bytes=0-262143", sent.headers["Range"])
         assertEquals("identity", sent.headers["Accept-Encoding"])
         source.close()
+    }
+
+    /**
+     * A close while a range waits on a slow server returns at once and ends the read: the reads held the source's
+     * monitor for the whole range (up to 5 s), so a close after a cancelled thumbnail waited for the network.
+     */
+    @Test fun aCloseDuringASlowRangeReturnsAtOnceAndEndsTheRead() {
+        server.enqueue(MockResponse.Builder().code(206)
+            .setHeader("Content-Range", "bytes 0-3/4")
+            .headersDelay(10, TimeUnit.SECONDS)
+            .body(Buffer().write(byteArrayOf(1, 2, 3, 4))).build())
+        val source = source("${base()}/b/src/1.mp4")
+        val ended = java.util.concurrent.CompletableFuture<Throwable?>()
+        val reader = Thread {
+            ended.complete(runCatching { source.readAt(0, ByteArray(4), 0, 4) }.exceptionOrNull())
+        }.apply { start() }
+        server.takeRequest(5, TimeUnit.SECONDS)!!
+        Thread.sleep(100)
+
+        val began = System.nanoTime()
+        source.close()
+        val closeMillis = (System.nanoTime() - began) / 1_000_000
+        assertTrue(closeMillis < 500, "the close waited $closeMillis ms")
+        val failure = ended.get(3, TimeUnit.SECONDS)
+        assertTrue(failure is IOException, "the read ended with $failure")
+        reader.join(1_000)
     }
 
     @Test fun aRedirectToAnotherVideoIsFollowed() {

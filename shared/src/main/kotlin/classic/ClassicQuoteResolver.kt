@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN
@@ -8,11 +9,11 @@ import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 
 private val classicNumericQuote = Regex(
-    "^[>＞]+\\p{IsWhite_Space}*(?:No\\p{IsWhite_Space}*\\.\\p{IsWhite_Space}*)?([0-9]{1,20})(?=\\P{Nd}|$)",
+    "^[>＞]+[${REGEX_SPACE}]*(?:No[${REGEX_SPACE}]*\\.[${REGEX_SPACE}]*)?([0-9]{1,20})(?=\\P{Nd}|$)",
     RegexOption.IGNORE_CASE
 )
 private val classicIdentityQuote = Regex(
-    "^[>＞]+\\p{IsWhite_Space}*(ID|IP)\\p{IsWhite_Space}*:\\p{IsWhite_Space}*([^\\p{IsWhite_Space}<>]+)",
+    "^[>＞]+[${REGEX_SPACE}]*(ID|IP)[${REGEX_SPACE}]*:[${REGEX_SPACE}]*([^${REGEX_SPACE}<>]+)",
     RegexOption.IGNORE_CASE
 )
 private val classicMediaFileName = Regex(
@@ -20,11 +21,11 @@ private val classicMediaFileName = Regex(
     RegexOption.IGNORE_CASE
 )
 private val classicMediaUrlFileName = Regex(
-    "https?://[^\\p{IsWhite_Space}<>]+/([A-Za-z0-9._-]+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?:[?#][^\\p{IsWhite_Space}<>]*)?",
+    "https?://[^${REGEX_SPACE}<>]+/([A-Za-z0-9._-]+\\.(?:$FUTABA_COMPAT_MEDIA_EXTENSION_PATTERN))(?:[?#][^${REGEX_SPACE}<>]*)?",
     RegexOption.IGNORE_CASE
 )
 
-private val classicPlainBreak = Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE)
+private val classicPlainBreak = Regex("<br[${REGEX_SPACE}]*/?>", RegexOption.IGNORE_CASE)
 private val classicPlainTag = Regex("<[^>]+>")
 
 /**
@@ -55,7 +56,7 @@ fun String.toCompatPlainText(): String = HtmlEntityDecoder.decode(
         .replace(classicPlainTag, "")
 ).let(::normalizeFutabaArchiveApuViewLabelText)
 
-private val classicQuoteWhitespace = Regex("\\p{IsWhite_Space}+")
+private val classicQuoteWhitespace = Regex("[${REGEX_SPACE}]+")
 
 fun String.normalizeCompatQuoteText(): String = trim().replace(classicQuoteWhitespace, " ")
 

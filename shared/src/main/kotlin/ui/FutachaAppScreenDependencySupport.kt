@@ -78,7 +78,7 @@ internal fun buildThreadScreenDependencies(
     stateStore: AppStateStore,
     autoSavedThreadRepository: SavedThreadRepository?,
     compatibilityStore: ClassicStore? = null,
-    longRunningScope: CoroutineScope? = null
+    longRunningScope: com.valoser.futacha.shared.ui.LastingWork? = null
 ): ThreadScreenDependencies {
     return ThreadScreenDependencies(
         repository = resolveFutachaBoardRepository(board, sharedRepository),

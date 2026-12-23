@@ -20,6 +20,7 @@ import com.valoser.futacha.shared.watch.WATCH_SNAPSHOT_ACK_PATH
 import com.valoser.futacha.shared.watch.WATCH_WATCH_CAPABILITY
 import com.valoser.futacha.shared.watch.decodeWatchClockRequestPayload
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 // Hilt hands in the profile store and NetworkServices (10-11); a Data Layer cold start reaches here
@@ -48,8 +49,9 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
                 if (isFutachaMode() && databaseOpenForWatch(deadline)) activeManagerOrNull(deadline)?.start(watchKnownReachable = true)
                 // A watch back in reach while the app lock is set hides the titles of the alerts it shows (in the
                 // background, on the sync's own scope; nothing is sent before the app read the lock).
+                // In every mode: the lock is set in any of them, and a watch keeps the titles ふたちゃ sent it until told.
                 if (com.valoser.futacha.shared.service.TitlesOutsideTheApp.lockKnownSet) {
-                    activeManagerOrNull(deadline)?.tellWatchesTitlesHiddenInBackground { com.valoser.futacha.shared.service.TitlesOutsideTheApp.lockKnownSet }
+                    managerInAnyModeOrNull(deadline)?.tellWatchesTitlesHiddenInBackground { com.valoser.futacha.shared.service.TitlesOutsideTheApp.lockKnownSet }
                 }
             }
             PhoneWatchCapabilityAction.Stop -> activeManagerOrNull(watchWaitDeadline())?.stop()
@@ -164,12 +166,19 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
             isSupported = isSupported,
             droppedCommand = droppedCommand
         )
-        val _ = runCatching {
-            Wearable.getMessageClient(this)
-                .sendMessage(nodeId, WATCH_PHONE_STATUS_PATH, payload)
-                .addOnFailureListener {
-                    com.valoser.futacha.shared.util.Logger.w("PhoneWatchDataLayer", "Failed to send the phone status to the watch")
+        // Waited for on this binder thread (no longer than PHONE_STATUS_SEND_WAIT_MILLIS) until Play services took it: the
+        // send was handed off, and the service could return (and the process end) before Play had it.
+        val sent = runCatching {
+            runBlocking {
+                withTimeoutOrNull(PHONE_STATUS_SEND_WAIT_MILLIS) {
+                    Wearable.getMessageClient(this@PhoneWatchDataLayerListenerService)
+                        .sendMessage(nodeId, WATCH_PHONE_STATUS_PATH, payload)
+                        .await()
                 }
+            }
+        }
+        if (sent.getOrNull() == null) {
+            com.valoser.futacha.shared.util.Logger.w("PhoneWatchDataLayer", "Failed to send the phone status to the watch")
         }
     }
 
@@ -181,8 +190,17 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
         runBlocking { BackgroundDatabaseGate.isOpen(applicationContext, deadline.remainingMillis().coerceAtLeast(1L)) }
     }.getOrDefault(false)
 
+    /** The sync, for ふたちゃ mode only (the snapshot, the requests and commands it serves). */
     private fun activeManagerOrNull(deadline: WaitDeadline): WatchSyncManager? {
         if (experienceProfileStoreProvider.get().readActiveProfile() != ExperienceProfile.FUTACHA) return null
+        return managerInAnyModeOrNull(deadline)
+    }
+
+    /**
+     * The sync whatever the mode, for what the watch must be told in every mode (that titles are hidden under the app
+     * lock): the manager exists in every mode. `WatchPrivacyTellArchitectureTest` keeps such tells off [activeManagerOrNull].
+     */
+    private fun managerInAnyModeOrNull(deadline: WaitDeadline): WatchSyncManager? {
         val networkServices = networkServicesProvider.get()
         networkServices.watchSyncManager?.let { return it }
         // A watch message can cold-start the process before the Application's
@@ -197,6 +215,7 @@ class PhoneWatchDataLayerListenerService : WearableListenerService() {
     }
 
     private companion object {
+        private const val PHONE_STATUS_SEND_WAIT_MILLIS = 5_000L
         private const val WATCH_COMMAND_PAYLOAD_MAX_BYTES = 4 * 1024
         private const val WATCH_SNAPSHOT_ACK_DATA_ITEM_MAX_BYTES = 4 * 1024
     }

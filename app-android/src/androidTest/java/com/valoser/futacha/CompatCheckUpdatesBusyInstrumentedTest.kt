@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +85,7 @@ class CompatCheckUpdatesBusyInstrumentedTest {
         rule.waitUntil(5_000) { checks.get() == 1 }
         checkFromTheOtherMenu()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("全タブの更新確認中です").fetchSemanticsNodes().isNotEmpty() }
-        Thread.sleep(500)
+        rule.letTimePass(500)
         assertEquals("One check of all the tabs at a time", 1, checks.get())
 
         gate.complete(Unit)

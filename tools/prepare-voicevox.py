@@ -131,6 +131,8 @@ def android(ndk):
         stamp = dest / "libcxx-source.sha256"
         if not stamp.exists() or not (dest / "libc++_shared.so").exists() or stamp.read_text() != digest(original):
             dest.mkdir(parents=True, exist_ok=True)
+            # First the stamp goes: a copy stopped half way was taken for current by the next run.
+            stamp.unlink(missing_ok=True)
             shutil.copyfile(original, dest / "libc++_shared.so")
             subprocess.run([str(host / ("bin/llvm-strip.exe" if platform.system() == "Windows" else "bin/llvm-strip")), "--strip-debug", str(dest / "libc++_shared.so")], check=True)
             stamp.write_text(digest(original))

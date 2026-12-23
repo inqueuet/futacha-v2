@@ -1,14 +1,18 @@
 package com.valoser.futacha.shared.audio
 
 import com.valoser.futacha.shared.audio.voicevox.*
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 /** Exercises real routing with a silent backend; no audio, network, or voice model. */
 class TextSpeakerFallbackNoticeTest {
+    @get:Rule val never = NeverCalled()
+
     @Test fun consecutiveRepliesNotifyOnlyOnceForBothFallbackReasons() = runBlocking<Unit> {
         for (available in listOf(false, true)) {
             val f = Fixture(available)
@@ -81,7 +85,7 @@ class TextSpeakerFallbackNoticeTest {
         override fun stop() {}
         override fun close() {}
     }
-    private class Fixture(available: Boolean) {
+    private inner class Fixture(available: Boolean) {
         private val root = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("speech-notice-${Random.nextLong()}")
         private val platform = object : VoicePlatform {
             override val available = available
@@ -91,7 +95,7 @@ class TextSpeakerFallbackNoticeTest {
             override fun createNative(pack: VoicePack): VoiceNativeSession = error("must not load native voice")
             override fun createPlayer(): VoicePcmPlayer = error("must not play audio")
         }
-        val runtime = SpeechRuntime(null, platform, VoiceAssetStore({ root }, { Long.MAX_VALUE }, downloader = { error("must not download") }))
+        val runtime = SpeechRuntime(null, platform, VoiceAssetStore({ root }, { Long.MAX_VALUE }, downloader = { never("must not download") }))
         val backend = SilentBackend()
         val speaker = TextSpeaker(null, runtime, systemEngine = { backend })
         val voiceSettings = SpeechSettings(engine = SpeechEngineKind.VOICEVOX_ZUNDAMON)

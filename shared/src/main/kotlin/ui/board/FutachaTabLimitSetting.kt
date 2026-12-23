@@ -15,7 +15,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,7 +30,6 @@ import com.valoser.futacha.shared.classic.classicTabLimitQuestion
 import com.valoser.futacha.shared.classic.classicTabLimitRefusal
 import com.valoser.futacha.shared.classic.classicTabLimitTrimCount
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.util.fieldEdit
 
 /**
@@ -49,16 +47,17 @@ internal fun FutachaTabLimitSetting(features: FutachaSharedFeatures) {
     val current = classicSharedTabLimit(stored?.let { mapOf(CLASSIC_SHARED_TAB_LIMIT_KEY to it) }.orEmpty())
     var text by remember { mutableStateOf(current.toString()) }
     LaunchedEffect(current) { text = current.toString() }
-    var error by remember { mutableStateOf<String?>(null) }
+    val errors = com.valoser.futacha.shared.ui.rememberScreenMessage()
+    var error by errors.state
     var question by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     fun save(limit: Int) {
-        scope.launch {
+        error = null
+        lastingWork.launch {
             try {
                 store.savePreference(CLASSIC_SHARED_TAB_LIMIT_KEY, limit.toString())
-                error = null
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { error = "タブの上限を保存できませんでした" }
+            catch (failure: Exception) { errors.tell("タブの上限を保存できませんでした") }
         }
     }
     Text("タブの上限（4モード共通）: ${current}件", style = MaterialTheme.typography.bodyLarge)

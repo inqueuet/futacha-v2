@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.toCompatPostSnapshot
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPalette
+import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.ui.toshiaki.toshiakiViewerMediaPosts
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 
@@ -75,6 +76,43 @@ internal fun ftutterMediaPosts(
         .filter { onlyPostId == null || it.postNo == onlyPostId }
     val deleted = if (excludeDeleted) posts.filter { it.isDeleted && it.id != keepPostId }.map { it.id }.toSet() else emptySet()
     return toshiakiViewerMediaPosts(snapshots, hiddenPostNos = deleted + hiddenPostIds)
+}
+
+/** Where a picture stands: the post it is shown in and its address. Neither alone tells it (two posts may link one file). */
+internal data class FtutterPictureId(val postNo: String, val url: String?)
+
+internal fun ClassicPostSnapshot.ftutterPictureId(): FtutterPictureId = FtutterPictureId(postNo, resolveCompatViewerMediaUrl(this))
+
+/** The picture of [postNo] at [url] (null: its first) in [media]; never the same address in another post while this one has it. */
+internal fun ftutterPictureOf(media: List<ClassicPostSnapshot>, postNo: String, url: String?): ClassicPostSnapshot? =
+    if (url == null) media.firstOrNull { it.postNo == postNo }
+    else media.firstOrNull { it.ftutterPictureId() == FtutterPictureId(postNo, url) } ?: media.firstOrNull { resolveCompatViewerMediaUrl(it) == url }
+
+/** What the viewer was opened with. [keepPostId] is the post whose picture was tapped: shown also when that post is deleted. */
+internal class FtutterOpenedMedia(val media: List<ClassicPostSnapshot>, val start: ClassicPostSnapshot, val keepPostId: String?) {
+    /**
+     * What it shows of them now: nothing of the posts NG hides since, and with [excludeDeleted] nothing of a post deleted
+     * since or no longer in the thread ([posts]), but the opened one.
+     */
+    fun shownNow(posts: List<Post>, hiddenPostIds: Set<String>, excludeDeleted: Boolean): List<ClassicPostSnapshot> {
+        val visible = ftutterVisibleMedia(media, hiddenPostIds)
+        if (!excludeDeleted) return visible
+        val there = posts.mapNotNullTo(HashSet()) { post -> post.id.takeUnless { post.isDeleted } }
+        return if (visible.all { it.postNo in there || it.postNo == keepPostId }) visible
+        else visible.filter { it.postNo in there || it.postNo == keepPostId }
+    }
+}
+
+/** The posts the thread hides, by number, for the conversation shown over the viewer. */
+internal class FtutterHiddenIds(val deleted: Set<String>, val ng: Set<String>) {
+    operator fun contains(postNo: String): Boolean = postNo in deleted || postNo in ng
+
+    companion object {
+        fun of(posts: List<Post>, hidden: FtutterHidden): FtutterHiddenIds = FtutterHiddenIds(
+            hidden.deleted.mapNotNullTo(HashSet()) { posts.getOrNull(it)?.id },
+            (hidden.ng + hidden.removed).mapNotNullTo(HashSet()) { posts.getOrNull(it)?.id }
+        )
+    }
 }
 
 /** A late NG/AI/image-hash result must also hide an already-held gallery/viewer snapshot. */

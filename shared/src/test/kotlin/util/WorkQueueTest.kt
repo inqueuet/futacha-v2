@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.WorkQueue.CallerCancel.FreeAtOnce
 import com.valoser.futacha.shared.util.WorkQueue.CallerCancel.WaitsForItsWork
 import kotlinx.coroutines.CancellationException
@@ -29,9 +30,12 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 /** WorkQueue keeps each promise of docs/work-queue-design-2026-12-14.md. */
 class WorkQueueTest {
+    @get:Rule val never = NeverCalled()
+
     /** A defect that makes a test wait for ever fails it instead (mutation-check tells a hang apart). */
     /**
      * Runs [block] within 30 s, on a thread of its own: a coroutine stuck for ever (a caller waiting, not cancellable, for
@@ -64,6 +68,41 @@ class WorkQueueTest {
         val until = System.nanoTime() + 5_000_000_000L
         while (inUse() != 0 && System.nanoTime() < until) delay(5)
         assertEquals(0, inUse(), "every place came back")
+    }
+
+    /**
+     * In turn ([inTurn]), a caller cancelled while its work runs gets the work's answer when it ended with one (here past
+     * an uncancellable step, as a committed rename), as a lock's holder got its block's value; work stopped before it
+     * ended throws the cancel. A save that did rename said "cancelled" before.
+     */
+    @Test fun inTurnGivesTheAnswerOfWorkThatEndedThoughTheCallerWasCancelled() = timed {
+        val queue = WorkQueue("in-turn", 8)
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var answer: String? = null
+        val caller = async(Dispatchers.Default) {
+            answer = queue.inTurn {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    inside.complete(Unit)
+                    release.await()
+                }
+                "renamed"
+            }
+        }
+        inside.await()
+        caller.cancel()
+        release.complete(Unit)
+        caller.join()
+        assertEquals("renamed", answer, "the answer of work that ended is given")
+
+        val stopped = CompletableDeferred<Unit>()
+        val second = async(Dispatchers.Default) {
+            queue.inTurn { stopped.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        }
+        stopped.await()
+        second.cancel()
+        assertFailsWith<CancellationException> { second.await() }
+        queue.settles()
     }
 
     @Test fun oneAtATimeInTheOrderGiven() = timed {
@@ -408,7 +447,7 @@ class WorkQueueTest {
         val held = (1..3).map { launch(Dispatchers.Default) { queue.run(FreeAtOnce) { release.await() }.getOrThrow() } }
         while (queue.inUse() < 3) yield()
         val started = System.nanoTime()
-        val refused = queue.run(FreeAtOnce) { error("never runs") }
+        val refused = queue.run(FreeAtOnce) { never("never runs") }
         assertTrue(System.nanoTime() - started < 100_000_000L, "without waiting")
         assertIs<WorkQueueFull>(refused.exceptionOrNull())
         release.complete(Unit)

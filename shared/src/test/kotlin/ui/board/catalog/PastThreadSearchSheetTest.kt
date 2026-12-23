@@ -27,7 +27,7 @@ class PastThreadSearchSheetTest {
 
     private val loader by lazy { com.valoser.futacha.shared.ui.screenshot.ScreenFixtures.imageLoader() }
 
-    private fun show(searchAll: (suspend () -> ArchiveSearchAnswer)?, onRetry: () -> Unit = {}) = compose.setContent {
+    private fun show(searchAll: (suspend () -> ArchiveSearchAnswer)?, onRetry: () -> Unit = {}) = compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
         androidx.compose.runtime.CompositionLocalProvider(
             com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader provides loader,
         ) { PastThreadSearchResultSheet(
@@ -39,7 +39,7 @@ class PastThreadSearchSheetTest {
             archiveScope = ArchiveSearchScope("may", "b"),
             searchAllSources = searchAll,
         ) }
-    }
+    }}
 
     @Test fun aRetryAfterTheSearchOfEveryPlaceAsksEveryPlaceAgain() {
         val answers = ArrayDeque(listOf(

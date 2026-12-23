@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.EmbeddedHtmlContent
 import com.valoser.futacha.shared.model.EmbeddedHtmlPlacement
 
@@ -20,11 +21,11 @@ internal object PageEmbeddedHtmlParserSupport {
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val widthAttrRegex = Regex(
-        pattern = "width\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
+        pattern = "width[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val heightAttrRegex = Regex(
-        pattern = "height\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
+        pattern = "height[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
 

@@ -47,12 +47,47 @@ internal data class VideoPlayerWebSyncState(
  * change of one batch is applied). Null for the player's own idle: it comes there only through an error, which the error
  * callback tells (or retries). Before, each of the two callbacks decided alone: a playing video that ran out of buffer
  * was told Buffering and then Idle by the playing flag that came after it, and the spinner went away while it waited.
+ *
+ * [wasReady]: this player was ready before, so a wait for data is [VideoPlayerState.Rebuffering] (a slow line, a loop's
+ * start, a seek), not the video opening.
  */
-internal fun videoPlayerStateOf(playbackState: Int, isPlaying: Boolean): VideoPlayerState? = when (playbackState) {
-    androidx.media3.common.Player.STATE_BUFFERING -> VideoPlayerState.Buffering
+internal fun videoPlayerStateOf(playbackState: Int, isPlaying: Boolean, wasReady: Boolean): VideoPlayerState? = when (playbackState) {
+    androidx.media3.common.Player.STATE_BUFFERING -> if (wasReady) VideoPlayerState.Rebuffering else VideoPlayerState.Buffering
     androidx.media3.common.Player.STATE_READY -> if (isPlaying) VideoPlayerState.Ready else VideoPlayerState.Idle
     androidx.media3.common.Player.STATE_ENDED -> VideoPlayerState.Idle
     else -> null
+}
+
+/** What [AppliedVideoControls] asks of the player's own panel. */
+internal enum class VideoControlsCommand { SHOW, HIDE, LEAVE }
+
+/**
+ * The controls' visibility last put on the player's panel, so it is put there once per change. It was put at every
+ * recomposition (a state told, a size learnt, a volume moved): a panel that had hidden itself came up again as if the
+ * video had been tapped, and one that was up started its time to hide over.
+ */
+internal class AppliedVideoControls {
+    private var applied: Boolean? = null
+
+    /** The panel is another one, or shows another player: the next [next] puts the visibility on it whatever it was. */
+    fun forget() { applied = null }
+
+    fun next(visible: Boolean): VideoControlsCommand {
+        if (visible == applied) return VideoControlsCommand.LEAVE
+        applied = visible
+        return if (visible) VideoControlsCommand.SHOW else VideoControlsCommand.HIDE
+    }
+}
+
+/**
+ * A screen's own flag for the controls after the player told [next]. [settled] is the last state told that was not
+ * [VideoPlayerState.Rebuffering]. The controls go away as playing begins and come up as it stops; a wait for data in
+ * between, and going on after it, leave them as they were (also when the person has just opened them).
+ */
+internal fun videoControlsAfter(visible: Boolean, settled: VideoPlayerState, next: VideoPlayerState): Boolean = when (next) {
+    VideoPlayerState.Idle, VideoPlayerState.Buffering, VideoPlayerState.Error -> true
+    VideoPlayerState.Rebuffering -> visible
+    VideoPlayerState.Ready -> visible && settled == VideoPlayerState.Ready
 }
 
 internal fun normalizeVideoPlayerVolume(
@@ -111,11 +146,11 @@ internal fun shouldApplyVideoPlayerWebSyncState(
 
 internal fun resolveVideoPreviewChromeState(
     playbackState: VideoPlayerState,
-    controlsVisible: Boolean = playbackState != VideoPlayerState.Ready
+    controlsVisible: Boolean = playbackState.holdsControls
 ): VideoPreviewChromeState {
-    val isBuffering = playbackState == VideoPlayerState.Buffering
-    val showsError = playbackState == VideoPlayerState.Error
-    val showsPlaybackChrome = playbackState != VideoPlayerState.Ready || controlsVisible
+    val isBuffering = playbackState.waitsForData
+    val showsError = playbackState.isFailed
+    val showsPlaybackChrome = playbackState.holdsControls || controlsVisible
     return VideoPreviewChromeState(
         isBuffering = isBuffering,
         showsError = showsError,

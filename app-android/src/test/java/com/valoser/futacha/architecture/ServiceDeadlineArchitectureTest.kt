@@ -45,10 +45,12 @@ class ServiceDeadlineArchitectureTest {
         "FutabaBrowserIdentity.kt" to Site(1, "the browser's User-Agent, within USER_AGENT_TIMEOUT_MILLIS", deadline = true),
         "FutabaHopInterceptor.kt" to Site(2, "the cookie store (memory and the app's own file), on OkHttp's thread"),
         "AndroidOriginalMediaDataSource.kt" to Site(2, "the media lease (the app's own cache), on the player's thread"),
-        "PhoneWatchDataLayerListenerService.kt" to Site(2, "the database gate and the watch reply, within the listener's deadline", deadline = true),
+        "PhoneWatchDataLayerListenerService.kt" to Site(3, "the database gate, the watch reply and the status sent to the watch (until Play " +
+            "services took it), each within a deadline", deadline = true),
         "BenchmarkFixtureReceiver.kt" to Site(1, "the benchmark's fixture (debug builds' receiver only)"),
         "WatchAlertNotifier.kt" to Site(1, "the app lock setting, within APP_LOCK_READ_TIMEOUT_MILLIS", deadline = true),
-        "WatchDataLayerListenerService.kt" to Site(3, "the snapshot save, the read-aloud save and the ACK, each within a deadline", deadline = true),
+        "WatchDataLayerListenerService.kt" to Site(4, "the snapshot save, the read-aloud save, the ACK and the work a message started " +
+            "(the alert, the hiding of titles), each within a deadline", deadline = true),
     )
 
     private data class Site(val count: Int, val waitsOn: String, val deadline: Boolean = false)
@@ -57,7 +59,7 @@ class ServiceDeadlineArchitectureTest {
         val found = files.mapNotNull { f ->
             val n = Regex("""\brunBlocking\s*[({]""").findAll(blankCommentsAndStrings(f.text)).count()
             if (n == 0) null else f.nameWithExtension to n
-        }.toMap()
+        }.sumByName()
         assertEquals("runBlocking sites (add a new one to the table with what it waits on)", runBlockingSites.mapValues { it.value.count }, found)
         val withoutDeadline = runBlockingSites.filter { it.value.deadline }.keys.filter { name ->
             val text = files.first { it.nameWithExtension == name }.text

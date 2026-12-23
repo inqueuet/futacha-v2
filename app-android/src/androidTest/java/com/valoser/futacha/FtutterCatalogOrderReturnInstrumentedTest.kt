@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -56,7 +56,9 @@ class FtutterCatalogOrderReturnInstrumentedTest {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {
                     if (child == null) FtutterCatalogScreen(board, listOf(a, b), repository, emptyList(), preferences, holder,
                         savePreference = { k, v -> preferences = preferences + (k to v) },
-                        editPreference = { k, edit -> edit(preferences[k])?.let { preferences = preferences + (k to it.value) } },
+                        editPreferenceAnswering = { k, edit, onAnswer ->
+                            onAnswer(edit(preferences[k])?.let { preferences = preferences + (k to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged)
+                        },
                         onBack = {}, onSwitchBoard = { board = it }, onOpenSettings = { child = "settings" },
                         onOpenThread = { child = "thread" }, onOpenHiddenAndNg = {}, onOpenUrl = {}, onDeleteHistory = {}, onNotice = {},
                         ngRules = ngRules, commonCatalogNgWords = commonWords,
@@ -139,7 +141,7 @@ class FtutterCatalogOrderReturnInstrumentedTest {
         rule.onNodeWithText("M69 item 31").performTouchInput { click(center) }
         rule.onNodeWithText("M69 thread").assertExists()
         returnFromChild()
-        repeat(5) { rule.waitForIdle(); Thread.sleep(300) }
+        rule.letTimePass(1_500)
         assertEquals(position, holder.gridState.firstVisibleItemIndex to holder.gridState.firstVisibleItemScrollOffset)
     }
     // 1447450829: on may the threads at the top of the screen sink to the end of the next catalog; the keyed grid followed
@@ -153,7 +155,7 @@ class FtutterCatalogOrderReturnInstrumentedTest {
         assertTrue(position.first in 25..40)
         rule.runOnUiThread { holder.refreshTick++ }
         awaitLoaded(2)
-        repeat(3) { rule.waitForIdle(); Thread.sleep(200) }
+        rule.letTimePass(600)
         assertEquals(position.first, holder.gridState.firstVisibleItemIndex)
     }
     @Test fun theStaggeredGridKeepsItsPlaceAcrossAThreadToo() {
@@ -166,7 +168,7 @@ class FtutterCatalogOrderReturnInstrumentedTest {
         rule.onNodeWithText("M69 item ${position.first + 1}").performTouchInput { click(center) }
         rule.onNodeWithText("M69 thread").assertExists()
         returnFromChild()
-        repeat(5) { rule.waitForIdle(); Thread.sleep(300) }
+        rule.letTimePass(1_500)
         assertEquals(position, holder.staggeredState.firstVisibleItemIndex to holder.staggeredState.firstVisibleItemScrollOffset)
     }
     @Test fun anUnaskedJumpToTheTopIsPutBackButAskedOnesAreNot() {
@@ -183,7 +185,7 @@ class FtutterCatalogOrderReturnInstrumentedTest {
         rule.onNodeWithTag("ftutter-catalog-grid").performScrollToIndex(30)
         rule.waitForIdle()
         rule.runOnUiThread { holder.forgetScroll(); kotlinx.coroutines.runBlocking { holder.gridState.requestScrollToItem(0) } }
-        rule.waitForIdle(); Thread.sleep(800)
+        rule.letTimePass(800)
         assertEquals(0, holder.gridState.firstVisibleItemIndex)
     }
     @Test fun flickingBackToTheTopByHandStaysAtTheTop() {
@@ -193,9 +195,9 @@ class FtutterCatalogOrderReturnInstrumentedTest {
         assertTrue(holder.gridState.firstVisibleItemIndex > 0)
         repeat(8) {
             rule.onNodeWithTag("ftutter-catalog-grid").performTouchInput { swipeDown(startY = height * .2f, endY = height * .9f, durationMillis = 60) }
-            Thread.sleep(250)
+            rule.letTimePass(250)
         }
-        rule.waitForIdle(); Thread.sleep(1_000); rule.waitForIdle()
+        rule.letTimePass(1_000)
         assertEquals(0 to 0, holder.gridState.firstVisibleItemIndex to holder.gridState.firstVisibleItemScrollOffset)
     }
     /** Audit C2: one flick that reaches the top only by its momentum stays there (the net pulled it back). */
@@ -205,7 +207,7 @@ class FtutterCatalogOrderReturnInstrumentedTest {
         rule.waitForIdle()
         assertTrue(holder.gridState.firstVisibleItemIndex > 0)
         rule.onNodeWithTag("ftutter-catalog-grid").performTouchInput { swipeDown(startY = height * .3f, endY = height * .7f, durationMillis = 40) }
-        rule.waitForIdle(); Thread.sleep(1_500); rule.waitForIdle()
+        rule.letTimePass(1_500)
         assertEquals(0 to 0, holder.gridState.firstVisibleItemIndex to holder.gridState.firstVisibleItemScrollOffset)
     }
     /** Report 2026-11-12: img → thread → back kept the place, but then may → thread → back went to the top. */
@@ -227,7 +229,7 @@ class FtutterCatalogOrderReturnInstrumentedTest {
             rule.onNodeWithText("M69 item 31").performTouchInput { click(center) }
             rule.onNodeWithText("M69 thread").assertExists()
             returnFromChild()
-            repeat(5) { rule.waitForIdle(); Thread.sleep(300) }
+            rule.letTimePass(1_500)
             assertEquals(target.name, position, holder.gridState.firstVisibleItemIndex to holder.gridState.firstVisibleItemScrollOffset)
         }
     }

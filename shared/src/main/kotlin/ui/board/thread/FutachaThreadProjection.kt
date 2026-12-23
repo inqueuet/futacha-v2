@@ -1,8 +1,10 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.ui.SameInstance
 import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
@@ -109,35 +111,93 @@ internal fun futachaThreadRuleApplies(rule: ClassicNgRule, tabKey: String, board
     else -> false
 }
 
+/**
+ * What hides posts of the thread shown, for what takes text out of it: the reading voice (which goes on with the screen
+ * off, so it asks here right before each post) and the AI passes. One for each thread screen.
+ */
+@Stable
+internal class FutachaThreadHiding {
+    /** The posts the list leaves out; null while the rules have not looked at the page and the rules of now. */
+    var hiddenIds by mutableStateOf<Set<String>?>(null)
+    /** The picture rules the list goes by, and what they were asked about. */
+    var pictureInput by mutableStateOf(PictureNgInput(emptyList<Any>(), emptyList(), 0))
+    var pictures by mutableStateOf<PictureVerdicts?>(null)
+
+    /** Whether the voice may read [postId], waiting a moment for the rules and its picture. */
+    suspend fun mayBeRead(postId: String): Boolean = awaitMayLeaveTheScreen {
+        val hidden = hiddenIds
+        when {
+            hidden == null -> null
+            postId in hidden -> false
+            else -> pictures.mayLeaveTheScreen(postId, pictureInput)
+        }
+    }
+}
+
+/** The page the shared rules leave ([page], null while there is none yet), and whether it was made from what holds now. */
+internal class FutachaFilteredPage(val page: ThreadPage?, val current: Boolean)
+
+/** Everything a projection is made from: the key it runs again by, and what a finished one is checked against. */
+private data class FutachaProjectionInput(
+    val source: SameInstance<ThreadPage>,
+    val normallyFiltered: SameInstance<ThreadPage>,
+    val context: FutachaThreadProjection,
+    val rules: List<ClassicNgRule>?,
+    val settings: FutachaThreadProjectionSettings,
+    val hiddenByPicture: Set<String>,
+    val ngHeaders: List<String>,
+    val ngWords: List<String>,
+    val needsProjection: Boolean
+)
+
+private class FutachaProjected(val input: FutachaProjectionInput, val page: ThreadPage)
+
+/**
+ * Judges the pictures of [source] once for everything that asks, into [hiding]: as the hashes arrive, the stored and
+ * remembered ones first (one wait for the whole batch left the NG'd images shown until every unknown
+ * picture had been fetched), like the viewer and the gallery.
+ */
+@Composable
+internal fun FutachaThreadPicturesEffect(hiding: FutachaThreadHiding, source: ThreadPage) {
+    val features = LocalFutachaSharedFeatures.current
+    val context = LocalFutachaThreadProjection.current
+    val loadedRules = features?.let { it.store.ngRules.collectAsStateWithLifecycle<List<ClassicNgRule>?>(it.ngRulesState?.value).value }
+    val rules = remember(loadedRules, context) {
+        if (context == null) emptyList() else loadedRules.orEmpty().filter {
+            it.kind == ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(context.boardKey, context.tabKey)
+        }
+    }
+    val threshold = features?.value("thread", "threadImageNgPhashThreshold")?.toIntOrNull() ?: ClassicImagePhash.DEFAULT_THRESHOLD
+    val input = PictureNgInput(source.posts, rules, threshold)
+    // NG switched off, and the list of what NG hides itself, show these pictures' posts.
+    val shownAnyway = features?.value("thread", "threadNg", "NG機能") == "OFF" || context?.extraction == ClassicExtractionKind.NG
+    SideEffect { hiding.pictureInput = if (shownAnyway) PictureNgInput(source.posts, emptyList(), threshold) else input }
+    LaunchedEffect(input, features, context?.tabKey) {
+        val posts = if (rules.isEmpty() || context == null) emptyList() else
+            withContext(AppDispatchers.parsing) { source.toCompatThreadSnapshot(context.tabKey, 0).posts }
+        judgeCompatPictures(features?.httpClient, features?.store, posts, rules, threshold, madeFrom = source.posts) { hiding.pictures = it }
+    }
+}
+
 @Composable
 internal fun rememberFutachaFilteredThreadPage(
     source: ThreadPage,
     normallyFiltered: ThreadPage,
     ngHeaders: List<String>,
     ngWords: List<String>,
-    postTextCache: ThreadPostTextCache? = null
-): ThreadPage? {
-    val features = LocalFutachaSharedFeatures.current ?: return normallyFiltered
-    val context = LocalFutachaThreadProjection.current ?: return normallyFiltered
+    postTextCache: ThreadPostTextCache? = null,
+    /** The posts picture NG hides ([FutachaThreadPicturesEffect]). */
+    phashHidden: Set<String>,
+    /** False for what NG alone hides while an extraction narrows the list. */
+    extracting: Boolean = true
+): FutachaFilteredPage {
+    val features = LocalFutachaSharedFeatures.current ?: return FutachaFilteredPage(normallyFiltered, current = true)
+    val listContext = LocalFutachaThreadProjection.current ?: return FutachaFilteredPage(normallyFiltered, current = true)
+    val context = if (extracting) listContext else listContext.copy(extraction = null)
     // null until the store delivered its rules; an empty initial list showed NG'd posts first.
-    val loadedRules by features.store.ngRules.collectAsState<List<ClassicNgRule>, List<ClassicNgRule>?>(features.ngRulesState?.value)
+    val loadedRules by features.store.ngRules.collectAsStateWithLifecycle<List<ClassicNgRule>?>(features.ngRulesState?.value)
     val rules = remember(loadedRules, context.tabKey, context.boardKey) {
         loadedRules?.filter { rule -> futachaThreadRuleApplies(rule, context.tabKey, context.boardKey) }
-    }
-    val phashRules = remember(rules, context) { rules.orEmpty().filter {
-        it.kind == ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(context.boardKey, context.tabKey)
-    } }
-    val threshold = features.value("thread", "threadImageNgPhashThreshold")
-        ?.toIntOrNull() ?: ClassicImagePhash.DEFAULT_THRESHOLD
-    val phashHidden by produceState(emptySet<String>(), source, phashRules, threshold) {
-        if (phashRules.isEmpty()) {
-            value = emptySet()
-            return@produceState
-        }
-        val posts = withContext(AppDispatchers.parsing) { source.toCompatThreadSnapshot(context.tabKey, 0).posts }
-        // As the hashes arrive, the stored and remembered ones first (audit2 S07B-01: one wait for the whole batch left
-        // the NG'd images shown until every unknown picture had been fetched), like the viewer and the gallery.
-        collectCompatImagePhashHiddenPostNos(features.httpClient, features.store, posts, phashRules, threshold) { value = it }
     }
     val settings = FutachaThreadProjectionSettings(
         ngEnabled = features.value("thread", "threadNg", "NG機能") != "OFF",
@@ -146,17 +206,22 @@ internal fun rememberFutachaFilteredThreadPage(
     )
     val needsProjection = rules == null || context.extraction != null ||
         (settings.ngEnabled && rules.isNotEmpty())
+    val input = FutachaProjectionInput(SameInstance(source), SameInstance(normallyFiltered), context, rules, settings,
+        phashHidden, ngHeaders, ngWords, needsProjection)
     val result = key(context.tabKey) {
-    val projected by produceState<ThreadPage?>(null, source, normallyFiltered, context, rules,
-        settings, phashHidden, ngHeaders, ngWords, needsProjection) {
+    val projected by produceState<FutachaProjected?>(null, input) {
         // The result is not read when nothing needs projecting; do not walk every post for it.
-        if (!needsProjection) return@produceState
-        val currentRules = rules ?: return@produceState
-        if (isFutachaProjectionPassThrough(context, currentRules, settings, phashHidden)) {
-            value = normallyFiltered
+        if (!needsProjection) {
+            // Nor kept: with a rule added later, an extraction closed long ago was shown until the new one was ready.
+            value = null
             return@produceState
         }
-        value = withContext(AppDispatchers.parsing) {
+        val currentRules = rules ?: return@produceState
+        if (isFutachaProjectionPassThrough(context, currentRules, settings, phashHidden)) {
+            value = FutachaProjected(input, normallyFiltered)
+            return@produceState
+        }
+        val made = withContext(AppDispatchers.parsing) {
             // Posts the modern NG hides, found only when projectFutachaThread reads them; rules are
             // canonicalized once and bodies come from the screen's text cache (guarded by its lock).
             // Off the main thread too (re-audit M20: every post was matched there on each open and refresh).
@@ -168,12 +233,12 @@ internal fun rememberFutachaFilteredThreadPage(
             projectFutachaThread(source, normallyFiltered, context, currentRules, settings,
                 phashHidden, modernNgHidden)
         }
+        value = FutachaProjected(input, made)
     }
     projected
     }
-    if (!needsProjection) return normallyFiltered
-    result?.let { return it }
+    if (!needsProjection) return FutachaFilteredPage(normallyFiltered, current = true)
     // Modern NG is already applied to normallyFiltered; only shared rules or an
     // extraction can hide more.
-    return null
+    return FutachaFilteredPage(result?.page, current = result?.input == input)
 }

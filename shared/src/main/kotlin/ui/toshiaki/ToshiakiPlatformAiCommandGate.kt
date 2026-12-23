@@ -30,12 +30,13 @@ internal const val TOSHIAKI_AI_UNTRUSTED_THREAD_URL_MESSAGE = AI_UNTRUSTED_THREA
 
 /**
  * S-1: the message to show when [command] names a thread URL on a host other
- * than Futaba. Compatibility boards are always on 2chan.net
- * ([com.valoser.futacha.shared.site.canonicalizeBoardUrl]), so no registered
- * board widens the allowed hosts. Null when the command may proceed.
+ * than Futaba. The boards of this mode are on 2chan.net or, while あいもげ is on, あいもげ's: an address the shared
+ * reader takes for a thread of either is one of them, and no registered board widens the allowed hosts. Null when
+ * the command may proceed.
  */
 internal fun toshiakiPlatformAiThreadUrlRejection(command: FutachaAiCommand): String? {
     val url = command.threadUrlParameter() ?: return null
+    if (com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl(url) != null) return null
     return if (isAiThreadUrlAllowed(url, emptyList())) null else TOSHIAKI_AI_UNTRUSTED_THREAD_URL_MESSAGE
 }
 
@@ -129,7 +130,7 @@ internal fun toshiakiPlatformAiDefaultBoardName(canonicalBoardUrl: String): Stri
  * later command needing confirmation is dropped instead of replacing the text
  * (and the command "続行" runs) under the user's finger.
  */
-internal fun shouldShowCompatPlatformAiConfirmation(current: FutachaAiCommand?): Boolean = current == null
+internal fun shouldShowCompatPlatformAiConfirmation(current: com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest?): Boolean = current == null
 
 /**
  * A command forwarded to a compatibility screen (thread or catalog) and not yet

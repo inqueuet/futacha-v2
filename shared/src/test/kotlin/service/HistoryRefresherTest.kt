@@ -227,8 +227,8 @@ class HistoryRefresherTest {
             maxConcurrency = 1
         )
 
-        // No time left for even one fetch: nothing starts.
-        refresher.refresh(
+        // No time left for even one fetch: nothing starts, and the answer says so (two were told as refreshed).
+        val nothing = refresher.refresh(
             boardsSnapshot = listOf(board),
             historySnapshot = entries,
             maxThreadsPerRun = 2,
@@ -236,6 +236,7 @@ class HistoryRefresherTest {
             runBudgetMillis = 0L
         )
         assertEquals(emptyList(), repository.fetchedThreadIds)
+        assertEquals(HistoryRefresher.RefreshResult(totalThreads = 2, failedThreads = 0, notReached = 2), nothing)
 
         // The next run starts with the threads the first one could not reach.
         refresher.refresh(boardsSnapshot = listOf(board), historySnapshot = entries, maxThreadsPerRun = 2)
@@ -274,6 +275,35 @@ class HistoryRefresherTest {
         newRefresher().refresh(boardsSnapshot = listOf(board), historySnapshot = entries, maxThreadsPerRun = 1)
 
         assertEquals(listOf("1", "2"), repository.fetchedThreadIds)
+    }
+
+    /** A run stopped before or as it reads where the last one ended leaves that place as it is, at every call it stops at. */
+    @Test
+    fun aRunStoppedBeforeItReadItsPlaceKeepsTheStoredPlace() = runBlocking {
+        val board = boardSummary()
+        val entries = (1..3).map { historyEntry(threadId = "$it") }
+        var tried = 0
+        for (stopAt in 0..12) {
+            val store = AppStateStore(FakePlatformStateStorage())
+            store.setHistory(entries)
+            val repository = FakeHistoryBoardRepository().apply {
+                entries.forEach { threadPages[board.url to it.threadId] = threadPage(threadId = it.threadId, boardTitle = "board", titleLine = "title", thumbnailUrl = "thumb", replyCount = 1) }
+            }
+            val disk = InMemoryFileSystem()
+            fun refresher(files: com.valoser.futacha.shared.util.FileSystem) = HistoryRefresher(stateStore = store, repository = repository, dispatcher = Dispatchers.Default, fileSystem = files, maxConcurrency = 1)
+            refresher(disk).refresh(boardsSnapshot = listOf(board), historySnapshot = entries, maxThreadsPerRun = 1)
+            var calls = 0
+            val stopping = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(com.valoser.futacha.shared.util.FileSystem::class.java)) { _, method, args ->
+                if (calls++ == stopAt && repository.fetchedThreadIds.size == 1) { tried++; throw kotlinx.coroutines.CancellationException("test: the worker is stopped") }
+                try { method.invoke(disk, *args.orEmpty()) } catch (thrown: java.lang.reflect.InvocationTargetException) { throw thrown.targetException }
+            } as com.valoser.futacha.shared.util.FileSystem
+            try {
+                refresher(stopping).refresh(boardsSnapshot = listOf(board), historySnapshot = entries, maxThreadsPerRun = 1)
+            } catch (_: kotlinx.coroutines.CancellationException) { /* Stopped. */ }
+            if (repository.fetchedThreadIds.size == 1) refresher(disk).refresh(boardsSnapshot = listOf(board), historySnapshot = entries, maxThreadsPerRun = 1)
+            assertEquals(listOf("1", "2"), repository.fetchedThreadIds.take(2), "stopped at the file system's call $stopAt")
+        }
+        assertTrue(tried > 0, "no run was stopped")
     }
 
     @Test
@@ -1020,6 +1050,62 @@ class HistoryRefresherTest {
         assertTrue(fileSystem.listFiles(AUTO_SAVE_DIRECTORY).none { threadId in it })
     }
 
+    /** A disk that calls [onWrite] after each whole-file write, with the file's path. */
+    private class WatchedDisk(val inner: InMemoryFileSystem) : com.valoser.futacha.shared.util.FileSystem by inner {
+        var onWrite: (String) -> Unit = {}
+        override suspend fun writeString(path: String, content: String): Result<Unit> =
+            inner.writeString(path, content).also { onWrite(path) }
+    }
+
+    /**
+     * Cancelled as the save's record is written, so the cancel comes as the save returns: the whole staging folder is
+     * removed too (it was left, unindexed, with nothing to find it, as the run noted it only once the save returned).
+     */
+    @Test
+    fun refresh_aSaveCancelledAsItsRecordIsWrittenLeavesNoGenerationFolder() = runBlocking {
+        val board = boardSummary()
+        val threadId = "cut-at-record"
+        val fileSystem = WatchedDisk(InMemoryFileSystem())
+        val autoSaves = SavedThreadRepository(fileSystem = fileSystem, baseDirectory = AUTO_SAVE_DIRECTORY)
+        val entry = historyEntry(threadId = threadId)
+        val store = AppStateStore(FakePlatformStateStorage())
+        store.setHistory(listOf(entry))
+        val repository = FakeHistoryBoardRepository().apply {
+            threadPages[board.url to threadId] = threadPage(
+                threadId = threadId,
+                boardTitle = "board",
+                titleLine = "title",
+                thumbnailUrl = "thumb",
+                replyCount = 1
+            )
+        }
+        val refresher = HistoryRefresher(
+            stateStore = store,
+            repository = repository,
+            dispatcher = Dispatchers.Default,
+            autoSavedThreadRepository = autoSaves,
+            httpClient = createThreadHtmlClient("<html><body>thread html</body></html>"),
+            fileSystem = fileSystem,
+            maxConcurrency = 1,
+            autoSaveMaxConcurrency = 1,
+            maxAutoSavesPerRefresh = 1
+        )
+        val recordWritten = CompletableDeferred<Unit>()
+        lateinit var run: kotlinx.coroutines.Job
+        fileSystem.onWrite = { path ->
+            if (threadId in path && path.endsWith("/metadata.json")) {
+                run.cancel()
+                recordWritten.complete(Unit)
+            }
+        }
+        run = launch { refresher.refresh(boardsSnapshot = listOf(board), historySnapshot = listOf(entry)) }
+        run.join()
+
+        assertTrue(recordWritten.isCompleted, "the cancel came as the record was written")
+        assertTrue(autoSaves.getAllThreads().none { it.threadId == threadId })
+        assertTrue(fileSystem.inner.listFiles(AUTO_SAVE_DIRECTORY).none { threadId in it })
+    }
+
     @Test
     fun refresh_autoSavesThreadAndMarksHistoryEntry() = runBlocking {
         val board = boardSummary()
@@ -1330,10 +1416,13 @@ class HistoryRefresherTest {
             maxConcurrency = 1
         )
 
-        refresher.refresh(
+        val result = refresher.refresh(
             boardsSnapshot = listOf(okBoard, failingBoard),
             historySnapshot = listOf(okEntry, failingEntry)
         )
+        assertEquals(HistoryRefresher.RefreshResult(totalThreads = 2, failedThreads = 1, notReached = 0), result)
+        assertEquals("履歴を更新しました（2件中1件は取得できませんでした）", com.valoser.futacha.shared.ui.historyRefreshFailureMessage(
+            com.valoser.futacha.shared.ui.HistoryRefreshPartlyFailedException(result)))
 
         val updated = store.history.first()
         assertEquals("updated ok title", updated.first { it.threadId == "101" }.title)

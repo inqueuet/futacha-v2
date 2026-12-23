@@ -3,9 +3,8 @@ package com.valoser.futacha.shared.ui.ftutter
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import coil3.compose.LocalPlatformContext
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
-import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import com.valoser.futacha.shared.ui.image.LocalHighQualityThumbnailMode
@@ -51,7 +50,7 @@ internal fun FtutterThumbnail(
     contentScale: androidx.compose.ui.layout.ContentScale? = null,
     rewriteThumbnailPath: Boolean = true
 ) {
-    val wifi = isCompatWifiConnected(LocalPlatformContext.current)
+    val wifi = rememberUnmeteredNetwork()
     val sources = ftutterThumbnailSources(thumbnailUrl, fullImageUrl, quality, wifi, catalog, rewriteThumbnailPath)
     CompositionLocalProvider(LocalHighQualityThumbnailMode provides HighQualityThumbnailMode.OFF) {
         CatalogPreviewImage(sources.primary, sources.fallback,

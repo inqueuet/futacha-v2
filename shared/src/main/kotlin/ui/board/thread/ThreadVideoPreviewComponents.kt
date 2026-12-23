@@ -61,6 +61,7 @@ import com.valoser.futacha.shared.ui.board.VideoPlaybackOptions
 import com.valoser.futacha.shared.ui.board.VideoPlayerState
 import com.valoser.futacha.shared.ui.board.formatVideoPlaybackError
 import com.valoser.futacha.shared.ui.board.resolveVideoPreviewChromeState
+import com.valoser.futacha.shared.ui.board.videoControlsAfter
 
 /**
  * One video page of ふたちゃ's viewer ([ThreadMediaPreviewPager]). Only the settled page plays ([isActive]); the others
@@ -103,6 +104,8 @@ private fun ActiveVideoPreviewPage(
     isSaveInProgress: Boolean
 ) {
     var playbackState by remember(entry.url) { mutableStateOf(VideoPlayerState.Buffering) }
+    // The last state that was not a wait in the middle of the video: what the controls' visibility is decided from.
+    var settledState by remember(entry.url) { mutableStateOf(VideoPlayerState.Buffering) }
     var areControlsVisible by remember(entry.url) { mutableStateOf(true) }
     var isMuted by remember(entry.url) { mutableStateOf(false) }
     var volume by remember(entry.url) { mutableFloatStateOf(0.9f) }
@@ -181,15 +184,16 @@ private fun ActiveVideoPreviewPage(
                 .privacyMediaFilter(),
             onStateChanged = { state ->
                 playbackState = state
-                if (state != VideoPlayerState.Error) playbackError = null
-                areControlsVisible = state != VideoPlayerState.Ready
+                if (!state.isFailed) playbackError = null
+                areControlsVisible = videoControlsAfter(areControlsVisible, settledState, state)
+                if (state != VideoPlayerState.Rebuffering) settledState = state
             },
             onVideoSizeKnown = { width, height ->
                 videoSize = if (width > 0 && height > 0) IntSize(width, height) else null
             },
             areControlsVisible = chromeState.showsControlPanel,
             onControlsVisibilityChanged = { isVisible ->
-                areControlsVisible = isVisible || playbackState != VideoPlayerState.Ready
+                areControlsVisible = isVisible || playbackState.holdsControls
             },
             volume = volume,
             isMuted = isMuted,
@@ -199,7 +203,7 @@ private fun ActiveVideoPreviewPage(
         // metadata/network. Playback remains paused until the user taps the
         // native controls.
         val posterUrl = entry.previewUrl?.takeIf { it.isNotBlank() && it != entry.url }
-        if (posterUrl != null && playbackState == VideoPlayerState.Buffering) {
+        if (posterUrl != null && playbackState.showsPoster) {
             AsyncImage(
                 model = ImageRequest.Builder(platformContext)
                     .data(posterUrl)

@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
@@ -68,12 +68,7 @@ class FutaberThreadOpeningPositionInstrumentedTest {
         return positions.getValue(thread)
     }
     private fun assertStillAt(thread: String, expected: Int) {
-        val until = android.os.SystemClock.uptimeMillis() + 600
-        do {
-            rule.waitForIdle()
-            assertEquals(expected, positions.getValue(thread).ordinal)
-            android.os.SystemClock.sleep(10)
-        } while (android.os.SystemClock.uptimeMillis() < until)
+        rule.letTimePass(600) { assertEquals(expected, positions.getValue(thread).ordinal) }
     }
     @Test fun aFirstOpenWithALargeSeenCountStaysAtTheTopAfterDeferredLoadAndNgEvaluation() {
         opened = ref("810000").copy(seenCount = 900)
@@ -103,7 +98,7 @@ class FutaberThreadOpeningPositionInstrumentedTest {
         awaitPosition("820000", 0); assertStillAt("820000", 0)
         positions.remove("810000")
         rule.runOnUiThread {
-            opened = ref("810000").copy(resumePostId = saved.postId, resumeIndex = saved.ordinal, resumeOffset = saved.offset)
+            opened = ref("810000").copy(resumePostId = checkNotNull(saved.postId), resumeIndex = saved.ordinal, resumeOffset = saved.offset)
         }
         val restored = awaitPosition("810000", saved.ordinal)
         assertEquals(saved.postId, restored.postId)

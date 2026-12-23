@@ -19,12 +19,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.classic.ClassicTab
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.mode.ModeVolumeKey
 import com.valoser.futacha.shared.classic.ClassicThreadNgFilterCacheHolder
 import com.valoser.futacha.shared.classic.filterCompatThreadPostsCached
+import com.valoser.futacha.shared.classic.withoutNgChain
 import com.valoser.futacha.shared.classic.buildCompatThreadNgRuleIndex
 import com.valoser.futacha.shared.classic.message
 import com.valoser.futacha.shared.ai.FutachaAiAction
@@ -104,7 +106,7 @@ internal fun ToshiakiThreadReadAloudMediaEffect(
 internal fun ToshiakiViewerPostsEffect(
     compatWifiConnected: Boolean,
     hideDeletedRows: Boolean,
-    phashHiddenPostNos: MutableSet<String>,
+    phashHiddenPostNos: Set<String>,
     showDeletedPosts: Boolean,
     opening: ToshiakiThreadOpeningState,
     threadUpsThumbMethod: String,
@@ -150,19 +152,19 @@ internal fun ToshiakiViewerPostsEffect(
 internal fun ToshiakiVisiblePostsEffect(
     commonNgRules: List<ClassicNgRule>,
     hideDeletedRows: Boolean,
-    imageNgPhashThreshold: Int,
     listState: LazyListState,
     ngRules: List<ClassicNgRule>,
     opening: ToshiakiThreadOpeningState,
     openingTracker: ThreadOpeningSummaryTracker?,
     ownPostNos: Set<String>,
-    phashHiddenPostNos: MutableSet<String>,
+    phashHiddenPostNos: Set<String>,
     preferences: Map<String, String>,
     viewerPosts: ToshiakiThreadViewerPostsState,
     showDeletedPosts: Boolean,
     tab: ClassicTab,
     threadAi: ToshiakiThreadAiState,
     threadHeaderCount: Int,
+    threadNgChain: Boolean,
     threadNgEnabled: Boolean,
     threadNgFilterCache: ClassicThreadNgFilterCacheHolder,
     treeDisplayEnabled: Boolean,
@@ -176,26 +178,30 @@ internal fun ToshiakiVisiblePostsEffect(
     var speechSnapshot by opening.speechSnapshotState
     var treeDepthByPostNo by opening.treeDepthByPostNoState
     var visiblePosts by opening.visiblePostsState
-    LaunchedEffect(
-        snapshot?.revision,
-        openingTracker,
-        treeDisplayEnabled,
-        showDeletedPosts,
-        hideDeletedRows,
-        threadNgEnabled,
-        ngRules,
-        commonNgRules,
-        tab.key,
-        phashHiddenPostNos,
-        imageNgPhashThreshold,
-        threadAi.hiddenPostNos
-    ) {
+    val filterInput = ToshiakiThreadFilterInput(
+        snapshot = com.valoser.futacha.shared.ui.SameInstance(snapshot),
+        tabKey = tab.key,
+        showDeletedPosts = showDeletedPosts,
+        hideDeletedRows = hideDeletedRows,
+        tree = treeDisplayEnabled,
+        ngEnabled = threadNgEnabled,
+        ngChain = threadNgChain,
+        ngRules = ngRules,
+        commonNgRules = commonNgRules,
+        hiddenByPicture = phashHiddenPostNos,
+        hiddenByAi = threadAi.hiddenPostNos,
+    )
+    androidx.compose.runtime.SideEffect { opening.hiding.filterInput = filterInput }
+    LaunchedEffect(filterInput, openingTracker) {
         val filteringSnapshot = snapshot
         val posts = presentCompatPostsForDeletedVisibilityOffMain(
             posts = filteringSnapshot?.posts.orEmpty(),
             showDeletedContent = showDeletedPosts,
             hideDeletedRows = hideDeletedRows
         )
+        // The posts every rule but the AI's own hiding leaves; null when the rules could not be applied (nothing goes to
+        // a model or the voice then).
+        var leftByRules: List<ClassicPostSnapshot>? = posts
         val filteredPosts = try {
             if (!threadNgEnabled) {
                 // The non-NG path only checks a boolean flag, so keep the normal
@@ -219,11 +225,13 @@ internal fun ToshiakiVisiblePostsEffect(
                     // reload only normalizes and judges the new posts.
                     val result = filterCompatThreadPostsCached(
                         posts, threadNgEnabled, ngRuleIndex,
-                        threadAi.hiddenPostNos + phashHiddenPostNos,
+                        phashHiddenPostNos,
                         previous = threadNgFilterCache.cache
                     )
                     threadNgFilterCache.cache = result.cache
-                    result.posts
+                    val left = withoutNgChain(posts, result.posts, threadNgChain)
+                    leftByRules = left
+                    if (threadAi.hiddenPostNos.isEmpty()) left else left.filter { it.postNo !in threadAi.hiddenPostNos }
                 }
                 // A regular-expression rule is probed and matched off the main thread: Android cannot stop a
                 // running match, so even a short thread must not wait on it there.
@@ -239,6 +247,7 @@ internal fun ToshiakiVisiblePostsEffect(
             // Optional NG processing must not keep a complete WEBP/WEBM thread
             // behind the initial restore cover. Preserve the readable body.
             Logger.e("CompatibilityThread", "Failed to filter initial thread posts", failure)
+            leftByRules = null
             posts
         }
         val display = if (treeDisplayEnabled) {
@@ -247,11 +256,14 @@ internal fun ToshiakiVisiblePostsEffect(
             ToshiakiThreadDisplay(filteredPosts)
         }
         val nextVisiblePosts = display.posts
+        val left = leftByRules
+        val readable = if (left == null) emptyList() else nextVisiblePosts
+        val nextLeftByRules = left?.let { withContext(AppDispatchers.parsing) { ToshiakiLeftByRules(filterInput, it) } }
         val nextSpeechSnapshot = if (nextVisiblePosts.size <= TOSHIAKI_MAIN_THREAD_ANALYSIS_POST_LIMIT) {
-            ToshiakiReadAloudVisibleSnapshot(filteringSnapshot?.posts.orEmpty(), nextVisiblePosts.associateBy { it.postNo })
+            ToshiakiReadAloudVisibleSnapshot(filteringSnapshot?.posts.orEmpty(), readable.associateBy { it.postNo }, filterInput)
         } else {
             withContext(AppDispatchers.parsing) {
-                ToshiakiReadAloudVisibleSnapshot(filteringSnapshot?.posts.orEmpty(), nextVisiblePosts.associateBy { it.postNo })
+                ToshiakiReadAloudVisibleSnapshot(filteringSnapshot?.posts.orEmpty(), readable.associateBy { it.postNo }, filterInput)
             }
         }
         val headerCount = threadHeaderCount
@@ -273,6 +285,7 @@ internal fun ToshiakiVisiblePostsEffect(
         treeDepthByPostNo = display.depthByPostNo
         visiblePosts = nextVisiblePosts
         speechSnapshot = nextSpeechSnapshot
+        opening.hiding.leftByRules = nextLeftByRules
         // The live response already has the parser's post and direct-reply metadata. Reusing it avoids
         // re-normalizing every cached post on the UI dispatcher just to count opening feedback.
         val openingPage = openingLivePage?.takeIf { snapshot === openingLiveSnapshot }
@@ -289,7 +302,7 @@ internal fun ToshiakiVisiblePostsEffect(
                 replacementAnchor,
                 nextVisiblePosts.map { it.postNo },
                 headerCount
-            )?.let { target -> listState.scrollToItem(target.index, target.offsetPx) }
+            )?.let { target -> com.valoser.futacha.shared.util.scrollUnlessHeld { listState.scrollToItem(target.index, target.offsetPx) } }
         }
         searchJumpRenderedSnapshot = filteringSnapshot
     }
@@ -324,7 +337,7 @@ internal fun ToshiakiScrollRestoreEffect(
                 anchor,
                 visiblePosts.map { it.postNo },
                 if (toshiakiThreadNoticeForDisplay(snapshot?.deletedNotice) != null) 1 else 0
-            )?.let { target -> listState.scrollToItem(target.index, target.offsetPx) }
+            )?.let { target -> com.valoser.futacha.shared.util.scrollUnlessHeld { listState.scrollToItem(target.index, target.offsetPx) } }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -363,6 +376,11 @@ internal fun ToshiakiThreadVolumeKeyEffect(
     volumeKeyOwner: Any,
     volumeKeys: VolumeKeyBus,
 ) {
+    // The registered handler outlives the composition it was made in: a reorder or a change of the tabs around keeps
+    // their number, and the handler moved to the tab and with the step of the first composition.
+    val latestPreviousTab by rememberUpdatedState(previousTab)
+    val latestNextTab by rememberUpdatedState(nextTab)
+    val latestSelect by rememberUpdatedState(persistCurrentScrollAndSelect)
     DisposableEffect(threadVolumeKeyAction, tab.key, tabs.size, threadListLastIndex) {
         volumeKeys.register(volumeKeyOwner) { key ->
             if (threadVolumeKeyAction == "何もしない") {
@@ -383,8 +401,8 @@ internal fun ToshiakiThreadVolumeKeyEffect(
                             listState.animateScrollToItem(target)
                         }
                         "スレッドの切り替え" -> {
-                            val target = if (upward) previousTab else nextTab
-                            if (target != null) persistCurrentScrollAndSelect(target)
+                            val target = if (upward) latestPreviousTab else latestNextTab
+                            if (target != null) latestSelect(target)
                         }
                     }
                 }
@@ -430,8 +448,10 @@ internal fun ToshiakiThreadAiCommandEffects(
     threadFooterLabel: String?,
     threadHeaderCount: Int,
     threadListLastIndex: Int,
+    rowsReady: Boolean,
     visibleReadAloudIndex: () -> Int,
 ) {
+    val draftLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var autoScrollTouchGeneration by readAloud.autoScrollTouchGenerationState
     var error by opening.errorState
     var loading by opening.loadingState
@@ -445,7 +465,11 @@ internal fun ToshiakiThreadAiCommandEffects(
     fun startReadAloud(startPostIndex: Int = if (readAloudCursor < 0) visibleReadAloudIndex() else readAloudCursor): Unit = startReadAloudFn(startPostIndex)
     fun stopReadAloud(message: String? = null): Unit = stopReadAloudFn(message)
     fun stopReadAloudByUser(message: String? = null): Unit = stopReadAloudByUserFn(message)
-    LaunchedEffect(com.valoser.futacha.shared.ui.AiCommandEffectKey(platformAiCommand), tab.key, snapshot != null, snapshot == null && loading) {
+    // Steps that run after the command's own wait (a reload, the reply form, the hand-back) use the newest composition's.
+    val latestReload by rememberUpdatedState<suspend () -> Unit> { load(manual = true, bypassCache = true) }
+    val latestOpenPost by rememberUpdatedState(onOpenPost)
+    val latestCommandConsumed by rememberUpdatedState(onPlatformAiCommandConsumed)
+    LaunchedEffect(com.valoser.futacha.shared.ui.AiCommandEffectKey(platformAiCommand), tab.key, snapshot != null, snapshot == null && loading, rowsReady) {
         val command = platformAiCommand ?: return@LaunchedEffect
         // Locked after the command was handed over (recomposition paused):
         // not run or consumed here; the workspace withdraws it and checks its
@@ -458,18 +482,21 @@ internal fun ToshiakiThreadAiCommandEffects(
             onPlatformAiCommandConsumed(command)
             return@LaunchedEffect
         }
+        // The snapshot comes before its rows (filtered and laid out apart): a reading asked for with the opening found
+        // nothing to read, and a jump to the bottom nowhere to go.
+        if (!rowsReady) return@LaunchedEffect
         if (!platformAiGuard.claim(command)) {
             onPlatformAiCommandConsumed(command)
             return@LaunchedEffect
         }
         when (command.action) {
             // Launched on the screen scope: the next command restarts this effect and must not cancel the reload.
-            FutachaAiAction.RefreshCurrentThread -> scope.launch { load(manual = true, bypassCache = true) }
-            FutachaAiAction.ScrollThreadToTop -> listState.animateScrollToItem(0)
+            FutachaAiAction.RefreshCurrentThread -> scope.launch { latestReload() }
+            FutachaAiAction.ScrollThreadToTop -> com.valoser.futacha.shared.util.scrollUnlessHeld { listState.animateScrollToItem(0) }
             FutachaAiAction.ScrollThreadToBottom -> {
-                listState.animateScrollToItem(
+                com.valoser.futacha.shared.util.scrollUnlessHeld { listState.animateScrollToItem(
                     toshiakiThreadListIndexOfPost(visiblePosts.lastIndex, threadHeaderCount)
-                )
+                ) }
             }
             FutachaAiAction.StartThreadSearch,
             FutachaAiAction.SearchThread -> {
@@ -479,17 +506,17 @@ internal fun ToshiakiThreadAiCommandEffects(
             FutachaAiAction.NextSearchResult -> {
                 if (searchMatches.isNotEmpty()) {
                     searchMatchIndex = (searchMatchIndex + 1) % searchMatches.size
-                    listState.animateScrollToItem(
+                    com.valoser.futacha.shared.util.scrollUnlessHeld { listState.animateScrollToItem(
                         toshiakiThreadListIndexOfPost(searchMatches[searchMatchIndex], threadHeaderCount)
-                    )
+                    ) }
                 }
             }
             FutachaAiAction.PreviousSearchResult -> {
                 if (searchMatches.isNotEmpty()) {
                     searchMatchIndex = (searchMatchIndex - 1 + searchMatches.size) % searchMatches.size
-                    listState.animateScrollToItem(
+                    com.valoser.futacha.shared.util.scrollUnlessHeld { listState.animateScrollToItem(
                         toshiakiThreadListIndexOfPost(searchMatches[searchMatchIndex], threadHeaderCount)
-                    )
+                    ) }
                 }
             }
             FutachaAiAction.OpenGallery -> onOpenGallery()
@@ -498,8 +525,8 @@ internal fun ToshiakiThreadAiCommandEffects(
             FutachaAiAction.SaveCurrentThread -> saveCompatPage("save_all")
             // The draft values go to the form's stored draft first (C4-6); the form opens only with them.
             FutachaAiAction.DraftReply -> scope.launch {
-                persistCompatPlatformAiReplyDraft(store, tab.key, command)
-                    .onSuccess { onOpenPost() }
+                draftLastingWork.async { persistCompatPlatformAiReplyDraft(store, tab.key, command) }.await()
+                    .onSuccess { latestOpenPost() }
                     .onFailure { error = TOSHIAKI_AI_REPLY_DRAFT_FAILURE }
             }
             FutachaAiAction.StartThreadReadAloud -> startReadAloud()
@@ -514,7 +541,7 @@ internal fun ToshiakiThreadAiCommandEffects(
             FutachaAiAction.PreviousThreadReadAloud -> moveReadAloudCursor(-1)
             else -> Unit
         }
-        onPlatformAiCommandConsumed(command)
+        latestCommandConsumed(command)
     }
     LaunchedEffect(scrollToBottomRequest) {
         if (scrollToBottomRequest != null && (visiblePosts.isNotEmpty() || threadFooterLabel != null)) {
@@ -547,8 +574,9 @@ internal fun ToshiakiThreadAiCommandEffects(
             val index = requestedIndex.coerceIn(0, searchMatches.lastIndex)
             // A refresh recomputes the matches; it must not pull the reader back.
             val jump = searchJumpTracker.shouldJump(searchQuery, requestedIndex, index)
-            if (index != requestedIndex) searchMatchIndex = index
+            // Moved before the index is put right: the index is a key of this effect, which ends as it changes.
             if (jump) listState.scrollToItem(toshiakiThreadListIndexOfPost(searchMatches[index], threadHeaderCount))
+            if (index != requestedIndex) searchMatchIndex = index
         }
     }
 }

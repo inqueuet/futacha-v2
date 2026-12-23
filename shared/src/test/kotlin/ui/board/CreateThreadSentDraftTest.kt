@@ -56,7 +56,9 @@ class CreateThreadSentDraftTest {
             var submitting = false
             var attempt: FutachaSendAttempt? = null
             val bindings = buildCatalogCreateThreadBindings(
+                sendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
                 coroutineScope = this,
+                lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
                 activeRepository = FakeBoardRepository(onAccess = { posting.await() }),
                 stateStore = null,
                 currentBoard = { board },

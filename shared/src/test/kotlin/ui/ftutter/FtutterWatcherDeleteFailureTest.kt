@@ -85,14 +85,14 @@ class FtutterWatcherDeleteFailureTest {
     private fun show() {
         makeStore()
         val loader = com.valoser.futacha.shared.ui.screenshot.ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             androidx.compose.runtime.CompositionLocalProvider(
                 com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader provides loader,
                 com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader provides loader,
             ) {
                 FtutterWatcherScreen(store, FakeBoardRepository(), emptyList(), onOpen = { _, _, _ -> }, onNotice = { notices += it }, onBack = {})
             }
-        }
+        }}
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("ftutter-watcher-row").fetchSemanticsNodes().size == 2 }
     }
 

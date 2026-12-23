@@ -6,6 +6,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberUpdatedState
 import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -88,11 +91,26 @@ import com.valoser.futacha.shared.util.StateRef
 import com.valoser.futacha.shared.util.fieldEdit
 
 internal val toshiakiSecondaryPostNumberRegex = Regex("[0-9]+")
-internal val toshiakiSecondarySageTokenRegex = Regex("(^|\\p{IsWhite_Space})sage($|\\p{IsWhite_Space})", RegexOption.IGNORE_CASE)
+internal val toshiakiSecondarySageTokenRegex = Regex("(^|[${REGEX_SPACE}])sage($|[${REGEX_SPACE}])", RegexOption.IGNORE_CASE)
 internal const val TOSHIAKI_POST_NAME_MAX_CHARS = 100
 internal const val TOSHIAKI_POST_EMAIL_MAX_CHARS = 100
 internal const val TOSHIAKI_POST_SUBJECT_MAX_CHARS = 100
 internal const val TOSHIAKI_POST_COMMENT_MAX_CHARS = 10_000
+
+/**
+ * Whether the comment (now [currentLength] long) takes [text]: a restored draft always (kept whole, however long), any
+ * other text when it fits the limit or is no longer than what is there (so an over-long draft can still be shortened).
+ */
+internal fun toshiakiCommentTakes(currentLength: Int, text: String, restoringDraft: Boolean): Boolean =
+    restoringDraft || text.length <= TOSHIAKI_POST_COMMENT_MAX_CHARS || text.length <= currentLength
+
+/** Why [addition] was not added to the comment: it would pass the limit, and a cut would lose its end unseen. */
+internal fun toshiakiCommentFullMessage(addition: String): String =
+    "本文が${TOSHIAKI_POST_COMMENT_MAX_CHARS}文字を超えるため「${addition.lineSequence().first().cutText(40)}」を追記できませんでした"
+
+/** An upload went through, but its name would pass the comment's limit: the name is told instead of added. */
+internal fun toshiakiUploadedButCommentFullMessage(fileName: String): String =
+    "$fileName をあぷ小へ上げましたが、本文が${TOSHIAKI_POST_COMMENT_MAX_CHARS}文字を超えるため足していません"
 
 /**
  * Post failures (above all the 12.4 "result unknown, check the thread before resending" text) are
@@ -147,15 +165,29 @@ internal fun toshiakiPostResetFields(
  * Gemini 12-07 M-06 / r2 R2-M04: the attachment work of the posting form. [busy] while any is running (the send and
  * the attachment buttons wait); [newPick] numbers each choice so a later one wins over an earlier one finishing late.
  */
-internal class ToshiakiAttachmentWork {
-    private var running by mutableIntStateOf(0)
-    private var latestPick = 0
+internal typealias ToshiakiPick = com.valoser.futacha.shared.util.ChangeRequest<com.valoser.futacha.shared.ui.picker.PostFormSlot>
 
-    val busy: Boolean get() = running > 0
-    fun begin() { running++ }
-    fun end() { if (running > 0) running-- }
-    fun newPick(): Int = ++latestPick
-    fun isLatest(pick: Int): Boolean = pick == latestPick
+/**
+ * The form's attachment work: every change is asked for when the person acts ([newPick]: a picker opens, the shared
+ * or pasted picture is taken, a compression is accepted, reset or discard), and only the newest one may name the
+ * attachment ([isLatest]). The picker's read is counted from the moment the file comes back ([form]), and so is each
+ * conversion and save that hands the attachment on ([follow]); [busy] holds the send meanwhile.
+ */
+internal class ToshiakiAttachmentWork(val form: com.valoser.futacha.shared.ui.picker.PostFormWork) {
+    private val saves = androidx.compose.runtime.mutableStateListOf<Job>()
+
+    val busy: Boolean get() = form.isWorking || saves.isNotEmpty()
+
+    /** A new change of the attachment, asked for now. */
+    fun newPick(): ToshiakiPick = form.ask()
+    fun isLatest(pick: ToshiakiPick): Boolean = form.isLatest(pick)
+
+    /** Counts [job] in [busy] until it ends, however it ends. */
+    fun follow(job: Job): Job {
+        saves += job
+        job.invokeOnCompletion { saves.remove(job) }
+        return job
+    }
 }
 
 /**
@@ -191,12 +223,12 @@ fun ToshiakiUpsUploadDialog(
                 commentFocusRequester.requestFocus()
                 keyboard?.show()
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("アップロードファイル")
                 Text(fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TextField(
                     value = comment,
-                    onValueChange = { onCommentChange(fieldEdit(comment, it, TOSHIAKI_POST_COMMENT_MAX_CHARS)) },
+                    onValueChange = { onCommentChange(fieldEdit(comment, it, TOSHIAKI_UPS_COMMENT_MAX_CHARS)) },
                     label = { Text("コメント") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().focusRequester(commentFocusRequester)
@@ -298,11 +330,14 @@ internal fun ToshiakiPostScreen(
     onOpenDrawing: () -> Unit = {},
     onOpenHelp: () -> Unit = {},
     /** Outlives this screen: the draft is written and an attachment being kept finishes after it closes (L52). */
-    lastingScope: kotlinx.coroutines.CoroutineScope? = null,
+    lastingScope: com.valoser.futacha.shared.ui.LastingWork? = null,
     /** Tells a send's failure once this screen has gone (L157); the screen tells it itself while it is shown. */
     onLastingNotice: ((String) -> Unit)? = null,
     onBack: () -> Unit
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    // The form's draft writes: a draft saved or removed as the form closes is written whole.
+    val draftLastingWork = lastingScope ?: compositionLastingWork
     val ownerKey = if (isBuild) "build:${board.key}" else tab.key
     val scope = rememberCoroutineScope()
     val palette = LocalCompatibilityPalette.current
@@ -325,20 +360,27 @@ internal fun ToshiakiPostScreen(
     val commentState = remember(ownerKey) { androidx.compose.foundation.text.input.TextFieldState() }
     val comment = commentState.text.toString()
 
+    /**
+     * Puts [text] in the comment; false when it was refused. A stored draft comes back whole, however long (cutting it
+     * lost its end, and the draft saved 300 ms later kept the cut). Any other change that makes the comment longer than
+     * the limit is refused whole: an addition (a file name, the device's details, what was spoken) was cut at the limit
+     * and still said 「追記しました」.
+     */
     fun replaceComment(
         text: String,
         selection: TextRange = TextRange(text.length),
         restoringDraft: Boolean = false
-    ) {
+    ): Boolean {
+        if (!toshiakiCommentTakes(commentState.text.length, text, restoringDraft)) return false
         if (!restoringDraft) editedDraftFields.add(ToshiakiPostDraftField.COMMENT)
-        val limitedText = text.cutText(TOSHIAKI_POST_COMMENT_MAX_CHARS)
         commentState.edit {
-            replace(0, length, limitedText)
+            replace(0, length, text)
             this.selection = TextRange(
-                selection.start.coerceIn(0, limitedText.length),
-                selection.end.coerceIn(0, limitedText.length)
+                selection.start.coerceIn(0, text.length),
+                selection.end.coerceIn(0, text.length)
             )
         }
+        return true
     }
     var deleteKey by postDraft.deleteKeyState
     var attachment by postDraft.attachmentState
@@ -351,12 +393,18 @@ internal fun ToshiakiPostScreen(
     var draftLoadFailed by postDraft.draftLoadFailedState
     // Gemini 12-07 M-06 / r2 R2-M04: the attachment work still running, counted; the first one done no longer ends
     // the wait of the next, nor does a save end that of the compression handing it on.
-    val attachmentWork = remember(ownerKey) { ToshiakiAttachmentWork() }
+    val formWork = com.valoser.futacha.shared.ui.picker.rememberPostFormWork("toshiaki:$ownerKey")
+    val attachmentWork = remember(formWork) { ToshiakiAttachmentWork(formWork) }
     val postSending = remember(ownerKey) { ToshiakiPostSendState() }
     var sending by postSending.sendingState
     // The send itself is counted in LocalPostingInFlight (begin/end around it, also after the screen went, L157);
     // reporting `sending` as well counted one send twice.
     var message by postSending.messageState
+    /** Adds [addition] to the end of the comment, or says why it was not added (the comment would pass its limit). */
+    fun appendToComment(addition: String): Boolean =
+        replaceComment(appendCompatPostText(commentState.text.toString(), addition)).also { added ->
+            if (!added) message = toshiakiCommentFullMessage(addition)
+        }
     // Post failures stay until acknowledged (the transient notice below fades after 2.5 s).
     var postFailureMessage by postSending.postFailureMessageState
 
@@ -365,8 +413,12 @@ internal fun ToshiakiPostScreen(
             message = failure.toCompatUserMessage("操作に失敗しました")
         }, block)
     var pendingCompression by postSending.pendingCompressionState
+    /** The pick that asked the compression question. */
+    var pendingCompressionPick by remember { mutableStateOf<ToshiakiPick?>(null) }
     /** A video the board does not take, waiting for "あぷ小へ上げますか？" (aimg seq63), and the question. */
     var pendingVideoUps by postSending.pendingVideoUpsState
+    /** The pick that asked the あぷ小 question: one replaced since is not answered (as the compression question). */
+    var pendingVideoUpsPick by remember { mutableStateOf<ToshiakiPick?>(null) }
     var attachmentPreviewOpen by postSending.attachmentPreviewOpenState
     var overflowOpen by remember { mutableStateOf(false) }
     var toolbarOverflowOpen by remember { mutableStateOf(false) }
@@ -378,6 +430,8 @@ internal fun ToshiakiPostScreen(
     var openingHelp by postSending.openingHelpState
     var discardConfirm by remember { mutableStateOf(false) }
     var sendConfirm by remember { mutableStateOf(false) }
+    /** What the person confirmed: a change since does not go with the confirmation. */
+    var sendConfirmedAs by remember { mutableStateOf<com.valoser.futacha.shared.ui.picker.PostFormConfirmation?>(null) }
     var postDestinationWarning by remember { mutableStateOf<String?>(null) }
     var toolbarItems by remember { mutableStateOf(reconcileCompatToolbar(ClassicToolbarSurface.POST, emptyList())) }
     var postingCapabilities by remember(board.canonicalUrl) {
@@ -404,14 +458,14 @@ internal fun ToshiakiPostScreen(
     )
 
     suspend fun saveDraftRow(draft: ClassicReplyDraft) {
-        if (isBuild) store.saveBuildDraft(draft.asBuildDraft(board.key)) else store.saveDraft(draft.copy(tabKey = tab.key))
+        draftLastingWork.async { if (isBuild) store.saveBuildDraft(draft.asBuildDraft(board.key)) else store.saveDraft(draft.copy(tabKey = tab.key)) }.await()
     }
 
     suspend fun persistCurrentDraftOrDelete() {
         if (hasDraft()) {
             saveDraftRow(formDraft(Clock.System.now().toEpochMilliseconds()))
         } else {
-            if (isBuild) store.deleteBuildDraft(board.key) else store.deleteDraft(tab.key)
+            draftLastingWork.async { if (isBuild) store.deleteBuildDraft(board.key) else store.deleteDraft(tab.key) }.await()
         }
     }
 
@@ -478,6 +532,7 @@ internal fun ToshiakiPostScreen(
     // Closing the screen cancels its 300 ms autosave: the form is written once more as it is left, after an
     // attachment still being kept (L52: the last input and a just-picked attachment were lost) and after a post
     // being sent (a sent one has no draft any more; a failed one keeps it).
+    val latestPersistDraftOfThisForm by rememberUpdatedState<suspend () -> Unit> { persistDraftOfThisForm() }
     DisposableEffect(ownerKey) {
         onDispose {
             screenPresent[0] = false
@@ -487,7 +542,7 @@ internal fun ToshiakiPostScreen(
                 runSuspendCatchingPreservingCancellation {
                     pendingAttachment?.join()
                     pendingSend?.join()
-                    persistDraftOfThisForm()
+                    latestPersistDraftOfThisForm()
                 }.onFailure { failure -> Logger.e("CompatPost", "Draft persistence on leaving failed", failure) }
             }?.let { leaving -> ToshiakiPostWork.leave(ownerKey, leaving) }
         }
@@ -509,6 +564,8 @@ internal fun ToshiakiPostScreen(
         tab = tab,
         comment = comment,
     )
+    // The app ended while this form's post was being sent: it may be up already.
+    com.valoser.futacha.shared.ui.picker.PostSendLeftoverNotice(store, toshiakiPostSendKey(board.originalUrl, isBuild, tab))
     // Preferences can arrive one frame after the form's draft. Fill the field once in that
     // case, while preserving a draft or an edit the user has already made.
     LaunchedEffect(ownerKey, storedDeleteKey, draftLoaded) {
@@ -535,7 +592,7 @@ internal fun ToshiakiPostScreen(
         if (!draftLoaded && !draftLoadFailed) return@LaunchedEffect
         delay(300)
         try {
-            persistDraftOfThisForm()
+            latestPersistDraftOfThisForm()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -562,23 +619,25 @@ internal fun ToshiakiPostScreen(
         attachment = null
     }
 
+    /** Names [selected] the attachment for [pick]; [outcome] is told true once it is, false when it is not. */
     fun persistAcceptedAttachment(
         selected: SanitizedAttachment,
-        pick: Int = attachmentWork.newPick(),
+        pick: ToshiakiPick,
         onKept: (String) -> Unit = {},
+        outcome: kotlinx.coroutines.CompletableDeferred<Boolean> = kotlinx.coroutines.CompletableDeferred(),
     ) {
         // Gemini 12-07 r2 R2-M04: a choice made after this one is the attachment, whichever finishes first.
-        if (!attachmentWork.isLatest(pick)) return
+        if (!attachmentWork.isLatest(pick)) { outcome.complete(false); return }
         val localFileSystem = fileSystem
         if (localFileSystem == null) {
             editedDraftFields.add(ToshiakiPostDraftField.ATTACHMENT)
             attachmentLocator = null
             attachment = selected
+            outcome.complete(true)
             return
         }
-        attachmentWork.begin()
         // Kept on even when the screen closes meanwhile; the draft written then waits for it (L52).
-        attachmentSave[0] = (lastingScope ?: scope).launchCompatScreenAction("CompatPost", { failure ->
+        val save = (lastingScope ?: compositionLastingWork).asScope.launchCompatScreenAction("CompatPost", { failure ->
             message = failure.toCompatUserMessage("操作に失敗しました")
         }) {
             try { persistCompatPostAttachment(localFileSystem, ownerKey, selected.image)
@@ -587,6 +646,7 @@ internal fun ToshiakiPostScreen(
                         if (persistedLocator != attachmentLocator) {
                             deleteCompatPostAttachment(localFileSystem, persistedLocator, deleteContainer = true)
                         }
+                        outcome.complete(false)
                         return@onSuccess
                     }
                     editedDraftFields.add(ToshiakiPostDraftField.ATTACHMENT)
@@ -597,18 +657,21 @@ internal fun ToshiakiPostScreen(
                     retiredAttachments.named(persistedLocator)
                     if (replaced != persistedLocator) retiredAttachments.retire(replaced)
                     onKept(persistedLocator)
+                    outcome.complete(true)
                 }
                 .onFailure { error ->
+                    if (attachmentWork.isLatest(pick)) clearAttachment()
                     message = "添付ファイルを一時保存できませんでした: ${error.message.orEmpty()}"
                 }
-            } finally { attachmentWork.end() }
+            } finally { outcome.complete(false) }
         }
+        attachmentSave[0] = attachmentWork.follow(save)
     }
 
     // The あぷ小 pick has pickers of its own: a pick left without a choice left an "あぷ小 mode" behind, which then
     // took the next attachment, a shared image too, as an upload (L49).
     // Run within the pick's own read: picking again cancels this one, so an older picture never opens the dialog last.
-    suspend fun acceptUpsAttachment(picked: ImageData) {
+    suspend fun acceptUpsAttachment(picked: ImageData, pick: ToshiakiPick) {
         // Gemini 12-07 r2 R2-M02: a failure (a picture too large to go through in memory) is told, not a crash.
         runSuspendCatchingPreservingCancellation {
             // S-1 (owner 2026-12-06): the place goes, in place; the picture is otherwise uploaded as before.
@@ -619,6 +682,8 @@ internal fun ToshiakiPostScreen(
                 message = "ファイルサイズ超過です\n3000KBまで"
                 return@runSuspendCatchingPreservingCancellation
             }
+            // A newer あぷ小 pick (the other of its two pickers too) replaced this one: its dialog is not opened.
+            if (!formWork.isLatest(pick)) return@runSuspendCatchingPreservingCancellation
             if (prepared.shrunk) message = TOSHIAKI_UPS_SHRUNK_NOTICE
             val selected = prepared.image
             upsAttachment = selected
@@ -632,17 +697,32 @@ internal fun ToshiakiPostScreen(
         }.onFailure { failure -> message = failure.toCompatUserMessage("操作に失敗しました") }
     }
 
-    fun acceptLocatedAttachment(selected: SanitizedAttachment, pick: Int = attachmentWork.newPick()) {
+    fun acceptLocatedAttachmentInto(selected: SanitizedAttachment, pick: ToshiakiPick, outcome: kotlinx.coroutines.CompletableDeferred<Boolean>) {
+        // A newer pick takes an earlier question's place: its answer, given late, would act on the file before. A pick that
+        // ends in a question or a refusal takes the earlier attachment off, as one whose conversion fails does: the person
+        // chose to replace it, and a send went with the attachment they had replaced.
+        pendingVideoUps = null
+        pendingVideoUpsPick = null
+        pendingCompression = null
+        pendingCompressionPick = null
         val upsOffer = toshiakiVideoUpsOffer(selected.image, postingCapabilities.supportedExtensions,
             com.valoser.futacha.shared.site.boardSiteOf(board.originalUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE,
             attachmentAllowed = isBuild || postingCapabilities.replyAttachmentsAllowed)
         when (upsOffer) {
-            is ToshiakiVideoUpsOffer.Offer -> { pendingVideoUps = selected to upsOffer.message; return }
-            is ToshiakiVideoUpsOffer.Refuse -> { message = upsOffer.message; return }
+            is ToshiakiVideoUpsOffer.Offer -> {
+                clearAttachment()
+                pendingVideoUps = selected to upsOffer.message
+                pendingVideoUpsPick = pick
+                outcome.complete(false)
+                return
+            }
+            is ToshiakiVideoUpsOffer.Refuse -> { clearAttachment(); message = upsOffer.message; outcome.complete(false); return }
             null -> Unit
         }
         if (!isBuild && !postingCapabilities.replyAttachmentsAllowed && !selected.isHandwriting) {
+            clearAttachment()
             message = "この板の返信は通常の添付に対応していません。お手書きはお絵描きから選択できます"
+            outcome.complete(false)
             return
         }
         val decision = decideCompatPostAttachment(
@@ -651,57 +731,87 @@ internal fun ToshiakiPostScreen(
                 supportedExtensions = postingCapabilities.supportedExtensions
             )
         when (decision) {
-            ToshiakiPostAttachmentDecision.Accept -> persistAcceptedAttachment(selected, pick)
+            ToshiakiPostAttachmentDecision.Accept -> persistAcceptedAttachment(selected, pick, outcome = outcome)
             ToshiakiPostAttachmentDecision.AskImageCompression -> {
                 message = toshiakiPostAttachmentDecisionMessage(decision, selected.fileName, attachmentLimitBytes)
+                // The question belongs to this pick: one replaced since is not answered.
+                clearAttachment()
                 pendingCompression = selected
+                pendingCompressionPick = pick
+                outcome.complete(false)
             }
             ToshiakiPostAttachmentDecision.ConvertToJpeg -> {
                 message = toshiakiPostAttachmentDecisionMessage(decision, selected.fileName, attachmentLimitBytes)
-                attachmentWork.begin()
-                launchScreenAction {
+                val _ = attachmentWork.follow(launchScreenAction {
                     try {
                         SanitizedAttachment.metadataDropped(selected.image, attachmentLimitBytes, forceJpeg = true, stripGifMetadata = false)
-                            .onSuccess { persistAcceptedAttachment(it, pick) }
-                            .onFailure { message = "JPEGに変換できませんでした: ${it.message.orEmpty()}" }
+                            .onSuccess { persistAcceptedAttachment(it, pick, outcome = outcome) }
+                            .onFailure {
+                                if (attachmentWork.isLatest(pick)) clearAttachment()
+                                message = "JPEGに変換できませんでした: ${it.message.orEmpty()}"
+                            }
                     } finally {
-                        attachmentWork.end()
+                        if (!outcome.isCompleted && attachmentSave[0]?.isActive != true) outcome.complete(false)
                     }
-                }
+                })
             }
-            else -> message = toshiakiPostAttachmentDecisionMessage(decision, selected.fileName, attachmentLimitBytes)
+            else -> { clearAttachment(); message = toshiakiPostAttachmentDecisionMessage(decision, selected.fileName, attachmentLimitBytes); outcome.complete(false) }
         }
+    }
+
+    /** The board's decision on [selected] for [pick]; the answer is told true once it is the attachment. */
+    fun acceptLocatedAttachment(selected: SanitizedAttachment, pick: ToshiakiPick): kotlinx.coroutines.Deferred<Boolean> {
+        val outcome = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        if (!attachmentWork.isLatest(pick)) { outcome.complete(false); return outcome }
+        acceptLocatedAttachmentInto(selected, pick, outcome)
+        return outcome
     }
 
     /**
-     * S-1 (owner 2026-12-06: 「位置情報は消そう」, invisibly): every picture or video attached here loses the place it was
-     * taken, in place (same size, pixels and orientation), before it is decided on as before. The send waits meanwhile.
+     * Takes [picked] for [pick] inside the pick's own change. S-1 (owner 2026-12-06: 「位置情報は消そう」, invisibly): the
+     * place it was taken goes first, in place (same size, pixels and orientation), then the board decides as before; the
+     * send waits meanwhile. True once it is the attachment; false when it is refused, fails, asks first, or a newer
+     * change replaced it.
      */
-    fun acceptAttachment(picked: ImageData) {
-        val pick = attachmentWork.newPick()
-        attachmentWork.begin()
+    suspend fun takeAttachment(picked: ImageData, pick: ToshiakiPick): Boolean {
         // Gemini 12-07 r2 R2-M02: a failure (a picture too large to go through in memory) is told and the picture left
         // out, not a crash. R2-M04: a picture chosen after this one is the attachment, whichever is ready first.
-        launchScreenAction {
-            val selected = try {
-                SanitizedAttachment.locationOnly(picked).getOrThrow()
-            } finally {
-                attachmentWork.end()
+        val selected = runSuspendCatchingPreservingCancellation { SanitizedAttachment.locationOnly(picked).getOrThrow() }
+            .getOrElse { failure ->
+                if (attachmentWork.isLatest(pick)) clearAttachment()
+                message = failure.toCompatUserMessage("操作に失敗しました")
+                return false
             }
-            if (attachmentWork.isLatest(pick)) acceptLocatedAttachment(selected, pick)
-        }
+        if (!attachmentWork.isLatest(pick)) return false
+        return acceptLocatedAttachment(selected, pick).await()
     }
 
-    val clipboardPaste = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
-        onImage = { acceptAttachment(it) }, onError = { message = it }
+    /** A picture handed over by a tap (the shared one): its change is asked now and runs apart. */
+    fun acceptAttachment(picked: ImageData) {
+        val pick = attachmentWork.newPick()
+        var taken = false
+        val work = formWork.start(scope, pick) { taken = takeAttachment(picked, pick) }
+        // Refused, failed, asked about and declined, or the form left meanwhile (also before the work began): offered
+        // again, so another board's form can still take it.
+        fun offerAgainUnlessTaken() { if (!taken) com.valoser.futacha.shared.ui.board.IncomingSharedAttachment.putBack(picked) }
+        if (work == null) offerAgainUnlessTaken() else work.invokeOnCompletion { offerAgainUnlessTaken() }
+    }
+
+    val clipboardPaste = com.valoser.futacha.shared.ui.picker.rememberPostClipboardPaste(
+        work = formWork,
+        onImage = { image, pick -> val _ = takeAttachment(image, pick) }, onError = { message = it }
     )
     // The one check of "the form is at work" for every command (ToshiakiPostCommands) and the paste of the pickers.
+    // An upload to あぷ小 is a send too: moving away cut it with the file already public and its name nowhere.
+    com.valoser.futacha.shared.ui.ReportPostingInFlight(upsUploadInProgress)
     fun postBusy(): Boolean = sending || attachmentWork.busy || upsUploadInProgress || clipboardPaste.busy || openingHelp
     // Reset, discard and send start the form over: work asked for before (the network info) writes nothing into it,
     // and an attachment chosen before is not put back.
     val rounds = remember(ownerKey) { ToshiakiPostRounds() }
-    fun startFormOver(): Int {
+    fun startFormOver(): ToshiakiPick {
         rounds.startOver()
+        // What あぷ小 adds to the body is started over too: an upload asked for before adds no name to the new form.
+        val _ = formWork.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
         return attachmentWork.newPick()
     }
     fun pasteImage() {
@@ -714,73 +824,90 @@ internal fun ToshiakiPostScreen(
     val isAimogeBoard = remember(board.originalUrl) {
         com.valoser.futacha.shared.site.boardSiteOf(board.originalUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE
     }
-    val aimogeExtrasOwner = rememberAimogeExtrasOwner(attachment, ownerKey, board.originalUrl, matchContent = true)
+    val aimogeExtrasOwner = rememberAimogeExtrasOwner(attachment, ownerKey, board.originalUrl, matchContent = true) { message = it }
     val launchMultiplePicker = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = toshiakiMultiPickMax(isAimogeBoard),
         maxBytes = POST_ATTACHMENT_MAX_BYTES,
+        work = formWork,
         onSelectionError = { message = it },
-        onImagesSelected = { picked, notice ->
+        // Runs as the pick's change, asked for as the picker opened: what the form had then decides where they go.
+        onImagesSelected = { picked, notice, pick ->
             if (!upsUploadInProgress) {
                 upsUploadInProgress = true
-                launchScreenAction {
-                    try {
-                        val client = httpClient
-                        // S-1: all of them lose their place first - the attachment, the あいもげ pictures, the あぷ小 ones.
-                        // Design 2-2: once, here; the 2nd and 3rd and the あぷ小 ones go as they are, the first to acceptAttachment.
-                        // Owner 2026-12-07: one at a time, each waiting in a temp file again (locateCompatPickedPictures).
-                        val located = locateCompatPickedPictures(picked)
-                        message = applyCompatPreparedPictures(
-                            located, attachment, isBuild || postingCapabilities.replyAttachmentsAllowed, isAimogeBoard, board.originalUrl,
-                            // Always taken: its location strip starts, and a failure is told then (G13).
-                            setAttachment = { acceptAttachment(it); true },
-                            upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", storedDeleteKey, appVersion).getOrThrow() } },
-                            appendName = { replaceComment(appendCompatPostText(commentState.text.toString(), it)) },
-                            owner = aimogeExtrasOwner,
-                            notice = notice
-                        )
-                    } finally {
-                        upsUploadInProgress = false
-                    }
+                try {
+                    val client = httpClient
+                    // S-1: all of them lose their place first - the attachment, the あいもげ pictures, the あぷ小 ones.
+                    // Design 2-2: once, here; the 2nd and 3rd and the あぷ小 ones go as they are, the first to the form.
+                    // Owner 2026-12-07: one at a time, each waiting in a temp file again (locateCompatPickedPictures).
+                    val located = locateCompatPickedPictures(picked)
+                    message = applyCompatPreparedPictures(
+                        located, attachment, isBuild || postingCapabilities.replyAttachmentsAllowed, isAimogeBoard, board.originalUrl,
+                        // Taken only once the form named it the attachment (G13); a failure is told by the form.
+                        setAttachment = { image -> takeAttachment(image, pick) },
+                        upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", deleteKey.ifBlank { storedDeleteKey }, appVersion).getOrThrow() } },
+                        // Through the pick's own change: a form started over since keeps its body, and the name is told.
+                        appendName = { name ->
+                            var added = false
+                            formWork.commitNow(pick) { added = appendToComment(name) } && added
+                        },
+                        isLatest = { attachmentWork.isLatest(pick) },
+                        owner = aimogeExtrasOwner,
+                        notice = notice
+                    )
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // any step's failure is told; a cancel goes on
+                    message = failure.toCompatUserMessage("操作に失敗しました")
+                } finally {
+                    upsUploadInProgress = false
                 }
-            } else picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
+            } else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard) }
         }
     )
 
-    val launchAttachmentPicker = rememberAttachmentPickerLauncher(
+    val launchAttachmentPicker = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = formWork,
         // reference app uses ACTION_GET_CONTENT + CATEGORY_OPENABLE in both posting
         // modes and reuses the component selected by a toolbar long press.
         preference = AttachmentPickerPreference.COMPAT_REFERENCE_GET_CONTENT,
         mimeType = "*/*",
         maxBytes = POST_ATTACHMENT_MAX_BYTES,
-        onImageSelected = { acceptAttachment(it) },
+        onImageSelected = { image, pick -> val _ = takeAttachment(image, pick) },
         onSelectionError = { message = it },
         onPasteImage = { pasteImage() }
     )
-    val launchAttachmentChooser = rememberAttachmentPickerLauncher(
+    val launchAttachmentChooser = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = formWork,
         preference = AttachmentPickerPreference.ALWAYS_ASK,
         mimeType = "*/*",
         maxBytes = POST_ATTACHMENT_MAX_BYTES,
-        onImageSelected = { acceptAttachment(it) },
+        onImageSelected = { image, pick -> val _ = takeAttachment(image, pick) },
         onSelectionError = { message = it },
         onPasteImage = { pasteImage() }
     )
-    val launchUpsPicker = rememberAttachmentPickerLauncher(
+    val launchUpsPicker = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = formWork,
+        piece = com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD,
         preference = AttachmentPickerPreference.COMPAT_REFERENCE_GET_CONTENT,
         mimeType = "*/*",
         maxBytes = TOSHIAKI_UPS_PICKER_MAX_BYTES,
-        onImageSelected = { acceptUpsAttachment(it) },
+        onImageSelected = { image, pick -> acceptUpsAttachment(image, pick) },
         onSelectionError = { message = it }
     )
-    val launchUpsChooser = rememberAttachmentPickerLauncher(
+    val launchUpsChooser = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = formWork,
+        piece = com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD,
         preference = AttachmentPickerPreference.ALWAYS_ASK,
         mimeType = "*/*",
         maxBytes = TOSHIAKI_UPS_PICKER_MAX_BYTES,
-        onImageSelected = { acceptUpsAttachment(it) },
+        onImageSelected = { image, pick -> acceptUpsAttachment(image, pick) },
         onSelectionError = { message = it }
     )
     fun attachmentCommand(explicitChooser: Boolean = false) {
-        if (attachment != null) {
-            clearAttachment()
+        // A draft's picture that could not be read is named without being held: it is taken off too, as its notice says.
+        if (attachment != null || attachmentLocator != null) {
+            // Taking it off is the newest change: a pick still read or saved does not put a picture back.
+            val _ = formWork.commitNow(attachmentWork.newPick()) { clearAttachment() }
         } else if (!isBuild && !postingCapabilities.replyAttachmentsAllowed) {
             message = "この板の返信は通常の添付に対応していません。お手書きはお絵描きから選択できます"
         } else if (explicitChooser) {
@@ -816,7 +943,7 @@ internal fun ToshiakiPostScreen(
             comment = comment,
             fileSystem = fileSystem,
             isBuild = isBuild,
-            lastingScope = lastingScope,
+            lastingScope = lastingScope ?: compositionLastingWork,
             leave = { leave() },
             postSending = postSending,
             onBuildCreated = onBuildCreated,
@@ -852,6 +979,7 @@ internal fun ToshiakiPostScreen(
         ) {
             sendPost()
         } else {
+            sendConfirmedAs = formWork.confirmation()
             sendConfirm = true
         }
     }
@@ -887,11 +1015,11 @@ internal fun ToshiakiPostScreen(
                 // A reset, a discard or a send since it was asked: the answer is not for this form any more. Read the
                 // actual state after the suspension, not this composition's String.
                 rounds.answerFor({ fetchCompatPostNetworkInfo(httpClient, "Futacha/$appVersion") }) { info ->
-                    replaceComment(appendCompatPostText(commentState.text.toString(), info))
+                    val _ = appendToComment(info)
                 }
             }
         },
-        "model_info" to { replaceComment(appendCompatPostText(commentState.text.toString(), toshiakiPostDeviceInfo(appVersion))) },
+        "model_info" to { val _ = appendToComment(toshiakiPostDeviceInfo(appVersion)) },
         "reset" to {
             val pick = startFormOver()
             editedDraftFields.addAll(ToshiakiPostDraftField.entries)
@@ -899,15 +1027,15 @@ internal fun ToshiakiPostScreen(
             name = resetFields.name
             email = resetFields.email
             subject = resetFields.subject
-            replaceComment(resetFields.comment)
+            replaceComment(resetFields.comment, restoringDraft = true)
             deleteKey = resetFields.deleteKey
             val restored = if (isBuild) null else initialAttachment
             message = null
             when {
-                restored == null -> clearAttachment()
-                fileSystem == null -> { attachment = restored; attachmentLocator = initialAttachmentLocator }
+                restored == null -> { val _ = formWork.commitNow(pick) { clearAttachment() } }
+                fileSystem == null -> { val _ = formWork.commitNow(pick) { attachment = restored; attachmentLocator = initialAttachmentLocator } }
                 // Still the file the form was opened with: nothing to keep again.
-                attachmentLocator != null && attachmentLocator == initialAttachmentLocator -> attachment = restored
+                attachmentLocator != null && attachmentLocator == initialAttachmentLocator -> { val _ = formWork.commitNow(pick) { attachment = restored } }
                 // The opening file may be gone (it went with the attachment that replaced it). Kept again from the
                 // bytes, as a chosen attachment is: in the lasting scope the leaving draft waits for, and named by the
                 // form only once the new file exists. Until then the form keeps the file it has.
@@ -917,7 +1045,7 @@ internal fun ToshiakiPostScreen(
         "discard" to { if (hasDraft()) discardConfirm = true else leave() }
     )
     val launchSpeechRecognizer = rememberCompatSpeechRecognizer(
-        onResult = { recognized -> replaceComment(appendCompatPostText(commentState.text.toString(), normalizeCompatSpeechResult(recognized))) },
+        onResult = { recognized -> val _ = appendToComment(normalizeCompatSpeechResult(recognized)) },
         onError = { message = it }
     )
     val launchVideoPreview = rememberCompatVideoAttachmentPreviewLauncher { message = it }
@@ -980,20 +1108,36 @@ internal fun ToshiakiPostScreen(
     pendingVideoUps?.let { (video, question) ->
         com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow {
             androidx.compose.material3.AlertDialog(
-                onDismissRequest = { pendingVideoUps = null },
+                onDismissRequest = { pendingVideoUps = null; pendingVideoUpsPick = null },
                 title = { Text(TOSHIAKI_VIDEO_UPS_TITLE) },
                 text = { Text(question) },
                 confirmButton = {
                     androidx.compose.material3.TextButton(modifier = Modifier.testTag("compat-video-ups-ok"), onClick = {
                         pendingVideoUps = null
+                        val asked = pendingVideoUpsPick
+                        pendingVideoUpsPick = null
+                        // Only the video the newest pick asked about goes up.
+                        if (asked == null || !attachmentWork.isLatest(asked)) return@TextButton
                         if (!upsUploadInProgress) {
                             upsUploadInProgress = true
+                            // The upload is the newest change of what あぷ小 adds to the body: a reset since keeps it empty.
+                            val pick = formWork.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
                             launchScreenAction {
                                 try {
                                     val client = httpClient
-                                    message = uploadCompatVideoToUps(video,
-                                        client?.let { c -> { v -> uploadCompatUps(c, v, "", storedDeleteKey, appVersion).getOrThrow() } },
-                                        appendName = { replaceComment(appendCompatPostText(commentState.text.toString(), it)) })
+                                    var notAdded: String? = null
+                                    var tooLong: String? = null
+                                    val told = uploadCompatVideoToUps(video,
+                                        client?.let { c -> { v -> uploadCompatUps(c, v, "", deleteKey.ifBlank { storedDeleteKey }, appVersion).getOrThrow() } },
+                                        appendName = { name ->
+                                            val committed = formWork.commitNow(pick) {
+                                                if (!replaceComment(appendCompatPostText(commentState.text.toString(), name))) tooLong = name
+                                            }
+                                            if (!committed) notAdded = name
+                                            committed && tooLong == null
+                                        })
+                                    message = notAdded?.let { "$it をあぷ小へ上げましたが、入力をやり直したので本文には足していません" }
+                                        ?: tooLong?.let { toshiakiUploadedButCommentFullMessage(it) } ?: told
                                 } finally {
                                     upsUploadInProgress = false
                                 }
@@ -1001,7 +1145,7 @@ internal fun ToshiakiPostScreen(
                         }
                     }) { Text("OK") }
                 },
-                dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingVideoUps = null }) { Text("キャンセル") } }
+                dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingVideoUps = null; pendingVideoUpsPick = null }) { Text("キャンセル") } }
             )
         }
     }
@@ -1009,22 +1153,23 @@ internal fun ToshiakiPostScreen(
         ToshiakiPostImageCompressConfirmation(
             onCompress = {
                 pendingCompression = null
+                // The question belongs to the pick that asked it: one replaced since (another pick, a removal, a reset)
+                // is not answered.
+                val asked = pendingCompressionPick
+                pendingCompressionPick = null
+                if (asked == null || !attachmentWork.isLatest(asked)) return@ToshiakiPostImageCompressConfirmation
                 // Compression can take seconds; sending meanwhile would post without the attachment.
-                attachmentWork.begin()
                 val pick = attachmentWork.newPick()
-                launchScreenAction {
-                    try {
-                        SanitizedAttachment.metadataDropped(
-                            oversizedImage.image,
-                            attachmentLimitBytes,
-                            stripGifMetadata = false
-                        ).onSuccess {
-                            // The save counts itself; this compression's count ends after it has begun.
-                            persistAcceptedAttachment(it, pick)
-                        }.onFailure { message = "画像を圧縮できませんでした: ${it.message.orEmpty()}" }
-                    } finally {
-                        attachmentWork.end()
-                    }
+                val _ = formWork.start(scope, pick) {
+                    SanitizedAttachment.metadataDropped(
+                        oversizedImage.image,
+                        attachmentLimitBytes,
+                        stripGifMetadata = false
+                    ).onSuccess {
+                        val outcome = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                        persistAcceptedAttachment(it, pick, outcome = outcome)
+                        val _ = outcome.await()
+                    }.onFailure { message = "画像を圧縮できませんでした: ${it.message.orEmpty()}" }
                 }
             },
             onCancel = { pendingCompression = null }
@@ -1062,6 +1207,7 @@ internal fun ToshiakiPostScreen(
                         upsAttachment = null
                     } else {
                         upsUploadInProgress = true
+                        val pick = formWork.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
                         launchScreenAction {
                             try {
                                 uploadCompatUps(
@@ -1071,8 +1217,11 @@ internal fun ToshiakiPostScreen(
                                     deleteKey = upsDeleteKey,
                                     appVersion = appVersion
                                 ).onSuccess { fileName ->
-                                    replaceComment(appendCompatPostText(commentState.text.toString(), fileName))
-                                    message = "${fileName}を追記しました"
+                                    // A reset since the upload began keeps its body: the name is told instead.
+                                    var added = false
+                                    message = if (formWork.commitNow(pick) { added = replaceComment(appendCompatPostText(commentState.text.toString(), fileName)) }) {
+                                        if (added) "${fileName}を追記しました" else toshiakiUploadedButCommentFullMessage(fileName)
+                                    } else "$fileName をあぷ小へ上げましたが、入力をやり直したので本文には足していません"
                                 }.onFailure { error ->
                                     message = error.message ?: "あぷ小へのアップロードに失敗しました"
                                 }
@@ -1108,11 +1257,11 @@ internal fun ToshiakiPostScreen(
                     discardConfirm = false
                     val _ = startFormOver()
                     editedDraftFields.addAll(ToshiakiPostDraftField.entries)
-                    name = ""; email = ""; subject = ""; replaceComment(""); deleteKey = ""
+                    name = ""; email = ""; subject = ""; val _ = replaceComment(""); deleteKey = ""
                     clearAttachment()
                     launchScreenAction {
                         // The draft goes first, then the files it named: never a saved draft naming a removed file.
-                        if (isBuild) store.deleteBuildDraft(board.key) else store.deleteDraft(tab.key)
+                        draftLastingWork.async { if (isBuild) store.deleteBuildDraft(board.key) else store.deleteDraft(tab.key) }.await()
                         retiredAttachments.draftDeleted { attachmentLocator }
                         leave()
                     }
@@ -1127,7 +1276,12 @@ internal fun ToshiakiPostScreen(
             title = { Text("投稿の確認") },
             text = { Text("本当によろしいですか？") },
             confirmButton = {
-                TextButton(onClick = { sendConfirm = false; sendPost() }) { Text("送信する") }
+                TextButton(onClick = {
+                    sendConfirm = false
+                    val asConfirmed = sendConfirmedAs
+                    if (asConfirmed != null && formWork.isAsConfirmed(asConfirmed)) sendPost()
+                    else message = com.valoser.futacha.shared.ui.picker.POST_FORM_CHANGED_SINCE_CONFIRMATION
+                }) { Text("送信する") }
             },
             dismissButton = { TextButton(onClick = { sendConfirm = false }) { Text("キャンセル") } }
         ) }
@@ -1143,7 +1297,8 @@ internal fun ToshiakiPostScreen(
                     if (preferences.classicPreferenceValue("control", "controlPostConfirm", "送信時の確認") == "OFF") {
                         sendPost()
                     } else {
-                        sendConfirm = true
+                        sendConfirmedAs = formWork.confirmation()
+            sendConfirm = true
                     }
                 }) { Text("確認して続行") }
             },

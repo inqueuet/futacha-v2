@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
@@ -132,8 +132,7 @@ class FutaberOperationMenuInstrumentedTest {
     private fun waitMenuClosed() = rule.waitUntil(5_000) { !present("futaber-operation-menu") }
 
     private fun capture(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(800) // the pictures and the veil's fade
+        rule.letTimePass(800) // the pictures and the veil's fade
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommand("screencap -p /data/local/tmp/futaber-lb6-$name.png")
         java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }

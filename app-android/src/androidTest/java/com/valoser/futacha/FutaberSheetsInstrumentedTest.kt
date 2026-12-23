@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -41,7 +41,6 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.*
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.futaber.*
-import kotlin.math.abs
 import org.junit.*
 import org.junit.Assert.*
 
@@ -261,7 +260,7 @@ class FutaberSheetsInstrumentedTest {
                     }
                 }
                 Box(Modifier.fillMaxSize()) {
-                    FutaberPostToolsHost(state, FutaberPostTools(), true, "本文", {}, "TEST", {}, {})
+                    FutaberPostToolsHost("form", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached })
                 }
             }
         }
@@ -304,8 +303,13 @@ class FutaberSheetsInstrumentedTest {
 
     /** Nested bubbles: both cards are drawn, the lower one darker; only the top takes the tap outside. */
     @Test fun nestedBubblesShowBothCardsTheLowerOneDarker() {
+        // The reply is much taller than the post it answers, so its card's edge stands out from under that post's card.
+        val tall = posts.map { if (it.id == "1002") it.copy(messageHtml = it.messageHtml + "<br>行".repeat(8)) else it }
+        val tallReply = object : BoardRepository by FakeBoardRepository() {
+            override suspend fun getThreadContent(board: String, threadId: String) = ThreadPageContent(page.copy(posts = tall))
+        }
         window {
-            FutaberThreadScreen(board, FutaberThreadRef(board.id, "1001", "シート", "", posts.size), repository,
+            FutaberThreadScreen(board, FutaberThreadRef(board.id, "1001", "シート", "", posts.size), tallReply,
                 isTabbed = false, onToggleTab = {}, onOpenManage = {}, onOpenPost = {}, refreshSignal = 0,
                 quoteMode = false, onQuoteLine = {}, onOpenDrawer = {}, drawerGestureEnabled = false,
                 onPageLoaded = {}, onScrollSettled = { _, _, _, _ -> }, ngWords = emptyList(), ngHeaders = emptyList(),
@@ -319,20 +323,17 @@ class FutaberSheetsInstrumentedTest {
         rule.waitUntil(5_000) { rule.onAllNodes(inCard).fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodes(inCard)[0].performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("futaber-quote-card").fetchSemanticsNodes().size == 2 }
-        rule.waitForIdle()
-        Thread.sleep(300) // the bubble is drawn once measured
+        rule.letTimePass(300) // the bubble is drawn once measured
         assertEquals(1, rule.onAllNodesWithTag("futaber-quote-scrim").fetchSemanticsNodes().size)
         val cards = rule.onAllNodesWithTag("futaber-quote-card").fetchSemanticsNodes().map { it.boundsInRoot }
         // The lower card stays in sight under its veil: its frame is darker than the top card's frame.
         val image = rule.onRoot().captureToImage().toPixelMap()
         val lower = cards[0]
         val upper = cards[1]
-        val lowerPoint = framePoint(lower, upper)
-        if (lowerPoint != null) {
-            val upperFrame = image.grey(upper.left + 2f * density, upper.top + upper.height / 2f)
-            val lowerFrame = image.grey(lowerPoint.x, lowerPoint.y)
-            assertTrue("the lower bubble ($lowerFrame) is darker than the top one ($upperFrame)", lowerFrame < upperFrame - 20)
-        }
+        val lowerPoint = requireNotNull(framePoint(lower, upper)) { "the top card $upper covers the lower one's edge $lower" }
+        val upperFrame = image.grey(upper.left + 2f * density, upper.top + upper.height / 2f)
+        val lowerFrame = image.grey(lowerPoint.x, lowerPoint.y)
+        assertTrue("the lower bubble ($lowerFrame) is darker than the top one ($upperFrame)", lowerFrame < upperFrame - 20)
         shotRaw("futaber-sheets-nested-bubbles")
         // A tap outside closes the top one only.
         rule.onNodeWithTag("futaber-quote-scrim").performTouchInput { click(Offset(4f, 4f)) }
@@ -520,8 +521,7 @@ class FutaberSheetsInstrumentedTest {
     }
 
     private fun shotRaw(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(600) // the flash of the scroll bar and the first frame of the boxes
+        rule.letTimePass(600) // the flash of the scroll bar and the first frame of the boxes
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p /data/local/tmp/$name.png")
         java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
         pfd.close()

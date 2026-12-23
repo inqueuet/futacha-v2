@@ -36,5 +36,8 @@ internal inline fun <reified T : ViewModel> rememberScreenScopedViewModel(noinli
     DisposableEffect(scoped) {
         onDispose { scoped.clear() }
     }
-    return remember(scoped) { scoped.get(T::class, create) }
+    // [create] makes the model only the first time it is asked for, so the first composition's is the one meant.
+    @Suppress("StaleCaptureInEffect")
+    val model = remember(scoped) { scoped.get(T::class, create) }
+    return model
 }

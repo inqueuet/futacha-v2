@@ -42,25 +42,19 @@ internal suspend fun loadSavedThreadsSnapshot(
 }
 
 @com.valoser.futacha.shared.util.OutcomeOfARequest
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun deleteSavedThreadAndReload(
     repository: SavedThreadRepository,
     thread: SavedThread,
-    timeoutMillis: Long = 15_000L
 ): Result<SavedThreadsSnapshot> {
+    // Not timed as a whole: a delete that started runs to its end (cut at 15 s, a slow delete left a half-deleted folder
+    // and was told as failed). The waits inside it are bounded where they are (the storage lock's).
     return try {
-        Result.success(withTimeout(timeoutMillis) {
-            val index = repository.deleteThreadAndLoadIndex(
-                threadId = thread.threadId,
-                boardId = thread.boardId.ifBlank { null }
-            ).getOrThrow()
-            SavedThreadsSnapshot(
-                threads = index.threads,
-                totalSize = index.totalSize
-            )
-        })
-    } catch (timeout: TimeoutCancellationException) {
-        // withTimeout's own expiry is a failure, not a caller cancellation.
-        Result.failure(timeout)
+        val index = repository.deleteThreadAndLoadIndex(
+            threadId = thread.threadId,
+            boardId = thread.boardId.ifBlank { null }
+        ).getOrThrow()
+        Result.success(SavedThreadsSnapshot(threads = index.threads, totalSize = index.totalSize))
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (error: Throwable) {

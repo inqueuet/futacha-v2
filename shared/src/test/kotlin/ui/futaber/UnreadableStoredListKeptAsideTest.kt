@@ -10,7 +10,6 @@ import com.valoser.futacha.shared.ui.ftutter.parseFtutterDrafts
 import com.valoser.futacha.shared.util.JvmFileSystem
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -56,7 +55,7 @@ class UnreadableStoredListKeptAsideTest {
         val store = androidCompatibilityStore(JvmFileSystem(root)).also { it.initialize() }
         try {
             val services = FutaberMediaServices(store, null, null, null)
-            val edit = futaberEditPreferenceThenAction(services, {}, Mutex(), emptyMap(), { _, _ -> }, this)
+            val edit = futaberEditPreferenceThenAction(services, {}, emptyMap(), { _, _ -> }, com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this))
             store.savePreference(FutaberPreferenceKeys.DRAFTS, cut)
             val saved = CompletableDeferred<Unit>()
             edit(FutaberPreferenceKeys.DRAFTS, drafts(encodeFutaberDrafts(listOf(FutaberDraft("r:b:9", comment = "新しい")))), { saved.complete(Unit) }) {}
@@ -95,7 +94,7 @@ class UnreadableStoredListKeptAsideTest {
             val store = androidCompatibilityStore(JvmFileSystem(root)).also { it.initialize() }
             try {
                 store.savePreference(key, original)
-                val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, Mutex(), emptyMap(), { _, _ -> }, this)
+                val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, emptyMap(), { _, _ -> }, com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this))
                 val saved = CompletableDeferred<Unit>()
                 if (key == FutaberPreferenceKeys.DRAFTS) {
                     futaberEditDrafts(edit, onDropped = {}, onNotSaved = { saved.completeExceptionally(AssertionError("not saved")) }) { drafts ->
@@ -108,7 +107,8 @@ class UnreadableStoredListKeptAsideTest {
                     saved.complete(Unit)
                 } else {
                     val editPasteboard = futaberEditPasteboardAction({ k, change, after, notSaved -> edit(k, change, { after(); saved.complete(Unit) }, notSaved) }, null, FutaberPasteboardFiles())
-                    editPasteboard({ items -> listOf(FutaberPasteItem(id = "new", text = "新しい行")) + items }) {
+                    // One goes as one comes: a full list takes no more, instead of dropping its oldest.
+                    editPasteboard({ items -> listOf(FutaberPasteItem(id = "new", text = "新しい行")) + items.drop(1) }) {
                         saved.completeExceptionally(AssertionError("not saved"))
                     }
                 }
@@ -127,7 +127,7 @@ class UnreadableStoredListKeptAsideTest {
         val root = Files.createTempDirectory("futacha-aside-fail").toFile()
         val store = androidCompatibilityStore(JvmFileSystem(root)).also { it.initialize() }
         try {
-            val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, Mutex(), emptyMap(), { _, _ -> }, this)
+            val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, emptyMap(), { _, _ -> }, com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this))
             val notSaved = CompletableDeferred<Unit>()
             // Longer than one setting may hold: the store refuses it.
             edit(FutaberPreferenceKeys.PASTEBOARD, { com.valoser.futacha.shared.classic.StoredRewrite.replacing("x".repeat(30_000)) }, {}) { notSaved.complete(Unit) }
@@ -144,7 +144,7 @@ class UnreadableStoredListKeptAsideTest {
         val root = Files.createTempDirectory("futacha-aside-twice").toFile()
         val store = androidCompatibilityStore(JvmFileSystem(root)).also { it.initialize() }
         try {
-            val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, Mutex(), emptyMap(), { _, _ -> }, this)
+            val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), {}, emptyMap(), { _, _ -> }, com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this))
             suspend fun change(value: String) {
                 val saved = CompletableDeferred<Unit>()
                 edit(FutaberPreferenceKeys.DRAFTS, drafts(value), { saved.complete(Unit) }) { saved.completeExceptionally(IllegalStateException("not saved")) }
@@ -182,7 +182,7 @@ class UnreadableStoredListKeptAsideTest {
             }
             store.savePreference(FutaberPreferenceKeys.DRAFTS, cut)
             var told: String? = null
-            val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), { told = it }, Mutex(), emptyMap(), { _, _ -> }, this)
+            val edit = futaberEditPreferenceThenAction(FutaberMediaServices(store, null, null, null), { told = it }, emptyMap(), { _, _ -> }, com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this))
             val notSaved = CompletableDeferred<Unit>()
             edit(FutaberPreferenceKeys.DRAFTS, drafts("[]"), {}) { notSaved.complete(Unit) }
             kotlinx.coroutines.withTimeout(WAIT_MILLIS) { notSaved.await() }
@@ -234,7 +234,7 @@ class UnreadableStoredListKeptAsideTest {
     fun ftutterKeepsUnreadableDraftsAsideToo() = runBlocking<Unit> {
         val stored = mutableMapOf(FtutterKeys.DRAFTS to """{"res:a":{"comment":"残る"},"res:b":{"comm""")
         val done = CompletableDeferred<Unit>()
-        val writer = FtutterPreferenceWriter(this, { stored[it] }, { k, v -> stored[k] = v; if (k == FtutterKeys.DRAFTS) done.complete(Unit) }, { _, _ -> })
+        val writer = FtutterPreferenceWriter(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), { stored[it] }, { k, v -> stored[k] = v; if (k == FtutterKeys.DRAFTS) done.complete(Unit) }, onFailure = { _, _ -> })
         writer.edit(FtutterKeys.DRAFTS) { com.valoser.futacha.shared.classic.StoredRewrite.from(com.valoser.futacha.shared.ui.ftutter.readFtutterDrafts(it), """{"res:c":{"comment":"新しい"}}""") }
         kotlinx.coroutines.withTimeout(WAIT_MILLIS) { done.await() }
         assertTrue(stored.getValue(FtutterKeys.DRAFTS + ".unreadable").startsWith("""{"res:a""""))

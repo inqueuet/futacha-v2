@@ -61,7 +61,9 @@ class ContinueShortcutOwnerTest {
 
     private val launcher = FakeLauncher()
     private val retries = ArrayDeque<Pair<Long, () -> Unit>>()
-    private val owner = ContinueShortcutOwner(launcher, later = { delay, retry -> retries.addLast(delay to retry) }).apply {
+    /** Whether titles are hidden outside the app, as the owner reads it (TitlesOutsideTheApp in the app). */
+    private var hidden = false
+    private val owner = ContinueShortcutOwner(launcher, later = { delay, retry -> retries.addLast(delay to retry) }, titleHidden = { hidden }).apply {
         // The thread is in a history from the start, as a thread opened from a board is.
         historyNow(setOf(threadHistoryKey(url)!!))
     }
@@ -82,7 +84,7 @@ class ContinueShortcutOwnerTest {
         owner.apply(ReadAloudContinueShortcutAction.Remove)
         assertEquals("猫スレ", launcher.shortcut!!.longLabel)
 
-        owner.setTitleHidden(true)
+        run { hidden = true; owner.titlesChanged() }
         assertEquals(CONTINUE_READING_PLAIN_LABEL, launcher.shortcut!!.longLabel)
         assertEquals(url, launcher.shortcut!!.threadUrl)
 
@@ -107,7 +109,8 @@ class ContinueShortcutOwnerTest {
         for (fault in listOf("refuse", "fail", "ignore", "failRead")) {
             val launcher = FakeLauncher()
             val retries = ArrayDeque<Pair<Long, () -> Unit>>()
-            val owner = ContinueShortcutOwner(launcher, later = { delay, retry -> retries.addLast(delay to retry) })
+            hidden = false
+            val owner = ContinueShortcutOwner(launcher, later = { delay, retry -> retries.addLast(delay to retry) }, titleHidden = { hidden })
             owner.historyNow(setOf(threadHistoryKey(url)!!))
             owner.apply(show)
             when (fault) {
@@ -116,7 +119,7 @@ class ContinueShortcutOwnerTest {
                 "ignore" -> launcher.ignore = 3
                 "failRead" -> launcher.failReads = 3
             }
-            owner.setTitleHidden(true)
+            run { hidden = true; owner.titlesChanged() }
             assertEquals(fault, "猫スレ", launcher.shortcut!!.longLabel)
             val delays = buildList {
                 repeat(10) { val (delay, retry) = retries.removeFirstOrNull() ?: return@repeat; add(delay); retry() }
@@ -131,8 +134,8 @@ class ContinueShortcutOwnerTest {
     @Test fun onlyOneRetryWaitsAtATimeAndTheWaitStopsGrowingAtAMinute() {
         owner.apply(show)
         launcher.refuse = Int.MAX_VALUE
-        owner.setTitleHidden(true)
-        owner.setTitleHidden(true)
+        run { hidden = true; owner.titlesChanged() }
+        run { hidden = true; owner.titlesChanged() }
         owner.historyNow(setOf(threadHistoryKey(url)!!, "other"))
         assertEquals(1, retries.size)
         val delays = runRetries(10)
@@ -144,10 +147,10 @@ class ContinueShortcutOwnerTest {
     }
 
     @Test fun aShowUnderTheLockHasNoTitleAndAThreadReadAgainMayBeShownAgain() {
-        owner.setTitleHidden(true)
+        run { hidden = true; owner.titlesChanged() }
         owner.apply(show)
         assertEquals(CONTINUE_READING_PLAIN_LABEL, launcher.shortcut!!.longLabel)
-        owner.setTitleHidden(false)
+        run { hidden = false; owner.titlesChanged() }
         owner.historyNow(emptySet())
         assertNull(launcher.shortcut)
         // Read again later (so back in a history): shown again, and kept.

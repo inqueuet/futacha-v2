@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
 import android.content.Context
@@ -47,10 +46,12 @@ class FtutterZipBatchInstrumentedTest {
         }
         context.contentResolver.call(control, "resetCounts", null, null)
     }
+    private val options = com.valoser.futacha.shared.ui.ftutter.FtutterHtmlOptions(thumbnails = true, files = true, apu = true, zip = true)
+    private val files get() = com.valoser.futacha.shared.service.ThreadSaveFiles(mediaPaths, com.valoser.futacha.shared.service.ThreadSaveHtmlOutcome.NotAsked)
     @After fun cleanup() { context.contentResolver.call(control, "seed", "0", null) }
 
     @Test fun zipSharesOneIndexForMetadataSizesAndContentAndContainsOnlyThisSave() = runBlocking<Unit> {
-        assertEquals("$id.zip", ftutterZipSavedThread(fs, location, id, mediaPaths))
+        assertEquals("$id.zip", ftutterZipSavedThread(fs, location, id, options, files, whenWritten = {}))
         val stats = requireNotNull(context.contentResolver.call(control, "stats", null, null))
         Log.i("AuditM24", "files=${sources.size} providerQueries=${stats.getInt("queries")} listings=${stats.getInt("listings")}")
         val entries = linkedMapOf<String, ByteArray>()
@@ -70,7 +71,7 @@ class FtutterZipBatchInstrumentedTest {
     @Test fun cancellingAReadRemovesTheIncompleteZipAndKeepsEverySource() = runBlocking<Unit> {
         withTimeout(10_000) {
             fs.blockPath = "$id/media-20.jpg"
-            val job = launch(Dispatchers.Default) { ftutterZipSavedThread(fs, location, id, mediaPaths) }
+            val job = launch(Dispatchers.Default) { ftutterZipSavedThread(fs, location, id, options, files, whenWritten = {}) }
             fs.blocked.await()
             job.cancelAndJoin()
             assertFalse(actual.exists(location, "$id.zip"))

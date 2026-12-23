@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -99,6 +100,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.util.fieldEdit
 
+/** The answer to a press that would end the form while its video goes up. */
+internal const val FUTABER_VIDEO_GOING_UP_NOTICE = "動画をあぷ小へ送っています。終わるまでお待ちください"
+
 /** What the write screen hands to the sender. */
 internal data class FutaberPostInput(val subject: String, val comment: String, val image: com.valoser.futacha.shared.util.SanitizedAttachment? = null)
 
@@ -159,8 +163,11 @@ internal fun FutaberPostScreen(
     // would leave the screen locked behind its "sending" cover.
     var sending by remember { mutableStateOf(false) }
     var errorMessage by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    var confirmOpen by rememberSaveable { mutableStateOf(false) }
+    var postSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    // Not saved with the screen: a confirmation is for the form the person saw then. Restored after the process ended,
+    // it showed the line and byte counts of a form whose picture may not have come back.
+    var confirmOpen by remember { mutableStateOf(false) }
+    var confirmedAs by remember { mutableStateOf<com.valoser.futacha.shared.ui.picker.PostFormConfirmation?>(null) }
     var pasteboardOpen by rememberSaveable { mutableStateOf(false) }
     var restoreAnchor by remember { mutableStateOf<FutaberAnchor?>(null) }
     // Where × is now: the open bubble follows it (the keyboard's slide moves the tools).
@@ -183,7 +190,14 @@ internal fun FutaberPostScreen(
     // Closed once: the right swipe and iOS's edge gesture may both end the same touch.
     var closed by remember { mutableStateOf(false) }
     var videoUploadInProgress by remember { mutableStateOf(false) }
-    val close: () -> Unit = { if (!closed && !sending && !videoUploadInProgress) { closed = true; onClose() } }
+    com.valoser.futacha.shared.ui.ReportPostingInFlight(videoUploadInProgress)
+    /** Whether the form may go: not while a video goes up to あぷ小 (the upload ends with the form, untold). The press is answered. */
+    fun mayLeaveForm(): Boolean {
+        if (videoUploadInProgress) toolsState.message = FUTABER_VIDEO_GOING_UP_NOTICE
+        return !videoUploadInProgress
+    }
+    val close: () -> Unit = { if (!closed && !sending && mayLeaveForm()) { closed = true; onClose() } }
+    val enterQuoteMode: (() -> Unit)? = onEnterQuoteMode?.let { enter -> { if (mayLeaveForm()) enter() } }
     BackHandler(enabled = true) {
         when {
             sending -> Unit
@@ -218,34 +232,41 @@ internal fun FutaberPostScreen(
     val attachedImage = attachment.image
     // C43: the attachment draws pictures again as JPEG under 「JPG圧縮」.
     SideEffect { attachment.quality = settings.imageQuality }
-    val pickImage = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
+    // Every entry asks for its change as the person acts and commits only while it is the newest (PostFormWork).
+    val pickImage = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = attachment.work,
         preference = pickerPreference,
         maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { attachment.error = it; refocus() },
-        onImageSelected = { attachment.offer(it, capabilities, isReply); refocus() }
+        onImageSelected = { image, request -> val _ = attachment.take(image, capabilities, isReply, request); refocus() }
     )
-    val pickPhoto = rememberFutaberPhotoPicker(
+    val pickPhoto = rememberFutaberPostPhotoPicker(
+        work = attachment.work,
         maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
-        onPicked = { attachment.offer(it, capabilities, isReply) },
+        onPicked = { image, request -> val _ = attachment.take(image, capabilities, isReply, request) },
         onFinished = refocus,
         onError = { attachment.error = it }
     )
-    val pasteImage = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
-        onImage = { attachment.offer(it, capabilities, isReply) },
+    val pasteImage = com.valoser.futacha.shared.ui.picker.rememberPostClipboardPaste(
+        work = attachment.work,
+        onImage = { image, request -> val _ = attachment.take(image, capabilities, isReply, request) },
         onError = { attachment.error = it }
     )
 
     fun send() {
         // A second tap (the confirmation's button, the send button) while a post is on its way sends nothing more.
-        if (sending || videoUploadInProgress) return
+        if (sending || !mayLeaveForm()) return
+        // A picture still read, converted or pasted would leave the post with the one before, or none (the button looked
+        // busy, but a send still went).
+        if (attachment.holdsTheSend || pasteImage.busy) { errorMessage = com.valoser.futacha.shared.ui.picker.POST_FORM_STILL_WORKING; return }
         errorMessage = null
         lastFailure = null
         sending = true
         // F-1/F-5: the あいもげ 2nd and 3rd pictures go with this post as the screen shows them now (a pick still
         // preparing them is waited for).
         val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl, attachment.image)
-        scope.launch {
+        scope.launchAlwaysCleaning(cleanUp = { sending = false }) {
             val result = try {
                 // A subject the screen does not show is not sent (F17).
                 com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
@@ -278,7 +299,7 @@ internal fun FutaberPostScreen(
             }
         }
     }
-    val overlayOpen = settingsOpen || pasteboardOpen || toolsState.cameraMenu != null || restoreAnchor != null || confirmOpen
+    val overlayOpen = postSettingsOpen || pasteboardOpen || toolsState.cameraMenu != null || restoreAnchor != null || confirmOpen
     val latestSelecting by rememberUpdatedState(!commentIme.value.selection.collapsed)
 
     Box(
@@ -290,7 +311,7 @@ internal fun FutaberPostScreen(
     ) {
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding()) {
             com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending,
-                onAttach = { attachment.offer(it, capabilities, isReply) })
+                onAttach = { attachment.offer(it, capabilities, isReply, attachment.work.ask()) })
             // G29: a swipe to the right from the middle or the left edge closes the writing (the draft is kept). Not on the
             // tools, which scroll sideways themselves, nor while text is selected or a post is on its way.
             Column(
@@ -300,10 +321,10 @@ internal fun FutaberPostScreen(
                     }
                 )
             ) {
-                FutaberPostHeader(target, boardAddress, onClose = close, onEnterQuoteMode = onEnterQuoteMode, sending = sending)
+                FutaberPostHeader(target, boardAddress, onClose = close, onEnterQuoteMode = enterQuoteMode, sending = sending)
                 HorizontalDivider(color = colors.separator, thickness = 0.5.dp)
                 if (subjectShown) {
-                    FutaberPostSubjectField(subjectIme)
+                    FutaberPostSubjectField(subjectIme, enabled = !sending)
                     HorizontalDivider(color = colors.separator, thickness = 0.5.dp)
                 }
                 FutaberPostBody(
@@ -311,7 +332,7 @@ internal fun FutaberPostScreen(
                     enabled = !sending,
                     focus = commentFocus,
                     counter = futaberPostCounterText(counts.lines, counts.bytes),
-                    onPullIntoQuote = onEnterQuoteMode,
+                    onPullIntoQuote = enterQuoteMode,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
                 attachedImage?.let { picked -> FutaberPostAttachmentRow(picked, enabled = !sending, onRemove = { attachment.clear() }) }
@@ -334,7 +355,7 @@ internal fun FutaberPostScreen(
             FutaberPostToolbar(
                 tools = futaberPostTools(canQuote = onEnterQuoteMode != null),
                 sending = sending || videoUploadInProgress,
-                sendStyle = futaberPostSendStyle(comment, attachedImage != null, busy = sending || attachment.processing || videoUploadInProgress),
+                sendStyle = futaberPostSendStyle(comment, attachedImage != null, busy = sending || attachment.holdsTheSend || videoUploadInProgress),
                 // Drawn as the other tools even while the text is empty, as the original's (a press then changes nothing).
                 kanaEnabled = !sending,
                 pasteboardAvailable = pasteboard != null,
@@ -346,11 +367,13 @@ internal fun FutaberPostScreen(
                         "paper" -> pasteboardOpen = true
                         "clear" -> {
                             cleared.value = futaberRememberCleared(subject, comment, cleared.value)
+                            // The clear is the newest change of the text too: an あぷ小 upload under way adds no name to it.
+                            val _ = attachment.work.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
                             onCommentChange(""); onSubjectChange(""); errorMessage = null; attachment.clear()
                         }
-                        "settings" -> settingsOpen = true
+                        "settings" -> postSettingsOpen = true
                         "paste" -> pasteImage.paste()
-                        "quote-mode" -> if (!videoUploadInProgress) onEnterQuoteMode?.invoke()
+                        "quote-mode" -> enterQuoteMode?.invoke()
                     }
                 },
                 onClearLongPress = { anchor -> restoreAnchor = anchor },
@@ -364,7 +387,10 @@ internal fun FutaberPostScreen(
                     if (validation != null) {
                         errorMessage = if (validation.contains("削除キー")) "$validation（下の歯車、書き込み設定で入力できます）" else validation
                     }
-                    else if (settings.confirmBeforeSend || destinationWarning != null) confirmOpen = true
+                    else if (settings.confirmBeforeSend || destinationWarning != null) {
+                        confirmedAs = attachment.work.confirmation()
+                        confirmOpen = true
+                    }
                     else send()
                 }
             )
@@ -389,6 +415,7 @@ internal fun FutaberPostScreen(
             }
         }
         FutaberPostToolsHost(
+            formKey = target,
             state = toolsState,
             tools = tools,
             handwritingOnly = isReply && !capabilities.replyAttachmentsAllowed,
@@ -396,7 +423,9 @@ internal fun FutaberPostScreen(
             onCommentChange = onCommentChange,
             deleteKey = deleteKey,
             onPickFile = pickImage,
-            onAttach = { attachment.offer(it, capabilities, isReply) },
+            work = attachment.work,
+            takePicture = { image, request -> attachment.take(image, capabilities, isReply, request) },
+            onDrawingSaved = { attachment.takeDrawing(it, capabilities, isReply) },
             boardUrl = boardUrl,
             onPickPhoto = pickPhoto,
             currentAttachment = attachedImage,
@@ -433,28 +462,33 @@ internal fun FutaberPostScreen(
                 onPick = { item ->
                     pasteboardOpen = false
                     refocus()
-                    if (item.isImage) scope.launch {
-                        // The board's rules (size, kind, img's replies without pictures) apply as for any picked file.
-                        board.loadImage(item)
-                            .onSuccess { attachment.offer(it, capabilities, isReply) }
-                            .onFailure { attachment.error = FUTABER_PASTEBOARD_IMAGE_LOST }
+                    if (item.isImage) {
+                        // Asked for at the tap, and the read is part of the change: a send waits for it, and a pick or a
+                        // clear made since is newer.
+                        val request = attachment.work.ask()
+                        val _ = attachment.work.start(scope, request) {
+                            // The board's rules (size, kind, img's replies without pictures) apply as for any picked file.
+                            board.loadImage(item)
+                                .onSuccess { val _ = attachment.take(it, capabilities, isReply, request) }
+                                .onFailure { if (attachment.work.isLatest(request)) attachment.error = FUTABER_PASTEBOARD_IMAGE_LOST }
+                        }
                     } else onCommentChange(futaberInsertPaste(comment, item.text))
                 },
                 onClose = { pasteboardOpen = false; refocus() }
             )
         }
-        if (settingsOpen) {
+        if (postSettingsOpen) {
             FutaberPostSettingsScreen(
                 settings = settings,
                 deleteKey = deleteKey,
                 onSettingsChange = onSettingsChange,
                 onDeleteKeyChange = onDeleteKeyChange,
                 onImageQualityChange = onImageQualityChange,
-                onDone = { settingsOpen = false; refocus() },
+                onDone = { postSettingsOpen = false; refocus() },
                 // C44: from the writing screen only; the device line goes into the text (today's 機種情報) and the page closes.
                 onDeviceInfo = {
                     onCommentChange(appendCompatPostText(comment, futaberDeviceInfoText(toshiakiPostDeviceInfo(tools.appVersion))))
-                    settingsOpen = false
+                    postSettingsOpen = false
                     refocus()
                 }
             )
@@ -466,7 +500,7 @@ internal fun FutaberPostScreen(
     }
     val upsComment by rememberUpdatedState(comment)
     val upsCommentChange by rememberUpdatedState(onCommentChange)
-    attachment.pendingUps?.let { (video, question) ->
+    attachment.pendingUps?.let { (_, question) ->
         FutachaAppLockAwareWindow {
             AlertDialog(
                 onDismissRequest = attachment::clearPendingUps,
@@ -478,9 +512,12 @@ internal fun FutaberPostScreen(
                 confirmButton = {
                     TextButton(modifier = Modifier.testTag("futaber-video-ups-ok"), onClick = {
                         if (videoUploadInProgress) return@TextButton
-                        attachment.clearPendingUps()
+                        // Only the video the newest pick asked about goes up.
+                        val video = attachment.takeUpsAnswer() ?: return@TextButton
                         val client = tools.httpClient
                         val key = deleteKey
+                        // What the upload adds to the body is its own change: a clear since (which asks anew) keeps it out.
+                        val request = attachment.work.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
                         videoUploadInProgress = true
                         scope.launch {
                             try {
@@ -491,7 +528,7 @@ internal fun FutaberPostScreen(
                                 }
                                 toolsState.message = com.valoser.futacha.shared.ui.toshiaki.uploadCompatVideoToUps(sent,
                                     client?.let { c -> { v -> com.valoser.futacha.shared.ui.toshiaki.uploadCompatUps(c, v, "", key, tools.appVersion).getOrThrow() } },
-                                    appendName = { upsCommentChange(appendCompatPostText(upsComment, it)) })
+                                    appendName = { name -> attachment.work.commitNow(request) { upsCommentChange(appendCompatPostText(upsComment, name)) } })
                             } finally {
                                 videoUploadInProgress = false
                             }
@@ -534,7 +571,12 @@ internal fun FutaberPostScreen(
                 },
                 confirmButton = {
                     TextButton(
-                        onClick = { confirmOpen = false; send() },
+                        onClick = {
+                            confirmOpen = false
+                            val asConfirmed = confirmedAs
+                            if (asConfirmed != null && attachment.work.isAsConfirmed(asConfirmed)) send()
+                            else errorMessage = com.valoser.futacha.shared.ui.picker.POST_FORM_CHANGED_SINCE_CONFIRMATION
+                        },
                         modifier = Modifier.testTag("futaber-post-confirm")
                     ) { Text("送信", color = colors.link) }
                 },
@@ -602,13 +644,14 @@ private fun FutaberPostHeader(
 
 /** The old subject field of a new thread (F17: behind 「従来の動き」). Plain, no placeholder (V41). */
 @Composable
-private fun FutaberPostSubjectField(state: StableTextInputState) {
+private fun FutaberPostSubjectField(state: StableTextInputState, enabled: Boolean) {
     val colors = LocalFutaberColors.current
     BasicTextField(
         value = state.value,
         onValueChange = state.onValueChange,
         visualTransformation = com.valoser.futacha.shared.ui.board.imeCompositionHighlight(state.value.composition),
         singleLine = true,
+        enabled = enabled,
         textStyle = TextStyle(color = colors.body, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = LocalFutaberCustomFont.current),
         cursorBrush = SolidColor(colors.accent),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

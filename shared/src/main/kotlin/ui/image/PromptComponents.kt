@@ -1,7 +1,6 @@
 package com.valoser.futacha.shared.ui.image
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
@@ -25,6 +24,8 @@ import coil3.compose.AsyncImagePainter
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.prompt.*
 import com.valoser.futacha.shared.media.source.isSharedOriginalMediaUrl
+import com.valoser.futacha.shared.ui.ChoiceKind
+import com.valoser.futacha.shared.ui.choice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
@@ -62,7 +63,7 @@ internal fun PromptSettingsSection() {
             style = MaterialTheme.typography.bodySmall)
         if (settings.promptDisplayEnabled) {
             PromptPlacement.entries.forEach { placement ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { change { it.copy(promptPlacement = placement) } },
+                Row(Modifier.fillMaxWidth().choice(settings.promptPlacement == placement, enabled = !busy, kind = ChoiceKind.ONE_OF) { change { it.copy(promptPlacement = placement) } },
                     verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(settings.promptPlacement == placement, onClick = null, enabled = !busy,
                         colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.onSurface))
@@ -97,6 +98,9 @@ internal fun rememberGenerationMetadata(
         // Settings and their permission can reach the UI in either order. Keep
         // observing permission so an initial OFF or a new generation cannot
         // leave a reopened, memory-cached image permanently without metadata.
+        // The permit and the parse results: the work under them stops with this effect's key, and starting again on each
+        // return would parse again; the results are events that must not be missed.
+        @Suppress("CollectWhileStopped")
         gate.permits(MediaFeature.PROMPT).collectLatest { permit ->
             if (permit == null) {
                 result = null
@@ -109,6 +113,7 @@ internal fun rememberGenerationMetadata(
                 // media already finishes parsing. Observe those results immediately.
                 // Both jobs still stop together when permission or visibility changes.
                 launch { source.inspectCached(originalUrl) }
+                @Suppress("CollectWhileStopped") // results of a parse already running: events not to be missed
                 source.changes.collectLatest {
                     val value = source.metadata(originalUrl)
                     result = value.takeIf { gate.isCurrent(permit) }

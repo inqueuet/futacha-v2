@@ -31,9 +31,9 @@ class ChoiceSemanticsTest {
 
     @Test fun aChoiceAmongSeveralSaysWhichIsChosen() {
         val chosen = mutableStateOf("a")
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             for (name in listOf("a", "b")) Row(Modifier.testTag(name).choice(chosen.value == name, enabled = name != "c", kind = ChoiceKind.ONE_OF) { chosen.value = name }) { Text(name) }
-        }
+        }}
         compose.onNodeWithTag("a").assertIsSelected().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         compose.onNodeWithTag("b").assertIsNotSelected().performClick()
         compose.onNodeWithTag("b").assertIsSelected()
@@ -42,7 +42,7 @@ class ChoiceSemanticsTest {
 
     @Test fun anOnOffChoiceSaysItsStateAndCanBeTurnedOff() {
         val on = mutableStateOf(true)
-        compose.setContent { Row(Modifier.testTag("t").choice(on.value, enabled = true, kind = ChoiceKind.ON_OFF) { on.value = !on.value }) { Text("t") } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Row(Modifier.testTag("t").choice(on.value, enabled = true, kind = ChoiceKind.ON_OFF) { on.value = !on.value }) { Text("t") } }}
         compose.onNodeWithTag("t").assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox)).performClick()
         compose.onNodeWithTag("t").assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
@@ -51,25 +51,25 @@ class ChoiceSemanticsTest {
 
     @Test fun aChoiceThatCannotBeUsedSaysSoAndIgnoresATapInBothKinds() {
         var taps = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             Row {
                 for (kind in ChoiceKind.entries) Row(Modifier.testTag(kind.name).choice(false, enabled = false, kind = kind) { taps++ }) { Text(kind.name) }
             }
-        }
+        }}
         for (kind in ChoiceKind.entries) compose.onNodeWithTag(kind.name).assertIsNotEnabled().performClick()
         assertEquals(0, taps)
     }
 
     @Test fun aChoiceChipSaysWhetherItIsChosen() {
         val chosen = mutableStateOf("バー")
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val colors = AssistChipDefaults.assistChipColors()
             Row {
                 ChoiceChip("バー", chosen.value == "バー", enabled = true, colors = colors) { chosen.value = "バー" }
                 ChoiceChip("非表示", chosen.value == "非表示", enabled = true, colors = colors) { chosen.value = "非表示" }
                 ChoiceChip("設定", false, enabled = false, colors = colors) { chosen.value = "設定" }
             }
-        }
+        }}
         compose.onNodeWithText("バー", useUnmergedTree = false).assertIsSelected()
         compose.onNodeWithText("非表示").assertIsNotSelected().performClick()
         compose.onNodeWithText("非表示").assertIsSelected()

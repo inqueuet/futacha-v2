@@ -149,10 +149,10 @@ class AiModelDownloadControllerTest {
         val steps = Channel<AiAvailability>(Channel.UNLIMITED)
         val fake = FakeDownloads { steps.receiveAsFlow() }
         val controller = AiModelDownloadController(scope, fake::download)
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val state by controller.state.collectAsState()
             AiModelDownloadStatus(state, controller::startDownload)
-        }
+        }}
         compose.onAllNodesWithTag("ai-model-download").assertCountEquals(0)
         compose.runOnIdle { controller.onAvailability(downloadable) }
         compose.onNodeWithText(AI_MODEL_DOWNLOAD_OFFER_TEXT).assertIsDisplayed()
@@ -192,7 +192,7 @@ class AiModelDownloadControllerTest {
                 Result.success(emptyList<com.valoser.futacha.shared.ai.PostModerationResult>())
         }
         var shown: AiAvailability? = null
-        compose.setContent { shown = rememberAiSettingsAvailability(service, ready, state) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { shown = rememberAiSettingsAvailability(service, ready, state) }}
         compose.waitUntil(5_000) { shown == downloadable }
         val opened = checks
         compose.runOnIdle { state = AiModelDownloadState.Downloading() }
@@ -216,13 +216,13 @@ class AiModelDownloadControllerTest {
         }
         var shown by mutableStateOf(true)
         lateinit var controller: AiModelDownloadController
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             if (shown) {
                 controller = rememberAiModelDownload()
                 val state by controller.state.collectAsState()
                 AiModelDownloadStatus(state) { controller.startDownload(fake::download) }
             }
-        }
+        }}
         compose.runOnIdle { controller.onAvailability(downloadable) }
         compose.onNodeWithText("モデルをダウンロード").performClick()
         compose.waitForIdle()
@@ -267,5 +267,35 @@ class AiModelDownloadControllerTest {
         state.afterNextRead = { steps.trySend(ready); steps.close() }
         controller.onAvailability(AiAvailability(false, "ダウンロード中", isDownloadInProgress = true))
         assertEquals(AiModelDownloadState.Completed, controller.state.value)
+    }
+
+    /**
+     * The download outlives the settings row, whose service the row closes when it leaves the screen: the download makes
+     * a service of its own, keeps it while it runs, and closes it once at its end. Before, the row's service went in, and
+     * closing the row stopped a download of hundreds of MB half way.
+     */
+    @Test fun theDownloadKeepsItsOwnServiceUntilItEndsAndClosesItOnce() = runBlocking {
+        val steps = Channel<AiAvailability>(Channel.UNLIMITED)
+        val made = mutableListOf<ClosingService>()
+        val controller = AiModelDownloadController(scope) { error("the default download is not used") }
+        controller.onAvailability(downloadable)
+        controller.startDownload(downloadWithItsOwnService { ClosingService(steps).also(made::add) })
+        steps.send(AiAvailability(false, isDownloadInProgress = true, downloadedBytes = 1L, downloadTotalBytes = 4L))
+        assertEquals(1, made.size)
+        assertEquals(0, made.single().closes, "the service stays open while the download runs")
+        assertIs<AiModelDownloadState.Downloading>(controller.state.value)
+        steps.send(AiAvailability(true, isModelDownloadable = false))
+        steps.close()
+        withTimeout(5_000) { controller.state.first { it == AiModelDownloadState.Completed } }
+        assertEquals(1, made.single().closes, "closed once, when the download ended")
+    }
+
+    private class ClosingService(private val steps: Channel<AiAvailability>) : com.valoser.futacha.shared.ai.OnDeviceAiService {
+        var closes = 0
+        override suspend fun getAvailability(): AiAvailability = error("not used")
+        override fun downloadModel(): Flow<AiAvailability> = steps.receiveAsFlow()
+        override suspend fun summarizeThread(input: com.valoser.futacha.shared.ai.ThreadSummaryInput) = error("not used")
+        override suspend fun classifyPosts(input: com.valoser.futacha.shared.ai.PostModerationInput) = error("not used")
+        override fun close() { closes++ }
     }
 }

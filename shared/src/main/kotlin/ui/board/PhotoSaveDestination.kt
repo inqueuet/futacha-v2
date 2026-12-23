@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.material3.*
@@ -21,37 +25,36 @@ import com.valoser.futacha.shared.util.launchAlwaysCleaning
 internal fun rememberPhotoSaveDestination(
     httpClient: FutachaHttp?, fileSystem: FileSystem?,
     /** Where the save runs; a longer-lived scope keeps it (and its result) when the screen closes. */
-    saveScope: CoroutineScope? = null,
+    saveScope: com.valoser.futacha.shared.ui.LastingWork? = null,
     onMessage: (String) -> Unit
 ): (String, () -> Unit) -> Unit {
-    val screenScope = rememberCoroutineScope()
-    val scope = saveScope ?: screenScope
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val scope = (saveScope ?: compositionLastingWork).asScope
     val message by rememberUpdatedState(onMessage)
-    var pending by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
-    var saving by remember { mutableStateOf(false) }
-    pending?.let { target -> FutachaAppLockAwareWindow {
+    val choice = remember { PhotoSaveChoice() }
+    val saving = choice.saving != null
+    choice.shown?.let { target -> FutachaAppLockAwareWindow {
         AlertDialog(
-            onDismissRequest = { if (!saving) pending = null },
+            onDismissRequest = { choice.close(target) },
             title = { Text("保存先") },
-            text = { Column {
-                TextButton(enabled = !saving, onClick = { pending = null; target.second() }) { Text("ファイルに保存") }
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                TextButton(enabled = choice.saving !== target, onClick = { if (choice.takeForFile(target)) target.saveAsFile() }) { Text("ファイルに保存") }
                 TextButton(enabled = !saving && httpClient != null && fileSystem != null, onClick = {
-                    saving = true
-                    scope.launchAlwaysCleaning(cleanUp = { saving = false; pending = null }) {
+                    if (choice.startPhoto(target)) scope.launchAlwaysCleaning(cleanUp = { choice.ended(target) }) {
                         try {
-                            saveMediaToPhotos(target.first, checkNotNull(httpClient), checkNotNull(fileSystem))
+                            saveMediaToPhotos(target.url, checkNotNull(httpClient), checkNotNull(fileSystem))
                             message("写真に保存しました")
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { message(e.message ?: "写真に保存できませんでした") }
                     }
                 }) { Text(if (saving) "保存中…" else "写真に保存") }
             } },
-            confirmButton = { TextButton(enabled = !saving, onClick = { pending = null }) { Text("閉じる") } }
+            confirmButton = { TextButton(onClick = { choice.close(target) }) { Text("閉じる") } }
         )
     } }
-    return { url, files ->
+    return rememberNewestCall { url, files ->
         if (!photoLibrarySaveAvailable()) files()
-        else if (!saving && pending == null) pending = url to files
+        else choice.ask(PhotoSaveRequest(url, files))
     }
 }
 
@@ -73,7 +76,7 @@ internal suspend fun saveMediaToPhotos(
     try {
         val saved = SingleMediaSaveService(client, fs).saveMedia(
             url, "photos", "export", baseDirectory = temporaryDirectory,
-            outputFileNameOverride = if (com.valoser.futacha.shared.util.isTutorialImageUrl(url)) "tutorial.png" else null
+            outputFileNameOverride = if (com.valoser.futacha.shared.util.isTutorialImageUrl(url)) "tutorial.png" else null, whenWritten = {}
         ).getOrThrow()
         val path = fs.resolveSavedFile(SaveLocation.Path(temporaryDirectory), saved.relativePath).getOrThrow()
         // The gallery copy (MediaStore insert) reads the file; finish it even if the screen closes, then delete it.

@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
@@ -156,7 +156,7 @@ class MainActivitySharedDraftInstrumentedTest {
         }
         if (underLock) {
             awaitPlatform("Main must come back with the share") { resumed.get() != null }
-            SystemClock.sleep(1_000)
+            rule.letTimePass(1_000)
             assertNull("A share under the lock is not read before the unlock", IncomingSharedAttachment.pending.value)
         } else {
             awaitPlatform("Shared bytes must arrive through MainActivity's real content reader") { IncomingSharedAttachment.pending.value != null && resumed.get() != null }
@@ -189,8 +189,7 @@ class MainActivitySharedDraftInstrumentedTest {
         rule.onNodeWithText("添付ファイルを破棄して閉じますか？").assertIsDisplayed()
     }
     /** The system's own answer (the dialog's window holds the keyboard, not the activity's). */
-    private fun imeShown() = androidx.test.uiautomator.UiDevice.getInstance(instrumentation)
-        .executeShellCommand("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
+    private fun imeShown() = keyboardShown()
     /**
      * 12-4: on return from the share the system restores the dialog's keyboard and then hides it again (~0.5 s), and
      * the button moves with it. A tap sent meanwhile missed it (2 of 20 alone on emulator-5580). Wait until the

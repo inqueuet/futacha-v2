@@ -2,14 +2,18 @@ package com.valoser.futacha.shared.ui.ftutter
 
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 class FtutterNgSupportTest {
+    @get:Rule val never = NeverCalled()
+
     @Test fun hiddenCatalogReasonsComeFromTheSameScopedMatcherAndCommonWords() {
         val items = listOf(item("1", "ネコの話"), item("2", "共通ワード"), item("3", "残す"))
         val rules = listOf(FtutterNgRule("ねこ", 0), FtutterNgRule("残す", 0, ita = FtutterNgBoard("img", "https://img.2chan.net/b/")))
@@ -18,6 +22,22 @@ class FtutterNgSupportTest {
         assertEquals("共通のカタログNG: 共通", table.byTitle.getValue("共通ワード").reason)
         assertFalse(table.byTitle.getValue("残す").hidden)
         assertNull(table.byTitle.getValue("残す").reason)
+    }
+
+    /** The word a post's own menus offer hides that post, whatever its body: hidden runs, spaces at line ends, blank lines. */
+    @Test fun theWordMadeFromAPostHidesThatPost() {
+        val pieces = listOf("本文", "ABC def", "", " ", "　", "行末に空白　", "  前に空白", "<span class=\"${com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_CLASS}\">隠した言葉</span>", "&gt;引用", "<font color=\"#789922\">&gt;緑</font>", "ｶﾅ")
+        val random = kotlin.random.Random(20261223)
+        var tried = 0
+        repeat(2_000) {
+            val body = List(random.nextInt(1, 6)) { pieces[random.nextInt(pieces.size)] }.joinToString("<br>")
+            val post = post("1", body = body)
+            val word = ftutterNgWordText(post)
+            if (word.isBlank()) return@repeat
+            assertTrue(FtutterNgMatcher(listOf(FtutterNgRule(word, FtutterNgType.WORD.stored)), may).hidesPost(post), "[$body] by [$word]")
+            tried++
+        }
+        assertTrue(tried > 1_000)
     }
 
     @Test fun catalogSearchSessionIsKeptPerBoardAcrossScreenRecreation() {
@@ -42,8 +62,8 @@ class FtutterNgSupportTest {
         val shown = ftutterApplyCatalogNg(items, FtutterNgMatcher(rules, may), FtutterOrder.CATALOG, FtutterOrder.entries.toSet())
         assertEquals(listOf("2", "9", "1"), shown.items.map { it.id })
         // No pickup rule, the many order itself, or a failed second fetch: nothing extra is fetched or added.
-        assertEquals(main, ftutterCatalogItemsWithPickups(main, FtutterOrder.CATALOG, may, listOf(FtutterNgRule("NG", 0)), emptyMap()) { error("no fetch") })
-        assertEquals(main, ftutterCatalogItemsWithPickups(main, FtutterOrder.MANY, may, rules, emptyMap()) { error("no fetch") })
+        assertEquals(main, ftutterCatalogItemsWithPickups(main, FtutterOrder.CATALOG, may, listOf(FtutterNgRule("NG", 0)), emptyMap()) { never("no fetch") })
+        assertEquals(main, ftutterCatalogItemsWithPickups(main, FtutterOrder.MANY, may, rules, emptyMap()) { never("no fetch") })
         assertEquals(main, ftutterCatalogItemsWithPickups(main, FtutterOrder.CATALOG, may, rules, emptyMap()) { throw RuntimeException("down") })
     }
 
@@ -156,7 +176,11 @@ class FtutterNgSupportTest {
         val key = ftutterGenerateDeleteKey(Random(1))
         assertEquals(8, key.length)
         assertTrue(key.all { it.isLetterOrDigit() && it != 'W' })
-        assertEquals("abc12345", ftutterNormalizeDeleteKey("abc-1234567"))
+        assertEquals(FtutterDeleteKeyEdit("abc12345", null), ftutterDeleteKeyEdit("", "abc12345"))
+        // One with a character that cannot be used is refused whole and told, never kept without it.
+        for (raw in listOf("abc-1234", "あbc", "ab c", "abc\n")) assertEquals(FtutterDeleteKeyEdit("old", FTUTTER_DELETE_KEY_REFUSED), ftutterDeleteKeyEdit("old", raw))
+        // A key past eight is refused whole, never cut to a key that was not typed.
+        assertEquals(FtutterDeleteKeyEdit("old", FTUTTER_DELETE_KEY_REFUSED), ftutterDeleteKeyEdit("old", "abc123456"))
     }
 
     /** 監査M6：添付の誤りがあっても、送信の検査・失敗の理由が隠れない。 */
@@ -171,10 +195,14 @@ class FtutterNgSupportTest {
     /** 監査M7：「あぷ小」のアップロード中は、書き込むも閉じるも押せない。 */
     @Test
     fun anUploadInProgressBlocksSendingAndClosing() {
-        assertTrue(ftutterPostCanSend(sending = false, attachmentProcessing = false, uploading = false))
-        assertFalse(ftutterPostCanSend(sending = false, attachmentProcessing = false, uploading = true))
-        assertFalse(ftutterPostCanSend(sending = true, attachmentProcessing = false, uploading = false))
-        assertFalse(ftutterPostCanSend(sending = false, attachmentProcessing = true, uploading = false))
+        assertTrue(ftutterPostCanSend(sending = false, attachmentProcessing = false, uploading = false, sent = false, closing = false))
+        assertFalse(ftutterPostCanSend(sending = false, attachmentProcessing = false, uploading = true, sent = false, closing = false))
+        assertFalse(ftutterPostCanSend(sending = true, attachmentProcessing = false, uploading = false, sent = false, closing = false))
+        assertFalse(ftutterPostCanSend(sending = false, attachmentProcessing = true, uploading = false, sent = false, closing = false))
+        // Once this sheet's post went out it sends nothing more, while the draft is cleared and the sheet closes.
+        assertFalse(ftutterPostCanSend(sending = false, attachmentProcessing = false, uploading = false, sent = true, closing = false))
+        // Nor while the sheet is closing: the close took the sheet, and the send, away.
+        assertFalse(ftutterPostCanSend(sending = false, attachmentProcessing = false, uploading = false, sent = false, closing = true))
         assertTrue(ftutterPostCanClose(sending = false, uploading = false))
         assertFalse(ftutterPostCanClose(sending = false, uploading = true))
         assertFalse(ftutterPostCanClose(sending = true, uploading = false))

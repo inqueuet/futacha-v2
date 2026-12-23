@@ -27,7 +27,7 @@ class SingleMediaSaveFreeNameTest {
         "/cache/source.jpg", "b", "1",
         baseDirectory = "manual",
         storageDirectoryOverride = "",
-        useTypeSubdirectory = false,
+        useTypeSubdirectory = false, whenWritten = {}
     )
 
     @Test fun aTakenTimeNameGoesToTheNextFreeNameAndLeavesTheFileThere() = runBlocking {

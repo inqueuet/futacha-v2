@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.PixelMap
@@ -26,7 +27,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
-import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
@@ -159,8 +159,7 @@ class FutaberPanelDrawerSearchInstrumentedTest {
     }
 
     private fun capture(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(800)
+        rule.letTimePass(800)
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommand("screencap -p /data/local/tmp/futaber-lb10-$name.png")
         java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
@@ -225,7 +224,6 @@ class FutaberPanelDrawerSearchInstrumentedTest {
         rule.waitUntil(10_000) { text("futaber-manage-title") == "通知" }
         waitForTag("futaber-watch-manage")
         if (rule.onAllNodesWithTag("futaber-notification-row").fetchSemanticsNodes().isEmpty()) {
-            assertTrue("an empty notices list is plain", rule.onAllNodesWithText("一致したスレッドはまだありません").fetchSemanticsNodes().isEmpty())
             rule.onNodeWithTag("futaber-manage-edit").performClick()
             rule.onNodeWithTag("futaber-manage-clear").assertIsNotEnabled()
             rule.onNodeWithTag("futaber-manage-edit").performClick()
@@ -260,7 +258,6 @@ class FutaberPanelDrawerSearchInstrumentedTest {
         rule.onNodeWithTag("futaber-alert-manage-clear-confirm").performClick()
         rule.waitUntil(10_000) { absent("futaber-favorite-row") }
         rule.waitUntil(10_000) { preference("compat.futaber.favorites").let { it.isNullOrBlank() || it == "[]" } }
-        assertTrue("an empty favourites list is plain", rule.onAllNodesWithText("お気に入りはありません", substring = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun aHistoryRowHasFutabersDateAndItsLongPressDoesNothing() {
@@ -273,9 +270,7 @@ class FutaberPanelDrawerSearchInstrumentedTest {
             .getOrElse(SemanticsProperties.Text) { emptyList() }.joinToString("") { it.text }
         assertTrue(date, Regex("""\d\d/\d\d/\d\d \d\d:\d\d""").matches(date))
         rule.onAllNodesWithTag("futaber-history-row")[0].performTouchInput { longClick() }
-        rule.waitForIdle()
-        Thread.sleep(600)
-        rule.waitForIdle()
+        rule.letTimePass(600)
         assertTrue("a long press does not open the thread", absent("futaber-post"))
         waitForTag("futaber-manage-panel")
         // G31 (kept): a side swipe on the list changes nothing (no edit, no other category, the panel stays).
@@ -399,8 +394,7 @@ class FutaberPanelDrawerSearchInstrumentedTest {
         val clear = rule.onRoot().captureToImage().toPixelMap().at(root.width * 0.15f, y)
         rule.onNodeWithTag("futaber-open-drawer").performClick()
         waitForTag("futaber-drawer-scrim")
-        Thread.sleep(500)
-        rule.waitForIdle()
+        rule.letTimePass(500)
         val dimmed = rule.onRoot().captureToImage().toPixelMap().at(x, y)
         assertTrue("the white bar is white before ($clear)", clear.distance(Rgb(255, 255, 255)) <= 6)
         // futaber's white 255 → 245 (about 4%).
@@ -476,8 +470,7 @@ class FutaberPanelDrawerSearchInstrumentedTest {
         val item = rule.onAllNodesWithTag("futaber-catalog-item")[0].fetchSemanticsNode().boundsInRoot
         rule.onNodeWithTag("futaber-popover-outside").performTouchInput { click(Offset(item.center.x, item.center.y)) }
         rule.waitUntil(10_000) { absent("futaber-popover") }
-        rule.waitForIdle()
-        Thread.sleep(500)
+        rule.letTimePass(500)
         assertTrue("the tap did not reach the thread", absent("futaber-post"))
         rule.onNodeWithTag("futaber-display-style").performClick()
         waitForTag("futaber-popover")

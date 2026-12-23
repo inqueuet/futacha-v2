@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.*
 import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.state.AppStateStore
@@ -11,19 +12,19 @@ import com.valoser.futacha.shared.ui.board.history
 /** Adds confirmed status to an existing history row, never recreating one deleted while a request ran. */
 @Composable
 internal fun ThreadStatusObservationEffect(
-    store: AppStateStore?, boardId: String, threadId: String,
+    store: AppStateStore?, boardId: String, boardUrl: String, threadId: String,
     page: ThreadPage?, live: Boolean, gone: Boolean = false
 ) {
     if (store == null || (!live && !gone)) return
-    val history by store.history.collectAsState(emptyList())
-    val entry = history.firstOrNull { it.boardId == boardId && it.threadId == threadId }
+    val history by store.history.collectAsStateWithLifecycle(emptyList())
+    val entry = history.firstOrNull { matchesViewedThread(it, boardId, threadId, boardUrl) }
     val status = if (!live && gone) entry?.threadStatus?.copy(isDead = true) ?: ThreadStatus(isDead = true)
         else confirmedThreadStatus(page, gone)
     LaunchedEffect(store, boardId, threadId, status, entry != null) {
         if (entry == null || status == null || entry.threadStatus == status) return@LaunchedEffect
         try {
             store.updateHistory { current -> current.map { row ->
-                if (row.boardId == boardId && row.threadId == threadId) row.copy(threadStatus = status) else row
+                if (matchesViewedThread(row, boardId, threadId, boardUrl)) row.copy(threadStatus = status) else row
             } }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { Logger.e("ThreadStatus", "スレッドの状態を保存できませんでした", error) }
@@ -77,10 +78,10 @@ internal fun ThreadViewedObservationEffect(
     if (store == null) return
     val visible = remember(store, boardId, threadId) { MutableStateFlow(false) }
     com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect { visible.value = it }
-    val foreground by visible.collectAsState()
+    val foreground by visible.collectAsStateWithLifecycle()
     val lock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
-    val unlocked by (lock?.sessionUnlocked?.collectAsState() ?: remember { mutableStateOf(true) })
-    val history by store.history.collectAsState(emptyList())
+    val unlocked by (lock?.sessionUnlocked?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(true) })
+    val history by store.history.collectAsStateWithLifecycle(emptyList())
     val hasEntry = history.any { matchesViewedThread(it, boardId, threadId, boardUrl) }
     val posts = page?.posts.orEmpty()
     LaunchedEffect(store, boardId, threadId, posts.size, posts.lastOrNull()?.id, page?.quoteReferencesComplete, live, foreground, unlocked, hasEntry) {
@@ -105,8 +106,5 @@ internal suspend fun observeForegroundThreadView(
 }
 
 internal fun matchesViewedThread(row: ThreadHistoryEntry, boardId: String, threadId: String, boardUrl: String?): Boolean {
-    if (row.threadId != threadId) return false
-    if (row.boardId == boardId) return true
-    val canonical = boardUrl?.let { com.valoser.futacha.shared.site.canonicalizeBoardUrl(it) } ?: return false
-    return com.valoser.futacha.shared.site.canonicalizeBoardUrl(row.boardUrl) == canonical
+    return row.threadId == threadId && com.valoser.futacha.shared.network.RowsOfBoard(boardId, boardUrl).has(row)
 }

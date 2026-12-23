@@ -22,7 +22,10 @@ internal fun buildPostingAwareFailureMessage(
     error: Throwable,
     fallbackDetail: String? = null
 ): String {
-    if (error.message?.contains(com.valoser.futacha.shared.network.HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED) == true) {
+    // Its own words say to look before sending again; "…できませんでした" in front of them would say it failed.
+    if (com.valoser.futacha.shared.network.actionResultIsUnknown(error) ||
+        error is com.valoser.futacha.shared.repo.aimoge.AimogeUnconfirmedWriteException
+    ) {
         return error.message.orEmpty().cutText(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
     }
     val detail = error.message
@@ -70,7 +73,7 @@ internal suspend fun showPostingFailureSnackbar(
 ) {
     // A post whose result is not known decides whether the person sends again: it stays until they close it.
     if (postFailureOf(error) is PostFailure.Unknown) {
-        val _ = snackbarHostState.showSnackbar(message = message, withDismissAction = true, duration = SnackbarDuration.Long)
+        val _ = snackbarHostState.showSnackbar(message = message, withDismissAction = true, duration = SnackbarDuration.Indefinite)
         return
     }
     if (onOpenCookieManager == null || !shouldOfferCookieManagerForPostingFailure(error)) {

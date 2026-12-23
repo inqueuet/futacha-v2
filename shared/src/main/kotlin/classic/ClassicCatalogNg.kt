@@ -115,7 +115,7 @@ data class ClassicCatalogRuleIndex(
         val rawTitle = item.title.orEmpty()
         val title = rawTitle.normalizeCompatCatalogValue()
         if (hiddenWords.any(title::contains)) return true
-        if (hiddenRegexes.any { it.matches(rawTitle) }) return true
+        if (hiddenRegexes.any { it.takes(rawTitle) }) return true
         return listOfNotNull(item.fullImageUrl, item.thumbnailUrl)
             .any { it.normalizeCompatCatalogValue() in hiddenImageValues }
     }
@@ -123,7 +123,7 @@ data class ClassicCatalogRuleIndex(
     fun extracts(item: CatalogItem): Boolean {
         val rawTitle = item.title.orEmpty()
         val title = rawTitle.normalizeCompatCatalogValue()
-        return extractWords.any(title::contains) || extractRegexes.any { it.matches(rawTitle) }
+        return extractWords.any(title::contains) || extractRegexes.any { it.takes(rawTitle) }
     }
 }
 
@@ -155,7 +155,7 @@ fun classicCatalogItemMatchesRule(item: CatalogItem, rule: ClassicNgRule): Boole
             ClassicNgKind.CATALOG_WORD,
             ClassicNgKind.CATALOG_IGNORE,
             ClassicNgKind.CATALOG_EXTRACT -> classicNgRegexWordOrNull(rule.normalizedValue)
-                ?.matches(item.title.orEmpty()) == true
+                ?.takes(item.title.orEmpty()) == true
             else -> false
         }
     }

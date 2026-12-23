@@ -49,11 +49,25 @@ internal class FutaberOfflineRepository(
 /**
  * The board a saved thread belongs to. The shared page save stores the compatibility board
  * key as the board id; saves made elsewhere may store this app's board id, so both match.
- * Null when that board is not registered.
+ * Null when that board is not registered. Only to show whether a row can be opened: the save's own address, read as it
+ * opens, decides the board ([futaberBoardOfSave]).
  */
 internal fun futaberBoardForSaved(thread: SavedThread, boards: List<BoardSummary>): BoardSummary? =
     boards.firstOrNull { it.id == thread.boardId }
         ?: boards.firstOrNull { futaberCompatBoardKey(it) == thread.boardId }
+
+/** The board of a save by the address the save itself holds; one written without an address by its id. */
+internal fun futaberBoardOfSave(thread: SavedThread, boardUrl: String, boards: List<BoardSummary>): BoardSummary? =
+    if (boardUrl.isBlank()) futaberBoardForSaved(thread, boards)
+    else com.valoser.futacha.shared.network.registeredBoardOf(thread.boardId, thread.boardName, boardUrl, boards)
+
+internal class FutaberSaveBoardUnregisteredException : IllegalStateException(FUTABER_SAVE_BOARD_UNREGISTERED_NOTICE)
+
+internal const val FUTABER_SAVE_BOARD_UNREGISTERED_NOTICE = "このスレッドの板が登録されていないため、開けませんでした"
+
+internal fun futaberSavedOpenFailure(error: Throwable): String =
+    if (error is FutaberSaveBoardUnregisteredException) FUTABER_SAVE_BOARD_UNREGISTERED_NOTICE
+    else futaberFriendlyLoadError(error, "保存したスレッド", "保存したスレッドを開けませんでした")
 
 internal fun futaberRefForSaved(thread: SavedThread, board: BoardSummary): FutaberThreadRef =
     FutaberThreadRef(board.id, thread.threadId, thread.title.ifBlank { "(無題)" }, "", thread.postCount)

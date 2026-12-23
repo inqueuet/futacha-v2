@@ -153,7 +153,23 @@ class SavedTextFilesTest {
         assertTrue(named.exists())
         SavedTextFiles.forget(text)
         idle()
-        assertFalse(named.exists())
+        assertTrue(named.exists(), "another form may hold the same text")
+        SavedTextFiles.install(folder) { System.currentTimeMillis() + SavedTextFiles.FORGOTTEN_AGE_MILLIS / 2 }
+        idle()
+        assertTrue(named.exists())
+        SavedTextFiles.install(folder) { System.currentTimeMillis() + SavedTextFiles.FORGOTTEN_AGE_MILLIS + 60_000 }
+        idle()
+        assertFalse(named.exists(), "it goes a day later")
+    }
+
+    /** Two forms hold the same long text and one is sent: the other still gets it back whole after a kill. */
+    @Test fun aTextSentInOneFormIsStillTheOtherFormsText() {
+        val text = "同じ本文".repeat(1_000)
+        val other = boundedSavedText(text) as List<*>
+        SavedTextFiles.forget(text)
+        idle()
+        OversizedSavedValues.take(other[1] as String)
+        assertEquals(text, restoredText(other))
     }
 
     @Test fun filesGoAfterTheirTimeAndBeyondTheirCount() {
@@ -214,16 +230,17 @@ class SavedTextFilesTest {
         keepAll()
         com.valoser.futacha.shared.ui.board.thread.clearThreadReplyDraftAfterSubmit(draft)
         idle()
-        // The name and the mail stay in the form after a send, so their files stay.
-        assertEquals(
-            setOf(SavedTextFiles.keyOf(draft.name), SavedTextFiles.keyOf(draft.email)),
-            folder.listFiles().orEmpty().map { it.name.removeSuffix(".txt") }.toSet()
-        )
+        // The name and the mail stay in the form after a send, so their files stay their whole time.
+        assertEquals(setOf(SavedTextFiles.keyOf(draft.subject), SavedTextFiles.keyOf(draft.comment)), forgotten())
         keepAll()
         com.valoser.futacha.shared.ui.board.thread.clearThreadReplyDialog(
             com.valoser.futacha.shared.ui.board.thread.ThreadReplyDialogState(draft = draft)
         )
         idle()
-        assertEquals(0, folder.listFiles().orEmpty().size)
+        assertEquals(4, forgotten().size)
     }
+
+    /** The files given up: made older, so each goes within about a day unless another field still names it. */
+    private fun forgotten() = folder.listFiles().orEmpty()
+        .filter { it.lastModified() < System.currentTimeMillis() - SavedTextFiles.MAX_AGE_MILLIS / 2 }.map { it.name.removeSuffix(".txt") }.toSet()
 }

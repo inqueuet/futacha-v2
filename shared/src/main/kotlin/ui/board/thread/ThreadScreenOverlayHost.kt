@@ -91,7 +91,7 @@ internal data class ThreadScreenOverlayHostBindings(
     val onOpenCookieManagerFromRecoveryGuide: () -> Unit,
     val onReplySubmit: () -> Unit,
     /** B-3 (b): the screen's messages, shown inside the read-aloud sheet too (the sheet covers the screen's own). */
-    val snackbarHostState: androidx.compose.material3.SnackbarHostState? = null
+    val snackbarHostState: androidx.compose.material3.SnackbarHostState?
 )
 
 @Composable
@@ -238,6 +238,7 @@ internal fun ThreadScreenOverlayHost(
             onRemoveHeader = bindings.uiBindings.ngManagementCallbacks.onRemoveHeader,
             onRemoveWord = bindings.uiBindings.ngManagementCallbacks.onRemoveWord,
             onToggleFiltering = bindings.uiBindings.ngManagementCallbacks.onToggleFiltering,
+            notices = bindings.snackbarHostState,
             initialInput = bindings.postOverlayState.ngHeaderPrefill
         )
     }

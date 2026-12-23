@@ -44,16 +44,18 @@ internal data class CatalogHistoryDrawerCallbacks(
 
 internal fun buildCatalogHistoryDrawerCallbacks(
     coroutineScope: CoroutineScope,
+    /** Exports and imports run here: they go on to their end when the catalog is left. */
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     drawerState: DrawerState,
     onHistoryEntrySelected: (ThreadHistoryEntry) -> Unit,
     onBack: () -> Unit,
     onRefreshClick: () -> Unit,
-    onHistoryExport: suspend () -> String,
-    onHistoryExportThenClear: suspend () -> String = { "" },
-    onHistoryExportSelected: suspend (List<ThreadHistoryEntry>) -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryExport: suspend () -> String,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryExportThenClear: suspend () -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryExportSelected: suspend (List<ThreadHistoryEntry>) -> String = { "" },
     onHistoryLoadImportPreview: suspend () -> com.valoser.futacha.shared.ui.FutachaHistoryArchivePreview? = { null },
-    onHistoryImport: suspend () -> String,
-    onHistoryImportSelected: suspend (Set<String>) -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryImport: suspend () -> String,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryImportSelected: suspend (Set<String>) -> String = { "" },
     onHistoryCleared: () -> Unit,
     showSnackbar: suspend (String) -> Unit,
     onShowGlobalSettings: () -> Unit
@@ -61,13 +63,13 @@ internal fun buildCatalogHistoryDrawerCallbacks(
     return CatalogHistoryDrawerCallbacks(
         onHistoryEntrySelected = { entry ->
             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                drawerState.close()
+                com.valoser.futacha.shared.util.moveDrawerUnlessHeld { drawerState.close() }
                 onHistoryEntrySelected(entry)
             }
         },
         onBoardClick = {
             coroutineScope.launch {
-                drawerState.close()
+                com.valoser.futacha.shared.util.moveDrawerUnlessHeld { drawerState.close() }
                 onBack()
             }
         },
@@ -75,7 +77,7 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             onRefreshClick()
         },
         onExportClick = {
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryExport()
                     if (message.isNotBlank()) {
@@ -89,7 +91,7 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onExportThenClearClick = {
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryExportThenClear()
                     if (message.isNotBlank()) {
@@ -103,7 +105,7 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onExportSelectedClick = { selectedEntries ->
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryExportSelected(selectedEntries)
                     if (message.isNotBlank()) {
@@ -120,7 +122,7 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             onHistoryLoadImportPreview()
         },
         onImportClick = {
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryImport()
                     if (message.isNotBlank()) {
@@ -134,7 +136,7 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onImportSelectedClick = { selectedSnapshotIds ->
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryImportSelected(selectedSnapshotIds)
                     if (message.isNotBlank()) {
@@ -148,16 +150,13 @@ internal fun buildCatalogHistoryDrawerCallbacks(
             }
         },
         onBatchDeleteClick = {
-            coroutineScope.launch {
-                onHistoryCleared()
-                // The drawer closes at once; the snackbar (which waits until it goes away) comes after (re-audit L36).
-                launch { drawerState.close() }
-                showSnackbar("履歴を一括削除しました")
-            }
+            // The clear tells its own result once it ended.
+            onHistoryCleared()
+            coroutineScope.launch { drawerState.close() }
         },
         onSettingsClick = {
             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                drawerState.close()
+                com.valoser.futacha.shared.util.moveDrawerUnlessHeld { drawerState.close() }
                 onShowGlobalSettings()
             }
         }
@@ -262,6 +261,7 @@ internal data class CatalogPastThreadSearchNoticeCallbacks(
 internal fun buildCatalogPastThreadSearchNoticeCallbacks(
     stateStore: AppStateStore?,
     coroutineScope: CoroutineScope,
+    onSettingNotSaved: () -> Unit,
     setShowPastThreadSearchNoticeDialog: (Boolean) -> Unit,
     setShowPastThreadSearchDialog: (Boolean) -> Unit
 ): CatalogPastThreadSearchNoticeCallbacks {
@@ -271,7 +271,7 @@ internal fun buildCatalogPastThreadSearchNoticeCallbacks(
             setShowPastThreadSearchNoticeDialog(false)
             if (doNotShowAgain) {
                 coroutineScope.launch {
-                    stateStore?.setPastThreadSearchNoticeHidden(true)
+                    if (stateStore?.setPastThreadSearchNoticeHidden(true) == false) onSettingNotSaved()
                 }
             }
             setShowPastThreadSearchDialog(true)
@@ -291,6 +291,7 @@ internal fun buildCatalogSettingsMenuCallbacks(
     stateStore: AppStateStore?,
     isPrivacyFilterEnabled: () -> Boolean,
     coroutineScope: CoroutineScope,
+    onSettingNotSaved: () -> Unit,
     scrollCatalogToTop: () -> Unit,
     setShowDisplayStyleDialog: (Boolean) -> Unit,
     setIsNgManagementVisible: (Boolean) -> Unit,
@@ -322,7 +323,7 @@ internal fun buildCatalogSettingsMenuCallbacks(
             if (resolvedAction.togglePrivacy) {
                 val enabled = !isPrivacyFilterEnabled()
                 coroutineScope.launch {
-                    stateStore?.setPrivacyFilterEnabled(enabled)
+                    if (stateStore?.setPrivacyFilterEnabled(enabled) == false) onSettingNotSaved()
                 }
             }
             if (resolvedAction.closeSettingsMenu) {

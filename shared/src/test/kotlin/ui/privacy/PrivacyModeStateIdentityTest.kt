@@ -50,7 +50,7 @@ class PrivacyModeStateIdentityTest {
 
     /** The desktop ImageComposeScene harness, on Robolectric's compose rule. */
     private inner class Harness(content: @Composable () -> Unit) : AutoCloseable {
-        init { compose.setContent(content) }
+        init { compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork(content) } }
         fun render() {
             Snapshot.sendApplyNotifications()
             compose.waitForIdle()

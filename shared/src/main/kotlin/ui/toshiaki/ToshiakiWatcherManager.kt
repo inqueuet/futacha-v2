@@ -34,6 +34,7 @@ internal fun ToshiakiWatcherManager(
     val rules = remember(preferences) { watchRulesToShow(preferences) }
     val unreadable = remember(preferences) { readStoredWatchRules(preferences) == StoredWatchRules.Unreadable }
     val scope = rememberCoroutineScope()
+    val watchLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var diagnosticsOpen by remember { mutableStateOf(false) }
     if (diagnosticsOpen) WatchDiagnosticsDialog(store, repository, onDismiss = { diagnosticsOpen = false })
     val watcher = remember(store) { ClassicWatcherRepository(store) }
@@ -48,7 +49,7 @@ internal fun ToshiakiWatcherManager(
     val requestNotificationPermission = rememberCompatWatcherNotificationPermission { granted ->
         scope.launch {
             try {
-                store.savePreference(CLASSIC_WATCH_NOTIFY_KEY, if (granted) "ON" else "OFF")
+                watchLastingWork.async { store.savePreference(CLASSIC_WATCH_NOTIFY_KEY, if (granted) "ON" else "OFF") }.await()
                 message = if (granted) "通知を有効にしました" else "通知が許可されていません。端末のアプリ設定を確認してください。"
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) { message = error.message ?: "通知設定を保存できませんでした" }
@@ -65,6 +66,7 @@ internal fun ToshiakiWatcherManager(
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = { actionJob?.cancel(); onDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = !busy),
         title = { Text("巡回管理") },
         text = {
             // Up to 500 keyword rules: compose only the rows in view. The parts before and after
@@ -80,13 +82,13 @@ internal fun ToshiakiWatcherManager(
                 Text("1. キーワードと板を選んで追加　2. 今すぐ巡回　3. ${resultsLocation ?: "ドロワーの巡回"}で結果を確認")
                 Row {
                     Checkbox(preferences[CLASSIC_WATCH_ENABLED_KEY] != "OFF", enabled = !busy,
-                        onCheckedChange = { runAction { store.savePreference(CLASSIC_WATCH_ENABLED_KEY, if (it) "ON" else "OFF") } },
+                        onCheckedChange = { runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_ENABLED_KEY, if (it) "ON" else "OFF") }.await() } },
                         modifier = Modifier.toshiakiControlLabel("自動巡回"))
                     Text("自動巡回", Modifier.toshiakiLabelReadByControl())
                 }
                 Row {
                     Checkbox(preferences[CLASSIC_WATCH_WIFI_KEY] == "ON", enabled = !busy,
-                        onCheckedChange = { runAction { store.savePreference(CLASSIC_WATCH_WIFI_KEY, if (it) "ON" else "OFF") } },
+                        onCheckedChange = { runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_WIFI_KEY, if (it) "ON" else "OFF") }.await() } },
                         modifier = Modifier.toshiakiControlLabel("自動巡回は従量制でない回線のみ"))
                     Text("自動巡回は従量制でない回線のみ", Modifier.toshiakiLabelReadByControl())
                 }
@@ -96,14 +98,14 @@ internal fun ToshiakiWatcherManager(
                 TextField(word, { word = fieldEdit(word, it, 100) }, label = { Text("キーワード") }, singleLine = true)
                 Row {
                     Checkbox(preferences[CLASSIC_WATCH_NOTIFY_KEY] != "OFF", enabled = !busy,
-                        onCheckedChange = { if (it) requestNotificationPermission() else runAction { store.savePreference(CLASSIC_WATCH_NOTIFY_KEY, "OFF") } },
+                        onCheckedChange = { if (it) requestNotificationPermission() else runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_NOTIFY_KEY, "OFF") }.await() } },
                         modifier = Modifier.toshiakiControlLabel("バックグラウンド巡回の新着を通知"))
                     Text("バックグラウンド巡回の新着を通知", Modifier.toshiakiLabelReadByControl())
                 }
                 TextButton(enabled = !busy, onClick = requestNotificationPermission) { Text("端末の通知を許可") }
                 TextButton(onClick = { openNotificationSettings().onFailure { message = it.message } }) { Text("通知音・振動（端末の設定）") }
                 Box {
-                    TextButton(onClick = { boardMenu = true }) { Text(boards.firstOrNull { it.key == boardKey }?.name ?: "すべての板") }
+                    TextButton(onClick = { boardMenu = true }) { Text(toshiakiWatchBoardLabel(boardKey, boards)) }
                     DropdownMenu(boardMenu, { boardMenu = false }) {
                         DropdownMenuItem(text = { Text("すべての板") }, onClick = { boardKey = null; boardMenu = false })
                         boards.forEach { board ->
@@ -128,7 +130,7 @@ internal fun ToshiakiWatcherManager(
                 Column(Modifier.fillMaxWidth()) {
                     HorizontalDivider()
                     Row {
-                        val ruleBoard = if (rule.boardKey == null) "すべての板" else boards.firstOrNull { it.key == rule.boardKey }?.name ?: "削除された板"
+                        val ruleBoard = toshiakiWatchBoardLabel(rule.boardKey, boards)
                         Checkbox(rule.enabled, enabled = !busy, onCheckedChange = { enabled ->
                             runAction { watcher.editShown(rules) { it[index] = rule.copy(enabled = enabled) } }
                         }, modifier = Modifier.toshiakiControlLabel("${rule.word}、$ruleBoard"))
@@ -163,9 +165,9 @@ internal fun ToshiakiWatcherManager(
                 if (onOpenExternal != null) {
                     Row {
                         Checkbox(preferences[CLASSIC_WATCH_EXTERNAL_KEY] == "ON", enabled = !busy, onCheckedChange = {
-                            runAction { store.savePreference(CLASSIC_WATCH_EXTERNAL_KEY, if (it) "ON" else "OFF"); onResultsChanged() }
-                        }, modifier = Modifier.toshiakiControlLabel("外部にじろぐの結果を表示（Android）"))
-                        Text("外部にじろぐの結果を表示（Android）", Modifier.toshiakiLabelReadByControl())
+                            runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_EXTERNAL_KEY, if (it) "ON" else "OFF") }.await(); onResultsChanged() }
+                        }, modifier = Modifier.toshiakiControlLabel("外部にじろぐの結果を表示"))
+                        Text("外部にじろぐの結果を表示", Modifier.toshiakiLabelReadByControl())
                     }
                     Text("この画面の設定と「今すぐ巡回」はアプリ内巡回用です。外部の巡回は、にじろぐ側で設定・開始してください。")
                     TextButton(onClick = { onOpenExternal().onFailure { message = it.message } }) { Text("外部にじろぐを開く") }
@@ -184,3 +186,6 @@ internal fun toshiakiWatchPatrolNotice(result: ClassicBackgroundRefreshResult): 
     (if (result.unfinished > 0) "巡回中断" else "巡回完了") +
         "：新着${result.newWatchMatches.size}件／失敗${result.failures}件${result.unfinishedNotice}"
 
+/** The board a watch word is for, as its row and the form's button both say it: a deleted board is not 「すべての板」. */
+internal fun toshiakiWatchBoardLabel(boardKey: String?, boards: List<com.valoser.futacha.shared.classic.ClassicBoard>): String =
+    if (boardKey == null) "すべての板" else boards.firstOrNull { it.key == boardKey }?.name ?: "削除された板"

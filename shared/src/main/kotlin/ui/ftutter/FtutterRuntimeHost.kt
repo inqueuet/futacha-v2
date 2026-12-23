@@ -1,14 +1,13 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import coil3.PlatformContext
 import com.valoser.futacha.shared.ui.futaber.FutaberAiInbox
@@ -106,14 +105,13 @@ internal fun FtutterRuntimeHost(
     /** The AI commands received at the app root, answered by the mode's screen. */
     aiInbox: FutaberAiInbox? = null
 ) {
-    val scope = rememberCoroutineScope()
     // Stored settings, once loaded: building the image loader from the empty placeholder would rebuild it right
     // after. The stores are read by the mode's ViewModel (11-5T); null until each is read.
     val modeViewModel = com.valoser.futacha.shared.ui.rememberModeStoresViewModel("Ftutter", stateStore, compatibilityStore)
-    val loadedPreferences by modeViewModel.preferences.collectAsState()
-    val persistedLightweightMode by modeViewModel.lightweight.collectAsState()
-    val observedBoards by modeViewModel.boards.collectAsState()
-    val observedHistory by modeViewModel.history.collectAsState()
+    val loadedPreferences by modeViewModel.preferences.collectAsStateWithLifecycle()
+    val persistedLightweightMode by modeViewModel.lightweight.collectAsStateWithLifecycle()
+    val observedBoards by modeViewModel.boards.collectAsStateWithLifecycle()
+    val observedHistory by modeViewModel.history.collectAsStateWithLifecycle()
     LaunchedEffect(stateStore, boardList, history) {
         stateStore.seedIfEmpty(
             AppStateSeedDefaults(
@@ -126,7 +124,7 @@ internal fun FtutterRuntimeHost(
         )
     }
 
-    val ngRules by modeViewModel.ngRules.collectAsState()
+    val ngRules by modeViewModel.ngRules.collectAsStateWithLifecycle()
     val preferences = loadedPreferences
     val lightweight = persistedLightweightMode
     val boards = observedBoards
@@ -179,9 +177,10 @@ internal fun FtutterRuntimeHost(
     val currentStore by rememberUpdatedState(compatibilityStore)
     // The settings of this mode are written one at a time, in order; a change of a list or a count is applied to the value
     // stored at that moment (audit M2).
-    val preferenceWriter = remember(scope) {
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val preferenceWriter = remember(lastingWork) {
         FtutterPreferenceWriter(
-            scope = scope,
+            lastingWork = lastingWork,
             load = { key -> currentStore?.loadPreference(key) },
             store = { key, value -> currentStore?.savePreference(key, value) },
             onFailure = { key, error -> Logger.e(FTUTTER_RUNTIME_TAG, "Failed to save $key", error) }
@@ -253,7 +252,8 @@ internal fun FtutterRuntimeHost(
                         if (completed == null) throw IllegalStateException("時間内に終わりませんでした")
                     },
                     savePreference = preferenceWriter::save,
-                    editPreference = preferenceWriter::edit,
+                    editPreference = { key, transform, onAnswer -> preferenceWriter.edit(key, onAnswer, transform) },
+                    editPreferenceNow = preferenceWriter::editNow,
                     importPreferences = { edits ->
                         preferenceWriter.editAllNow(edits) { values ->
                             currentStore?.savePreferences(values) ?: values.forEach { (k, v) -> preferenceWriter.save(k, v) }

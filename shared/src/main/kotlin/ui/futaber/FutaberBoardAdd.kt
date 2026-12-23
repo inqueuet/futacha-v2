@@ -59,6 +59,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.util.cutText
 
 /*
  * The first half of the B1 batch of the mode parity work (docs/mode-feature-parity-plan-2026-10-12.md §5.3): things
@@ -122,7 +123,7 @@ internal fun futaberBoardAddRequest(
     val thread0 = thread?.threadNo ?: threadId?.takeIf { it.isNotBlank() }
     val name = boardName.trim().ifEmpty { futaberDefaultBoardName(canonicalBoard + "futaba.php") }
     return FutaberBoardAddRequest(
-        name = futaberSafeTake(name, FUTABER_BOARD_NAME_MAX_CHARS),
+        name = name.cutText(FUTABER_BOARD_NAME_MAX_CHARS),
         canonicalBoardUrl = canonicalBoard,
         threadId = thread0,
         title = title,

@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
@@ -70,8 +70,7 @@ class FutachaViewerSwipeTransitionInstrumentedTest {
         // 60% of the width: since the pager's own fling (owner 2026-12-09: standard components) a slow drag turns the page
         // once past half of it (the finger is held still below, so the release has no speed).
         for (i in 1..10) { Thread.sleep(16); motion(android.view.MotionEvent.ACTION_MOVE, downTime, w * 0.7f - w * 0.06f * i, y) }
-        Thread.sleep(400)
-        rule.waitForIdle()
+        rule.letTimePass(400)
         val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         val mid = shot.getPixel((w * 0.8f).toInt(), shot.height / 2)
         assertTrue("While the finger is down, the next attachment slides in from the right (pixel ${Integer.toHexString(mid)})",

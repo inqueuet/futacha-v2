@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -23,7 +22,7 @@ class FtutterDesignPageInstrumentedTest {
 
     private fun design() = rule.setContent {
         MaterialTheme { FtutterTheme(null, FtutterBrightness.LIGHT) {
-            FtutterDesignSettings(prefs, save = { k, v -> prefs[k] = v }, onBack = {}, onChooseFont = {}, onOpenColors = { openedColors = true })
+            FtutterDesignSettings(prefs, save = { k, v -> prefs[k] = v }, saveTogether = { prefs.putAll(it) }, onBack = {}, onChooseFont = {}, onOpenColors = { openedColors = true })
         } }
     }
 

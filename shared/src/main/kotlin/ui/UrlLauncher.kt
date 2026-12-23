@@ -62,3 +62,18 @@ fun rememberUrlLauncher(customTabs: Boolean = false, allowAnyScheme: Boolean = f
         }
     }
 }
+
+/**
+ * Opens a page outside the app, whatever the page is. A type of its own beside the `openUrl` of a link in a post, which
+ * shows a thread of a registered board in the app: handed that one, 「URL → ブラウザ」 of としあき(仮)'s thread menu opened the
+ * tab the person was already reading, and the browser never came.
+ */
+class BrowserOpener internal constructor(private val open: (String) -> Unit) {
+    operator fun invoke(url: String) = open(url)
+}
+
+@Composable
+fun rememberBrowserOpener(): BrowserOpener {
+    val launch = rememberUrlLauncher()
+    return remember(launch) { BrowserOpener(launch) }
+}

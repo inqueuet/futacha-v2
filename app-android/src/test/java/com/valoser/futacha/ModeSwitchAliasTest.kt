@@ -30,7 +30,8 @@ class ModeSwitchAliasTest {
     // Gemini 12-07 r2 R2-M08: a switch finished after the user left started the new root from the background, and the
     // rollback and recovery of a switch that left the aliases changed them anyway.
     @Test fun aSwitchFinishedInTheBackgroundWaitsForTheUserAndItsRollbackLeavesTheAliases() {
-        val success = activity.substring(activity.indexOf("val aliasesAfter = runCatching { withContext(Dispatchers.IO) { aliasManager.enabledAliases() } }"))
+        val success = activity.substring(activity.indexOf("val aliasesAfter = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { withContext(Dispatchers.IO) { aliasManager.enabledAliases() } }")
+            .also { assertTrue("the alias read after a switch was found", it >= 0) })
             .substringBefore("}.onFailure")
         val background = success.substringAfter("alive -> lifecycle.addObserver(").substringBefore("else -> Unit")
         assertTrue(background.contains("override fun onStart(") && background.contains("newRoot.show(fromFront = true, thread)"))

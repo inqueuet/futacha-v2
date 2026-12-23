@@ -78,6 +78,38 @@ class WebViewCookieTransferTest {
         }
     }
 
+    /**
+     * Every text of a stored cookie that the WebView line carries (name, value, path, domain on a domain cookie, SameSite),
+     * with each text that could add an attribute of its own: the cookie is refused, or the line read back has no attribute
+     * the jar's cookie did not have. A quoted Path `/x;Domain=…;Max-Age=…` once made a host-only session cookie a lasting
+     * domain cookie.
+     */
+    @Test fun noTextOfAStoredCookieAddsAnAttribute() {
+        val texts: Map<String, (StoredCookie, String) -> StoredCookie> = mapOf(
+            "name" to { c, t -> c.copy(name = "sid$t") },
+            "value" to { c, t -> c.copy(value = "v$t") },
+            "path" to { c, t -> c.copy(path = "/x$t") },
+            "domain" to { c, t -> c.copy(domain = "lens.example.com$t") },
+            "SameSite" to { c, t -> c.copy(extensions = mapOf("SameSite" to "Lax$t")) },
+        )
+        val injected = listOf(";Domain=example.com;Max-Age=99999999", "; Domain=example.com", ",x=1", "\nSet-Cookie: x=1", "\u0000")
+        var tried = 0
+        for ((field, put) in texts) for (text in injected) for (shape in shapes.filter { it.expiresIn == null }) {
+            val cookie = put(stored(shape), text)
+            tried++
+            when (val out = webViewSetCookies(listOf(cookie), now).single()) {
+                is WebViewCookieOut.Refused -> assertEquals(WebViewCookieRefusal.UNSAFE_TEXT, out.reason, "$field $text $shape")
+                is WebViewCookieOut.Accepted -> {
+                    val read = parseServerSetCookieHeader(out.cookie.header)
+                    assertEquals(null, read.maxAge, "a session cookie stays one: $field $text ${out.cookie.header}")
+                    assertEquals(if (shape.hostOnly) null else "lens.example.com", read.domain, "$field $text ${out.cookie.header}")
+                    assertEquals(shape.path, read.path, "$field $text ${out.cookie.header}")
+                }
+            }
+        }
+        assertEquals(texts.size * injected.size * shapes.count { it.expiresIn == null }, tried)
+    }
+
     /** The jar after an import: every cookie, by its key, with all its fields but the time it was made. */
     private suspend fun PersistentCookieStorage.contents() =
         listCookies().map { it.copy(createdAtMillis = 0) }.associateBy { Triple(it.domain, it.path, it.name) }

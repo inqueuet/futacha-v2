@@ -36,12 +36,10 @@ internal fun ToshiakiAiSettingsControls(stateStore: AppStateStore?) {
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { AiAvailability(false, "AIの利用状況を確認できませんでした。") }
     }
-    fun save(block: suspend (AppStateStore) -> Unit) {
+    fun save(block: suspend (AppStateStore) -> Boolean) {
         val store = stateStore ?: return
         scope.launch {
-            try { block(store); error = null }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { error = "設定を保存できませんでした。" }
+            error = if (block(store)) null else "設定を保存できませんでした。"
         }
     }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

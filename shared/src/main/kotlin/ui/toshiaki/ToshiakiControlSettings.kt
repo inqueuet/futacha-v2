@@ -74,7 +74,7 @@ internal fun toshiakiParityControlSummary(preferenceKey: String): String? = when
     TOSHIAKI_HISTORY_TOOLS_PREFERENCE_KEY ->
         "履歴の長押しに絞り込み・並べ替え、エクスポート／インポート、一括更新を足し、行に印（落ちた・書き込み済み・保存済み）を出します"
     TOSHIAKI_TAB_CLOSE_DELETES_HISTORY_PREFERENCE_KEY ->
-        "スレッドのタブを閉じると、そのスレッドの履歴も削除します（他のモードの履歴からも消えます）。タブを元に戻しても履歴は戻りません"
+        "スレッドのタブを閉じると、そのスレッドの履歴も削除します（他のモードの履歴からも消えます）。まとめて閉じた時の「元に戻す」が出ている間に戻せば、履歴も残ります"
     TOSHIAKI_HISTORY_DELETE_CLOSES_TAB_PREFERENCE_KEY ->
         "履歴を1件削除すると、そのスレッドの開いているタブも閉じます（他のモードのタブも閉じます）"
     TOSHIAKI_COMMON_NG_APPLY_PREFERENCE_KEY ->

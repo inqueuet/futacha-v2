@@ -28,10 +28,13 @@ import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.util.StateRef
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 internal fun FtutterThreadPane(
     board: BoardSummary, current: FtutterScreen.Thread, strip: @Composable () -> Unit, twoPane: Boolean,
+    savePreferencesTogether: FtutterSaveTogether,
     boards: List<BoardSummary>,
     compatNgRules: List<ClassicNgRule>,
     countStat: (String) -> Unit,
@@ -100,6 +103,7 @@ internal fun FtutterThreadPane(
         store = mediaServices?.store,
         onArchiveReportEnqueued = onArchiveReportEnqueued,
         savePreference = savePreference,
+        savePreferencesTogether = savePreferencesTogether,
         editPreference = editPreference,
         onOpenThreadUrl = { url -> openThreadUrl(url, current) },
         onOpenSettings = { screen = FtutterScreen.Settings(current) },
@@ -140,9 +144,11 @@ internal fun FtutterCatalogPane(
     catalogGesture: (FtutterGestureAction, BoardSummary) -> String?,
     catalogHolder: FtutterCatalogHolder,
     commonNgOn: Boolean,
+    compatNgRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
     deleteHistoryUrls: (Collection<String>) -> Unit,
     dismissHistoryRows: (List<ThreadHistoryEntry>) -> Unit,
-    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
+    /** Answers whether the change was written: the catalog's notices wait for it. */
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit, (FtutterStoredWrite) -> Unit) -> Unit,
     extensions: FtutterExtensions,
     gesture: FtutterGestureSettings,
     history: List<ThreadHistoryEntry>,
@@ -151,6 +157,7 @@ internal fun FtutterCatalogPane(
     appNavigation: FtutterAppNavigationState,
     latestBoardsState: State<List<BoardSummary>>,
     launchLasting: (suspend () -> Unit) -> Unit,
+    mediaServices: com.valoser.futacha.shared.ui.futaber.FutaberMediaServices?,
     mockRepository: FakeBoardRepository,
     ngRules: List<FtutterNgRule>,
     noticeRef: StateRef<String?>,
@@ -182,6 +189,7 @@ internal fun FtutterCatalogPane(
 
     val board = board.copy(url = ftutterNetworkUrl(board.url))
     LaunchedEffect(board.id) { lastCatalogBoardId = board.id }
+    val pictureNg = rememberFtutterCatalogPictureNg(board, boards, FtutterExtension.IMAGE_MENU in extensions, compatNgRules, mediaServices, repository)
     FtutterCatalogScreen(
         board = board,
         boards = boards,
@@ -190,7 +198,7 @@ internal fun FtutterCatalogPane(
         preferences = preferences,
         holder = catalogHolder,
         savePreference = savePreference,
-        editPreference = editPreference,
+        editPreferenceAnswering = editPreference,
         onBack = { screen = FtutterScreen.Boards },
         onSwitchBoard = { openCatalog(it) },
         onOpenSettings = { screen = FtutterScreen.Settings(current) },
@@ -209,14 +217,20 @@ internal fun FtutterCatalogPane(
                 // M63：原作は登録していない板のURLならその板を板一覧に足して開き、ふたばでないURLは知らせるだけ。
                 else -> when (val kind = ftutterOpenUrlBoard(url, boards)) {
                     null -> notice = "URLが対応していない形式です"
-                    else -> scope.launch {
-                        ftutterAddBoardForUrl(httpClient, kind, boards, stateStore) { latestBoardsState.value }
-                            .onFailure { notice = it.message }
-                            .onSuccess { board ->
-                                val threadId = ftutterThreadIdFromUrl(url)
-                                if (threadId == null) openCatalog(board)
-                                else openThread(board, FtutterThreadRef(board.id, threadId, title = ""), current)
-                            }
+                    else -> {
+                        // The board is added whatever comes next; it opens only while no later move was made.
+                        val move = appNavigation.moves.ask()
+                        scope.launch {
+                            ftutterAddBoardForUrl(httpClient, kind, boards, stateStore) { latestBoardsState.value }
+                                .onFailure { notice = it.message }
+                                .onSuccess { board ->
+                                    appNavigation.moves.showIfLatest(move) {
+                                        val threadId = ftutterThreadIdFromUrl(url)
+                                        if (threadId == null) openCatalog(board)
+                                        else openThread(board, FtutterThreadRef(board.id, threadId, title = ""), current)
+                                    }
+                                }
+                        }
                     }
                 }
             }
@@ -264,9 +278,41 @@ internal fun FtutterCatalogPane(
         ngRules = ngRules,
         onSaveNgRules = saveNgRules,
         onCreateThread = { postRequest = FtutterPostTarget.Create(board.id) to null },
-        onDelThread = { item -> sendThreadDel(board, item.id) }
+        onDelThread = { item -> sendThreadDel(board, item.id) },
+        pictureNg = pictureNg
     )
 
+}
+
+/**
+ * カタログの画像NG（拡張[on]の間だけ）と、その登録のダイアログ（ふたばー風のカタログと同じ部品。色はこのモードの物）。
+ */
+@Composable
+private fun rememberFtutterCatalogPictureNg(
+    board: BoardSummary,
+    boards: List<BoardSummary>,
+    on: Boolean,
+    rules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    services: com.valoser.futacha.shared.ui.futaber.FutaberMediaServices?,
+    repository: BoardRepository
+): FtutterCatalogPictureNg? {
+    val features = com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures(services, repository)
+    val sharedPreferencesFlow = services?.store?.preferences
+    val sharedPreferences by remember(sharedPreferencesFlow) {
+        sharedPreferencesFlow ?: kotlinx.coroutines.flow.flowOf(emptyMap<String, String>())
+    }.collectAsStateWithLifecycle(emptyMap())
+    val threshold = sharedPreferences[com.valoser.futacha.shared.ui.futaber.futaberImageNgThresholdKey]?.toIntOrNull()
+    var target by remember(board.id) { mutableStateOf<com.valoser.futacha.shared.ui.futaber.FutaberCatalogImageNgTarget?>(null) }
+    if (!on || services == null || features == null || board.isMockBoard()) return null
+    com.valoser.futacha.shared.ui.futaber.FutaberCatalogImageNgHost(target, features, boards, ftutterMediaPalette(LocalFtutterColors.current)) { target = null }
+    val scopeKey = remember(board) { com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey(board) }
+    return remember(board.url, scopeKey, rules, threshold, services) {
+        FtutterCatalogPictureNg.of(board.url, scopeKey, rules, threshold, services.httpClient, services.store) { item ->
+            val url = com.valoser.futacha.shared.ui.futaber.futaberCatalogImageUrl(item)
+            if (scopeKey != null && url != null) target = com.valoser.futacha.shared.ui.futaber.FutaberCatalogImageNgTarget(
+                scopeKey, url, "No.${item.id}", item.id, item.thumbnailUrl ?: url)
+        }
+    }
 }
 
 /**

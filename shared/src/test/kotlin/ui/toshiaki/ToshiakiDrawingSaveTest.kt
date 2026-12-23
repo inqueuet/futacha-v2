@@ -36,7 +36,7 @@ class ToshiakiDrawingSaveTest {
             }
             saveCompatDrawingToDraft(store, tracked, origin, drawing, 9)
             coroutineScope {
-                launchCompatDrawingCopy(this, tracked, SaveLocation.Path(root.resolve("copies").path), drawing, 9) { fail("copy failed") }
+                launchCompatDrawingCopy(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), tracked, SaveLocation.Path(root.resolve("copies").path), drawing, 9) { fail("copy failed") }
             }
             assertTrue(copyObserved)
             assertFalse(fs.exists(old))
@@ -77,7 +77,7 @@ class ToshiakiDrawingSaveTest {
             assertFalse(root.resolve("copies").exists())
             saveCompatDrawingToDraft(store, fs, origin, drawing, 10)
             coroutineScope {
-                launchCompatDrawingCopy(this, fs, SaveLocation.Path(root.resolve("copies").path), drawing, 10) { fail("copy failed") }
+                launchCompatDrawingCopy(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), fs, SaveLocation.Path(root.resolve("copies").path), drawing, 10) { fail("copy failed") }
             }
             assertEquals(1, root.resolve("copies").listFiles().orEmpty().size)
             assertContentEquals(drawing.bytes, fs.readBytes(checkNotNull(locator(store, origin))).getOrThrow())
@@ -89,6 +89,10 @@ class ToshiakiDrawingSaveTest {
             val cancelled = object : ClassicStore by store {
                 override suspend fun saveDraft(draft: ClassicReplyDraft): Unit = throw CancellationException("test cancellation")
                 override suspend fun saveBuildDraft(draft: ClassicBuildDraft): Unit = throw CancellationException("test cancellation")
+                override suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?): ClassicReplyDraft? =
+                    throw CancellationException("test cancellation")
+                override suspend fun editBuildDraft(boardKey: String, edit: (ClassicBuildDraft?) -> ClassicBuildDraft?): ClassicBuildDraft? =
+                    throw CancellationException("test cancellation")
             }
             assertFailsWith<CancellationException> {
                 saveCompatDrawingToDraft(cancelled, fs, origin, drawing, 9)
@@ -109,7 +113,7 @@ class ToshiakiDrawingSaveTest {
             saveCompatDrawingToDraft(store, failedCopy, origin, drawing, 9)
             var failed = false
             coroutineScope {
-                launchCompatDrawingCopy(this, failedCopy, SaveLocation.Path(root.resolve("copies").path), drawing, 9) { failed = true }
+                launchCompatDrawingCopy(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), failedCopy, SaveLocation.Path(root.resolve("copies").path), drawing, 9) { failed = true }
             }
             assertTrue(failed)
             assertContentEquals(drawing.bytes, fs.readBytes(checkNotNull(locator(store, origin))).getOrThrow())
@@ -134,7 +138,7 @@ class ToshiakiDrawingSaveTest {
             withTimeout(5_000) { saveCompatDrawingToDraft(store, delayed, origin, drawing, 9) }
             assertContentEquals(drawing.bytes, fs.readBytes(checkNotNull(locator(store, origin))).getOrThrow())
             coroutineScope {
-                val copy = checkNotNull(launchCompatDrawingCopy(this, delayed, SaveLocation.Path(root.resolve("copies").path),
+                val copy = checkNotNull(launchCompatDrawingCopy(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), delayed, SaveLocation.Path(root.resolve("copies").path),
                     drawing, 9) { fail("copy failed") })
                 withTimeout(5_000) { started.await() }
                 assertFalse(copy.isCompleted)
@@ -151,6 +155,14 @@ class ToshiakiDrawingSaveTest {
         }
         override suspend fun saveBuildDraft(draft: ClassicBuildDraft) {
             if (afterCommit) store.saveBuildDraft(draft)
+            throw IOException("test draft failure")
+        }
+        override suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?): ClassicReplyDraft? {
+            if (afterCommit) { val _ = store.editDraft(tabKey, edit) }
+            throw IOException("test draft failure")
+        }
+        override suspend fun editBuildDraft(boardKey: String, edit: (ClassicBuildDraft?) -> ClassicBuildDraft?): ClassicBuildDraft? {
+            if (afterCommit) { val _ = store.editBuildDraft(boardKey, edit) }
             throw IOException("test draft failure")
         }
     }

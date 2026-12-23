@@ -3,6 +3,8 @@
 // the interface; the runtime registers itself when CpuInferenceBackends first looks it up by name (AiOrtEntry).
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.detekt)
+    id("futacha.detekt")
     id("futacha.android.base")
 }
 

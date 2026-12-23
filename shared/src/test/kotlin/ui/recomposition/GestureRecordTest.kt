@@ -213,14 +213,14 @@ class GestureRecordTest {
             store.initialize(); store.importModernBoards(boards); appState.setBoards(boards); appState.setHistory(emptyList())
         }
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
                     ToshiakiApp(store = store, repository = repository, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }
-        }
+        }}
         compose.waitUntil(20_000) { compose.onAllNodesWithText(ScreenFixtures.board.url).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(ScreenFixtures.board.url).performClick()
         waitFor("compat-catalog-item-")
@@ -386,7 +386,7 @@ class GestureRecordTest {
         val boards = listOf(ScreenFixtures.board, ScreenFixtures.secondBoard)
         kotlinx.coroutines.runBlocking { appState.setBoards(boards); appState.setHistory(emptyList()) }
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             var preferences by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(mapOf("compat.ftutter.deleteKey" to "shot0001")) }
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 com.valoser.futacha.shared.ui.ftutter.FtutterApp(
@@ -408,8 +408,11 @@ class GestureRecordTest {
                         onArchiveReportEnqueued = null,
                         onArchiveReportEnabledChanged = {},
                         onRefreshHistory = {},
-                        savePreference = { key, value -> preferences = preferences + (key to value) },
-                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value) } },
+                        savePreference = { key, value, onAnswer -> preferences = preferences + (key to value); onAnswer(com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written) },
+                        editPreference = { key, edit, onAnswer ->
+                            onAnswer(edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged)
+                        },
+                        editPreferenceNow = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged },
                     ),
                     parts = com.valoser.futacha.shared.ui.ftutter.FtutterAppParts(
                         repository = repository,
@@ -421,7 +424,7 @@ class GestureRecordTest {
                     ),
                 )
             }
-        }
+        }}
         waitFor("ftutter-board-row")
         compose.onAllNodes(tagged("ftutter-board-row"), useUnmergedTree = true).onFirst().performClick()
         waitFor("ftutter-catalog-item")
@@ -456,7 +459,7 @@ class GestureRecordTest {
         }
         val loader = ScreenFixtures.imageLoader()
         var closed = false
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val boards by appState.boards.collectAsState(emptyList())
             val prefs by store.preferences.collectAsState(emptyMap())
             val ngRules by store.ngRules.collectAsState(emptyList())
@@ -468,7 +471,7 @@ class GestureRecordTest {
                     mediaServices = com.valoser.futacha.shared.ui.futaber.FutaberMediaServices(store, null, null, null), appVersion = "test"
                 )
             }
-        }
+        }}
         waitFor("futaber-catalog-item")
         compose.waitForIdle()
         out += "catalog loads before the pulls: ${catalogLoads.get()}"
@@ -514,14 +517,14 @@ class GestureRecordTest {
             store.initialize(); store.importModernBoards(boards); appState.setBoards(boards); appState.setHistory(emptyList())
         }
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
                     ToshiakiApp(store = store, repository = ScreenFixtures.repositoryWithImages, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }
-        }
+        }}
         compose.waitUntil(20_000) { compose.onAllNodesWithText(ScreenFixtures.board.url).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(ScreenFixtures.board.url).performClick()
         waitFor("compat-catalog-item-")

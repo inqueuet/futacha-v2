@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.audio
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -13,7 +14,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun SpeechNoticeHost(runtime: SpeechRuntime) {
-    val notice by runtime.notice.collectAsState()
+    val notice by runtime.notice.collectAsStateWithLifecycle()
     LaunchedEffect(notice) { notice?.let { shown -> delay(5000); runtime.clearNotice(shown) } }
     notice?.text?.let { message ->
         Popup(alignment = Alignment.BottomCenter) {

@@ -61,6 +61,32 @@ class FutabaHopInterceptorTest {
         assertEquals("ok", h.execute(get("$base/a")) { it.readBytesCapped(10).decodeToString() })
     }
 
+    /** A cookie save that fails closes the response it read the cookies from (it was saved before the response's try). */
+    @Test fun aCookieSaveThatFailsClosesTheResponse() {
+        serve { MockResponse.Builder().addHeader("Set-Cookie", "a=b; Path=/").body("ok").build() }
+        val closed = AtomicInteger()
+        val failingSave = object : CookieStore {
+            override suspend fun cookiesFor(url: String): List<StoredCookie> = emptyList()
+            override fun snapshotFor(url: String): List<StoredCookie> = emptyList()
+            override suspend fun save(requestUrl: String, setCookieHeaders: List<String>, transaction: Long?) =
+                throw IllegalStateException("the cookie file could not be written")
+        }
+        // After the hop interceptor: what it gets back records its close.
+        val recordsClose = okhttp3.Interceptor { chain ->
+            val response = chain.proceed(chain.request())
+            val body = response.body
+            response.newBuilder().body(object : okhttp3.ResponseBody() {
+                override fun contentType() = body.contentType()
+                override fun contentLength() = body.contentLength()
+                override fun source() = body.source()
+                override fun close() { closed.incrementAndGet(); body.close() }
+            }).build()
+        }
+        val h = OkHttpFutachaHttp(rootOkHttpBuilder().addInterceptor(FutabaHopInterceptor(failingSave)).addInterceptor(recordsClose).build())
+        assertFailsWith<IOException> { runBlocking { h.execute(get("$base/set")) { it.status } } }
+        assertEquals(1, closed.get(), "the response was closed once")
+    }
+
     @Test fun aHopOverTheRequestTimeoutFails() {
         serve { MockResponse.Builder().headersDelay(2, TimeUnit.SECONDS).body("late").build() }
         val h = http(FutabaHopInterceptor(null, defaultHopTimeoutMillis = 300, retryDelayMillis = { 1L }))
@@ -165,6 +191,27 @@ class FutabaHopInterceptorTest {
         assertTrue(finalUrl.endsWith("/b"))
         // One redirect, then the hop and its two retries: as before the wait moved to the caller.
         assertEquals(4, sends.get())
+    }
+
+    /** An OkHttp cancel does not interrupt the thread: the pause looks at the cancel, and frees the thread within moments. */
+    @Test fun aCancelDuringALongPauseFreesTheThreadAtOnce() {
+        val sends = AtomicInteger()
+        serve { sends.incrementAndGet(); MockResponse.Builder().code(503).build() }
+        val ok = rootOkHttpBuilder().addInterceptor(FutabaHopInterceptor(null, retryDelayMillis = { 61_000L })).build()
+        val call = ok.newCall(okhttp3.Request.Builder().url("$base/x").build())
+        val ended = java.util.concurrent.CompletableFuture<Throwable?>()
+        val thread = Thread { ended.complete(runCatching { call.execute().close() }.exceptionOrNull()) }.apply { start() }
+        val waitStarted = System.nanoTime()
+        while (sends.get() < 1 && System.nanoTime() - waitStarted < TimeUnit.SECONDS.toNanos(5)) Thread.sleep(10)
+        Thread.sleep(100)
+        val cancelledAt = System.nanoTime()
+        call.cancel()
+        val failure = ended.get(5, TimeUnit.SECONDS)
+        val tookMillis = (System.nanoTime() - cancelledAt) / 1_000_000L
+        thread.join(1_000)
+        assertTrue(failure is IOException, "the call fails as cancelled: $failure")
+        assertTrue(tookMillis < 1_000L, "the thread was freed $tookMillis ms after the cancel")
+        assertEquals(1, sends.get())
     }
 
     @Test fun okHttpUsedDirectlyStillRetriesAfterAPause() {

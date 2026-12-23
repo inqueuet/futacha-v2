@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.network.BoardsOfRows
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
 import com.valoser.futacha.shared.classic.classicImageNgDisplayTitle
 import com.valoser.futacha.shared.classic.classicThreadReferenceDisplayValue
@@ -48,14 +49,14 @@ internal fun futaberThreadNgScopeTitles(
     wanted: Set<String>? = null
 ): Map<String, String> {
     val titles = HashMap<String, String>()
-    val boardsById = boards.associateBy { it.id }
+    val boardsOfRows = BoardsOfRows(boards)
     boards.forEach { board -> futaberNgScopeKey(board)?.let { if (it !in titles) titles[it] = board.name } }
     fun allFound() = wanted != null && wanted.all { it in titles }
     if (allFound()) return titles
     // Each board's canonical address is worked out once, not once per history row.
     val threadUrlPrefix = HashMap<String, String?>()
     for (entry in history) {
-        val board = boardsById[entry.boardId] ?: continue
+        val board = boardsOfRows.of(entry) ?: continue
         val prefix = threadUrlPrefix.getOrPut(board.id) { com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(board.url) }
         val threadUrl = prefix?.takeIf { com.valoser.futacha.shared.site.isSiteThreadId(it, entry.threadId) }
             ?.let { com.valoser.futacha.shared.site.siteThreadUrlOnBoard(it, entry.threadId) }

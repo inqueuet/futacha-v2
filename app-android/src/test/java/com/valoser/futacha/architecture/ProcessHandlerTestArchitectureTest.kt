@@ -43,6 +43,28 @@ class ProcessHandlerTestArchitectureTest {
         assertEquals(emptyList<String>(), problems)
     }
 
+    private val firebaseImport = Regex("import com\\.google\\.firebase\\.FirebaseApp\\b")
+    private val deletes = Regex("\\.delete\\(\\)|::delete\\b")
+
+    /**
+     * No test deletes a Firebase app it started. Firebase's parts go on starting on their own threads; one that finds its
+     * app deleted fails there, and the failure lands on a later test (a coroutine test of another class was failed by it).
+     * `FirebaseApp.clearInstancesForTest()` forgets the apps without that.
+     */
+    private fun deletesAFirebaseApp(text: String): Boolean = firebaseImport.containsMatchIn(text) && deletes.containsMatchIn(
+        text.lines().filterNot { it.trimStart().startsWith("//") || it.trimStart().startsWith("*") }.joinToString("\n")
+    )
+
+    @Test fun noTestDeletesTheFirebaseAppItStarted() {
+        val files = roots.mapNotNull(::root).flatMap { dir -> dir.walk().filter { it.extension == "kt" }.toList() }
+            .filter { it.name != "ProcessHandlerTestArchitectureTest.kt" }
+        assertTrue("the test of the Firebase start is read", files.any { it.name == "FirebaseStartLockOrderTest.kt" })
+        assertEquals(emptyList<String>(), files.filter { deletesAFirebaseApp(it.readText()) }.map { it.name })
+        assertTrue(
+            deletesAFirebaseApp("import com.google.firebase.FirebaseApp\nfun a() { FirebaseApp.getApps(app).forEach { runCatching { it.delete() } } }")
+        )
+    }
+
     @Test fun theRuleFindsTheEarlierTest() {
         val earlier = """
             class SecretLogTest {

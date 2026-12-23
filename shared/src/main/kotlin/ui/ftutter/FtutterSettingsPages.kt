@@ -62,7 +62,7 @@ private val HIGH_RES_OPTIONS = listOf(0 to "低画質", 1 to "WiFi時に高画�
 
 @Composable
 internal fun FtutterDesignSettings(
-    preferences: Map<String, String>, save: (String, String) -> Unit, onBack: () -> Unit,
+    preferences: Map<String, String>, save: (String, String) -> Unit, saveTogether: (Map<String, String>) -> Unit, onBack: () -> Unit,
     onChooseFont: (() -> Unit)? = null, onOpenColors: () -> Unit = {}
 ) {
     val colors = LocalFtutterColors.current
@@ -103,7 +103,7 @@ internal fun FtutterDesignSettings(
             }
         }
         ftutterSection("プライバシーモード")
-        item { FtutterPrivacySetting(preferences, save) }
+        item { FtutterPrivacySetting(preferences, saveTogether) }
         ftutterSection("アニメーション")
         item { FtutterCheckSetting("スクロール時のアニメーションを無効化", FtutterKeys.DISABLE_STRETCH_ANIMATION, true, preferences, save) }
     }

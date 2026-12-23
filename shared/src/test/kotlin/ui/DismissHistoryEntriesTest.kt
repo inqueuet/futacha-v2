@@ -70,12 +70,12 @@ open class DismissHistoryEntriesTest {
             repository.addThreadToIndex(saved(1), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             repository.addThreadToIndex(saved(3), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
-            dismissHistoryEntries(
+            assertEquals(HistoryDeletion.Done, dismissHistoryEntries(
                 stateStore = store,
                 autoSavedThreadRepository = repository,
                 compatibilityStore = compat,
                 entries = listOf(entry(1), entry(2))
-            )
+            ))
 
             assertEquals(listOf("3"), store.history.first().map { it.threadId })
             // 他モードの履歴の行も消えるので、次の起動で共有の履歴へ戻らない（MainActivity・MainViewControllerの統合）。
@@ -96,7 +96,7 @@ open class DismissHistoryEntriesTest {
     fun nothingToDeleteWritesNothing() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())
         store.setHistory(listOf(entry(1)))
-        dismissHistoryEntries(stateStore = store, autoSavedThreadRepository = null, compatibilityStore = null, entries = emptyList())
+        assertEquals(HistoryDeletion.Done, dismissHistoryEntries(stateStore = store, autoSavedThreadRepository = null, compatibilityStore = null, entries = emptyList()))
         assertEquals(listOf("1"), store.history.first().map { it.threadId })
     }
 }

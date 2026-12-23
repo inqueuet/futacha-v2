@@ -154,7 +154,7 @@ class CompatPlatformAiScreenCommandTest {
     @Test
     fun laterConfirmationDoesNotReplaceTheOneOnScreen() {
         assertTrue(shouldShowCompatPlatformAiConfirmation(null))
-        assertFalse(shouldShowCompatPlatformAiConfirmation(readAloud))
+        assertFalse(shouldShowCompatPlatformAiConfirmation(com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest(readAloud, "", "")))
         assertNotNull(readAloud)
     }
 }

@@ -82,14 +82,15 @@ fun FutaberVideoPlayer(
     // Counts the person's actions on the controls; each one restarts the time the controls stay.
     var interactions by remember(videoUrl) { mutableIntStateOf(0) }
     // Playing, the controls hide by themselves; anything else keeps them.
-    LaunchedEffect(state, controlsVisible, interactions) {
-        if (state == VideoPlayerState.Ready && controlsVisible) {
+    // Keyed by that alone: a moment's wait for data does not start their time over.
+    LaunchedEffect(state.holdsControls, controlsVisible, interactions) {
+        if (!state.holdsControls && controlsVisible) {
             delay(FUTABER_VIDEO_CONTROLS_HIDE_MILLIS)
             controlsVisible = false
         }
     }
-    val buffering = state == VideoPlayerState.Buffering
-    val failed = state == VideoPlayerState.Error
+    val buffering = state.waitsForData
+    val failed = state.isFailed
     val showPanel = futaberVideoShowsPanel(state, controlsVisible)
     // The generation info of the video (the shared media features' prompt display, off by default): read only while
     // the page is the one on screen, as the shared viewer does.
@@ -111,7 +112,7 @@ fun FutaberVideoPlayer(
             isActive = active,
             onStateChanged = { next ->
                 state = next
-                if (next != VideoPlayerState.Error) error = null
+                if (!next.isFailed) error = null
             },
             onVideoSizeKnown = { width, height -> if (width > 0 && height > 0) videoSize = IntSize(width, height) },
             onPlaybackError = { error = it },
@@ -120,11 +121,11 @@ fun FutaberVideoPlayer(
             volume = volume,
             isMuted = muted
         )
-        if (buffering && !posterUrl.isNullOrBlank()) {
+        if (state.showsPoster && !posterUrl.isNullOrBlank()) {
             FutaberVideoPoster(posterUrl, Modifier.fillMaxSize())
         }
         PrivacyVideoOverlay()
-        if (state == VideoPlayerState.Ready && !controlsVisible) {
+        if (!state.holdsControls && !controlsVisible) {
             // The platform controls are hidden: a tap anywhere shows them again.
             Box(Modifier.fillMaxSize().pointerInput(videoUrl) { detectTapGestures { controlsVisible = true } })
         }
@@ -200,6 +201,6 @@ fun FutaberVideoPlayer(
     }
 }
 
-/** The panel stays while the video is anything but playing (loading, failed, ended); playing, it follows the controls. */
+/** The panel stays while nothing plays (loading, failed, ended); playing, also over a moment's wait for data, it follows the controls. */
 internal fun futaberVideoShowsPanel(state: VideoPlayerState, controlsVisible: Boolean): Boolean =
-    state != VideoPlayerState.Ready || controlsVisible
+    state.holdsControls || controlsVisible

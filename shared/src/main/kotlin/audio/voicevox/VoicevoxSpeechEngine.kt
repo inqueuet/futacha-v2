@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.audio.voicevox
 
+import com.valoser.futacha.shared.util.cleanUpBestEffort
 import com.valoser.futacha.shared.audio.*
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.Deferred
@@ -162,7 +163,7 @@ internal class VoicevoxSpeechEngine(
                         } finally {
                             if (!completed) {
                                 try { if (call.retainModel.value) output.interrupt() else output.stop() }
-                                finally { if (!call.retainModel.value) releaseResources() }
+                                finally { if (!call.retainModel.value) cleanUpBestEffort("the speech resources") { releaseResources() } }
                             }
                         }
                     }

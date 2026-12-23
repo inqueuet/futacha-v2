@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.lazy.uniqueKeyedItems
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.height
@@ -57,6 +59,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import com.valoser.futacha.shared.util.movedByKey
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import com.valoser.futacha.shared.util.fieldEdit
 
 /**
  * The board list shown behind the pushed-aside screen (V14). The round 「編集」 at the lower left switches it to futaber's
@@ -86,7 +89,7 @@ internal fun FutaberBoardDrawer(
      * Stores the order a drag left (the ids of the boards as shown) in one write; null moves the board one step at a
      * time as before (one write per row passed; audit B4).
      */
-    onReorderBoards: ((List<String>) -> Unit)? = null,
+    onReorderBoards: ((List<String>, onNotSaved: () -> Unit) -> Unit)? = null,
     /** Opens あいもげのイベントカレンダー (a row under the boards); null = not offered. */
     onOpenAimogeCalendar: (() -> Unit)? = null,
     /** Opens まとめカタログ (a row under the boards); null = not offered. */
@@ -194,7 +197,7 @@ private fun FutaberDrawerBoardList(
     onAskDelete: (BoardSummary) -> Unit,
     onTogglePin: ((BoardSummary) -> Unit)?,
     modifier: Modifier,
-    onReorderBoards: ((List<String>) -> Unit)? = null,
+    onReorderBoards: ((List<String>, onNotSaved: () -> Unit) -> Unit)? = null,
     onOpenAimogeCalendar: (() -> Unit)? = null,
     onOpenMix: (() -> Unit)? = null
 ) {
@@ -214,7 +217,8 @@ private fun FutaberDrawerBoardList(
         val from = dragFrom
         dragId = null
         if (board == null || to < 0 || to == from) return
-        if (onReorderBoards != null) onReorderBoards(order.map(BoardSummary::id))
+        // Not saved: the stored order shows again (the dragged order stayed as if saved).
+        if (onReorderBoards != null) onReorderBoards(order.map(BoardSummary::id)) { order = shownBoards }
         else repeat(kotlin.math.abs(to - from)) { onMoveBoard(board, to < from) }
     }
     // The edit row below keeps the bottom inset; the list only avoids a side navigation bar (L28: both took the
@@ -227,8 +231,8 @@ private fun FutaberDrawerBoardList(
             .testTag("futaber-board-list"),
         verticalArrangement = if (boardsFromBottom) androidx.compose.foundation.layout.Arrangement.Bottom else androidx.compose.foundation.layout.Arrangement.Top
     ) {
-        itemsIndexed(order, key = { _, item -> item.id }) { index, item ->
-          ReorderableItem(reorderState, key = item.id, enabled = editing) { _ ->
+        uniqueKeyedItems(order, key = { item -> item.id }) { index, rowKey, item ->
+          ReorderableItem(reorderState, key = rowKey, enabled = editing) { _ ->
             FutaberDrawerBoardRow(
                 item = item,
                 selected = item.id == selectedBoardId,
@@ -416,7 +420,7 @@ internal fun FutaberAddBoardAlert(existing: List<BoardSummary>, onAddBoard: (nam
     FutaberAlert(
         title = "板の追加",
         message = reason,
-        field = FutaberAlertField(url, { url = futaberSafeTake(it, 300); reason = null }, tag = "futaber-add-board-url", keyboardType = KeyboardType.Uri),
+        field = FutaberAlertField(url, { url = fieldEdit(url, it, 300); reason = null }, tag = "futaber-add-board-url", keyboardType = KeyboardType.Uri),
         buttons = listOf(
             FutaberAlertButton("add-board-cancel", "キャンセル", FutaberAlertStyle.Cancel, tag = "futaber-add-board-cancel") { onDismiss() },
             FutaberAlertButton("add-board-ok", "OK", tag = "futaber-add-board-submit") {
@@ -466,7 +470,7 @@ private fun FutaberBulkAddAlert(onBulkAdd: suspend () -> Result<Int>, onDismiss:
             FutaberAlertButton("bulk-submit", if (loading) "取得中…" else "一括追加", enabled = !loading, tag = "futaber-add-board-bulk-submit") {
                 loading = true
                 error = null
-                scope.launch {
+                scope.launchAlwaysCleaning(cleanUp = { loading = false }) {
                     val result = onBulkAdd()
                     loading = false
                     result.onSuccess { added ->
@@ -503,7 +507,7 @@ private fun FutaberRenameBoardAlert(board: BoardSummary, onDismiss: () -> Unit, 
     FutaberAlert(
         title = "板の名前を変更",
         message = futaberBoardAddress(board.url),
-        field = FutaberAlertField(name, { name = futaberSafeTake(it, FUTABER_BOARD_NAME_MAX_CHARS) }, placeholder = "名前", tag = "futaber-rename-board-name"),
+        field = FutaberAlertField(name, { name = fieldEdit(name, it, FUTABER_BOARD_NAME_MAX_CHARS) }, placeholder = "名前", tag = "futaber-rename-board-name"),
         buttons = listOf(
             FutaberAlertButton("rename-cancel", "キャンセル", FutaberAlertStyle.Cancel) { onDismiss() },
             FutaberAlertButton("rename-submit", "変更", enabled = canSubmit, tag = "futaber-rename-board-submit") {

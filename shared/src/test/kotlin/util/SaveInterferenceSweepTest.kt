@@ -44,15 +44,15 @@ class SaveInterferenceSweepTest {
     @Test
     fun aReplacedFileWithAnEarlierOne() = runBlocking {
         for (location in locations) {
-            val runs = sweepNameTaking(
+            sweepNameTaking(
+                // In a folder of the app's the file is swapped in one step and takes no free name.
+                takesAName = location is SaveLocation.TreeUri,
                 setup = { fs -> fs.writeBytes(location, "d/kept.zip", old).getOrThrow() },
                 action = { fs -> fs.writeByteStreamReplacing(location, "d/kept.zip") { it.write(new) }.getOrThrow() },
                 check = { fs, before, good, taken ->
                     assertTheirsKeptAndNothingLost(fs.snapshot(), before, good, taken, fs.theirs, leftoverAllowed = ::ourTemp)
                 },
             )
-            // In a folder of the app's the file is swapped in one step and takes no free name.
-            if (location is SaveLocation.TreeUri) assertTrue(runs > 0, "another app took a name in some run")
         }
     }
 
@@ -139,7 +139,8 @@ class SaveInterferenceSweepTest {
     @Test
     fun toshiakisSettingsBackup() = runBlocking {
         for (location in locations) {
-            val _ = sweepNameTaking(
+            sweepNameTaking(
+                takesAName = location is SaveLocation.TreeUri,
                 setup = { fs -> fs.writeString(location, "futaba_settings.txt", "old backup").getOrThrow() },
                 action = { fs ->
                     com.valoser.futacha.shared.ui.toshiaki.toshiakiWriteBackupFile(fs, location, "futaba_settings.txt", "new backup")
@@ -160,7 +161,7 @@ class SaveInterferenceSweepTest {
             val board = com.valoser.futacha.shared.model.BoardSummary("may27", "test", "", "https://may.2chan.net/27/", "")
             suspend fun FaultyFileSystem.saveThread(id: String, now: Long) {
                 val ref = com.valoser.futacha.shared.ui.futaber.FutaberThreadRef("may27", id, "Thread $id", "", 1)
-                val post = com.valoser.futacha.shared.model.Post(id, 0, null, null, "test", null, "hello $now", null, null)
+                val post = com.valoser.futacha.shared.model.Post(id, 0, null, null, "test", null, "hello", null, null)
                 com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary(this, fake.http)
                     .save(board, ref, com.valoser.futacha.shared.model.ThreadPage(id, null, null, null, listOf(post)), false, now)
                     .getOrThrow()
@@ -377,5 +378,67 @@ class SaveInterferenceSweepTest {
             assertEquals(new.toList(), disk.readBytes(location, path).getOrNull()?.toList(), "$what in $location after the recovery")
         }
         assertTrue(raced >= 3, "the recovery went through its list while a save ended ($raced times)")
+    }
+
+    private val tree = SaveLocation.TreeUri("content://tree/x")
+
+    /** One run of a replace of `d/kept.zip` holding [old], disturbed by [faults]; the files after the next start. */
+    private suspend fun replaceDisturbed(faults: FaultyFileSystem.() -> Unit): Pair<FaultyFileSystem, Result<String>?> {
+        val fs = FaultyFileSystem()
+        fs.writeBytes(tree, "d/kept.zip", old).getOrThrow()
+        fs.resetCounting()
+        fs.faults()
+        var result: Result<String>? = null
+        runUntilDeath { result = fs.writeByteStreamReplacing(tree, "d/kept.zip") { it.write(new) } }
+        return fs to result
+    }
+
+    /**
+     * Another app writes the file being replaced, at every step of the replace, in every shape an edit can take; alone,
+     * and then with a failure or a kill at every later step. Its content stays, under the usual name or beside, unless
+     * it was there before the replace first looked (it is then what the person asked to replace), or it came in the one
+     * step between the last look and the removal, which a chosen folder cannot close. A save told as done has its new
+     * file somewhere, unless the edit came once that file had the name. A replace that took minutes
+     * removed whatever was under the name at its end.
+     */
+    @Test
+    fun anEditOfTheFileBeingReplacedIsKeptAtEveryStepButTheRemovalItself() = kotlinx.coroutines.test.runTest {
+        val path = FaultyFileSystem().anotherAppMakes(tree, "d/kept.zip", old)
+        val reference = replaceDisturbed { }.first
+        val steps = reference.log.toList()
+        val firstRead = steps.indexOfFirst { "readBytes" in it && it.endsWith(path) } + 1
+        assertTrue(firstRead > 0, "the replace never read the file it replaces: $steps")
+        // From here on the new file has its name, and an edit of it is another app's edit of the saved file.
+        val named = steps.indexOfLast { it.endsWith("-> d/kept.zip") } + 1
+        assertTrue(named > firstRead, "the new file never took the name: $steps")
+        val edits = listOf(ByteArray(7) { 9 }, ByteArray(old.size) { 9 }, ByteArray(new.size) { 9 }, new.copyOf(3), old.copyOf(3))
+        val open = sortedSetOf<Int>()
+        var kept = 0
+        var withASecond = 0
+        for (n in 1..steps.size) for (edit in edits) {
+            val seconds = listOf<Pair<String, Int>?>(null) + (n..steps.size + 2).flatMap { m -> listOf("fails" to m, "dies" to m) }
+            for (second in seconds) {
+                val (fs, result) = replaceDisturbed {
+                    editAt = n
+                    editPath = path
+                    editTo = edit
+                    if (second?.first == "fails") failAt = second.second
+                    if (second?.first == "dies") dieAt = second.second
+                }
+                // The kill or the failure came first.
+                if (!fs.edited) continue
+                if (fs.dead) fs.restart() else fs.resetCounting()
+                fs.finishInterruptedWrites()
+                val after = fs.snapshot()
+                val where = "written by another app before step $n (${steps[n - 1]}), ${edit.size} bytes, then $second"
+                val there = after.values.any { it == edit.toList() }
+                if (result?.isSuccess == true && n <= named) assertTrue(after.values.any { it == new.toList() }, "$where: told as saved: ${after.keys}")
+                if (there) { kept++; if (second != null) withASecond++; continue }
+                if (n <= firstRead) continue
+                open += n
+            }
+        }
+        assertEquals(listOf("deleteRecursively $path"), open.map { steps[it - 1].substringAfter(' ') }, "the steps at which an edit is lost")
+        assertTrue(kept > edits.size * 5 && withASecond > 0, "$kept kept, $withASecond with a second fault")
     }
 }

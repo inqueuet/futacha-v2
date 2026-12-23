@@ -141,7 +141,9 @@ class AndroidThreadSaveForegroundService : Service() {
         sessionWatchJob = null
         releaseLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // With the latest start id, as stopIfIdle: a save asked just now (its start still queued) keeps the service, and
+        // its start calls startForeground. A bare stopSelf ended it under that start, and Android then ended the app.
+        val _ = stopSelfResult(lastStartId)
         if (interrupted > 0) {
             notifySaveInterrupted()
         }
@@ -344,7 +346,15 @@ class AndroidThreadSaveForegroundService : Service() {
         private const val TAG = "ThreadSaveService"
         private const val THREAD_SAVE_TIMEOUT_REASON = "スレ保存が端末の実行時間制限に達したため中断しました"
 
-        fun notifySaveDone(context: Context) {
+        /** The words of the note a save leaves: 「完了」 only for one that saved everything. */
+        internal fun endedNoteWords(end: ProtectedSaveEnd): Pair<String, String> = when (end) {
+            ProtectedSaveEnd.SAVED -> "スレ保存完了" to "保存が完了しました"
+            ProtectedSaveEnd.PARTLY -> "スレ保存完了（一部を除く）" to "保存できなかった物があります。アプリで確認してください"
+            ProtectedSaveEnd.NOT_SAVED -> "スレを保存できませんでした" to "アプリで確認してください"
+        }
+
+        internal fun notifySaveEnded(context: Context, end: ProtectedSaveEnd) {
+            val (title, text) = endedNoteWords(end)
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "スレ保存", NotificationManager.IMPORTANCE_LOW).apply {
@@ -354,13 +364,16 @@ class AndroidThreadSaveForegroundService : Service() {
             val answer = AppNotifications.of(context).post(
                 NOTIFICATION_ID_DONE,
                 Notification.Builder(context, CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle("スレ保存完了")
-                    .setContentText("保存が完了しました")
+                    .setSmallIcon(
+                        if (end == ProtectedSaveEnd.NOT_SAVED) android.R.drawable.stat_notify_error
+                        else android.R.drawable.stat_sys_download_done
+                    )
+                    .setContentTitle(title)
+                    .setContentText(text)
                     .setAutoCancel(true)
                     .build()
             )
-            // A completion note the system refuses has nothing left to tell: the save itself is done.
+            // A note the system refuses has nothing left to do: the save has ended, and the app says how when it is opened.
             if (answer is NotificationPost.Refused) Logger.w(TAG, "The done notification could not be posted: ${answer.kind}")
         }
     }

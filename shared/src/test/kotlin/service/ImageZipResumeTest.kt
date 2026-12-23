@@ -48,7 +48,7 @@ class ImageZipResumeTest {
         val client = serving(requests) { name -> if (name == "m3.jpg") release.await(10, TimeUnit.SECONDS) }
         val service = ImageZipSaveService(client.http, fileSystem)
         val job = launch(Dispatchers.IO) {
-            service.save(mediaUrls = urls, boardId = "b", threadId = threadId, baseDirectory = "manual")
+            service.save(mediaUrls = urls, boardId = "b", threadId = threadId, baseDirectory = "manual", whenWritten = {})
         }
         val manifest = "$ZIP_RESUME_DIRECTORY/b_${threadId}_media/manifest.json"
         val expected = if (failM1) 2 else 3
@@ -67,7 +67,7 @@ class ImageZipResumeTest {
 
         val requests = Collections.synchronizedList(mutableListOf<String>())
         val client = serving(requests)
-        val saved = ImageZipSaveService(client.http, fileSystem).save(mediaUrls = urls, boardId = "b", threadId = "10", baseDirectory = "manual").getOrThrow()
+        val saved = ImageZipSaveService(client.http, fileSystem).save(mediaUrls = urls, boardId = "b", threadId = "10", baseDirectory = "manual", whenWritten = {}).getOrThrow()
         client.close()
 
         assertEquals(6, saved.savedItems)
@@ -75,7 +75,7 @@ class ImageZipResumeTest {
         // The same archive as a save from the start.
         val fresh = InMemoryFileSystem()
         val freshClient = serving(mutableListOf())
-        val reference = ImageZipSaveService(freshClient.http, fresh).save(mediaUrls = urls, boardId = "b", threadId = "10", baseDirectory = "manual").getOrThrow()
+        val reference = ImageZipSaveService(freshClient.http, fresh).save(mediaUrls = urls, boardId = "b", threadId = "10", baseDirectory = "manual", whenWritten = {}).getOrThrow()
         freshClient.close()
         assertEquals(zipEntries(fresh.readBytes("manual/${reference.fileName}").getOrThrow()),
             zipEntries(fileSystem.readBytes("manual/${saved.fileName}").getOrThrow()))
@@ -97,11 +97,11 @@ class ImageZipResumeTest {
         val requests = Collections.synchronizedList(mutableListOf<String>())
         val client = serving(requests)
         val service = ImageZipSaveService(client.http, fileSystem)
-        val first = service.save(mediaUrls = urls, boardId = "b", threadId = "crc", baseDirectory = "manual")
+        val first = service.save(mediaUrls = urls, boardId = "b", threadId = "crc", baseDirectory = "manual", whenWritten = {})
         assertTrue(first.isFailure, "the changed file must not be archived")
         assertTrue(!fileSystem.exists("$folder/$kept"))
 
-        val second = service.save(mediaUrls = urls, boardId = "b", threadId = "crc", baseDirectory = "manual").getOrThrow()
+        val second = service.save(mediaUrls = urls, boardId = "b", threadId = "crc", baseDirectory = "manual", whenWritten = {}).getOrThrow()
         client.close()
         assertEquals(urls.size, second.savedItems)
         assertEquals(urls.map { it.substringAfterLast('/') to it.substringAfterLast('/') },
@@ -125,7 +125,7 @@ class ImageZipResumeTest {
         val requests = Collections.synchronizedList(mutableListOf<String>())
         val client = serving(requests)
         val result = ImageZipSaveService(client.http, fileSystem)
-            .save(mediaUrls = urls, boardId = "b", threadId = "full", baseDirectory = "manual").getOrThrow()
+            .save(mediaUrls = urls, boardId = "b", threadId = "full", baseDirectory = "manual", whenWritten = {}).getOrThrow()
         client.close()
         assertEquals(urls.size, result.savedItems)
         assertEquals(0, result.failedItems)
@@ -156,7 +156,7 @@ class ImageZipResumeTest {
         cutOff(fileSystem, "11")
         val requests = Collections.synchronizedList(mutableListOf<String>())
         val client = serving(requests)
-        val saved = ImageZipSaveService(client.http, fileSystem).save(mediaUrls = urls.dropLast(1), boardId = "b", threadId = "11", baseDirectory = "manual").getOrThrow()
+        val saved = ImageZipSaveService(client.http, fileSystem).save(mediaUrls = urls.dropLast(1), boardId = "b", threadId = "11", baseDirectory = "manual", whenWritten = {}).getOrThrow()
         client.close()
         assertEquals(5, saved.savedItems)
         assertEquals((0 until 5).map { "m$it.jpg" }.toSet(), requests.toSet())
@@ -167,7 +167,7 @@ class ImageZipResumeTest {
         cutOff(fileSystem, "12", failM1 = true)
         val requests = Collections.synchronizedList(mutableListOf<String>())
         val client = serving(requests)
-        val saved = ImageZipSaveService(client.http, fileSystem).save(mediaUrls = urls, boardId = "b", threadId = "12", baseDirectory = "manual").getOrThrow()
+        val saved = ImageZipSaveService(client.http, fileSystem).save(mediaUrls = urls, boardId = "b", threadId = "12", baseDirectory = "manual", whenWritten = {}).getOrThrow()
         client.close()
         assertEquals(6, saved.savedItems)
         assertTrue("m1.jpg" in requests)

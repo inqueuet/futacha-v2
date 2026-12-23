@@ -20,7 +20,7 @@ import com.valoser.futacha.shared.ui.toshiaki.toCompatUserMessage
 import com.valoser.futacha.shared.ui.ftutter.FTUTTER_SOUDANE_FAILED
 import com.valoser.futacha.shared.ui.ftutter.FtutterDeleteKeySync
 import com.valoser.futacha.shared.ui.ftutter.ftutterDeleteKeySync
-import com.valoser.futacha.shared.ui.ftutter.ftutterNormalizeDeleteKey
+import com.valoser.futacha.shared.ui.ftutter.ftutterDeleteKeyEdit
 import com.valoser.futacha.shared.ui.ftutter.ftutterRemoteSuccessNotice
 import com.valoser.futacha.shared.ui.ftutter.ftutterSaidaneCounted
 import com.valoser.futacha.shared.ui.futaber.futaberCameraMenu
@@ -44,18 +44,19 @@ class FutabaPostingGoldenTest {
         }
     }
 
-    /** J7: ふたったー風's own cut. The other two `take(8)` (AppStatePreferenceOperationsSupport.setLastUsedDeleteKey,
-     *  AppStatePersistenceSupport defaults) sit behind the store and are not called here. */
+    /** ふたったー風's delete key: eight letters and digits; any other edit is refused whole, neither cut nor filtered. */
     @Test
-    fun deleteKeyIsCutToEightAlnum() {
-        assertEquals("abcd1234", ftutterNormalizeDeleteKey("ab-cd1234XYZ"))
+    fun deleteKeyIsEightAlnumAndALongerOneIsRefused() {
+        assertEquals("", ftutterDeleteKeyEdit("", "ab-cd123").value)
+        assertEquals("abcd1234", ftutterDeleteKeyEdit("", "abcd1234").value)
+        assertEquals("", ftutterDeleteKeyEdit("", "abcd1234XYZ").value)
     }
 
     @Test
     fun ftutterDeleteKeySyncResults() {
-        assertEquals(FtutterDeleteKeySync("GEN", "GEN"), ftutterDeleteKeySync(null, null, null) { "GEN" })
+        assertEquals(FtutterDeleteKeySync("GEN", "GEN"), ftutterDeleteKeySync(null, "", null) { "GEN" })
         assertEquals(FtutterDeleteKeySync(own = "s"), ftutterDeleteKeySync(null, "s", null) { "G" })
-        assertEquals(FtutterDeleteKeySync(shared = "o"), ftutterDeleteKeySync("o", null, null) { "G" })
+        assertEquals(FtutterDeleteKeySync(shared = "o"), ftutterDeleteKeySync("o", "", null) { "G" })
         assertEquals(FtutterDeleteKeySync(own = "s"), ftutterDeleteKeySync("o", "s", null) { "G" })
         assertEquals(FtutterDeleteKeySync(own = "s"), ftutterDeleteKeySync("o", "s", "o") { "G" })
         assertEquals(FtutterDeleteKeySync(shared = "o"), ftutterDeleteKeySync("o", "s", "s") { "G" })

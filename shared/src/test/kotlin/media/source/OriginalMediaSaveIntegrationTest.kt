@@ -18,6 +18,7 @@ import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.service.*
 import com.valoser.futacha.shared.service.withMediaSaveSource
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -25,9 +26,12 @@ import okio.FileSystem
 import okio.IOException
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 /** Real disk originals + public save APIs; runs on JVM, Android host and iOS Native. */
 class OriginalMediaSaveIntegrationTest {
+    @get:Rule val never = NeverCalled()
+
     private val url = "https://may.2chan.net/b/src/original.jpg"
     private val request get() = OriginalMediaRequest(url)
 
@@ -66,13 +70,13 @@ class OriginalMediaSaveIntegrationTest {
             client.http.bindOriginalMediaSource(session)
         }
         suspend fun single() = SingleMediaSaveService(client.http, output)
-            .saveMedia(url, "b", "123", baseDirectory = "single").getOrThrow()
+            .saveMedia(url, "b", "123", baseDirectory = "single", whenWritten = {}).getOrThrow()
         suspend fun thread(base: String = "thread") = ThreadSaveService(client.http, output).saveThread(
             threadId = "123", boardId = "b", boardName = "may/b",
             boardUrl = "https://may.2chan.net/b/", title = "test", expiresAtLabel = null,
             posts = listOf(Post("123", author = null, subject = null, timestamp = "", messageHtml = "",
                 imageUrl = url, thumbnailUrl = null)),
-            baseDirectory = base, rawHtmlOptions = RawHtmlSaveOptions(enable = false), writeMetadata = true
+            isTruncated = false, baseDirectory = base, rawHtmlOptions = RawHtmlSaveOptions(enable = false), writeMetadata = true
         ).getOrThrow()
         suspend fun close() {
             withTimeout(5_000) { session.closeAndAwait() }
@@ -98,7 +102,7 @@ class OriginalMediaSaveIntegrationTest {
                 assertEquals(SaveStatus.COMPLETED, saved.status)
                 assertContentEquals(f.payload, f.output.readBytes("$base/${saved.storageId}/b/src/original.jpg").getOrThrow())
             }
-            val zip = ImageZipSaveService(f.client.http, f.output).save(listOf(url), "b", "123", baseDirectory = "zip").getOrThrow()
+            val zip = ImageZipSaveService(f.client.http, f.output).save(listOf(url), "b", "123", baseDirectory = "zip", whenWritten = {}).getOrThrow()
             assertEquals(1, zip.savedItems)
             val archive = f.output.readBytes("zip/${zip.fileName}").getOrThrow()
             // ZIP local header: the entry follows the UTF-8 filename as RFC 1951 stored
@@ -132,7 +136,7 @@ class OriginalMediaSaveIntegrationTest {
                     assertEquals(SaveStatus.COMPLETED, saved.status)
                     assertContentEquals(bytes, f.output.readBytes("$base/${saved.storageId}/b/videos/video.mp4").getOrThrow())
                 }
-                val zip = ImageZipSaveService(f.client.http, f.output).save(listOf(videoUrl), "b", "123", baseDirectory = "zip").getOrThrow()
+                val zip = ImageZipSaveService(f.client.http, f.output).save(listOf(videoUrl), "b", "123", baseDirectory = "zip", whenWritten = {}).getOrThrow()
                 assertEquals(1, zip.savedItems)
                 player.complete().use { assertContentEquals(bytes, it.readAt(0, bytes.size)) }
                 assertEquals(1, f.calls.value, "Video save must join playback instead of opening its URL again")
@@ -183,6 +187,47 @@ class OriginalMediaSaveIntegrationTest {
         }
     }
 
+    /**
+     * The image cache cleared while a save fetches its original: every form of save ends as a failure (or counts one),
+     * never as a cancel, which every screen takes for the person's own and tells nothing about.
+     */
+    @Test fun clearingTheCacheWhileASaveFetchesIsAFailureInEveryFormOfSaveNeverACancel() = runBlocking {
+        val forms = listOf<Pair<String, suspend (Fixture) -> Any?>>(
+            "single" to { f ->
+                SingleMediaSaveService(f.client.http, f.output).saveMedia(url, "b", "123", baseDirectory = "s", whenWritten = {})
+                    .also { assertIs<OriginalMediaInvalidated>(it.exceptionOrNull()?.cause, "single tells the clear") }.exceptionOrNull()
+            },
+            "zip" to { f ->
+                ImageZipSaveService(f.client.http, f.output).save(listOf(url), "b", "123", baseDirectory = "z", whenWritten = {})
+                    .also { assertTrue(it.isFailure, "zip") }.exceptionOrNull()
+            },
+            "thread" to { f -> assertEquals(1, f.thread().incompleteMediaCount, "the thread counts the one file"); null },
+        )
+        for ((name, save) in forms) {
+            val asked = CompletableDeferred<Unit>()
+            using(Fixture(beforeResponse = { asked.complete(Unit); awaitCancellation() })) { f ->
+                val saving = async { runCatching { save(f) } }
+                asked.await()
+                f.session.clear()
+                val told = withTimeout(5_000) { saving.await() }
+                assertTrue(told.exceptionOrNull() !is CancellationException, "$name ended as a cancel: ${told.exceptionOrNull()}")
+                assertTrue(told.getOrThrow() !is CancellationException, "$name answered a cancel: ${told.getOrNull()}")
+            }
+        }
+    }
+
+    /** A cancel of the save itself stays a cancel. */
+    @Test fun cancellingASaveThatFetchesIsStillACancel() = runBlocking {
+        val asked = CompletableDeferred<Unit>()
+        using(Fixture(beforeResponse = { asked.complete(Unit); awaitCancellation() })) { f ->
+            var told: Throwable? = null
+            val saving = launch { try { f.single() } catch (failure: Throwable) { told = failure; throw failure } }
+            asked.await()
+            saving.cancelAndJoin()
+            assertIs<CancellationException>(told)
+        }
+    }
+
     @Test fun cancellingCopyCleansPartialOutputAndRetainsDisplay() = runBlocking {
         using(Fixture(payload = ByteArray(700_000) { it.toByte() })) { f ->
             f.session.acquire(request).use { display ->
@@ -228,7 +273,7 @@ class OriginalMediaSaveIntegrationTest {
                 }
                 assertFailsWith<CancellationException> {
                     SingleMediaSaveService(f.client.http, partialOutput).saveMedia(url, "b", "123", baseDirectory = "cancel",
-                        onProgress = { _, _ -> throw CancellationException("cancel copy") }).getOrThrow()
+                        onProgress = { _, _ -> throw CancellationException("cancel copy") }, whenWritten = {}).getOrThrow()
                 }
                 val written = assertNotNull(partialPath, "the copy wrote its bytes somewhere")
                 val left = partialBase?.let { f.output.exists(it, written) } ?: f.output.exists(written)
@@ -253,7 +298,7 @@ class OriginalMediaSaveIntegrationTest {
             val parses = MutableStateFlow(0)
             val prompts = PromptMediaSource(f.session, gate) { parses.update { it + 1 }; error("must not parse") }
             try {
-                SingleMediaSaveService(f.client.http, f.output, prompts).saveMedia(url, "b", "123").getOrThrow()
+                SingleMediaSaveService(f.client.http, f.output, prompts).saveMedia(url, "b", "123", whenWritten = {}).getOrThrow()
                 assertEquals(0, parses.value)
                 assertEquals(1, f.calls.value)
             } finally { prompts.close() }
@@ -288,7 +333,7 @@ class OriginalMediaSaveIntegrationTest {
     @Test fun copyFailureReleasesLeaseWithoutFallbackOrDownload() = runBlocking {
         using { f ->
             var fallbackNetwork = 0
-            val unusedClient = FakeHttp(HttpStack.OkHttp) { fallbackNetwork++; error("unexpected fallback") }
+            val unusedClient = FakeHttp(HttpStack.OkHttp) { fallbackNetwork++; never("unexpected fallback") }
             try {
                 assertFailsWith<com.valoser.futacha.shared.service.OriginalMediaSaveFailure> {
                     withMediaSaveSource(unusedClient.http, f.output, url, f.session) { source ->
@@ -323,11 +368,11 @@ class OriginalMediaSaveIntegrationTest {
             val service = SingleMediaSaveService(f.client.http, f.output, rejectSource)
             for (source in listOf("https://may.2chan.net/b/thumb/a.jpg", "https://example.test/src/a.mp4",
                 "https://example.test/src/a.jpg")) {
-                val saved = service.saveMedia(source, "b", "123")
+                val saved = service.saveMedia(source, "b", "123", whenWritten = {})
                 assertTrue(saved.isSuccess, "$source: ${saved.exceptionOrNull()}")
             }
             f.output.writeBytes("/local/original.jpg", f.payload).getOrThrow()
-            assertTrue(service.saveMedia("/local/original.jpg", "b", "123").isSuccess)
+            assertTrue(service.saveMedia("/local/original.jpg", "b", "123", whenWritten = {}).isSuccess)
             assertEquals(3, f.calls.value)
         }
     }

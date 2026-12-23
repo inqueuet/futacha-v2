@@ -1,9 +1,13 @@
 package com.valoser.futacha.shared.billing
 
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.junit.Rule
 
 class SupportPurchaseFlowSelectionTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun purchaseTaggedWithTheOpenFlowIsSelected() {
         assertEquals(FlowPurchaseMatch.Ours(1), matchFlowPurchase(listOf("earlier", "open", null), flowToken = "open"))
@@ -49,7 +53,7 @@ class SupportPurchaseFlowSelectionTest {
         assertEquals(1, asked)
         assertEquals(SUPPORT_PURCHASE_RESULT_WAIT_MILLIS, testScheduler.currentTime)
         // An answer in time is the answer, and nothing else is asked.
-        val answered = waitForFlowResult(SUPPORT_PURCHASE_RESULT_WAIT_MILLIS, onNoAnswer = { error("not asked") }) {
+        val answered = waitForFlowResult(SUPPORT_PURCHASE_RESULT_WAIT_MILLIS, onNoAnswer = { never("not asked") }) {
             kotlinx.coroutines.delay(1_000)
             SupportPurchaseResult.Success
         }

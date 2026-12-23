@@ -122,10 +122,12 @@ internal fun buildThreadAttachmentActionTarget(
     )
 }
 
+@com.valoser.futacha.shared.util.OffMainOnly
 internal suspend fun buildMediaPreviewEntries(posts: List<Post>): List<MediaPreviewEntry> {
     return buildMediaPreviewCollection(posts).entries
 }
 
+@com.valoser.futacha.shared.util.OffMainOnly
 internal suspend fun buildMediaPreviewCollection(posts: List<Post>): MediaPreviewCollection {
     val entries = ArrayList<MediaPreviewEntry>()
     posts.forEachIndexed { index, post ->
@@ -152,7 +154,9 @@ internal suspend fun buildMediaPreviewCollection(posts: List<Post>): MediaPrevie
  */
 internal suspend fun buildStableMediaPreviewCollection(
     currentPosts: () -> List<Post>,
-    buildCollection: suspend (List<Post>) -> MediaPreviewCollection = ::buildMediaPreviewCollection
+    buildCollection: suspend (List<Post>) -> MediaPreviewCollection = { posts ->
+        kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { buildMediaPreviewCollection(posts) }
+    }
 ): StableMediaPreviewCollection {
     repeat(THREAD_MEDIA_PREVIEW_MAX_STABILITY_ATTEMPTS) { attempt ->
         coroutineContext.ensureActive()

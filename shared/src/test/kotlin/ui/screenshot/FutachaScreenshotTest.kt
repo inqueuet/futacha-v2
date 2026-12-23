@@ -41,14 +41,14 @@ class FutachaScreenshotTest {
             appState.setHistory(emptyList())
         }
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FutachaApp(
                     stateStore = appState, boardList = boards, history = emptyList(),
                     sharedRepository = if (images) ScreenFixtures.repositoryWithImages else ScreenFixtures.repository
                 )
             }
-        }
+        }}
         waitForText(ScreenFixtures.board.name)
     }
 

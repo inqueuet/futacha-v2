@@ -59,7 +59,7 @@ class HistoryArchiveOtherSavedCopyTest {
         store.setHistory(listOf(historyEntry()))
         var cleared = false
 
-        val message = exportAllFutachaHistoryArchiveThenClear(store, fs, listOf(autoSaved, imported), "1.0") {
+        val message = exportAllFutachaHistoryArchiveThenClear(store, fs, com.valoser.futacha.shared.ui.HistoryArchiveSources.of(autoSaved, null, imported), "1.0") {
             cleared = true
             true
         }
@@ -68,6 +68,33 @@ class HistoryArchiveOtherSavedCopyTest {
         assertTrue(message.endsWith("1件のスレは別の場所にも保存されていて、そちらはアーカイブに入っていないため、履歴は削除していません"), message)
         assertEquals(1, store.history.first().size)
         assertTrue(fs.exists("imported_threads/img__123_payload/metadata.json"))
+    }
+
+    /** Every mode's export takes the imported threads too: its clear purges them, and they were the one copy left. */
+    @Test fun anExportOfEachModeHoldsTheImportedThreads() = runBlocking {
+        val modes = mapOf<String, suspend (AppStateStore, InMemoryFileSystem, SavedThreadRepository) -> Unit>(
+            "ふたばー風" to { store, fs, imported ->
+                kotlinx.coroutines.coroutineScope {
+                    com.valoser.futacha.shared.ui.futaber.FutaberHistoryController(
+                        com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), store
+                    ).also { it.fileSystem = fs; it.importedHistoryRepository = imported }.exportAll()
+                }
+            },
+            "ふたちゃ" to { store, fs, imported ->
+                val _ = com.valoser.futacha.shared.ui.exportAllFutachaHistoryArchive(
+                    store, fs, com.valoser.futacha.shared.ui.HistoryArchiveSources.of(null, null, imported), "1.0"
+                )
+            }
+        )
+        modes.forEach { (mode, export) ->
+            val fs = InMemoryFileSystem()
+            val imported = seed(fs, "imported_threads", withImage = true)
+            val store = AppStateStore(FakePlatformStateStorage())
+            store.setHistory(listOf(historyEntry()))
+            export(store, fs, imported)
+            val pick = com.valoser.futacha.shared.ui.loadLatestFutachaHistoryArchivePreview(store, fs)
+            assertEquals(com.valoser.futacha.shared.model.HistoryArchivePayloadStatus.FULL, pick?.entries?.single()?.payloadStatus, mode)
+        }
     }
 
     private suspend fun seed(fs: InMemoryFileSystem, base: String, withImage: Boolean): SavedThreadRepository {

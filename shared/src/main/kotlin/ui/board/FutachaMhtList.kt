@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtEntry
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtOpened
 import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtDetail
+import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtImportedNotice
 import com.valoser.futacha.shared.ui.futaber.mht.futaberMhtSummary
 import com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtThumbnailUri
 import com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtPickerLauncher
@@ -65,21 +68,27 @@ internal fun FutachaMhtSection(
      */
     keepMediaForTab: Boolean = false
 ) {
+    // Opening a file ends with the screen; taking one in and deleting one end whatever screen is up, and say so.
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var entries by remember(library) { mutableStateOf<List<FutaberMhtEntry>>(emptyList()) }
     var tick by remember(library) { mutableIntStateOf(0) }
     var busy by remember(library) { mutableStateOf<String?>(null) }
-    var message by remember(library) { mutableStateOf<String?>(null) }
+    val shownMessage = com.valoser.futacha.shared.ui.rememberScreenMessage(library)
+    var message by shownMessage.state
     var deleteTarget by remember(library) { mutableStateOf<FutaberMhtEntry?>(null) }
     val share = rememberCompatShareLauncher()
     val picker = rememberFutaberMhtPickerLauncher(
         onSelected = { picked ->
-            if (busy == null) scope.launch {
+            // The mark is set before the launch (a second pick before it started ran a second import) and goes however
+            // the import ends.
+            if (busy == null) {
                 busy = "取り込んでいます…"
-                library.import(picked.bytes, picked.fileName, Clock.System.now().toEpochMilliseconds())
-                    .onSuccess { message = "MHTファイルを追加しました"; tick += 1 }
-                    .onFailure { message = it.message ?: "MHTファイルを取り込めませんでした" }
-                busy = null
+                lastingWork.launchAlwaysCleaning(cleanUp = { busy = null }) {
+                    library.import(picked.bytes, picked.fileName, Clock.System.now().toEpochMilliseconds())
+                        .onSuccess { shownMessage.tell(futaberMhtImportedNotice(it)); tick += 1 }
+                        .onFailure { shownMessage.tell(it.message ?: "MHTファイルを取り込めませんでした") }
+                }
             }
         },
         onError = { message = it }
@@ -89,8 +98,11 @@ internal fun FutachaMhtSection(
             library.list()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            emptyList()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            // Not "no files": what was listed stays, and the failure is told.
+            com.valoser.futacha.shared.util.Logger.w("FutachaMhtList", "The MHT files could not be listed: ${failure::class.simpleName}")
+            message = "MHTファイルの一覧を読み込めませんでした"
+            entries
         }
     }
 
@@ -121,16 +133,15 @@ internal fun FutachaMhtSection(
             if (entries.isNotEmpty()) {
                 HorizontalDivider()
                 LazyColumn(Modifier.heightIn(max = 240.dp).testTag("futacha-mht-list")) {
-                    items(entries, key = { it.fileName }) { entry ->
+                    uniqueItems(entries, key = { it.fileName }) { entry ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .clickable(enabled = busy == null, onClickLabel = "MHTファイルを開く") {
                                     busy = "開いています…"
-                                    scope.launch {
+                                    scope.launchAlwaysCleaning(cleanUp = { busy = null }) {
                                         library.open(entry, keepForTab = keepMediaForTab)
                                             .onSuccess { onOpened(it) }
                                             .onFailure { message = it.message ?: "MHTファイルを開けませんでした" }
-                                        busy = null
                                     }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -139,9 +150,9 @@ internal fun FutachaMhtSection(
                         ) {
                             Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small)) {
                                 CatalogPreviewImage(
-                                    thumbnailUrl = rememberFutaberMhtThumbnailUri(entry),
+                                    thumbnailUrl = rememberFutaberMhtThumbnailUri(entry, library::thumbnail),
                                     fullImageUrl = null,
-                                    targetSizePx = 150,
+                                    targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(48.dp),
                                     contentDescription = "",
                                     modifier = Modifier.size(48.dp),
                                     fallbackTint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -178,8 +189,8 @@ internal fun FutachaMhtSection(
                 TextButton(
                     onClick = {
                         deleteTarget = null
-                        scope.launch {
-                            library.delete(entry).onFailure { message = it.message ?: "削除できませんでした" }
+                        lastingWork.launch {
+                            library.delete(entry).onFailure { shownMessage.tell(it.message ?: "削除できませんでした") }
                             tick += 1
                         }
                     },

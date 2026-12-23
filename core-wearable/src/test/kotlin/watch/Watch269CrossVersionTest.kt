@@ -133,7 +133,7 @@ class Watch269CrossVersionTest {
         val alert = fitWatchAlertWithinPayload(
             WatchAlert(1_700_000_002_000L, List(60) { WatchAlertMatch("$it", "may-b", "may/b".repeat(10), "https://may.2chan.net/b/", "スレ".repeat(80), it) }),
             8 * 1024
-        ) { json.encodeToString(WatchAlert.serializer(), it).encodeToByteArray().size }!!.copy(totalMatches = 60)
+        ) { json.encodeToString(WatchAlert.serializer(), it).encodeToByteArray().size }!!.copy(totalMatches = 60, madeOrder = WatchReadAloudOrder(7_000L, 41L, 9L))
         val oldAlert = json.decodeFromString(Old269Alert.serializer(), json.encodeToString(WatchAlert.serializer(), alert))
         assertEquals(alert.matches.map { it.threadId }, oldAlert.matches.map { it.threadId })
 

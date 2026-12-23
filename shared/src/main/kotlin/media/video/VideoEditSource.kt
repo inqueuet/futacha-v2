@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.media.video
 
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.media.video.model.VideoFrameIndex
@@ -47,6 +48,9 @@ internal class VideoEditSource private constructor(
     private val mutex = Mutex()
     private val closed = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    /** The work folder (the copy and what an export makes), where a kept edit writes its session (VideoEditSession). */
+    internal val workDirectory: String get() = directory
+
     fun checkActive() {
         check(!closed.value && gate.isCurrent(permit)) { "動画編集は無効になりました" }
     }
@@ -83,8 +87,60 @@ internal class VideoEditSource private constructor(
         Unit
     }
 
+    /**
+     * The screen goes without the person closing the edit (the activity is made again): lets go of the file after its
+     * readers, and leaves a kept edit's folder for the next screen. One that was never kept goes, as nothing names it.
+     */
+    suspend fun letGo() {
+        val kept = runSuspendCatchingPreservingCancellation { VideoEditSession.isKept(fileSystem, directory) }.getOrElse { failure ->
+            Logger.w("VideoEditSource", "Whether the edit is kept is not known; its folder stays for its days: ${failure.message}")
+            true
+        }
+        if (!kept) return close()
+        withContext(NonCancellable) { mutex.withLock { closed.value = true } }
+    }
+
     companion object {
-        /** The caller opens the selected device resource once, and closes it in finally/use. */
+        /**
+         * The source of a kept edit (VideoEditSession) brought back after the process ended: the copy in [directory] is
+         * the one an earlier [import] made, checked again for its container. Closed as an imported one is.
+         */
+        internal suspend fun resume(
+            fileSystem: FileSystem,
+            directory: String,
+            fileName: String,
+            displayName: String,
+            gate: MediaFeatureGate,
+            permit: MediaFeaturePermit,
+        ): VideoEditSource = withContext(AppDispatchers.io) {
+            require(permit.feature == MediaFeature.VIDEO_EDITOR)
+            check(gate.isCurrent(permit)) { "動画編集は無効になりました" }
+            require(fileName.matches(Regex("input\\.(mp4|webm)"))) { "Not an imported copy" }
+            val path = "$directory/$fileName"
+            // Only the first 12 bytes are read (the container's mark) and the size is asked: the copy can be 1 GB.
+            val size = fileSystem.getFileSize(path)
+            require(size in 12..VIDEO_EDIT_MAX_BYTES) { "動画ファイルが空か壊れています" }
+            val header = fileSystem.readByteStream(path) { input ->
+                val bytes = ByteArray(12)
+                var offset = 0
+                while (offset < bytes.size) {
+                    val count = input.read(bytes, offset, bytes.size - offset)
+                    require(count > 0) { "動画ファイルが空か壊れています" }
+                    offset += count
+                }
+                bytes
+            }.getOrThrow()
+            val container = editableVideoContainer(header)
+            VideoEditSource(fileSystem.resolveAbsolutePath(path), displayName.cutText(255), size,
+                container, directory, fileSystem, gate, permit)
+        }
+
+        /**
+         * The caller opens the selected device resource once, and closes it in finally/use. [expectedBytes] is the size
+         * its provider told, or null when it told none: a copy that ends before it was cut off and is not a video to
+         * edit, even where its beginning can be played. A longer one is taken (a size told may be an estimate or that
+         * of an earlier state); how it is read is checked when it is opened.
+         */
         suspend fun import(
             fileSystem: FileSystem,
             cacheDirectory: String,
@@ -92,6 +148,7 @@ internal class VideoEditSource private constructor(
             reader: FileReadSource,
             gate: MediaFeatureGate,
             permit: MediaFeaturePermit,
+            expectedBytes: Long?,
             maxBytes: Long = VIDEO_EDIT_MAX_BYTES,
             onProgress: (Long) -> Unit = {}
         ): VideoEditSource {
@@ -135,6 +192,7 @@ internal class VideoEditSource private constructor(
                                 total += count
                                 onProgress(total)
                             }
+                            check(expectedBytes == null || total >= expectedBytes) { VIDEO_CUT_SHORT_MESSAGE }
                         }.getOrThrow()
                         currentCoroutineContext().ensureActive(); validate()
                         VideoEditSource(fileSystem.resolveAbsolutePath(path), displayName.cutText(255), total,
@@ -150,12 +208,14 @@ internal class VideoEditSource private constructor(
                 }
             } catch (failure: Throwable) {
                 // withContext can cancel while handing an already-created resource back to the caller.
-                try { transferred?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                cleanUpAfter(failure) { transferred?.close() }
                 throw failure
             }
         }
     }
 }
+
+internal const val VIDEO_CUT_SHORT_MESSAGE = "動画を途中までしか読み込めませんでした。もう一度選んでください"
 
 /** Presentation order, upright dimensions and audio presence are inspected without prompt parsing. */
 internal data class VideoEditInfo(

@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.watch.encodeWatchTitlesHiddenPayload
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.CapabilityInfo
@@ -10,6 +11,7 @@ import com.valoser.futacha.shared.watch.WATCH_UPDATED_AT_KEY
 import com.valoser.futacha.shared.watch.WatchAlert
 import com.valoser.futacha.shared.watch.WatchPhoneStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
+import com.valoser.futacha.shared.watch.WatchReadAloudOrder
 import com.valoser.futacha.shared.watch.WatchReadAloudStatusUpdate
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import kotlinx.coroutines.currentCoroutineContext
@@ -150,7 +152,30 @@ internal class WatchReadAloudSequenceSource(val sessionId: Long) {
     private val counter = AtomicLong(0L)
 
     fun next(): Long = counter.incrementAndGet()
+
+    /** The last number given out (0 before the first). */
+    fun current(): Long = counter.get()
 }
+
+/**
+ * This phone process's place among the phone's processes, with no clock anyone sets: the boot count, then the process's
+ * start on the clock since boot (milliseconds, 40 bits: 34 years). 0 when either is unknown: the watch then orders
+ * this process's updates as before. A phone reset restarts the boot count; pairing the watch with it again resets the
+ * watch, so the watch starts with no order to compare against.
+ */
+internal fun watchSessionOrder(bootCount: Int, processStartElapsedMillis: Long): Long =
+    if (bootCount < 0 || bootCount >= (1 shl 22) || processStartElapsedMillis < 0L) 0L
+    else (bootCount.toLong() shl 40) or (processStartElapsedMillis and ((1L shl 40) - 1))
+
+/**
+ * The read-aloud order a snapshot's statuses are at least as new as: read before the statuses are read, so the statuses
+ * are never older than the order says. Null before the first update (nothing to lay over it) or without a place.
+ */
+internal fun watchReadAloudOrderNow(
+    sessionOrder: Long,
+    sequenceSource: WatchReadAloudSequenceSource = watchReadAloudSequenceSource
+): WatchReadAloudOrder? = sequenceSource.current().takeIf { it > 0L && sessionOrder > 0L }
+    ?.let { WatchReadAloudOrder(sessionOrder, sequenceSource.sessionId, it) }
 
 internal val watchReadAloudSequenceSource = WatchReadAloudSequenceSource(
     sessionId = ThreadLocalRandom.current().nextLong(1L, Long.MAX_VALUE)
@@ -159,12 +184,14 @@ internal val watchReadAloudSequenceSource = WatchReadAloudSequenceSource(
 internal fun buildWatchReadAloudStatusUpdate(
     status: WatchReadAloudStatus?,
     nowMillis: Long,
+    sessionOrder: Long,
     sequenceSource: WatchReadAloudSequenceSource = watchReadAloudSequenceSource
 ): WatchReadAloudStatusUpdate = WatchReadAloudStatusUpdate(
     status = status,
     updatedAtMillis = nowMillis,
     sessionId = sequenceSource.sessionId,
-    sequence = sequenceSource.next()
+    sequence = sequenceSource.next(),
+    sessionOrder = sessionOrder,
 )
 
 /**
@@ -177,8 +204,26 @@ internal val watchSnapshotSequenceSource = WatchReadAloudSequenceSource(
 )
 
 internal fun WatchSnapshot.withWatchSendOrder(
+    sessionOrder: Long,
     sequenceSource: WatchReadAloudSequenceSource = watchSnapshotSequenceSource
-): WatchSnapshot = copy(sessionId = sequenceSource.sessionId, sequence = sequenceSource.next())
+): WatchSnapshot = copy(sessionId = sequenceSource.sessionId, sequence = sequenceSource.next(), sessionOrder = sessionOrder)
+
+/**
+ * Where this phone stands among its snapshots now ([WatchSnapshot.madeOrder]), for the lock word: read after the lock
+ * was set, so every snapshot numbered after it was built with the lock set (its titles are left out when it is sent) or
+ * after the lock was taken off. Null without a place for this process ([watchSessionOrder] 0).
+ */
+internal fun watchSnapshotOrderNow(
+    sessionOrder: Long,
+    sequenceSource: WatchReadAloudSequenceSource = watchSnapshotSequenceSource
+): WatchReadAloudOrder? = if (sessionOrder > 0L) WatchReadAloudOrder(sessionOrder, sequenceSource.sessionId, sequenceSource.current()) else null
+
+/**
+ * The lock word for one watch: the ordered form only to a watch that declared it reads it ([readsOrdered]); an older one
+ * drops it and would keep its titles, so it gets the decimal form.
+ */
+internal fun watchTitlesHiddenPayloadFor(phoneMillis: Long, order: WatchReadAloudOrder?, readsOrdered: Boolean): ByteArray =
+    encodeWatchTitlesHiddenPayload(phoneMillis, order.takeIf { readsOrdered })
 
 /** The largest watch alert message this phone sends; the watch drops a bigger one (its listener has the same cap). */
 internal const val WATCH_ALERT_PAYLOAD_MAX_BYTES = 8 * 1024
@@ -232,3 +277,38 @@ internal fun v2WatchNodeIdsWithin(lookup: Task<CapabilityInfo>, timeoutMillis: L
     runCatching {
         Tasks.await(lookup, timeoutMillis, TimeUnit.MILLISECONDS).nodes.mapTo(mutableSetOf()) { it.id }
     }.getOrNull()
+
+/**
+ * The reachable watches as the lookup answered: [Known] (perhaps none) or [Unknown] (the lookup failed or ran out of
+ * time). A failed lookup is not "no watch": a tell that must reach every watch (the titles hidden under the app lock)
+ * counted it as taken by all, and was never tried again.
+ */
+internal sealed interface WatchNodes<out T> {
+    data class Known<T>(val all: List<T>) : WatchNodes<T>
+    data object Unknown : WatchNodes<Nothing>
+}
+
+/** [WatchNodes] from a lookup's answer, null when it failed or ran out of time. */
+internal fun <T> watchNodesFrom(found: Collection<T>?): WatchNodes<T> =
+    if (found == null) WatchNodes.Unknown else WatchNodes.Known(found.toList())
+
+/** The nearby watches, or every one when none is nearby: for what one watch at hand is enough for (an alert, a reply). */
+internal fun <T> List<T>.nearbyOrAll(isNearby: (T) -> Boolean): List<T> = filter(isNearby).ifEmpty { this }
+
+/**
+ * Sends to every reachable watch, nearby or not (one reached through the cloud shows what it was sent too), and answers
+ * whether every one took it: false while the watches are [WatchNodes.Unknown], so the caller tries again. [stillWanted]
+ * is read before each send (true at once when no longer wanted: nothing is left to tell).
+ */
+internal suspend fun <T> tellEveryWatch(nodes: WatchNodes<T>, stillWanted: () -> Boolean, send: suspend (T) -> Boolean): Boolean =
+    when (nodes) {
+        WatchNodes.Unknown -> false
+        is WatchNodes.Known -> {
+            var all = true
+            for (node in nodes.all) {
+                if (!stillWanted()) return true
+                if (!send(node)) all = false
+            }
+            all
+        }
+    }

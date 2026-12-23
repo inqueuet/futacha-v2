@@ -9,6 +9,7 @@ import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.stateDescription
+import kotlin.math.roundToInt
 
 /**
  * The separate fallback request is only useful for a distinct thumbnail.
@@ -19,7 +20,7 @@ internal fun toshiakiViewerThumbnailFallbackUrl(thumbnailUrl: String?, mediaUrl:
     thumbnailUrl?.takeIf { it.isNotBlank() && it != mediaUrl }
 
 internal fun toshiakiViewerZoomStateDescription(transform: ToshiakiViewerTransform): String =
-    "拡大率 ${(transform.scale * 100f).toInt()}% " +
+    "拡大率 ${(transform.scale * 100f).roundToInt()}% " +
         "位置 ${transform.translation.x.toInt()},${transform.translation.y.toInt()}"
 
 /**

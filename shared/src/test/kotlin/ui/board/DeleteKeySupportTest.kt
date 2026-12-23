@@ -7,9 +7,10 @@ import kotlin.test.assertTrue
 
 class DeleteKeySupportTest {
     @Test
-    fun sanitizeStoredDeleteKey_trimsAndClampsLength() {
-        assertEquals("abc123", sanitizeStoredDeleteKey("  abc123  "))
-        assertEquals("12345678", sanitizeStoredDeleteKey(" 1234567890 "))
+    fun aRememberedDeleteKeyIsTrimmedAndALongerOneIsRefusedNeverCut() {
+        assertEquals("abc123", storableDeleteKey("  abc123  "))
+        assertEquals("12345678", storableDeleteKey(" 12345678 "))
+        assertEquals(null, storableDeleteKey(" 1234567890 "))
     }
 
     @Test

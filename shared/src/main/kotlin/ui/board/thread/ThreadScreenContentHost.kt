@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.board.thread
 import com.valoser.futacha.shared.util.withLockWithin
 import com.valoser.futacha.shared.util.Waited
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -24,6 +25,7 @@ import com.valoser.futacha.shared.ai.openAiSummaryText
 import com.valoser.futacha.shared.ai.normalizeThreadSummary
 import com.valoser.futacha.shared.ai.ModerationPostContext
 import com.valoser.futacha.shared.ai.isFallbackThreadSummary
+import com.valoser.futacha.shared.classic.WithheldFromAi
 import com.valoser.futacha.shared.model.ThreadDisplayMode
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
@@ -37,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.lazy.LazyListState
+import com.valoser.futacha.shared.ui.SameInstance
 import com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.OpenAiLimitNotice
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
@@ -73,6 +76,8 @@ internal data class ThreadScreenContentHostBindings(
     val lazyListState: LazyListState,
     val searchScrollRequest: ThreadPostScrollRequest? = null,
     val onDisplayedPostsChanged: (ThreadDisplayedPostsLayout) -> Unit = {},
+    /** Told here what the rules and the pictures hide, for the reading voice. */
+    val hiding: FutachaThreadHiding,
     val newPostIds: Set<String> = emptySet(),
     val saidaneOverrides: Map<String, String>,
     val selfPostIdentifierSet: Set<String>,
@@ -128,19 +133,22 @@ internal fun ThreadScreenContentHost(
                 shouldShowThreadSummary = shouldShowThreadSummary,
                 shouldApplyAiPostFilter = shouldApplyAiPostFilter
             )
-            val postsFingerprint by produceState(
-                initialValue = buildLightweightThreadPostListFingerprint(state.page.posts),
-                key1 = state.page.posts,
-                key2 = shouldComputeFullPostFingerprint
+            // With the posts it was made from: until the one of a new page is there, nothing filtered by it is of that page.
+            val fingerprintInput = SameInstance(state.page.posts) to shouldComputeFullPostFingerprint
+            val fingerprint by produceState(
+                initialValue = (SameInstance(state.page.posts) to false) to buildLightweightThreadPostListFingerprint(state.page.posts),
+                key1 = fingerprintInput
             ) {
-                value = if (shouldComputeFullPostFingerprint) {
+                val made = if (shouldComputeFullPostFingerprint) {
                     withContext(AppDispatchers.parsing) {
                         buildThreadPostListFingerprintCancellable(state.page.posts)
                     }
                 } else {
                     buildLightweightThreadPostListFingerprint(state.page.posts)
                 }
+                value = fingerprintInput to made
             }
+            val postsFingerprint = fingerprint.second
             val filterCacheKey = remember(
                 postsFingerprint,
                 hasNgFilters,
@@ -224,10 +232,14 @@ internal fun ThreadScreenContentHost(
                     previous = lastFilteredPage.page
                 ).also { if (it != null) lastFilteredPage.page = it }
             }
+            val hiding = bindings.hiding
+            FutachaThreadPicturesEffect(hiding, state.page)
+            val phashHidden = hiding.pictures?.hidden.orEmpty()
             // Null until the filters have looked at the page once: the screen waits (below) instead of showing it.
-            val projectedPage = normallyFilteredPage?.let {
-                rememberFutachaFilteredThreadPage(state.page, it, bindings.ngHeaders, bindings.ngWords, bindings.postTextCache)
+            val projection = normallyFilteredPage?.let {
+                rememberFutachaFilteredThreadPage(state.page, it, bindings.ngHeaders, bindings.ngWords, bindings.postTextCache, phashHidden)
             }
+            val projectedPage = projection?.page
             val hideDeletedRows = LocalFutachaSharedFeatures.current?.value("thread", "threadAdminDeleteShow") == "HIDE"
             fun ThreadPage.withoutHiddenDeletedRows(): ThreadPage =
                 if (hideDeletedRows) copy(posts = posts.filterNot { it.isDeleted || it.isIsolated }) else this
@@ -235,21 +247,46 @@ internal fun ThreadScreenContentHost(
             // What NG hides (with the hidden deleted rows), for the attachment list, the viewer and the summary. While a
             // filter of the sheet narrows the list, the same rules run on the page NG alone filtered, so a post NG comes to
             // hide meanwhile leaves the attachments too. Before, the last set was kept while the sheet narrowed the list.
-            val ngOnlyNormalPage = remember(state.page, filterOutcome, filterCacheKey, filtersActive, hasThreadFilters) {
-                if (hasThreadFilters) resolveNgOnlyThreadPage(state.page, filterOutcome, filterCacheKey, filtersActive) else null
+            val ngOnlyNormalPage = remember(state.page, filterOutcome, filterCacheKey, filtersActive) {
+                resolveNgOnlyThreadPage(state.page, filterOutcome, filterCacheKey, filtersActive)
             }
-            val ngOnlyProjected = if (hasThreadFilters) {
+            val ngOnlyProjection = if (hasThreadFilters) {
                 ngOnlyNormalPage?.let {
-                    rememberFutachaFilteredThreadPage(state.page, it, bindings.ngHeaders, bindings.ngWords, bindings.postTextCache)
+                    rememberFutachaFilteredThreadPage(state.page, it, bindings.ngHeaders, bindings.ngWords, bindings.postTextCache, phashHidden)
                 }
             } else {
                 null
             }
-            val ngBasis = if (hasThreadFilters) ngOnlyProjected?.withoutHiddenDeletedRows() else filteredPage
+            val ngBasis = if (hasThreadFilters) ngOnlyProjection?.page?.withoutHiddenDeletedRows() else filteredPage
             val lastNgHidden = remember { ThreadNgHiddenHolder() }
             val ngHidden = remember(state.page, ngBasis) { lastNgHidden.hiddenIn(state.page, ngBasis) }
             val ngHiddenPostIds = ngHidden.ids
             val currentNgHiddenPostIds by rememberUpdatedState(ngHiddenPostIds)
+            // Whether the rules looked at this very page with the rules of now: a list that is still the earlier one (it
+            // stays on the screen meanwhile) says nothing about what may be read aloud or given to an AI.
+            val filterCurrent = !filtersActive || (fingerprint.first == fingerprintInput && filterOutcome?.key == filterCacheKey)
+            val ngProjection = if (hasThreadFilters) ngOnlyProjection else projection
+            val hiddenNow = ngHiddenPostIds.takeIf { ngHidden.known && filterCurrent && ngProjection?.current == true }
+            SideEffect { hiding.hiddenIds = hiddenNow }
+            // An extraction may list the very posts NG hides; the AI goes by what NG hides all the same.
+            val extracting = LocalFutachaThreadProjection.current?.extraction != null
+            val aiProjection = if (extracting) {
+                ngOnlyNormalPage?.let {
+                    rememberFutachaFilteredThreadPage(state.page, it, bindings.ngHeaders, bindings.ngWords, bindings.postTextCache,
+                        phashHidden, extracting = false)
+                }
+            } else {
+                null
+            }
+            val aiHiddenIds = if (!extracting) hiddenNow else remember(state.page, aiProjection?.page, aiProjection?.current, filterCurrent, hideDeletedRows) {
+                aiProjection?.page?.takeIf { filterCurrent && aiProjection.current }?.withoutHiddenDeletedRows()?.let { left ->
+                    val leftIds = left.posts.mapTo(HashSet()) { it.id }
+                    state.page.posts.mapNotNullTo(HashSet()) { post -> post.id.takeUnless { it in leftIds } }
+                }
+            }
+            val withheld = remember(aiHiddenIds, hiding.pictures, hiding.pictureInput) {
+                WithheldFromAi.of(aiHiddenIds, hiding.pictures, hiding.pictureInput, chain = false)
+            }
             if (filteredPage == null) {
                 // Shared NG is still being applied; never show posts it will hide.
                 ThreadLoading(modifier = modifier.fillMaxSize())
@@ -280,9 +317,9 @@ internal fun ThreadScreenContentHost(
             val threadPostModerationCache = remember { linkedMapOf<ThreadPostModerationCacheKey, PostModerationResult>() }
             val aiSourcePosts = remember(state.page) { resolveThreadAiSourcePosts(state.page) }
             // The summary reads what the screen shows: no post NG, the shared rules or the hidden deleted rows hide, and
-            // hidden text marked (an outside AI gets nothing the person does not see). Null until the rules saw the page.
-            val summarySourcePosts = remember(aiSourcePosts, ngHidden) {
-                if (!ngHidden.known) null else resolveThreadSummarySourcePosts(aiSourcePosts, ngHidden.ids)
+            // hidden text marked (an outside AI gets nothing the person does not see). Null until the rules and the pictures are judged.
+            val summarySourcePosts = remember(aiSourcePosts, withheld.summary) {
+                withheld.summary?.let { com.valoser.futacha.shared.ai.ShownPosts.of(aiSourcePosts, it) }
             }
             // Every post's body is stripped to build this and its key; nothing reads them while AI filtering is off. Made off
             // the main thread (re-audit M21: on every refresh both were made in composition).
@@ -373,12 +410,12 @@ internal fun ThreadScreenContentHost(
                 val summaryInput = ThreadSummaryInput(
                     threadId = state.page.threadId,
                     title = bindings.aiThreadTitle,
-                    posts = summarySourcePosts ?: return@produceState,
+                    shown = summarySourcePosts ?: return@produceState,
                     sourceKey = "${bindings.aiSourceBoard}/${state.page.threadId}",
                     isTruncated = state.page.isTruncated
                 )
                 val summaryResult = runThreadAiInferenceWithTimeout(
-                    timeoutMillis = if (aiService.externalSummary) 300_000L else THREAD_AI_SUMMARY_UI_TIMEOUT_MS,
+                    timeoutMillis = if (aiService.externalSummary) com.valoser.futacha.shared.ai.EXTERNAL_THREAD_SUMMARY_TIMEOUT_MS else THREAD_AI_SUMMARY_UI_TIMEOUT_MS,
                     aiInferenceMutex = aiInferenceMutex,
                     aiService = aiService
                 ) {
@@ -414,6 +451,7 @@ internal fun ThreadScreenContentHost(
                 ModerationRetryBudget()
             }
             // The viewport is not a key: the worker follows it, so scrolling never cancels a sent batch.
+            val latestWithheld by rememberUpdatedState(withheld.moderation)
             val aiPostModerationUiState by produceState(
                 initialValue = AiPostModerationUiState(isEnabled = shouldApplyAiPostFilter),
                 key1 = shouldApplyAiPostFilter,
@@ -477,7 +515,7 @@ internal fun ThreadScreenContentHost(
                 }
                 publish(isRunning = false)
                 runViewportModeration(
-                    viewport = snapshotFlow { nearbyModerationIds.value },
+                    viewport = snapshotFlow { com.valoser.futacha.shared.ui.toshiaki.readableNearbyIds(nearbyModerationIds.value, latestWithheld) },
                     startDelayMillis = if (external) 0L else THREAD_AI_POST_MODERATION_START_DELAY_MS,
                     batchDelayMillis = if (external) 0L else THREAD_AI_POST_MODERATION_BATCH_DELAY_MS,
                     retryDelayMillis = if (external && !hybrid) 0L else THREAD_AI_POST_MODERATION_START_DELAY_MS,
@@ -490,16 +528,18 @@ internal fun ThreadScreenContentHost(
                     resume = aiKeyRetries,
                     nextBatch = { nearby, attempted ->
                         // External decisions may be partial and are retried; local decisions are final.
-                        val pending = sourcePosts.asSequence().filter { post ->
-                            post.id !in attempted && (nearby == null || post.id in nearby) &&
+                        // Nothing is sent while it is not known what is hidden; the viewport tells again once it is.
+                        val withheldNow = latestWithheld
+                        val pending = if (withheldNow == null) emptyList() else sourcePosts.asSequence().filter { post ->
+                            post.id !in attempted && post.id !in withheldNow && (nearby == null || post.id in nearby) &&
                                 if (external) results[post.id]?.isComplete != true else post.id !in results
                         }.take(32).toList()
                         pendingCount = pending.size
                         val batch = when {
-                            pending.isEmpty() -> null
+                            withheldNow == null || pending.isEmpty() -> null
                             external && !hybrid -> PostModerationInput(threadId, pending)
                             else -> withContext(AppDispatchers.parsing) {
-                                prepared.context.batches(threadId, pending).firstOrNull()
+                                prepared.context.batches(threadId, pending, withheldNow).firstOrNull()
                             }
                         }
                         publish(isRunning = batch != null)

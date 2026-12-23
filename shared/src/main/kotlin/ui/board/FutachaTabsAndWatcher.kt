@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.model.ThreadPresence
 import androidx.compose.runtime.remember
@@ -46,6 +51,18 @@ internal fun FutachaDrawerTools(onOpenThread: (ThreadHistoryEntry) -> Unit) {
     if (watcherOpen) FutachaWatcherDialog(features, onOpenThread, onDismiss = { watcherOpen = false })
 }
 
+/** Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on its words and for TalkBack. */
+@Composable
+private fun ProtectFavoritesRow(protect: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.testTag("futacha-tabs-protect").toggleable(value = protect, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = protect, onCheckedChange = null)
+        Text("お気に入りを保護")
+    }
+}
+
 @Composable
 internal fun FutachaTabsDialog(
     features: FutachaSharedFeatures,
@@ -53,24 +70,28 @@ internal fun FutachaTabsDialog(
     onOpenThread: (ThreadHistoryEntry) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val tabs by remember(features.store) { features.store.tabs.shownSiteTabs() }.collectAsState(emptyList())
+    val tabs by remember(features.store) { features.store.tabs.shownSiteTabs() }.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf<ClassicTab?>(null) }
     var protect by remember { mutableStateOf(true) }
     var undo by remember { mutableStateOf<ClosedTabBatch?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val messages = com.valoser.futacha.shared.ui.rememberScreenMessage()
+    var message by messages.state
     // The running action; "キャンセル" stops it (audit L30: the check of every tab went on after cancelling and closed
     // the tabs it found later, with the buttons off meanwhile).
     var running by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    fun perform(block: suspend () -> Unit) {
+    // A close a person asked for runs on lasting work, so closing the dialog never stops it half way; "キャンセル" stops
+    // only the check of the tabs before it (the close itself is written whole).
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    fun perform(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
         if (busy) return
         busy = true
-        running = scope.launch {
+        // The flag is cleared however the work ends, also when "キャンセル" stops it before it started.
+        running = lastingWork.launchAlwaysCleaning(cleanUp = { busy = false }) {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { message = failure.message ?: "タブを更新できませんでした" }
-            finally { busy = false }
+            catch (failure: Exception) { messages.tell(failure.message ?: "タブを更新できませんでした") }
         }
     }
     LaunchedEffect(features.store) {
@@ -79,11 +100,11 @@ internal fun FutachaTabsDialog(
         catch (failure: Exception) { message = "閉じたタブの記録を読み込めませんでした" }
     }
     FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("タブ一覧 (${tabs.size})") }, text = {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             message?.let { Text(it) }
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                items(tabs, key = { it.key }) { tab ->
+                uniqueItems(tabs, key = { it.key }) { tab ->
                     ListItem(
                         headlineContent = { Row(verticalAlignment = Alignment.CenterVertically) {
                             // may 1448795734: like としあき(仮)'s tab list, a fallen tab carries a 落ち mark.
@@ -115,7 +136,7 @@ internal fun FutachaTabsDialog(
             Row {
                 TextButton(enabled = !busy && repository != null, onClick = { perform {
                     val result = refreshCompatTabsInBackground(features.store, requireNotNull(repository), maxTabs = 100)
-                    message = futachaCheckAllTabsNotice(result)
+                    messages.tell(futachaCheckAllTabsNotice(result))
                 } }) { Text("全タブを確認") }
                 // Also offered by the host's snackbar for a tab closed elsewhere: once restored there, not here.
                 val offeredUndo = undo?.takeUnless(features.closedTabsUndo::isRestored)
@@ -126,17 +147,10 @@ internal fun FutachaTabsDialog(
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } }) }
     selected?.let { tab -> FutachaAppLockAwareWindow {
-        AlertDialog(onDismissRequest = { running?.cancel(); running = null; selected = null }, title = { Text("タブを整理") }, text = {
-            Column {
+        AlertDialog(onDismissRequest = { running?.cancel(); running = null; selected = null }, properties = DialogProperties(dismissOnClickOutside = !busy), title = { Text("タブを整理") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                // Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on its words and for TalkBack.
-                Row(
-                    Modifier.testTag("futacha-tabs-protect").toggleable(value = protect, role = androidx.compose.ui.semantics.Role.Checkbox) { protect = it },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(checked = protect, onCheckedChange = null)
-                    Text("お気に入りを保護")
-                }
+                ProtectFavoritesRow(protect) { protect = it }
                 listOf(
                     "このスレを閉じる" to ToshiakiDrawerTabCloseAction.SELECTED,
                     "これより下を閉じる" to ToshiakiDrawerTabCloseAction.BELOW,
@@ -145,9 +159,10 @@ internal fun FutachaTabsDialog(
                     "すべて閉じる" to ToshiakiDrawerTabCloseAction.ALL
                 ).forEach { (label, action) ->
                     TextButton(enabled = !busy, onClick = { perform {
-                        val keys = toshiakiDrawerTabCloseKeys(features.store.tabs.first(), tab.key, action, protect)
                         // Undone with this list's own "元に戻す"; the host's snackbar is not asked to offer it again.
-                        undo = features.store.closeTabs(keys, Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue)
+                        val closed = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { features.store.closeTabs(toshiakiDrawerTabCloseKeys(features.store.tabs.first(), tab.key, action, protect), Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue) }
+                        // Nothing matched: nothing was closed, and the earlier close can still be undone.
+                        if (closed == null) messages.tell("閉じるタブはありませんでした") else { undo = closed; message = null }
                         selected = null
                     } }) { Text(label) }
                     if (action == ToshiakiDrawerTabCloseAction.DEAD && repository != null) {
@@ -157,10 +172,10 @@ internal fun FutachaTabsDialog(
                                     repository.probeThread(url) == ThreadPresence.GONE
                                 }
                                 if (keys.isEmpty()) {
-                                    message = "落ちたスレは見つかりませんでした"
+                                    messages.tell("落ちたスレは見つかりませんでした")
                                 } else {
-                                    undo = features.store.closeTabs(keys, Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue)
-                                    message = "落ちたスレを${keys.size}件閉じました"
+                                    undo = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { features.store.closeTabs(keys, Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue) }
+                                    messages.tell("落ちたスレを${keys.size}件閉じました")
                                 }
                                 selected = null
                             } }) { Text("確認して落ちたスレを閉じる") }
@@ -216,7 +231,7 @@ private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: 
     // The rows the confirmation names, as they were shown when it opened (a read since changes neither them nor the source).
     var confirmDeleteAll by remember { mutableStateOf<Pair<Boolean, List<ShownPatrolResult>>?>(null) }
     FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("巡回結果") }, text = {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             snapshot.message?.let { Text(it) }
             results.notice?.let { Text(it) }
             LazyColumn(Modifier.heightIn(max = 400.dp)) {
@@ -224,7 +239,8 @@ private fun FutachaWatcherDialog(features: FutachaSharedFeatures, onOpenThread: 
                     ListItem(headlineContent = { Text(entry.title) },
                         supportingContent = { Text(futachaWatcherSubtitle(entry)) },
                         trailingContent = { entry.shown?.let { shown -> TextButton(onClick = { scope.launch {
-                            results.delete(shown) // its answer is shown from results.notice
+                            // Its answer is shown from results.notice; the row is the list's, read again after it.
+                            val _ = results.delete(shown)
                         } }) { Text("削除") } } },
                         modifier = Modifier.clickable {
                             val parsed = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(entry.threadUrl)

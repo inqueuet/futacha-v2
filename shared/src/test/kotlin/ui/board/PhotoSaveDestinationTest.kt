@@ -4,11 +4,15 @@ import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.model.SaveLocation
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.*
 import kotlin.test.*
+import org.junit.Rule
 
 class PhotoSaveDestinationTest {
+    @get:Rule val never = NeverCalled()
+
     private fun fileSystem(): FileSystem = object : FileSystem by InMemoryFileSystem() {
         // This fake stores relative writes at its root, without a platform Documents prefix.
         override suspend fun resolveSavedFile(base: SaveLocation, relativePath: String): Result<String> =
@@ -17,10 +21,10 @@ class PhotoSaveDestinationTest {
 
     @Test fun permissionRefusalDoesNotReadMediaOrCreateAnExport() = runBlocking {
         val fs=fileSystem()
-        FakeHttp(HttpStack.OkHttp) { error("must not download") }.use { client ->
+        FakeHttp(HttpStack.OkHttp) { never("must not download") }.use { client ->
             assertFailsWith<IllegalStateException> {
                 saveMediaToPhotos("https://may.2chan.net/b/src/test.png",client.http,fs,
-                    requestPermission={error("denied")}, saveFile={_,_->error("must not save")})
+                    requestPermission={error("denied")}, saveFile={_,_->never("must not save")})
             }
             assertFalse(fs.exists("photo_export"))
         }

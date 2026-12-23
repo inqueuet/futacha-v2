@@ -125,6 +125,9 @@ internal data class BoardManagementScreenWiringBundle(
 internal fun rememberBoardManagementScreenWiringBundle(
     inputs: BoardManagementScreenWiringInputs
 ): BoardManagementScreenWiringBundle {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    // What a press reads is the state then, not the one these callbacks were made with (a mode chosen again did not end).
+    val latestInputs by rememberUpdatedState(inputs)
     val onHistoryEntrySelectedState by rememberUpdatedState(inputs.onHistoryEntrySelected)
     val onHistoryRefreshState by rememberUpdatedState(inputs.onHistoryRefresh)
     val onHistoryExportState by rememberUpdatedState(inputs.onHistoryExport)
@@ -134,7 +137,9 @@ internal fun rememberBoardManagementScreenWiringBundle(
     val onHistoryImportState by rememberUpdatedState(inputs.onHistoryImport)
     val onHistoryImportSelectedState by rememberUpdatedState(inputs.onHistoryImportSelected)
     val onHistoryClearedState by rememberUpdatedState(inputs.onHistoryCleared)
+    val notices = com.valoser.futacha.shared.ui.board.rememberFutachaNotices(inputs.snackbarHostState)
     val interactionBindings = remember(
+        notices,
         inputs.drawerState,
         inputs.coroutineScope,
         inputs.snackbarHostState,
@@ -146,10 +151,11 @@ internal fun rememberBoardManagementScreenWiringBundle(
         inputs.onBoardsReordered
     ) {
         buildBoardManagementInteractionBindingsBundle(
+        lastingWork = compositionLastingWork,
             historyInputs = BoardManagementHistoryInteractionInputs(
                 coroutineScope = inputs.coroutineScope,
-                closeDrawer = { inputs.drawerState.close() },
-                openDrawer = { inputs.drawerState.open() },
+                closeDrawer = { com.valoser.futacha.shared.util.moveDrawerUnlessHeld { inputs.drawerState.close() } },
+                openDrawer = { com.valoser.futacha.shared.util.moveDrawerUnlessHeld { inputs.drawerState.open() } },
                 onExternalMenuAction = inputs.onMenuAction,
                 onHistoryEntrySelected = { onHistoryEntrySelectedState(it) },
                 onHistoryRefresh = { onHistoryRefreshState() },
@@ -160,20 +166,20 @@ internal fun rememberBoardManagementScreenWiringBundle(
                 onHistoryImport = { onHistoryImportState() },
                 onHistoryImportSelected = { onHistoryImportSelectedState(it) },
                 onHistoryCleared = { onHistoryClearedState() },
-                showSnackbar = inputs.snackbarHostState::showSnackbar
+                showSnackbar = notices
             ),
             stateInputs = BoardManagementStateInteractionInputs(
-                currentIsDeleteMode = { inputs.isDeleteMode },
-                currentIsReorderMode = { inputs.isReorderMode },
-                currentIsHistoryRefreshing = { inputs.isHistoryRefreshing },
+                currentIsDeleteMode = { latestInputs.isDeleteMode },
+                currentIsReorderMode = { latestInputs.isReorderMode },
+                currentIsHistoryRefreshing = { latestInputs.isHistoryRefreshing },
                 setIsDeleteMode = inputs.setIsDeleteMode,
                 setIsReorderMode = inputs.setIsReorderMode,
                 setIsHistoryRefreshing = inputs.setIsHistoryRefreshing,
-                currentIsMenuExpanded = { inputs.isMenuExpanded },
+                currentIsMenuExpanded = { latestInputs.isMenuExpanded },
                 setIsMenuExpanded = inputs.setIsMenuExpanded
             ),
             overlayInputs = BoardManagementOverlayInteractionInputs(
-                currentOverlayState = { inputs.overlayState },
+                currentOverlayState = { latestInputs.overlayState },
                 setOverlayState = inputs.setOverlayState,
                 hasCookieRepository = inputs.cookieRepository != null
             ),
@@ -201,7 +207,7 @@ internal fun rememberBoardManagementScreenWiringBundle(
                     isReorderMode = inputs.isReorderMode
                 )
             },
-            closeDrawer = { inputs.drawerState.close() },
+            closeDrawer = { com.valoser.futacha.shared.util.moveDrawerUnlessHeld { inputs.drawerState.close() } },
             clearEditModes = {
                 val clearedState = clearBoardManagementEditModes()
                 inputs.setIsDeleteMode(clearedState.isDeleteMode)

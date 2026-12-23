@@ -65,6 +65,14 @@ class CompatBoardUpdateTest {
         assertNull(valid.errorMessage)
     }
 
+    /** A rename judges the name only: the address cannot be typed there, and an あいもげ board's is not a Futaba one. */
+    @Test
+    fun aBoardThatIsNotFutabasCanBeRenamed() {
+        val renamed = validateCompatBoardInput("新しい名前", "https://nijiurachan.net/b/ai2/", emptyList(), checkDuplicate = false)
+        assertNull(renamed.errorMessage)
+        assertEquals("https://nijiurachan.net/b/ai2/", renamed.canonicalUrl)
+    }
+
     @Test
     fun parsesLegacyBbsmenuAndAddsSpecialBoards() {
         val html = """

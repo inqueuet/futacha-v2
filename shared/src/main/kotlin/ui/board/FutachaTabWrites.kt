@@ -11,6 +11,7 @@ import com.valoser.futacha.shared.classic.ClassicThreadStatusFlags
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.classic.TabUpdate
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineStart
 
 /*
  * The two places where ふたちゃ writes a whole tab of the shared tab list (compat_tab): the ★ of the tab list, and the
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.first
  * ([ClassicStore.updateTab]) brought a tab closed meanwhile back and rolled back the counts a background refresh
  * wrote meanwhile (D-B0, docs/futaber-evolution-data-2026-10-31.md §2.4). A tab that is gone stays gone.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun toggleFutachaTabFavorite(store: ClassicStore, tabKey: String): TabUpdate =
     store.updateTabIfPresent(tabKey) { it.copy(favorite = !it.favorite) }
 
@@ -140,6 +142,7 @@ internal enum class FutachaThreadTabOutcome {
  * screen showed it is not opened again (Q9), also when it is closed between the look at the list and the write
  * (2026-12-15: that was told as written).
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun writeFutachaThreadTab(
     store: ClassicStore,
     write: FutachaThreadTabWrite,
@@ -150,7 +153,7 @@ internal suspend fun writeFutachaThreadTab(
     if (existing == null) {
         // Q9: the tab was closed while this screen showed its thread; the next page does not open it again.
         if (closedMemory?.closedWhileShown == true) return FutachaThreadTabOutcome.CLOSED
-        store.openTab(newFutachaThreadTab(write).withFutachaThreadPage(write, existing = null))
+        store.openTab(newFutachaThreadTab(write).withFutachaThreadPage(write, existing = null), select = true)
         closedMemory?.observe(true)
         return FutachaThreadTabOutcome.OPENED
     }
@@ -184,3 +187,24 @@ internal class FutachaClosedTabMemory {
         }
     }
 }
+
+private const val FUTACHA_THREAD_TAB_WRITES_MAX = 256
+
+/**
+ * The one queue of ふたちゃ's writes of a thread's page to its tab (the page's tab, and the mark of a thread gone), as long
+ * as the app. Each runs on lasting work, so leaving the thread never cuts a write half way, and in the order asked, so a
+ * page that a newer one replaced (its effect cancelled) never lands after the newer one's write.
+ */
+internal val futachaThreadTabWrites = com.valoser.futacha.shared.util.WorkQueue("futacha-thread-tabs", FUTACHA_THREAD_TAB_WRITES_MAX)
+
+/**
+ * [block] in its turn on [futachaThreadTabWrites], on [lastingWork]: it takes its place in the queue the moment it is
+ * asked (so the order is the order asked), and the caller waits for its answer. A caller cancelled meanwhile stops waiting;
+ * the write goes on. A failure of [block] is thrown to the caller, never inside the lasting work.
+ */
+internal suspend fun <T> inFutachaThreadTabTurn(
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> T,
+): T = lastingWork.async(start = CoroutineStart.UNDISPATCHED) {
+    futachaThreadTabWrites.run(com.valoser.futacha.shared.util.WorkQueue.CallerCancel.KeepsItsAnswer) { block() }
+}.await().getOrThrow()

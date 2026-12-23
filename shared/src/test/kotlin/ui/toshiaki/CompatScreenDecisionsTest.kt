@@ -29,18 +29,19 @@ class CompatScreenDecisionsTest {
                 "1" to "https://img.2chan.net/b/src/1.jpg",
                 "2" to "https://img.2chan.net/b/cat/2s.jpg", // a video: its thumbnail
                 "4" to "https://img.2chan.net/b/cat/4s.jpg", // a blank original: the thumbnail
+                "5" to "https://img.2chan.net/b/src/1.jpg", // the picture of the first thread again: hidden with it
             ),
             toshiakiCatalogPhashCandidates(items),
         )
     }
 
-    @Test fun everyThreadIsAPhashCandidateAndOnly256AreFetched() = kotlinx.coroutines.runBlocking {
+    @Test fun everyThreadIsAPhashCandidateAndEachUnknownOneIsFetched() = kotlinx.coroutines.runBlocking {
         val items = (1..300).map { item("$it", full = "https://img.2chan.net/b/src/$it.jpg") }
         val candidates = toshiakiCatalogPhashCandidates(items)
         assertEquals(300, candidates.size)
         val lookups = lookUpImagePhashes(candidates, { emptyMap() })
-        assertEquals(256, lookups.toFetch.size)
-        assertEquals("256", lookups.toFetch.last().first)
+        assertEquals(300, lookups.toFetch.size)
+        assertEquals("300", lookups.toFetch.last().first)
     }
 
     @Test fun onlyValidStoredHashesCount() {
@@ -72,27 +73,9 @@ class CompatScreenDecisionsTest {
         assertEquals((1..12).map { "$it" }, toshiakiCatalogTitleLookupCandidates(items, emptyMap()).map { it.id })
     }
 
-    private fun post(no: String) = com.valoser.futacha.shared.classic.ClassicPostSnapshot(
-        position = no.toInt(), postNo = no, timestamp = "", messageHtml = "")
     private fun rule(value: String, kind: com.valoser.futacha.shared.classic.ClassicNgKind, regex: Boolean = false) =
         com.valoser.futacha.shared.classic.ClassicNgRule(id = value, kind = kind, scopeKey = "*", normalizedValue = value,
             createdAtEpochMillis = 0L, isRegex = regex)
-
-    @Test fun phashHidesPostsWithinTheThreshold() {
-        val phash = com.valoser.futacha.shared.classic.ClassicNgKind.THREAD_IMAGE_PHASH
-        val posts = listOf(post("1"), post("2"), post("3"), post("4"))
-        val hashes = mapOf(
-            "1" to "0000000000000000", // the rule itself
-            "2" to "000000000000000f", // 4 bits apart
-            "3" to "00000000000000ff", // 8 bits apart
-            "5" to "0000000000000000", // not in the thread
-        )
-        val rules = listOf(rule("0000000000000000", phash))
-        assertEquals(setOf("1", "2", "3"), toshiakiThreadPhashHiddenPostNos(posts, hashes, rules, threshold = 8))
-        assertEquals(setOf("1", "2"), toshiakiThreadPhashHiddenPostNos(posts, hashes, rules, threshold = 4))
-        assertEquals(setOf("1"), toshiakiThreadPhashHiddenPostNos(posts, hashes, rules, threshold = -3)) // clamped to 0
-        assertEquals(emptySet(), toshiakiThreadPhashHiddenPostNos(posts, hashes, emptyList(), threshold = 16))
-    }
 
     @Test fun theThreadNgFilterRunsOnMainOnlyForAShortThreadWithoutARegex() {
         val word = com.valoser.futacha.shared.classic.ClassicNgKind.THREAD_WORD

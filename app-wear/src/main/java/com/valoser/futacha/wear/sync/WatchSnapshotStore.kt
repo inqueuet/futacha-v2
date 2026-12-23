@@ -2,6 +2,8 @@ package com.valoser.futacha.wear.sync
 
 import com.valoser.futacha.shared.watch.asAllowedNow
 import com.valoser.futacha.wear.WearLog
+import androidx.annotation.CheckResult
+import kotlinx.coroutines.Job
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import android.content.Context
 import android.net.Uri
@@ -11,6 +13,7 @@ import com.google.android.gms.wearable.DataClient
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.valoser.futacha.shared.watch.WatchSnapshot
+import com.valoser.futacha.shared.watch.WatchTitlesHiddenWord
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
 import com.valoser.futacha.shared.watch.WatchReadAloudStatusUpdate
 import com.valoser.futacha.shared.watch.WATCH_SNAPSHOT_KEY
@@ -94,7 +97,7 @@ object WatchSnapshotStore {
      * The notice, the tile and the complication, told after a save's commit decided it: their failures never change
      * what the save answers (2026-12-15).
      */
-    @Volatile internal var displays = WatchDisplays(storeScope)
+    @Volatile internal var displays = WatchDisplays(storeScope, shownNow = { snapshotState.value })
 
     /**
      * The steps of a save, for the tests' faults: [Decided] (accepted, before the commit point), each SharedPreferences
@@ -123,26 +126,40 @@ object WatchSnapshotStore {
     }
 
     /**
-     * The phone clock up to which a snapshot shows no titles: set when the phone says its app lock is set
-     * ([hideTitlesUpTo]). A snapshot the phone made later (after the lock was taken off, or made under it) is shown as
-     * sent. Kept in memory only: the phone says it again when the watch comes back in reach.
+     * The phone says its app lock is set ([word]: its clock then, and where it stood among its snapshots when the form
+     * carries it): the history it holds keeps no title, picture or preview (as the phone sends it under the lock).
+     *
+     * Hidden before anything is written, on the caller's thread and from memory only ([hideShownNow]): what is shown (the
+     * app, the tile, the complication and the reading notice all read it) loses its titles at once, and the notice, the
+     * tile and the complication are told at once, off the caller's thread. Before, the hiding was a piece of the queue's
+     * work: a full queue, a write that did not end or a failure before the publish left the titles shown, and only a log
+     * said so. The writing follows: the state ([WatchTitlesHiddenUpTo], on disk) at once, off the queue, and the history
+     * held without titles in the queue. A write not taken stays owed and is written again by the store's next work.
+     *
+     * The state takes the word's order, and its cutoff rises to the history held, whatever its time (a phone clock set
+     * back made it look later than the lock), so a snapshot made before then that arrives late, by any way in and in a
+     * later process, is hidden the same way. Answers the work, which the listener service waits for before it returns
+     * (the process may be frozen or ended once it has).
      */
-    @Volatile private var titlesHiddenUpTo: Long? = null
-
-    /**
-     * The phone says its app lock is set at its clock [phoneMillis]: the history it holds keeps no title, picture or
-     * preview (as the phone sends it under the lock), written and shown at once in the store's queue, off the caller's
-     * thread. A snapshot made before then that arrives late is hidden the same way.
-     */
-    fun hideTitlesUpTo(context: Context, phoneMillis: Long) {
+    @CheckResult
+    fun hideTitlesUpTo(context: Context, word: WatchTitlesHiddenWord): Job {
         val appContext = context.applicationContext
-        synchronized(this) { titlesHiddenUpTo = maxOf(titlesHiddenUpTo ?: phoneMillis, phoneMillis) }
-        storeScope.launch {
+        val shownHidden = hideShownNow(word)
+        return storeScope.launch {
+            // At once: the titles stop showing on the tile now, not after the spacing.
+            if (shownHidden != null) displays.shown(appContext, WatchDisplays.Urgency.AtOnce, unreadMayChange = false)
+            // Not waiting for the queue: a later process keeps the cutoff even while the queue is full or stuck.
+            val _ = withContext(Dispatchers.IO) { WatchTitlesHiddenUpTo.write(appContext) }
             queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
-                val held = snapshotState.value ?: load(appContext) ?: return@run
-                if (held.generatedAtMillis > phoneMillis) return@run
+                WatchTitlesHiddenUpTo.load(appContext)
+                val stored = load(appContext)
+                val held = snapshotState.value ?: stored
+                held?.let { WatchTitlesHiddenUpTo.raiseInMemory(it.generatedAtMillis) }
+                writeIfOwed(appContext)
+                if (held == null) return@run
                 val hidden = held.asAllowedNow(titlesHiddenNow = true)
-                if (hidden == held) return@run
+                // Already on disk as it is, and shown so.
+                if (hidden == stored && snapshotState.value == hidden) return@run
                 val baselines = loadBaselines(appContext)
                 val (encoded, encodedBaselines) = withContext(Dispatchers.Default) {
                     json.encodeToString(WatchSnapshot.serializer(), hidden) to json.encodeToString(baselinesSerializer, baselines)
@@ -153,14 +170,46 @@ object WatchSnapshotStore {
                     if (!written) WearLog.w(TAG, "The history without titles could not be written; it is shown without them")
                     publish(hidden, baselines = null)
                 }
-                displays.shown(appContext, hidden, unreadMayChange = false)
-            }.onFailure { failure -> WearLog.failure(TAG, "Hiding the titles", failure) }
+                // Nothing was shown when the word came: the history the queue shows now goes to the tile at once.
+                if (shownHidden == null) displays.shown(appContext, WatchDisplays.Urgency.AtOnce, unreadMayChange = false)
+            }.onFailure { failure -> WearLog.failure(TAG, "Writing the history without titles", failure) }
         }
     }
 
-    private fun allowedNow(incoming: WatchSnapshot): WatchSnapshot {
-        val upTo = titlesHiddenUpTo ?: return incoming
-        return incoming.asAllowedNow(titlesHiddenNow = incoming.generatedAtMillis <= upTo)
+    /**
+     * Tells [WatchTitlesHiddenUpTo] the word and hides what is shown, as one step against every other publish (both under
+     * [shownLock]): a publish decided before the word cannot land after this hiding with its titles. Memory only, no disk.
+     * What is shown now, or null when nothing is.
+     */
+    private fun hideShownNow(word: WatchTitlesHiddenWord): WatchSnapshot? = synchronized(shownLock) {
+        WatchTitlesHiddenUpTo.tellLockSet(word)
+        val shown = snapshotState.value ?: return null
+        WatchTitlesHiddenUpTo.raiseInMemory(shown.generatedAtMillis)
+        shown.asAllowedNow(titlesHiddenNow = true).also { publish(it, baselines = null) }
+    }
+
+    /** Held by each change of what is shown ([publish], [hideShownNow]); nothing under it reads or writes the disk. */
+    private val shownLock = Any()
+
+    /** Whether [snapshot] shows no titles, as the phone's lock leaves it (with something in it to hide). */
+    private fun titlesLocked(snapshot: WatchSnapshot): Boolean =
+        (snapshot.threads.isNotEmpty() || snapshot.watchList != null) && snapshot.asAllowedNow(titlesHiddenNow = true) == snapshot
+
+    /**
+     * [incoming] without titles when the phone made it before a lock it told of ([WatchTitlesHiddenUpTo.allowedNow]). From
+     * memory: each piece of the queue's work that can publish loads the state first ([WatchTitlesHiddenUpTo.load]); one
+     * that did not hides everything. One that proves the lock was taken off since clears the state in memory, which is
+     * then owed to the disk ([writeIfOwed]).
+     */
+    private fun allowedNow(incoming: WatchSnapshot): WatchSnapshot = WatchTitlesHiddenUpTo.allowedNow(incoming).first
+
+    /**
+     * Writes the state of the phone's lock when memory holds one not yet on disk (a lock word whose write was not taken, a
+     * cutoff raised, a lock proved taken off), off the caller's thread; a failure is tried again by the next work.
+     */
+    private suspend fun writeIfOwed(appContext: Context) {
+        if (!WatchTitlesHiddenUpTo.owesWrite()) return
+        val _ = withContext(Dispatchers.IO) { WatchTitlesHiddenUpTo.write(appContext) }
     }
 
     /** The stored snapshot, when nothing is shown yet; never in place of one a save published meanwhile. */
@@ -169,17 +218,31 @@ object WatchSnapshotStore {
         val appContext = context.applicationContext
         queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
             if (snapshotState.value != null) return@run
+            WatchTitlesHiddenUpTo.load(appContext)
             val loaded = load(appContext) ?: return@run
             // The clock checks as before: a stored snapshot from the far future is not shown.
             if (accepts(appContext, current = null, incoming = loaded)) commit { publish(loaded, baselines = null) }
+            writeIfOwed(appContext)
         }.onFailure { failure -> WearLog.failure(TAG, "Loading the stored snapshot", failure) }
     }
 
     fun loadDataLayerSnapshotAsync(context: Context) {
         val appContext = context.applicationContext
         storeScope.launch {
-            loadLatestDataLayerSnapshot(appContext)?.let { snapshot ->
-                save(appContext, snapshot)
+            loadLatestDataLayerSnapshot(appContext)?.let { item ->
+                // The phone's version is recorded only with a snapshot the store took, as the listener does: the newest
+                // item in the Data Layer can still be older than the one stored, and the save then refuses it.
+                val _ = takeSnapshotItem(
+                    version = item.version,
+                    sourceNodeId = item.sourceNodeId,
+                    save = { save(appContext, item.snapshot) },
+                    connectedNodes = {
+                        runSuspendCatchingPreservingCancellation {
+                            awaitDataLayerRead(Wearable.getNodeClient(appContext).connectedNodes).mapTo(mutableSetOf()) { it.id }
+                        }.getOrNull()
+                    },
+                    record = WatchPhoneModeStore::recordReadBackPhoneProtocolVersion,
+                )
             }
         }
     }
@@ -253,11 +316,18 @@ object WatchSnapshotStore {
      * disk whatever it decides (without writing it back).
      */
     private suspend fun WorkQueue.Step.saveInQueue(appContext: Context, sent: WatchSnapshot): WatchSnapshotSaveResult {
+        WatchTitlesHiddenUpTo.load(appContext)
+        val shown = snapshotState.value
+        val currentSnapshot = shown ?: load(appContext)
+        // A history held without titles never gets them back from one the phone made no later (the same history read
+        // back from the Data Layer, sent again): the cutoff rises to it, also when its own write had failed.
+        if (currentSnapshot != null && titlesLocked(currentSnapshot) && sent.generatedAtMillis <= currentSnapshot.generatedAtMillis) {
+            WatchTitlesHiddenUpTo.raiseInMemory(currentSnapshot.generatedAtMillis)
+        }
         // A snapshot made before a lock the phone told of keeps no titles, whenever it arrives; one made before the last
         // read-aloud update applied has that update laid over it again.
         val incoming = readAloudOrdering(appContext).overFullSnapshot(allowedNow(sent), WatchClockOffsetStore.phoneNowMillis(appContext))
-        val shown = snapshotState.value
-        val currentSnapshot = shown ?: load(appContext)
+        writeIfOwed(appContext)
         val storedBaselines = loadBaselines(appContext)
         val counted = applyWatchNewReplyBaselines(incoming, storedBaselines)
         val snapshot = counted.snapshot
@@ -298,7 +368,9 @@ object WatchSnapshotStore {
         }
         // A read-aloud-only change keeps the snapshot time and every count, so the unread complication shows the same:
         // the watch face is not woken for it (audit 24). The tile shows the reading and is updated.
-        if (result == WatchSnapshotSaveResult.Saved) displays.shown(appContext, snapshot, unreadMayChange = !readAloudOnly)
+        if (result == WatchSnapshotSaveResult.Saved) {
+            displays.shown(appContext, WatchDisplays.urgencyOf(currentSnapshot, snapshotState.value ?: snapshot), unreadMayChange = !readAloudOnly)
+        }
         return result
     }
 
@@ -320,12 +392,14 @@ object WatchSnapshotStore {
     )
 
     /**
-     * The only writer of what the store shows (with [rememberBaselines]); called inside the queue's work, from its commit.
-     * [baselines] null keeps the remembered ones.
+     * The only writer of what the store shows (with [rememberBaselines]); called inside the queue's work, from its commit,
+     * and by the phone's lock word ([hideShownNow]), which only ever takes titles away. [baselines] null keeps the
+     * remembered ones. What is shown never carries titles the phone's lock hid ([allowedNow]), whichever way it came in (a
+     * save, the stored load, a read-back): decided and set under [shownLock], as one step against the lock word.
      */
     private fun publish(snapshot: WatchSnapshot, baselines: Map<String, WatchNewReplyBaseline>?) {
         if (baselines != null) rememberBaselines(baselines)
-        snapshotState.value = snapshot
+        synchronized(shownLock) { snapshotState.value = allowedNow(snapshot) }
     }
 
     private fun rememberBaselines(baselines: Map<String, WatchNewReplyBaseline>) {
@@ -340,8 +414,10 @@ object WatchSnapshotStore {
         // The base is read and the result written in one piece of the queue's work: two quick updates never both start
         // from the same base and let the older one win.
         return queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
+            WatchTitlesHiddenUpTo.load(appContext)
             val shown = snapshotState.value
-            val baseSnapshot = shown ?: load(appContext) ?: return@run false
+            // No snapshot stored yet: the update's order is recorded all the same, and laid over the first one that comes.
+            val baseSnapshot = shown ?: load(appContext)
             val ordering = readAloudOrdering(appContext)
             val (updatedSnapshot, next) = ordering.decide(
                 base = baseSnapshot,
@@ -351,14 +427,32 @@ object WatchSnapshotStore {
             // What the watch knows of the order is written first: a restart then still drops what came before this
             // update, whether or not the snapshot below gets written. Not written: the update is not applied.
             val encodedOrder = json.encodeToString(ReadAloudOrderingState.serializer(), next)
-            val written = withContext(Dispatchers.IO) {
-                writeHeld(appContext) && step(SaveStep.OrderWrite, READ_ALOUD_ORDER_PREFS_NAME, preferences(appContext, READ_ALOUD_ORDER_PREFS_NAME)) {
-                    putString(READ_ALOUD_ORDER_KEY, encodedOrder)
+            // That write is the commit: a load lays the update over the stored snapshot from then on ([load]), so it runs
+            // to its end for a caller that stops waiting, and what is shown follows it also when the snapshot's own write
+            // fails. Before, the reading the phone had stopped stayed shown until the process ended.
+            commit {
+                val written = withContext(Dispatchers.IO) {
+                    writeHeld(appContext) && step(SaveStep.OrderWrite, READ_ALOUD_ORDER_PREFS_NAME, preferences(appContext, READ_ALOUD_ORDER_PREFS_NAME)) {
+                        putString(READ_ALOUD_ORDER_KEY, encodedOrder)
+                    }
+                }
+                if (!written) return@commit false
+                ordering.take(next)
+                if (updatedSnapshot == null) return@commit false
+                when (runSuspendCatchingPreservingCancellation { saveInQueue(appContext, updatedSnapshot) }
+                    .onFailure { WearLog.failure(TAG, "Saving the read-aloud update", it) }.getOrDefault(WatchSnapshotSaveResult.NotWritten)) {
+                    WatchSnapshotSaveResult.Saved -> true
+                    WatchSnapshotSaveResult.Rejected -> false
+                    // With nothing shown yet (a start for this update alone), the load already laid it over what is stored.
+                    WatchSnapshotSaveResult.AlreadyCurrent, WatchSnapshotSaveResult.NotWritten -> {
+                        publish(updatedSnapshot, baselines = null)
+                        if (updatedSnapshot != baseSnapshot) {
+                            displays.shown(appContext, WatchDisplays.urgencyOf(baseSnapshot, updatedSnapshot), unreadMayChange = false)
+                        }
+                        true
+                    }
                 }
             }
-            if (!written) return@run false
-            ordering.take(next)
-            saveInQueue(appContext, updatedSnapshot) == WatchSnapshotSaveResult.Saved
         }.getOrElse { failure ->
             WearLog.failure(TAG, "Saving the read-aloud update", failure)
             false
@@ -373,6 +467,8 @@ object WatchSnapshotStore {
         val appContext = context.applicationContext
         queue.run(WorkQueue.CallerCancel.FreeAtOnce) {
             val current = snapshotState.value ?: return@run
+            WatchTitlesHiddenUpTo.load(appContext)
+            writeIfOwed(appContext)
             val baselines = loadBaselines(appContext)
             // Called from viewModelScope (the main thread): the whole snapshot is encoded off it, as a normal save is
             // (audit 18).
@@ -400,7 +496,7 @@ object WatchSnapshotStore {
                     hook(SaveStep.Published)
                 }
                 committed
-            }.let { committed -> if (committed) displays.shown(appContext, result.snapshot) }
+            }.let { committed -> if (committed) displays.shown(appContext, WatchDisplays.Urgency.Spaced) }
         }.onFailure { failure -> WearLog.failure(TAG, "Saving a thread marked read", failure) }
     }
 
@@ -475,7 +571,7 @@ object WatchSnapshotStore {
         val text = withContext(Dispatchers.IO) {
             preferences(context, PREFS_NAME).getString(NEW_REPLY_BASELINES_KEY, null)
         }
-        return text?.let { runCatching { json.decodeFromString(baselinesSerializer, it) }.getOrNull() } ?: emptyMap()
+        return withWatchNewReplyKeys(text?.let { runCatching { json.decodeFromString(baselinesSerializer, it) }.getOrNull() } ?: emptyMap())
     }
 
     /** A read-aloud-only change: the statuses in their own small file, laid over the stored snapshot of [generatedAt]. */
@@ -528,7 +624,11 @@ object WatchSnapshotStore {
         return committed
     }
 
-    /** What is stored; null when nothing is, or when values held in memory only could not be written (they are not shown). */
+    /**
+     * What is stored, with the last read-aloud update applied laid over it ([ReadAloudStatusUpdateOrdering.overFullSnapshot]:
+     * a kill between the order's write and the snapshot's left the order on disk alone); null when nothing is, or when
+     * values held in memory only could not be written (they are not shown). Called in the queue's work only.
+     */
     private suspend fun load(context: Context): WatchSnapshot? {
         val (encoded, overlay, overlayBase) = withContext(Dispatchers.IO) {
             val prefs = preferences(context, PREFS_NAME)
@@ -545,7 +645,10 @@ object WatchSnapshotStore {
         }
         if (encoded == null || !isValidSnapshotPayload(encoded)) return null
         val base = decodeSnapshot(encoded) ?: return null
-        return withContext(Dispatchers.Default) { overlaid(base, overlay, overlayBase) }
+        val ordering = readAloudOrdering(context)
+        return withContext(Dispatchers.Default) {
+            ordering.overFullSnapshot(overlaid(base, overlay, overlayBase), WatchClockOffsetStore.phoneNowMillis(context))
+        }
     }
 
     /** Lays the separately saved read-aloud statuses over [base]; an overlay for another snapshot is ignored. */
@@ -563,7 +666,10 @@ object WatchSnapshotStore {
         return current.withoutStatuses() == next.withoutStatuses()
     }
 
-    private suspend fun loadLatestDataLayerSnapshot(context: Context): WatchSnapshot? {
+    /** The newest snapshot item found in the Data Layer, with the phone's version and node that came with it. */
+    private class DataLayerSnapshotItem(val snapshot: WatchSnapshot, val version: Int, val sourceNodeId: String?)
+
+    private suspend fun loadLatestDataLayerSnapshot(context: Context): DataLayerSnapshotItem? {
         val uri = Uri.Builder()
             .scheme("wear")
             .path(WATCH_SNAPSHOT_PATH)
@@ -601,14 +707,9 @@ object WatchSnapshotStore {
                             }
                         }
                     }
-                    latestVersion?.let { version ->
-                        val connected = runSuspendCatchingPreservingCancellation {
-                            awaitDataLayerRead(Wearable.getNodeClient(context.applicationContext).connectedNodes)
-                                .mapTo(mutableSetOf()) { it.id }
-                        }.getOrNull()
-                        WatchPhoneModeStore.recordReadBackPhoneProtocolVersion(version, latestSourceNodeId, connected)
-                    }
-                    latestSnapshot
+                    val snapshot = latestSnapshot
+                    val version = latestVersion
+                    if (snapshot != null && version != null) DataLayerSnapshotItem(snapshot, version, latestSourceNodeId) else null
                 } finally {
                     buffer.release()
                 }

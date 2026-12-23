@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import android.annotation.SuppressLint
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import android.app.Activity
@@ -13,13 +14,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.SavedFileSource
 import com.valoser.futacha.shared.util.writeChosenDocument
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +42,8 @@ internal fun rememberFutaberFileExporter(
     onRestoredDone: (Boolean) -> Unit = {}
 ): (path: String, fileName: String, onDone: (Boolean) -> Unit) -> Unit {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    // The write goes on when the viewer closes: cut short, it left the chosen document empty and told nobody.
+    val scope = com.valoser.futacha.shared.ui.rememberLastingWork()
     // A function cannot be kept in saved state: a screen made again tells onRestoredDone instead (the rule's one
     // exception, named in ResultWaitArchitectureTest).
     val pendingDone = remember { arrayOfNulls<(Boolean) -> Unit>(1) }
@@ -53,7 +55,7 @@ internal fun rememberFutaberFileExporter(
         if (uri == null || path == null) return@rememberPurposeResultLauncher
         scope.launch {
             val ok = try {
-                withContext(Dispatchers.IO) { writeChosenDocument(context, uri, path) }.getOrThrow()
+                withContext(Dispatchers.IO) { writeChosenDocument(context, uri, SavedFileSource.of(path)) }.getOrThrow()
                 true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -64,7 +66,7 @@ internal fun rememberFutaberFileExporter(
             done(ok)
         }
     }
-    return { path, fileName, onDone ->
+    return rememberNewestCall { path, fileName, onDone ->
         try {
             // What is asked is recorded only once the picker started: a refused launch keeps the one waited for.
             when (launcher.launch(fileName, purpose = path)) {

@@ -14,7 +14,9 @@ internal data class ThreadSingleMediaSaveRunnerConfig(
     val boardId: String,
     val threadId: String,
     val baseSaveLocation: SaveLocation?,
-    val baseDirectory: String
+    val baseDirectory: String,
+    /** Told the file as it is written: a time limit that ends after it does not make the save a failure. */
+    val whenWritten: ((SavedMediaFile) -> Unit)? = null,
 )
 
 internal fun buildThreadSingleMediaSaveRunnerConfig(
@@ -62,12 +64,13 @@ internal fun buildThreadSingleMediaSaveRunnerCallbacks(
                 baseSaveLocation = config.baseSaveLocation,
                 baseDirectory = config.baseDirectory,
                 storageDirectoryOverride = if (flatSave()) "" else null,
-                useTypeSubdirectory = !flatSave()
+                useTypeSubdirectory = !flatSave(), whenWritten = { config.whenWritten?.invoke(it) }
             )
         }
     )
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun performThreadSingleMediaSave(
     config: ThreadSingleMediaSaveRunnerConfig,
     callbacks: ThreadSingleMediaSaveRunnerCallbacks

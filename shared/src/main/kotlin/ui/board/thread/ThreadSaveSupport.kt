@@ -83,7 +83,9 @@ internal fun resolveThreadAutoSaveAvailability(
 }
 
 private fun elapsedThreadAutoSaveMillis(nowMillis: Long, previousMillis: Long): Long {
-    if (nowMillis < previousMillis) return Long.MIN_VALUE
+    // The clock was set back: how long ago the last save was is not known, and it counts as long ago (auto-saving stopped
+    // until the clock caught up).
+    if (nowMillis < previousMillis) return Long.MAX_VALUE
     val elapsed = nowMillis - previousMillis
     return if (elapsed < 0L) Long.MAX_VALUE else elapsed
 }
@@ -95,7 +97,6 @@ internal fun remainingThreadAutoSaveDelayMillis(
 ): Long {
     val safeInterval = minIntervalMillis.coerceAtLeast(1_000L)
     val elapsed = elapsedThreadAutoSaveMillis(nowMillis, previousMillis)
-    if (elapsed < 0L) return safeInterval
     val remaining = if (elapsed >= safeInterval) 0L else safeInterval - elapsed
     return remaining.coerceIn(1_000L, safeInterval)
 }
@@ -227,6 +228,8 @@ internal fun buildThreadManualSaveSuccessState(
         message = "${savedThreadCompletionSummary(savedThread)}\n保存先: $displayedSavePath"
     )
 }
+
+internal fun buildThreadSaveCancelledMessage(): String = "保存をキャンセルしました"
 
 internal fun buildThreadManualSaveIndexFailureMessage(threadId: String): String {
     return "Failed to index manually saved thread $threadId"

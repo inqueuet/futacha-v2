@@ -67,13 +67,11 @@ internal suspend fun futaberReceiveAiBridgeCommands(
         // The next command is taken once this one is settled, not once it has run (re-audit L6: on Android a long command
         // held up the next, as on iOS before audit M16). The order stays: each is handed over before the next is read.
         val taken = kotlinx.coroutines.CompletableDeferred<Unit>()
-        launch {
-            try {
-                inbox.deliver(queued.command, queued.enqueuedAt, queued.maxAgeMillis, appLock, onTaken = { taken.complete(Unit) }, onNotice = onNotice)
-            } finally {
-                taken.complete(Unit)
-            }
+        // Settled however the delivery ends, also a cancel before it began (where a finally inside never runs).
+        val delivery = launch {
+            inbox.deliver(queued.command, queued.enqueuedAt, queued.maxAgeMillis, appLock, onTaken = { taken.complete(Unit) }, onNotice = onNotice)
         }
+        val _ = delivery.invokeOnCompletion { val _ = taken.complete(Unit) }
         taken.await()
     }
 }

@@ -49,6 +49,7 @@ class ReplaceAcrossKillsSweepTest {
      */
     @Test fun aLaterSaveIsKeptHoweverTheEarlierOneWasKilled() = runBlocking {
         var killed = 0
+        var besideARemoval = 0
         var keptWithoutFault = 0
         var keptWithFault = 0
         var refused = 0
@@ -58,7 +59,10 @@ class ReplaceAcrossKillsSweepTest {
             for (fault in listOf<Int?>(null) + (1..60)) {
                 val fs = killedFirstSave(hadOld, renames, kill)!!
                 val readBefore = on(fs, renames).read()?.toList()
-                val earlierRecords = fs.writeJournalEntries().map { it.path }.toSet()
+                val earlier = fs.writeJournalEntries()
+                val earlierRecords = earlier.map { it.path }.toSet()
+                // Only the removal of a cut hidden file is left of these: they never give the name anything, and may stay.
+                val onlyToRemove = earlier.filter { readRecordOf(it.entry) is ReadRecord.CutHidden }.map { it.path }.toSet()
                 fs.resetCounting(failAt = fault)
                 val saved = on(fs, renames).replaceFile(folder, "d/x", second)
                 val failedAt = fs.failed
@@ -72,7 +76,7 @@ class ReplaceAcrossKillsSweepTest {
                 val ownRecord = log.indexOfFirst { step ->
                     Regex("""^\d+ writeBytes ($WRITE_JOURNAL_DIRECTORY/\S+)""").find(step)?.groupValues?.get(1)?.let { it !in earlierRecords } == true
                 }
-                if (ownRecord >= 0) for (record in earlierRecords) {
+                if (ownRecord >= 0) for (record in earlierRecords - onlyToRemove) {
                     val removed = log.indexOfFirst { it.endsWith(" delete $record") }
                     if (removed !in 0 until ownRecord) fail("$where: the save wrote its record while $record was there: $log")
                 }
@@ -83,16 +87,19 @@ class ReplaceAcrossKillsSweepTest {
                     continue
                 }
                 if (failedAt == null) keptWithoutFault++ else keptWithFault++
+                if (fs.writeJournalEntries().any { it.path in onlyToRemove }) besideARemoval++
                 assertEquals(second.toList(), on(fs, renames).read()?.toList(), "read right after the second save ($where)")
                 repeat(2) { start ->
                     fs.restart()
                     on(fs, renames).finishInterruptedWrites()
                     assertEquals(second.toList(), on(fs, renames).read()?.toList(), "read after start ${start + 1} ($where)")
                 }
+                assertEquals(emptyList(), fs.writeJournalEntries().map { it.path }, "a record is left after the starts ($where)")
+                assertEquals(emptyList(), fs.snapshot().keys.filter { ".partial-" in it }, "a hidden file is left after the starts ($where)")
             }
         }
-        assertTrue(killed > 0 && keptWithoutFault > 0 && keptWithFault > 0 && refused > 0,
-            "the sweep tried nothing: $killed $keptWithoutFault $keptWithFault $refused")
+        assertTrue(killed > 0 && besideARemoval > 0 && keptWithoutFault > 0 && keptWithFault > 0 && refused > 0,
+            "the sweep tried nothing: $killed $besideARemoval $keptWithoutFault $keptWithFault $refused")
     }
 
     /**

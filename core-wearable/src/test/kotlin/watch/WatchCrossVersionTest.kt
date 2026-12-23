@@ -130,7 +130,7 @@ class WatchCrossVersionTest {
         )
         val fitted = fitWatchAlertWithinPayload(detected, 8 * 1024) {
             json.encodeToString(WatchAlert.serializer(), it).encodeToByteArray().size
-        }!!.copy(totalMatches = detected.matches.size)
+        }!!.copy(totalMatches = detected.matches.size, madeOrder = WatchReadAloudOrder(7_000L, 41L, 9L))
 
         val received = json.decodeFromString(Phase10Alert.serializer(), json.encodeToString(WatchAlert.serializer(), fitted))
 
@@ -158,12 +158,16 @@ class WatchCrossVersionTest {
         assertTrue(shouldAcceptWatchSnapshot(null, snapshot.generatedAtMillis, nowMillis = 1_700_000_000_500L))
         assertEquals(listOf("ワード"), snapshot.watchWords)
         assertEquals(WatchReadAloudPlaybackState.Paused, snapshot.threads.single().readAloudStatus?.state)
+        // An older phone tells no read count apart: the watch counts as it did with it.
+        assertNull(snapshot.threads.single().phoneReadCount)
 
         val alert = json.decodeFromString(
             WatchAlert.serializer(),
             json.encodeToString(Phase10Alert.serializer(), Phase10Alert(9L, listOf(Phase10AlertMatch("1", "may-b", "may/b", "u", "t", 3))))
         )
         assertNull(alert.totalMatches)
+        // An older phone places no alert among its snapshots: the watch goes by the clock as before.
+        assertNull(alert.madeOrder)
         assertEquals(listOf("1"), alert.matches.map { it.threadId })
 
         val update = json.decodeFromString(
@@ -171,6 +175,64 @@ class WatchCrossVersionTest {
             json.encodeToString(Phase10StatusUpdate.serializer(), Phase10StatusUpdate(null, 7L, sessionId = 3L, sequence = 4L))
         )
         assertEquals(WatchReadAloudStatusUpdate(null, 7L, 3L, 4L), update)
+    }
+
+    /**
+     * The phone's read count crosses both ways: a watch of 269 and of Phase 10 skips it and reads the counts it knew,
+     * unchanged; this watch reads it back.
+     */
+    @Test
+    fun thePhonesReadCountCrossesBothWays() {
+        val (sent, _) = sentByThisPhone()
+        val withRead = sent.copy(threads = sent.threads.map { it.copy(phoneReadCount = it.replyCount - it.newReplyCount - 1) })
+        val encoded = json.encodeToString(WatchSnapshot.serializer(), withRead)
+        val byPhase10 = json.decodeFromString(Phase10Snapshot.serializer(), encoded)
+        assertTrue(byPhase10.phase10ShapeIsValid())
+        assertEquals(withRead.threads.map { it.previousReplyCount }, byPhase10.threads.map { it.previousReplyCount })
+        assertEquals(withRead.threads.map { it.newReplyCount }, byPhase10.threads.map { it.newReplyCount })
+        val by269 = json.decodeFromString(com.valoser.futacha.shared.watch.v269.WatchSnapshot.serializer(), encoded)
+        assertEquals(withRead.threads.map { it.threadId }, by269.threads.map { it.threadId })
+        val back = json.decodeFromString(WatchSnapshot.serializer(), encoded)
+        assertTrue(back.hasValidTransportShape())
+        assertEquals(withRead.threads.map { it.phoneReadCount }, back.threads.map { it.phoneReadCount })
+        assertFalse(back.copy(threads = back.threads.map { it.copy(phoneReadCount = -1) }).hasValidTransportShape())
+    }
+
+    /**
+     * The read-aloud order (the process's place, and the order a snapshot's statuses are as new as) crosses both ways:
+     * a watch of 269 reads this phone's update and snapshot (it skips the new fields), and this watch reads a 269 phone's
+     * update with no place, so it orders it as before (no order to compare without a clock).
+     */
+    @Test
+    fun theReadAloudOrderCrossesBothWays() {
+        val sent = WatchReadAloudStatusUpdate(null, 7L, sessionId = 3L, sequence = 4L, sessionOrder = 9L)
+        val byOldWatch = json.decodeFromString(
+            com.valoser.futacha.shared.watch.v269.WatchReadAloudStatusUpdate.serializer(),
+            json.encodeToString(WatchReadAloudStatusUpdate.serializer(), sent)
+        )
+        assertEquals(com.valoser.futacha.shared.watch.v269.WatchReadAloudStatusUpdate(null, 7L, 3L, 4L), byOldWatch)
+        val (snapshot, _) = sentByThisPhone()
+        val stamped = snapshot.copy(readAloudOrder = WatchReadAloudOrder(9L, 3L, 4L))
+        val oldWatchSnapshot = json.decodeFromString(
+            com.valoser.futacha.shared.watch.v269.WatchSnapshot.serializer(),
+            json.encodeToString(WatchSnapshot.serializer(), stamped)
+        )
+        assertEquals(stamped.generatedAtMillis, oldWatchSnapshot.generatedAtMillis)
+
+        val fromOldPhone = json.decodeFromString(
+            WatchReadAloudStatusUpdate.serializer(),
+            json.encodeToString(
+                com.valoser.futacha.shared.watch.v269.WatchReadAloudStatusUpdate.serializer(),
+                com.valoser.futacha.shared.watch.v269.WatchReadAloudStatusUpdate(null, 7L, 3L, 4L)
+            )
+        )
+        assertEquals(0L, fromOldPhone.sessionOrder)
+        assertNull(fromOldPhone.order)
+        assertNull(json.decodeFromString(WatchSnapshot.serializer(), json.encodeToString(WatchSnapshot.serializer(), snapshot)).readAloudOrder)
+        // Without a place on either side, two orders are not compared (the clock decides, as before).
+        assertNull(WatchReadAloudOrder(0L, 3L, 4L).compareWithoutClock(WatchReadAloudOrder(9L, 3L, 1L)))
+        assertNull(WatchReadAloudOrder(9L, 3L, 4L).compareWithoutClock(WatchReadAloudOrder(9L, 5L, 1L)))
+        assertTrue(WatchReadAloudOrder(10L, 3L, 1L).compareWithoutClock(WatchReadAloudOrder(9L, 5L, 99L))!! > 0)
     }
 
     @Test

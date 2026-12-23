@@ -171,7 +171,7 @@ internal fun toshiakiSaveCompatPageNow(
     fileSystem: FileSystem?,
     httpClient: FutachaHttp?,
     imageZipSaver: ImageZipSaveService?,
-    longRunningScope: CoroutineScope,
+    longRunningScope: com.valoser.futacha.shared.ui.LastingWork,
     mediaSaver: SingleMediaSaveService?,
     onSaveNotice: (String) -> Unit,
     opening: ToshiakiThreadOpeningState,
@@ -289,7 +289,8 @@ internal fun startToshiakiReadAloud(
             while (isActive && readingAloud) {
                 // Advance only over a snapshot whose display filtering has completed.
                 // A newly fetched response must not be skipped while its NG check is pending.
-                val currentSpeechSnapshot = speechSnapshot
+                // Nor is one read that a rule, a report or a picture found since has hidden: a list made from older ones waits.
+                val currentSpeechSnapshot = opening.hiding.awaitSpeech { speechSnapshot }
                 val currentPosts = currentSpeechSnapshot.posts
                 val displayedPosts = currentSpeechSnapshot.visibleByNo
                 if (currentPosts.size < readAloudCursor) {
@@ -304,9 +305,20 @@ internal fun startToshiakiReadAloud(
                 }
                 readAloudDisplayPost = currentPosts.getOrNull(readAloudCursor)?.let { displayedPosts[it.postNo] }
                 readAloudStatus = null
+                // With look-alike picture rules, one post is asked about at a time: a post whose picture is not judged in
+                // time, or cannot be, is left out.
+                val askEach = opening.hiding.hasPictureRules
+                val reading = currentPosts.getOrNull(readAloudCursor)
+                if (askEach && reading != null && !opening.hiding.mayBeRead(reading.postNo)) {
+                    if (opening.hiding.speechNow(speechSnapshot) === currentSpeechSnapshot) {
+                        readAloudCursor++
+                        readAloudCharacterOffset = 0
+                    }
+                    continue
+                }
                 val batch = withContext(AppDispatchers.textAnnotation) {
                     buildCompatReadAloudBatch(
-                        posts = currentPosts,
+                        posts = if (askEach && reading != null) currentPosts.subList(0, readAloudCursor + 1) else currentPosts,
                         startPostIndex = readAloudCursor,
                         startCharacterOffset = readAloudCharacterOffset,
                         visiblePostsByNo = displayedPosts
@@ -314,20 +326,23 @@ internal fun startToshiakiReadAloud(
                 }
                 // Filtering can finish while text is built on a worker. Rebuild against
                 // the latest displayed list before queueing any newly hidden body.
-                if (speechSnapshot !== currentSpeechSnapshot) continue
+                if (opening.hiding.speechNow(speechSnapshot) !== currentSpeechSnapshot) continue
                 if (batch.text.isNotBlank()) {
                     // may 1449255847: the next post, so ずんだもん makes its first sentence while this one is spoken.
                     speaker.hintNext(
-                        if (batch.nextPostIndex >= currentPosts.size) null
+                        if (batch.nextPostIndex >= currentPosts.size ||
+                            (askEach && !opening.hiding.mayBeReadNow(currentPosts[batch.nextPostIndex].postNo))) null
                         else withContext(AppDispatchers.textAnnotation) {
                             buildCompatReadAloudBatch(
-                                posts = currentPosts,
+                                posts = if (askEach) currentPosts.subList(0, batch.nextPostIndex + 1) else currentPosts,
                                 startPostIndex = batch.nextPostIndex,
                                 startCharacterOffset = batch.nextCharacterOffset,
                                 visiblePostsByNo = displayedPosts
                             ).text.takeIf(String::isNotBlank)
                         }
                     )
+                    // Making the hint suspends too: what the list hid meanwhile is not spoken.
+                    if (opening.hiding.speechNow(speechSnapshot) !== currentSpeechSnapshot) continue
                     speaker.speak(batch.text)
                 }
                 readAloudCursor = batch.nextPostIndex
@@ -797,7 +812,7 @@ internal fun toshiakiThreadCommandList(
     val undoRefreshSnapshotState = opening.undoRefreshSnapshotState
     fun closeCurrentThread(): Unit = closeCurrentThreadFn()
     suspend fun scrollToNewRepliesOrBottom(): Unit = scrollToNewRepliesOrBottomFn()
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
+    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
     suspend fun load(manual: Boolean, refreshOnActivation: Boolean = false, bypassCache: Boolean = false): Unit = loadFn(manual, refreshOnActivation, bypassCache)
     toshiakiThreadToolbarCommands(
         tabs = tabs,
@@ -853,7 +868,7 @@ internal fun openToshiakiViewerFromMediaUrl(
     var visiblePosts by opening.visiblePostsState
     suspend fun persistScrollAnchor(anchor: ScrollAnchor): Unit = persistScrollAnchorFn(anchor)
 
-    val index = toshiakiViewerMediaIndex(viewerMediaPosts, url)
+    val index = toshiakiViewerMediaIndex(viewerMediaPosts, url, fallbackPost.postNo)
     if (index >= 0) {
         val candidate = viewerMediaPosts[index]
         launchThreadViewer(index, toshiakiMediaIdentity(candidate))
@@ -965,7 +980,7 @@ internal fun saveToshiakiPageNow(
     fileSystem: FileSystem?,
     httpClient: FutachaHttp?,
     imageZipSaver: ImageZipSaveService?,
-    longRunningScope: CoroutineScope,
+    longRunningScope: com.valoser.futacha.shared.ui.LastingWork,
     mediaSaver: SingleMediaSaveService?,
     onSaveNotice: (String) -> Unit,
     pageSave: ToshiakiPageSaveState,
@@ -1000,15 +1015,20 @@ internal fun saveToshiakiPageNow(
     // foreground-save behavior without leaking beyond ToshiakiApp.
     runningSave.job = longRunningScope.launch {
         var resultNotice: String? = null
+        // The notice of a save whose record was written (indexed where no cancel cuts it short).
+        var committedNotice: String? = null
+        // How the page, ZIP or folder save ended, set where its answer is read (for the notification).
+        var end = com.valoser.futacha.shared.service.ProtectedSaveEnd.NOT_SAVED
         try {
             runCompatPageSaveWithCleanup(onFinished = {
                 pageSaves.finish(runningSave)
                 auxiliaryPageSaveProgressFlow.value = null
             }) {
-                runProtectedThreadSave(
+                val ran = runProtectedThreadSave(
                     tab.title,
                     if (mode == "save_images_zip" || mode == "save_images_folder") auxiliaryPageSaveProgressFlow
-                    else pageSaver?.saveProgress ?: auxiliaryPageSaveProgressFlow
+                    else pageSaver?.saveProgress ?: auxiliaryPageSaveProgressFlow,
+                    ended = { end }
                 ) {
                     if (mode == "save_images_zip") {
                         val urls = toshiakiBatchMediaUrls(currentSnapshot.posts, com.valoser.futacha.shared.site.isAimogeNewsBoard(tab.originalUrl))
@@ -1034,17 +1054,20 @@ internal fun saveToshiakiPageNow(
                                     currentItemBytes = itemBytes,
                                     currentItemTotalBytes = itemTotalBytes
                                 )
-                            }
+                            },
+                            // A ZIP cancelled after it took its name says it saved (the cancel reads committedNotice).
+                            whenWritten = { saved -> committedNotice = toshiakiZipSavedNotice(saved, fileSystem, selectedLocation) }
                         )?.fold(
                             onSuccess = { saved ->
-                                "${saved.fileName} を保存しました 成功${saved.savedItems}件 / 失敗${saved.failedItems}件\n保存先: ${manualSaveDestinationLabel(fileSystem, selectedLocation)}"
+                                end = com.valoser.futacha.shared.service.ProtectedSaveEnd.of(saved.savedItems, saved.failedItems)
+                                toshiakiZipSavedNotice(saved, fileSystem, selectedLocation)
                             },
                             onFailure = { it.toCompatUserMessage("ZIPを保存できませんでした") }
                         ) ?: "保存機能を初期化できませんでした"
                     } else if (mode == "save_images_folder") {
                         // One folder save for every mode: no media, or no saver, is said so (L74).
                         resultNotice = mediaSaver?.let { saver ->
-                            com.valoser.futacha.shared.ui.board.saveCompatMediaFolder(
+                            com.valoser.futacha.shared.ui.board.saveCompatMediaFolderDetailed(
                                 urls = toshiakiBatchMediaUrls(currentSnapshot.posts, com.valoser.futacha.shared.site.isAimogeNewsBoard(tab.originalUrl)),
                                 saver = saver,
                                 boardKey = tab.boardKey,
@@ -1056,12 +1079,12 @@ internal fun saveToshiakiPageNow(
                                 onProgress = { auxiliaryPageSaveProgressFlow.value = it },
                                 onSaved = { pageSavePartialSavedCount = it },
                                 useResponseMediaType = com.valoser.futacha.shared.site.isAimogeNewsBoard(tab.originalUrl)
-                            )
+                            ).also { end = it.end }.message
                         } ?: "保存機能を初期化できませんでした"
                     } else {
                         val includeFull = mode == "save_all"
                         val includeThumb = mode == "save_thumb" || mode == "save_all"
-                        val posts = toshiakiPostsForSave(snapshot, includeFull, includeThumb)
+                        val posts = toshiakiPostsForSave(currentSnapshot, includeFull, includeThumb)
                         val result = pageSaver?.let { saver ->
                                 saver.saveThread(
                                     threadId = tab.threadNo,
@@ -1071,6 +1094,8 @@ internal fun saveToshiakiPageNow(
                                     title = tab.title,
                                     expiresAtLabel = currentSnapshot.expiresAtLabel,
                                     posts = posts,
+                                    isTruncated = currentSnapshot.isTruncated,
+                                    truncationReason = currentSnapshot.truncationReason,
                                     baseSaveLocation = selectedLocation,
                                     baseDirectory = MANUAL_SAVE_DIRECTORY,
                                     writeMetadata = true,
@@ -1084,20 +1109,31 @@ internal fun saveToshiakiPageNow(
                                         downloadFullMedia = includeFull
                                     ),
                                     storageOptions = buildManualThreadSaveStorageOptions(
+                                        fileSystem,
                                         tab.boardKey,
-                                        tab.threadNo
-                                    )
+                                        tab.threadNo,
+                                        selectedLocation
+                                    ),
+                                    whenWritten = { committedNotice = completeCompatThreadSave(it, fileSystem, selectedLocation) }
                                 )
                         }
                         resultNotice = result?.fold(
-                            onSuccess = { saved -> completeCompatThreadSave(saved, fileSystem, selectedLocation) },
+                            onSuccess = { saved ->
+                                end = com.valoser.futacha.shared.service.ProtectedSaveEnd.of(saved)
+                                committedNotice ?: completeCompatThreadSave(saved, fileSystem, selectedLocation)
+                            },
                             onFailure = { it.toCompatUserMessage("保存できませんでした") }
                         ) ?: "保存機能を初期化できませんでした"
                     }
                 }
+                when (ran) {
+                    is com.valoser.futacha.shared.service.ProtectedThreadSave.Ran -> Unit
+                    is com.valoser.futacha.shared.service.ProtectedThreadSave.AnotherSaveRunning -> resultNotice = ran.message
+                }
             }
         } catch (cancelled: CancellationException) {
-            resultNotice = toshiakiThreadSaveCancellationMessage(pageSavePartialSavedCount)
+            // A save cancelled after its record was written says it saved.
+            resultNotice = committedNotice ?: toshiakiThreadSaveCancellationMessage(pageSavePartialSavedCount)
             throw cancelled
         } catch (failure: Throwable) {
             resultNotice = failure.toCompatUserMessage("保存できませんでした")
@@ -1108,3 +1144,7 @@ internal fun saveToshiakiPageNow(
 
 }
 
+/** What a ZIP of a thread's media that took its name says. */
+private fun toshiakiZipSavedNotice(saved: com.valoser.futacha.shared.service.ImageZipSaveResult, fileSystem: FileSystem,
+    location: com.valoser.futacha.shared.model.SaveLocation?): String =
+    "${saved.fileName} を保存しました 成功${saved.savedItems}件 / 失敗${saved.failedItems}件\n保存先: ${manualSaveDestinationLabel(fileSystem, location)}"

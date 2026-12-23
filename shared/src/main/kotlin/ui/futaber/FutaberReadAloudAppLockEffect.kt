@@ -16,6 +16,8 @@ internal fun FutaberReadAloudAppLockEffect(reader: FutaberReadAloud) {
         // Android/iOS compositions may still expose appUnlocked=true after the session was locked.
         // Observe the session rather than stopping on every background event: an app with no lock
         // keeps its existing background reading, for both system speech and Voicevox.
+        // The app lock stops a reading in the background too (the screen's frames are paused there).
+        @Suppress("CollectWhileStopped")
         appLock?.sessionUnlocked?.collect { unlocked -> if (!unlocked) reader.stop() }
     }
 }

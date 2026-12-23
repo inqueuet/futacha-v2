@@ -8,6 +8,9 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.Closeable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resumeWithException
 
@@ -47,7 +50,7 @@ private suspend fun <T> awaitSafProviderCall(timeoutMillis: Long?, timedOut: () 
     suspendCancellableCoroutine { continuation ->
         val place = safProviderPlaces.tryTake() ?: throw SaveProviderTimeoutException(TOO_MANY_SAF_CALLS)
         val callerIndex = continuation.context[SafTreeIndex]
-        val task = safProviderCalls.launch(callerIndex ?: EmptyCoroutineContext) {
+        val task = safProviderCalls.launch((callerIndex ?: EmptyCoroutineContext) + InsideSafProviderCall) {
             try {
                 val result = block()
                 continuation.resume(result, onCancellation = { _, value, _ ->
@@ -68,6 +71,13 @@ private suspend fun <T> awaitSafProviderCall(timeoutMillis: Long?, timedOut: () 
         }
         continuation.invokeOnCancellation { timer?.cancel(); task.cancel() }
     }
+
+/** Marks the worker of a call, so that a call made inside it (with its limit running) takes no second place. */
+private object InsideSafProviderCall : AbstractCoroutineContextElement(InsideSafProviderCallKey)
+private object InsideSafProviderCallKey : CoroutineContext.Key<InsideSafProviderCall>
+
+/** Whether this runs on the worker of a SAF call, whose own limit covers it. */
+internal suspend fun insideSafProviderCall(): Boolean = currentCoroutineContext()[InsideSafProviderCallKey] != null
 
 /** SAF calls whose worker has not returned yet (including abandoned, hung ones). */
 internal fun safProviderCallsInFlight(): Int = safProviderPlaces.inUse()

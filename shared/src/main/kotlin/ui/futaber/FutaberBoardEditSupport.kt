@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.board.boards.buildAddBoardValidationState
 import com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary
 import com.valoser.futacha.shared.ui.board.boards.moveBoardSummary
+import com.valoser.futacha.shared.util.cutText
 
 /** What the add-board dialog shows for the text typed so far. */
 internal data class FutaberAddBoardState(
@@ -25,7 +26,7 @@ internal fun futaberAddBoardState(
     existingBoards: List<BoardSummary>
 ): FutaberAddBoardState {
     val trimmedUrl = urlInput.trim()
-    val resolvedName = nameInput.trim().ifEmpty { futaberDefaultBoardName(trimmedUrl) }.let { futaberSafeTake(it, FUTABER_BOARD_NAME_MAX_CHARS) }
+    val resolvedName = nameInput.trim().ifEmpty { futaberDefaultBoardName(trimmedUrl) }.let { it.cutText(FUTABER_BOARD_NAME_MAX_CHARS) }
     if (trimmedUrl.isEmpty()) return FutaberAddBoardState(resolvedName, canSubmit = false, helperText = null)
     val validation = buildAddBoardValidationState(resolvedName, trimmedUrl, existingBoards)
     return FutaberAddBoardState(resolvedName, validation.canSubmit, validation.helperText)
@@ -84,7 +85,7 @@ internal fun futaberTogglePin(latest: List<BoardSummary>, boardId: String): List
 }
 
 internal fun futaberRenameBoard(latest: List<BoardSummary>, boardId: String, nameInput: String): List<BoardSummary> {
-    val name = nameInput.trim().let { futaberSafeTake(it, FUTABER_BOARD_NAME_MAX_CHARS) }
+    val name = nameInput.trim().let { it.cutText(FUTABER_BOARD_NAME_MAX_CHARS) }
     if (name.isEmpty()) return latest
     val index = latest.indexOfFirst { it.id == boardId }
     if (index < 0 || latest[index].name == name) return latest

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.testing.letTimePass
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.staged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,7 +11,6 @@ import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -27,6 +28,8 @@ import kotlin.test.assertTrue
  */
 @RunWith(RobolectricTestRunner::class)
 class AimogeExtrasOwnerTest {
+    @get:Rule val never = NeverCalled()
+
     @get:Rule val compose = createComposeRule()
 
     private val board = "https://nijiurachan.net/b/ai2/"
@@ -38,16 +41,17 @@ class AimogeExtrasOwnerTest {
     private fun shows(image: ImageData?) = image?.let(SanitizedAttachment::forTest)
     private val asIs: suspend (ImageData) -> Result<SanitizedAttachment> = { Result.success(SanitizedAttachment.forTest(it)) }
     private var owner: Any? = null
+    private val notices = mutableListOf<String>()
 
     @BeforeTest fun on() { com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true }
     @AfterTest fun clean() { AimogePendingExtras.clearAll(); com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = false }
 
     /** A post form of [thread] on [board]; none while [thread] is null (the screen was left). */
     private fun showForm(matchContent: Boolean = false) {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val shown = thread
-            if (shown != null) owner = rememberAimogeExtrasOwner(attachment, shown, board, matchContent = matchContent)
-        }
+            if (shown != null) owner = rememberAimogeExtrasOwner(attachment, shown, board, matchContent = matchContent) { notices += it }
+        }}
         compose.waitForIdle()
     }
 
@@ -57,8 +61,8 @@ class AimogeExtrasOwnerTest {
             runBlocking {
                 applyCompatPickedPictures(
                     pictures.toList().staged(), attachment, attachmentAllowed = true, isAimoge = true, boardUrl = board,
-                    setAttachment = { picked -> attachment = processed(picked)?.let { SanitizedAttachment.forTest(it, madeFrom = picked) }; true }, upload = { error("never") }, appendName = { error("never") },
-                    owner = owner, prepareExtra = asIs, prepareUpload = asIs
+                    setAttachment = { picked -> attachment = processed(picked)?.let { SanitizedAttachment.forTest(it, madeFrom = picked) }; true }, upload = { never("never") }, appendName = { never("never") },
+                    owner = owner, prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
                 )
             }
         }
@@ -221,8 +225,8 @@ class AimogeExtrasOwnerTest {
         val picking = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
             applyCompatPickedPictures(
                 listOf(img(1), img(2), img(3)).staged(), null, attachmentAllowed = true, isAimoge = true, boardUrl = board,
-                setAttachment = { attachment = shows(it); true }, upload = { error("never") }, appendName = { error("never") },
-                owner = form, prepareExtra = { gate.await(); Result.success(SanitizedAttachment.forTest(it)) }, prepareUpload = asIs
+                setAttachment = { attachment = shows(it); true }, upload = { never("never") }, appendName = { never("never") },
+                owner = form, prepareExtra = { gate.await(); Result.success(SanitizedAttachment.forTest(it)) }, prepareUpload = asIs, isLatest = { true }
             )
         }
         compose.waitUntil(5_000) { attachment != null }
@@ -233,7 +237,7 @@ class AimogeExtrasOwnerTest {
                 kotlin.coroutines.coroutineContext[com.valoser.futacha.shared.repo.aimoge.AimogeExtraPictures]?.pictures?.map { it.fileName }
             }
         }
-        Thread.sleep(200)
+        compose.letTimePass(200)
         assertTrue(!sent.isCompleted, "the post waits while they are prepared")
         gate.complete(Unit)
         assertEquals(listOf("p2.jpg", "p3.jpg"), runBlocking { kotlinx.coroutines.withTimeout(5_000) { sent.await() } })

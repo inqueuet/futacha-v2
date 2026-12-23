@@ -1,0 +1,31 @@
+# What each module's unit tests read outside the module's compiled code: text of sources, build files, records, documents.
+# Declared as inputs of every test task of the module (build-logic: TestReads), so an edit of one of them runs the tests
+# again. A line is module<TAB>path; "*/x" is x of every module. A path a test names and this list does not hold fails
+# tools/tests/test_test_reads.py. A path that is not there (the public source has no docs/ and no quality/) is left out.
+app-android	*/src
+app-android	*/build.gradle.kts
+app-android	build.gradle.kts
+app-android	settings.gradle.kts
+app-android	build-logic/convention/src
+app-android	CLAUDE.md
+app-android	docs/claude-md-rule-checks.md
+app-android	docs/feature-guarantees.md
+app-android	quality/audit-id-comments.txt
+app-android	quality/device-tests-skipped.tsv
+app-android	quality/functions-only-tests-call.tsv
+app-android	quality/identifiers
+app-android	quality/repro/text-selection-fix/unpatched/src
+app-android	tools/dev/sweep.sh
+app-wear	core-wearable/src
+app-wear	quality/identifiers/serializers-wear.txt
+app-wear	settings.gradle.kts
+build-logic	*/src
+build-logic	quality
+shared	*/src
+shared	*/build.gradle.kts
+shared	*/*.pro
+shared	build.gradle.kts
+shared	settings.gradle.kts
+shared	gradle/libs.versions.toml
+shared	quality/compat-sql-log/history-on-table.tsv
+shared	shared/schemas

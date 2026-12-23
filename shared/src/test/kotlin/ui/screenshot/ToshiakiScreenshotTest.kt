@@ -62,14 +62,14 @@ class ToshiakiScreenshotTest {
             if (preferences.isNotEmpty()) store.savePreferences(preferences)
         }
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
                     ToshiakiApp(store = store, repository = if (images) ScreenFixtures.repositoryWithImages else ScreenFixtures.repository, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }
-        }
+        }}
         waitForText(ScreenFixtures.board.url)
     }
 

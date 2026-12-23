@@ -21,7 +21,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -75,7 +74,10 @@ private fun GlobalSettingsAppLockControls(
     onAppLockPasswordChanged: suspend (String) -> Boolean,
     onAppLockCleared: suspend () -> Boolean
 ) {
-    val scope = rememberCoroutineScope()
+    // The save outlasts this item, and so does the telling of its failure: scrolled away or left, the person took the lock
+    // for set.
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val sharedNotices = com.valoser.futacha.shared.ui.board.LocalFutachaSharedSnackbar.current
     // Not saveable: saved instance state is handed to the OS in plain text and
     // can outlive the process, so a password being typed stays only in memory
     // (like the API key editor).
@@ -83,6 +85,10 @@ private fun GlobalSettingsAppLockControls(
     val password = remember(isAppLockEnabled) { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
     val confirmation = remember(isAppLockEnabled) { com.valoser.futacha.shared.ui.MaskedInput(APP_LOCK_PASSWORD_MAX_LENGTH) }
     var errorMessage by rememberSaveable(isAppLockEnabled, stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
+    suspend fun tellNotSaved(message: String) {
+        errorMessage = message
+        sharedNotices?.tell(message)
+    }
     val passwordInputState = rememberStableTextInputState(
         text = password.shown,
         onTextChange = {
@@ -117,7 +123,7 @@ private fun GlobalSettingsAppLockControls(
                 errorMessage = null
                 // Not saved: the old password (or no lock) stays, and the person is told instead of being left to think
                 // the new one is in place.
-                scope.launch { if (!onAppLockPasswordChanged(typed)) errorMessage = APP_LOCK_PASSWORD_NOT_SAVED_MESSAGE }
+                lastingWork.launch { if (!onAppLockPasswordChanged(typed)) tellNotSaved(APP_LOCK_PASSWORD_NOT_SAVED_MESSAGE) }
             }
         }
     }
@@ -145,7 +151,7 @@ private fun GlobalSettingsAppLockControls(
                         password.clear()
                         confirmation.clear()
                         errorMessage = null
-                        scope.launch { if (!onAppLockCleared()) errorMessage = APP_LOCK_CLEAR_NOT_SAVED_MESSAGE }
+                        lastingWork.launch { if (!onAppLockCleared()) tellNotSaved(APP_LOCK_CLEAR_NOT_SAVED_MESSAGE) }
                     }
                 ) {
                     Text("解除")

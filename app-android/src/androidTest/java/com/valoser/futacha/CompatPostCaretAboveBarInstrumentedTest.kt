@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.input.key.Key
@@ -48,12 +48,11 @@ class CompatPostCaretAboveBarInstrumentedTest {
         } }
         val field = rule.onNodeWithTag("compat-post-comment-field")
         field.performClick()
-        Thread.sleep(1_500)
+        rule.awaitRisenKeyboard()
         for (i in 1..30) {
             field.performKeyInput { pressKey(Key.Enter) }
             field.performTextInput("line$i")
-            Thread.sleep(300)
-            rule.waitForIdle()
+            rule.letTimePass(300)
             val node = field.fetchSemanticsNode()
             val layout = mutableListOf<TextLayoutResult>()
             node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
@@ -61,6 +60,10 @@ class CompatPostCaretAboveBarInstrumentedTest {
             val caretBottom = node.positionInRoot.y + l.getLineBottom(l.lineCount - 1)
             val barTop = rule.onNodeWithTag("compat-post-bottom-bar").fetchSemanticsNode().boundsInRoot.top
             assertTrue("line ${i + 1}: caret $caretBottom under bar $barTop", caretBottom <= barTop)
+            // The bar is the one lifted over the keyboard, on every line: without a keyboard it stands at the screen's foot.
+            val keyboardTop = checkNotNull(keyboardTopOnScreen()) { "line ${i + 1}: the keyboard went away" }
+            val barBottom = rule.onNodeWithTag("compat-post-bottom-bar").fetchSemanticsNode().let { it.positionOnScreen.y + it.size.height }
+            assertTrue("line ${i + 1}: bar bottom $barBottom under the keyboard's top $keyboardTop", barBottom <= keyboardTop + 1f)
         }
     }
 }

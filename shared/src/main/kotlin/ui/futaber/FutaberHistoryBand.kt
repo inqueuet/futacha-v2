@@ -54,13 +54,36 @@ internal fun <T> futaberNextChoice(entries: List<T>, current: T): T =
  * and "一括更新" (the same history refresh ふたちゃ runs from its drawer). Each chip cycles through its choices when tapped.
  */
 @OptIn(ExperimentalLayoutApi::class)
+/**
+ * How a refresh of the history ended, when it did not fail (a failure is thrown). A type each caller reads: a refresh
+ * that got only some of the threads was thrown as a message, and the AI command told it as 「履歴を更新できませんでした」.
+ */
+internal sealed interface FutaberHistoryRefresh {
+    /** What the person is told of it. */
+    val message: String
+
+    data object Done : FutaberHistoryRefresh {
+        override val message = "履歴を更新しました"
+    }
+
+    /** Some threads were read and some not ([left] says how many). */
+    data class Partly(val left: String) : FutaberHistoryRefresh {
+        override val message = "履歴を更新しました（$left）"
+    }
+
+    /** Another refresh of the history is under way; this one did nothing. */
+    data object AlreadyRunning : FutaberHistoryRefresh {
+        override val message = "ほかの更新が動いています。終わってからもう一度お試しください"
+    }
+}
+
 @Composable
 internal fun FutaberHistoryBand(
     settings: HistoryViewSettings,
     onSettingsChange: (HistoryViewSettings) -> Unit,
     shownCount: Int,
     totalCount: Int,
-    onRefresh: (suspend () -> Unit)?,
+    onRefresh: (suspend () -> FutaberHistoryRefresh)?,
     /** False when only the archive extension is on (or nothing is listed yet): the search and the chips are not shown. */
     showViewTools: Boolean = true,
     /** "全件削除" (asks first); null hides it. */
@@ -73,7 +96,8 @@ internal fun FutaberHistoryBand(
     // word, and opening it again offered a second run beside the first). Without the app's tasks (previews) it is local.
     val appTasks = LocalFutaberAppTasks.current
     val localScope = rememberCoroutineScope()
-    val tasks = appTasks ?: remember(localScope) { FutaberAppTasks(localScope) {} }
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val tasks = appTasks ?: remember(lastingWork) { FutaberAppTasks(lastingWork) {} }
     var bandShown by remember { mutableStateOf(true) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         // A band opened again starts without the last result, as before.
@@ -132,8 +156,7 @@ internal fun FutaberHistoryBand(
                         tasks.historyRefreshMessage = null
                         tasks.scope.launch {
                             val message = try {
-                                onRefresh()
-                                "履歴を更新しました"
+                                onRefresh().message
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Throwable) {

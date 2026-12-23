@@ -178,9 +178,15 @@ class HistoryImagePainterTest {
             override fun onClear() {}
         }, recomposer)
         val harness = Harness(clock)
+        // A started screen, as the history list always has one: its painter's state is collected only while started.
+        val shown = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this).apply { currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
         try {
-            composition.setContent {
+            composition.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
                 CompositionLocalProvider(
+                    androidx.lifecycle.compose.LocalLifecycleOwner provides shown,
                     androidx.compose.ui.platform.LocalContext provides org.robolectric.RuntimeEnvironment.getApplication(),
                     LocalFutachaImageLoader provides main,
                     LocalFutachaCatalogImageLoader provides catalog,
@@ -190,7 +196,7 @@ class HistoryImagePainterTest {
                         failureCache = missing, catalogImageLoader = catalog)
                     SideEffect { harness.image = image }
                 }
-            }
+            }}
             harness.block()
         } finally {
             composition.dispose()

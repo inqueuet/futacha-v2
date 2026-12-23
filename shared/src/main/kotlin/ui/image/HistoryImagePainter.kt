@@ -34,6 +34,7 @@ internal fun rememberHistoryImageRepositories(
 private data class HistoryImageCandidate(val url: String, val loader: ImageLoader, val network: Boolean = false)
 
 /** Local saves and both image caches remain usable even while a remote URL is known missing. */
+/** The rows crop it to a square of [sizePx]. */
 @Composable
 internal fun rememberHistoryImagePainter(
     threadId: String,
@@ -95,22 +96,26 @@ internal fun rememberHistoryImagePainter(
         }
         val request = remember(candidate, sizePx, networkReady, cacheReady) {
             candidate?.takeIf { cacheReady && (!it.network || networkReady) }?.let {
-                ImageRequest.Builder(context).data(it.url).size(sizePx, sizePx).crossfade(false)
+                ImageRequest.Builder(context).data(it.url).size(sizePx, sizePx).drawnCropped(true).crossfade(false)
                     .networkCachePolicy(if (it.network) CachePolicy.ENABLED else CachePolicy.DISABLED)
                     .build()
             }
         }
         val image = rememberViewerImagePainter(request, candidate?.loader ?: imageLoader)
         LaunchedEffect(image.state, candidate) {
-            when (val state = image.state) {
-                is AsyncImagePainter.State.Error -> if (candidate != null) {
+            val state = image.state
+            // Only the error of the request shown: after `index += 1` the one before stays in the state for a moment,
+            // and read again it skipped the next candidate untried (see failureOf).
+            val failure = state.failureOf(request)
+            when {
+                failure != null -> if (candidate != null) {
                     if (!candidate.network) index += 1
-                    else if (isMissingImage(state.result.throwable)) {
+                    else if (isMissingImage(failure)) {
                         failureCache.recordMissing(candidate.url)
                         networkReady = false
                     }
                 }
-                is AsyncImagePainter.State.Success -> if (candidate?.network == true) {
+                state is AsyncImagePainter.State.Success -> if (candidate?.network == true) {
                     failureCache.forget(candidate.url)
                 }
                 else -> Unit

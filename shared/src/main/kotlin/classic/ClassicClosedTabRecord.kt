@@ -37,6 +37,9 @@ fun newCompatClosedTabBatch(
     noticeUntilEpochMillis = saturatingEpochAdd(nowEpochMillis, CLASSIC_UNDO_NOTICE_MILLIS)
 )
 
+/** When the tabs of a record were closed. */
+val ClosedTabBatch.closedAtEpochMillis: Long get() = expiresAtEpochMillis - CLASSIC_CLOSED_BATCH_KEEP_MILLIS
+
 /** The records still kept: not expired, newest first, at most [CLASSIC_CLOSED_BATCH_MAX]. */
 fun classicKeptClosedBatches(batches: List<ClosedTabBatch>, nowEpochMillis: Long): List<ClosedTabBatch> =
     batches.asSequence()

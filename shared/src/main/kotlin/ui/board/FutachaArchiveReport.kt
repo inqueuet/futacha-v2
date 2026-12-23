@@ -12,7 +12,6 @@ import androidx.compose.runtime.getValue
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -22,7 +21,6 @@ import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 /**
  * "閲覧スレ通知" for ふたちゃ and ふたばー風 (としあき(仮) has had it from the start): the address of a thread that was
@@ -109,7 +107,7 @@ internal const val VIEWED_THREAD_ARCHIVE_REPORT_DESCRIPTION =
 @Composable
 internal fun FutachaArchiveReportSettingRow() {
     val features = LocalFutachaSharedFeatures.current ?: return
-    val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     // Only this switch's own value is watched (re-audit L33: reading the whole settings map composed this row again on
     // every write of any setting).
     val storedKey by remember(features) {
@@ -129,7 +127,8 @@ internal fun FutachaArchiveReportSettingRow() {
         }
     }
     var saving by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
+    val problems = com.valoser.futacha.shared.ui.rememberScreenMessage()
+    var problem by problems.state
     val readFailed = stored.second.isFailure
     val enabled = stored.second.getOrNull() == "ON" && !readFailed
     HorizontalDivider()
@@ -163,7 +162,8 @@ internal fun FutachaArchiveReportSettingRow() {
                 onValueChange = { next ->
                     saving = true
                     problem = null
-                    scope.launch {
+                    // The switch is usable again however the work ends, also cancelled before it started.
+                    lastingWork.launchAlwaysCleaning(cleanUp = { saving = false }) {
                         try {
                             features.store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, if (next) "ON" else "OFF")
                             features.archiveReport.onEnabledChanged(next)
@@ -172,9 +172,7 @@ internal fun FutachaArchiveReportSettingRow() {
                         } catch (error: Exception) {
                             Logger.e("FutachaArchiveReport", "Failed to save the archive report switch", error)
                             // Said, not left looking unchanged (re-audit L33).
-                            problem = "保存できませんでした"
-                        } finally {
-                            saving = false
+                            problems.tell("保存できませんでした")
                         }
                     }
                 }

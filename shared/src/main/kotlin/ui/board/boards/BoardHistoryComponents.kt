@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.boards
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -229,7 +232,7 @@ internal fun HistoryDrawerContent(
                         )
                     }
                 }
-                items(
+                uniqueItems(
                     items = displayedHistory,
                     key = ::buildHistoryExportSelectionKey
                 ) { entry ->
@@ -624,7 +627,7 @@ internal fun HistoryArchiveActionDialog(
         },
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = {
                     onAllClick()
                 }) {
@@ -680,7 +683,7 @@ internal fun HistoryExportSelectionDialog(
         },
         title = { Text("エクスポートする履歴") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = {
                         history.forEach { selectedKeys[buildHistoryExportSelectionKey(it)] = true }
@@ -859,7 +862,7 @@ internal fun HistoryImportSelectionDialog(
         },
         title = { Text("インポートする履歴") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "${preview.entries.size}件 / ${formatLastVisited(preview.exportedAtEpochMillis)}",
                     style = MaterialTheme.typography.bodySmall,
@@ -881,7 +884,7 @@ internal fun HistoryImportSelectionDialog(
                     modifier = Modifier.heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
+                    uniqueItems(
                         items = preview.entries,
                         key = { it.snapshotId }
                     ) { entry ->
@@ -999,18 +1002,17 @@ private fun DismissibleHistoryEntry(
 ) {
     val latestEntry by rememberUpdatedState(entry)
     val latestOnDismissed by rememberUpdatedState(onDismissed)
-    val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = ::historyDismissThresholdDistance,
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.StartToEnd) {
-                latestOnDismissed(latestEntry)
-            }
-            true
-        }
-    )
+    val dismissState = rememberSwipeToDismissBoxState(positionalThreshold = ::historyDismissThresholdDistance)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromEndToStart = false,
+        // Once per swipe. The row is the list's: it goes when the history drops the entry, and stays when the delete
+        // failed (the row was left swiped away, the entry still listed). The same as ftutter's drawer.
+        onDismiss = { value ->
+            if (value == SwipeToDismissBoxValue.StartToEnd) latestOnDismissed(latestEntry)
+            scope.launch { dismissState.snapTo(SwipeToDismissBoxValue.Settled) }
+        },
         backgroundContent = { HistoryDismissBackground() }
     ) {
         HistoryEntryCard(entry = entry, tab = tab, onClick = onClicked)

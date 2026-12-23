@@ -34,39 +34,47 @@ internal fun buildThreadNgMutationCallbacks(
     return ThreadNgMutationCallbacks(
         onAddHeader = { value ->
             val mutation = addThreadNgHeader(currentHeaders(), value)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistHeaders.persistListEdit(mutation.updatedEntries) { latest ->
+                persistHeaders.persistListEdit(mutation.updatedEntries, edit = { latest ->
                     addThreadNgHeader(latest, value).updatedEntries
-                }
+                }) { outcome -> showMessage(outcome.message(mutation.message)) }
+            } else {
+                showMessage(mutation.message)
             }
-            showMessage(mutation.message)
         },
         onAddWord = { value ->
             val mutation = addThreadNgWord(currentWords(), value)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistWords.persistListEdit(mutation.updatedEntries) { latest ->
+                persistWords.persistListEdit(mutation.updatedEntries, edit = { latest ->
                     addThreadNgWord(latest, value).updatedEntries
-                }
+                }) { outcome -> showMessage(outcome.message(mutation.message)) }
+            } else {
+                showMessage(mutation.message)
             }
-            showMessage(mutation.message)
         },
         onRemoveHeader = { entry ->
             val mutation = removeThreadNgHeader(currentHeaders(), entry)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistHeaders.persistListEdit(mutation.updatedEntries) { latest ->
+                persistHeaders.persistListEdit(mutation.updatedEntries, edit = { latest ->
                     removeThreadNgHeader(latest, entry).updatedEntries
-                }
+                }) { outcome -> showMessage(outcome.message(mutation.message)) }
+            } else {
+                showMessage(mutation.message)
             }
-            showMessage(mutation.message)
         },
         onRemoveWord = { entry ->
             val mutation = removeThreadNgWord(currentWords(), entry)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistWords.persistListEdit(mutation.updatedEntries) { latest ->
+                persistWords.persistListEdit(mutation.updatedEntries, edit = { latest ->
                     removeThreadNgWord(latest, entry).updatedEntries
-                }
+                }) { outcome -> showMessage(outcome.message(mutation.message)) }
+            } else {
+                showMessage(mutation.message)
             }
-            showMessage(mutation.message)
         },
         onToggleFiltering = {
             val toggleState = toggleThreadNgFiltering(isFilteringEnabled())

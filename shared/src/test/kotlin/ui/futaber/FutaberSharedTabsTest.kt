@@ -61,10 +61,10 @@ class FutaberSharedTabsTest {
         } finally { store.close(); root.deleteRecursively() }
     }
 
-    private class Row(var keys: List<FutaberTabKey> = emptyList())
+    private class Row(var keys: List<FutaberTabKey> = emptyList(), var refusing: Boolean = false)
 
     private fun writer(store: AndroidCompatibilityStore, row: Row, notices: MutableList<String> = mutableListOf(), now: () -> Long = { 1_000L }) =
-        FutaberStoreTabWriter(store, { boards }, { emptyList() }, { transform -> row.keys = transform(row.keys) }, { notices += it }, now)
+        FutaberStoreTabWriter(store, { boards }, { emptyList() }, { transform -> val next = transform(row.keys); if (!row.refusing) row.keys = next; !row.refusing }, { notices += it }, now)
 
     @Test fun theStripShowsItsMarksThenTheOtherModesTabsOldestFirstThenTheOldRow() {
         val shared = listOf(tab("1", 1), tab("2", 2), tab("3", 3), tab("4", 4))
@@ -147,6 +147,34 @@ class FutaberSharedTabsTest {
         assertNull(w.restore())
     }
 
+    /** A write the store does not take: the open tab is not "closed", and a closed one can be brought back again. */
+    @Test fun aRowThatIsNotSavedChangesNeitherTheTabNorWhatCanBeBroughtBack() = withStores { store, _ ->
+        val other = FutaberTabKey("t", "9")
+        val row = Row(listOf(other), refusing = true)
+        val w = writer(store, row)
+        w.apply(row.keys, emptyList())
+        assertEquals(listOf(other), row.keys)
+        assertEquals(0, w.restorableCount())
+        row.refusing = false
+        w.apply(row.keys, emptyList())
+        assertEquals(1, w.restorableCount())
+        row.refusing = true
+        repeat(2) { assertNull(w.restore()) }
+        assertEquals(1, w.restorableCount(), "still there to bring back")
+        row.refusing = false
+        assertEquals(other, w.restore())
+        assertEquals(listOf(other), row.keys)
+        assertEquals(0, w.restorableCount())
+    }
+
+    /** The waited edit answers in every ending: changed, nothing to change, refused. */
+    @Test fun aWaitedEditAnswersHoweverItEnds() = runBlocking {
+        val replacing = com.valoser.futacha.shared.classic.StoredRewrite.replacing("x")
+        assertEquals(true, futaberEditHolds({ _, edit, saved, _ -> val _ = edit(null); saved() }, "k") { replacing })
+        assertEquals(false, futaberEditHolds({ _, edit, _, notSaved -> val _ = edit(null); notSaved() }, "k") { replacing })
+        assertEquals(true, futaberEditHolds({ _, edit, _, _ -> val _ = edit(null) }, "k") { null })
+    }
+
     /**
      * Plan B8b: nothing but this mode edits its old row now, so a row entry of a thread that gets a shared place leaves the
      * row when this mode opens or closes that tab (it would otherwise come back from the row once the tab is gone).
@@ -167,5 +195,31 @@ class FutaberSharedTabsTest {
     @Test fun theStarredKeysAreTheSharedTabsWithAStar() {
         val starred = tab("1", 1, favorite = true)
         assertEquals(setOf(starred.key), futaberStarredTabKeys(listOf(starred, starred.copy(key = "other", favorite = false))))
+    }
+
+    /** Shared and unshared tabs closed in turn come back newest first, also after some were brought back. */
+    @Test fun closedTabsComeBackNewestFirstWhateverWasBroughtBackBefore() = withStores { store, _ ->
+        val old = FutaberTabKey("t", "9")
+        val row = Row(listOf(old))
+        var clock = 1_000L
+        val w = writer(store, row) { clock++ }
+        listOf("1", "2").forEach { store.openTab(tab(it, it.toLong())) }
+        w.apply(listOf(key("1")), emptyList())
+        w.apply(listOf(old), emptyList())
+        w.apply(listOf(key("2")), emptyList())
+        assertEquals(listOf<FutaberTabKey?>(key("2"), old, key("1"), null), (1..4).map { w.restore() })
+    }
+
+    /** The old row still names a shared tab and does not take the change: the tab stays open instead of coming back later. */
+    @Test fun aSharedTabWhoseOldRowIsNotSavedStaysOpen() = withStores { store, _ ->
+        store.openTab(tab("2", 2))
+        val row = Row(listOf(key("2")), refusing = true)
+        val w = writer(store, row)
+        w.apply(listOf(key("2")), emptyList())
+        assertEquals(listOf("2"), store.tabs.first().map { it.threadNo })
+        assertEquals(0, w.restorableCount())
+        row.refusing = false
+        w.apply(listOf(key("2")), emptyList())
+        assertTrue(store.tabs.first().isEmpty() && row.keys.isEmpty())
     }
 }

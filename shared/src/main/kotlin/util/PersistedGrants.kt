@@ -96,13 +96,12 @@ internal class PersistedGrants {
         val entered = withContext(NonCancellable) { runSuspendCatchingPreservingCancellation { enter(system, uri, flags) } }
         val added = entered.getOrElse { return GrantHold.NotTaken(it) }
         val hand = GrantInHand(added)
-        try {
-            // A caller cancelled while it was taken gives it back here, in the finally below.
+        // Also after a failure or a cancel of the block: given back once, on a thread of its own, its failure kept with
+        // the block's own.
+        return finallyCleaning({ leave(system, uri, flags, hand.kept) }) {
+            // A caller cancelled while it was taken gives it back here.
             currentCoroutineContext().ensureActive()
-            return GrantHold.Ran(block(hand))
-        } finally {
-            // Also after a failure or a cancel of the block: given back once, on a thread of its own.
-            withContext(NonCancellable) { leave(system, uri, flags, hand.kept) }
+            GrantHold.Ran(block(hand))
         }
     }
 

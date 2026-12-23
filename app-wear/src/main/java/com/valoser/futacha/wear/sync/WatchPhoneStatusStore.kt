@@ -269,7 +269,7 @@ object WatchPhoneModeStore {
     }
 
     // The count a screen has already told the user about; it lives as long as the counter (the process).
-    private var droppedCommandsShown = 0
+    @Volatile private var droppedCommandsShown = 0
 
     /**
      * Whether [count] holds a drop no screen has shown yet, marking it shown. A screen opened later in the

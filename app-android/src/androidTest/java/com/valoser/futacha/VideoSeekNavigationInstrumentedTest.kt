@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.graphics.Rect
@@ -120,7 +119,7 @@ class VideoSeekNavigationInstrumentedTest {
                 ToshiakiViewerScreen(tab, 0, preparedSnapshot = snapshot, store = testStore,
                     preferences = mapOf("compat.viewer.viewerPreloadMode" to "利用しない"), ngRules = emptyList(),
                     httpClient = null, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {},
-                    onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
+                    onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {}, onSaveNotice = {})
             }
         } }
         rule.waitUntil(10000) { rule.onAllNodesWithText("1/2").fetchSemanticsNodes().isNotEmpty() }
@@ -151,7 +150,7 @@ class VideoSeekNavigationInstrumentedTest {
                 ToshiakiViewerScreen(tab, 0, preparedSnapshot = snapshot, store = testStore,
                     preferences = mapOf("compat.viewer.viewerPreloadMode" to "利用しない"), ngRules = emptyList(),
                     httpClient = null, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {},
-                    onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
+                    onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {}, onSaveNotice = {})
             }
         } }
         rule.waitUntil(10000) { rule.onAllNodesWithText("1/2").fetchSemanticsNodes().isNotEmpty() }

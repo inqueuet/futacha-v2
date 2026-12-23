@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
@@ -15,7 +14,7 @@ import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.ui.board.*
 import com.valoser.futacha.shared.ui.toshiaki.*
-import com.valoser.futacha.shared.ui.futaber.futaberPhashHiddenIds
+import com.valoser.futacha.shared.classic.SimilarPictures
 import com.valoser.futacha.shared.ui.image.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -88,7 +87,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
                     store.saveImagePhashes(mapOf(classicImagePhashCachePreferenceKey(query) to hash))
                 }, onPublish = {})
         }
-        assertEquals(setOf("123"), futaberPhashHiddenIds(hashes, rules, 0))
+        assertEquals(setOf("123"), hashes.filterValues(SimilarPictures.ofRules(rules, 0)::matches).keys)
         if (deleted) assertTrue("Registration must actually recover through the thumbnail", requests.contains(thumbnail))
         runBlocking { store.closeForTest() }
         store = AndroidCompatibilityStore(rule.activity, databaseName = db)
@@ -96,7 +95,7 @@ class CatalogImageNgRecoveryInstrumentedTest {
             store.initialize()
             val loadedRules = store.ngRules.first { it.isNotEmpty() }
             val loadedHash = store.loadImagePhashes(listOf(classicImagePhashCachePreferenceKey(query))).getValue(classicImagePhashCachePreferenceKey(query))
-            assertEquals(setOf("123"), futaberPhashHiddenIds(mapOf("123" to loadedHash), loadedRules, 0))
+            assertEquals(setOf("123"), SimilarPictures.ofRules(loadedRules, 0).idsLike(mapOf("123" to loadedHash)))
         }
     }
 }

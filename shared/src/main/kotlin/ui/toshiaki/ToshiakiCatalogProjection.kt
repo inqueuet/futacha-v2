@@ -64,20 +64,10 @@ internal fun buildCompatCatalogProjection(
     }
 
     val hiddenPhashItems = mutableSetOf<String>()
+    val similar = com.valoser.futacha.shared.classic.SimilarPictures.ofRules(request.catalogImagePhashRules, request.catalogImageNgPhashThreshold)
     itemsWithResolvedTitles.forEachIndexed { index, item ->
         checkpoint(index)
-        val phash = request.catalogImagePhashes[item.id]
-        if (
-            phash != null && request.catalogImagePhashRules.any { rule ->
-                ClassicImagePhash.isSimilar(
-                    phash,
-                    rule.normalizedValue,
-                    request.catalogImageNgPhashThreshold
-                )
-            }
-        ) {
-            hiddenPhashItems += item.id
-        }
+        if (similar.matches(request.catalogImagePhashes[item.id])) hiddenPhashItems += item.id
     }
 
     val ngFiltered = if (!request.catalogNgEnabled) {

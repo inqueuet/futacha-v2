@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed
 import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
@@ -103,6 +105,7 @@ internal fun ToshiakiThreadScaffold(
     manuallyMarkedNos: MutableSet<String>,
     newReplyMarkerPostNo: String?,
     ngRules: List<ClassicNgRule>,
+    commonNgRules: List<ClassicNgRule>,
     onBack: () -> Unit,
     onCheckUpdates: () -> Unit,
     onCloseDrawer: () -> Unit,
@@ -159,6 +162,7 @@ internal fun ToshiakiThreadScaffold(
     threadFontSize: Int,
     threadFooterLabel: String?,
     threadHeaderCount: Int,
+    threadNgChain: Boolean,
     threadNgEnabled: Boolean,
     threadPrivacyAlpha: Float,
     threadPrivacyEnabled: Boolean,
@@ -312,7 +316,8 @@ internal fun ToshiakiThreadScaffold(
                     onCheckUpdates = onCheckUpdates,
                     onReload = { scope.launch { load(manual = true) } },
                     scale = selectorScale,
-                    longTapAction = selectorLongTapAction
+                    longTapAction = selectorLongTapAction,
+                    privacyAlpha = if (threadPrivacyEnabled) toshiakiPrivacyContentAlpha(threadPrivacyAlpha) else 1f
                 )
                 ToshiakiToolbar(
                     surface = ClassicToolbarSurface.THREAD,
@@ -356,7 +361,9 @@ internal fun ToshiakiThreadScaffold(
                     saidaneThreshold = saidaneExtractThreshold,
                     showDeletedPosts = showDeletedPosts,
                     ngEnabled = threadNgEnabled,
-                    ngRules = ngRules,
+                    ngChain = threadNgChain,
+                    // The thread swiped in hides what its own screen will: the common NG too.
+                    ngRules = ngRules + commonNgRules,
                     imagePhashes = rememberCompatNeighborStoredImagePhashes(store, pagerNeighborSnapshot, ngRules),
                     aiHiddenPostNos = if (threadAi.moderationEnabled) LocalCompatAiPreviewCache.current?.hidden(pagerNeighborSnapshot).orEmpty() else emptySet(),
                     imageNgPhashThreshold = imageNgPhashThreshold,
@@ -552,7 +559,7 @@ internal fun ToshiakiThreadScaffold(
                                 )
                             }
                         }
-                        itemsIndexed(visiblePosts, key = { _, post -> "${post.postNo}:${post.position}" }) { postIndex, post ->
+                        uniqueItemsIndexed(visiblePosts, key = { _, post -> "${post.postNo}:${post.position}" }) { postIndex, post ->
                             val searchHit = searchHitsByIndex[postIndex]
                             ToshiakiPostRow(
                                 post,
@@ -649,7 +656,13 @@ internal fun ToshiakiThreadScaffold(
                 )
                 // may 1447462450: what the catalog found out (隔離・削除・落ち) is shown on the thread as a thin band.
                 val catalogStatus by produceState<ClassicCatalogDroppedClass?>(null, tab.key, tab.isDead, tab.isIsolated, tab.isDeleted, snapshot?.revision) {
-                    value = toshiakiThreadCatalogStatus(tab, store.loadDroppedCatalogItems(tab.boardKey))
+                    value = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                        toshiakiThreadCatalogStatus(tab, store.loadDroppedCatalogItems(tab.boardKey))
+                    }.getOrElse { failure ->
+                        // A band that adds to the thread: without it the thread is shown as before.
+                        Logger.e("CompatibilityThread", "What the catalog found out could not be read", failure)
+                        null
+                    }
                 }
                 catalogStatus?.let { status -> ToshiakiThreadStatusBand(status, Modifier.align(Alignment.TopCenter)) }
                 // may 1448793302: at the bottom it covered the posts; shown in the middle like this screen's other notices.

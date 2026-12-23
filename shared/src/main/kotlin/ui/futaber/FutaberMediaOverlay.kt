@@ -242,13 +242,7 @@ internal fun FutaberMediaOverlay(
                                 onClose = onClose
                             )
                             else -> {
-                                androidx.compose.runtime.LaunchedEffect(galleryFocus) {
-                                    val target = galleryFocus ?: return@LaunchedEffect
-                                    galleryFocus = null
-                                    // After the list has been laid out, so a picture already on screen does not move it.
-                                    androidx.compose.runtime.withFrameNanos { }
-                                    if (!futaberGridItemFullyVisible(galleryGridState, target)) galleryGridState.scrollToItem(target)
-                                }
+                                FutaberGalleryFocusEffect(galleryGridState, galleryFocus) { galleryFocus = null }
                                 FutaberGalleryScreen(
                                 mediaPosts = mediaPosts,
                                 gridState = galleryGridState,

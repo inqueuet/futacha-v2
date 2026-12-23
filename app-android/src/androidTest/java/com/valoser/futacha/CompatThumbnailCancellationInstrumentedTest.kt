@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 @file:OptIn(coil3.annotation.DelicateCoilApi::class)
 package com.valoser.futacha
 
@@ -97,7 +96,7 @@ class CompatThumbnailCancellationInstrumentedTest {
     }
 
     @Test fun tabSelectorUsesInjectedLoaderAndCancelsWhenRemoved() {
-        host { ToshiakiTabSelector(listOf(tab()), threadUrl, true, {}, {}, scale = com.valoser.futacha.shared.ui.TabStripScale.Standard) }
+        host { ToshiakiTabSelector(listOf(tab()), threadUrl, true, {}, {}, scale = com.valoser.futacha.shared.ui.TabStripScale.Standard, privacyAlpha = 1f) }
         assertInjectedRequestAndCancel()
     }
 

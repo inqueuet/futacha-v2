@@ -201,4 +201,21 @@ class FileSystemArchitectureTest {
         }
         assertTrue("the single step under writeNewByteStream is a member", "writeIntoNewFile" in members)
     }
+
+    /**
+     * A ZIP takes its name one way, which compares what the earlier ZIP of the name holds with the new one's content; a
+     * ZIP saved some other way replaced it by its entries' names, or without a look. And what an earlier save noted down
+     * of a file is compared with the file's bytes, made into a digest only where the notes are read.
+     */
+    @Test fun anEarlierFileIsReplacedOrUsedAgainOnlyThroughAComparisonOfItsContent() {
+        val allowed = mapOf(
+            Regex("""(?<!class )\bStreamingStoredZipWriter\s*\(""") to "EarlierZip.kt",
+            Regex("""\bZipOutputStream\s*\(""") to null,
+            Regex("""\bContentDigest\s*\.\s*recorded\s*\(""") to "SavedMediaRecords.kt",
+        )
+        val files = Konsist.scopeFromProduction().files.map { it.nameWithExtension to blankCommentsAndStrings(it.text) }
+        allowed.forEach { (made, where) ->
+            assertEquals("made in ${made.pattern}", listOfNotNull(where), files.filter { made.containsMatchIn(it.second) }.map { it.first })
+        }
+    }
 }

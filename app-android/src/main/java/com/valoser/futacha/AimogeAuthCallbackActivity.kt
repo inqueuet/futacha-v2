@@ -40,8 +40,7 @@ class AimogeAuthCallbackActivity : Activity() {
                 applicationContext,
                 AimogeAuthCallbackEntryPoint::class.java
             ).applicationScope().launch {
-                val result = runCatching { AimogeAuthRegistry.auth?.handleReturn(address) }.getOrElse { error ->
-                    if (error is kotlinx.coroutines.CancellationException) throw error
+                val result = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { AimogeAuthRegistry.auth?.handleReturn(address) }.getOrElse { error ->
                     AimogeReturnResult.Failed(com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE)
                 }
                 val message = when (result) {

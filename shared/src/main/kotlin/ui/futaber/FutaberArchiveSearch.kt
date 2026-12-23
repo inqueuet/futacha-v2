@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.site.isAimogeNewsBoard
@@ -157,7 +158,7 @@ internal fun FutaberArchiveSearchSheet(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("futaber-archive-note"))
                         }
                         LazyColumn(Modifier.fillMaxWidth().testTag("futaber-archive-list")) {
-                            items(current.items, key = ::futaberArchiveItemKey) { item ->
+                            uniqueItems(current.items, key = ::futaberArchiveItemKey) { item ->
                                 Row(
                                     Modifier.fillMaxWidth().heightIn(min = 58.dp)
                                         .clickable(onClickLabel = "スレッドを開く") { onOpen(archiveSearchItemToCatalogItem(item)) }
@@ -165,7 +166,7 @@ internal fun FutaberArchiveSearchSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     CatalogPreviewImage(
-                                        thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
+                                        thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(46.dp),
                                         contentDescription = "", modifier = Modifier.size(46.dp).background(colors.fill),
                                         fallbackTint = colors.meta,
                                         rewriteThumbnailPath = !isAimogeNewsBoard(item.htmlUrl)

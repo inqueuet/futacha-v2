@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.ftutter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.ui.movedBy
 import androidx.compose.runtime.mutableIntStateOf
 
 /** The dialogs of the app screen: the post request, backups, the drawer filter, tab and history menus, the toolbar editor. Kept while the screen is shown, like the `remember` states it replaced. */
@@ -12,8 +13,8 @@ internal class FtutterAppDialogState {
     var syncedDeleteKey by syncedDeleteKeyState
     val postRequestState = mutableStateOf<Pair<FtutterPostTarget, String?>?>(null)
     var postRequest by postRequestState
-    val failedAttachmentState = mutableStateOf<Pair<String, com.valoser.futacha.shared.util.SanitizedAttachment>?>(null)
-    var failedAttachment by failedAttachmentState
+    /** The posts that failed to send, each with its own text and picture, per draft. */
+    val failedPosts = ftutterFailedPosts
     val backupPlanState = mutableStateOf<FtutterBackupPlan?>(null)
     var backupPlan by backupPlanState
     val backupLoadingState = mutableStateOf<kotlinx.coroutines.Job?>(null)
@@ -57,7 +58,9 @@ internal class FtutterAppNavigationState(
     screenInitial: FtutterScreen,
     lastCatalogBoardIdInitial: String,
 ) {
-    val screenState = mutableStateOf<FtutterScreen>(screenInitial)
+    /** The screen's moves (ScreenMoves): each change of [screen] is one. */
+    val moves = com.valoser.futacha.shared.ui.ScreenMoves()
+    val screenState = mutableStateOf<FtutterScreen>(screenInitial).movedBy(moves)
     var screen by screenState
     val lastCatalogBoardIdState = mutableStateOf(lastCatalogBoardIdInitial)
     var lastCatalogBoardId by lastCatalogBoardIdState

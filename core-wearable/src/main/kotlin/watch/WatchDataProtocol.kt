@@ -17,10 +17,49 @@ const val WATCH_ALERT_SHOWN_PATH = "/futacha/watch_alert_shown"
 /**
  * Phone to watch message: the app lock is set, so the watch's alerts detected up to the phone clock in the payload
  * (decimal milliseconds, UTF-8) show no boards or titles: those shown become count-only, and one arriving later is
- * posted count-only. A newer alert (detected after it) means the lock was taken off since.
+ * posted count-only. A newer alert (detected after it) means the lock was taken off since. A watch that declares
+ * [WATCH_LOCK_ORDER_CAPABILITY] is sent the ordered form instead ([WatchTitlesHiddenWord]).
  */
 const val WATCH_TITLES_HIDDEN_PATH = "/futacha/titles_hidden"
+/** The decimal form an older watch reads (it drops anything longer, or not a number). */
 const val WATCH_TITLES_HIDDEN_MAX_BYTES = 32
+/** The ordered form ([encodeWatchTitlesHiddenPayload]), sent only to a watch that declares [WATCH_LOCK_ORDER_CAPABILITY]. */
+const val WATCH_TITLES_HIDDEN_ORDERED_MAX_BYTES = 96
+/**
+ * Capability a watch declares when it reads the ordered form of [WATCH_TITLES_HIDDEN_PATH]: the phone sends that form only
+ * to such a watch (an older one would drop it and keep its titles), and the decimal form to every other.
+ */
+const val WATCH_LOCK_ORDER_CAPABILITY = "futacha_watch_lock_order"
+
+/**
+ * The phone's word that its app lock is set: its clock then ([phoneMillis]) and, in the ordered form, where it stood among
+ * its snapshots then ([order], read after the lock was set, so a snapshot made after it was made under the lock or after
+ * the lock was taken off). [order] is null in the decimal form (an older phone, or a watch the phone does not know reads
+ * the ordered form): the watch then has nothing but the clock to go by.
+ */
+data class WatchTitlesHiddenWord(val phoneMillis: Long, val order: WatchReadAloudOrder?)
+
+/** "millis" when [order] is null, else "millis;sessionOrder;sessionId;sequence" (UTF-8). */
+fun encodeWatchTitlesHiddenPayload(phoneMillis: Long, order: WatchReadAloudOrder?): ByteArray =
+    (if (order == null) "$phoneMillis" else "$phoneMillis;${order.sessionOrder};${order.sessionId};${order.sequence}")
+        .encodeToByteArray()
+
+/** Either form; null when it is neither (or too long). An order that cannot be compared counts as none. */
+fun decodeWatchTitlesHiddenPayload(payload: ByteArray): WatchTitlesHiddenWord? {
+    if (payload.isEmpty() || payload.size > WATCH_TITLES_HIDDEN_ORDERED_MAX_BYTES) return null
+    val parts = payload.decodeToString().split(';')
+    val millis = parts[0].toLongOrNull() ?: return null
+    return when (parts.size) {
+        1 -> WatchTitlesHiddenWord(millis, null)
+        4 -> {
+            val numbers = parts.drop(1).map { it.toLongOrNull() ?: return null }
+            val order = WatchReadAloudOrder(numbers[0], numbers[1], numbers[2])
+                .takeIf { it.sessionOrder > 0L && it.sessionId != 0L && it.sequence >= 0L }
+            WatchTitlesHiddenWord(millis, order)
+        }
+        else -> null
+    }
+}
 
 /** An alert id is a UUID (36 bytes); anything longer is not one. */
 const val WATCH_ALERT_ID_MAX_BYTES = 64
@@ -105,7 +144,11 @@ fun shouldAcceptWatchSnapshot(
 }
 
 /**
- * Orders whole snapshots (12-7 (a)). When the stored and the incoming snapshot come from the same phone process
+ * Orders whole snapshots (12-7 (a)). Across phone processes, when both carry the phone's place with no clock
+ * ([madeOrder]) and the incoming one comes later, it is taken whatever the clocks say (a phone clock set back and a new
+ * process left every new snapshot refused until the clock caught up); the order only takes, never refuses (a watch
+ * moved to another phone with a lower boot count would otherwise refuse it for good), so otherwise the clock decides
+ * as before. When the stored and the incoming snapshot come from the same phone process
  * (same [WatchSnapshot.sessionId]), the phone's counter decides and neither clock does: an older snapshot that arrives
  * late is refused even when the watch has not learned the phone clock (audit 04), and a newer one is taken even when
  * the phone clock was set back. The incoming snapshot is still checked against [nowMillis] as before. A new phone
@@ -121,6 +164,16 @@ fun shouldAcceptWatchSnapshot(
 ): Boolean {
     if (current != null && current.hasSendOrder && incoming.hasSendOrder && current.sessionId == incoming.sessionId) {
         if (incoming.sequence < current.sequence) return false
+        return shouldAcceptWatchSnapshot(
+            currentGeneratedAtMillis = null,
+            incomingGeneratedAtMillis = incoming.generatedAtMillis,
+            nowMillis = nowMillis,
+            maxFutureSkewMillis = maxFutureSkewMillis,
+            tolerateIncomingClockSkew = tolerateIncomingClockSkew
+        )
+    }
+    val laterProcess = current?.madeOrder?.let { stored -> incoming.madeOrder?.compareWithoutClock(stored) }
+    if (laterProcess != null && laterProcess > 0) {
         return shouldAcceptWatchSnapshot(
             currentGeneratedAtMillis = null,
             incomingGeneratedAtMillis = incoming.generatedAtMillis,
@@ -160,6 +213,7 @@ fun WatchSnapshot.hasValidTransportShape(): Boolean {
     if (threads.any { thread ->
             thread.replyCount < 0 ||
                 (thread.previousReplyCount != null && thread.previousReplyCount < 0) ||
+                (thread.phoneReadCount != null && thread.phoneReadCount < 0) ||
                 thread.newReplyCount < 0 ||
                 thread.lastVisitedEpochMillis < 0L ||
                 thread.previewPosts.size > WATCH_SNAPSHOT_MAX_PREVIEW_POSTS_PER_THREAD

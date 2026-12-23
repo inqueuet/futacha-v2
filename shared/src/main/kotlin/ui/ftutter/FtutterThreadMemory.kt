@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.finallyCleaning
+import kotlinx.coroutines.ensureActive
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.Post
@@ -36,13 +38,52 @@ internal fun ftutterHistoryAfterLiveLoad(
     boardId, threadId, now
 )
 
+/**
+ * Which answer about a thread is the newest: answers are known by when they were asked for. The refresh of all tabs
+ * writes its answers ten at a time, up to minutes after it got them; one asked for before what the thread's own screen has
+ * since shown changes nothing (it recorded an older number of posts, and a thread fallen meanwhile as alive).
+ */
+internal class FtutterThreadAnswers {
+    class Asked internal constructor(internal val number: Long)
+
+    private var last = 0L
+    private val newest = LinkedHashMap<String, Long>()
+
+    @Synchronized fun begin(): Asked = Asked(++last)
+
+    /** The answer to [asked] is about to be shown or written; false when a newer one already was (must be read). */
+    @Synchronized fun adopt(thread: String, asked: Asked): Boolean {
+        if (overtaken(thread, asked)) return false
+        newest.remove(thread)
+        newest[thread] = asked.number
+        // One let go here is only no longer guarded.
+        while (newest.size > MAX_THREADS) { val _ = newest.remove(newest.keys.first()) }
+        return true
+    }
+
+    @Synchronized fun overtaken(thread: String, asked: Asked): Boolean = (newest[thread] ?: 0L) > asked.number
+
+    private companion object { const val MAX_THREADS = 500 }
+}
+
 /** 「タブを全て更新」のタブ1件の結果（L131）。 */
 internal sealed interface FtutterTabRefreshResult {
     val boardId: String
     val threadId: String
-    data class Loaded(override val boardId: String, override val threadId: String, val posts: List<Post>) : FtutterTabRefreshResult
-    data class Fallen(override val boardId: String, override val threadId: String) : FtutterTabRefreshResult
+    /** When this answer was asked for ([FtutterThreadAnswers]). */
+    val asked: FtutterThreadAnswers.Asked
+    data class Loaded(
+        override val boardId: String, override val threadId: String, override val asked: FtutterThreadAnswers.Asked, val posts: List<Post>
+    ) : FtutterTabRefreshResult
+    data class Fallen(
+        override val boardId: String, override val threadId: String, override val asked: FtutterThreadAnswers.Asked
+    ) : FtutterTabRefreshResult
+
+    val threadKey: String get() = "$boardId/$threadId"
 }
+
+/** What a refresh of all tabs came to: tabs that could not be fetched, and results that could not be saved. */
+internal data class FtutterTabRefreshCount(val notFetched: Int, val notSaved: Int)
 
 /** 404/410 で落ちたと確かめたスレの行（落ちの2通りの記録をどちらも立てる）。 */
 internal fun ftutterHistoryEntryMarkFallen(entry: ThreadHistoryEntry): ThreadHistoryEntry = entry.copy(
@@ -71,43 +112,77 @@ internal fun ftutterHistoryAfterTabRefresh(
 
 internal data class FtutterTabRefreshTarget(val url: String, val boardId: String, val threadId: String)
 
+/** One tab as fetched: alive with its posts, or fallen by the site's own answer (あいもげ's archived page). */
+internal sealed interface FtutterTabPage {
+    data class Live(val posts: List<Post>) : FtutterTabPage
+    data object SiteFallen : FtutterTabPage
+}
+
+/**
+ * One tab of 「タブを全て更新」, taken as the thread screen takes it ([fetchShownThreadPage]: filled in from the archives,
+ * told fallen by the site) and linked as this mode links it, then kept for the tab. Before, the raw page was kept and
+ * every answer counted alive, so a fallen あいもげ thread was recorded alive.
+ */
+internal suspend fun ftutterFetchTab(
+    repository: com.valoser.futacha.shared.repo.BoardRepository,
+    board: com.valoser.futacha.shared.model.BoardSummary,
+    target: FtutterTabRefreshTarget,
+    remember: (url: String, page: com.valoser.futacha.shared.model.ThreadPage) -> Unit,
+): FtutterTabPage {
+    val shown = com.valoser.futacha.shared.ui.board.fetchShownThreadPage(
+        repository, board.url, target.threadId, com.valoser.futacha.shared.classic.futaber.futaberCompatThreadUrl(board, target.threadId)
+    )
+    val linked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        shown.page.ftutterRelinked(checkCancelled = { ensureActive() })
+    }
+    remember(target.url, linked)
+    return if (shown.siteFallen) FtutterTabPage.SiteFallen else FtutterTabPage.Live(linked.posts)
+}
+
 /**
  * タブを順に取り直し、結果をためて [FTUTTER_TAB_REFRESH_BATCH] 件ごと・最後・中止の時にまとめて [apply] へ渡す（L131）。
- * 取り消されても、それまでに取れた分は当てる。[fetch] は取れたレスを返し、取れなければ投げる（[isGone] が真なら落ち）。
+ * 取り消されても、それまでに取れた分は当てる。[fetch] は取れたページ（生きている、またはサイトが落ちたと答えた）を返し、
+ * 取れなければ投げる（[isGone] が真なら落ち）。[apply] は保存できた時だけ true を返す。
  */
 internal suspend fun ftutterRefreshTabs(
     targets: List<FtutterTabRefreshTarget>,
-    fetch: suspend (FtutterTabRefreshTarget) -> List<Post>,
+    answers: FtutterThreadAnswers,
+    fetch: suspend (FtutterTabRefreshTarget, FtutterThreadAnswers.Asked) -> FtutterTabPage,
     isGone: (Throwable) -> Boolean,
-    apply: suspend (List<FtutterTabRefreshResult>) -> Unit,
-    onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
-): Int {
+    apply: suspend (List<FtutterTabRefreshResult>) -> Boolean,
+    onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    /** Told once, also when the run is cancelled: the results it had were saved (or not) by then. */
+    onEnd: (FtutterTabRefreshCount) -> Unit,
+) {
     var failed = 0
+    var notSaved = 0
     val pending = mutableListOf<FtutterTabRefreshResult>()
     suspend fun flush() {
         if (pending.isEmpty()) return
         val batch = pending.toList()
         pending.clear()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { apply(batch) }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { if (!apply(batch)) notSaved += batch.size }
     }
-    try {
+    // What was loaded is applied however the run ends, its failure kept with the run's own (flush is uncancellable).
+    finallyCleaning({ try { flush() } finally { onEnd(FtutterTabRefreshCount(failed, notSaved)) } }) {
         targets.forEachIndexed { index, target ->
             onProgress(index, targets.size)
+            val asked = answers.begin()
             try {
-                pending += FtutterTabRefreshResult.Loaded(target.boardId, target.threadId, fetch(target))
+                pending += when (val got = fetch(target, asked)) {
+                    is FtutterTabPage.Live -> FtutterTabRefreshResult.Loaded(target.boardId, target.threadId, asked, got.posts)
+                    FtutterTabPage.SiteFallen -> FtutterTabRefreshResult.Fallen(target.boardId, target.threadId, asked)
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 failed++
-                if (isGone(error)) pending += FtutterTabRefreshResult.Fallen(target.boardId, target.threadId)
+                if (isGone(error)) pending += FtutterTabRefreshResult.Fallen(target.boardId, target.threadId, asked)
             }
             if (pending.size >= FTUTTER_TAB_REFRESH_BATCH) flush()
         }
         onProgress(targets.size, targets.size)
-    } finally {
-        flush()
     }
-    return failed
 }
 
 internal const val FTUTTER_TAB_REFRESH_BATCH = 10

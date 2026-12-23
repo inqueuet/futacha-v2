@@ -11,87 +11,26 @@ import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
 import com.valoser.futacha.shared.classic.ClassicStore
-import com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey
-import com.valoser.futacha.shared.classic.isValidCompatImagePhash
 import com.valoser.futacha.shared.util.AppDispatchers
-import com.valoser.futacha.shared.util.Logger
-import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import com.valoser.futacha.shared.network.http.FutachaHttp
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import com.valoser.futacha.shared.classic.normalizeCompatPostMedia
 
-/**
- * (postNo, image URL) pairs whose hashes the thread image NG needs, each image once, all of them. The limit on fetches is
- * applied after the known hashes are found (`lookUpImagePhashes`).
- */
-internal fun toshiakiThreadPhashCandidates(posts: List<ClassicPostSnapshot>): List<Pair<String, String>> =
-    posts.asSequence()
-        .map(::normalizeCompatPostMedia)
-        .mapNotNull { post -> (post.imageUrl ?: post.thumbnailUrl)?.let { url -> post.postNo to url } }
-        .distinctBy { it.second }
-        .toList()
-
-/**
- * Collects postNo -> pHash for the thread's image NG rules.
- *
- * Hashes already in the persisted cache (shared with the catalog) are published
- * first. The remaining images are fetched within the batch budget, and what was
- * computed before the budget ran out is kept, published and persisted rather
- * than discarded, so the next pass only fetches what is still missing.
- */
-internal suspend fun collectCompatThreadImagePhashes(
-    httpClient: FutachaHttp?,
-    store: ClassicStore?,
-    posts: List<ClassicPostSnapshot>,
-    concurrency: Int = TOSHIAKI_PHASH_FETCH_CONCURRENCY,
-    onUpdate: (Map<String, String>) -> Unit
-) {
-    val client = httpClient
-    if (client == null) {
-        onUpdate(emptyMap())
-        return
-    }
-    val candidates = withContext(AppDispatchers.parsing) { toshiakiThreadPhashCandidates(posts) }
-    val lookups = lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatThreadPhash"))
-    val stored = lookups.known
-    onUpdate(stored)
-    val missing = lookups.toFetch
-    if (missing.isEmpty()) return
-    val computed = linkedMapOf<String, String>()
-    try {
-        collectCompatImagePhashes(
-            client, missing,
-            onComputed = { id, phash -> computed[id] = phash },
-            onPartial = { partial -> onUpdate(stored + partial) },
-            concurrency = concurrency
-        )
-    } finally {
-        // Even fewer than a UI publication batch must survive tab changes and cancellation.
-        if (store != null && computed.isNotEmpty()) {
-            val urlByPostNo = missing.toMap()
-            val entries = computed.mapNotNull { (postNo, phash) ->
-                urlByPostNo[postNo]?.let { classicImagePhashCachePreferenceKey(it) to phash }
-            }.toMap()
-            withContext(NonCancellable) {
-                runSuspendCatchingPreservingCancellation { store.saveImagePhashes(entries) }
-                    .onFailure { Logger.e("CompatThreadPhash", "Failed to save image hashes", it) }
-            }
-        }
-    }
-}
-
+/** postNo -> the known hashes of its pictures, from the persisted cache only (no fetch). */
 internal suspend fun loadStoredCompatThreadImagePhashes(
     store: ClassicStore?,
-    candidates: List<Pair<String, String>>
-): Map<String, String> {
-    if (store == null || candidates.isEmpty()) return emptyMap()
-    // Stored only (no fetch): every candidate's known hash.
-    return lookUpImagePhashes(candidates, storedImagePhashReader(store, "CompatThreadPhash"), fetchLimit = 0).known
+    posts: List<ClassicPostSnapshot>
+): Map<String, List<String>> {
+    if (store == null || posts.isEmpty()) return emptyMap()
+    val idsByUrl = toshiakiImagePhashIdsByUrl(posts, keyByMediaUrl = false)
+    val known = lookUpImagePhashes(idsByUrl.keys.map { it to it }, storedImagePhashReader(store, "CompatThreadPhash")).known
+    return withContext(AppDispatchers.parsing) {
+        val hashes = HashMap<String, MutableList<String>>()
+        for ((url, hash) in known) for (postNo in idsByUrl.getValue(url)) hashes.getOrPut(postNo) { mutableListOf() } += hash
+        hashes
+    }
 }
 
 /**
- * postNo -> pHash for a swipe-neighbor thread preview, read from the persisted
+ * postNo -> pHashes for a swipe-neighbor thread preview, read from the persisted
  * hash cache only (no network). The active thread's map is keyed by its own
  * post numbers and must not be reused for another thread (E10).
  */
@@ -100,17 +39,14 @@ internal fun rememberCompatNeighborStoredImagePhashes(
     store: ClassicStore?,
     snapshot: ClassicThreadSnapshot?,
     ngRules: List<ClassicNgRule>
-): Map<String, String>? {
+): Map<String, List<String>>? {
     val enabled = remember(ngRules) { ngRules.any { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH } }
     var hashes by remember(snapshot?.tabKey, snapshot?.revision, enabled) {
-        mutableStateOf<Map<String, String>?>(if (enabled) null else emptyMap())
+        mutableStateOf<Map<String, List<String>>?>(if (enabled) null else emptyMap())
     }
     LaunchedEffect(snapshot?.tabKey, snapshot?.revision, enabled, store) {
         val posts = snapshot?.posts
-        hashes = if (!enabled || posts == null) emptyMap() else {
-            val candidates = withContext(AppDispatchers.parsing) { toshiakiThreadPhashCandidates(posts) }
-            loadStoredCompatThreadImagePhashes(store, candidates)
-        }
+        hashes = if (!enabled || posts == null) emptyMap() else loadStoredCompatThreadImagePhashes(store, posts)
     }
     return hashes
 }

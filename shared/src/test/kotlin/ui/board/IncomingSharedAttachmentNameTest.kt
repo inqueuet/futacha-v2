@@ -64,7 +64,7 @@ class IncomingSharedAttachmentNameTest {
         val name = "PXL_20261207_123456789_MP_portrait.jpg"
         IncomingSharedAttachment.offer(ImageData(byteArrayOf(1, 2, 3), name))
         val attached = mutableListOf<ImageData>()
-        compose.setContent { MaterialTheme { IncomingSharedAttachmentButton { attached += it; true } } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { IncomingSharedAttachmentButton { attached += it; true } } }}
         compose.onNodeWithText(INCOMING_SHARED_ATTACH_LABEL).assertIsDisplayed()
         compose.onNodeWithText(incomingSharedNameSuffix(name)).assertIsDisplayed()
         compose.onNode(
@@ -81,7 +81,7 @@ class IncomingSharedAttachmentNameTest {
         IncomingSharedAttachment.offer(picture)
         var takes = false
         var asked = 0
-        compose.setContent { MaterialTheme { IncomingSharedAttachmentButton { asked++; takes } } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { IncomingSharedAttachmentButton { asked++; takes } } }}
 
         compose.onNodeWithText(INCOMING_SHARED_ATTACH_LABEL).performClick()
         compose.waitForIdle()
@@ -98,7 +98,7 @@ class IncomingSharedAttachmentNameTest {
 
     @Test fun onANarrowScreenTheDiscardButtonStaysVisible() {
         IncomingSharedAttachment.offer(ImageData(byteArrayOf(1), "PXL_20261207_123456789_MP_portrait.jpg"))
-        compose.setContent { MaterialTheme { Box(Modifier.width(240.dp)) { IncomingSharedAttachmentButton { true } } } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { Box(Modifier.width(240.dp)) { IncomingSharedAttachmentButton { true } } } }}
         compose.onNodeWithText("破棄").assertIsDisplayed()
         compose.onNodeWithText(INCOMING_SHARED_ATTACH_LABEL).assertIsDisplayed()
     }

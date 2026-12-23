@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -93,8 +93,7 @@ class ReadAloudContinuePositionInstrumentedTest {
     @Test fun aPostThatIsNotThereLeavesTheSavedPositionWithoutAMessage() {
         open(continuePostId = "999999")
         rule.waitUntil(15_000) { shown("通常のレス 2") }
-        Thread.sleep(1_500)
-        rule.waitForIdle()
+        rule.letTimePass(1_500)
         assertTrue(rule.onAllNodesWithText(THREAD_SEARCH_JUMP_UNAVAILABLE).fetchSemanticsNodes().isEmpty())
         assertTrue(!shown(targetBody))
     }

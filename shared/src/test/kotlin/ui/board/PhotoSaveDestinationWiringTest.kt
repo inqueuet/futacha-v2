@@ -13,10 +13,22 @@ class PhotoSaveDestinationWiringTest {
     @Test fun everyModeOffersTheGallerySave() {
         listOf(
             "ui/board/thread/ThreadScreen.kt", "ui/toshiaki/ToshiakiViewerScreen.kt",
-            "ui/futaber/FutaberVolumeKeysAndSorts.kt", "ui/ftutter/FtutterThreadHost.kt"
+            "ui/futaber/FutaberVolumeKeysAndSorts.kt"
         ).forEach { assertTrue("rememberPhotoSaveDestination(" in source(it), it) }
         val ftutter = source("ui/ftutter/FtutterThreadHost.kt")
-        assertTrue(Regex("""saveOne = \{ url ->\s+choosePhotoSaveDestination\(url\)""").containsMatchIn(ftutter))
+        assertTrue("saveOne = { url -> saver?.saveOrShare(url, shareAfterSave = false)" in ftutter)
+        assertTrue("withDestination = { start -> if (saver != null) saver.withSaveDestination(start)" in ftutter)
+    }
+
+    /** The shared media saver asks before each save; a screen that asked too made the person choose twice for one save. */
+    @Test fun aScreenThatSavesThroughTheSharedSaverNeverAsksItself() {
+        val asking = Regex("""\brememberPhotoSaveDestination\(""")
+        val withSaver = File("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }
+            .map { it to it.readText().replace("internal fun rememberFutaberMediaSaver(", "") }
+            .filter { (_, text) -> "rememberFutaberMediaSaver(" in text }.toList()
+        assertTrue(withSaver.size >= 2, "the screens that use it are found: ${withSaver.map { it.first.name }}")
+        val twice = withSaver.filter { (file, text) -> file.name != "FutaberVolumeKeysAndSorts.kt" && asking.containsMatchIn(text) }
+        assertTrue(twice.isEmpty(), "asks a second time: ${twice.map { it.first.name }}")
     }
 
     @Test fun futachaPreviewOffersImageCopy() {

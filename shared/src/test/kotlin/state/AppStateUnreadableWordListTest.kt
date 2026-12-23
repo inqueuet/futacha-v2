@@ -42,6 +42,37 @@ class AppStateUnreadableWordListTest {
         assertNotNull(store.lastStorageError.value)
     }
 
+    /**
+     * A reset whose read keeps failing answers "not reset" (the dialog stays open for another try) and writes nothing:
+     * the failure went up to the dialog's button, where nothing took it, and the app ended.
+     */
+    @Test
+    fun aResetWhoseReadFailsIsNotAResetAndDoesNotThrow() = runBlocking<Unit> {
+        val fake = FakePlatformStateStorage()
+        fake.updateNgWordsJson(damaged)
+        // The real storage's own failure is a StorageException, no IOException: the catch of one let it through.
+        val failing = kotlinx.coroutines.flow.flow<String?> { throw StorageException("storage busy", java.io.IOException("x")) }
+        val storage = object : PlatformStateStorage by fake {
+            override val ngHeadersJson = failing
+            override val ngWordsJson = failing
+            override val catalogNgWordsJson = failing
+            override val watchWordsJson = failing
+            override val boardWatchWordsJson = failing
+        }
+        val store = AppStateStore(storage)
+        assertFalse(store.resetUnreadableWordList(AppStateWordList.NG_WORDS))
+        assertEquals(damaged, fake.ngWordsJson.first())
+        // Nor does an edit throw into the button that asked for it: it is told as not made.
+        val add: (List<String>) -> List<String> = { it + "語" }
+        assertEquals(WordListEdit.UNREADABLE, store.updateNgHeaders(add))
+        assertEquals(WordListEdit.UNREADABLE, store.updateNgWords(add))
+        assertEquals(WordListEdit.UNREADABLE, store.updateCatalogNgWords(add))
+        assertEquals(WordListEdit.UNREADABLE, store.updateWatchWords(add))
+        assertEquals(WordListEdit.UNREADABLE, store.updateBoardWatchWords("b", add))
+        assertEquals(null, store.decideCatalogNgWords { null to true })
+        assertEquals(damaged, fake.ngWordsJson.first())
+    }
+
     /** A list longer than is read back is refused, and the stored one kept: it used to be saved, then read as empty. */
     @Test
     fun aListTooLongToReadBackIsNotSaved() = runBlocking<Unit> {
@@ -78,7 +109,7 @@ class AppStateUnreadableWordListTest {
 
         store.setBoardWatchWords("b", listOf("犬"))
         store.updateBoardWatchWords("img") { it + "犬" }
-        store.clearBoardWatchWordsOverride("b")
+        assertEquals(WordListEdit.UNREADABLE, store.clearBoardWatchWordsOverride("b"))
 
         assertEquals(damagedMap, storage.boardWatchWordsJson.first())
         // A board without its own words starts from the global list: an unreadable global list is not edited from empty.

@@ -42,7 +42,7 @@ class AiFeatureInstallSectionTest {
     @Test fun eachStateShowsItsTextAndTheNextStep() {
         val installer = FakeInstaller()
         var present = false
-        compose.setContent { AiFeatureInstallSection(installer) { present } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { AiFeatureInstallSection(installer) { present } }}
 
         compose.onNodeWithTag("ai-feature-install-start").performClick()
         assertEquals(1, installer.installs)
@@ -81,7 +81,7 @@ class AiFeatureInstallSectionTest {
         val installer = FakeInstaller()
         val lookedOn = java.util.concurrent.ConcurrentLinkedQueue<Thread>()
         val main = Thread.currentThread()
-        compose.setContent { AiFeatureInstallSection(installer) { lookedOn += Thread.currentThread(); false } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { AiFeatureInstallSection(installer) { lookedOn += Thread.currentThread(); false } }}
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("ai-feature-install-start").fetchSemanticsNodes().isNotEmpty() }
         installer.state.value = AiFeatureInstallState.Pending
         compose.waitUntil(5_000) { lookedOn.size >= 2 }
@@ -94,7 +94,7 @@ class AiFeatureInstallSectionTest {
         compose.mainClock.autoAdvance = false
         val installer = FakeInstaller { compose.mainClock.currentTime }
         installer.hear(AiFeatureInstallState.Pending)
-        compose.setContent { AiFeatureInstallSection(installer) { false } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { AiFeatureInstallSection(installer) { false } }}
         compose.mainClock.advanceTimeBy(WAIT - 1_000L)
         compose.onAllNodesWithTag("ai-feature-install-retry").assertCountEquals(0)
 
@@ -118,7 +118,7 @@ class AiFeatureInstallSectionTest {
         val progress = AiFeatureInstallState.Downloading(1_000_000, 14_000_000)
         installer.hear(progress)
         var shown by androidx.compose.runtime.mutableStateOf(true)
-        compose.setContent { if (shown) AiFeatureInstallSection(installer) { false } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { if (shown) AiFeatureInstallSection(installer) { false } }}
         compose.mainClock.advanceTimeBy(WAIT - 1_000L)
         installer.hear(progress)
         compose.mainClock.advanceTimeBy(2_000L)
@@ -151,7 +151,7 @@ class AiFeatureInstallSectionTest {
     private companion object { const val WAIT = 60_000L }
 
     @Test fun aCarriedRuntimeShowsNothing() {
-        compose.setContent { AiFeatureInstallSection(FakeInstaller()) { true } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { AiFeatureInstallSection(FakeInstaller()) { true } }}
         compose.onAllNodesWithTag("ai-feature-install").assertCountEquals(0)
     }
 

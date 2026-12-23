@@ -29,7 +29,7 @@ class Ascii2dRegistrationArchitectureTest {
 
     /** The bare dialog: its definition and the wrapper in the gallery file, and the settings screen (which saves first). */
     @Test fun everySearchRegistrationGoesThroughTheWrapper() {
-        val uses = ProductionCode.files.associate { it.nameWithExtension to bareDialog.findAll(it.text).count() }.filterValues { it > 0 }
+        val uses = ProductionCode.files.byName { bareDialog.findAll(it).count() }.filterValues { it > 0 }
         assertEquals(mapOf("ToshiakiGalleryScreen.kt" to 2, "ToshiakiSettingsScreen.kt" to 1), uses)
         val settings = ProductionCode.files.single { it.nameWithExtension == "ToshiakiSettingsScreen.kt" }.text
         assertTrue(settings.substringAfter("ToshiakiAscii2dRegistrationDialog(").substringBefore("editing = true").contains("saveToshiakiAscii2dRegistration(store, endpoint)"))

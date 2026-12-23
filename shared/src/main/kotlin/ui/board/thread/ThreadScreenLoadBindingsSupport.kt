@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import kotlinx.coroutines.ensureActive
 
 import com.valoser.futacha.shared.model.BoardSummary
@@ -62,6 +63,19 @@ internal fun buildThreadScreenLoadBindings(
             }
         }
     }
+    /**
+     * The one end of every load that failed: with a page on screen it stays (C3) and the failure is told; with none, the
+     * error page and its retry take the place of the loading one. A refresh pressed during the first load cancels that
+     * load, and told only by a message its failure left the loading page for good.
+     */
+    fun loadFailed(e: Exception) {
+        if (stateBindings.currentUiState() is ThreadUiState.Success) {
+            markGoneIfConfirmed(e)
+            uiCallbacks.onManualRefreshFailure(buildThreadManualRefreshFailureUiOutcome(error = e, statusCode = e.statusCodeOrNull()))
+        } else {
+            uiCallbacks.onInitialLoadFailure(buildThreadInitialLoadFailureUiOutcome(error = e, statusCode = e.statusCodeOrNull()))
+        }
+    }
     suspend fun supplementVisiblePage(result: ThreadLoadExecutionResult) {
         if (result.usedOffline || result.fromArchive) return
         val supplemented = loadRunnerCallbacks.supplementRemote(result)
@@ -109,8 +123,16 @@ internal fun buildThreadScreenLoadBindings(
         stateBindings.setManualRefreshGeneration(requestGeneration)
         stateBindings.setIsRefreshing(true)
         stateBindings.currentRefreshThreadJob()?.cancel()
-        val nextJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
-            val runningJob = coroutineContext[Job]
+        // The flag is cleared however the job ends: a refresh cancelled before its job ran (a reply's refresh in the same
+        // turn) skipped a finally inside it, and pull-to-refresh said busy until the screen closed.
+        val nextJob = coroutineScope.launchAlwaysCleaning(cleanUp = { job ->
+            if (stateBindings.currentManualRefreshGeneration() == requestGeneration) {
+                stateBindings.setIsRefreshing(false)
+            }
+            if (stateBindings.currentRefreshThreadJob() == job) {
+                stateBindings.setRefreshThreadJob(null)
+            }
+        }) {
             try {
                 // The offline flag keeps auto-save away from a local copy; it
                 // changes only together with the page that replaces it (C2).
@@ -149,24 +171,11 @@ internal fun buildThreadScreenLoadBindings(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                markGoneIfConfirmed(e)
-                uiCallbacks.onManualRefreshFailure(
-                    buildThreadManualRefreshFailureUiOutcome(
-                        error = e,
-                        statusCode = e.statusCodeOrNull()
-                    )
-                )
-            } finally {
-                if (stateBindings.currentManualRefreshGeneration() == requestGeneration) {
-                    stateBindings.setIsRefreshing(false)
-                }
-                if (runningJob != null && stateBindings.currentRefreshThreadJob() == runningJob) {
-                    stateBindings.setRefreshThreadJob(null)
-                }
+                loadFailed(e)
             }
         }
+        // Dispatched, not run here: the job is the tracked one before its block (and its clean-up) runs.
         stateBindings.setRefreshThreadJob(nextJob)
-        nextJob.start()
     }
 
     val refreshThread: () -> Unit = {
@@ -240,26 +249,7 @@ internal fun buildThreadScreenLoadBindings(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (isActive) {
-                    if (stateBindings.currentUiState() is ThreadUiState.Success) {
-                        // A reload after a reply, auto-scroll or a local copy keeps
-                        // the page on screen, as a manual refresh does (C3).
-                        markGoneIfConfirmed(e)
-                        uiCallbacks.onManualRefreshFailure(
-                            buildThreadManualRefreshFailureUiOutcome(
-                                error = e,
-                                statusCode = e.statusCodeOrNull()
-                            )
-                        )
-                    } else {
-                        uiCallbacks.onInitialLoadFailure(
-                            buildThreadInitialLoadFailureUiOutcome(
-                                error = e,
-                                statusCode = e.statusCodeOrNull()
-                            )
-                        )
-                    }
-                }
+                if (isActive) loadFailed(e)
             } finally {
                 if (runningJob != null && stateBindings.currentRefreshThreadJob() == runningJob) {
                     stateBindings.setRefreshThreadJob(null)

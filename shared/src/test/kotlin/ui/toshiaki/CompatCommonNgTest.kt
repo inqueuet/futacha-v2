@@ -104,11 +104,11 @@ class CompatCommonNgTest {
     @Test
     fun theAllTabsCheckTellsItsEnd() {
         val done = toshiakiRefreshAllTabsDoneNotice(
-            com.valoser.futacha.shared.classic.ClassicBackgroundRefreshResult(updatedTabs = 3, deadTabs = 1)
+            com.valoser.futacha.shared.classic.ClassicBackgroundRefreshResult(emptyMap(), updatedTabs = 3, deadTabs = 1)
         )
         assertEquals("全タブの更新確認が終わりました（更新 3件、終了 1件）", done)
         val failed = toshiakiRefreshAllTabsDoneNotice(
-            com.valoser.futacha.shared.classic.ClassicBackgroundRefreshResult(failures = 2)
+            com.valoser.futacha.shared.classic.ClassicBackgroundRefreshResult(emptyMap(), failures = 2)
         )
         assertTrue(failed.contains("失敗 2件"), failed)
     }

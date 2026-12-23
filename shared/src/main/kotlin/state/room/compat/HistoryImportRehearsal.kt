@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.finallyCleaning
 import android.content.Context
 import com.valoser.futacha.shared.state.classicstore.ClassicHistoryImportOutcome
 import com.valoser.futacha.shared.classic.ClassicBoard
@@ -13,7 +14,9 @@ import kotlinx.coroutines.flow.first
  * the kill tests (MigrationKillInstrumentedTest, the debug `:migration_kill_test` process). Touches no user data: the
  * database is named after [name].
  */
-class HistoryImportRehearsal(private val context: Context, name: String) {
+class HistoryImportRehearsal(context: Context, name: String) {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     enum class Point { INSIDE_IMPORT, IMPORTED }
 
     /** What a start left: the list as the store reads it, rows still on compat_history, and the import's mark. */
@@ -29,7 +32,7 @@ class HistoryImportRehearsal(private val context: Context, name: String) {
     suspend fun seed(rows: Int = 150): State {
         context.deleteDatabase(databaseName)
         val store = open()
-        try {
+        finallyCleaning({ store.closeForTest() }) {
             store.initialize()
             listOf("b1", "b2").forEachIndexed { index, key ->
                 val board = "https://may.2chan.net/$key/"
@@ -48,20 +51,16 @@ class HistoryImportRehearsal(private val context: Context, name: String) {
                 it.execSQL("INSERT INTO room_import(source, imported_at, rows) VALUES(?, 1, 0)", arrayOf<Any?>(HistoryTables.SOURCE))
             }
             return read(store, onTable = false)
-        } finally {
-            store.closeForTest()
         }
     }
 
     /** One start: the import, with [checkpoint] called at each point (the kill process kills itself there). */
     suspend fun run(checkpoint: (Point) -> Unit = {}): State {
         val store = open()
-        try {
+        finallyCleaning({ store.closeForTest() }) {
             val outcome = store.importCompatHistory(insideImport = { checkpoint(Point.INSIDE_IMPORT) })
             if (outcome is ClassicHistoryImportOutcome.Imported) checkpoint(Point.IMPORTED)
             return read(store, outcome.onTable)
-        } finally {
-            store.closeForTest()
         }
     }
 

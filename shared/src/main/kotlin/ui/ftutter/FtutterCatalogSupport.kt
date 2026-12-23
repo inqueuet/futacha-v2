@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
@@ -146,7 +147,7 @@ internal fun readFtutterHiddenThreads(raw: String?): com.valoser.futacha.shared.
     return com.valoser.futacha.shared.classic.storedListRead(lines.size, decoded, decoded.distinct())
 }
 
-private val FTUTTER_FUTABA_THREAD_ADDRESS = Regex("""https://[^\p{IsWhite_Space}/]+/(?:[^\p{IsWhite_Space}]*/)?res/\p{Nd}+\.html?""", RegexOption.IGNORE_CASE)
+private val FTUTTER_FUTABA_THREAD_ADDRESS = Regex("""https://[^${REGEX_SPACE}/]+/(?:[^${REGEX_SPACE}]*/)?res/\p{Nd}+\.html?""", RegexOption.IGNORE_CASE)
 
 /** A thread's address as the hidden list keeps it (already https): a Futaba thread on any host, or an あいもげ thread. */
 internal fun isFtutterThreadAddress(url: String): Boolean =
@@ -238,8 +239,8 @@ internal sealed interface FtutterBoardLink {
 
 /** 外から来た板URLを正規化し、登録した板から同じURLの板を探す。 */
 internal fun ftutterResolveBoardLink(raw: String, boards: List<BoardSummary>): FtutterBoardLink {
-    val canonical = com.valoser.futacha.shared.site.canonicalizeBoardUrl(raw) ?: return FtutterBoardLink.Unparsed
-    val target = boards.firstOrNull { com.valoser.futacha.shared.site.canonicalizeBoardUrl(it.url) == canonical }
+    val canonical = com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(raw) ?: return FtutterBoardLink.Unparsed
+    val target = boards.firstOrNull { com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(it.url) == canonical }
         ?: return FtutterBoardLink.UnknownBoard
     return FtutterBoardLink.Open(target)
 }
@@ -313,11 +314,7 @@ internal fun ftutterCatalogNumbers(item: CatalogItem, history: ThreadHistoryEntr
 
 /** 履歴をスレの番号と板で引けるようにする。 */
 internal fun ftutterHistoryIndex(history: List<ThreadHistoryEntry>, board: BoardSummary): Map<String, ThreadHistoryEntry> {
-    val base = ftutterBoardBaseUrl(board.url).lowercase().substringAfter("://")
-    return history.filter { entry ->
-        entry.boardId == board.id || ftutterBoardBaseUrl(entry.boardUrl).lowercase().substringAfter("://") == base ||
-            entry.boardUrl.lowercase().substringAfter("://").startsWith(base)
-    }.associateBy { it.threadId }
+    return history.filter(com.valoser.futacha.shared.network.RowsOfBoard(board)::has).associateBy { it.threadId }
 }
 
 /**

@@ -46,48 +46,55 @@ class PostingNavigationGuardTest {
         var attempt: FutachaSendAttempt? = null
         val replyStarted = CompletableDeferred<Unit>()
         val replyResponse = CompletableDeferred<String?>()
-        handleThreadScreenReplySubmit(
-            ThreadScreenReplySubmitDependencies(
-                replyDialogBinding = ThreadReplyDialogStateBinding(
-                    currentState = { dialogState },
-                    setState = { dialogState = it }
-                ),
-                effectiveBoardUrl = "https://may.2chan.net/b/",
-                threadId = "123",
-                boardId = "may-b",
-                coroutineScope = this,
-                stateStore = null,
-                updateLastUsedDeleteKey = {},
-                actionBindings = ThreadScreenActionBindings(
-                    coroutineScope = this,
-                    stateBindings = ThreadScreenActionStateBindings(
-                        currentActionInProgress = { actionInProgress },
-                        setActionInProgress = { actionInProgress = it },
-                        currentLastBusyNoticeAtMillis = { busyNoticeAt },
-                        setLastBusyNoticeAtMillis = { busyNoticeAt = it }
+        val submit = {
+            handleThreadScreenReplySubmit(
+                ThreadScreenReplySubmitDependencies(
+                    sendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
+                    replyDialogBinding = ThreadReplyDialogStateBinding(
+                        currentState = { dialogState },
+                        setState = { dialogState = it }
                     ),
-                    dependencies = ThreadScreenActionDependencies(
-                        currentTimeMillis = { 0L },
-                        busyNoticeIntervalMillis = 1_000L,
-                        showMessage = {},
-                        onDebugLog = {},
-                        onInfoLog = {},
-                        onErrorLog = { _, _ -> }
-                    )
-                ),
-                threadReplyActionCallbacks = ThreadReplyActionCallbacks(
-                    replyToThread = {
-                        replyStarted.complete(Unit)
-                        replyResponse.await()
-                    }
-                ),
-                refreshThread = {},
-                snackbarHostState = SnackbarHostState(),
-                onOpenCookieManager = null,
-                showMessage = {},
-                onSendingChanged = { sendingChanges += (it != null); if (it != null) attempt = it }
+                    effectiveBoardUrl = "https://may.2chan.net/b/",
+                    threadId = "123",
+                    boardId = "may-b",
+                    coroutineScope = this,
+                    lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
+                    stateStore = null,
+                    updateLastUsedDeleteKey = {},
+                    actionBindings = ThreadScreenActionBindings(
+                        lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
+                        stateBindings = ThreadScreenActionStateBindings(
+                            currentActionInProgress = { actionInProgress },
+                            setActionInProgress = { actionInProgress = it },
+                            currentLastBusyNoticeAtMillis = { busyNoticeAt },
+                            setLastBusyNoticeAtMillis = { busyNoticeAt = it }
+                        ),
+                        dependencies = ThreadScreenActionDependencies(
+                            currentTimeMillis = { 0L },
+                            busyNoticeIntervalMillis = 1_000L,
+                            showMessage = {},
+                            onDebugLog = {},
+                            onInfoLog = {},
+                            onErrorLog = { _, _ -> }
+                        )
+                    ),
+                    threadReplyActionCallbacks = ThreadReplyActionCallbacks(
+                        replyToThread = {
+                            replyStarted.complete(Unit)
+                            replyResponse.await()
+                        }
+                    ),
+                    refreshThread = {},
+                    snackbarHostState = SnackbarHostState(),
+                    onOpenCookieManager = null,
+                    showMessage = {},
+                    onSendingChanged = { sendingChanges += (it != null); if (it != null) attempt = it }
+                )
             )
-        )
+        }
+        submit()
+        // Typed after the press, while the form is still open (the notice setting is being read): it is kept as a draft.
+        dialogState = dialogState.copy(draft = dialogState.draft.copy(comment = "本文と追記"))
         replyStarted.await()
         yield()
         assertEquals(listOf(true), sendingChanges)
@@ -95,6 +102,14 @@ class PostingNavigationGuardTest {
         assertTrue(attempt!!.isStillShownBy(FutachaDraftFields(comment = "本文")))
         assertFalse(attempt!!.isStillShownBy(FutachaDraftFields(comment = "本文と追記")))
         assertFalse(dialogState.isVisible)
+        assertEquals("本文と追記", dialogState.draft.comment)
+
+        // A second send while the first is in flight is refused, and the first keeps its mark (it was cleared).
+        dialogState = ThreadReplyDialogState(isVisible = true, draft = ThreadReplyDraft(comment = "二通目", password = "key"))
+        submit()
+        repeat(5) { yield() }
+        assertEquals(listOf(true), sendingChanges, "the send in flight is still marked")
+        assertTrue(attempt!!.isStillShownBy(FutachaDraftFields(comment = "本文")))
 
         replyResponse.complete("456")
         while (sendingChanges.size < 2) yield()

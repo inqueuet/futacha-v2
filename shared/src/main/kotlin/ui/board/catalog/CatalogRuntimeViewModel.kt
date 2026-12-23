@@ -2,12 +2,44 @@ package com.valoser.futacha.shared.ui.board.catalog
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.valoser.futacha.shared.model.CatalogItem
+import com.valoser.futacha.shared.model.CatalogMode
 import kotlinx.coroutines.Job
+
+/**
+ * What the ふたちゃ catalog keeps beside the list on show: the list it last took ([latest]), the ones before it, the reply
+ * marks (+N), and that an earlier list was put back. They live as long as the list does: kept by the screen, they were
+ * gone after a thread was opened and closed, so a list put back was saved as the newest one, and the marks went.
+ */
+internal class CatalogShownMarks {
+    var latest: CatalogUiState.Success? by mutableStateOf(null)
+    var previous: List<CatalogUiState.Success> by mutableStateOf(emptyList())
+    var replyDeltas: Map<String, Int> by mutableStateOf(emptyMap())
+    var restoring: Boolean = false
+
+    /** The save of [latest] into the stored history; a newer list's save stops it. */
+    var saving: Job? = null
+    private var of: Any? = null
+
+    /** The marks for [boardKey] in [mode]; another board's or order's are dropped. */
+    fun of(boardKey: String, mode: CatalogMode): CatalogShownMarks = apply {
+        val now = boardKey to mode
+        if (of != now) {
+            of = now
+            latest = null
+            previous = emptyList()
+            replyDeltas = emptyMap()
+            restoring = false
+        }
+    }
+}
+
 /**
  * A board catalog's loaded content (11-5). In the futacha mode the owner is the catalog's back stack entry, so the
  * content outlives the screen while a thread is open above it and the catalog comes back as it was instead of
@@ -17,6 +49,8 @@ import kotlinx.coroutines.Job
  * [releaseScreen] puts the state back so the next visit loads.
  */
 internal class CatalogRuntimeViewModel : ViewModel() {
+    /** The marks and earlier lists of the content on show, kept as long as it is. */
+    val shown = CatalogShownMarks()
     val uiState: MutableState<CatalogUiState> = mutableStateOf(CatalogUiState.Loading)
     val isRefreshing: MutableState<Boolean> = mutableStateOf(false)
     val catalogLoadJob: MutableState<Job?> = mutableStateOf(null)

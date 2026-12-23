@@ -212,13 +212,13 @@ class FutaberPostScreenTest {
         // A list written now reads in a version before L-B8: the rows show (without a folder), the folder row is dropped by
         // its own filter (no text, no picture).
         val now = listOf(FutaberPasteItem("f", folderName = "定型"), FutaberPasteItem("a", text = "A", folder = "f"), FutaberPasteItem("b", text = "B"))
-        val (encoded, _) = encodeFutaberPasteboard(now)
+        val encoded = encodeFutaberPasteboard(now)
         assertEquals(now, decodeFutaberPasteboard(encoded))
         val inOldVersion = oldJson.decodeFromString(ListSerializer(PasteItemBeforeLB8.serializer()), encoded)
             .filter { it.text.isNotEmpty() || it.imageLocator != null }
         assertEquals(listOf("a", "b"), inOldVersion.map { it.id })
         // A row naming a folder that is gone shows without one.
-        val orphan = encodeFutaberPasteboard(listOf(FutaberPasteItem("a", text = "A", folder = "gone"))).first
+        val orphan = encodeFutaberPasteboard(listOf(FutaberPasteItem("a", text = "A", folder = "gone")))
         assertNull(decodeFutaberPasteboard(orphan).single().folder)
     }
 }

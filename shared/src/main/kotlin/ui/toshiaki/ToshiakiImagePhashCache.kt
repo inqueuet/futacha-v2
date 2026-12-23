@@ -19,7 +19,7 @@ internal suspend fun readCompatCachedImageBytes(
     if (isSharedOriginalImageUrl(url)) {
         val cached = try {
             client.originalMediaSourceOrNull()?.acquire(OriginalMediaRequest(url, allowNetwork = false))?.use { lease ->
-                if (lease.info.sizeBytes in 1..maxBytes.toLong()) lease.readAt(0, lease.info.sizeBytes.toInt()) else null
+                lease.readWhole(maxBytes)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }

@@ -7,6 +7,7 @@ import com.valoser.futacha.shared.network.url.URLBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -48,7 +49,7 @@ class OkHttpFutachaHttp(
         if (isAmbiguousRequestUrl(URLBuilder(request.url))) {
             throw AmbiguousRequestUrlException("Refused an ambiguous request URL")
         }
-        var okRequest = toOkHttp(request, currentCookieTransaction())
+        var okRequest = toOkHttp(request, currentCookieTransaction(), com.valoser.futacha.shared.network.currentRequestCookies())
         var call: Call
         var response: Response
         while (true) {
@@ -63,18 +64,21 @@ class OkHttpFutachaHttp(
                 okRequest = pending.resumed
             }
         }
-        val view = OkHttpResponseView(response)
-        // A read blocked in the body (a silent server) is not interrupted by the coroutine's cancellation: cancel the
-        // call and close the body as soon as the coroutine is cancelled, so the read fails at once (as Ktor's engine
-        // did). The body's close is moved off the main thread by MainThreadSafeResponseCloseInterceptor.
-        @OptIn(InternalCoroutinesApi::class)
-        val onCancel = currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
-            if (cause is CancellationException) {
-                call.cancel()
-                val _ = runCatching { response.close() }
-            }
-        }
+        // Everything after the response is taken is inside the try, whose finally closes it (ResponseClosingArchitectureTest).
+        var onCancel: DisposableHandle? = null
         try {
+            val view = OkHttpResponseView(response, call)
+            // A read blocked in the body (a silent server) is not interrupted by the coroutine's cancellation: cancel the
+            // call and close the body as soon as the coroutine is cancelled, so the read fails at once (as Ktor's engine
+            // did). The body's close is moved off the main thread by MainThreadSafeResponseCloseInterceptor.
+            @OptIn(InternalCoroutinesApi::class)
+            val handle = currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true, invokeImmediately = true) { cause ->
+                if (cause is CancellationException) {
+                    call.cancel()
+                    val _ = runCatching { response.close() }
+                }
+            }
+            onCancel = handle
             return block(view)
         } finally {
             onCancel?.dispose()
@@ -97,7 +101,22 @@ class OkHttpFutachaHttp(
         }
     }
 
-    private fun toOkHttp(spec: HttpRequestSpec, coroutineTransaction: Long?): Request {
+    private fun toOkHttp(
+        spec: HttpRequestSpec,
+        coroutineTransaction: Long?,
+        ownCookies: List<com.valoser.futacha.shared.network.RequestCookie>,
+    ): Request = try {
+        toOkHttpChecked(spec, coroutineTransaction, ownCookies)
+    } catch (refused: IllegalArgumentException) {
+        // OkHttp refuses the address or a header before anything is sent: a plain failure, not an unknown result.
+        throw com.valoser.futacha.shared.network.RequestNotSentException("The request could not be built", refused)
+    }
+
+    private fun toOkHttpChecked(
+        spec: HttpRequestSpec,
+        coroutineTransaction: Long?,
+        ownCookies: List<com.valoser.futacha.shared.network.RequestCookie>,
+    ): Request {
         val builder = Request.Builder().url(spec.url)
         spec.headers.forEach { (name, value) -> builder.addHeader(name, value) }
         if (spec.headers.none { it.first.equals("Accept", ignoreCase = true) }) builder.header("Accept", "*/*")
@@ -106,6 +125,7 @@ class OkHttpFutachaHttp(
         val method = spec.method.name
         builder.method(method, body ?: if (method == "POST" || method == "PUT") ByteArray(0).toRequestBody(null) else null)
         (spec.cookieTransaction ?: coroutineTransaction)?.let { builder.tag(CookieTransactionTag::class.java, CookieTransactionTag(it)) }
+        if (ownCookies.isNotEmpty()) builder.tag(RequestCookiesTag::class.java, RequestCookiesTag(ownCookies))
         builder.tag(
             HopRequestOptions::class.java,
             HopRequestOptions(
@@ -138,7 +158,7 @@ class OkHttpFutachaHttp(
     }
 }
 
-private class OkHttpResponseView(private val response: Response) : HttpResponseView {
+private class OkHttpResponseView(private val response: Response, private val call: Call) : HttpResponseView {
     override val status: Int get() = response.code
     override val headers: HttpHeadersView = object : HttpHeadersView {
         override fun get(name: String): String? = response.header(name)
@@ -148,6 +168,9 @@ private class OkHttpResponseView(private val response: Response) : HttpResponseV
     override val finalUrl: String get() = response.request.url.toString()
     override val contentLength: Long? get() = response.header("Content-Length")?.toLongOrNull()
     override val body: BufferedSource get() = response.body.source()
+
+    // OkHttp's cancel is safe from any thread and does no I/O on it; the body itself is closed by execute's finally, on IO.
+    override fun cancel() = call.cancel()
 }
 
 internal const val FORM_CONTENT_TYPE = "application/x-www-form-urlencoded; charset=UTF-8"

@@ -22,10 +22,12 @@ class StoredRewriteArchitectureTest {
         "ui/futaber/FutaberApp.kt" to 1,
         // fromDisposable: ふたったー風's read counts and boundaries (a lost one shows the posts as unread again).
         "ui/ftutter/FtutterThreadHost.kt" to 2,
-        // The `.ftt` import: its read counts (disposable) and the settings it replaces whole (replacing).
-        "ui/ftutter/FtutterAppActions.kt" to 2,
-        // replacing: a statistics count (one number).
-        "ui/ftutter/FtutterApp.kt" to 1,
+        // The `.ftt` import: its read counts (disposable), the settings it replaces whole and the board it opens (replacing).
+        "ui/ftutter/FtutterAppActions.kt" to 3,
+        // replacing: the tab an import opens, one value, written only where none is stored.
+        "ui/ftutter/FtutterSharedTabs.kt" to 1,
+        // replacing: a statistics count (one number), and the settings one OK chooses (each one value, written together).
+        "ui/ftutter/FtutterApp.kt" to 2,
     )
 
     @Test fun noStoredListIsJudgedWholeApartFromItsRead() {

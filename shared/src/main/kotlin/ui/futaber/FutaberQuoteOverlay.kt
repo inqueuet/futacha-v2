@@ -256,15 +256,10 @@ internal fun FutaberQuoteStack(
     }
 }
 
-/** Stable, distinct keys of the rows of a bubble: the post number, with "#n" on the n-th repeat of the same number. */
-internal fun futaberBubbleRowKeys(posts: List<com.valoser.futacha.shared.model.Post>): List<String> {
-    val seen = HashMap<String, Int>()
-    return posts.map { post ->
-        val n = seen.getOrElse(post.id) { 0 }
-        seen[post.id] = n + 1
-        if (n == 0) post.id else "${post.id}#$n"
-    }
-}
+/** Stable, distinct keys of the rows of a bubble: the post number, made unique when it repeats. */
+internal fun futaberBubbleRowKeys(posts: List<com.valoser.futacha.shared.model.Post>): List<String> =
+    // The shared part: a repeat's key was the number with "#n", which another row's number could already be.
+    com.valoser.futacha.shared.util.uniqueLazyTextKeys(posts) { it.id }
 
 /**
  * Where the bubble's pointer sits: under the anchor, kept off the edges. A window narrower than the margins (an empty

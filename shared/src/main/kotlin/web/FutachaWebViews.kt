@@ -3,7 +3,12 @@ package com.valoser.futacha.shared.web
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.WebView
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.valoser.futacha.shared.util.CountedPlaces
 import java.lang.ref.WeakReference
 
@@ -51,16 +56,44 @@ object FutachaWebViews {
 
     private val holds = CountedPlaces(MAX_HOLDS)
     @Volatile private var locked = false
-    private var timers: Timers = AndroidTimers
+    @Volatile private var timers: Timers = AndroidTimers
     /** The views made and not destroyed, any of which switches the process-wide timers; main thread only. */
     private val views = mutableListOf<WeakReference<WebView>>()
     /** Views destroyed by [destroy]: never registered again, never sent anything. */
     private val destroyed = java.util.Collections.newSetFromMap(java.util.WeakHashMap<WebView, Boolean>())
     /** What was last put on the timers; null before any view. */
-    private var applied: Boolean? = null
+    @Volatile private var applied: Boolean? = null
 
-    /** Makes a WebView of the app, stopped when the pages are stopped now. Main thread. */
-    fun create(context: Context): WebView = WebView(context).also(::register)
+    /**
+     * Makes a WebView of the app, stopped when the pages are stopped now; null on a device that cannot make one now (its
+     * WebView package is missing, off or being replaced): the caller says so in its place. The constructor throws there,
+     * and only one of the screens caught it: the others ended the app. Main thread.
+     */
+    fun createOrNull(context: Context): WebView? =
+        try {
+            create(context)
+        } catch (@Suppress("TooGenericExceptionCaught") missing: Exception) { // what Android throws here has no public type
+            com.valoser.futacha.shared.util.Logger.e("FutachaWebViews", "This device cannot make a WebView now", missing)
+            null
+        }
+
+    /** As [createOrNull], for work whose failure is told as its own ([withWebView]). */
+    @PublishedApi internal fun create(context: Context): WebView = WebView(context).also(::register)
+
+    /**
+     * [view] in a frame that keeps it clear of the system bars and cutouts, for a window whose whole content is a page.
+     * The room is the frame's: the WebView of Android 8 ignores padding of its own, and a page's first line lay under
+     * the clock (a structural test keeps window insets off WebViews). [background] fills the room.
+     */
+    fun insideSystemBars(view: WebView, background: Int): ViewGroup = FrameLayout(view.context).apply {
+        setBackgroundColor(background)
+        addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        ViewCompat.setOnApplyWindowInsetsListener(this) { frame, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            frame.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+    }
 
     /** Whether the app lock is up (the app content is not shown). */
     fun setAppLocked(value: Boolean) {

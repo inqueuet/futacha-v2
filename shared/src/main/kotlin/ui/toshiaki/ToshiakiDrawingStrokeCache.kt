@@ -12,7 +12,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import kotlin.math.ceil
 
-internal fun DrawScope.drawCompatDrawingStroke(stroke: ToshiakiDrawingStroke) {
+/** Draws [stroke], or only what the points after the first [drawnPoints] add to it. */
+internal fun DrawScope.drawCompatDrawingStroke(stroke: ToshiakiDrawingStroke, drawnPoints: Int = 0) {
     val points = stroke.points
     if (points.isEmpty()) return
     if (points.size == 1) {
@@ -22,7 +23,7 @@ internal fun DrawScope.drawCompatDrawingStroke(stroke: ToshiakiDrawingStroke) {
             center = Offset(points[0].x, points[0].y)
         )
     } else {
-        for (index in 1 until points.size) {
+        for (index in drawnPoints.coerceAtLeast(1) until points.size) {
             val from = points[index - 1]
             val to = points[index]
             drawLine(
@@ -65,6 +66,10 @@ internal class ToshiakiDrawingStrokeCache(
     private val bitmapScope = CanvasDrawScope()
     private var renderedLogicalSize: Size? = null
 
+    /** Copies of the picture made so far (for tests). */
+    internal var checkpointBitmapsMade: Int = 0
+        private set
+
     /** Number of strokes rasterised into the bitmap so far (for tests). */
     internal var rasterisedStrokeCount: Int = 0
         private set
@@ -94,7 +99,7 @@ internal class ToshiakiDrawingStrokeCache(
             while (checkpoints.isNotEmpty() && checkpoints.last().strokeCount > minOf(matching, count)) checkpoints.removeLast()
             from = checkpoints.lastOrNull()
             start = from?.strokeCount ?: 0
-            while (renderedStrokes.size > start) renderedStrokes.removeAt(renderedStrokes.lastIndex)
+            while (renderedStrokes.size > start) renderedStrokes.removeLastOrNull()
         }
         val canvasSize = Size(width.toFloat(), height.toFloat())
         if (!appendOnly) {
@@ -103,6 +108,9 @@ internal class ToshiakiDrawingStrokeCache(
                 from?.let { drawImage(it.bitmap) }
             }
         }
+        // Only the copies that will be kept are made: a whole redraw made one every few strokes and threw most away.
+        val keptAtMost = (checkpointBytes / (width.toLong() * height * 4)).coerceAtMost(Int.MAX_VALUE.toLong())
+        val firstKept = count / checkpointEvery - keptAtMost
         var next = start
         while (next < count) {
             val end = minOf(count, (next / checkpointEvery + 1) * checkpointEvery)
@@ -115,7 +123,7 @@ internal class ToshiakiDrawingStrokeCache(
             for (index in segmentStart until end) renderedStrokes += strokes[index]
             rasterisedStrokeCount += end - segmentStart
             next = end
-            if (end % checkpointEvery == 0 && end > (checkpoints.lastOrNull()?.strokeCount ?: 0)) keepCheckpoint(end, target)
+            if (end % checkpointEvery == 0 && end / checkpointEvery > firstKept && end > (checkpoints.lastOrNull()?.strokeCount ?: 0)) keepCheckpoint(end, target)
         }
         renderedLogicalSize = logicalSize
         scope.drawImage(target)
@@ -124,10 +132,11 @@ internal class ToshiakiDrawingStrokeCache(
     private fun keepCheckpoint(strokeCount: Int, source: ImageBitmap) {
         val bytes = source.width.toLong() * source.height * 4
         if (bytes > checkpointBytes) return
-        while (checkpoints.isNotEmpty() && (checkpoints.size + 1) * bytes > checkpointBytes) checkpoints.removeFirst()
-        val copy = ImageBitmap(source.width, source.height)
+        var reused: ImageBitmap? = null
+        while (checkpoints.isNotEmpty() && (checkpoints.size + 1) * bytes > checkpointBytes) reused = checkpoints.removeFirst().bitmap
+        val copy = reused ?: ImageBitmap(source.width, source.height).also { checkpointBitmapsMade++ }
         bitmapScope.draw(androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, Canvas(copy),
-            Size(source.width.toFloat(), source.height.toFloat())) { drawImage(source) }
+            Size(source.width.toFloat(), source.height.toFloat())) { drawImage(source, blendMode = BlendMode.Src) }
         checkpoints.addLast(Checkpoint(strokeCount, copy))
     }
 
@@ -138,5 +147,49 @@ internal class ToshiakiDrawingStrokeCache(
             if (renderedStrokes[index] !== strokes[index]) return index
         }
         return limit
+    }
+}
+
+/**
+ * The stroke under the finger, kept in a bitmap of its own: each frame draws only the points added since the last one.
+ * Drawn whole every frame, a long stroke made each frame slower than the one before.
+ */
+internal class ToshiakiActiveStrokeCache {
+    private var bitmap: ImageBitmap? = null
+    private var drawnStroke = -1
+    private var drawnPoints = 0
+    private val bitmapScope = CanvasDrawScope()
+
+    /** Line pieces drawn into the bitmap so far (for tests). */
+    internal var drawnPieces: Int = 0
+        private set
+
+    /** Draws [stroke], the [number]th begun on this screen. */
+    fun draw(scope: DrawScope, number: Int, stroke: ToshiakiDrawingStroke, logicalSize: Size) {
+        val width = ceil(scope.size.width).toInt()
+        val height = ceil(scope.size.height).toInt()
+        val count = stroke.points.size
+        if (width <= 0 || height <= 0 || count == 0) return
+        var target = bitmap
+        if (target == null || target.width != width || target.height != height) {
+            target = ImageBitmap(width, height)
+            bitmap = target
+            drawnPoints = 0
+        }
+        // A single point is a dot, which the first line replaces.
+        val fresh = drawnStroke != number || drawnPoints <= 1 || drawnPoints > count
+        if (fresh || drawnPoints < count) {
+            val from = if (fresh) 0 else drawnPoints
+            bitmapScope.draw(scope, scope.layoutDirection, Canvas(target), Size(width.toFloat(), height.toFloat())) {
+                if (fresh) drawRect(Color.Transparent, blendMode = BlendMode.Clear)
+                withTransform({ scale(width / logicalSize.width, height / logicalSize.height, Offset.Zero) }) {
+                    drawCompatDrawingStroke(stroke, from)
+                }
+            }
+            drawnPieces += count - from
+            drawnStroke = number
+            drawnPoints = count
+        }
+        scope.drawImage(target)
     }
 }

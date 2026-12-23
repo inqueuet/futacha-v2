@@ -53,9 +53,12 @@ class CompatViewerGestureSupportTest {
     }
 
     @Test
-    fun theOneFingerZoomGoesInWhenSlidingUp() {
-        assertTrue(toshiakiViewerQuickScale(1f, -300f) > 2f)
-        assertEquals(1f, toshiakiViewerQuickScale(1f, 300f))
-        assertEquals(TOSHIAKI_VIEWER_MAX_ZOOM, toshiakiViewerQuickScale(5f, -3_000f))
+    fun theOneFingerZoomGoesInTheWayItsViewerAsksFor() {
+        for ((zoomIn, inwards) in listOf(ViewerQuickZoomIn.SLIDING_DOWN to 1f, ViewerQuickZoomIn.SLIDING_UP to -1f)) {
+            assertTrue(toshiakiViewerQuickScale(1f, inwards * 300f, zoomIn) > 2f, "$zoomIn")
+            assertEquals(1f, toshiakiViewerQuickScale(1f, inwards * -300f, zoomIn))
+            assertTrue(toshiakiViewerQuickScale(4f, inwards * -300f, zoomIn) < 2f, "$zoomIn")
+            assertEquals(TOSHIAKI_VIEWER_MAX_ZOOM, toshiakiViewerQuickScale(5f, inwards * 3_000f, zoomIn))
+        }
     }
 }

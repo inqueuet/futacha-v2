@@ -13,7 +13,33 @@ internal data class CatalogOverlayState(
     val isNgManagementVisible: Boolean = false,
     val isWatchWordsVisible: Boolean = false,
     val isPastSearchSheetVisible: Boolean = false
-)
+) {
+    companion object {
+        /**
+         * Which of the catalog's dialogs is open, kept across the process ending: the text of a new thread, saved, came
+         * back without its dialog. The past-search results are read again, so their sheet comes back as its question.
+         */
+        val Saver: com.valoser.futacha.shared.util.BoundedSaver<CatalogOverlayState> = com.valoser.futacha.shared.util.boundedListSaver(
+            save = { state ->
+                listOf(
+                    state.showModeDialog, state.showDisplayStyleDialog, state.showCreateThreadDialog, state.showSettingsMenu,
+                    state.showPastThreadSearchNoticeDialog, state.showPastThreadSearchDialog || state.isPastSearchSheetVisible,
+                    state.isGlobalSettingsVisible, state.isCookieRecoveryGuideVisible, state.isCookieManagementVisible,
+                    state.isNgManagementVisible, state.isWatchWordsVisible,
+                )
+            },
+            restore = { saved ->
+                fun open(at: Int) = saved.getOrNull(at) as? Boolean ?: false
+                CatalogOverlayState(
+                    showModeDialog = open(0), showDisplayStyleDialog = open(1), showCreateThreadDialog = open(2),
+                    showSettingsMenu = open(3), showPastThreadSearchNoticeDialog = open(4), showPastThreadSearchDialog = open(5),
+                    isGlobalSettingsVisible = open(6), isCookieRecoveryGuideVisible = open(7), isCookieManagementVisible = open(8),
+                    isNgManagementVisible = open(9), isWatchWordsVisible = open(10),
+                )
+            },
+        )
+    }
+}
 
 private fun CatalogOverlayState.withModeDialogVisible(isVisible: Boolean): CatalogOverlayState {
     return copy(showModeDialog = isVisible)

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.CatalogPageContent
 import com.valoser.futacha.shared.model.PageParseWarning
 import com.valoser.futacha.shared.util.FileSystem
@@ -7,12 +8,12 @@ import com.valoser.futacha.shared.util.Logger
 
 const val CATALOG_DIAGNOSTIC_HTML_PATH = "diagnostics/debug_cat.html"
 
-private val catalogTableStartRegex = Regex("""<table(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])id\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]?cattable""", RegexOption.IGNORE_CASE)
+private val catalogTableStartRegex = Regex("""<table(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])id[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['"]?cattable""", RegexOption.IGNORE_CASE)
 
 // Any link to a thread inside the catalog's table, quoted or not, wherever it sits in its cell. The count used to take only
 // a link right after a <td>, so a link inside <b> or after other text was missed by the parser and by this check at once.
 private val catalogThreadLinkRegex = Regex(
-    """<a(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])href\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]?[^'"\p{IsWhite_Space}>]{0,700}?(?<![A-Za-z0-9_])res/(\p{Nd}+)\.html?""",
+    """<a(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])href[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['"]?[^'"${REGEX_SPACE}>]{0,700}?(?<![A-Za-z0-9_])res/(\p{Nd}+)\.html?""",
     RegexOption.IGNORE_CASE
 )
 

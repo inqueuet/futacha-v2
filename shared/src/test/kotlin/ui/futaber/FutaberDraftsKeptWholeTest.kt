@@ -3,7 +3,6 @@ package com.valoser.futacha.shared.ui.futaber
 import com.valoser.futacha.shared.classic.shared.SingleMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -42,10 +41,9 @@ class FutaberDraftsKeptWholeTest {
                     futaberEditPreferenceThenAction(
                         mediaServices = null,
                         notify = { notices += it },
-                        preferenceMutex = Mutex(),
                         preferences = mapOf(key to now).filterValues { it != null }.mapValues { it.value!! },
                         savePreference = { _, value -> stored = value },
-                        scope = CoroutineScope(Dispatchers.Unconfined),
+                        lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(Dispatchers.Unconfined)),
                     )(key, change, { saved++; afterSaved() }, { notSaved++; afterNotSaved() })
                 },
                 onDropped = {},

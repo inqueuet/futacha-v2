@@ -68,6 +68,11 @@ data class ThreadSaveLimits(
      * those an earlier save (or its seed generation) already holds are kept.
      */
     val downloadFullMedia: Boolean = true,
+    /**
+     * False leaves out the originals of a post's 2nd and later files; their thumbnails and addresses stay. The first
+     * file's are left out by the caller, which gives posts without its address.
+     */
+    val downloadExtraOriginals: Boolean = true,
     /** Stop media work early enough to publish a partial generation before the host deadline. */
     val mediaDownloadBudgetMs: Long? = null
 )
@@ -88,13 +93,20 @@ data class ThreadSaveStorageOptions(
 
 internal const val THREAD_SAVE_READ_IDLE_TIMEOUT_MILLIS = 30_000L
 
+/** Nothing was written: another save or a deletion holds the thread's folder. */
+internal const val THREAD_SAVE_FOLDER_IN_USE_MESSAGE =
+    "このスレッドの保存フォルダは、別の保存か削除で使用中です。終わってからもう一度保存してください"
+
+/** How long a save waits for a deletion (or another save) of the same folder before it says so. */
+private const val FOLDER_LOCK_WAIT_MILLIS = 15_000L
+
 /**
  * スレッド保存サービス
  */
 @OptIn(ExperimentalTime::class)
 class ThreadSaveService(
     private val httpClient: FutachaHttp,
-    private val fileSystem: FileSystem,
+    internal val fileSystem: FileSystem,
     private val originalMediaSource: OriginalMediaSource? = httpClient.originalMediaSourceOrNull()
 ) {
     private val _saveProgress = MutableStateFlow<SaveProgress?>(null)
@@ -145,6 +157,7 @@ class ThreadSaveService(
      * @param baseDirectory 後方互換用の文字列パス (baseSaveLocationがnullの場合のみ使用)
      */
     @Suppress("UNUSED_PARAMETER")
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun saveThread(
         threadId: String,
         boardId: String,
@@ -153,7 +166,8 @@ class ThreadSaveService(
         title: String,
         expiresAtLabel: String?,
         posts: List<Post>,
-        isTruncated: Boolean = false,
+        /** Whether the page was cut short (no default: a caller that left it out recorded a part as the whole thread). */
+        isTruncated: Boolean,
         truncationReason: String? = null,
         baseSaveLocation: SaveLocation? = null,
         baseDirectory: String = MANUAL_SAVE_DIRECTORY,
@@ -164,7 +178,14 @@ class ThreadSaveService(
         writeInitialMetadataBeforeMedia: Boolean = false,
         onInitialSavedThread: suspend (SavedThread) -> Unit = {},
         additionalMediaUrls: List<String> = emptyList(),
-        onMediaPathsSaved: (Set<String>) -> Unit = {}
+        /** Told the files of this save just before its record is written (the commit); see [ThreadSaveFiles]. */
+        onFilesSaved: (ThreadSaveFiles) -> Unit = {},
+        /**
+         * What must follow the commit of a save into its own folder (the index, the message): run once the record is
+         * written, where no cancel or timeout cuts it short (see the commit point below). Every production caller passes
+         * it (ThreadSaveCommitArchitectureTest); a save into a staging folder that its caller commits passes nothing.
+         */
+        whenWritten: suspend (SavedThread) -> Unit = {}
     ): Result<SavedThread> = withContext(AppDispatchers.io + fileSystem.saveBatchContext()) { com.valoser.futacha.shared.util.resultCatching {
         val effectiveLimits = limits.copy(
             maxMediaItems = limits.maxMediaItems.coerceAtLeast(0),
@@ -186,6 +207,12 @@ class ThreadSaveService(
             baseDirectory = baseDirectory,
             storageId = storageId
         )
+        // Every save holds its folder's lock from before the first file to after [whenWritten]: a deletion running at the
+        // same time removed the folder of a thread saved again meanwhile, and the list went on naming it.
+        com.valoser.futacha.shared.repository.ThreadStorageLockRegistry.withFolderOfASave(
+            com.valoser.futacha.shared.repository.buildThreadStorageLockKey(storageId, baseDirectory, baseSaveLocation),
+            FOLDER_LOCK_WAIT_MILLIS
+        ) {
         var hasWrittenInitialMetadata = false
         try {
             Result.success(run {
@@ -216,6 +243,7 @@ class ThreadSaveService(
                     maxMediaItems = effectiveLimits.maxMediaItems,
                     boardUrl = boardUrl,
                     downloadFullMedia = effectiveLimits.downloadFullMedia,
+                    downloadExtraOriginals = effectiveLimits.downloadExtraOriginals,
                     retainOriginalsForReuse = storageOptions.reuseExistingMedia || storageOptions.seedFromStorageId != null
                 )
 
@@ -294,19 +322,18 @@ class ThreadSaveService(
                 val partialMedia = if (keepsPartialMedia) readThreadSavePartialMedia(storageTarget) else emptyMap()
                 val seedSourceId = storageOptions.seedFromStorageId
                     ?.takeIf { it.isNotBlank() && it != storageId && baseSaveLocation == null }
-                val reusableMediaSeed = if (seedSourceId != null && previousMetadata == null && partialMedia.isEmpty()) {
-                    seedMediaFromGeneration(
-                        sourceStorageId = seedSourceId,
-                        target = storageTarget,
-                        baseDirectory = baseDirectory,
-                        boardPath = boardPath,
-                        scheduledItems = mediaPlan.scheduledItems,
-                        opPostId = opPostId
-                    )
-                } else if (previousMetadata != null || partialMedia.isNotEmpty()) {
+                // The generation the index names, which this save replaces: all it holds is taken over, or nothing is
+                // replaced (a record that cannot be read just now stops the save, as the folder's own does).
+                val seedSource = seedSourceId?.let { buildThreadSaveStorageTarget(saveLocation = null, baseDirectory = baseDirectory, storageId = it) }
+                val seedPosts = seedSource?.let { loadThreadSaveExistingMetadata(it) }?.metadata?.posts.orEmpty()
+                val earlierPosts = previousMetadata?.posts.orEmpty() + seedPosts
+                if (seedSource != null && seedPosts.isNotEmpty()) {
+                    linkMediaFromGeneration(seedSource, storageTarget, seedPosts, boardPath, mediaPlan.scheduledItems, opPostId)
+                }
+                val reusableMediaSeed = if (earlierPosts.isNotEmpty() || partialMedia.isNotEmpty()) {
                     buildReusableThreadSaveMediaSeed(
                         target = storageTarget,
-                        metadata = previousMetadata,
+                        earlierPosts = earlierPosts,
                         partialMedia = partialMedia,
                         boardPath = boardPath,
                         scheduledItems = mediaPlan.scheduledItems,
@@ -398,7 +425,6 @@ class ThreadSaveService(
                 )
                 val urlToPathMap = mediaDownloadResult.urlToPathMap
                 val mediaKeyToFileInfoMap = mediaDownloadResult.mediaKeyToFileInfoMap
-                onMediaPathsSaved(urlToPathMap.values.toSet())
                 val mediaCounts = mediaDownloadResult.mediaCounts
                 var totalSize = mediaDownloadResult.totalSizeBytes
                 val downloadFailureCount = mediaDownloadResult.downloadFailureCount
@@ -424,7 +450,6 @@ class ThreadSaveService(
                             )
                         }
                     },
-                    measureAbsolutePathSize = fileSystem::getFileSize,
                     logWarning = { message ->
                         Logger.w("ThreadSaveService", message)
                     }
@@ -435,7 +460,7 @@ class ThreadSaveService(
 
                 // 変換フェーズ
                 updateProgress(SavePhase.CONVERTING, 0, posts.size, "HTML変換中...")
-                val savedPosts = buildThreadSaveSavedPosts(
+                val pagePosts = buildThreadSaveSavedPosts(
                     posts = posts,
                     mediaKeyToFileInfoMap = mediaKeyToFileInfoMap,
                     urlToPathMap = urlToPathMap,
@@ -449,6 +474,20 @@ class ThreadSaveService(
                     }
                 )
 
+                // What the earlier save holds and this one did not fetch stays named by the record that replaces it.
+                val carriedSave = carryEarlierSave(pagePosts, earlierPosts, keepPostsNotOnThePage = isTruncated) { path ->
+                    earlierThreadSaveFile(path, storageTarget, seedSource)
+                }
+                val savedPosts = carriedSave.posts
+                val carriedFiles = carriedSave.carriedFiles
+                val carriedBytes = carriedFiles.sumOf { it.byteSize }
+                val carriedHtml = previousMetadata?.rawHtmlPath?.takeIf {
+                    rawHtmlRelativePath == null && isReusableThreadSaveRelativePath(it) &&
+                        earlierThreadSaveFile(it, storageTarget, null) is EarlierFile.Held
+                }
+                val imageCount = mediaCounts.imageCount + carriedFiles.count { it.fileType == FileType.FULL_IMAGE }
+                val videoCount = mediaCounts.videoCount + carriedFiles.count { it.fileType == FileType.VIDEO }
+
                 // 完了フェーズ
                 updateProgress(SavePhase.FINALIZING, 0, 1, "完了処理中...")
 
@@ -461,10 +500,8 @@ class ThreadSaveService(
                         payload = existingMetadata.payload
                     )
                 }
-                val metadataSize = writeThreadSaveMetadataIfEnabled(
+                val metadataPayload = buildThreadSaveMetadataPayloadIfEnabled(
                     writeMetadata = writeMetadata,
-                    fileSystem = fileSystem,
-                    target = storageTarget,
                     request = ThreadSaveMetadataWriteRequest(
                         threadId = threadId,
                         boardId = boardId,
@@ -475,15 +512,15 @@ class ThreadSaveService(
                         savedAtTimestamp = savedAtTimestamp,
                         expiresAtLabel = expiresAtLabel,
                         savedPosts = savedPosts,
-                        rawHtmlRelativePath = rawHtmlRelativePath,
+                        rawHtmlRelativePath = rawHtmlRelativePath ?: carriedHtml,
                         strippedExternalResources = rawHtmlOptions.stripExternalResources,
                         isTruncated = isTruncated,
                         truncationReason = truncationReason,
-                        baseTotalSize = totalSize,
+                        baseTotalSize = totalSize + carriedBytes,
                         isHtmlMissing = rawHtmlOptions.enable && rawHtmlRelativePath == null && !threadGone,
                         mediaOutcome = com.valoser.futacha.shared.model.SavedMediaOutcome(
-                            imageCount = mediaCounts.imageCount,
-                            videoCount = mediaCounts.videoCount,
+                            imageCount = imageCount,
+                            videoCount = videoCount,
                             downloadFailureCount = downloadFailureCount,
                             skippedMediaCount = skippedMediaCount,
                             totalMediaCount = totalMediaCount,
@@ -493,18 +530,11 @@ class ThreadSaveService(
                     ),
                     encodeMetadata = json::encodeToString
                 )
-                if (keepsPartialMedia && writeMetadata) deleteThreadSavePartialMedia(storageTarget)
-                val finalTotalSize = totalSize + metadataSize
-                enforceBudget(finalTotalSize, startedAtMillis, effectiveLimits.maxSaveDurationMs)
-                if (storageOptions.pruneUnreferencedExistingMedia && previousMetadata != null) {
-                    pruneUnreferencedThreadSaveMedia(
-                        target = storageTarget,
-                        previousMetadata = previousMetadata,
-                        currentFiles = mediaKeyToFileInfoMap
-                    )
-                }
-
-                buildThreadSaveSavedThread(
+                val writtenSize = totalSize + (metadataPayload?.size ?: 0L)
+                val finalTotalSize = writtenSize + carriedBytes
+                // Checked before the commit point: a save over its budget fails with the earlier record in place.
+                enforceBudget(writtenSize, startedAtMillis, effectiveLimits.maxSaveDurationMs)
+                val savedThread = buildThreadSaveSavedThread(
                     threadId = threadId,
                     boardId = boardId,
                     boardName = boardName,
@@ -512,19 +542,56 @@ class ThreadSaveService(
                     storageId = storageId,
                     thumbnailPath = mediaCounts.thumbnailPath ?: savedPosts.firstOrNull()?.localHistoryThumbnailPath(boardUrl),
                     savedAtTimestamp = savedAtTimestamp,
-                    postCount = posts.size,
-                    imageCount = mediaCounts.imageCount,
-                    videoCount = mediaCounts.videoCount,
+                    postCount = savedPosts.size,
+                    imageCount = imageCount,
+                    videoCount = videoCount,
                     totalSize = finalTotalSize,
                     downloadFailureCount = downloadFailureCount,
                     skippedMediaCount = skippedMediaCount,
                     totalMediaCount = totalMediaCount,
-                    isContentTruncated = isTruncated,
+                    // As the record written says it: its bodies may have been cut to fit, which the request does not know.
+                    isContentTruncated = metadataPayload?.isTruncated ?: isTruncated,
                     isHtmlMissing = rawHtmlOptions.enable && rawHtmlRelativePath == null && !threadGone,
                     goneFailureCount = mediaDownloadResult.goneFailureCount,
-                    mediaSize = evictableSavedMediaBytes(mediaKeyToFileInfoMap.values.map { it.relativePath to it.byteSize })
+                    mediaSize = evictableSavedMediaBytes((mediaKeyToFileInfoMap.values + carriedFiles).map { it.relativePath to it.byteSize })
                         .coerceAtMost(finalTotalSize)
                 )
+                // The commit point, and everything after it, as one step no cancel or timeout cuts short: the record is
+                // written, the files it no longer names are removed, and [whenWritten] runs. A cancel that came during it
+                // still ends the save, after it; the caller then says what [whenWritten] found (saved), not "cancelled"
+                // (that told the person a save failed whose record was already replaced, and left it out of the index).
+                // A cancel that came before the commit point stops the save here, with the earlier record in place.
+                coroutineContext.ensureActive()
+                val savedHtml = rawHtmlRelativePath
+                onFilesSaved(ThreadSaveFiles(urlToPathMap.values.toSet(), when {
+                    !rawHtmlOptions.enable -> ThreadSaveHtmlOutcome.NotAsked
+                    savedHtml != null -> ThreadSaveHtmlOutcome.Saved(savedHtml)
+                    threadGone -> ThreadSaveHtmlOutcome.ThreadGone(carriedHtml)
+                    else -> ThreadSaveHtmlOutcome.Failed(carriedHtml)
+                }))
+                withContext(NonCancellable) {
+                    metadataPayload?.let { writeThreadSaveMetadataPayload(fileSystem, storageTarget, it.payload) }
+                    // Written whole under the folder's lock: the resume of an interrupted purge keeps it, though the
+                    // index learns of it later (an auto-save's, only after the lock is let go).
+                    com.valoser.futacha.shared.repository.FoldersWrittenSincePurge.note(
+                        com.valoser.futacha.shared.repository.buildThreadStorageLockKey(storageId, baseDirectory, baseSaveLocation)
+                    )
+                    // The clean-up after the commit cannot fail the save: what it leaves is found by the next save.
+                    runSuspendCatchingPreservingCancellation {
+                        if (keepsPartialMedia && writeMetadata) deleteThreadSavePartialMedia(storageTarget)
+                        if (storageOptions.pruneUnreferencedExistingMedia && previousMetadata != null) {
+                            pruneUnreferencedThreadSaveMedia(
+                                target = storageTarget,
+                                previousMetadata = previousMetadata,
+                                currentFiles = mediaKeyToFileInfoMap,
+                                namedPaths = savedPosts.flatMapTo(HashSet()) { it.savedFilePaths() }
+                            )
+                        }
+                    }.onFailure { Logger.w("ThreadSaveService", "Cleaning up after the save of $storageId: ${it.message}") }
+                    runSuspendCatchingPreservingCancellation { whenWritten(savedThread) }
+                        .onFailure { Logger.w("ThreadSaveService", "After the save of $storageId was written: ${it.message}") }
+                }
+                savedThread
             })
         } catch (e: CancellationException) {
             if (!hasWrittenInitialMetadata && storageOptions.clearExistingOutput) {
@@ -556,6 +623,7 @@ class ThreadSaveService(
             }
             Result.failure(t)
         }
+        } ?: Result.failure(IllegalStateException(THREAD_SAVE_FOLDER_IN_USE_MESSAGE))
     }}
 
     private data class ExistingThreadSaveMedia(
@@ -584,7 +652,7 @@ class ThreadSaveService(
         val backup = readThreadSaveMetadataPayload(target, "metadata.json.backup")
         if (backup is ThreadSaveMetadataRead.Found) return backup.value
         if (main is ThreadSaveMetadataRead.Unreadable) {
-            throw java.io.IOException("前の保存の情報を読み込めなかったため、保存しませんでした", main.cause)
+            throw EarlierSaveKeptException("前の保存の情報を読み込めなかったため、保存しませんでした", main.cause)
         }
         return null
     }
@@ -641,27 +709,48 @@ class ThreadSaveService(
     }
 
     /**
-     * Links the reusable media of another generation into [target], then builds
-     * the seed from what actually arrived in [target]; files that could not be
-     * linked or copied are simply downloaded.
+     * Links the media the plan asks for from another generation ([source]) into [target], where they are not there yet.
+     * One that could not be linked is fetched, and if that fails too, [earlierThreadSaveFile] tries the link once more.
      */
-    private suspend fun seedMediaFromGeneration(
-        sourceStorageId: String,
+    private suspend fun linkMediaFromGeneration(
+        source: ThreadSaveStorageTarget,
         target: ThreadSaveStorageTarget,
-        baseDirectory: String,
+        sourcePosts: List<SavedPost>,
         boardPath: String,
         scheduledItems: List<ThreadSaveScheduledMediaItem>,
         opPostId: String?
-    ): ThreadSaveMediaDownloadSeed {
-        val source = buildThreadSaveStorageTarget(saveLocation = null, baseDirectory = baseDirectory, storageId = sourceStorageId)
-        val sourceMetadata = (readThreadSaveMetadataPayload(source, "metadata.json") as? ThreadSaveMetadataRead.Found)?.value?.metadata
-            ?: return ThreadSaveMediaDownloadSeed()
-        val sourceSeed = buildReusableThreadSaveMediaSeed(source, sourceMetadata, emptyMap(), boardPath, scheduledItems, opPostId)
+    ) {
+        val sourceSeed = buildReusableThreadSaveMediaSeed(source, sourcePosts, emptyMap(), boardPath, scheduledItems, opPostId)
         sourceSeed.mediaKeyToFileInfoMap.values.map { it.relativePath }.distinct().forEach { relativePath ->
+            if (measureExistingThreadSaveMedia(target, relativePath) != null) return@forEach
             fileSystem.linkOrCopy(source.absoluteStoragePath(relativePath), target.absoluteStoragePath(relativePath))
                 .onFailure { Logger.w("ThreadSaveService", "Could not take over $relativePath: ${it.message}") }
         }
-        return buildReusableThreadSaveMediaSeed(target, sourceMetadata, emptyMap(), boardPath, scheduledItems, opPostId)
+    }
+
+    /**
+     * A file an earlier save names, for the record that replaces it: held in [target], or taken over from [seedSource],
+     * the generation the index will drop. Fails when it is there (or may be) and cannot be taken over: the save then
+     * fails with the earlier one in place, instead of taking its pictures with it.
+     */
+    private suspend fun earlierThreadSaveFile(
+        relativePath: String,
+        target: ThreadSaveStorageTarget,
+        seedSource: ThreadSaveStorageTarget?
+    ): EarlierFile {
+        if (!isReusableThreadSaveRelativePath(relativePath)) return EarlierFile.Gone
+        measureExistingThreadSaveMedia(target, relativePath)?.let { return EarlierFile.Held(it) }
+        val own = if (target.saveLocation != null) fileSystem.presence(target.saveLocation, target.relativeStoragePath(relativePath))
+        else fileSystem.presence(target.absoluteStoragePath(relativePath))
+        if (seedSource == null) return if (own == FilePresence.Missing) EarlierFile.Gone else EarlierFile.Held(0L)
+        val from = seedSource.absoluteStoragePath(relativePath)
+        if (fileSystem.presence(from) == FilePresence.Missing) {
+            return if (own == FilePresence.Missing) EarlierFile.Gone else EarlierFile.Held(0L)
+        }
+        fileSystem.linkOrCopy(from, target.absoluteStoragePath(relativePath)).getOrElse { failure ->
+            throw EarlierSaveKeptException("前の保存の画像を引き継げなかったため、保存しませんでした", failure)
+        }
+        return EarlierFile.Held(measureExistingThreadSaveMedia(target, relativePath) ?: 0L)
     }
 
     private suspend fun readThreadSavePartialMedia(target: ThreadSaveStorageTarget): Map<String, ThreadSavePartialMediaEntry> =
@@ -726,13 +815,13 @@ class ThreadSaveService(
 
     private suspend fun buildReusableThreadSaveMediaSeed(
         target: ThreadSaveStorageTarget,
-        metadata: SavedThreadMetadata?,
-        partialMedia: Map<String, ThreadSavePartialMediaEntry> = emptyMap(),
+        earlierPosts: List<SavedPost>,
+        partialMedia: Map<String, ThreadSavePartialMediaEntry>,
         boardPath: String,
         scheduledItems: List<ThreadSaveScheduledMediaItem>,
         opPostId: String?
     ): ThreadSaveMediaDownloadSeed {
-        val existingMediaByKey = metadata?.let { buildExistingThreadSaveMediaMap(it.posts) }.orEmpty().toMutableMap()
+        val existingMediaByKey = buildExistingThreadSaveMediaMap(earlierPosts).toMutableMap()
         // Sidecar entries only fill gaps, and only when they stay inside this
         // thread's folder with a known file type.
         partialMedia.forEach { (mediaKey, entry) ->
@@ -823,6 +912,12 @@ class ThreadSaveService(
                 relativePath = post.localVideoPath,
                 fileType = FileType.VIDEO
             )
+            post.extraAttachments.forEach { extra ->
+                addExistingThreadSaveMedia(result, extra.originalThumbnailUrl, ThreadSaveMediaRequestType.THUMBNAIL,
+                    extra.localThumbnailPath, FileType.THUMBNAIL)
+                addExistingThreadSaveMedia(result, extra.originalUrl, ThreadSaveMediaRequestType.FULL_IMAGE,
+                    extra.localPath, com.valoser.futacha.shared.util.savedFullFileKind(extra.originalUrl))
+            }
         }
         return result
     }
@@ -901,9 +996,11 @@ class ThreadSaveService(
     private suspend fun pruneUnreferencedThreadSaveMedia(
         target: ThreadSaveStorageTarget,
         previousMetadata: SavedThreadMetadata,
-        currentFiles: Map<String, ThreadSaveLocalFileInfo>
+        currentFiles: Map<String, ThreadSaveLocalFileInfo>,
+        /** What the new record names, also from the earlier save. */
+        namedPaths: Set<String>
     ) {
-        val currentPaths = currentFiles.values.mapTo(HashSet()) { it.relativePath }
+        val currentPaths = currentFiles.values.mapTo(HashSet(namedPaths)) { it.relativePath }
         buildExistingThreadSaveMediaMap(previousMetadata.posts)
             .mapNotNull { (key, earlier) ->
                 val now = currentFiles[key]?.relativePath ?: return@mapNotNull null

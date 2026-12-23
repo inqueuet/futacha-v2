@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.util.MAX_FILE_SYSTEM_FILE_SIZE
 import com.valoser.futacha.shared.util.TextEncoding
@@ -31,12 +32,18 @@ internal const val FUTABER_MHT_TOO_LARGE_MESSAGE = "ファイルが大きすぎ�
 internal const val FUTABER_MHT_MAX_PAGE_SOURCE_BYTES = 32 * 1024 * 1024
 internal const val FUTABER_MHT_PAGE_TOO_LARGE_MESSAGE = "ページが大きすぎます（32MBまで）"
 
-/** The header block of the message (the list reads only this much of a file), and of one part. */
-private const val MAX_MESSAGE_HEADER_BYTES = 192 * 1024
-private const val MAX_PART_HEADER_BYTES = 64 * 1024
+/**
+ * The header block of the message, and of one part. The list reads this much of a file and no less, so a file that is
+ * taken in is also listed.
+ */
+internal const val FUTABER_MHT_MAX_MESSAGE_HEADER_BYTES = 192 * 1024
+internal const val FUTABER_MHT_MAX_PART_HEADER_BYTES = 64 * 1024
 
-/** What a file may hold: a thread has a page and its pictures, so these are far above any real file. */
-private const val MAX_PARTS = 5_000
+/**
+ * The parts a file may have, the page among them. The writer keeps to it as to every limit of the reader
+ * ([FutaberMhtWriter]): a file that was saved can always be opened.
+ */
+internal const val FUTABER_MHT_MAX_PARTS = 5_000
 private const val MAX_DELIMITER_LINES = 10_000
 private const val MAX_NESTING_DEPTH = 6
 
@@ -178,6 +185,14 @@ internal object FutaberMhtWriter {
      */
     fun pageIsReadBack(htmlSize: Int): Boolean = bodySize(htmlSize) <= FUTABER_MHT_MAX_PAGE_SOURCE_BYTES
 
+    /** Whether the reader takes a message header of [size] bytes, and the header lines of a part of [size] bytes. */
+    fun headerIsReadBack(size: Int): Boolean = size <= FUTABER_MHT_MAX_MESSAGE_HEADER_BYTES
+
+    fun partHeadIsReadBack(size: Int): Boolean = size <= FUTABER_MHT_MAX_PART_HEADER_BYTES
+
+    /** Whether a file that has a page and [pictures] pictures is read with one more. */
+    fun hasRoomForAPicture(pictures: Int): Boolean = 1 + pictures < FUTABER_MHT_MAX_PARTS
+
     /** How many bytes the body of [bodySize] bytes takes once written by [writeBody]: its base64 lines and the closing blank line. */
     fun bodySize(bodySize: Int): Long {
         val chars = (bodySize.toLong() + 2L) / 3L * 4L
@@ -250,7 +265,7 @@ internal object FutaberMhtReader {
     /** Takes the file apart. A single (not multipart) message is read as a document with one part. */
     fun parse(bytes: ByteArray): FutaberMhtDocument {
         if (bytes.size.toLong() > FUTABER_MHT_MAX_READ_BYTES) throw FutaberMhtFormatException(FUTABER_MHT_TOO_LARGE_MESSAGE)
-        val (headers, bodyStart) = readHeaders(bytes, 0, bytes.size, MAX_MESSAGE_HEADER_BYTES)
+        val (headers, bodyStart) = readHeaders(bytes, 0, bytes.size, FUTABER_MHT_MAX_MESSAGE_HEADER_BYTES)
         if (headers.isEmpty() || bodyStart < 0) throw FutaberMhtFormatException("MHTファイルとして読めません")
         val contentType = headers["content-type"].orEmpty()
         val state = MhtParseState()
@@ -261,14 +276,14 @@ internal object FutaberMhtReader {
             throw FutaberMhtFormatException("ページ（HTML）が入っていません")
         }
         // The last part of a file that was cut short may be only partly there: leave it out (never the page itself).
-        if (state.cutShort && parts.size > 1 && !parts.last().isHtml) parts.removeAt(parts.lastIndex)
+        if (state.cutShort && parts.size > 1 && !parts.last().isHtml) parts.removeLastOrNull()
         return FutaberMhtDocument(headers, parts, isComplete = !state.cutShort)
     }
 
     /** Only the header block of a file, from its first bytes (the list does not read whole files); null if it is not one. */
     fun readHeaderBlock(head: ByteArray): Map<String, String>? {
         val (headers, bodyStart) = try {
-            readHeaders(head, 0, head.size, MAX_MESSAGE_HEADER_BYTES)
+            readHeaders(head, 0, head.size, FUTABER_MHT_MAX_MESSAGE_HEADER_BYTES)
         } catch (_: FutaberMhtFormatException) {
             return null
         }
@@ -299,13 +314,13 @@ internal object FutaberMhtReader {
                 val next = indexOfDelimiterLine(bytes, delimiter, partStart, bodyEnd)
                 val partEnd = if (next < 0) bodyEnd else trimLineBreakBefore(bytes, partStart, next)
                 if (next < 0) state.cutShort = true
-                val (partHeaders, partBody) = readHeaders(bytes, partStart, partEnd, MAX_PART_HEADER_BYTES)
+                val (partHeaders, partBody) = readHeaders(bytes, partStart, partEnd, FUTABER_MHT_MAX_PART_HEADER_BYTES)
                 if (partBody >= 0) collectParts(bytes, partHeaders, partBody, partEnd, state, depth + 1)
                 cursor = next
             }
             return
         }
-        if (state.parts.size >= MAX_PARTS) throw FutaberMhtFormatException("MHTファイルの部品が多すぎます")
+        if (state.parts.size >= FUTABER_MHT_MAX_PARTS) throw FutaberMhtFormatException("MHTファイルの部品が多すぎます")
         val start = bodyStart.coerceAtMost(bodyEnd)
         val encoding = headers["content-transfer-encoding"].orEmpty()
         val type = contentType.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
@@ -595,7 +610,7 @@ internal fun parseRfc1123Millis(text: String?): Long? {
     return ((days * 24L + hour) * 60L + minute - offsetMinutes) * 60_000L + second * 1000L
 }
 
-private val RFC1123_REGEX = Regex("""(?:[A-Za-z]{3},\p{IsWhite_Space}*)?(\p{Nd}{1,2})\p{IsWhite_Space}+([A-Za-z]{3})\p{IsWhite_Space}+(\p{Nd}{4})\p{IsWhite_Space}+(\p{Nd}{1,2}):(\p{Nd}{2})(?::(\p{Nd}{2}))?\p{IsWhite_Space}*([+-]\p{Nd}{4}|GMT|UT|Z)?""")
+private val RFC1123_REGEX = Regex("""(?:[A-Za-z]{3},[${REGEX_SPACE}]*)?(\p{Nd}{1,2})[${REGEX_SPACE}]+([A-Za-z]{3})[${REGEX_SPACE}]+(\p{Nd}{4})[${REGEX_SPACE}]+(\p{Nd}{1,2}):(\p{Nd}{2})(?::(\p{Nd}{2}))?[${REGEX_SPACE}]*([+-]\p{Nd}{4}|GMT|UT|Z)?""")
 private val RFC1123_MONTHS = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
 // ---------------------------------------------------------------------------------------------------

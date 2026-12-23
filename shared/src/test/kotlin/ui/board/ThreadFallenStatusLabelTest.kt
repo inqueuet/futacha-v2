@@ -22,25 +22,25 @@ class ThreadFallenStatusLabelTest {
 
     @Test
     fun aLiveThreadKeepsItsExpiry() {
-        assertEquals("3レス / 19:54頃消えます", label(ThreadUiState.Success(page(3))))
+        assertEquals("3レス / 19:54頃消えます", label(ThreadUiState.Success(isRestoredSnapshot = false, page(3))))
     }
 
     @Test
     fun fallenComesFirstSoTheCompactHeaderDoesNotCutItOff() {
         // The compact header is one line ("may / …") and cuts the end; 落ち must not be the end.
-        val label = label(ThreadUiState.Success(page(1000), isArchived = true))!!
+        val label = label(ThreadUiState.Success(isRestoredSnapshot = false, page(1000), isArchived = true))!!
         kotlin.test.assertTrue(label.startsWith("落ち"), label)
     }
 
     @Test
     fun anArchivedCopySaysFallenFromTheArchive() {
-        assertEquals("落ち（過去ログ） / 26レス", label(ThreadUiState.Success(page(26), isArchived = true)))
+        assertEquals("落ち（過去ログ） / 26レス", label(ThreadUiState.Success(isRestoredSnapshot = false, page(26), isArchived = true)))
     }
 
     @Test
     fun aLocalCopyOfAGoneThreadSaysFallen() {
-        assertEquals("落ち / 4レス", label(ThreadUiState.Success(page(4), confirmedGone = true), offline = true))
-        assertEquals("落ち / 4レス", label(ThreadUiState.Success(page(4), isArchived = true), offline = true))
+        assertEquals("落ち / 4レス", label(ThreadUiState.Success(isRestoredSnapshot = false, page(4), confirmedGone = true), offline = true))
+        assertEquals("落ち / 4レス", label(ThreadUiState.Success(isRestoredSnapshot = false, page(4), isArchived = true), offline = true))
     }
 
     @Test

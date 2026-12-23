@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.ui.graphics.Color
@@ -226,7 +227,7 @@ internal fun ftutterPosterIdentities(post: Post): List<ClassicPosterIdentity> =
 internal fun ftutterPosterIdentity(post: Post): ClassicPosterIdentity? =
     parseCompatPosterIdentity(post.posterId) ?: ftutterPosterIdentities(post).firstOrNull()
 
-private val ftutterHeaderIdentityPattern = Regex("(?:ID|IP):[^\\p{IsWhite_Space}<]+", RegexOption.IGNORE_CASE)
+private val ftutterHeaderIdentityPattern = Regex("(?:ID|IP):[^${REGEX_SPACE}<]+", RegexOption.IGNORE_CASE)
 
 /** Render the chosen identity separately, preserving other date/header text. */
 internal fun ftutterTimestampWithoutIdentity(post: Post): String {
@@ -488,6 +489,10 @@ internal fun ftutterThinReplacementRows(rows: List<FtutterRow>): List<FtutterRow
     return rows.filterIndexed { at, _ -> keep[at] }
 }
 
+/** The posts at [indexes] of [posts] for a popup, by number and with no indent. */
+internal fun ftutterPopupItems(posts: List<Post>, indexes: Collection<Int>): List<Pair<String, Int>> =
+    indexes.mapNotNull { posts.getOrNull(it)?.id?.to(0) }
+
 /** 会話の木のポップアップの中身（そのレスを含む木を、ツリーの深さつきで）。2件未満なら空。 */
 internal suspend fun ftutterConversationOf(posts: List<Post>, index: Int): List<Pair<Int, Int>> {
     val threadIndex = ftutterThreadIndexOf(posts)
@@ -495,6 +500,15 @@ internal suspend fun ftutterConversationOf(posts: List<Post>, index: Int): List<
     if (group.size < 2) return emptyList()
     val position = threadIndex.position
     return buildThreadTreeNodes(group.sorted().map { posts[it] }).map { position.getValue(it.post.id) to it.depth }
+}
+
+/**
+ * The same for the viewer, which holds posts by number: a reload that leaves an earlier post out moves the positions,
+ * and the viewer's tap went to another post's conversation.
+ */
+internal suspend fun ftutterConversationOfPost(posts: List<Post>, postNo: String): List<Pair<String, Int>> {
+    val index = posts.indexOfFirst { it.id == postNo }
+    return if (index < 0) emptyList() else ftutterConversationOf(posts, index).map { (at, depth) -> posts[at].id to depth }
 }
 
 // ---- スレッド画面の重い計算（メインスレッドの外で行う） ----
@@ -518,11 +532,35 @@ internal fun ftutterNgPostIndexes(
     return hidden
 }
 
+/**
+ * Everything the rows of a thread are worked out from: the key they are made again by, and what made rows are checked
+ * against. The list counts as itself, not as an equal one, so "made again" and "ready" always mean the same; the reports'
+ * NG is one of the rules here, so no row or summary is made before it was looked at.
+ */
+internal data class FtutterViewInput(
+    val posts: com.valoser.futacha.shared.ui.SameInstance<List<Post>>,
+    val settings: FtutterThreadSettings,
+    val filter: FtutterThreadFilter,
+    val readCount: Int,
+    val matcher: FtutterNgMatcher,
+    val commonWords: List<String>,
+    val commonHeaders: List<String>,
+    val reported: com.valoser.futacha.shared.ui.futaber.FutaberNgPrepared,
+    val hiddenByPicture: Set<String>,
+    val hiddenByAi: Set<String>,
+    val ngChain: Boolean
+)
+
+/** Rows with what they were made from. */
+internal class FtutterMadeView(val input: FtutterViewInput, val view: FtutterThreadView)
+
 /** 画面に出す行と、その時の隠すレス（[posts]から作ったもの）。 */
 internal class FtutterThreadView(
     val posts: List<Post>,
     val hidden: FtutterHidden,
     val rows: List<FtutterRow>,
+    /** AIの判定を除いて隠すレス。要約が読むのはこれ以外のレス（AIの分は判定のたびに変わり、そのたびに要約し直すことになる）。 */
+    val hiddenByRules: Set<String>,
     /** 照合に時間がかかりすぎて使わなかったNGのルール。 */
     val slowNgRules: List<FtutterNgRule> = emptyList()
 )
@@ -559,6 +597,42 @@ internal class FtutterThreadWork {
         return hidden
     }
 
+    /** 今隠しているレス。画面の行（[view]）と同じ決まりで、画面を描き直さなくても分かる（読み上げが、読む直前に聞く）。 */
+    fun hiddenNow(
+        posts: List<Post>,
+        settings: FtutterThreadSettings,
+        matcher: FtutterNgMatcher,
+        commonWords: List<String>,
+        commonHeaders: List<String>,
+        extraHiddenIds: Set<String>,
+        ngChain: Boolean,
+        ensureActive: () -> Unit
+    ): FtutterHidden {
+        val base = ngPostIndexes(posts, matcher, commonWords, commonHeaders, ensureActive)
+        val ngPosts = if (extraHiddenIds.isEmpty()) base else posts.indices.filterTo(base.toMutableSet()) { posts[it].id in extraHiddenIds }
+        return ftutterHidden(posts, settings, ngPosts, ngChain)
+    }
+
+    private class Reported(val posts: List<Post>, val prepared: com.valoser.futacha.shared.ui.futaber.FutaberNgPrepared, val hidden: Set<String>)
+    private var reported: Reported? = null
+
+    /** The posts hidden because they were reported (del＋NG), worked out once per list and rules. */
+    fun reportedIds(posts: List<Post>, prepared: com.valoser.futacha.shared.ui.futaber.FutaberNgPrepared, ensureActive: () -> Unit): Set<String> {
+        reported?.takeIf { it.posts === posts && it.prepared === prepared }?.let { return it.hidden }
+        val hidden = com.valoser.futacha.shared.ui.futaber.futaberNgEvaluate(posts, prepared, ensureActive)
+        reported = Reported(posts, prepared, hidden)
+        return hidden
+    }
+
+    suspend fun view(input: FtutterViewInput, ensureActive: () -> Unit): FtutterMadeView {
+        val posts = input.posts.value
+        val byRules = input.hiddenByPicture + reportedIds(posts, input.reported, ensureActive)
+        return FtutterMadeView(input, view(
+            posts, input.settings, input.filter, input.readCount, input.matcher, input.commonWords, input.commonHeaders,
+            extraHiddenIds = byRules + input.hiddenByAi, ngChain = input.ngChain, aiHiddenIds = input.hiddenByAi - byRules, ensureActive = ensureActive
+        ))
+    }
+
     fun postTexts(posts: List<Post>, ensureActive: () -> Unit = {}): FtutterPostTexts {
         val previous = texts
         if (previous != null && previous.posts === posts) return previous
@@ -567,7 +641,7 @@ internal class FtutterThreadWork {
 
     /**
      * 画面の行。結果は以前の画面の計算（NG→`ftutterHidden`→`ftutterBuildRows`）と同じ。[extraHiddenIds]は画像NG・AIで
-     * 隠すレス（レス番号）。
+     * 隠すレス（レス番号）。[aiHiddenIds]はその中のAIの分。
      */
     suspend fun view(
         posts: List<Post>,
@@ -579,14 +653,19 @@ internal class FtutterThreadWork {
         commonHeaders: List<String>,
         extraHiddenIds: Set<String>,
         ngChain: Boolean,
+        aiHiddenIds: Set<String> = emptySet(),
         ensureActive: () -> Unit = {}
     ): FtutterThreadView {
+        val hidden = hiddenNow(posts, settings, matcher, commonWords, commonHeaders, extraHiddenIds, ngChain, ensureActive)
         val base = ngPostIndexes(posts, matcher, commonWords, commonHeaders, ensureActive)
-        val ngPosts = if (extraHiddenIds.isEmpty()) base else posts.indices.filterTo(base.toMutableSet()) { posts[it].id in extraHiddenIds }
-        val hidden = ftutterHidden(posts, settings, ngPosts, ngChain)
+        val byRules = if (aiHiddenIds.isEmpty()) hidden else {
+            val otherIds = extraHiddenIds - aiHiddenIds
+            ftutterHidden(posts, settings, posts.indices.filterTo(base.toMutableSet()) { posts[it].id in otherIds }, ngChain)
+        }
         val texts = if (filter.query.isNotBlank()) postTexts(posts, ensureActive) else null
         ensureActive()
-        return FtutterThreadView(posts, hidden, ftutterBuildRows(posts, settings, filter, readCount, hidden, texts), matcher.slowRules)
+        return FtutterThreadView(posts, hidden, ftutterBuildRows(posts, settings, filter, readCount, hidden, texts),
+            posts.indices.filter(byRules::isHidden).mapTo(HashSet()) { posts[it].id }, matcher.slowRules)
     }
 }
 
@@ -761,15 +840,17 @@ internal fun ftutterRemoteSuccessNotice(body: String): String = body.trim()
 
 /**
  * del・本人削除が失敗した時の知らせ（M87）：サーバーの返事がある時はそのまま（HTMLもHTTP 500の本文も）。
- * 返事が無い失敗（通信が届かない、読み取り専用等）はnull＝今までの文。
+ * 返事が無い失敗（通信が届かない、読み取り専用等）と、届いたか分からない失敗（本家の「失敗しました」にしない）はnull＝今までの文。
  */
-internal fun ftutterRemoteFailureNotice(error: Throwable): String? = ftutterServerBody(error)?.trim()
+internal fun ftutterRemoteFailureNotice(error: Throwable): String? =
+    if (com.valoser.futacha.shared.network.actionResultIsUnknown(error)) null else ftutterServerBody(error)?.trim()
 
 /**
  * そうだねが失敗した時の知らせ（M87）：サーバーが答えた失敗（「0」・HTTPの失敗）は原作の「失敗しました」。
  * 届かなかった時はnull＝今までの文。
  */
 internal fun ftutterSoudaneFailureNotice(error: Throwable): String? {
+    if (com.valoser.futacha.shared.network.actionResultIsUnknown(error)) return null
     var current: Throwable? = error
     var depth = 0
     while (current != null && depth < 8) {

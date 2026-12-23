@@ -15,6 +15,7 @@ import com.valoser.futacha.shared.watch.WatchListItem
 import com.valoser.futacha.shared.watch.WatchListKind
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import com.valoser.futacha.shared.watch.WatchThreadSummary
+import com.valoser.futacha.shared.watch.whatIsReadHidden
 import com.valoser.futacha.wear.screens.BoardThreadsView
 import com.valoser.futacha.wear.screens.EmptySnapshotView
 import com.valoser.futacha.wear.screens.HomeView
@@ -63,7 +64,7 @@ internal fun WearNavigation(
     val notificationAskState = rememberUpdatedState(notificationAsk)
     val removingState = rememberUpdatedState(removingFromWatchList)
     val onThreadSelected: (WatchThreadSummary) -> Unit = { thread ->
-        actions.onMarkThreadRead(thread)
+        if (marksReadWhenOpened(thread)) actions.onMarkThreadRead(thread)
         navController.navigate(WearRoutes.thread(thread.boardUrl, thread.threadId))
     }
     AppScaffold(timeText = { TimeText() }) {
@@ -138,13 +139,20 @@ internal fun WearNavigation(
                         onPauseReadAloudOnPhone = actions.onPauseReadAloud,
                         onStopReadAloudOnPhone = actions.onStopReadAloud,
                         onNextReadAloudOnPhone = actions.onNextReadAloud,
-                        onPreviousReadAloudOnPhone = actions.onPreviousReadAloud
+                        onPreviousReadAloudOnPhone = actions.onPreviousReadAloud,
+                        onMarkRead = actions.onMarkThreadRead,
                     )
                 }
             }
         }
     }
 }
+
+/**
+ * Whether opening [thread] marks its replies read: only when what is read in it shows. Under the phone's lock nothing of
+ * it shows, so only the thread screen's explicit action marks it read.
+ */
+internal fun marksReadWhenOpened(thread: WatchThreadSummary): Boolean = !thread.whatIsReadHidden
 
 /** The list, or "not found" when the phone sends none (an older phone, or one no longer in ふたちゃ mode). */
 @Composable

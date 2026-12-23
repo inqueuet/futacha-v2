@@ -2,8 +2,13 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.site.isSiteThreadId
 import com.valoser.futacha.shared.ai.FutachaAiCommand
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.AiBoardSelector
+import com.valoser.futacha.shared.ai.boardSelector
+import com.valoser.futacha.shared.ai.namedBoard
+import com.valoser.futacha.shared.ai.orShown
+import com.valoser.futacha.shared.ai.confirmTargetKind
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.draftCommentParameter
 import com.valoser.futacha.shared.ai.draftEmailParameter
@@ -15,11 +20,14 @@ import com.valoser.futacha.shared.ai.threadUrlParameter
 import com.valoser.futacha.shared.site.CanonicalThreadUrl
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.classic.ClassicCatalogSort
+import com.valoser.futacha.shared.classic.ClassicHistoryEntry
 import com.valoser.futacha.shared.classic.ClassicHost
 import com.valoser.futacha.shared.classic.ClassicReplyDraft
 import com.valoser.futacha.shared.classic.ClassicTab
 import com.valoser.futacha.shared.classic.ClassicWorkspaceState
-import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
+import com.valoser.futacha.shared.ui.AiNamedThread
+import com.valoser.futacha.shared.ui.namedThread
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
 import com.valoser.futacha.shared.site.siteThreadUrlOnBoard
 import com.valoser.futacha.shared.site.compatBoardKey
@@ -28,28 +36,28 @@ import com.valoser.futacha.shared.classic.ClassicStore
 import kotlin.time.Clock
 
 // Resolves the board, thread and catalog order named by a platform AI command
-// against the compatibility workspace. Without a board selector the active
-// tab's board, then the catalog being shown, is used.
+// against the compatibility workspace. Without a board selector the board on
+// screen is used (toshiakiShownBoard).
 
+/** The board the command is for: the one it names, else the one on screen; null for a name no board has. */
 internal fun resolvePlatformAiBoard(
     command: FutachaAiCommand,
     state: ClassicWorkspaceState,
     boards: List<ClassicBoard>
-): ClassicBoard? {
-    val requested = command.boardSelectorParameter()
-    if (requested.isNullOrBlank()) {
-        val active = state.activeTabKey?.let { key -> state.tabs.firstOrNull { it.key == key } }
-        return active?.let { tab -> boards.firstOrNull { it.key == tab.boardKey } }
-            ?: (state.host as? ClassicHost.Catalog)?.let { host -> boards.firstOrNull { it.key == host.boardKey } }
-    }
+): ClassicBoard? =
+    // Read by the action's role: a search word, an author or a thread link of another command never names a board.
+    command.namedBoard { selector -> matchPlatformAiBoard(selector, boards) }.orShown { toshiakiShownBoard(state, boards) }
+
+private fun matchPlatformAiBoard(selector: AiBoardSelector, boards: List<ClassicBoard>): ClassicBoard? {
+    val requested = selector.value
     val normalized = requested.trim().lowercase()
-    val canonical = canonicalizeBoardUrl(requested)
+    val canonical = storeCanonicalBoardUrlOf(requested)
     return boards.firstOrNull { board ->
         board.key.equals(requested, ignoreCase = true) ||
             board.name.equals(requested, ignoreCase = true) ||
             board.originalUrl.equals(requested, ignoreCase = true) ||
             (canonical != null && board.canonicalUrl.equals(canonical, ignoreCase = true))
-    } ?: boards.firstOrNull { board ->
+    } ?: if (selector !is AiBoardSelector.Loose) null else boards.firstOrNull { board ->
         board.name.lowercase().contains(normalized) || board.key.lowercase().contains(normalized)
     }
 }
@@ -59,11 +67,13 @@ internal fun resolvePlatformAiThread(
     state: ClassicWorkspaceState,
     boards: List<ClassicBoard>
 ): Pair<CanonicalThreadUrl, ClassicBoard>? {
+    if (command.namedThread() is AiNamedThread.Refused) return null
     val targetUrl = command.threadUrlParameter()
         ?: run {
             val board = resolvePlatformAiBoard(command, state, boards) ?: return@run null
-            val number = command.threadIdParameter()?.takeIf { it.all(Char::isDigit) } ?: return@run null
-            "${board.canonicalUrl.trimEnd('/')}/res/$number.htm"
+            // A Futaba number, or on an あいもげ board its thread's UUID.
+            val threadId = command.threadIdParameter()?.trim()?.takeIf { isSiteThreadId(board.canonicalUrl, it) } ?: return@run null
+            siteThreadUrlOnBoard(board.canonicalUrl, threadId)
         }
         ?: return null
     val parsed = canonicalizeSiteThreadUrlAsLegacy(targetUrl) ?: return null
@@ -156,18 +166,15 @@ internal fun toshiakiPlatformAiReplyDraft(
  * does. Before, the failure was only logged and the form opened with the old body and picture, as if they were the
  * request's.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun persistCompatPlatformAiReplyDraft(
     store: ClassicStore,
     tabKey: String,
     command: FutachaAiCommand
 ): Result<Unit> = com.valoser.futacha.shared.util.resultCatching {
-    val draft = toshiakiPlatformAiReplyDraft(
-        command,
-        tabKey,
-        store.loadDraft(tabKey),
-        Clock.System.now().toEpochMilliseconds()
-    )
-    if (draft != null) store.saveDraft(draft)
+    // Read and written in one change: what the form wrote meanwhile is the base, never an older copy.
+    val now = Clock.System.now().toEpochMilliseconds()
+    val _ = store.editDraft(tabKey) { stored -> toshiakiPlatformAiReplyDraft(command, tabKey, stored, now) }
     Result.success(Unit)
 }
 
@@ -206,4 +213,109 @@ internal class ToshiakiPlatformAiDeliveryGuard {
         handled = command
         return true
     }
+}
+
+// ---- deletes (AiDeleteTarget): decided before the confirmation, and only that target after OK ----
+
+private fun ClassicBoard.toAiDeleteBoard() = com.valoser.futacha.shared.ui.AiDeleteBoard(setOf(key), name, canonicalUrl)
+
+/**
+ * The board on screen: the one a catalog or a new thread's form shows, else the active tab's. A thread tab stays active
+ * behind a catalog, and the tab came first: a command on "this board" with another board's catalog on screen went to
+ * the tab's board (opened its catalog, or refreshed and searched it).
+ */
+internal fun toshiakiShownBoard(state: ClassicWorkspaceState, boards: List<ClassicBoard>): ClassicBoard? {
+    val hostBoard = when (val host = state.host) {
+        is ClassicHost.Catalog -> host.boardKey
+        is ClassicHost.PostBuild -> host.boardKey
+        else -> null
+    }
+    hostBoard?.let { key -> return boards.firstOrNull { it.key == key } }
+    val active = state.activeTabKey?.let { key -> state.tabs.firstOrNull { it.key == key } }
+    return active?.let { tab -> boards.firstOrNull { it.key == tab.boardKey } }
+}
+
+/** The history row a delete names. A command that names no thread is refused, as this mode always did. */
+internal fun toshiakiHistoryToDelete(
+    command: FutachaAiCommand,
+    histories: List<ClassicHistoryEntry>,
+    boards: List<ClassicBoard>
+): com.valoser.futacha.shared.ui.AiDeletePick<ClassicHistoryEntry> = com.valoser.futacha.shared.ui.pickAiDeleteTarget(
+    command = command,
+    rows = histories,
+    rowOf = { entry ->
+        com.valoser.futacha.shared.ui.AiDeleteRow(
+            boardIds = setOf(entry.boardKey),
+            // The thread's own address; the board key is made from the address too.
+            boardUrl = com.valoser.futacha.shared.site.threadBoardUrlOf(entry.canonicalUrl) ?: boards.firstOrNull { it.key == entry.boardKey }?.canonicalUrl,
+            boardName = entry.boardName,
+            threadNo = entry.threadNo,
+            title = entry.title
+        )
+    },
+    boards = boards.map { it.toAiDeleteBoard() },
+    shown = null,
+    missing = "削除する履歴を特定できませんでした",
+    ambiguous = "同じ条件の履歴が複数あります。板やスレのURLも指定してください"
+)
+
+/** The saved thread a delete names (the active tab's thread when it names none). */
+internal fun toshiakiSavedToDelete(
+    command: FutachaAiCommand,
+    saved: com.valoser.futacha.shared.ui.AddressedSaves,
+    state: ClassicWorkspaceState,
+    boards: List<ClassicBoard>
+): com.valoser.futacha.shared.ui.AiDeletePick<com.valoser.futacha.shared.model.SavedThread> =
+    com.valoser.futacha.shared.ui.pickAiDeleteTarget(
+        command = command,
+        rows = saved.saves,
+        rowOf = saved::rowOf,
+        boards = boards.map { it.toAiDeleteBoard() },
+        shown = toshiakiAiShownThread(state),
+        missing = "削除する保存済みスレを特定できませんでした",
+        ambiguous = "同じ条件の保存済みスレが複数あります。板やスレのURLも指定してください"
+    )
+
+/** The active tab's thread. */
+internal fun toshiakiAiShownThread(state: ClassicWorkspaceState): com.valoser.futacha.shared.ui.AiShownThread? =
+    state.activeTabKey?.let { key -> state.tabs.firstOrNull { it.key == key } }?.let {
+        com.valoser.futacha.shared.ui.AiShownThread(setOf(it.boardKey), com.valoser.futacha.shared.site.threadBoardUrlOf(it.canonicalUrl).orEmpty(), it.threadNo)
+    }
+
+/** The board a board delete names exactly, or the board on screen when it names none. */
+internal fun toshiakiBoardToDelete(
+    command: FutachaAiCommand,
+    state: ClassicWorkspaceState,
+    boards: List<ClassicBoard>
+): com.valoser.futacha.shared.ui.AiDeletePick<ClassicBoard> {
+    val picked = com.valoser.futacha.shared.ui.pickAiBoardToDelete(
+        command.boardSelector()?.value,
+        boards.map { it.toAiDeleteBoard() },
+        toshiakiShownBoard(state, boards)?.toAiDeleteBoard()
+    )
+    return when (picked) {
+        is com.valoser.futacha.shared.ui.AiDeletePick.Refused -> picked
+        is com.valoser.futacha.shared.ui.AiDeletePick.Found -> boards.firstOrNull { it.key in picked.row.ids }
+            ?.let { com.valoser.futacha.shared.ui.AiDeletePick.Found(it, picked.found) }
+            ?: com.valoser.futacha.shared.ui.AiDeletePick.Refused("削除する板を特定できませんでした")
+    }
+}
+
+/**
+ * What a confirmed command (not a delete) acts on, resolved as its run resolves it: the question carries it and the run
+ * after OK goes on only on the same one ([com.valoser.futacha.shared.ai.AiConfirmTargetKind]).
+ */
+internal fun toshiakiPlatformAiConfirmTarget(
+    command: FutachaAiCommand,
+    state: ClassicWorkspaceState,
+    boards: List<ClassicBoard>
+): String = when (command.action.confirmTargetKind()) {
+    com.valoser.futacha.shared.ai.AiConfirmTargetKind.Thread -> "thread:" + when (val route = resolvePlatformAiThreadRoute(command, state, boards)) {
+        is ToshiakiPlatformAiThreadRoute.Active -> route.tab.key
+        is ToshiakiPlatformAiThreadRoute.Open -> route.thread.canonicalUrl
+        null -> "-"
+    }
+    com.valoser.futacha.shared.ai.AiConfirmTargetKind.Board -> "board:" + (resolvePlatformAiBoard(command, state, boards)?.key ?: "-")
+    com.valoser.futacha.shared.ai.AiConfirmTargetKind.DeleteOne,
+    com.valoser.futacha.shared.ai.AiConfirmTargetKind.Everything, null -> "everything"
 }

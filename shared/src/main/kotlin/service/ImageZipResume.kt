@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.inTurn
 import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.listFilesOrNothing
@@ -81,9 +82,11 @@ internal class ZipResumeSession private constructor(
     done: List<ZipResumeItem>,
     private val storageLow: () -> Boolean
 ) {
-    private val mutex = Mutex()
+    // One read-change-write of the store at a time, on a queue: no lock is held over the disk (LockIoArchitectureTest).
+    private val mutex = com.valoser.futacha.shared.util.WorkQueue("zip-resume", maxRequests = 1024) // one record per picture of a thread being saved
     private val items = done.toMutableList()
-    private val byUrl = done.associateBy { it.url }
+    // Live: a ZIP written a second time under another name uses what its first pass just downloaded.
+    private val byUrl = java.util.concurrent.ConcurrentHashMap(done.associateBy { it.url })
 
     fun finished(url: String): ZipResumeItem? = byUrl[url]
 
@@ -103,23 +106,25 @@ internal class ZipResumeSession private constructor(
      * are written in groups; [flush] writes the rest when the save ends, and a killed process loses at most one
      * group, which is downloaded again. Throws when the manifest cannot be written.
      */
-    suspend fun record(item: ZipResumeItem) = mutex.withLock {
+    suspend fun record(item: ZipResumeItem) = mutex.inTurn {
         items += item
         unwritten += 1
         val now = Clock.System.now().toEpochMilliseconds()
         if (items.size <= ZIP_RESUME_WRITE_ALL_UNTIL || unwritten >= ZIP_RESUME_WRITE_EVERY ||
             now - lastWriteMillis >= ZIP_RESUME_WRITE_INTERVAL_MILLIS
         ) writeManifest().getOrThrow()
+        byUrl[item.url] = item
     }
 
     /** Takes [item] out again: its file was found changed and has been removed. */
-    suspend fun forget(item: ZipResumeItem) = mutex.withLock {
+    suspend fun forget(item: ZipResumeItem) = mutex.inTurn {
+        byUrl.remove(item.url, item)
         // Not written: the next save reads the item, finds its file gone or changed, and fetches it again.
         if (items.removeAll { it.url == item.url }) writeManifest().onFailure { Logger.w("ImageZipResume", "Manifest not written: ${it.message}") }
     }
 
     /** Writes what [record] has not written yet. Called when the save ends without its archive. */
-    suspend fun flush() = mutex.withLock {
+    suspend fun flush() = mutex.inTurn {
         // Not written: the next save fetches again what this one did not record (nothing is lost).
         if (!cleared && unwritten > 0) writeManifest().onFailure { Logger.w("ImageZipResume", "Manifest not written: ${it.message}") }
     }
@@ -135,7 +140,7 @@ internal class ZipResumeSession private constructor(
     }
 
     /** The archive is written: nothing is kept any more. */
-    suspend fun clear() = mutex.withLock {
+    suspend fun clear() = mutex.inTurn {
         cleared = true
         fileSystem.deleteRecursively(directory)
     }
@@ -170,7 +175,7 @@ internal class ZipResumeSession private constructor(
             // age by its manifest, so every folder a save works in has one from the start, dated now (Phase 11 audit).
             return ZipResumeSession(fileSystem, directory, listHash, usable, storageLow).also {
                 // Not written: the sweep finds no manifest and removes the folder after its week (only progress is lost).
-                it.mutex.withLock { it.writeManifest() }.onFailure { failure -> Logger.w("ImageZipResume", "Manifest not written: ${failure.message}") }
+                it.mutex.inTurn { it.writeManifest() }.onFailure { failure -> Logger.w("ImageZipResume", "Manifest not written: ${failure.message}") }
             }
         }
     }

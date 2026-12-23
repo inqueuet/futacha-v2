@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.OnlyCancelFails
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
@@ -133,6 +134,7 @@ internal class AtomicJobMap {
         }
     }
 
+    @OnlyCancelFails
     suspend fun removeIfSame(key: String, job: Job?) {
         mutex.withLock {
             if (map[key] == job) {

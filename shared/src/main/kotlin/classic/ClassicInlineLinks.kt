@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
@@ -92,7 +93,7 @@ private val classicBareVoirodaFileRegex = Regex(
     RegexOption.IGNORE_CASE
 )
 private val classicAnchorRegex = Regex(
-    """(?ius)<a(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])href\p{IsWhite_Space}*=\p{IsWhite_Space}*(['\"])(.*?)\1[^>]*>(.*?)</a\p{IsWhite_Space}*>"""
+    """(?ius)<a(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])href[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(['\"])(.*?)\1[^>]*>(.*?)</a[${REGEX_SPACE}]*>"""
 )
 private val classicInlineUrlSchemes = setOf("http://", "https://")
 private const val CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN = 256

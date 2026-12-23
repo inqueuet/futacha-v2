@@ -87,6 +87,9 @@ class MixFetchSettingsAndSoCountTest {
         assertFalse(oldestNumber.createdAtEstimated)
         val weighted = mixCreatedTimesByThreadNumber(listOf(item("200", base + 2_000), item("110", null), item("100", base)), base + 10_000)
         assertEquals(base + 200 to true, weighted[1])
+        // Times that run backwards between the two known neighbours say nothing about the thread between them.
+        val backwards = mixCreatedTimesByThreadNumber(listOf(item("100", base + 2_000), item("110", null), item("200", base)), base + 10_000)
+        assertEquals(null to false, backwards[1])
     }
 
     @Test fun toshiakiSoOpenPreservesCountsAndReadBaseline() {
@@ -142,7 +145,7 @@ class MixFetchSettingsAndSoCountTest {
                 contentUpdatedAtEpochMillis = 1, lastVisitedEpochMillis = 1))
             val so = MixEntry(board, CatalogItem("1", threadUrl, "t", null, null, replyCount = 4242),
                 MixEntryKey(url, "1"), null, false, 0, 1, MixCountKind.SOUDANE)
-            val opened = assertNotNull(com.valoser.futacha.shared.ui.toshiaki.persistCompatMixTab(store, so, b, 100))
+            val opened = assertNotNull(com.valoser.futacha.shared.ui.toshiaki.persistCompatMixTab(store, so, b, 100, select = { true }))
             assertEquals(42, opened.replyCount)
             assertEquals(0, opened.checkedReplyCount)
             val history = store.history.first().single()

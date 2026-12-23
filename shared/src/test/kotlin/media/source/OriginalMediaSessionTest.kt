@@ -105,6 +105,25 @@ class OriginalMediaSessionTest {
         } finally { withTimeout(5000) { session.closeAndAwait() }; root.deleteRecursively() }
     }
 
+    /** The cache folder changed while an original is fetched: the caller gets it from the new cache, not a failure. */
+    @Test fun aFetchUnderWayWhenTheCacheMovesIsAskedAgainOfTheNewCache(): Unit = runBlocking {
+        val root = Files.createTempDirectory("original-moving").toFile()
+        val calls = AtomicInteger()
+        val asked = CompletableDeferred<Unit>()
+        val session = OriginalMediaSession("test", { _, sink ->
+            if (calls.incrementAndGet() == 1) { asked.complete(Unit); awaitCancellation() }
+            sink.writeUtf8("bytes"); OriginalMediaInfo("image/png", 5, resolvedUrl = request.url)
+        })
+        try {
+            session.configure(OriginalMediaCacheConfiguration(root.resolve("first").path.toPath(), quota))
+            val fetching = async { session.acquire(request) }
+            withTimeout(5000) { asked.await() }
+            session.configure(OriginalMediaCacheConfiguration(root.resolve("second").path.toPath(), quota))
+            withTimeout(5000) { fetching.await() }.use { assertEquals("bytes", it.readAt(0, 5).decodeToString()) }
+            assertEquals(2, calls.get())
+        } finally { withTimeout(5000) { session.closeAndAwait() }; root.deleteRecursively() }
+    }
+
     @Test fun shutdownReleasesAnAcquireWaitingForInitialConfiguration(): Unit = runBlocking {
         val session = OriginalMediaSession("test", { _, _ -> error("No network expected") })
         supervisorScope {
@@ -138,16 +157,22 @@ class OriginalMediaSessionTest {
         val directory = Files.createTempDirectory("original-bounded").toFile()
         val session = OriginalMediaSession("test", { _, sink ->
             sink.writeUtf8("bytes"); OriginalMediaInfo("image/png", 5, resolvedUrl = request.url)
-        }, configurationSettleMillis = 1L, readyWaitTimeoutMillis = 200L)
+        }, configurationSettleMillis = 1L, readyWaitTimeoutMillis = 10_000L, changeWaitMillis = 200L, shutdownReportIntervalMillis = 20L)
+        var playing: OriginalMediaStore.Lease? = null
         try {
             val config = OriginalMediaCacheConfiguration(directory.path.toPath(), quota)
             session.configure(config)
-            val playing = session.acquire(request)
+            playing = session.acquire(request)
             session.configure(config.copy(maxBytes = quota / 2))
-            assertFailsWith<IllegalStateException> {
-                withTimeout(5000) { session.acquire(request.copy(allowNetwork = false)) }
+            withTimeout(5000) { session.transitionState.first { it != OriginalMediaTransitionState.Idle } }
+            // Every reader falls back on this failure; a clear says it was not done, and the size is the old cache's.
+            withTimeout(5000) {
+                assertFailsWith<OriginalMediaCacheUnavailable> { session.acquire(request.copy(allowNetwork = false)) }
+                assertFailsWith<OriginalMediaCacheUnavailable> { session.acquireForPlayback(request) }
+                assertFailsWith<OriginalMediaCacheUnavailable> { session.clear() }
+                assertTrue(session.sizeBytes() > 0)
             }
-            playing.close()
+            playing!!.close()
             // The bound above is what this test is about. After the lease is gone the reconfiguration finishes on its
             // own time: each acquire still waits at most 200 ms, so a loaded machine (the statement-log run, 2026-12-11)
             // may need a second try. It must succeed from the cache within the 5 s.
@@ -155,11 +180,11 @@ class OriginalMediaSessionTest {
                 var lease: OriginalMediaStore.Lease? = null
                 while (lease == null) {
                     lease = try { session.acquire(request.copy(allowNetwork = false)) }
-                    catch (notReady: IllegalStateException) { if (notReady.message?.contains("not ready") != true) throw notReady; null }
+                    catch (_: OriginalMediaCacheUnavailable) { null }
                     if (lease == null) delay(20)
                 }
                 lease
             }.use { assertTrue(it.fromCache) }
-        } finally { withTimeout(5000) { session.closeAndAwait() }; directory.deleteRecursively() }
+        } finally { playing?.close(); withTimeout(5000) { session.closeAndAwait() }; directory.deleteRecursively() }
     }
 }

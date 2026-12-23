@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import androidx.compose.ui.unit.dp
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.util.neighborOf
+import androidx.lifecycle.flowWithLifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.ui.board.FutachaThreadTabOutcome
 import com.valoser.futacha.shared.ui.board.saveFutachaThreadBody
 import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_TAB_SELECTOR_SCALE_KEY
@@ -166,6 +171,8 @@ internal fun FutachaThreadFeatureHost(
     replyDraft: ThreadReplyDialogStateBinding? = null,
     /** The reply send in flight, or null (what it took is not kept as a draft meanwhile; audit M19). No default. */
     replySending: () -> com.valoser.futacha.shared.ui.board.FutachaSendAttempt?,
+    /** Where the reply sends are recorded ([com.valoser.futacha.shared.ui.board.FutachaSendRecord]). No default. */
+    replySendRecord: com.valoser.futacha.shared.ui.board.FutachaSendRecord,
     content: @Composable () -> Unit
 ) {
     val features = LocalFutachaSharedFeatures.current
@@ -175,21 +182,24 @@ internal fun FutachaThreadFeatureHost(
     val sourceUrl = siteThreadUrlOnBoard(canonicalBoard, threadId)
     val tabKey = compatTabKey(sourceUrl)
     val boardKey = compatBoardKey(canonicalBoard)
-    val tabs by features.store.tabs.collectAsState(emptyList())
-    val ngRules by features.store.ngRules.collectAsState(emptyList())
+    val tabs by features.store.tabs.collectAsStateWithLifecycle(emptyList())
+    val ngRules by features.store.ngRules.collectAsStateWithLifecycle(emptyList())
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val openUrl = rememberUrlLauncher()
     var previous by remember(tabKey) { mutableStateOf<ThreadUiState.Success?>(null) }
     var latest by remember(tabKey) { mutableStateOf<ThreadUiState.Success?>(null) }
     var restoring by remember(tabKey) { mutableStateOf(false) }
     var automatic by remember(tabKey) { mutableStateOf(false) }
     var touchedAt by remember(tabKey) { mutableLongStateOf(0L) }
-    var message by remember { mutableStateOf<String?>(null) }
+    // An answer that comes after the thread was left goes to the mode's notice, not to a dialog that is gone.
+    val messages = com.valoser.futacha.shared.ui.rememberScreenMessage()
+    var message by messages.state
     if (replyDraft != null) {
         FutachaDraftPersistenceEffect(
             features.store, features.fileSystem, FutachaDraftOwner.Reply(tabKey),
             enabled = !staticView && features.value("control", FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY) == "ON",
-            form = futachaReplyDraftFormBinding(replyDraft, replySending), onMessage = { message = it }
+            form = futachaReplyDraftFormBinding(replyDraft, replySending, replySendRecord), onMessage = { message = it }
         )
     }
     var mediaOpen by remember(tabKey) { mutableStateOf(false) }
@@ -224,14 +234,18 @@ internal fun FutachaThreadFeatureHost(
     val currentLoadGeneration by rememberUpdatedState(loadGeneration)
     // Q9 (plan B9): a tab closed while this screen shows its thread is not opened again by the next page.
     val closedTabMemory = remember(tabKey) { FutachaClosedTabMemory() }
+    val tabsLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(features.store, tabKey, closedTabMemory) {
-        features.store.tabs.collect { list -> closedTabMemory.observe(list.any { it.key == tabKey }) }
+        // Only while the app is started: a close made meanwhile is seen on the return (the newest list comes again).
+        features.store.tabs.flowWithLifecycle(tabsLifecycle).collect { list -> closedTabMemory.observe(list.any { it.key == tabKey }) }
     }
     LaunchedEffect(currentState, tabKey, isCachedPage) {
         val next = currentState as? ThreadUiState.Success ?: return@LaunchedEffect
         // Compared once, off the main thread; repeating it here deep-compared
         // up to 2,000 posts on every accepted page.
         val samePage = withContext(AppDispatchers.parsing) { latest?.page == next.page }
+        // The page brought back, changed only in what is known of it (fallen): still an older page than the stored one.
+        if (samePage && next.isRestoredSnapshot) return@LaunchedEffect
         if (samePage && !futachaSamePageNeedsTabWrite(isCachedPage, latestWrittenToTab)) {
             // The same text read from the board after the device's copy was shown is still a viewing of the thread: noted
             // for "閲覧スレ通知" as well (audit L28; the note skips copies, archives and restores by itself).
@@ -254,11 +268,12 @@ internal fun FutachaThreadFeatureHost(
             previous = snapshots.previous
             latest = snapshots.latest
             latestGeneration = snapshots.latestGeneration
-            wasRestoring = restoring
+            wasRestoring = restoring || next.isRestoredSnapshot
             restoring = false
         }
         latestWrittenToTab = false
-        if (wasRestoring) return@LaunchedEffect
+        val stored = next.pageToStore()
+        if (wasRestoring || stored == null) return@LaunchedEffect
         // A read-only copy (an opened MHT file) is shown as it is: nothing is written to the tabs or the shared snapshots.
         if (staticView) return@LaunchedEffect
         // "閲覧スレ通知" (FutachaArchiveReport.kt): only a page read from the board now.
@@ -266,11 +281,14 @@ internal fun FutachaThreadFeatureHost(
             Clock.System.now().toEpochMilliseconds())
         if (isCachedPage && features.store.tabs.first().any { it.key == tabKey }) return@LaunchedEffect
         try {
+            // On the thread tab queue (lasting work, in the order asked): leaving the thread never cuts the write, and a
+            // page a newer one replaced lands before the newer one's write, never after it.
+            val written = com.valoser.futacha.shared.ui.board.inFutachaThreadTabTurn(lastingWork) {
             val now = Clock.System.now().toEpochMilliseconds()
             features.store.importModernBoards(listOf(board))
             // Single persistence path, after the accepted page is visible. The
             // effect is cancelled when this page is superseded or the screen closes.
-            val snapshot = withContext(AppDispatchers.parsing) { next.page.toCompatThreadSnapshot(tabKey, now) }
+            val snapshot = withContext(AppDispatchers.parsing) { stored.toCompatThreadSnapshot(tabKey, now) }
             val storedSnapshot = features.store.loadThreadSnapshot(tabKey)
             val snapshotChanged = withContext(AppDispatchers.parsing) {
                 storedSnapshot?.copy(revision = snapshot.revision, fetchedAtEpochMillis = snapshot.fetchedAtEpochMillis) != snapshot
@@ -278,7 +296,7 @@ internal fun FutachaThreadFeatureHost(
             val replyCount = next.page.classicReplyCount()
             val body = saveFutachaThreadBody(features.store, sourceUrl, board.name, threadTitle,
                 next.page.posts.firstOrNull()?.thumbnailUrl, snapshot, storedSnapshot, snapshotChanged, replyCount)
-            val written = writeFutachaThreadTab(features.store, FutachaThreadTabWrite(
+            writeFutachaThreadTab(features.store, FutachaThreadTabWrite(
                 tabKey = tabKey, sourceUrl = sourceUrl, boardKey = boardKey, boardName = board.name, threadId = threadId,
                 title = threadTitle, replyCount = replyCount, thumbnailUrl = next.page.posts.firstOrNull()?.thumbnailUrl,
                 body = body,
@@ -286,6 +304,7 @@ internal fun FutachaThreadFeatureHost(
                 confirmedStatus = if (!isCachedPage && !next.isArchived) parseCompatThreadStatusFlags(next.page.deletedNotice) else null,
                 nowEpochMillis = now
             ), closedTabMemory)
+            }
             latestWrittenToTab = when (written) {
                 FutachaThreadTabOutcome.OPENED, FutachaThreadTabOutcome.WRITTEN, FutachaThreadTabOutcome.UNCHANGED -> true
                 // Closed while shown (2026-12-15: told as written): the page is in no tab.
@@ -307,7 +326,9 @@ internal fun FutachaThreadFeatureHost(
         if (!confirmedGone) return@LaunchedEffect
         goneSaveInProgress = true
         try {
-            persistFutachaGoneTab(features.store, tabKey).exceptionOrNull()?.let { failure ->
+            com.valoser.futacha.shared.ui.board.inFutachaThreadTabTurn(lastingWork) {
+                persistFutachaGoneTab(features.store, tabKey)
+            }.exceptionOrNull()?.let { failure ->
                 goneSaveFailure = futachaGoneTabSaveFailureReason(failure)
                 goneSaveFailureOpen = true
             }
@@ -325,8 +346,7 @@ internal fun FutachaThreadFeatureHost(
     fun moveThread(direction: Int) {
         // An opened MHT file is no tab: the tab moves do nothing there (re-audit M31).
         if (staticView) return
-        val index = latestTabs.indexOfFirst { it.key == tabKey }
-        latestTabs.getOrNull(index + direction)?.let { onOpenThread(it.toFutachaHistoryEntry()) }
+        latestTabs.neighborOf(direction) { it.key == tabKey }?.let { onOpenThread(it.toFutachaHistoryEntry()) }
     }
     fun scrollPage(direction: Int) { scope.launch {
         listState.scrollBy((listState.layoutInfo.viewportEndOffset - listState.layoutInfo.viewportStartOffset) * direction.toFloat())
@@ -341,7 +361,11 @@ internal fun FutachaThreadFeatureHost(
             return
         }
         launchAction {
-            features.store.closeTabs(setOf(key), Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue)?.let(features.onTabsClosed)
+            // The close is written on lasting work, so leaving the thread never stops it half way; the move after it is
+            // the screen's own and ends with it.
+            lastingWork.async {
+                features.store.closeTabs(setOf(key), Clock.System.now().toEpochMilliseconds(), closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA.persistedValue)?.let(features.onTabsClosed)
+            }.await()
             if (key == tabKey) {
                 val next = latestTabs.firstOrNull { it.key != key }
                 if (features.value("control", "controlThreadCloseBack") == "ON" || next == null) onClose()
@@ -352,6 +376,10 @@ internal fun FutachaThreadFeatureHost(
     val volumeAction = features.displayValue("control", "controlThreadVolumeKey", "ボリュームキー")
     val volumeOwner = remember { Any() }
     val volumeKeys = com.valoser.futacha.shared.mode.volumeKeyBus()
+    // The registered key handler outlives the composition that registered it: it moves and scrolls with the newest
+    // functions (it opened a thread from the tab list and handler of the first composition).
+    val latestScrollPage by rememberUpdatedState { direction: Int -> scrollPage(direction) }
+    val latestMoveThread by rememberUpdatedState { direction: Int -> moveThread(direction) }
     DisposableEffect(volumeAction, tabKey) {
         volumeKeys.register(volumeOwner) { key ->
             val direction = if (key == ModeVolumeKey.UP) -1 else 1
@@ -360,8 +388,8 @@ internal fun FutachaThreadFeatureHost(
                     listState.animateScrollToItem((listState.firstVisibleItemIndex + direction)
                         .coerceIn(0, (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)))
                 }; true }
-                "1画面分スクロール" -> { scrollPage(direction); true }
-                "スレッドの切り替え" -> { moveThread(direction); true }
+                "1画面分スクロール" -> { latestScrollPage(direction); true }
+                "スレッドの切り替え" -> { latestMoveThread(direction); true }
                 else -> false
             }
         }
@@ -379,6 +407,16 @@ internal fun FutachaThreadFeatureHost(
     // the 404/410 probe confirmed that; a newer page (manual retry) clears it.
     var goneConfirmedFor by remember(tabKey) { mutableStateOf<ThreadUiState?>(null) }
     val latestState by rememberUpdatedState(currentState)
+    // A dialog over the screen (the media viewer, a menu) takes the window's focus, and its touches never reach the screen:
+    // the auto-scroll holds, and waits as after a touch once it is gone. Before, the end-of-thread reload went on behind
+    // an open viewer, and a reload that brought a new picture restarted the video and reset the zoom.
+    val screenInFront = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+    val latestScreenInFront by rememberUpdatedState(screenInFront)
+    val wasInFront = remember { booleanArrayOf(screenInFront) }
+    LaunchedEffect(screenInFront) {
+        if (screenInFront && !wasInFront[0]) touchedAt = Clock.System.now().toEpochMilliseconds()
+        wasInFront[0] = screenInFront
+    }
     val threadGone = confirmedGone || tab.isDead || (currentState as? ThreadUiState.Success)?.isArchived == true ||
         !page?.deletedNotice.isNullOrBlank() || isFutachaThreadConfirmedGone(goneConfirmedFor, currentState)
     LaunchedEffect(automatic, scrollPixels, scrollDelay, threadGone, isForeground) {
@@ -389,7 +427,7 @@ internal fun FutachaThreadFeatureHost(
         // scrollDelay ms), instead of a jump every scrollDelay ms.
         var lastFrameNanos = 0L
         while (isActive) {
-            if (Clock.System.now().toEpochMilliseconds() - touchedAt < 5_000 || listState.isScrollInProgress) {
+            if (futachaAutoScrollHeld(Clock.System.now().toEpochMilliseconds(), touchedAt, listState.isScrollInProgress, latestScreenInFront)) {
                 lastFrameNanos = 0L
                 delay(scrollDelay)
                 continue
@@ -398,9 +436,9 @@ internal fun FutachaThreadFeatureHost(
             val elapsedMillis = if (lastFrameNanos == 0L) 0f else (frameNanos - lastFrameNanos) / 1_000_000f
             lastFrameNanos = frameNanos
             if (listState.canScrollForward) {
-                listState.scrollBy(futachaAutoScrollStep(scrollPixels, scrollDelay, elapsedMillis))
+                com.valoser.futacha.shared.util.scrollUnlessHeld { val _ = listState.scrollBy(futachaAutoScrollStep(scrollPixels, scrollDelay, elapsedMillis)) }
             }
-            else { lastFrameNanos = 0L; delay(12_000); if (isActive && Clock.System.now().toEpochMilliseconds() - touchedAt >= 5_000) {
+            else { lastFrameNanos = 0L; delay(12_000); if (isActive && !futachaAutoScrollHeld(Clock.System.now().toEpochMilliseconds(), touchedAt, false, latestScreenInFront)) {
                 val shown = latestState
                 if (futachaAutoReloadConfirmsGone(reloadedFrom, shown) { repository.probeThread(sourceUrl) == ThreadPresence.GONE }) {
                     goneConfirmedFor = shown
@@ -463,7 +501,7 @@ internal fun FutachaThreadFeatureHost(
             onReply = onReply, onCheckUpdates = { launchAction {
                 refreshCompatTabsInBackground(features.store, repository, maxTabs = 100)
             } }, onReload = onRefresh,
-            longTapAction = features.displayValue("control", "controlTabSelectorLongTap") ?: "選択メニュー")
+            longTapAction = features.displayValue("control", "controlTabSelectorLongTap") ?: "選択メニュー", privacyAlpha = 1f)
     })
     CompositionLocalProvider(LocalFutachaThreadTools provides tools, LocalPostMarkContext provides markContext, LocalManualPostMarkNos provides manualMarkedNos,
         LocalDelPostAndNg provides { post ->
@@ -473,15 +511,13 @@ internal fun FutachaThreadFeatureHost(
                 DelAndNgGate.ARCHIVE_READ_ONLY -> { message = buildArchiveReadOnlyActionMessage() }
                 DelAndNgGate.PROCEED -> {
                     setActionInProgress(true)
-                    scope.launch {
-                        try {
+                    lastingWork.launchAlwaysCleaning(cleanUp = { setActionInProgress(false) }) {
+                        run {
                             val outcome = sendReportAndOptionalNgOutcome(true,
                                 send = { repository.requestDeletion(effectiveBoardUrl, threadId, post.id, DEFAULT_DEL_REASON_CODE) },
                                 registerNg = { registerReportedPostNg(features.store, tabKey, post.id) })
                             // Owner 2026-12-09 (standard parts): a success is a snackbar; a failure keeps its dialog.
-                            if (outcome.succeeded) features.notify(outcome.text) else message = outcome.text
-                        } finally {
-                            setActionInProgress(false)
+                            if (outcome.succeeded) features.notify(outcome.text) else messages.tell(outcome.text)
                         }
                     }
                 }
@@ -524,16 +560,26 @@ internal fun FutachaThreadFeatureHost(
     if (ngOpen) FutachaNgManagementDialog(features, boardKey, tabKey, board.name, onDismiss = { ngOpen = false })
     if (mediaOpen) {
         val galleryGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        // Read and not there is told: the loading mark went round for as long as the gallery was open.
+        var mediaUnread by remember(page, tabKey) { mutableStateOf(false) }
         val preparedMedia by produceState<ClassicThreadSnapshot?>(null, page, tabKey) {
             value = withContext(AppDispatchers.parsing) {
                 page?.toCompatThreadSnapshot(tabKey, tab.snapshotRevision)
-            } ?: features.store.loadThreadSnapshot(tabKey)?.let {
+            } ?: runSuspendCatchingPreservingCancellation { features.store.loadThreadSnapshot(tabKey) }.getOrElse { failure ->
+                com.valoser.futacha.shared.util.Logger.e("FutachaThreadFeatures", "The stored thread could not be read for the gallery", failure)
+                null
+            }?.let {
                 withContext(AppDispatchers.parsing) { normalizeCompatThreadSnapshot(it) }
             }
+            mediaUnread = value == null
         }
         FutachaAppLockAwareWindow { Dialog(onDismissRequest = { mediaOpen = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) {
                 when {
+                    preparedMedia == null && mediaUnread -> Column(Modifier.padding(24.dp)) {
+                        Text("このスレッドの内容を読み込めませんでした。更新してからもう一度開いてください")
+                        TextButton(onClick = { mediaOpen = false }) { Text("閉じる") }
+                    }
                     preparedMedia == null -> CircularProgressIndicator()
                     viewerToolbarOpen -> ToshiakiToolbarEditorScreen(ClassicToolbarSurface.VIEWER, features.store) {
                         viewerToolbarOpen = false; viewerToolbarRevision++
@@ -553,6 +599,7 @@ internal fun FutachaThreadFeatureHost(
                         onOpenGallery = { _, _ -> viewerIndex = null },
                         onOpenSettings = { features.openSettings("viewer") },
                         onOpenCommonSettings = { features.openSettings("viewer") },
+                        onSaveNotice = features.notify,
                         onBack = { viewerIndex = null }
                     )
                     else -> ToshiakiGalleryScreen(tab = tab, store = features.store, preferences = features.preferences,
@@ -568,7 +615,7 @@ internal fun FutachaThreadFeatureHost(
         } }
     }
     if (cacheSearchOpen) FutachaAppLockAwareWindow { ToshiakiCatalogCacheSearchDialog(features.httpClient, features.store, boardKey, canonicalBoard,
-        localHistory = features.store.history.collectAsState(emptyList()).value,
+        localHistory = features.store.history.collectAsStateWithLifecycle(emptyList()).value,
         onDismiss = { cacheSearchOpen = false }, onOpenThread = { item ->
             onOpenThread(tab.copy(threadNo = item.id, title = item.title.orEmpty(), originalUrl = item.threadUrl,
                 canonicalUrl = item.threadUrl, key = compatTabKey(item.threadUrl)).toFutachaHistoryEntry())
@@ -613,6 +660,15 @@ internal fun FutachaThreadFeatureHost(
 internal val LocalFutachaStaticThreadView = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 internal const val FUTACHA_CLOSE_WHILE_SENDING_NOTICE = "返信を送信中です。終わってから閉じてください"
+
+/**
+ * Whether the auto-scroll (its steps and its end-of-thread reload) holds: within 5 s of a touch, while the list is being
+ * scrolled, or while something covers the screen ([screenInFront] false: a dialog such as the media viewer has the focus).
+ */
+internal fun futachaAutoScrollHeld(nowMillis: Long, touchedAtMillis: Long, scrolling: Boolean, screenInFront: Boolean): Boolean =
+    !screenInFront || scrolling || nowMillis - touchedAtMillis < FUTACHA_AUTO_SCROLL_TOUCH_HOLD_MILLIS
+
+internal const val FUTACHA_AUTO_SCROLL_TOUCH_HOLD_MILLIS = 5_000L
 
 /** The auto-scroll's step for one frame: [pixels] every [delayMillis], spread over [elapsedMillis] (a frame's length). */
 internal fun futachaAutoScrollStep(pixels: Float, delayMillis: Long, elapsedMillis: Float): Float =

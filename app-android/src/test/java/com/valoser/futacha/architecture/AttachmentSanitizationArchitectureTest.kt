@@ -168,15 +168,20 @@ class AttachmentSanitizationArchitectureTest {
         val expected = mapOf(
             "FutaberStoredState.kt" to 1,
             "ToshiakiPostDrawingScreen.kt" to 1,
+            "ToshiakiPostPlatformActions.kt" to 2, // the drawing itself, as it is encoded (named, as the third argument)
+            "EditSessionFiles.kt" to 2, // a kept attachment comes back as the drawing it was (named, as the third argument)
             "ClassicPostAttachmentFiles.kt" to 1, // restoring a kept draft attachment (moved from ToshiakiPostPlatformActions.kt in 12-C3)
             "FutachaDraftPersistence.kt" to 1,
             "CompatLocationCheck.kt" to 3,
         )
         val named = Regex("""(?<![\w.])isHandwriting\s*=(?!=)""") // a named argument (not a property read or `==`)
-        val found = code.mapNotNull { (file, text) ->
+        // A picture built as "no drawing" marks nothing (PictureDataArchitectureTest asks every one to say it).
+        val saysNo = Regex(""",\s*isHandwriting\s*=\s*false\b""")
+        val found = code.mapNotNull { (file, whole) ->
+            val text = saysNo.replace(whole, "")
             val count = named.findAll(text).count() + threeArgumentImageData(text)
             if (count > 0) file.nameWithExtension to count else null
-        }.toMap()
+        }.sumByName()
         assertEquals(expected, found)
     }
 
@@ -213,40 +218,77 @@ class AttachmentSanitizationArchitectureTest {
     }
 
     companion object {
-        /** [source] with comments and string/char literals replaced by spaces (newlines kept). */
+        /**
+         * [source] with comments and string/char literals replaced by spaces (same length, newlines kept), except the code
+         * of a string's templates (`${'$'}{…}`), which is code and stays: a cut, a call or a lock written inside
+         * `"${'$'}{comment.cutText(1000)}"` was blanked, and every rule built on this missed it (the あぷ小 comment was cut
+         * there unseen). A template's own strings, comments and nested templates are handled the same way.
+         * KotlinTextBlankingTest holds the cases.
+         */
         fun blankCommentsAndStrings(source: String): String {
-            val out = StringBuilder(source.length)
-            var i = 0
-            fun blank(until: Int) {
-                while (i < until && i < source.length) { out.append(if (source[i] == '\n') '\n' else ' '); i++ }
-            }
-            while (i < source.length) {
-                val c = source[i]
-                when {
-                    source.startsWith("//", i) -> blank(source.indexOf('\n', i).let { if (it < 0) source.length else it })
-                    source.startsWith("/*", i) -> {
-                        var depth = 0
-                        var j = i
-                        while (j < source.length) {
-                            if (source.startsWith("/*", j)) { depth++; j += 2 } else if (source.startsWith("*/", j)) { depth--; j += 2; if (depth == 0) break } else j++
+            val out = StringBuilder(source)
+            val n = source.length
+            fun blank(from: Int, to: Int) { for (k in from until minOf(to, n)) if (source[k] != '\n') out.setCharAt(k, ' ') }
+            lateinit var string: (Int, Boolean) -> Int
+
+            /** Code from [start]; in a template, up to the `}` that closes it (its index is returned). */
+            fun code(start: Int, inTemplate: Boolean): Int {
+                var i = start
+                var depth = 0
+                while (i < n) {
+                    val c = source[i]
+                    when {
+                        source.startsWith("//", i) -> { val e = source.indexOf('\n', i).let { if (it < 0) n else it }; blank(i, e); i = e }
+                        source.startsWith("/*", i) -> {
+                            var nesting = 0
+                            var j = i
+                            while (j < n) {
+                                if (source.startsWith("/*", j)) { nesting++; j += 2 }
+                                else if (source.startsWith("*/", j)) { nesting--; j += 2; if (nesting == 0) break }
+                                else j++
+                            }
+                            blank(i, j); i = j
                         }
-                        blank(j)
+                        source.startsWith("\"\"\"", i) -> i = string(i, true)
+                        c == '"' -> i = string(i, false)
+                        c == '\'' -> {
+                            var j = i + 1
+                            while (j < n && source[j] != '\'' && source[j] != '\n') { if (source[j] == '\\') j++; j++ }
+                            blank(i, j + 1); i = minOf(j + 1, n)
+                        }
+                        c == '{' -> { depth++; i++ }
+                        c == '}' -> { if (inTemplate && depth == 0) return i; depth--; i++ }
+                        else -> i++
                     }
-                    source.startsWith("\"\"\"", i) -> {
-                        val end = source.indexOf("\"\"\"", i + 3).let { if (it < 0) source.length else it + 3 }
-                        // Raw strings can end in more quotes ("""a"""" is a + one quote).
-                        var e = end
-                        while (e < source.length && source[e] == '"') e++
-                        blank(e)
-                    }
-                    c == '"' || c == '\'' -> {
-                        var j = i + 1
-                        while (j < source.length && source[j] != c && source[j] != '\n') { if (source[j] == '\\') j++; j++ }
-                        blank(minOf(j + 1, source.length))
-                    }
-                    else -> { out.append(c); i++ }
                 }
+                return n
             }
+            string = { start, raw ->
+                var i = start + if (raw) 3 else 1
+                blank(start, i)
+                var end = n
+                while (i < n) {
+                    if (!raw && source[i] == '\\') { blank(i, i + 2); i += 2; continue }
+                    if (!raw && source[i] == '\n') { end = i; break }
+                    if (raw && source.startsWith("\"\"\"", i)) {
+                        var e = i + 3
+                        // A raw string can end in more quotes ("""a"""" is a + one quote).
+                        while (e < n && source[e] == '"') e++
+                        blank(i, e); end = e; break
+                    }
+                    if (!raw && source[i] == '"') { blank(i, i + 1); end = i + 1; break }
+                    if (source.startsWith("${'$'}{", i)) {
+                        blank(i, i + 2)
+                        val close = code(i + 2, true)
+                        blank(close, close + 1)
+                        i = close + 1
+                        continue
+                    }
+                    blank(i, i + 1); i++
+                }
+                end
+            }
+            code(0, false)
             return out.toString()
         }
     }

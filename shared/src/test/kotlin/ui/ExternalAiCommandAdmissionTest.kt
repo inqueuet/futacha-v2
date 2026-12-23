@@ -4,7 +4,8 @@ import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandId
 import com.valoser.futacha.shared.ai.futachaAiCommandParameterRefusal
-import com.valoser.futacha.shared.ai.sanitizeFutachaAiCommandParameters
+import com.valoser.futacha.shared.ai.acceptFutachaAiCommandParameters
+import com.valoser.futacha.shared.ai.FutachaAiParameters
 import com.valoser.futacha.shared.ai.withoutFutachaAiCommandIds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,15 +56,15 @@ class ExternalAiCommandAdmissionTest {
         assertNull(futachaAiCommandParameterRefusal((1..32).associate { "p$it" to "v" }))
         assertNotNull(futachaAiCommandParameterRefusal((1..33).associate { "p$it" to "v" }))
         assertNotNull(futachaAiCommandParameterRefusal(mapOf("text" to "a\u0000b")))
-        // What is not refused, the sanitizer keeps whole.
+        // What is not refused is kept whole.
         val kept = mapOf("text" to "a".repeat(max), "k".repeat(64) to "v")
-        assertEquals(kept, sanitizeFutachaAiCommandParameters(kept))
+        assertEquals(FutachaAiParameters.Accepted(kept), acceptFutachaAiCommandParameters(kept))
     }
 
     /** An over-long id is unusable as the app reads it (never a fresh random id); the aliases go with any spelling. */
     @Test fun theIdIsReadAsTheAppReadsIt() {
         val long = "x".repeat(129)
-        assertEquals(FutachaAiCommandId.Unusable, FutachaAiCommand(search.action, sanitizeFutachaAiCommandParameters(mapOf("command_id" to long))).id())
+        assertEquals(FutachaAiCommandId.Unusable, FutachaAiCommand(search.action, mapOf("command_id" to long)).id())
         assertEquals(FutachaAiCommandId.Id("abc"), FutachaAiCommand(search.action, mapOf("CommandId" to "abc")).id())
         assertEquals(mapOf("q" to "1"), mapOf("command-id" to "a", "commandId" to "b", "q" to "1").withoutFutachaAiCommandIds())
     }

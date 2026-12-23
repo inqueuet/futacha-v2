@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.state.room.StoreFactory
@@ -26,15 +27,19 @@ import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 
 /**
- * Where futacha's history export reads saved bodies and media from. C-1: the imported threads (imported_threads)
- * too: without them an imported thread went into the new archive as history only, and 「書き出してから削除」 then
- * purged the imported repository, losing its body and images.
+ * Where a history export of any mode reads saved bodies and media from: every place a clear of the history purges. A type
+ * only [of] makes, so no mode can leave a place out: two modes left out the imported threads
+ * (imported_threads), so an imported thread went into their archive as history only, and the clear that followed deleted
+ * the one copy of its body and images.
  */
-internal fun futachaHistoryArchiveSources(
-    autoSaved: SavedThreadRepository?,
-    activeSaved: SavedThreadRepository?,
-    imported: SavedThreadRepository?
-): List<SavedThreadRepository> = listOfNotNull(autoSaved, activeSaved, imported).distinct()
+@ConsistentCopyVisibility
+internal data class HistoryArchiveSources private constructor(val repositories: List<SavedThreadRepository>) {
+    companion object {
+        /** Each place is named by the caller, also when it has none (null): there is no default. */
+        fun of(autoSaved: SavedThreadRepository?, activeSaved: SavedThreadRepository?, imported: SavedThreadRepository?) =
+            HistoryArchiveSources(listOfNotNull(autoSaved, activeSaved, imported).distinct())
+    }
+}
 
 private const val MAX_HISTORY_ARCHIVE_PREVIEW_CANDIDATES = 500
 
@@ -125,7 +130,9 @@ internal fun buildFutachaHistoryArchiveExportChangedKeptHistoryMessage(
 internal fun buildFutachaHistoryArchiveImportMessage(result: AppHistoryArchiveImportResult): String {
     val importedCount = result.archiveImport.importedHistoryEntries.size
     val merge = result.merge
-    val base = "履歴アーカイブを読み込みました: ${importedCount}件、追加${merge.addedCount}件、更新${merge.updatedCount}件"
+    val merged = "履歴アーカイブを読み込みました: ${importedCount}件、追加${merge.addedCount}件、更新${merge.updatedCount}件"
+    val leftOut = merge.leftOutByLimitCount
+    val base = if (leftOut > 0) "$merged。履歴が上限に達したため、${leftOut}件は追加していません" else merged
     // Shown only in the case that used to replace a complete copy (external review 12-07); otherwise unchanged.
     val kept = result.archiveImport.keptCompleteCount
     val withKept = if (kept > 0) "$base。画像などが欠けている${kept}件は、すでに保存されている完全な方をそのまま残しました" else base
@@ -137,7 +144,7 @@ internal fun buildFutachaHistoryArchiveImportMessage(result: AppHistoryArchiveIm
 internal suspend fun exportAllFutachaHistoryArchive(
     stateStore: AppStateStore,
     fileSystem: FileSystem?,
-    sourceRepositories: List<SavedThreadRepository>,
+    sources: HistoryArchiveSources,
     appVersion: String?,
     /** C-6: say how many saved files could not be written (futacha); off keeps compat/futaber's text. */
     reportFailedCopies: Boolean = false
@@ -147,7 +154,7 @@ internal suspend fun exportAllFutachaHistoryArchive(
     val result = exportAppHistoryArchive(
         stateStore = stateStore,
         fileSystem = fs,
-        sourceRepositories = sourceRepositories,
+        sourceRepositories = sources.repositories,
         archiveId = buildFutachaHistoryArchiveId(now),
         exportedAtEpochMillis = now,
         appVersion = appVersion
@@ -160,19 +167,20 @@ internal suspend fun exportAllFutachaHistoryArchive(
     )
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun exportAllFutachaHistoryArchiveThenClear(
     stateStore: AppStateStore,
     fileSystem: FileSystem?,
-    sourceRepositories: List<SavedThreadRepository>,
+    sources: HistoryArchiveSources,
     appVersion: String?,
-    clearHistory: suspend (HistoryArchiveManifest) -> Boolean
+    @com.valoser.futacha.shared.util.OutlivesTheScreen clearHistory: suspend (HistoryArchiveManifest) -> Boolean
 ): String {
     val fs = fileSystem ?: return buildFutachaHistoryArchiveUnavailableMessage()
     val now = Clock.System.now().toEpochMilliseconds()
     val result = exportAppHistoryArchive(
         stateStore = stateStore,
         fileSystem = fs,
-        sourceRepositories = sourceRepositories,
+        sourceRepositories = sources.repositories,
         archiveId = buildFutachaHistoryArchiveId(now),
         exportedAtEpochMillis = now,
         appVersion = appVersion
@@ -218,7 +226,7 @@ internal suspend fun exportAllFutachaHistoryArchiveThenClear(
 internal suspend fun exportSelectedFutachaHistoryArchive(
     stateStore: AppStateStore,
     fileSystem: FileSystem?,
-    sourceRepositories: List<SavedThreadRepository>,
+    sources: HistoryArchiveSources,
     appVersion: String?,
     selectedEntries: List<ThreadHistoryEntry>,
     /** C-6: as [exportAllFutachaHistoryArchive]'s. */
@@ -232,7 +240,7 @@ internal suspend fun exportSelectedFutachaHistoryArchive(
     val result = exportAppHistoryArchive(
         stateStore = stateStore,
         fileSystem = fs,
-        sourceRepositories = sourceRepositories,
+        sourceRepositories = sources.repositories,
         archiveId = buildFutachaHistoryArchiveId(now),
         exportedAtEpochMillis = now,
         appVersion = appVersion,
@@ -399,7 +407,7 @@ private suspend fun loadBoundedHistoryArchiveManifest(
         ?.decodeToString() ?: return null
     val manifest = withContext(AppDispatchers.parsing) {
         runCatching {
-            json.decodeFromString(HistoryArchiveManifest.serializer(), payload)
+            json.decodeStored(HistoryArchiveManifest.serializer(), payload)
         }.getOrNull()
     } ?: return null
     // External review 12-07 / 12-C1: an archive the import refuses was still offered and picked over a readable

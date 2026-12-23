@@ -21,6 +21,7 @@ import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.repository.CookieRepository
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
@@ -138,8 +139,11 @@ import com.valoser.futacha.shared.ui.board.catalog.updateCreateThreadDraftTitle
 import com.valoser.futacha.shared.ui.board.catalog.FutachaCatalogProjection
 import com.valoser.futacha.shared.ui.board.catalog.resolveFutachaCatalogProjectedItems
 import com.valoser.futacha.shared.ui.board.thread.toMeta
+import org.junit.Rule
 
 class CatalogScreenSupportTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun lateCreateThreadDeleteKeyAutofill_fillsOnlyAnOpenDialogWithNoKeyYet() {
         // The saved key arrives after the dialog opened with the collector's initial empty value.
@@ -318,7 +322,8 @@ class CatalogScreenSupportTest {
             setIsRefreshing = { isRefreshing = it },
             setCatalogUiState = { uiState = it },
             setLastCatalogItems = { lastItemCount = it.size },
-            loadCatalogItems = { _, _, _ -> error("should not load catalog without board") }
+            loadCatalogItems = { _, _, _ -> never("should not load catalog without board") },
+            showSnackbar = {}
         )
 
         bindings.loadInitialCatalog()
@@ -357,7 +362,8 @@ class CatalogScreenSupportTest {
             setIsRefreshing = { isRefreshing = it },
             setCatalogUiState = { uiState = it },
             setLastCatalogItems = { lastItemCount = it.size },
-            loadCatalogItems = { _, _, _ -> CatalogPageContent(items = expectedItems) }
+            loadCatalogItems = { _, _, _ -> CatalogPageContent(items = expectedItems) },
+            showSnackbar = {}
         )
 
         bindings.loadInitialCatalog()
@@ -366,7 +372,7 @@ class CatalogScreenSupportTest {
         assertEquals(1L, generation)
         assertEquals(null, runningJob)
         assertFalse(isRefreshing)
-        assertEquals(CatalogUiState.Success(CatalogPageContent(items = expectedItems)), uiState)
+        assertEquals(CatalogUiState.Success(CatalogPageContent(items = expectedItems), loadedFor = com.valoser.futacha.shared.model.CatalogMode.default), uiState)
         assertEquals(0, lastItemCount)
     }
 
@@ -393,7 +399,9 @@ class CatalogScreenSupportTest {
         var snackbarMessage: String? = null
         var refreshCount = 0
         val bindings = buildCatalogCreateThreadBindings(
+            sendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
             coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             activeRepository = FakeBoardRepository(),
             stateStore = null,
             currentBoard = { board },
@@ -428,7 +436,9 @@ class CatalogScreenSupportTest {
         var snackbarMessage: String? = null
         var refreshCount = 0
         val bindings = buildCatalogCreateThreadBindings(
+            sendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
             coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             activeRepository = FakeBoardRepository(),
             stateStore = null,
             currentBoard = { null },
@@ -447,7 +457,7 @@ class CatalogScreenSupportTest {
             setCreateThreadDraft = {},
             setCreateThreadImage = {},
             setShowCreateThreadDialog = { showDialog = it },
-            updateLastUsedDeleteKey = { error("should not save delete key") },
+            updateLastUsedDeleteKey = { never("should not save delete key") },
             showSnackbar = { snackbarMessage = it },
             performRefresh = { refreshCount += 1 }
         )
@@ -550,6 +560,7 @@ class CatalogScreenSupportTest {
         val gridState = LazyGridState()
         val listState = LazyListState()
         val runtimeBindings = buildCatalogScreenRuntimeBindingsBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             coroutineScope = this,
             drawerState = drawerState,
             stateStore = null,
@@ -571,6 +582,7 @@ class CatalogScreenSupportTest {
             currentIsCreateThreadSubmitting = { false },
             setIsCreateThreadSubmitting = {},
             setCreateThreadSendAttempt = {},
+            createThreadSendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
             setCreateThreadDraft = {},
             setCreateThreadImage = {},
             setCreateThreadPendingImage = {},
@@ -628,6 +640,7 @@ class CatalogScreenSupportTest {
                 onThreadSelected = {}
             ),
             settingsInputs = CatalogScreenOverlaySettingsInputs(
+                onSettingNotSaved = {},
                 board = { board },
                 catalogMode = { CatalogMode.Many },
                 urlLauncher = {},
@@ -677,7 +690,7 @@ class CatalogScreenSupportTest {
                 )
             ),
             navigationCallbacks = runtimeBindings.navigationCallbacks,
-            uiState = CatalogUiState.Success(CatalogPageContent(items = emptyList())),
+            uiState = CatalogUiState.Success(CatalogPageContent(items = emptyList()), loadedFor = com.valoser.futacha.shared.model.CatalogMode.default),
             watchWords = listOf("watch"),
             catalogNgWords = listOf("ng"),
             catalogNgFilteringEnabled = true,
@@ -692,6 +705,7 @@ class CatalogScreenSupportTest {
             catalogListState = listState
         )
         val overlayHostBindings = CatalogScreenOverlayHostBindings(
+            snackbarHostState = androidx.compose.material3.SnackbarHostState(),
             overlayState = CatalogOverlayState(
                 showCreateThreadDialog = true,
                 isGlobalSettingsVisible = true
@@ -1072,6 +1086,7 @@ class CatalogScreenSupportTest {
                 onThreadSelected = {}
             ),
             settingsInputs = CatalogScreenOverlaySettingsInputs(
+                onSettingNotSaved = {},
                 board = { null },
                 catalogMode = { CatalogMode.default },
                 urlLauncher = {},

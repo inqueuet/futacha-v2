@@ -128,7 +128,7 @@ class TransferKeepAliveTest {
     }
 
     @Test fun aRegistrationThatWorksClearsTheLastFailure() {
-        TransferKeepAlive.install { error("not ready") }
+        TransferKeepAlive.install { error("the system is not ready") }
         val first = Job()
         TransferKeepAlive.started(first)
         first.complete()

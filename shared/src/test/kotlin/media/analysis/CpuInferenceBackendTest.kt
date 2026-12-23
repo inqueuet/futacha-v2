@@ -1,13 +1,17 @@
 package com.valoser.futacha.shared.media.analysis
 
 import com.valoser.futacha.shared.media.*
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 /** 11-7: the runtime is looked up by name once, and without it the editors say so where a missing model is said. */
 class CpuInferenceBackendTest {
+    @get:Rule val never = NeverCalled()
+
     private object Fake : CpuInferenceBackend {
         override fun createTensor(shape: List<Long>): InferenceTensor = error("unused")
         override fun openSession(path: String): CpuInferenceSession = error("unused")
@@ -44,7 +48,7 @@ class CpuInferenceBackendTest {
     @Test fun theEditorsSayTheRuntimeIsMissingBeforeLookingForModels() = runBlocking {
         val directory = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("backend-missing-${Random.nextLong()}")
         val gate = MediaFeatureGate().apply { update(MediaFeatureSettings(imageEditorEnabled = true, videoEditorEnabled = true)) }
-        val store = ModelStore(gate, { directory }, { error("no download in this test") })
+        val store = ModelStore(gate, { directory }, { never("no download in this test") })
         try {
             val permit = gate.permit(MediaFeature.IMAGE_EDITOR)!!
             val detector = assertFailsWith<IllegalStateException> {

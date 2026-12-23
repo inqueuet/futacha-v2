@@ -75,14 +75,12 @@ internal fun smokeJourney(profile: FutachaProfile, clearData: Boolean = true, bo
     dismissTransientDialogs(device)
     waitForProfileRoot(device, profile)
     normalizeToBoardRoot(device, profile)
-    val pids = mutableSetOf<String>()
-    pids += currentPids(device)
+    val before = currentPids(device)
     try {
         body(device)
     } finally {
         closeNotificationShade(device)
-        pids += currentPids(device)
-        assertNoFatalLog(device, pids)
+        assertNoFatalLog(device, before + currentPids(device) + startedPids(device))
     }
 }
 
@@ -111,7 +109,18 @@ private fun isExpectedLogLine(line: String): Boolean =
 private fun currentPids(device: UiDevice): Set<String> =
     device.executeShellCommand("pidof $TARGET_PACKAGE").trim().split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
 
+/**
+ * Every process of the app the system started since the log was cleared (its own "Start proc <pid>:<name>/..." lines).
+ * One that started and ended between the two looks at the running processes (a crash in a restart, the `:ai` or widget
+ * process) was in neither, and its missing class or resource passed.
+ */
+private fun startedPids(device: UiDevice): Set<String> =
+    Regex("""Start proc (\d+):${Regex.escape(TARGET_PACKAGE)}[:/]""")
+        .findAll(device.executeShellCommand("logcat -d -b system -s ActivityManager")).map { it.groupValues[1] }.toSet()
+
 private fun assertNoFatalLog(device: UiDevice, pids: Set<String>) {
+    // No process to read the log of is not a clean log.
+    assertTrue("no process of $TARGET_PACKAGE was seen during the journey", pids.isNotEmpty())
     val crash = device.executeShellCommand("logcat -d -b crash")
         .lineSequence().filter { TARGET_PACKAGE in it || pids.any { pid -> " $pid " in it } }.toList()
     val own = pids.flatMap { pid -> device.executeShellCommand("logcat -d -b main -b system --pid=$pid").lines() }

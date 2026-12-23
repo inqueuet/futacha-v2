@@ -56,6 +56,20 @@ internal fun shouldDismissCompatViewer(
         abs(velocityPxPerSecond) >= viewportHeightPx * TOSHIAKI_VIEWER_DISMISS_VELOCITY_MULTIPLIER
 }
 
-/** One-finger zoom (double tap, hold and slide): 300px up doubles-ish (×e), down shrinks; kept within 1..max. */
-internal fun toshiakiViewerQuickScale(startScale: Float, dragY: Float): Float =
-    (startScale * kotlin.math.exp(-dragY / 300f)).coerceIn(1f, TOSHIAKI_VIEWER_MAX_ZOOM)
+/** The way a finger slides to zoom in with the one-finger zoom (tap, touch again, hold and slide). */
+internal enum class ViewerQuickZoomIn {
+    /** As maps and other viewers on Android do (asked for by the people using としあき(仮)). */
+    SLIDING_DOWN,
+
+    /** ふたばー風. */
+    SLIDING_UP
+}
+
+/** One-finger zoom: 300px the way that zooms in is ×e, the other way shrinks as much; kept within 1..max. */
+internal fun toshiakiViewerQuickScale(startScale: Float, dragY: Float, zoomIn: ViewerQuickZoomIn): Float {
+    val towardsIn = when (zoomIn) {
+        ViewerQuickZoomIn.SLIDING_DOWN -> dragY
+        ViewerQuickZoomIn.SLIDING_UP -> -dragY
+    }
+    return (startScale * kotlin.math.exp(towardsIn / 300f)).coerceIn(1f, TOSHIAKI_VIEWER_MAX_ZOOM)
+}

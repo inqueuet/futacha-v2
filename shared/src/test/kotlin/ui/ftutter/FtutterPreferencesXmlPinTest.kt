@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 /**
  * Phase 14 stage 4 (11-4): what [parseFtutterPreferencesXml] reads from a SharedPreferences file as Android writes
- * it. Escapes, an empty string, the list and double prefixes, the old Base64 list (skipped), numbers, booleans, a name
+ * it. Escapes, an empty string, the list and double prefixes, the old Base64 list (not read, and kept as unreadable so it is told), numbers, booleans, a name
  * with an escaped quote, and a file cut short. `&#10;`, `&#9;` and `&#13;` (also hex, also with leading zeros) are read as
  * an XML parser reads them: the real character (owner's answer, 2026-12-10). An escaped `&amp;#10;` stays as text.
  */
@@ -45,12 +45,38 @@ class FtutterPreferencesXmlPinTest {
             "ratio" to FtutterPrefValue.Number("0.25"),
             "privacyThread" to FtutterPrefValue.Number("0.5"),
             "ngList" to FtutterPrefValue.Texts(listOf("荒らし", "a\"b")),
+            "oldList" to FtutterPrefValue.UnreadableList,
             "q\"name" to FtutterPrefValue.Text("値"),
             "noPrefix" to FtutterPrefValue.Text("そのまま"),
             "multi" to FtutterPrefValue.Text("一行目\n二行目"),
         )
         val parsed = parseFtutterPreferencesXml(xml)
         assertEquals(expected.toList(), parsed.toList())
+    }
+
+    @Test fun aListThatCannotBeReadIsToldAndNeverTakenForNoList() {
+        for (broken in listOf("${list}AAAA", "$list!not json", "$list!{}")) {
+            val prefs = parseFtutterPreferencesXml("""<map><string name="flutter.ngList">$broken</string></map>""")
+            val plan = ftutterBackupPlan(prefs, emptyList(), emptyList(), emptyMap(), now = 1L)
+            assertEquals(1, plan.skipped.lists, broken)
+            assertEquals(true, "読めない形式の一覧 1件" in plan.summary, plan.summary)
+        }
+    }
+
+    /** One name twice: the same value is one, different ones are neither, and another library's name takes no part. */
+    @Test fun aNameWithTwoValuesIsNeitherOfThem() {
+        fun read(vararg rows: Pair<String, String>) = parseFtutterPreferencesXml(rows.joinToString("", "<map>", "</map>") { (name, value) ->
+            """<string name="$name">$value</string>"""
+        })["deleteKey"]
+        assertEquals(FtutterPrefValue.Text("a"), read("flutter.deleteKey" to "a", "flutter.deleteKey" to "a"))
+        assertEquals(FtutterPrefValue.Conflicting, read("flutter.deleteKey" to "a", "flutter.deleteKey" to "b"))
+        assertEquals(FtutterPrefValue.Conflicting, read("flutter.deleteKey" to "a", "flutter.deleteKey" to "b", "flutter.deleteKey" to "a"))
+        assertEquals(FtutterPrefValue.Conflicting, read("flutter.deleteKey" to "$list!broken", "flutter.deleteKey" to "b"))
+        assertEquals(FtutterPrefValue.Text("a"), read("flutter.deleteKey" to "a", "deleteKey" to "b"))
+        assertEquals(FtutterPrefValue.Text("a"), read("deleteKey" to "b", "flutter.deleteKey" to "a"))
+        val plan = ftutterBackupPlan(mapOf("deleteKey" to FtutterPrefValue.Conflicting), emptyList(), emptyList(), emptyMap(), now = 1L)
+        assertEquals(0, plan.settingCount)
+        assertEquals(true, "同じ名前で値が違う設定 1件" in plan.summary, plan.summary)
     }
 
     @Test fun aFileCutShortKeepsWhatCameBefore() {

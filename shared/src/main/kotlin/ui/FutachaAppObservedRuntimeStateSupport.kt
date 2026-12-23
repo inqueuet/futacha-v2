@@ -110,7 +110,9 @@ internal fun rememberFutachaObservedRuntimeState(
                 stateStore.observedNgWords, stateStore.observedWatchWords, stateStore.observedBoardWatchWords,
                 stateStore.observedLastUsedDeleteKey, stateStore.observedSelfPostIdentifiersByThread,
                 stateStore.observedCatalogDisplayStyle, stateStore.observedCatalogGridColumns).forEach { preference ->
-                launch { preference.collect { } }
+                // Collects nothing: it keeps the shared settings started for the screens and workers that read them,
+                // in the background too.
+                launch { @Suppress("CollectWhileStopped") preference.collect { } }
             }
         }
     }
@@ -191,8 +193,10 @@ internal fun rememberFutachaObservedRuntimeState(
     LaunchedEffect(manualSaveLocation, fileSystem) {
         if (shouldResetInaccessibleManualSaveBookmark(fileSystem, manualSaveLocation)) {
             Logger.w(FUTACHA_APP_STATE_TAG, "Manual save bookmark is not accessible. Falling back to default path.")
-            stateStore.setManualSaveDirectory(DEFAULT_MANUAL_SAVE_ROOT)
-            stateStore.setSaveDirectorySelection(SaveDirectorySelection.MANUAL_INPUT)
+            // Not stored (logged there): the folder is still found unreachable the next time, and this runs again.
+            val reset = stateStore.setManualSaveDirectory(DEFAULT_MANUAL_SAVE_ROOT) &&
+                stateStore.setSaveDirectorySelection(SaveDirectorySelection.MANUAL_INPUT)
+            if (!reset) Logger.w(FUTACHA_APP_STATE_TAG, "The default save path was not stored")
         }
     }
     val savedThreadsRepositories = remember(fileSystem, manualSaveDirectory, manualSaveLocation) {

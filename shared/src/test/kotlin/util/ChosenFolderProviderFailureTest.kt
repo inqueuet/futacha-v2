@@ -39,25 +39,7 @@ class ChosenFolderProviderFailureTest {
         top = Files.createTempDirectory("futacha-chosen-folder").toFile()
         File(top, "$ROOT/d").mkdirs()
         File(top, "$ROOT/d/x").writeText("old")
-        FolderProvider.top = top
-        FolderProvider.answer = { Answer.Rows }
-        FolderProvider.asked.clear()
-        FolderProvider.failed = 0
-        Robolectric.setupContentProvider(FolderProvider::class.java, AUTHORITY)
-        // Registered as a documents provider, as a real one is: DocumentFile.fromTreeUri takes a child's address for
-        // the folder's own otherwise.
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val component = android.content.ComponentName(context, FolderProvider::class.java)
-        val packages = org.robolectric.Shadows.shadowOf(context.packageManager)
-        packages.addOrUpdateProvider(android.content.pm.ProviderInfo().apply {
-            authority = AUTHORITY
-            name = component.className
-            packageName = component.packageName
-            exported = true
-        })
-        packages.addIntentFilterForProvider(component, android.content.IntentFilter(DocumentsContract.PROVIDER_INTERFACE))
-        check(DocumentsContract.isDocumentUri(context, DocumentsContract.buildDocumentUriUsingTree(
-            Uri.parse(folder.uri), "$ROOT/d"))) { "the fake is a documents provider" }
+        install(top)
         fileSystem = AndroidFileSystem(ApplicationProvider.getApplicationContext())
     }
 
@@ -224,10 +206,14 @@ class ChosenFolderProviderFailureTest {
                 METHOD_DELETE -> if (!file.deleteRecursively()) throw IllegalStateException("cannot delete $id")
                 METHOD_CREATE -> {
                     val name = requireNotNull(extras.getString(Document.COLUMN_DISPLAY_NAME))
-                    val made = File(file, name)
+                    // As the system's own providers: a taken name gets the first free one beside it ("a (1)").
+                    val made = generateSequence(0) { it + 1 }.map { n ->
+                        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+                        File(file, if (n == 0) name else "${name.substring(0, dot)} ($n)${name.substring(dot)}")
+                    }.first { !it.exists() }
                     val dir = extras.getString(Document.COLUMN_MIME_TYPE) == Document.MIME_TYPE_DIR
-                    if (made.exists() || !(if (dir) made.mkdir() else made.createNewFile())) throw IllegalStateException("cannot make $name")
-                    out.putParcelable(EXTRA_URI, DocumentsContract.buildDocumentUriUsingTree(uri, "$id/$name"))
+                    if (!(if (dir) made.mkdir() else made.createNewFile())) throw IllegalStateException("cannot make $name")
+                    out.putParcelable(EXTRA_URI, DocumentsContract.buildDocumentUriUsingTree(uri, "$id/${made.name}"))
                 }
                 else -> throw UnsupportedOperationException(method)
             }
@@ -253,11 +239,36 @@ class ChosenFolderProviderFailureTest {
         }
     }
 
-    private companion object {
-        const val AUTHORITY = "com.valoser.futacha.test.folder"
-        const val ROOT = "root"
+    companion object {
+        private const val AUTHORITY = "com.valoser.futacha.test.folder"
+        private const val ROOT = "root"
 
-        fun Uri.isChildrenOf(id: String): Boolean = lastPathSegment == "children" && DocumentsContract.getDocumentId(this) == id
-        fun Uri.isDocument(id: String): Boolean = lastPathSegment != "children" && DocumentsContract.getDocumentId(this) == id
+        /** The chosen folder over the folder `root` of [top], every query answered: its address. */
+        fun install(top: File): SaveLocation.TreeUri {
+            FolderProvider.top = top
+            FolderProvider.answer = { Answer.Rows }
+            FolderProvider.asked.clear()
+            FolderProvider.failed = 0
+            Robolectric.setupContentProvider(FolderProvider::class.java, AUTHORITY)
+            // Registered as a documents provider, as a real one is: DocumentFile.fromTreeUri takes a child's address for
+            // the folder's own otherwise.
+            val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+            val component = android.content.ComponentName(context, FolderProvider::class.java)
+            val packages = org.robolectric.Shadows.shadowOf(context.packageManager)
+            packages.addOrUpdateProvider(android.content.pm.ProviderInfo().apply {
+                authority = AUTHORITY
+                name = component.className
+                packageName = component.packageName
+                exported = true
+            })
+            packages.addIntentFilterForProvider(component, android.content.IntentFilter(DocumentsContract.PROVIDER_INTERFACE))
+            val folder = SaveLocation.TreeUri(DocumentsContract.buildTreeDocumentUri(AUTHORITY, ROOT).toString())
+            check(DocumentsContract.isDocumentUri(context, DocumentsContract.buildDocumentUriUsingTree(
+                Uri.parse(folder.uri), "$ROOT/d"))) { "the fake is a documents provider" }
+            return folder
+        }
+
+        private fun Uri.isChildrenOf(id: String): Boolean = lastPathSegment == "children" && DocumentsContract.getDocumentId(this) == id
+        private fun Uri.isDocument(id: String): Boolean = lastPathSegment != "children" && DocumentsContract.getDocumentId(this) == id
     }
 }

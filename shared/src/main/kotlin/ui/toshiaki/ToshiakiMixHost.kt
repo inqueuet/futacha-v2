@@ -53,9 +53,13 @@ internal fun buildCompatMixTab(
     return com.valoser.futacha.shared.classic.mergeCompatCatalogTab(existing, candidate, markCatalogCountRead = count != null)
 }
 
-/** Read the store again at persistence time: the screen's history projection may still be loading. */
+/**
+ * Read the store again at persistence time: the screen's history projection may still be loading. [select] is asked as
+ * the tab is written.
+ */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun persistCompatMixTab(
-    store: ClassicStore, entry: com.valoser.futacha.shared.mix.MixEntry, board: ClassicBoard, nowMillis: Long
+    store: ClassicStore, entry: com.valoser.futacha.shared.mix.MixEntry, board: ClassicBoard, nowMillis: Long, select: () -> Boolean
 ): com.valoser.futacha.shared.classic.ClassicTab? {
     val parsed = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(entry.item.threadUrl) ?: return null
     val key = com.valoser.futacha.shared.site.compatTabKey(parsed.canonicalUrl)
@@ -64,7 +68,7 @@ internal suspend fun persistCompatMixTab(
     store.openTab(tab, com.valoser.futacha.shared.classic.ClassicHistoryEntry(
         canonicalUrl = tab.canonicalUrl, originalUrl = tab.originalUrl, boardKey = tab.boardKey, boardName = tab.boardName,
         threadNo = tab.threadNo, title = tab.title, thumbnailUrl = tab.thumbnailUrl, replyCount = tab.replyCount,
-        contentUpdatedAtEpochMillis = nowMillis, lastVisitedEpochMillis = nowMillis))
+        contentUpdatedAtEpochMillis = nowMillis, lastVisitedEpochMillis = nowMillis), select = select())
     return tab
 }
 

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 import com.valoser.futacha.shared.util.Logger
@@ -125,25 +126,25 @@ private val POSTING_WAIT_CONTEXT_KEYWORDS = listOf(
     "retry"
 )
 private val POSTING_WAIT_HOUR_MINUTE_SECOND_REGEX =
-    Regex("""(\p{Nd}{1,3})\p{IsWhite_Space}*時間(?:\p{IsWhite_Space}*(\p{Nd}{1,2})\p{IsWhite_Space}*分)?(?:\p{IsWhite_Space}*(\p{Nd}{1,2})\p{IsWhite_Space}*秒)?""")
+    Regex("""(\p{Nd}{1,3})[${REGEX_SPACE}]*時間(?:[${REGEX_SPACE}]*(\p{Nd}{1,2})[${REGEX_SPACE}]*分)?(?:[${REGEX_SPACE}]*(\p{Nd}{1,2})[${REGEX_SPACE}]*秒)?""")
 private val POSTING_WAIT_MINUTE_SECOND_REGEX =
-    Regex("""(\p{Nd}{1,4})\p{IsWhite_Space}*分(?:\p{IsWhite_Space}*(\p{Nd}{1,2})\p{IsWhite_Space}*秒)?""")
+    Regex("""(\p{Nd}{1,4})[${REGEX_SPACE}]*分(?:[${REGEX_SPACE}]*(\p{Nd}{1,2})[${REGEX_SPACE}]*秒)?""")
 private val POSTING_WAIT_DAY_REGEX =
-    Regex("""(\p{Nd}{1,3})\p{IsWhite_Space}*日(?:後|ほど|程度|くらい|ぐらい)?""")
+    Regex("""(\p{Nd}{1,3})[${REGEX_SPACE}]*日(?:後|ほど|程度|くらい|ぐらい)?""")
 private val POSTING_WAIT_SECOND_REGEX =
-    Regex("""(\p{Nd}{1,7})\p{IsWhite_Space}*秒(?:後|ほど|程度|くらい|ぐらい)?""")
+    Regex("""(\p{Nd}{1,7})[${REGEX_SPACE}]*秒(?:後|ほど|程度|くらい|ぐらい)?""")
 private val POSTING_WAIT_ENGLISH_HOUR_REGEX =
-    Regex("""(\p{Nd}{1,3})\p{IsWhite_Space}*(?:hours?|hrs?|h)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
+    Regex("""(\p{Nd}{1,3})[${REGEX_SPACE}]*(?:hours?|hrs?|h)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
 private val POSTING_WAIT_ENGLISH_MINUTE_REGEX =
-    Regex("""(\p{Nd}{1,4})\p{IsWhite_Space}*(?:minutes?|mins?|m)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
+    Regex("""(\p{Nd}{1,4})[${REGEX_SPACE}]*(?:minutes?|mins?|m)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
 private val POSTING_WAIT_ENGLISH_SECOND_REGEX =
-    Regex("""(\p{Nd}{1,7})\p{IsWhite_Space}*(?:seconds?|secs?|s)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
-private val JSON_STATUS_REGEX = """"status"\p{IsWhite_Space}*:\p{IsWhite_Space}*"([^"]+)"""".toRegex(RegexOption.IGNORE_CASE)
+    Regex("""(\p{Nd}{1,7})[${REGEX_SPACE}]*(?:seconds?|secs?|s)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
+private val JSON_STATUS_REGEX = """"status"[${REGEX_SPACE}]*:[${REGEX_SPACE}]*"([^"]+)"""".toRegex(RegexOption.IGNORE_CASE)
 // The value may hold JSON escapes (\" \/ \uXXXX); match them whole and decode with [decodeHttpBoardApiJsonStringValue].
-private val JSON_MESSAGE_REGEX = """"(error|reason|message)"\p{IsWhite_Space}*:\p{IsWhite_Space}*"(?=[^"])([^"\\]*(?:\\.[^"\\]*)*)"""".toRegex(RegexOption.IGNORE_CASE)
-private val JSON_JUMPTO_REGEX = """"jumpto"\p{IsWhite_Space}*:\p{IsWhite_Space}*(\p{Nd}+)""".toRegex()
-private val JSON_THISNO_REGEX = """"thisno"\p{IsWhite_Space}*:\p{IsWhite_Space}*(\p{Nd}+)""".toRegex()
-private val HUMAN_READABLE_WHITESPACE_REGEX = Regex("""\p{IsWhite_Space}+""")
+private val JSON_MESSAGE_REGEX = """"(error|reason|message)"[${REGEX_SPACE}]*:[${REGEX_SPACE}]*"(?=[^"])([^"\\]*(?:\\.[^"\\]*)*)"""".toRegex(RegexOption.IGNORE_CASE)
+private val JSON_JUMPTO_REGEX = """"jumpto"[${REGEX_SPACE}]*:[${REGEX_SPACE}]*(\p{Nd}+)""".toRegex()
+private val JSON_THISNO_REGEX = """"thisno"[${REGEX_SPACE}]*:[${REGEX_SPACE}]*(\p{Nd}+)""".toRegex()
+private val HUMAN_READABLE_WHITESPACE_REGEX = Regex("""[${REGEX_SPACE}]+""")
 private const val POSTING_FAILURE_SCAN_MAX_CHARS = 64 * 1024
 private const val POSTING_FAILURE_NORMALIZATION_MAX_CHARS = 8 * 1024
 private const val POSTING_FAILURE_DETAIL_MAX_CHARS = 300
@@ -751,5 +752,5 @@ private fun extractHttpBoardApiTagAttribute(tag: String, attributeName: String):
 
 /** Only a real meta refresh is a success redirect; ordinary thread/back links are not. */
 internal fun httpBoardApiSuccessRedirect(body: String): String? =
-    Regex("""<meta(?![A-Za-z0-9_])[^>]*http-equiv\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?refresh["']?[^>]*>""", RegexOption.IGNORE_CASE)
+    Regex("""<meta(?![A-Za-z0-9_])[^>]*http-equiv[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?refresh["']?[^>]*>""", RegexOption.IGNORE_CASE)
         .findAll(body).mapNotNull { tryExtractHttpBoardApiThreadId(it.value) }.firstOrNull()

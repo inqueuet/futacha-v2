@@ -13,11 +13,12 @@ class FtutterTabStateTest {
 
     private class RecordingWriter : FtutterTabWriter {
         val calls = mutableListOf<String>()
+        var back: FtutterTabRestore = FtutterTabRestore.Nothing
         override suspend fun open(url: String, seed: FtutterTabSeed?) { calls += "open $url" }
         override suspend fun move(shown: List<String>) { calls += "move $shown" }
         override suspend fun close(urls: List<String>) { calls += "close $urls" }
         override suspend fun protect(url: String, on: Boolean): Boolean { calls += "protect $url $on"; return true }
-        override suspend fun restore(): FtutterRestoredTab? { calls += "restore"; return null }
+        override suspend fun restore(): FtutterTabRestore { calls += "restore"; return back }
     }
 
     private class Harness(shared: List<String>, protected: Set<String> = emptySet()) {
@@ -43,6 +44,23 @@ class FtutterTabStateTest {
         h.state.sync(snapshot(url(3)))
         assertEquals(listOf(url(3)), h.state.urls)
         assertEquals(listOf("close [${url(1)}]", "close [${url(2)}]"), h.writer.calls)
+    }
+
+    /** The tab brought back is the one open, unless another thread was opened while its write waited. */
+    @Test
+    fun aTabThatComesBackLateDoesNotTakeThePlaceOfAThreadOpenedSince() = runTest {
+        for (openedSince in listOf(false, true)) {
+            val h = Harness(listOf(url(1)))
+            h.writer.back = FtutterTabRestore.Back(url(9), null)
+            h.state.open(url(1))
+            h.runAll()
+            var told: FtutterTabRestore? = null
+            h.state.restore { told = it }
+            if (openedSince) h.state.open(url(2))
+            h.runAll()
+            assertEquals(FtutterTabRestore.Back(url(9), null), told)
+            assertEquals(if (openedSince) url(2) else url(9), h.state.opening)
+        }
     }
 
     @Test

@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.compat
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.mode.ModeSwitchPhase
 import com.valoser.futacha.shared.mode.recoverInterruptedModeSwitch
@@ -82,7 +83,7 @@ class AndroidModeSwitchCoordinator(
             } catch (failure: Throwable) {
                 // Includes cancellation: an abandoned journal blocks every commit
                 // gate for the rest of the process.
-                rollBackFailedSwitchLocked(current, target, begun, failure, reconcileAliases)
+                cleanUpAfter(failure) { rollBackFailedSwitchLocked(current, target, begun, failure, reconcileAliases) }
                 throw failure
             }
         })

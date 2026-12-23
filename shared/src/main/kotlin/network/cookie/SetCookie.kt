@@ -8,6 +8,7 @@
 
 package com.valoser.futacha.shared.network.cookie
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.url.decodeURLQueryComponent
 import java.util.Calendar
 import java.util.Locale
@@ -55,7 +56,7 @@ fun parseServerSetCookieHeader(cookiesHeader: String): Cookie {
     )
 }
 
-private val clientCookieHeaderPattern = """(^|;)\p{IsWhite_Space}*([^;=\{\}\p{IsWhite_Space}]+)\p{IsWhite_Space}*(=\p{IsWhite_Space}*("[^"]*"|[^;]*))?""".toRegex()
+private val clientCookieHeaderPattern = """(^|;)[${REGEX_SPACE}]*([^;=\{\}${REGEX_SPACE}]+)[${REGEX_SPACE}]*(=[${REGEX_SPACE}]*("[^"]*"|[^;]*))?""".toRegex()
 
 private fun clientCookies(cookiesHeader: String): Sequence<Pair<String, String>> =
     clientCookieHeaderPattern.findAll(cookiesHeader)

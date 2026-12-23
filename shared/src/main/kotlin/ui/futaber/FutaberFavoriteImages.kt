@@ -45,6 +45,7 @@ internal fun futaberFavoriteHasImages(posts: List<Post>): Boolean = posts.any { 
  * Gives how many pictures could not be kept (0: all of them, or none to keep). When none of them could be kept, it is a
  * failure (it used to be taken as done, and nothing was said).
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun futaberSaveFavoriteImages(
     httpClient: FutachaHttp,
     fileSystem: FileSystem,
@@ -59,6 +60,7 @@ internal suspend fun futaberSaveFavoriteImages(
     // One folder is written by one save at a time, and never while it is being removed: a favourite taken off and put
     // back at once does not have its new pictures removed by the old removal.
     if (choice == FutaberFavoriteImageChoice.None) return Result.success(0)
+    futaberFavoriteFoldersMadeThisRun.note(buildThreadStorageId(boardId, threadId)) // before the folder is written
     return futaberFavoriteImageWork.withLock(futaberFavoriteImagesFolder(boardId, threadId)) {
         try {
             val savedPosts = futaberFavoriteSavePosts(posts, choice)
@@ -70,10 +72,13 @@ internal suspend fun futaberSaveFavoriteImages(
             ThreadSaveService(httpClient, fileSystem).saveThread(
                 threadId = threadId, boardId = boardId, boardName = boardName, boardUrl = boardUrl, title = title,
                 expiresAtLabel = null, posts = savedPosts,
+                isTruncated = false, // no record is written: only the pictures are kept
                 baseSaveLocation = null, baseDirectory = FUTABER_FAVORITE_IMAGES_DIRECTORY, writeMetadata = false,
                 rawHtmlOptions = RawHtmlSaveOptions(enable = false, stripExternalResources = true),
                 limits = limits,
-                storageOptions = ThreadSaveStorageOptions(storageIdOverride = buildThreadStorageId(boardId, threadId))
+                storageOptions = ThreadSaveStorageOptions(storageIdOverride = buildThreadStorageId(boardId, threadId)),
+                // Nothing follows the save: the pictures are the result, with no record or index to keep in step.
+                whenWritten = {}
             ).mapCatching { saved ->
                 // Every picture planned was missed. (The save's own status calls that "partial" when they are all gone
                 // from the server, as a fallen thread's posts are still worth keeping; a favourite's pictures are not.)
@@ -99,7 +104,7 @@ internal suspend fun futaberSaveFavoriteImages(
  * folder's lock, removes only if nothing was asked after it. A favourite put back while this waited keeps its new
  * pictures (the removal used to run last and take them).
  */
-@IgnorableReturnValue // clean-up: false only when a newer save of the folder came first, which keeps its pictures
+@IgnorableReturnValue // clean-up: a folder that could not be removed is logged here, and the sweep at the mode's next start removes it
 internal suspend fun futaberDeleteFavoriteImages(fileSystem: FileSystem, boardId: String, threadId: String): Boolean =
     withContext(NonCancellable) {
         val folder = futaberFavoriteImagesFolder(boardId, threadId)

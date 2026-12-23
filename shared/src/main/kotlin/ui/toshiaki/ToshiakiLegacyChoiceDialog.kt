@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -83,7 +84,7 @@ internal fun ToshiakiLegacyChoiceDialog(
                     ),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
-                    items(choices, key = { it }) { choice ->
+                    uniqueItems(choices, key = { it }) { choice ->
                         TextButton(
                             enabled = enabled(choice),
                             onClick = {

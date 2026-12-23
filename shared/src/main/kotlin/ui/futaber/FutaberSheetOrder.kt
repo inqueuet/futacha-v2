@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.recoverSuspendCatching
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchResult
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageSearchTarget
@@ -157,8 +158,7 @@ internal suspend fun futaberRunDirectImageSearch(
     }
     val endpoint = toshiakiAscii2dEndpoint(preferences)
     return com.valoser.futacha.shared.ui.board.thread.searchThreadImage(httpClient, search.imageUrl, search.target, endpoint)
-        .recoverCatching { error ->
-            if (error is kotlin.coroutines.cancellation.CancellationException) throw error
+        .recoverSuspendCatching { error ->
             val message = error.message ?: "画像検索に失敗しました"
             throw IllegalStateException(if (ascii2d) toshiakiAscii2dFailureMessage(message, endpoint) else message, error)
         }

@@ -345,6 +345,9 @@ internal class JvmFileSystem(private val rootDirectory: File) : WholeReadFileSys
             val path = base as? SaveLocation.Path ?: return@runCatching RenameOutcome.Unsupported
             validateFileSystemPath(fromRelative)
             validateFileSystemPath(toRelative)
+            require(fromRelative.substringBeforeLast('/', "") == toRelative.substringBeforeLast('/', "")) {
+                "Rename must stay in the same directory"
+            }
             val from = File(resolveAbsolutePath(join(path.path, fromRelative))).toPath()
             val to = File(resolveAbsolutePath(join(path.path, toRelative))).toPath()
             try {

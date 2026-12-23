@@ -1,7 +1,8 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -172,24 +173,8 @@ class FutachaDraftPersistenceInstrumentedTest {
      * button (logcat: the keyboard was shown after the tap, the menu never opened or the reply was never sent)
      * (11-1). Waits for the keyboard, then for the button to keep its place for 300 ms.
      */
-    private fun waitForTheKeyboardToSettle(description: String) {
-        rule.waitUntil(10_000) {
-            var shown = false
-            rule.runOnUiThread {
-                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
-                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
-            }
-            shown
-        }
-        var last: androidx.compose.ui.geometry.Rect? = null
-        var since = 0L
-        rule.waitUntil(10_000) {
-            val bounds = rule.onAllNodesWithContentDescription(description).onFirst().fetchSemanticsNode().boundsInWindow
-            val now = android.os.SystemClock.uptimeMillis()
-            if (bounds != last) { last = bounds; since = now }
-            now - since >= 300
-        }
-    }
+    private fun waitForTheKeyboardToSettle(description: String) =
+        rule.awaitKeyboardAndStillness { rule.onAllNodesWithContentDescription(description).onFirst() }
 
     private fun leaveAndReturn() {
         rule.runOnIdle { shown = false }
@@ -235,8 +220,7 @@ class FutachaDraftPersistenceInstrumentedTest {
         rule.runOnIdle { shown = true }
         waitForThread()
         openReply()
-        Thread.sleep(1_000)
-        rule.waitForIdle()
+        rule.letTimePass(1_000)
         assertEquals("", commentText())
         assertTrue(rule.onAllNodesWithTag("thread-form-attachment-preview").fetchSemanticsNodes().isEmpty())
     }
@@ -264,7 +248,7 @@ class FutachaDraftPersistenceInstrumentedTest {
             rule.waitUntil(10_000) { sendInFlightMarked() }
             assertEquals("送る本文", runBlocking { store.loadDraft(tabKey) }?.comment)
             leaveAndReturn()
-            Thread.sleep(2_000)
+            rule.letTimePass(2_000)
             assertEquals("送る本文", runBlocking { store.loadDraft(tabKey) }?.comment)
             assertTrue(sendInFlightMarked())
         } finally {
@@ -303,15 +287,14 @@ class FutachaDraftPersistenceInstrumentedTest {
         openReply()
         rule.onNode(hasSetTextAction() and hasText("コメント")).performTextInput("残らない本文")
         // Longer than the debounce of the switch-on case.
-        Thread.sleep(2_500)
+        rule.letTimePass(2_500)
         leaveAndReturn()
-        Thread.sleep(1_500)
+        rule.letTimePass(1_500)
         assertNull(runBlocking { store.loadDraft(tabKey) })
         rule.runOnIdle { shown = true }
         waitForThread()
         openReply()
-        Thread.sleep(1_000)
-        rule.waitForIdle()
+        rule.letTimePass(1_000)
         assertFalse(commentText().contains("残らない本文"))
         assertEquals(0, replies.get())
     }

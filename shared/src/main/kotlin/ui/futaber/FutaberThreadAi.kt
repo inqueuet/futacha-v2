@@ -1,10 +1,11 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.model.Post
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,32 +14,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
-import com.valoser.futacha.shared.ai.PostModerationResult
-import com.valoser.futacha.shared.ai.detectCopyPastePosts
+import com.valoser.futacha.shared.ai.ShownPosts
 import com.valoser.futacha.shared.ai.getAiConnectionStore
 import com.valoser.futacha.shared.ai.searchQueryParameter
 import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
+import com.valoser.futacha.shared.classic.WithheldFromAi
+import com.valoser.futacha.shared.classic.WithheldPosts
 import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.AiCommandEffectKey
+import com.valoser.futacha.shared.ui.SameInstance
 import com.valoser.futacha.shared.ui.board.OpenAiLimitNotice
 import com.valoser.futacha.shared.ui.board.thread.rememberModerationViewport
 import com.valoser.futacha.shared.ui.board.rememberSelectedAiService
-import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiModerationPart
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiPanel
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiSession
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiState
-import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadAiSummaryPart
-import com.valoser.futacha.shared.ui.toshiaki.buildCompatThreadAiSourceKey
+import com.valoser.futacha.shared.ui.toshiaki.rememberThreadAiPasses
 import com.valoser.futacha.shared.ui.toshiaki.resolveVisibility
 import com.valoser.futacha.shared.ui.isAiCommandForThread
 import com.valoser.futacha.shared.util.AppDispatchers
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,11 +90,13 @@ internal fun FutaberThreadAi(
     title: String,
     selfPostIds: Set<String>,
     listState: LazyListState,
-    rows: List<FutaberRow>
+    rows: List<FutaberRow>,
+    /** The posts of [page] kept from the AI: what the screen hides without the AI's own part, and pictures not judged yet. */
+    withheld: WithheldFromAi
 ) {
     val orderedIds = remember(rows) { futaberAiOrderedIds(rows) }
     val itemKeys = remember(rows) { futaberAiItemKeys(rows) }
-    FutaberThreadAiByIds(holder, stateStore, page, tabKey, title, selfPostIds, listState, orderedIds, itemKeys)
+    FutaberThreadAiByIds(holder, stateStore, page, tabKey, title, selfPostIds, listState, orderedIds, itemKeys, withheld)
 }
 
 /**
@@ -112,10 +113,11 @@ internal fun FutaberThreadAiByIds(
     selfPostIds: Set<String>,
     listState: LazyListState,
     orderedIds: List<String>,
-    itemKeys: Map<String, String>
+    itemKeys: Map<String, String>,
+    withheld: WithheldFromAi
 ) {
-    val summaryEnabled = stateStore?.isThreadSummaryModeEnabled?.collectAsState(false)?.value ?: false
-    val moderationEnabled = stateStore?.isAiPostFilterEnabled?.collectAsState(false)?.value ?: false
+    val summaryEnabled = stateStore?.isThreadSummaryModeEnabled?.collectAsStateWithLifecycle(false)?.value ?: false
+    val moderationEnabled = stateStore?.isAiPostFilterEnabled?.collectAsStateWithLifecycle(false)?.value ?: false
     if (!summaryEnabled && !moderationEnabled) {
         LaunchedEffect(holder) {
             holder.hidden = emptySet()
@@ -123,8 +125,11 @@ internal fun FutaberThreadAiByIds(
         }
         return
     }
-    FutaberThreadAiRunner(holder, summaryEnabled, moderationEnabled, page, tabKey, title, selfPostIds, listState, orderedIds, itemKeys)
+    FutaberThreadAiRunner(holder, summaryEnabled, moderationEnabled, page, tabKey, title, selfPostIds, listState, orderedIds, itemKeys, withheld)
 }
+
+/** The shown posts with the page and the hidden posts they were made from. */
+private class FutaberSummaryPosts(val page: ThreadPage, val withheld: WithheldPosts, val posts: ShownPosts)
 
 @Composable
 private fun FutaberThreadAiRunner(
@@ -137,7 +142,8 @@ private fun FutaberThreadAiRunner(
     selfPostIds: Set<String>,
     listState: LazyListState,
     orderedIds: List<String>,
-    itemKeys: Map<String, String>
+    itemKeys: Map<String, String>,
+    withheld: WithheldFromAi
 ) {
     // The OpenAI limit (429) notice the other modes show while their moderation waits.
     OpenAiLimitNotice(moderationEnabled)
@@ -151,56 +157,21 @@ private fun FutaberThreadAiRunner(
     val snapshot by produceState<ClassicThreadSnapshot?>(null, page, tabKey) {
         value = page?.let { withContext(AppDispatchers.parsing) { it.toCompatThreadSnapshot(tabKey, 0) } }
     }
-    var moderationPart by remember(tabKey, service, moderationEnabled) {
-        mutableStateOf(ToshiakiThreadAiModerationPart(running = moderationEnabled && page != null))
-    }
-    var summaryPart by remember(tabKey, service, summaryEnabled) {
-        mutableStateOf(ToshiakiThreadAiSummaryPart(running = summaryEnabled && page != null))
-    }
     val nearbyIds = rememberModerationViewport(listState, orderedIds, itemKeys, moderationEnabled)
-    val sourceKey = remember(snapshot) { snapshot?.let(::buildCompatThreadAiSourceKey) }
-    val retry = holder.retry
-    LaunchedEffect(sourceKey, title, service, summaryEnabled, moderationEnabled, retry) {
-        val source = snapshot ?: return@LaunchedEffect
-        coroutineScope {
-            if (moderationEnabled) launch {
-                session.moderate(source, title, snapshotFlow { nearbyIds.value }, retry, keyRetries) { next ->
-                    val previous = moderationPart
-                    moderationPart = next.copy(results = if (next.running && next.results.isEmpty()) previous.results else next.results)
-                }
-            }
-            if (summaryEnabled) launch {
-                session.summarize(source, title) { next ->
-                    val previous = summaryPart
-                    summaryPart = next.copy(summary = next.summary ?: previous.summary)
-                }
-            }
-        }
+    // Made off the main thread; one made for an earlier page or earlier rules is not used for this one.
+    val shown by produceState<FutaberSummaryPosts?>(null, page?.let { SameInstance(it) }, withheld.summary, summaryEnabled) {
+        val out = withheld.summary
+        value = if (!summaryEnabled || page == null || out == null) null
+        else withContext(AppDispatchers.parsing) { FutaberSummaryPosts(page, out, ShownPosts.of(page.posts, out)) }
     }
-    val moderationPosts = moderationPart.posts
-    val copyPasteResults by produceState(emptyList<PostModerationResult>(), moderationPosts, moderationEnabled) {
-        value = if (moderationEnabled && moderationPosts.isNotEmpty()) {
-            withContext(AppDispatchers.parsing) { detectCopyPastePosts(moderationPosts) }
-        } else emptyList()
-    }
-    val merged = remember(moderationPart, summaryPart, summaryEnabled, moderationEnabled) {
-        ToshiakiThreadAiState(
-            summaryEnabled = summaryEnabled,
-            moderationEnabled = moderationEnabled,
-            running = moderationPart.running || summaryPart.running,
-            summary = summaryPart.summary,
-            summaryError = summaryPart.error,
-            moderationError = moderationPart.error,
-            posts = moderationPart.posts,
-            results = moderationPart.results
-        )
-    }
+    val shownPosts = shown?.takeIf { it.page === page && it.withheld == withheld.summary }?.posts
+    val merged = rememberThreadAiPasses(session, service, snapshot, tabKey, shownPosts, withheld.moderation, title, summaryEnabled, moderationEnabled, nearbyIds, holder.retry, keyRetries)
     val automaticallyHide = service.automaticallyHideModeratedPosts
     // Working out the hidden posts walks every post; the previous value stays while it runs.
     val resolved by produceState(
-        ToshiakiThreadAiState(summaryEnabled, moderationEnabled), merged, copyPasteResults, selfPostIds, automaticallyHide
+        ToshiakiThreadAiState(summaryEnabled, moderationEnabled), merged, selfPostIds, automaticallyHide
     ) {
-        value = withContext(AppDispatchers.parsing) { merged.resolveVisibility(selfPostIds, automaticallyHide, copyPasteResults) }
+        value = withContext(AppDispatchers.parsing) { merged.state.resolveVisibility(selfPostIds, automaticallyHide, merged.copyPasteResults) }
     }
     LaunchedEffect(resolved) {
         holder.state = resolved
@@ -237,6 +208,7 @@ internal fun FutaberThreadAiCommands(
     listState: LazyListState,
     reader: FutaberReadAloud,
     rows: List<FutaberRow>,
+    shownNow: suspend (postId: String) -> Post?,
     query: String,
     searchHit: Int,
     onSearchHit: (Int) -> Unit,
@@ -265,7 +237,7 @@ internal fun FutaberThreadAiCommands(
         }
         target.consume(received)
         val message = futaberRunThreadAiCommand(
-            received, scope, listState, reader, latestRows, { latestRows }, latestQuery, latestHit,
+            received, scope, listState, reader, latestRows, { latestRows }, shownNow, latestQuery, latestHit,
             onSearchHit, onSearch, onOpenMenu, onOpenGallery, onRefresh, onOpenSave
         )
         message?.let(target.notify)
@@ -279,6 +251,7 @@ private fun futaberRunThreadAiCommand(
     reader: FutaberReadAloud,
     rows: List<FutaberRow>,
     currentRows: () -> List<FutaberRow>,
+    shownNow: suspend (postId: String) -> Post?,
     query: String,
     searchHit: Int,
     onSearchHit: (Int) -> Unit,
@@ -303,7 +276,7 @@ private fun futaberRunThreadAiCommand(
         rows.isEmpty() -> "読み上げるレスがありません"
         else -> {
             // As the menu's "読み上げを開始": from the first post on screen, the posts as they are listed now.
-            futaberStartReadAloudFollowing(reader, rows, listState.firstVisibleItemIndex, currentRows) { listState.animateScrollToItem(it) }
+            futaberStartReadAloudFollowing(reader, rows, listState.firstVisibleItemIndex, currentRows, shownNow) { listState.animateScrollToItem(it) }
             "読み上げを開始しました"
         }
     }
@@ -345,10 +318,12 @@ internal fun futaberStartReadAloudFollowing(
     rowsAtStart: List<FutaberRow>,
     firstVisibleRow: Int,
     currentRows: () -> List<FutaberRow>,
+    shownNow: suspend (postId: String) -> Post?,
+    receivedPostIds: Collection<String> = emptyList(),
+    loadNewPosts: (suspend () -> List<Post>?)? = null,
     scrollTo: suspend (Int) -> Unit
 ) {
-    val readPosts = rowsAtStart.map { it.post }
-    reader.start(readPosts, firstVisibleRow) { index ->
-        futaberRowPositionOfPost(currentRows(), readPosts.getOrNull(index)?.id)?.let { scrollTo(it) }
+    reader.start(rowsAtStart.map { it.post }, firstVisibleRow, shownNow, receivedPostIds, loadNewPosts) { postId ->
+        futaberRowPositionOfPost(currentRows(), postId)?.let { scrollTo(it) }
     }
 }

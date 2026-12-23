@@ -24,6 +24,7 @@ import com.valoser.futacha.wear.R
 import com.valoser.futacha.wear.WearLog
 import com.valoser.futacha.wear.WearMainActivity
 import com.valoser.futacha.wear.sync.WatchClockOffsetStore
+import com.valoser.futacha.wear.sync.WatchDisplays
 
 object ReadAloudLiveUpdateNotifier {
     internal const val CHANNEL_ID = "read_aloud_live_update"
@@ -32,29 +33,37 @@ object ReadAloudLiveUpdateNotifier {
     private const val TAG = "ReadAloudLiveUpdate"
 
     // canPostNotifications() checks POST_NOTIFICATIONS before anything is posted through AppNotifications.
-    fun update(context: Context, snapshot: WatchSnapshot?) {
+    /**
+     * Shows [snapshot]'s reading, or removes the notice when none goes on: whether the system took it. Without the
+     * permission nothing can show, so there is nothing to retry. A refusal is logged here and retried by the caller
+     * ([com.valoser.futacha.wear.sync.WatchDisplays]), which removes the notice instead under the phone's lock.
+     */
+    internal fun update(context: Context, snapshot: WatchSnapshot?): WatchDisplays.NoticeAnswer {
         val appContext = context.applicationContext
         val nowMillis = WatchClockOffsetStore.phoneNowMillis(appContext)
         val activeThread = snapshot?.threads?.firstOrNull {
             it.freshReadAloudStatus(nowMillis) != null
-        }
-        if (activeThread == null) {
-            cancel(appContext)
-            return
-        }
-        if (!canPostNotifications(appContext)) {
-            return
-        }
+        } ?: return cancel(appContext)
+        if (!canPostNotifications(appContext)) return WatchDisplays.NoticeAnswer.Taken
 
         ensureChannel(appContext)
-        val answer = AppNotifications.of(appContext).post(NOTIFICATION_ID, buildNotification(appContext, activeThread, nowMillis))
-        // The next snapshot posts it again; the reading itself runs on the phone.
-        if (answer is NotificationPost.Refused) WearLog.w(TAG, "The reading notification could not be posted: ${answer.kind}")
+        return when (val answer = AppNotifications.of(appContext).post(NOTIFICATION_ID, buildNotification(appContext, activeThread, nowMillis))) {
+            // Skipped: not posted on purpose (the one before was swiped away), so nothing is owed.
+            is NotificationPost.Accepted, NotificationPost.Skipped -> WatchDisplays.NoticeAnswer.Taken
+            is NotificationPost.Refused -> {
+                WearLog.w(TAG, "The reading notification could not be posted: ${answer.kind}")
+                WatchDisplays.NoticeAnswer.Refused
+            }
+        }
     }
 
-    fun cancel(context: Context) {
-        val answer = AppNotifications.of(context).cancel(NOTIFICATION_ID)
-        if (answer is NotificationRemoval.Refused) WearLog.w(TAG, "The reading notification could not be removed: ${answer.kind}")
+    /** Removes the notice: whether the system took it (a refusal is logged). */
+    internal fun cancel(context: Context): WatchDisplays.NoticeAnswer = when (val answer = AppNotifications.of(context).cancel(NOTIFICATION_ID)) {
+        NotificationRemoval.Removed -> WatchDisplays.NoticeAnswer.Taken
+        is NotificationRemoval.Refused -> {
+            WearLog.w(TAG, "The reading notification could not be removed: ${answer.kind}")
+            WatchDisplays.NoticeAnswer.Refused
+        }
     }
 
     /**

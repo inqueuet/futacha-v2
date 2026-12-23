@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import android.graphics.BitmapFactory
@@ -160,7 +158,7 @@ class CompatDrawingInputInstrumentedTest {
     @Test fun batchedLoopAndReleaseOnlyTailSurviveTheRealDrawingScreen() {
         val saved = AtomicReference<ImageData?>()
         rule.setContent { MaterialTheme {
-            ToshiakiPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
+            ToshiakiPostDrawingScreen(onSaved = { saved.set(it); com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, onBack = {}, forceLandscape = false)
         } }
         val canvas = rule.onNodeWithTag("compat-drawing-canvas")
         val bounds = canvas.fetchSemanticsNode().boundsInWindow
@@ -218,7 +216,7 @@ class CompatDrawingInputInstrumentedTest {
     @Test fun shortStrokesSurvivePngExportUndoRedoAndClear() {
         val saved = AtomicReference<ImageData?>()
         rule.setContent { MaterialTheme {
-            ToshiakiPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
+            ToshiakiPostDrawingScreen(onSaved = { saved.set(it); com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, onBack = {}, forceLandscape = false)
         } }
         val centers = mutableListOf<Offset>()
         var canvasWidth = 0

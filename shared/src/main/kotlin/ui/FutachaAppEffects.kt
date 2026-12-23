@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +26,7 @@ internal fun FutachaThreadDeepLinkEffect(
     arePersistedListsLoaded: Boolean,
     isAppUnlocked: Boolean,
     navigationStateRef: StateRef<FutachaNavigationState>,
+    screenMoves: ScreenMoves,
     onPlatformThreadDeepLinkConsumed: (String) -> Unit,
     pendingCompatThreadDeepLinkRef: StateRef<String?>,
     persistedBoards: List<BoardSummary>,
@@ -39,10 +41,13 @@ internal fun FutachaThreadDeepLinkEffect(
     var navigationState by navigationStateRef
     var pendingCompatThreadDeepLink by pendingCompatThreadDeepLinkRef
     var threadDeepLinkError by threadDeepLinkErrorRef
+    val latestOnPlatformThreadDeepLinkConsumed by rememberUpdatedState(onPlatformThreadDeepLinkConsumed)
     LaunchedEffect(platformThreadDeepLink, persistedBoards, persistedHistory, arePersistedListsLoaded, isAppUnlocked) {
         if (!isAppUnlocked || !appLock.isUnlocked) return@LaunchedEffect
         if (!arePersistedListsLoaded) return@LaunchedEffect
         if (platformThreadDeepLink.isNullOrBlank()) return@LaunchedEffect
+        // A link from outside opens only while the person made no move since (ScreenMoves); it is used up either way.
+        val move = screenMoves.sinceNow()
         postingInFlight?.awaitIdle()
         val raw = platformThreadDeepLink.takeIf(String::isNotBlank) ?: return@LaunchedEffect
         when (val resolution = resolveFutachaThreadDeepLink(raw, persistedBoards, persistedHistory)) {
@@ -52,18 +57,20 @@ internal fun FutachaThreadDeepLinkEffect(
                 val readAloudPostId = platformThreadDeepLinkReadAloudPostId
                     ?.takeIf { platformThreadDeepLinkFromHost == raw }
                 val threadUrl = resolution.selection.threadUrl
-                if (readAloudPostId != null && threadUrl != null) {
-                    searchJumpState?.select(threadUrl, readAloudPostId, continueReadAloud = true)
+                screenMoves.showIfLatest(move) {
+                    if (readAloudPostId != null && threadUrl != null) {
+                        searchJumpState?.select(threadUrl, readAloudPostId, continueReadAloud = true)
+                    }
+                    navigationState = applyFutachaThreadSelection(navigationState, resolution.selection)
                 }
-                navigationState = applyFutachaThreadSelection(navigationState, resolution.selection)
-                onPlatformThreadDeepLinkConsumed(raw)
+                latestOnPlatformThreadDeepLinkConsumed(raw)
             }
             is FutachaThreadDeepLinkResolution.UnregisteredBoard -> {
                 pendingCompatThreadDeepLink = raw
             }
             FutachaThreadDeepLinkResolution.Invalid -> {
                 threadDeepLinkError = "スレッドURLを解釈できませんでした"
-                onPlatformThreadDeepLinkConsumed(raw)
+                latestOnPlatformThreadDeepLinkConsumed(raw)
             }
         }
     }
@@ -75,6 +82,7 @@ internal fun FutachaBoardDeepLinkEffect(
     arePersistedListsLoaded: Boolean,
     isAppUnlocked: Boolean,
     navigationStateRef: StateRef<FutachaNavigationState>,
+    screenMoves: ScreenMoves,
     onPlatformBoardDeepLinkConsumed: (String) -> Unit,
     persistedBoards: List<BoardSummary>,
     platformBoardDeepLink: String?,
@@ -83,21 +91,24 @@ internal fun FutachaBoardDeepLinkEffect(
 ) {
     var navigationState by navigationStateRef
     var threadDeepLinkError by threadDeepLinkErrorRef
+    val latestOnPlatformBoardDeepLinkConsumed by rememberUpdatedState(onPlatformBoardDeepLinkConsumed)
     LaunchedEffect(platformBoardDeepLink, persistedBoards, arePersistedListsLoaded, isAppUnlocked) {
         if (!isAppUnlocked || !appLock.isUnlocked) return@LaunchedEffect
         if (!arePersistedListsLoaded) return@LaunchedEffect
         if (platformBoardDeepLink.isNullOrBlank()) return@LaunchedEffect
+        // As a thread's link: opened only while no move was made since, used up either way.
+        val move = screenMoves.sinceNow()
         postingInFlight?.awaitIdle()
         val raw = platformBoardDeepLink.takeIf(String::isNotBlank) ?: return@LaunchedEffect
         val board = persistedBoards.firstOrNull { candidate ->
             candidate.url.trimEnd('/').equals(raw.trimEnd('/'), ignoreCase = true)
         }
         if (board != null) {
-            navigationState = selectFutachaBoard(navigationState, board.id)
+            screenMoves.showIfLatest(move) { navigationState = selectFutachaBoard(navigationState, board.id) }
         } else {
             threadDeepLinkError = "板URLを解釈できませんでした"
         }
-        onPlatformBoardDeepLinkConsumed(raw)
+        latestOnPlatformBoardDeepLinkConsumed(raw)
     }
 }
 
@@ -116,14 +127,16 @@ internal fun FutachaAiDeepLinkEffect(
     var aiResultMessage by aiResultMessageRef
     val currentAiRouterInputs by currentAiRouterInputsRef
     val currentHandleAiCommand by currentHandleAiCommandRef
+    val latestAwaitAiCommandInputsLoaded by rememberUpdatedState(awaitAiCommandInputsLoaded)
+    val latestOnPlatformAiDeepLinkConsumed by rememberUpdatedState(onPlatformAiDeepLinkConsumed)
     LaunchedEffect(platformAiDeepLink) {
         val rawDeepLink = platformAiDeepLink?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         val arrivedAt = TimeSource.Monotonic.markNow()
         appLock.awaitUnlocked()
         // Kept unconsumed until the stored lists are loaded (C4-2).
-        awaitAiCommandInputsLoaded()
+        latestAwaitAiCommandInputsLoaded()
         val command = parseFutachaAiDeepLink(rawDeepLink, source = "platform")
-        onPlatformAiDeepLinkConsumed(rawDeepLink)
+        latestOnPlatformAiDeepLinkConsumed(rawDeepLink)
         if (command == null) {
             aiResultMessage = "AI操作のURLを解釈できませんでした"
             return@LaunchedEffect
@@ -156,6 +169,7 @@ internal fun FutachaPlatformAiCommandEffect(
 ) {
     val currentHandleAiCommand by currentHandleAiCommandRef
     var isAiHistoryRefreshCommandRunning by isAiHistoryRefreshCommandRunningRef
+    val latestOnPlatformAiCommandConsumed by rememberUpdatedState(onPlatformAiCommandConsumed)
     LaunchedEffect(AiCommandEffectKey(platformAiCommand)) {
         val command = platformAiCommand ?: return@LaunchedEffect
         val arrivedAt = FutachaAiCommandArrivals.arrivalOf(command) ?: TimeSource.Monotonic.markNow()
@@ -173,7 +187,7 @@ internal fun FutachaPlatformAiCommandEffect(
         } else {
             currentHandleAiCommand(command, arrivedAt, null)
         }
-        onPlatformAiCommandConsumed(command)
+        latestOnPlatformAiCommandConsumed(command)
     }
 }
 

@@ -36,7 +36,7 @@ class ThreadSaveProgressTest {
         val secondClient = FakeHttp(HttpStack.OkHttp) { request -> secondRequests += request.url; respond("image") }
         suspend fun save(client: FakeHttp, generation: String, seed: String?, budget: Long?) =
             ThreadSaveService(client.http, files).saveThread("123", "b", "board", "https://example.test/b/", "title", null,
-                posts, baseDirectory = "auto", writeMetadata = true, rawHtmlOptions = RawHtmlSaveOptions(enable = false),
+                posts, isTruncated = false, baseDirectory = "auto", writeMetadata = true, rawHtmlOptions = RawHtmlSaveOptions(enable = false),
                 limits = ThreadSaveLimits(maxParallelDownloads = 1, mediaDownloadBudgetMs = budget),
                 storageOptions = ThreadSaveStorageOptions(storageIdOverride = generation, seedFromStorageId = seed))
         try {

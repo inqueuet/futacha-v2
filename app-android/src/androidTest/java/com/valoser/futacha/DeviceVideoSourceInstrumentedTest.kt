@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
 import androidx.test.platform.app.InstrumentationRegistry
@@ -61,7 +60,7 @@ class DeviceVideoSourceInstrumentedTest {
         var source: VideoEditSource? = null
         try {
             val imported = fs.readByteStream(original.absolutePath) { reader ->
-                VideoEditSource.import(fs, File(dir, "work").absolutePath, name, reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+                VideoEditSource.import(fs, File(dir, "work").absolutePath, name, reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
             }.getOrThrow()
             source = imported
             gate.update(MediaFeatureSettings(videoEditorEnabled = true, promptDisplayEnabled = true))

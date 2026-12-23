@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.network.RowsOfBoard
 import com.valoser.futacha.shared.util.restoredText
 import com.valoser.futacha.shared.util.boundedSavedText
 import com.valoser.futacha.shared.util.boundedListSaver
@@ -86,7 +87,7 @@ internal fun resolveFutachaThreadDeepLink(
         canonicalizeSiteBoardUrl(candidate.url)?.canonicalUrl?.equals(parsed.canonicalBoardUrl, ignoreCase = true) == true
     } ?: return FutachaThreadDeepLinkResolution.UnregisteredBoard(parsed.canonicalUrl)
     val historyEntry = history.firstOrNull { entry ->
-        entry.threadId == parsed.threadNo && entry.boardId == board.id
+        entry.threadId == parsed.threadNo && RowsOfBoard(board).has(entry)
     }
     return FutachaThreadDeepLinkResolution.Open(
         FutachaThreadSelection(

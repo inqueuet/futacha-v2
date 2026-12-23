@@ -80,6 +80,7 @@ internal fun resolveThreadScreenInteractionUiHandles(
 }
 
 internal data class ThreadScreenInteractionUiAggregateRuntimeInputs(
+    val lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     val mediaInputs: ThreadScreenAggregateMediaInputs,
     val controllerActionInputs: ThreadScreenControllerActionInputs,
     val controllerInteractionRuntimeInputs: ThreadScreenControllerInteractionRuntimeInputs,
@@ -126,6 +127,8 @@ internal data class ThreadScreenAggregateUiInputs(
 )
 
 internal data class ThreadScreenControllerInteractionRuntimeInputs(
+    /** Exports and imports run here: they go on to their end when the thread is left. */
+    val lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     val coroutineScope: CoroutineScope,
     val lazyListState: LazyListState,
     val drawerState: DrawerState,
@@ -253,7 +256,7 @@ internal fun buildThreadScreenControllerInteractionInputs(
                 }
                 ?.let(inputs.onSearchMatchScrollRequested)
         },
-        onCloseDrawerAfterHistorySelection = { inputs.drawerState.close() },
+        onCloseDrawerAfterHistorySelection = { com.valoser.futacha.shared.util.moveDrawerUnlessHeld { inputs.drawerState.close() } },
         onHistoryEntrySelected = inputs.onHistoryEntrySelected,
         currentOverlayState = inputs.currentPostOverlayState,
         setOverlayState = inputs.setPostOverlayState,
@@ -270,23 +273,17 @@ internal fun buildThreadScreenControllerInteractionInputs(
         onHistoryEntryDismissed = inputs.onHistoryEntryDismissed,
         onBoardClick = {
             inputs.coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                inputs.drawerState.close()
+                com.valoser.futacha.shared.util.moveDrawerUnlessHeld { inputs.drawerState.close() }
                 inputs.onBack()
             }
         },
         onHistoryBatchDeleteClick = {
-            inputs.coroutineScope.launch {
-                inputs.onHistoryCleared()
-                // The drawer closes at once; the snackbar (which waits until it goes away) comes after (re-audit L36).
-                launch { inputs.drawerState.close() }
-                showThreadMessage(
-                    buildThreadHistoryBatchDeleteMessage(),
-                    inputs.showSnackbar
-                )
-            }
+            // The clear tells its own result once it ended.
+            inputs.onHistoryCleared()
+            inputs.coroutineScope.launch { inputs.drawerState.close() }
         },
         onHistoryExportClick = {
-            inputs.coroutineScope.launch {
+            inputs.lastingWork.launch {
                 try {
                     val message = inputs.onHistoryExport()
                     if (message.isNotBlank()) {
@@ -303,7 +300,7 @@ internal fun buildThreadScreenControllerInteractionInputs(
             }
         },
         onHistoryExportThenClearClick = {
-            inputs.coroutineScope.launch {
+            inputs.lastingWork.launch {
                 try {
                     val message = inputs.onHistoryExportThenClear()
                     if (message.isNotBlank()) {
@@ -320,7 +317,7 @@ internal fun buildThreadScreenControllerInteractionInputs(
             }
         },
         onHistoryExportSelectedClick = { selectedEntries ->
-            inputs.coroutineScope.launch {
+            inputs.lastingWork.launch {
                 try {
                     val message = inputs.onHistoryExportSelected(selectedEntries)
                     if (message.isNotBlank()) {
@@ -338,7 +335,7 @@ internal fun buildThreadScreenControllerInteractionInputs(
         },
         onHistoryLoadImportPreview = inputs.onHistoryLoadImportPreview,
         onHistoryImportClick = {
-            inputs.coroutineScope.launch {
+            inputs.lastingWork.launch {
                 try {
                     val message = inputs.onHistoryImport()
                     if (message.isNotBlank()) {
@@ -355,7 +352,7 @@ internal fun buildThreadScreenControllerInteractionInputs(
             }
         },
         onHistoryImportSelectedClick = { selectedSnapshotIds ->
-            inputs.coroutineScope.launch {
+            inputs.lastingWork.launch {
                 try {
                     val message = inputs.onHistoryImportSelected(selectedSnapshotIds)
                     if (message.isNotBlank()) {
@@ -373,7 +370,7 @@ internal fun buildThreadScreenControllerInteractionInputs(
         },
         onHistorySettingsClick = {
             inputs.coroutineScope.launch {
-                inputs.drawerState.close()
+                com.valoser.futacha.shared.util.moveDrawerUnlessHeld { inputs.drawerState.close() }
                 inputs.setModalOverlayState(
                     openThreadGlobalSettingsOverlay(inputs.currentModalOverlayState())
                 )
@@ -479,8 +476,8 @@ internal fun buildThreadScreenAggregateUiInputs(
             inputs.setSaveProgress(null)
         },
         onCancelSaveProgress = {
+            // The save's end says what happened (a save cancelled after its commit point says it saved).
             inputs.currentManualSaveJob()?.cancel()
-            inputs.onShowMessage("保存をキャンセルしました")
         },
         onDismissGlobalSettings = {
             inputs.setModalOverlayState(
@@ -494,6 +491,7 @@ internal fun buildThreadScreenAggregateUiInputs(
 }
 
 internal fun buildThreadScreenInteractionUiAggregateBundle(
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     mediaInputs: ThreadScreenAggregateMediaInputs,
     controllerActionInputs: ThreadScreenControllerActionInputs,
     controllerInteractionInputs: ThreadScreenControllerInteractionInputs,
@@ -505,8 +503,10 @@ internal fun buildThreadScreenInteractionUiAggregateBundle(
         setPreviewState = mediaInputs.setPreviewState,
         currentEntries = mediaInputs.currentMediaEntries,
         ensureMediaPreviewCollection = mediaInputs.ensureMediaPreviewCollection,
+        tell = { words -> controllerActionInputs.coroutineScope.launch { controllerActionInputs.showHistoryRefreshMessage(words) } },
     )
     val controllerBindings = buildThreadScreenControllerBindingsBundle(
+        lastingWork = lastingWork,
         actionInputs = controllerActionInputs,
         interactionInputs = controllerInteractionInputs
     )
@@ -570,6 +570,7 @@ internal fun buildThreadScreenInteractionUiAggregateBundle(
     inputs: ThreadScreenInteractionUiAggregateRuntimeInputs
 ): ThreadScreenInteractionUiAggregateBundle {
     return buildThreadScreenInteractionUiAggregateBundle(
+        lastingWork = inputs.lastingWork,
         mediaInputs = inputs.mediaInputs,
         controllerActionInputs = inputs.controllerActionInputs,
         controllerInteractionInputs = buildThreadScreenControllerInteractionInputs(
@@ -589,10 +590,11 @@ internal data class ThreadScreenOverlayStateBindings(
 )
 
 internal data class ThreadScreenInteractionUiWiringInputs(
+    val lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     val coroutineScope: CoroutineScope,
     val lazyListState: LazyListState,
     val drawerState: DrawerState,
-    val snackbarHostState: SnackbarHostState,
+    val notices: suspend (String) -> Unit,
     val onScrollToPostIndex: (Int) -> Unit,
     val overlayStateBindings: ThreadScreenOverlayStateBindings,
     val mediaPreviewState: () -> ThreadMediaPreviewState,
@@ -659,6 +661,7 @@ internal fun buildThreadScreenInteractionUiWiring(
     val overlayBindings = inputs.overlayStateBindings
     return buildThreadScreenInteractionUiAggregateBundle(
         ThreadScreenInteractionUiAggregateRuntimeInputs(
+            lastingWork = inputs.lastingWork,
             mediaInputs = ThreadScreenAggregateMediaInputs(
                 currentPreviewState = inputs.mediaPreviewState,
                 setPreviewState = inputs.setMediaPreviewState,
@@ -671,12 +674,13 @@ internal fun buildThreadScreenInteractionUiWiring(
                 actionDependencies = inputs.actionDependencies,
                 historyRefreshStateBindings = inputs.historyRefreshStateBindings,
                 onHistoryRefresh = inputs.onHistoryRefresh,
-                showHistoryRefreshMessage = inputs.snackbarHostState::showSnackbar,
+                showHistoryRefreshMessage = inputs.notices,
                 readAloudStateBindings = inputs.readAloudStateBindings,
                 readAloudCallbacks = inputs.readAloudCallbacks,
                 readAloudDependencies = inputs.readAloudDependencies
             ),
             controllerInteractionRuntimeInputs = ThreadScreenControllerInteractionRuntimeInputs(
+                lastingWork = inputs.lastingWork,
                 coroutineScope = inputs.coroutineScope,
                 lazyListState = inputs.lazyListState,
                 drawerState = inputs.drawerState,
@@ -716,7 +720,7 @@ internal fun buildThreadScreenInteractionUiWiring(
                 onStartRefresh = inputs.onStartRefresh,
                 onHandleThreadSaveRequest = inputs.onHandleThreadSaveRequest,
                 onShowMessage = inputs.onShowMessage,
-                showSnackbar = inputs.snackbarHostState::showSnackbar,
+                showSnackbar = inputs.notices,
                 onOpenExternalApp = inputs.onOpenExternalApp,
                 onTogglePrivacy = inputs.onTogglePrivacy
             ),

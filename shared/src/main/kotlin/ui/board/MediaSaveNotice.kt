@@ -25,9 +25,12 @@ private object SaveNoticePosition : PopupPositionProvider {
             (windowSize.height - popupContentSize.height).coerceAtLeast(0))
 }
 
-/** A non-focusable window stays above media dialogs without interrupting browsing. */
+/**
+ * One file was saved: always these words, so it is shown only for a message that carries the saved file
+ * (`ToshiakiSaveResultAction.Share`). A non-focusable window stays above media dialogs without interrupting browsing.
+ */
 @Composable
-internal fun MediaSaveNotice(message: String, show: Long, onDismiss: () -> Unit, onShare: (() -> Unit)? = null) {
+internal fun MediaSaveNotice(show: Long, onDismiss: () -> Unit, onShare: (() -> Unit)? = null) {
     val dismiss by rememberUpdatedState(onDismiss)
     // Keyed by the show, not the text: the same result saved again shows its full time.
     LaunchedEffect(show) { delay(5_000); dismiss() }

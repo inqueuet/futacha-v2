@@ -44,6 +44,25 @@ class CustomFontCancelledReplaceTest {
 
     private val legacyTtf = TOSHIAKI_CUSTOM_FONT_CANDIDATES.first()
 
+    /** A damaged file took the place of the font in use and was told as set, also under the same name. */
+    @Test
+    fun aFileThatIsNoWholeFontChangesNothing() = runBlocking {
+        assertTrue(isReadableFont(testFont()))
+        assertTrue(isReadableFont(testFont(signature = 0x4F54544F)), "OTTO")
+        val whole = testFont()
+        val damaged = (0 until whole.size).map { whole.copyOf(it) } + listOf(
+            testFont(tables = listOf("cmap", "head")), "<html>not found</html>".encodeToByteArray(), ByteArray(4096), byteArrayOf(0x50, 0x4B, 3, 4) + ByteArray(64),
+        )
+        for (name in listOf("old.ttf", "new.otf")) for (bytes in damaged) {
+            val fs = InMemoryFileSystem()
+            val names = Names(null)
+            setCompatCustomFont(names, fs, "old.ttf", whole)
+            assertFailsWith<IllegalArgumentException>("${bytes.size} bytes") { setCompatCustomFont(names, fs, name, bytes) }
+            assertEquals("old.ttf", names.name)
+            assertTrue(whole.contentEquals(loaded(fs, names)))
+        }
+    }
+
     @Test
     fun aChangeCancelledBeforeItIsNamedLeavesTheOldFont() = runBlocking {
         val base = InMemoryFileSystem()
@@ -57,7 +76,7 @@ class CustomFontCancelledReplaceTest {
             }
         }
         val names = Names("old.ttf") { naming.complete(Unit); awaitCancellation() }
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { setCompatCustomFont(names, fileSystem, "new.otf", byteArrayOf(2)) }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { setCompatCustomFont(names, fileSystem, "new.otf", byteArrayOf(2), readable = { true }) }
         naming.await()
         job.cancel()
         job.join()
@@ -72,7 +91,7 @@ class CustomFontCancelledReplaceTest {
         val fs = InMemoryFileSystem()
         fs.writeBytes(legacyTtf, byteArrayOf(1)).getOrThrow()
         val names = Names("old.ttf") { throw java.io.IOException("refused") }
-        assertFailsWith<java.io.IOException> { setCompatCustomFont(names, fs, "new.ttf", byteArrayOf(2)) }
+        assertFailsWith<java.io.IOException> { setCompatCustomFont(names, fs, "new.ttf", byteArrayOf(2), readable = { true }) }
         assertEquals("old.ttf", names.name)
         assertEquals(listOf<Byte>(1), loaded(fs, names)?.toList())
         assertFalse(fs.exists(customFontFileFor("new.ttf")!!))
@@ -88,11 +107,11 @@ class CustomFontCancelledReplaceTest {
                 if (refuse && path == legacyTtf) Result.failure(java.io.IOException("refused")) else base.delete(path)
         }
         val names = Names("old.ttf")
-        setCompatCustomFont(names, fileSystem, "new.otf", byteArrayOf(2))
+        setCompatCustomFont(names, fileSystem, "new.otf", byteArrayOf(2), readable = { true })
         assertTrue(base.exists(legacyTtf), "the old file is left behind")
         assertEquals(listOf<Byte>(2), loaded(base, names)?.toList(), "the name points to the new font")
         refuse = false
-        setCompatCustomFont(names, fileSystem, "third.ttf", byteArrayOf(3))
+        setCompatCustomFont(names, fileSystem, "third.ttf", byteArrayOf(3), readable = { true })
         assertEquals(listOf(customFontFileFor("third.ttf")!!.substringAfterLast('/')), base.listFiles(TOSHIAKI_CUSTOM_FONT_DIRECTORY).map { it.substringAfterLast('/') })
         assertEquals(listOf<Byte>(3), loaded(base, names)?.toList())
     }
@@ -102,8 +121,8 @@ class CustomFontCancelledReplaceTest {
     fun theSameNameChosenAgainReplacesItsFile() = runBlocking {
         val fs = InMemoryFileSystem()
         val names = Names(COMPAT_CUSTOM_FONT_NONE)
-        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(1))
-        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(9))
+        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(1), readable = { true })
+        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(9), readable = { true })
         assertEquals("a.ttf", names.name)
         assertEquals(listOf<Byte>(9), loaded(fs, names)?.toList())
         assertEquals(1, fs.listFiles(TOSHIAKI_CUSTOM_FONT_DIRECTORY).size)
@@ -114,7 +133,7 @@ class CustomFontCancelledReplaceTest {
     fun aResetWhoseNameFailsKeepsTheFont() = runBlocking {
         val fs = InMemoryFileSystem()
         val names = Names(COMPAT_CUSTOM_FONT_NONE)
-        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(1))
+        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(1), readable = { true })
         val refusing = Names("a.ttf") { throw java.io.IOException("refused") }
         assertFailsWith<java.io.IOException> { resetCompatCustomFont(refusing, fs) }
         assertEquals("a.ttf", refusing.name)
@@ -125,7 +144,7 @@ class CustomFontCancelledReplaceTest {
     fun aResetSavesTheNameThenRemovesTheFiles() = runBlocking {
         val fs = InMemoryFileSystem()
         val names = Names(COMPAT_CUSTOM_FONT_NONE)
-        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(1))
+        setCompatCustomFont(names, fs, "a.ttf", byteArrayOf(1), readable = { true })
         resetCompatCustomFont(names, fs)
         assertEquals(COMPAT_CUSTOM_FONT_NONE, names.name)
         assertEquals(emptyList(), fs.listFiles(TOSHIAKI_CUSTOM_FONT_DIRECTORY))

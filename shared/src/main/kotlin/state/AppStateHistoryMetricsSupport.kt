@@ -1,11 +1,14 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.OffMainOnly
+
 import com.valoser.futacha.shared.util.Logger
 import kotlin.time.Duration
 
 private const val HISTORY_JSON_LOG_BYTE_THRESHOLD = 512_000
 private const val HISTORY_LOG_ENTRY_THRESHOLD = 100
 
+@OffMainOnly
 internal fun historyJsonByteSize(value: String): Long {
     var byteCount = 0L
     var index = 0

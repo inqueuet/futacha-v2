@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsDisplayed
@@ -10,7 +11,6 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.hasContentDescriptionExactly
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -755,11 +755,12 @@ class FutaberModeInstrumentedTest {
         rule.onNodeWithTag("futaber-settings-done").performClick()
         rule.onAllNodesWithTag("futaber-catalog-item")[0].performClick()
         waitForTag("futaber-post")
-        rule.onAllNodesWithText("そうだね ", substring = true)[0].performClick()
+        // A thread read before opens where it was left: the first button drawn may be above the screen.
+        rule.onAllNodesWithText("そうだね ", substring = true)[0].performScrollTo().performClick()
         waitForTag("futaber-remote-notice")
         rule.onNodeWithTag("futaber-remote-notice").assertTextContains("そうだね", substring = true)
         rule.onNodeWithTag("futaber-remote-notice").performClick()
-        rule.onAllNodesWithText("NG")[0].performClick()
+        rule.onAllNodesWithText("NG")[0].performScrollTo().performClick()
         waitForTag("futaber-ng-input")
         capture("feedback-quick-ng")
     }
@@ -1931,7 +1932,7 @@ class FutaberModeInstrumentedTest {
                 clipboard.setPrimaryClip(android.content.ClipData.newPlainText("url", "https://example.com/a.png"))
             }
             // 貼り付けはクリップボードの更新がアプリに届いてから読む。
-            rule.waitForIdle(); Thread.sleep(500)
+            rule.letTimePass(500)
             rule.onNodeWithTag("futaber-post-paste").performScrollTo().performClick()
             waitForTag("futaber-post-error")
             assertTrue(rule.onAllNodesWithTag("futaber-post-attachment").fetchSemanticsNodes().isEmpty())
@@ -1949,7 +1950,7 @@ class FutaberModeInstrumentedTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 clipboard.setPrimaryClip(android.content.ClipData.newUri(app.contentResolver, "test image", uri))
             }
-            rule.waitForIdle(); Thread.sleep(500)
+            rule.letTimePass(500)
             rule.onNodeWithTag("futaber-post-paste").performScrollTo().performClick()
             waitForTag("futaber-post-attachment")
             capture("26-attachment")
@@ -1992,8 +1993,7 @@ class FutaberModeInstrumentedTest {
     }
 
     private fun capture(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(1_500) // 画像の読み込みとアニメーションの完了待ち
+        rule.letTimePass(1_500) // 画像の読み込みとアニメーションの完了待ち
         // アンインストール後も残るよう、shellの領域へ保存する。
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommand("screencap -p /data/local/tmp/futaber-$name.png")

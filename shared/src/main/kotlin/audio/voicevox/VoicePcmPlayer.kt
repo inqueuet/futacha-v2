@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPlayer {
+internal class AndroidVoicePcmPlayer(context: Context) : VoicePcmPlayer {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     private val track = MutableStateFlow<AudioTrack?>(null)
     private val lease = MutableStateFlow<AutoCloseable?>(null)
     private val prepareLock = Mutex()
@@ -78,9 +80,10 @@ internal class AndroidVoicePcmPlayer(private val context: Context) : VoicePcmPla
      * paused the track before it played, and the play then went on over the other sound: the check is made again after.
      */
     private fun startUnlessPaused(output: AudioTrack) {
-        if (paused.value) return
-        output.play()
-        if (paused.value) {
+        // Until the track is as asked: a resume that landed between the check and the pause left it paused for ever.
+        while (!paused.value) {
+            output.play()
+            if (!paused.value) return
             val _ = runCatching { output.pause() }
         }
     }

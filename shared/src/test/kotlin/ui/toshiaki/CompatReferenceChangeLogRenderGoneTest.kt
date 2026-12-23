@@ -37,11 +37,11 @@ class CompatReferenceChangeLogRenderGoneTest {
     }
 
     @Test fun aKilledRendererIsHandledAndTheViewIsRebuilt() {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val view = androidx.compose.ui.platform.LocalView.current
             root = view
             ToshiakiReferenceChangeLogView("<p>change log</p>", Modifier, onLinkClicked = {})
-        }
+        }}
         val first = assertNotNull(currentWebView())
         var handled = false
         compose.runOnUiThread { handled = first.webViewClient.onRenderProcessGone(first, null) }
@@ -52,10 +52,10 @@ class CompatReferenceChangeLogRenderGoneTest {
     }
 
     @Test fun aRendererKilledAgainAndAgainEndsWithoutAWebViewRatherThanRebuildingForEver() {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             root = androidx.compose.ui.platform.LocalView.current
             ToshiakiReferenceChangeLogView("<p>change log</p>", Modifier, onLinkClicked = {})
-        }
+        }}
         repeat(10) {
             val view = currentWebView() ?: return
             var handled = false

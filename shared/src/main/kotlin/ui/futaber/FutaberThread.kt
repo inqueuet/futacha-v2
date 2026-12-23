@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -29,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,13 +65,16 @@ import com.valoser.futacha.shared.audio.createTextSpeaker
 import com.valoser.futacha.shared.classic.ClassicImagePhash
 import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.PictureNgInput
+import com.valoser.futacha.shared.classic.WithheldFromAi
 import com.valoser.futacha.shared.classic.appliesToThreadImage
 import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
-import com.valoser.futacha.shared.ui.toshiaki.collectCompatImagePhashHiddenPostNos
+import com.valoser.futacha.shared.ui.toshiaki.judgeCompatPictures
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repo.BoardRepository
+import com.valoser.futacha.shared.ui.SameInstance
 import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.ui.board.thread.PosterIdLabel
@@ -187,6 +191,7 @@ internal fun FutaberThreadScreen(
     /** L-B7 (S22・F03): the page the catalog loaded before opening, and whether a tab opened it; null fetches as before. */
     handoff: FutaberThreadHandoff? = null
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val colors = LocalFutaberColors.current
     val threadLoad = remember(board.id, ref.threadId) { FutaberThreadLoadState() }
     var load by threadLoad.loadState
@@ -227,24 +232,18 @@ internal fun FutaberThreadScreen(
     // S22: the page loaded before opening stands for the first fetch only; F03: 「新着 N」 after a refresh / a tab's opening.
     val prefetched = remember(board.id, ref.threadId) { arrayOf(handoff?.content) }
     val newCount = remember(board.id, ref.threadId) { FutaberNewCountNotice(ref.seenCount.takeIf { handoff?.fromTab == true }) }
-    FutaberThreadLoadEffect(
-        archiveHttpClient = archiveHttpClient,
-        threadLoad = threadLoad,
-        archiveSearchJson = archiveSearchJson,
-        autoSaver = autoSaver,
-        board = board,
-        loadOfflineCopy = loadOfflineCopy,
-        newCount = newCount,
-        nextReloadAutomatic = nextReloadAutomatic,
-        offlineNotice = offlineNotice,
-        onConfirmedGone = onConfirmedGone,
-        onLivePageConfirmed = onLivePageConfirmed,
-        onPageLoaded = onPageLoaded,
-        prefetched = prefetched,
-        ref = ref,
-        refreshSignal = refreshSignal,
-        repository = repository,
+    val pageListeners by rememberUpdatedState(
+        FutaberPageListeners(onPageLoaded, onLivePageConfirmed, onConfirmedGone, loadOfflineCopy, offlineNotice)
     )
+    val pages = remember(threadLoad, board, repository, archiveHttpClient) {
+        FutaberThreadPages(threadLoad, board, ref, repository, archiveHttpClient, archiveSearchJson, autoSaver, newCount) { pageListeners }
+    }
+    val latestPages by rememberUpdatedState(pages)
+    LaunchedEffect(board.id, board.url, ref.threadId, refreshTick, refreshSignal) {
+        val handed = prefetched[0].also { prefetched[0] = null }
+        val automatic = nextReloadAutomatic[0].also { nextReloadAutomatic[0] = false }
+        latestPages.refresh(handed, automatic)
+    }
     FutaberThreadAutoSaveEffect(
         autoSave, autoSaver, board, ref, load.page,
         showingCopy = offlineNotice != null || archiveNotice != null || offlineCopyNotice != null
@@ -261,7 +260,7 @@ internal fun FutaberThreadScreen(
     val speechRuntime = com.valoser.futacha.shared.audio.LocalSpeechRuntime.current
     val platformContext = LocalPlatformContext.current
     val liveSpeechSettings = rememberUpdatedState(com.valoser.futacha.shared.audio.speechSettingsFromPreferences(
-        (mediaServices?.store?.preferences ?: kotlinx.coroutines.flow.flowOf(emptyMap<String, String>())).collectAsState(emptyMap()).value))
+        (mediaServices?.store?.preferences ?: kotlinx.coroutines.flow.flowOf(emptyMap<String, String>())).collectAsStateWithLifecycle(emptyMap()).value))
     // C24: the quoted lines are read at this pitch (null while the engine is not the system voice, which alone has a pitch).
     val liveQuotePitch = rememberUpdatedState(LocalFutaberDisplaySettings.current.quotePitchTenths / 10f)
     val reader = remember(board.id, ref.threadId) {
@@ -306,7 +305,9 @@ internal fun FutaberThreadScreen(
         if (!isRemoteBusy(sentFrom)) {
             setRemoteBusy(sentFrom, true)
             remoteNotice = "処理中です…"
-            (appTasks?.scope ?: scope).launch {
+            // The thread's busy mark goes however the work ends (it was cleared only at the end, which a failure or a
+            // cancel skipped, and the thread's actions stayed refused).
+            (appTasks?.scope ?: compositionLastingWork).asScope.launchAlwaysCleaning(cleanUp = { setRemoteBusy(sentFrom, false) }) {
                 var reportResult: String? = null
                 val result = performThreadAction {
                     requireWritableThreadBoard(board.url)
@@ -333,7 +334,6 @@ internal fun FutaberThreadScreen(
                     is ThreadActionRunResult.Success -> reportResult ?: futaberRemoteSuccessMessage(action, imageOnly)
                     is ThreadActionRunResult.Failure -> buildThreadActionFailureMessage(futaberRemoteFailurePrefix(action, imageOnly), result.error)
                 }
-                setRemoteBusy(sentFrom, false)
                 deliverThreadResult(sentFrom, message,
                     reload = result is ThreadActionRunResult.Success && action != FutaberRemoteAction.Report)
             }
@@ -380,8 +380,9 @@ internal fun FutaberThreadScreen(
     val phashRules = remember(ngRules, tabKeyForNg, boardKeyForNg) {
         ngRules.filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(boardKeyForNg, tabKeyForNg) }
     }
-    val sharedPreferencesState = (mediaServices?.store?.preferences ?: kotlinx.coroutines.flow.flowOf(emptyMap<String, String>()))
-        .collectAsState(emptyMap<String, String>())
+    val sharedPreferencesFlow = mediaServices?.store?.preferences
+    val sharedPreferencesState = remember(sharedPreferencesFlow) { sharedPreferencesFlow ?: kotlinx.coroutines.flow.flowOf(emptyMap<String, String>()) }
+        .collectAsStateWithLifecycle(emptyMap<String, String>())
     val sharedPreferences by sharedPreferencesState
     val markedPostNos = remember(sharedPreferences[com.valoser.futacha.shared.classic.MANUAL_POST_MARKS_KEY], board, ref.threadId) {
         com.valoser.futacha.shared.classic.decodeManualPostMarks(sharedPreferences[com.valoser.futacha.shared.classic.MANUAL_POST_MARKS_KEY])
@@ -404,23 +405,22 @@ internal fun FutaberThreadScreen(
     }
     // Saving / sharing a post's picture from its long-press menu (the image menu extension), the way the viewer does it.
     val imageSaver = rememberFutaberThreadImageSaver(
-        display.extImageMenu, mediaServices, sharedPreferences, boardKeyForNg, ref.threadId
+        display.extImageMenu, mediaServices, sharedPreferences, boardKeyForNg, ref.threadId,
+        onHandedOver = { if (remoteNotice == futaberMediaSaveStartedNotice(sharing = true)) remoteNotice = null }
     ) { remoteNotice = it }
     val phashThreshold = sharedPreferences[futaberImageNgThresholdKey]?.toIntOrNull() ?: ClassicImagePhash.DEFAULT_THRESHOLD
-    var phashHidden by threadView.phashHiddenState
-    LaunchedEffect(load.page, phashRules, phashThreshold, mediaServices) {
-        val page = load.page
-        if (page == null || phashRules.isEmpty() || mediaServices == null) {
-            phashHidden = emptySet()
-            return@LaunchedEffect
+    val pictureNg = threadView.pictureNg
+    val phashHidden = pictureNg.hidden
+    val judgePictures by rememberUpdatedState {
+        pictureNg.judge(scope, load.page.takeIf { mediaServices != null }, phashRules, phashThreshold) { page, onUpdate ->
+            // Building the snapshot walks every post, so it is not done on the main thread.
+            val snapshotPosts = withContext(AppDispatchers.parsing) { page.toCompatThreadSnapshot(tabKeyForNg, 0).posts }
+            judgeCompatPictures(
+                mediaServices?.httpClient, mediaServices?.store, snapshotPosts, phashRules, phashThreshold, madeFrom = page.posts, onUpdate = onUpdate
+            )
         }
-        // Building the snapshot walks every post, so it is not done on the main thread.
-        val snapshotPosts = withContext(AppDispatchers.parsing) { page.toCompatThreadSnapshot(tabKeyForNg, 0).posts }
-        collectCompatImagePhashHiddenPostNos(
-            mediaServices.httpClient, mediaServices.store, snapshotPosts,
-            phashRules, phashThreshold
-        ) { phashHidden = it }
     }
+    LaunchedEffect(load.page, phashRules, phashThreshold, mediaServices) { val _ = judgePictures() }
     // The word / header / rule part is worked out apart from the picture hashes, which arrive one batch after another:
     // a new batch of hashes must not match every post against every NG word again. It is also worked out off the main
     // thread (a long NG list over a long thread takes seconds): what the last result hid stays hidden meanwhile, the
@@ -434,8 +434,10 @@ internal fun FutaberThreadScreen(
         futaberNgPrepare(ngWords, ngHeaders, ngRules, tabKeyForNg, boardKeyForNg, sharedNgMatcher)
     }
     var ngSnapshot by threadView.ngSnapshotState
-    val ngQuick = remember(posts, ngPrepared) { futaberNgQuick(ngSnapshot, posts, ngPrepared) }
-    LaunchedEffect(posts, ngPrepared) {
+    // The list itself, as the check below: an equal list of a refresh is another one, and must be looked at to be ready.
+    val postsKey = SameInstance(posts)
+    val ngQuick = remember(postsKey, ngPrepared) { futaberNgQuick(ngSnapshot, posts, ngPrepared) }
+    LaunchedEffect(postsKey, ngPrepared) {
         val hiddenNow = if (ngQuick.complete) ngQuick.hidden else {
             val context = currentCoroutineContext()
             val previous = ngSnapshot
@@ -452,9 +454,7 @@ internal fun FutaberThreadScreen(
     val threadAi = rememberFutaberThreadAiHolder(board.id, ref.threadId)
     val hidden = remember(ngBaseHidden, phashHidden, threadAi.hidden, display.extNgChain, replyIndex) {
         // F-B3 E12: with the chain on, whoever replies to a hidden post is hidden too.
-        futaberHiddenWithAi(ngBaseHidden, phashHidden, threadAi.hidden).let { base ->
-            if (display.extNgChain) futaberNgChain(base, replyIndex) else base
-        }
+        futaberHiddenPosts(ngBaseHidden, phashHidden, threadAi.hidden, display.extNgChain) { replyIndex }
     }
     val activeHidden = if (ngDisabled) emptySet() else hidden
     val visibleReplyIndex = remember(replyIndex, activeHidden) {
@@ -463,7 +463,7 @@ internal fun FutaberThreadScreen(
         }
     }
     com.valoser.futacha.shared.ui.board.thread.ThreadStatusObservationEffect(
-        stateStore, board.id, ref.threadId, load.page, liveConfirmed && offlineNotice == null,
+        stateStore, board.id, board.url, ref.threadId, load.page, liveConfirmed && offlineNotice == null,
         gone = confirmedGone && offlineNotice == null
     )
     com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryEffect(
@@ -489,7 +489,7 @@ internal fun FutaberThreadScreen(
     // Each post's text for the search, worked out once off the main thread (when the search menu opens, or a search or
     // the "URLを含むレス" extract is on) and kept while the thread only grows.
     val wantPostTexts = menuOpen || filter.query.isNotBlank() || filter.extract == FutaberExtract.Url
-    val postTexts by produceState<FutaberPostTexts?>(null, posts, wantPostTexts) {
+    val postTexts by produceState<FutaberPostTexts?>(null, postsKey, wantPostTexts) {
         if (!wantPostTexts || posts.isEmpty()) return@produceState
         val previous = value
         if (previous != null && previous.posts === posts) return@produceState
@@ -513,18 +513,37 @@ internal fun FutaberThreadScreen(
         }
     }
     val latestRows by rememberUpdatedState(rows)
+    // What the reading aloud may say: asked post by post, right before each is spoken.
+    val hidingNow by rememberUpdatedState {
+        FutaberHidingNow(ngDisabled, ngPrepared, pictureNg.verdicts, phashRules.takeIf { mediaServices != null }.orEmpty(), phashThreshold,
+            threadAi.hidden, display.extNgChain, hideDeletedRows)
+    }
+    val shownPosts = remember(threadLoad) { FutaberShownPosts(page = { threadLoad.load.page }, hiding = { hidingNow() }) }
+    val shownNow: suspend (String) -> Post? = shownPosts::shownNow
+    val loadNewPosts: suspend () -> List<Post>? = {
+        latestPages.postsForReading()?.also { if (!ngDisabled) futaberAwaitJudged { judgePictures() } }
+    }
     // Play from the media session with nothing paused starts as 読み上げを開始 does (from the first visible post).
     FutaberReadAloudMediaControlEffect(reader, ref.title, board.name, com.valoser.futacha.shared.audio.readAloudThreadUrl(board.url, ref.threadId)) {
         if (!reader.isReading && latestRows.isNotEmpty()) {
-            futaberStartReadAloudFollowing(reader, latestRows, listState.firstVisibleItemIndex, { latestRows }) {
+            futaberStartReadAloudFollowing(reader, latestRows, listState.firstVisibleItemIndex, { latestRows }, shownNow) {
                 listState.animateScrollToItem(it)
             }
         }
     }
-    FutaberThreadAi(threadAi, stateStore, load.page, tabKeyForNg, ref.title, selfPostIds, listState, rows)
-    val liveNgPrepared by rememberUpdatedState(ngPrepared)
-    val liveNgDisabled by rememberUpdatedState(ngDisabled)
-    val livePhashRules by rememberUpdatedState(phashRules)
+    // What the summary may read: the posts NG, look-alike pictures and the switch for deleted rows leave. Not the AI's own
+    // hiding: it changes with every batch, and each change would make the summary again.
+    val hiddenByRules = remember(postsKey, ngBaseHidden, ngCurrent, ngQuick, ngDisabled, phashHidden, display.extNgChain, replyIndex, hideDeletedRows) {
+        if (!ngDisabled && ngCurrent == null && !ngQuick.complete) null else {
+            val chained = if (ngDisabled) emptySet() else futaberHiddenPosts(ngBaseHidden, phashHidden, emptySet(), display.extNgChain) { replyIndex }
+            if (hideDeletedRows) chained + posts.filter { it.isDeleted || it.isIsolated }.map { it.id } else chained
+        }
+    }
+    val outgoingPictures = PictureNgInput(posts, if (ngDisabled || mediaServices == null) emptyList() else phashRules, phashThreshold)
+    val withheld = remember(hiddenByRules, pictureNg.verdicts, outgoingPictures, display.extNgChain) {
+        WithheldFromAi.of(hiddenByRules, pictureNg.verdicts, outgoingPictures, display.extNgChain)
+    }
+    FutaberThreadAi(threadAi, stateStore, load.page, tabKeyForNg, ref.title, selfPostIds, listState, rows, withheld)
     // Back to where reading stopped, once per opened thread, after its first page arrives.
     var restored by threadView.restoredState
     val postsReady = posts.isNotEmpty() && !ngWaiting
@@ -532,7 +551,7 @@ internal fun FutaberThreadScreen(
         if (!postsReady || restored) return@LaunchedEffect
         // F-B3 E14: with "open at the top" on, only a tab switch brings the reading position back.
         if (!display.extOpenAtTop || ref.keepPosition) futaberRestoreRowPosition(posts, latestRows, ref)
-            ?.let { listState.scrollToItem(it, ref.resumeOffset) }
+            ?.let { com.valoser.futacha.shared.util.scrollUnlessHeld { listState.scrollToItem(it, ref.resumeOffset) } }
         restored = true
     }
     com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpEffect(
@@ -566,23 +585,37 @@ internal fun FutaberThreadScreen(
     // Taken now, not at dispose time: by then the callback and the state already belong to the next thread.
     DisposableEffect(board.id, ref.threadId) {
         val holder = pendingSave
+        // The thread's own callback is meant: the newest one would save this thread's place as the next thread's.
+        @Suppress("StaleCaptureInEffect")
         val save = onScrollSettled
         onDispose { holder.take()?.let { save(it.ordinal, it.offset, it.postId, it.total) } }
     }
     // Posts that arrived since the previous visit; the baseline is what the history said on opening.
     val firstNewOrdinal = remember(posts.size, ref.seenCount) { futaberFirstNewIndex(ref.seenCount, posts.size) }
     // Scrolling to a post number waits until any narrowing is cleared, then lands on the next listed row.
-    LaunchedEffect(pendingScrollOrdinal, rows, filter) {
+    // The rows follow appliedFilter, whose typed words come a little after filter's.
+    LaunchedEffect(pendingScrollOrdinal, rows, filter, appliedFilter) {
         val target = pendingScrollOrdinal ?: return@LaunchedEffect
-        if (filter.isActive) return@LaunchedEffect
-        futaberRowPositionAtOrAfter(rows, target)?.let { listState.animateScrollToItem(it) }
+        if (filter.isActive || appliedFilter.isActive) return@LaunchedEffect
+        futaberRowPositionAtOrAfter(rows, target)?.let { com.valoser.futacha.shared.util.scrollUnlessHeld { listState.animateScrollToItem(it) } }
         pendingScrollOrdinal = null
+    }
+    // A post chosen in マーク一覧, waiting the same way: read at once, the rows were still the narrowed ones, and the
+    // place of the post among them was another post's in the whole thread, or none ("hidden by NG").
+    var pendingMarkedPost by remember(board.id, ref.threadId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingMarkedPost, rows, filter, appliedFilter) {
+        val no = pendingMarkedPost ?: return@LaunchedEffect
+        if (filter.isActive || appliedFilter.isActive) return@LaunchedEffect
+        val at = futaberRowPositionOfPost(rows, no)
+        if (at == null) remoteNotice = "NG設定で、このレスは非表示です"
+        else com.valoser.futacha.shared.util.scrollUnlessHeld { listState.animateScrollToItem(at) }
+        pendingMarkedPost = null
     }
     FutaberThreadAiCommands(
         link = ai, boardId = board.id, threadId = ref.threadId, ready = restored,
         // A load that ended with no post (and no error) fails the command at once instead of after 90 s (audit L20).
         failed = !load.isLoading && posts.isEmpty() && (load.errorMessage != null || load.page != null),
-        listState = listState, reader = reader, rows = rows, query = appliedFilter.query, searchHit = searchHit,
+        listState = listState, reader = reader, rows = rows, shownNow = shownNow, query = appliedFilter.query, searchHit = searchHit,
         onSearchHit = { searchHit = it }, onSearch = { filter = filter.copy(query = it) }, onOpenMenu = { menuOpen = true },
         onOpenGallery = { (mediaServices != null && mediaPostCount > 0).also { if (it) mediaOpen = true } },
         onRefresh = { refreshTick += 1 },
@@ -642,11 +675,7 @@ internal fun FutaberThreadScreen(
                 actionPost = null
                 markTarget = null
                 filter = FutaberViewFilter()
-                scope.launch {
-                    kotlinx.coroutines.yield()
-                    futaberRowPositionOfPost(latestRows, no)?.let { listState.animateScrollToItem(it) }
-                        ?: run { remoteNotice = "NG設定で、このレスは非表示です" }
-                }
+                pendingMarkedPost = no
             })
     }
     // The screen, and over it the sheets (M47: they cover the tab strip and the bottom bar too).
@@ -737,9 +766,8 @@ internal fun FutaberThreadScreen(
         launchImageEditor = launchImageEditor,
         launchVideoEditor = launchVideoEditor,
         listState = listState,
-        liveNgDisabledRef = StateRef({ liveNgDisabled }),
-        liveNgPreparedRef = StateRef({ liveNgPrepared }),
-        livePhashRulesRef = StateRef({ livePhashRules }),
+        loadNewPosts = loadNewPosts,
+        shownNow = shownNow,
         markContext = markContext,
         mediaServices = mediaServices,
         mhtLibrary = mhtLibrary,
@@ -752,14 +780,12 @@ internal fun FutaberThreadScreen(
         onOpenCacheSearch = onOpenCacheSearch,
         onOpenNgSettings = onOpenNgSettings,
         onOpenPost = onOpenPost,
-        onPageLoaded = onPageLoaded,
         onToggleFavorite = onToggleFavorite,
         onToggleTab = onToggleTab,
         onVolumeKeyThread = onVolumeKeyThread,
         onWritePreference = onWritePreference,
         openInBrowser = openInBrowser,
         openQuote = openQuote,
-        phashThreshold = phashThreshold,
         postDetailOps = postDetailOps,
         postTextsRef = StateRef({ postTexts }),
         posts = posts,
@@ -774,7 +800,6 @@ internal fun FutaberThreadScreen(
         sharedFeatures = sharedFeatures,
         sharedPreferencesRef = StateRef({ sharedPreferences }),
         sheets = sheets,
-        tabKeyForNg = tabKeyForNg,
         threadScreenShownRef = StateRef({ threadScreenShown }, { threadScreenShown = it }),
         urlSchemeOpener = urlSchemeOpener,
         visibleReplyIndex = visibleReplyIndex,

@@ -60,7 +60,7 @@ class WatchSnapshotBuilderTest {
             threadId = "100",
             boardId = "b",
             boardName = "古い板名",
-            boardUrl = "https://old.example/b/",
+            boardUrl = "http://may.2chan.net/b/futaba.php",
             title = "本文",
             replyCount = 1
         )
@@ -418,6 +418,26 @@ class WatchSnapshotBuilderTest {
         assertEquals(1, newReplies(read.copy(replyCount = 11)))
         // Nothing read on the phone: counted from what the watch took, as before.
         assertEquals(2, newReplies(read.copy(lastViewedSnapshot = null)))
+    }
+
+    /**
+     * What was read on the phone goes on its own (held at the replies there are, 0 when none were), apart from what the
+     * watch received; the counts an older watch reads stay as they were (the larger of the two).
+     */
+    @Test
+    fun whatThePhoneReadGoesApartFromWhatTheWatchReceived() {
+        for (replies in 0..12) for (read in listOf<Int?>(null, 0, 3, 8, 12, 20)) for (acked in listOf<Int?>(null, 0, 5, 12)) {
+            val entry = history(threadId = "300", boardId = "b", title = "t", replyCount = replies, lastVisited = 5_000L)
+                .copy(lastViewedSnapshot = read?.let { com.valoser.futacha.shared.model.ThreadViewedSnapshot(it, "$it", 5_000L) })
+            val sent = WatchSnapshotBuilder(nowMillis = { 6_000L }).build(
+                boards = listOf(board(id = "b")), history = listOf(entry), watchWords = emptyList(),
+                previousReplyCounts = acked?.let { mapOf(entry.toWatchThreadKey() to it) }.orEmpty()
+            ).threads.single()
+            val readOnPhone = read?.coerceIn(0, replies)
+            val where = "replies $replies, read $read, received $acked"
+            assertEquals(readOnPhone ?: 0, sent.phoneReadCount, where)
+            assertEquals(acked?.let { maxOf(it, readOnPhone ?: 0) }, sent.previousReplyCount, where)
+        }
     }
 
     private fun history(

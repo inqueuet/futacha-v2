@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.Image
@@ -174,10 +175,10 @@ internal fun ToshiakiNavigationDrawer(
     onTabFavoriteToggle: (ClassicTab) -> Unit,
     onTabsClosed: (Set<String>) -> Unit,
     onCheckDeadTabs: suspend (Boolean) -> Set<String>,
-    onHistoryDeleted: (ClassicHistoryEntry) -> Unit,
+    onHistoryDeleted: (ClassicHistoryEntry) -> ToshiakiRowRemoval,
     onHistoryCleared: () -> Unit,
     onExternalWatcherSelected: (ToshiakiExternalWatcherEntry) -> Unit,
-    onExternalWatcherDelete: (ToshiakiExternalWatcherEntry) -> Unit,
+    onExternalWatcherDelete: (ToshiakiExternalWatcherEntry) -> ToshiakiRowRemoval,
     onExternalWatcherDeleteAll: () -> Unit,
     onOpenExternalWatcherManager: () -> Unit,
     onRefreshExternalWatcher: () -> Unit,
@@ -268,11 +269,11 @@ internal fun ToshiakiNavigationDrawer(
                     LazyColumn(modifier = Modifier.weight(1f)) {
                         when (page) {
                             ClassicDrawerPage.TABS -> {
-                                items(displayedTabs, key = { it.key }) { tab ->
+                                uniqueItems(displayedTabs, key = { it.key }) { tab ->
                                     ToshiakiDismissibleDrawerRow(
                                         itemKey = tab.key,
                                         enabled = !isTabProtected(tab.key),
-                                        onDismissed = { onTabsClosed(setOf(tab.key)) },
+                                        onDismissed = ToshiakiRowRemoval.done { onTabsClosed(setOf(tab.key)) },
                                         allowRightSwipeOnly = true
                                     ) {
                                         ToshiakiThreadMetadataRow(
@@ -287,10 +288,10 @@ internal fun ToshiakiNavigationDrawer(
                             }
                             ClassicDrawerPage.HISTORY -> {
                                 historyToolsView?.let { view -> toshiakiHistoryToolsHeaderItems(view) { historyTools.settings = com.valoser.futacha.shared.ui.board.HistoryViewSettings.Default } }
-                                items((historyToolsView?.entries ?: uniqueHistories).take(100), key = { it.canonicalUrl }) { entry ->
+                                uniqueItems((historyToolsView?.entries ?: uniqueHistories).take(100), key = { it.canonicalUrl }) { entry ->
                                     ToshiakiDismissibleDrawerRow(
                                         itemKey = entry.canonicalUrl,
-                                        onDismissed = { onHistoryDeleted(entry) },
+                                        onDismissed = onHistoryDeleted(entry),
                                         allowRightSwipeOnly = true
                                     ) {
                                         ToshiakiHistoryMetadataRow(
@@ -328,7 +329,7 @@ internal fun ToshiakiNavigationDrawer(
                                 ) { index, entry ->
                                     ToshiakiDismissibleDrawerRow(
                                         itemKey = "external-watcher-${entry.key}-${entry.threadUrl}:$index",
-                                        onDismissed = { onExternalWatcherDelete(entry) },
+                                        onDismissed = onExternalWatcherDelete(entry),
                                         allowRightSwipeOnly = true
                                     ) {
                                         ToshiakiExternalWatcherMetadataRow(
@@ -486,7 +487,8 @@ internal fun ToshiakiNavigationDrawer(
             choices = toshiakiHistoryContextChoices(historyTools != null, historyTools?.refreshAvailable == true),
             onChoice = { choice ->
                 when (choice) {
-                    TOSHIAKI_HISTORY_CHOICE_DELETE -> onHistoryDeleted(selected)
+                    // No row to put back from the menu: the delete's failure is told by its own notice.
+                    TOSHIAKI_HISTORY_CHOICE_DELETE -> { val _ = onHistoryDeleted(selected).start() }
                     TOSHIAKI_HISTORY_CHOICE_FILTER -> historyTools?.openFilter()
                     TOSHIAKI_HISTORY_CHOICE_ARCHIVE -> historyTools?.openArchive()
                     TOSHIAKI_HISTORY_CHOICE_REFRESH -> historyTools?.let { tools ->
@@ -525,7 +527,8 @@ internal fun ToshiakiNavigationDrawer(
             choices = listOf("削除する", "全て削除する", "巡回管理"),
             onChoice = { choice ->
                 when (choice) {
-                    "削除する" -> onExternalWatcherDelete(selected)
+                    // No row to put back from the menu: the delete's failure is told by its own notice.
+                    "削除する" -> { val _ = onExternalWatcherDelete(selected).start() }
                     "全て削除する" -> onExternalWatcherDeleteAll()
                     "巡回管理" -> onOpenExternalWatcherManager()
                 }
@@ -594,6 +597,7 @@ private fun ToshiakiExternalWatcherMetadataRow(
  * screen goes away (audit 2026-11-11 P2-M1: per tab it re-read and converted the whole history and wrote once per tab,
  * and leaving the screen stopped it half way).
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun deleteCompatHistoryRowsAtOnce(
     modernStore: com.valoser.futacha.shared.state.AppStateStore?,
     compatibilityStore: ClassicStore,
@@ -605,7 +609,7 @@ internal suspend fun deleteCompatHistoryRowsAtOnce(
     withContext(NonCancellable) {
         val wanted = entries.map { it.canonicalUrl }.toSet()
         val found: Map<String, List<com.valoser.futacha.shared.model.ThreadHistoryEntry>> =
-            modernStore?.history?.first()?.let { history ->
+            modernStore?.readHistory()?.let { history ->
                 withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
                     history.mapNotNull { row -> row.toCompatHistoryEntry()?.canonicalUrl?.takeIf { it in wanted }?.let { it to row } }
                         .groupBy({ it.first }, { it.second })
@@ -619,17 +623,33 @@ internal suspend fun deleteCompatHistoryRowsAtOnce(
             if (modernStore != null && rows.isNotEmpty()) modern += rows else sharedOnly += entry.canonicalUrl
         }
         if (modernStore != null && modern.isNotEmpty()) {
-            dismissHistoryEntries(
+            val deleted = dismissHistoryEntries(
                 stateStore = modernStore,
                 autoSavedThreadRepository = autoSavedThreadRepository,
                 importedHistoryRepository = importedHistoryRepository,
                 compatibilityStore = compatibilityStore,
                 entries = modern.distinct(),
-                onAutoSavedThreadDeleteFailure = { failure ->
-                    Logger.e("CompatibilityApp", "History payload deletion failed", failure)
-                }
             )
+            if (sharedOnly.isNotEmpty()) compatibilityStore.deleteHistories(sharedOnly)
+            deleted.toldWhenNotDone()
+            return@withContext
         }
         if (sharedOnly.isNotEmpty()) compatibilityStore.deleteHistories(sharedOnly)
+    }
+}
+
+/**
+ * としあき(仮)'s store work tells a failure by its message: a deletion that wrote nothing, or left saved copies, is
+ * thrown as one (it was only logged, and the person could not tell that a restorable copy stayed).
+ */
+internal fun com.valoser.futacha.shared.ui.HistoryDeletion.toldWhenNotDone() {
+    when (this) {
+        com.valoser.futacha.shared.ui.HistoryDeletion.Done -> Unit
+        com.valoser.futacha.shared.ui.HistoryDeletion.NotWritten ->
+            throw java.io.IOException(com.valoser.futacha.shared.ui.HISTORY_DELETION_NOT_WRITTEN_MESSAGE)
+        is com.valoser.futacha.shared.ui.HistoryDeletion.SavedCopiesLeft -> {
+            failures.forEach { Logger.e("CompatibilityApp", "History payload deletion failed", it) }
+            throw java.io.IOException(com.valoser.futacha.shared.ui.HISTORY_DELETION_COPIES_LEFT_MESSAGE, failures.first())
+        }
     }
 }

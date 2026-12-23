@@ -62,6 +62,32 @@ class AppLockPasswordSupportTest {
         assertFalse(verifyAppLockPassword("1234", "sha256-v1::${storedLegacyHash.substringAfterLast(':')}"))
         assertFalse(verifyAppLockPassword("1234", storedLegacyHash.dropLast(1) + "e"))
     }
+
+    /**
+     * Every damage of either stored form is a lock that asks for the device's screen lock: never "no lock", never a value
+     * that says it is set and matches no password.
+     */
+    @Test
+    fun noDamagedValueReadsAsNoLockOrAsAPasswordThatNeverMatches() {
+        val pbkdf2 = "pbkdf2-v1:100000:0123456789abcdef0123456789abcdef:126078ca03ba9a1bc3c652c8bcdc6c0b551669b2e35d4ce7811549755559d7b9"
+        val digest = storedLegacyHash.substringAfterLast(':')
+        val damaged = listOf(storedLegacyHash, pbkdf2).flatMap { whole ->
+            (1 until whole.length).map(whole::take) + (1 until whole.length).map(whole::drop) +
+                whole.indices.map { whole.replaceRange(it, it + 1, "\u0000") } + whole.indices.map { whole.removeRange(it, it + 1) } +
+                listOf("$whole:extra", whole.uppercase(), "$whole$whole")
+        } + listOf("sha256-v1::$digest", "sha256-v1:${"s".repeat(65)}:$digest", "sha256-v2:salt:$digest", "argon2-v1:a:b", "x".repeat(129), "x")
+        for (value in damaged) {
+            // The legacy salt is free text, so a changed salt still reads as set; whatever reads as set is whole.
+            when (val read = readStoredAppLock(value)) {
+                StoredAppLock.NotSet -> kotlin.test.fail("read as no lock: $value")
+                is StoredAppLock.Set -> assertTrue(Regex("sha256-v1:[^:]{1,64}:$digest").matches(read.value), "set, but not whole: $value")
+                StoredAppLock.Unreadable -> assertEquals(APP_LOCK_DEVICE_CREDENTIAL_MARKER, effectiveAppLockValue(value), value)
+            }
+        }
+        for (none in listOf(null, "", "  ", "\n")) assertEquals(null, effectiveAppLockValue(none))
+        for (kept in listOf(storedLegacyHash, pbkdf2, APP_LOCK_DEVICE_CREDENTIAL_MARKER)) assertEquals(kept, effectiveAppLockValue(kept))
+    }
+
     @Test
     fun buildsStableSaltedHash() {
         assertEquals(

@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
@@ -28,7 +31,7 @@ internal fun ftutterThreadTitle(storedTitle: String?, firstPost: Post?): String 
 /** 本文の行を改行なしでつなげた物（制御文字は除く）。空なら null。 */
 internal fun ftutterJoinedBody(post: Post?): String? {
     val html = post?.messageHtml ?: return null
-    val text = HtmlEntityDecoder.decode(stripHtmlTagsLinear(replaceHtmlBreakTags(html)))
+    val text = HtmlEntityDecoder.decode(stripHtmlTagsLinear(replaceHtmlBreakTags(postBodyHtmlFor(html, PostTextUse.LEAVES_THE_SCREEN))))
     val joined = text.lineSequence()
         .map { line -> line.filterNot { it.category == CharCategory.CONTROL || it.category == CharCategory.FORMAT }.trim() }
         .filter(String::isNotEmpty)
@@ -132,7 +135,7 @@ internal fun ftutterHeaderFileName(post: com.valoser.futacha.shared.model.Post):
 }
 
 // Made once (audit C6: every row built these again).
-private val FTUTTER_ANCHOR_HREF = Regex("""<a\p{IsWhite_Space}[^>]*href\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?([^"'\p{IsWhite_Space}>]+)""", RegexOption.IGNORE_CASE)
-private val FTUTTER_RED_FONT = Regex("""<font[^>]*color\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?(#?ff0000|#?f00|red|#?cc0000|#?e00|#?dd0000)["'\p{IsWhite_Space}>]""", RegexOption.IGNORE_CASE)
-private val FTUTTER_GREEN_FONT = Regex("""<font[^>]*color\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?#?789922["'\p{IsWhite_Space}>]""", RegexOption.IGNORE_CASE)
-private val FTUTTER_BR_TAG = Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE)
+private val FTUTTER_ANCHOR_HREF = Regex("""<a[${REGEX_SPACE}][^>]*href[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?([^"'${REGEX_SPACE}>]+)""", RegexOption.IGNORE_CASE)
+private val FTUTTER_RED_FONT = Regex("""<font[^>]*color[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?(#?ff0000|#?f00|red|#?cc0000|#?e00|#?dd0000)["'${REGEX_SPACE}>]""", RegexOption.IGNORE_CASE)
+private val FTUTTER_GREEN_FONT = Regex("""<font[^>]*color[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?#?789922["'${REGEX_SPACE}>]""", RegexOption.IGNORE_CASE)
+private val FTUTTER_BR_TAG = Regex("<br[${REGEX_SPACE}]*/?>", RegexOption.IGNORE_CASE)

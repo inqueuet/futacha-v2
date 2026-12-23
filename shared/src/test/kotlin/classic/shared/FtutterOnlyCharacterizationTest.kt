@@ -97,7 +97,7 @@ class FtutterOnlyCharacterizationTest {
         bar.settle()
         assertFalse(url("2") in bar.state.protected)
         var restored: String? = null
-        bar.state.restore { restored = it?.url }
+        bar.state.restore { restored = (it as? com.valoser.futacha.shared.ui.ftutter.FtutterTabRestore.Back)?.url }
         bar.settle()
         assertEquals(url("2"), restored)
         assertEquals(listOf(url("1"), url("2"), url("3")), bar.state.urls)

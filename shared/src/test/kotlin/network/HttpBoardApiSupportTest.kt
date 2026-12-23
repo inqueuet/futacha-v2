@@ -86,6 +86,20 @@ class HttpBoardApiSupportTest {
         )
     }
 
+    /** A length the server said makes at most 1 MiB before any byte comes: just below, at and above it, and the limit. */
+    @Test
+    fun aSaidLengthMakesAtMostTheFirstArrayBeforeTheBytesCome() {
+        val cap = OUTSIDE_SAID_LENGTH_FIRST_ARRAY_BYTES
+        val max = 20 * 1024 * 1024
+        listOf(cap - 1L to cap - 1, cap.toLong() to cap, cap + 1L to cap, max.toLong() to cap, 0L to 0).forEach { (said, first) ->
+            assertEquals(first, initialHttpBoardApiResponseBodyBufferSize(said, max, 8), "said $said")
+        }
+        // Filled by bytes that came, it grows once to the said length; a body longer than it said doubles.
+        assertEquals(5 * cap, grownHttpBoardApiResponseBufferSize(5L * cap, cap, cap + 1, max, 8))
+        assertEquals(2 * cap, grownHttpBoardApiResponseBufferSize(cap.toLong(), cap, cap + 1, max, 8))
+        assertEquals(2 * cap, grownHttpBoardApiResponseBufferSize(null, cap, cap + 1, max, 8))
+    }
+
     @Test
     fun responseReadHelpers_expandFromZeroAndStayBounded() {
         assertEquals(

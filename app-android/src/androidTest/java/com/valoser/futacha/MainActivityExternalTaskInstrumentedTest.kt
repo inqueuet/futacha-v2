@@ -36,6 +36,8 @@ class MainActivityExternalTaskInstrumentedTest {
     private val resumed = AtomicReference<MainActivity?>()
     private val created = CopyOnWriteArrayList<MainActivity>()
     private val deliveredIntents = CopyOnWriteArrayList<String>()
+    /** What waits to be opened just after each intent delivered to the open activity. */
+    private val pendingAfterDelivery = CopyOnWriteArrayList<PendingPlatformDeepLinks>()
     private var attachment: Uri? = null
     private val documents = mutableListOf<Uri>()
     private val lifecycle = object : Application.ActivityLifecycleCallbacks {
@@ -101,6 +103,8 @@ class MainActivityExternalTaskInstrumentedTest {
             scenarioLaunchIntent = Intent(it.intent)
             it.addOnNewIntentListener { incoming ->
                 incoming.getStringExtra("audit-m66-delivery")?.let(deliveredIntents::add)
+                // Run right after onNewIntent itself, before the screens draw again and take the link.
+                android.os.Handler(android.os.Looper.getMainLooper()).postAtFrontOfQueue { pendingAfterDelivery += it.pendingDeepLinksForTest() }
             }
         }
         return requireNotNull(original)
@@ -146,6 +150,33 @@ class MainActivityExternalTaskInstrumentedTest {
         val actual = captureResumedActivity()
         assertSame("External VIEW must reach the existing root through onNewIntent", original, actual)
         assertEquals(original.taskId, actual.taskId)
+        await("The link itself must arrive, not only the app come forward") { pendingAfterDelivery.isNotEmpty() }
+        assertEquals("futacha://ai?action=open_board_list", pendingAfterDelivery.last().ai)
+        assertNull(pendingAfterDelivery.last().thread)
+    }
+
+    /**
+     * Every kind of link, once into the open app: what then waits to be opened is that link. MainActivityIncomingIntentInstrumentedTest
+     * does the same for an app that is not running yet (IncomingLinksArchitectureTest keeps both tables whole).
+     */
+    @Test fun everyKindOfLinkIsTakenWhileTheAppIsOpen() {
+        launchOriginal()
+        for ((kind, address) in INCOMING_LINKS) {
+            val before = pendingAfterDelivery.size
+            target.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).setClass(target, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            await("The $kind link must reach onNewIntent") { pendingAfterDelivery.size > before }
+            assertEquals(kind, address, pendingAfterDelivery.last().linkOf(kind))
+        }
+    }
+
+    @Test fun aSharedTextWithAThreadAddressIsTakenWhileTheAppIsOpen() {
+        launchOriginal()
+        target.startActivity(Intent(Intent.ACTION_SEND).setClass(target, MainActivity::class.java).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "見て https://deeplinkwarm.2chan.net/test/res/102.htm")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        await("The shared text must reach onNewIntent") { pendingAfterDelivery.isNotEmpty() }
+        assertEquals("https://deeplinkwarm.2chan.net/test/res/102.htm", pendingAfterDelivery.last().thread)
     }
     @Test fun launcherAliasNotificationAndWatchStyleIntentsKeepTheExistingRoot() {
         val original = launchOriginal()

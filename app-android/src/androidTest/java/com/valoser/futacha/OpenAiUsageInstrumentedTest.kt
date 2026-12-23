@@ -1,7 +1,6 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
-
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -49,8 +48,7 @@ class OpenAiUsageInstrumentedTest {
         }
         rule.onNodeWithText("OpenAIの判定を一時停止（429）").assertIsDisplayed()
         rule.onAllNodesWithText("OpenAIの利用制限（429）：残り4時間", substring = true).onLast().assertIsDisplayed()
-        rule.waitForIdle()
-        android.os.SystemClock.sleep(500) // Capture the dialog after its entrance animation.
+        rule.letTimePass(500) // Capture the dialog after its entrance animation.
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val bitmap = instrumentation.uiAutomation.takeScreenshot()
         File(instrumentation.targetContext.getExternalFilesDir(null), "openai-429-notice.png").outputStream().use {

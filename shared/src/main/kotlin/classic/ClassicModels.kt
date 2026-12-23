@@ -8,7 +8,7 @@ import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.model.PostAttachment
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
-import com.valoser.futacha.shared.site.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.storeCanonicalThreadOf
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.site.compatTabKey
 import com.valoser.futacha.shared.site.stableCompatHash
@@ -400,7 +400,7 @@ fun isCompatNgScopeValid(
 }
 
 /** A post-only URL scope survives closing a tab without creating a tab in another mode's workspace. */
-fun classicPostNgScopeBoardKey(scopeKey: String): String? = canonicalizeThreadUrl(scopeKey)
+fun classicPostNgScopeBoardKey(scopeKey: String): String? = storeCanonicalThreadOf(scopeKey)
     ?.takeIf { it.canonicalUrl == scopeKey }
     ?.let { compatBoardKey(it.canonicalBoardUrl) }
 

@@ -26,7 +26,7 @@ class CompatDroppedMenuInstrumentedTest {
                 ToshiakiDroppedCatalogScreen(
                     "b", listOf(ClassicDroppedCatalogItem("may/b", item, 1, classification = ClassicCatalogDroppedClass.DIE)),
                     onBack = {}, onOpenThread = {}, onDeleteDieEntries = {},
-                    onAddTab = { added += it.id }, isTabOpen = { open },
+                    onAddTab = { item, onAdded -> added += item.id; onAdded() }, isTabOpen = { open },
                     onSendDel = { sent += it.id }
                 )
             }

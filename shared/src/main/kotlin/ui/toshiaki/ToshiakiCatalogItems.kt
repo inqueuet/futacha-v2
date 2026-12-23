@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.image.failureOf
 import com.valoser.futacha.shared.util.cutText
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.compositeOver
@@ -401,7 +402,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -478,7 +479,7 @@ internal fun ToshiakiCatalogGridItem(
     fontSize: Int,
     cropThumbnail: Boolean,
     showReplyCount: Boolean,
-    privacyAlpha: Float = 1f,
+    privacyAlpha: Float,
     matchedWatchWords: List<String> = emptyList(),
     /** may 1447457420: the thread of the tab open now is tinted so it can be found again in the catalog. */
     isOpen: Boolean = false,
@@ -509,13 +510,15 @@ internal fun ToshiakiCatalogGridItem(
                 platformContext,
                 imageUrl,
                 imageRetryGeneration,
-                thumbnailRequestSizePx
+                thumbnailRequestSizePx,
+                cropThumbnail
             ) {
                 ImageRequest.Builder(platformContext)
                     .data(imageUrl)
                     .toshiakiImageFallbackPolicy()
                     .videoThumbnailRequestPriority(VideoThumbnailRequestPriority.PREFETCH)
                     .size(thumbnailRequestSizePx, thumbnailRequestSizePx)
+                    .scale(if (cropThumbnail) coil3.size.Scale.FILL else coil3.size.Scale.FIT)
                     .precision(coil3.size.Precision.INEXACT)
                     .crossfade(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
@@ -539,10 +542,11 @@ internal fun ToshiakiCatalogGridItem(
     )
     val promptMetadata = rememberGenerationMetadata(item.fullImageUrl, imageState, visible = privacyAlpha >= 1f)
     LaunchedEffect(imageState, imageCandidateIndex, imageCandidates.size) {
-        val failedState = imageState as? coil3.compose.AsyncImagePainter.State.Error
-        if (failedState != null &&
+        // Only the error of the candidate shown (see failureOf).
+        val failure = imageState.failureOf(imageUrl)
+        if (failure != null &&
             imageCandidateIndex < imageCandidates.lastIndex &&
-            shouldAdvanceCompatCatalogPreviewCandidate(imageUrl, failedState.result.throwable)
+            shouldAdvanceCompatCatalogPreviewCandidate(imageUrl, failure)
         ) {
             imageCandidateIndex += 1
         }
@@ -687,7 +691,7 @@ internal fun ToshiakiCatalogListItem(
     cropThumbnail: Boolean,
     rowHeight: Dp,
     thumbnailSize: Dp,
-    privacyAlpha: Float = 1f,
+    privacyAlpha: Float,
     matchedWatchWords: List<String> = emptyList(),
     /** may 1447457420: the thread of the tab open now is tinted so it can be found again in the catalog. */
     isOpen: Boolean = false,
@@ -714,13 +718,15 @@ internal fun ToshiakiCatalogListItem(
                 platformContext,
                 imageUrl,
                 imageRetryGeneration,
-                thumbnailRequestSizePx
+                thumbnailRequestSizePx,
+                cropThumbnail
             ) {
                 ImageRequest.Builder(platformContext)
                     .data(imageUrl)
                     .toshiakiImageFallbackPolicy()
                     .videoThumbnailRequestPriority(VideoThumbnailRequestPriority.PREFETCH)
                     .size(thumbnailRequestSizePx, thumbnailRequestSizePx)
+                    .scale(if (cropThumbnail) coil3.size.Scale.FILL else coil3.size.Scale.FIT)
                     .precision(coil3.size.Precision.INEXACT)
                     .crossfade(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
@@ -744,10 +750,11 @@ internal fun ToshiakiCatalogListItem(
     )
     val promptMetadata = rememberGenerationMetadata(item.fullImageUrl, imageState, visible = privacyAlpha >= 1f)
     LaunchedEffect(imageState, imageCandidateIndex, imageCandidates.size) {
-        val failedState = imageState as? coil3.compose.AsyncImagePainter.State.Error
-        if (failedState != null &&
+        // Only the error of the candidate shown (see failureOf).
+        val failure = imageState.failureOf(imageUrl)
+        if (failure != null &&
             imageCandidateIndex < imageCandidates.lastIndex &&
-            shouldAdvanceCompatCatalogPreviewCandidate(imageUrl, failedState.result.throwable)
+            shouldAdvanceCompatCatalogPreviewCandidate(imageUrl, failure)
         ) {
             imageCandidateIndex += 1
         }
@@ -866,7 +873,6 @@ private fun rememberCompatCatalogHighQualityPainter(
             boxWidthPx = slotWidthPx,
             boxHeightPx = slotHeightPx,
             originalSizeBytes = null,
-            isUnmeteredConnection = false,
             allowAnimation = true,
             crop = crop
         )

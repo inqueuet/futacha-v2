@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.board.boards
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueKeyedItems
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -154,7 +158,7 @@ internal fun AddBoardDialog(
         },
         title = { Text(text = "板を追加") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (bulkMode) {
                     Text(
                         "未登録の板をまとめて追加します。",
@@ -219,7 +223,7 @@ internal fun AddBoardDialog(
                         val client = httpClient ?: return@TextButton
                         bulkLoading = true
                         bulkError = null
-                        scope.launch {
+                        scope.launchAlwaysCleaning(cleanUp = { bulkLoading = false }) {
                             fetchDefaultCompatBoardsFromMenu(
                                 httpClient = client,
                                 existingBoards = modernBoardsToCompatibility(existingBoards)
@@ -406,11 +410,11 @@ internal fun BoardManagementBoardList(
             if (bottomAligned) Alignment.Bottom else Alignment.Top),
         contentPadding = contentPadding
     ) {
-        itemsIndexed(
+        uniqueKeyedItems(
             items = displayedBoards,
-            key = { _, board -> board.id }
-        ) { index, board ->
-            ReorderableItem(reorderState, key = board.id, enabled = isReorderMode) { isDragging ->
+            key = { board -> board.id }
+        ) { index, rowKey, board ->
+            ReorderableItem(reorderState, key = rowKey, enabled = isReorderMode) { isDragging ->
                 val reorderDragModifier = if (isReorderMode) {
                     Modifier.longPressDraggableHandle(
                         onDragStarted = {
@@ -423,7 +427,9 @@ internal fun BoardManagementBoardList(
                             if (finalOrder == null || finalOrder == currentBoards.value) {
                                 dragOrder = null
                             } else {
-                                currentBoardListCallbacks.value.onReorder(finalOrder)
+                                // Not saved: the stored order shows again (the drag's order stayed, as if saved, and the
+                                // next drag started from it and saved this move with its own).
+                                currentBoardListCallbacks.value.onReorder(finalOrder) { if (!dragging) dragOrder = null }
                             }
                         }
                     ).graphicsLayer {

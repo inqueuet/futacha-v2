@@ -25,10 +25,10 @@ class AppLockSnapshotProtectedWhileShownTest {
     @Test fun theWindowIsSecureWhileShownAndNotAfter() {
         var shown by mutableStateOf(true)
         var activity: Activity? = null
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             activity = LocalView.current.context as? Activity
             if (shown) AppLockSnapshotProtectedWhileShown()
-        }
+        }}
         compose.waitForIdle()
         val window = assertNotNull(activity).window
         assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0, "secure while shown")

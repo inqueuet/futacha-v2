@@ -53,10 +53,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.valoser.futacha.shared.billing.rememberSupportPurchaseClient
 import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.ThemePalette
 import com.valoser.futacha.shared.model.ThreadGalleryTapAction
 import com.valoser.futacha.shared.model.ThreadGalleryThumbnailMode
+import com.valoser.futacha.shared.ui.ChoiceKind
+import com.valoser.futacha.shared.ui.choice
 import com.valoser.futacha.shared.ui.theme.LocalFutachaChromeColors
 import com.valoser.futacha.shared.ui.theme.LocalFutachaThemePalette
 import com.valoser.futacha.shared.ui.board.AppIconVariantPreview
@@ -164,6 +167,10 @@ internal fun GlobalSettingsScaffold(
                     onAppIconVariantChanged = bindings.behavior.onAppIconVariantChanged
                 )
         val migrationNotice = rememberDataMigrationNotice()
+        // Made here, outside the list: a client made in the list's item was closed when the item scrolled away, and a
+        // purchase open then was answered as cancelled although Play may have taken the payment.
+        val purchaseClient = rememberSupportPurchaseClient()
+        val purchasing = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         LazyColumn(
             modifier = Modifier
                 .testTag("global-settings-list")
@@ -347,6 +354,8 @@ internal fun GlobalSettingsScaffold(
             }
             item {
                 GlobalSettingsSupportPurchaseSection(
+                    purchaseClient = purchaseClient,
+                    purchasing = purchasing,
                     snackbarHostState = bindings.snackbarHostState
                 )
             }
@@ -480,9 +489,7 @@ internal fun GlobalSettingsRadioOptionRow(
         },
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
-                onClick()
-            }
+            .choice(selected = selected, enabled = true, kind = ChoiceKind.ONE_OF, onChoose = onClick)
     )
 }
 

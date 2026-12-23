@@ -48,7 +48,7 @@ class MaskedFieldScreensTest {
 
     @Test fun theFutaberLockSetsNothingWhileAPasteIsRefused() {
         val set = mutableListOf<String>()
-        compose.setContent { MaterialTheme { FutaberAppLockDialog(false, { set += it }, { }, { }) } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { FutaberAppLockDialog(false, { set += it }, { }, { }) } }}
         // A valid pair first, then a refused paste over the password: the earlier one is not set in its place.
         compose.onNodeWithTag("futaber-lock-password").performTextInput(good)
         compose.onNodeWithTag("futaber-lock-confirmation").performTextInput(good)
@@ -64,12 +64,12 @@ class MaskedFieldScreensTest {
     @Test fun theToshiakiLockSetsNothingWhileAPasteIsRefused() {
         val store = AppStateStore(FakePlatformStateStorage())
         var dismissed = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme {
                 ToshiakiAppStateSettingDialogs(store, ToshiakiAppStateSetting.AppLock,
                     ToshiakiAppStateSettingsState(false, AppIconVariant.Current)) { dismissed++ }
             }
-        }
+        }}
         compose.onNodeWithTag("compat-lock-password").performTextInput(good)
         compose.onNodeWithTag("compat-lock-confirmation").performTextInput(good)
         compose.onNodeWithTag("compat-lock-confirmation").performTextReplacement("a".repeat(max + 1))
@@ -85,11 +85,11 @@ class MaskedFieldScreensTest {
 
     @Test fun theSettingsLockSetsNothingWhileAPasteIsRefused() {
         val set = mutableListOf<String>()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme {
                 GlobalSettingsSecuritySection(false, { set += it; true }, { true }, emptyList(), GlobalSettingsLinkCallbacks(onEntrySelected = { }))
             }
-        }
+        }}
         compose.onNodeWithText("プライバシー・セキュリティ").performClick()
         compose.onNodeWithTag("global-lock-password").performTextInput(good)
         compose.onNodeWithTag("global-lock-confirmation").performTextInput(good)
@@ -105,11 +105,11 @@ class MaskedFieldScreensTest {
 
     @Test fun theFutaberDeleteKeyKeepsTheSavedOneAndTellsARefusal() {
         val saved = mutableListOf<String>()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme {
                 FutaberPostSettingsScreen(FutaberPostSettings(), "old", { _, _, _ -> }, { saved += it }, { }, { })
             }
-        }
+        }}
         compose.onNodeWithTag("futaber-post-deletekey").performTextReplacement("k".repeat(21))
         compose.onNodeWithTag("futaber-post-deletekey-refused").assertExists()
         assertEquals(emptyList<String>(), saved)

@@ -84,18 +84,18 @@ class CompatNgRuleLimitInstrumentedTest {
         assertEquals("The other board's rules stay", 10_000, countScoped(otherKey))
     }
 
-    @Test fun aRestorePastTheLimitKeepsTheRulesThatApplyAndLeavesRoomToAddAgain() = runBlocking {
+    @Test fun aRestorePastTheLimitIsRefusedAndKeepsEveryRuleOfTheDevice() = runBlocking {
         insertRows(List(MAX_COMPAT_NG_RULES) { Triple("held-$it", "THREAD_WORD", otherKey) }) { 1_000_000L + it }
         val restored = List(50) { ClassicNgRule("restored-$it", ClassicNgKind.CATALOG_WORD, boardKey, "r$it", 1L + it) }
-        val report = store.importSettingsBackup(
+        val refused = runCatching { store.importSettingsBackup(
             encodeCompatSettingsBackup(ClassicSettingsBackup(exportedAtEpochMillis = 1, ngRules = restored, workspace = null)),
             restoreUserSettings = false,
             restoreNgRules = true
-        )
+        ) }.exceptionOrNull()
 
+        assertTrue("$refused", refused is com.valoser.futacha.shared.classic.ClassicRestoreRefusedException)
         assertEquals("No more than the limit is stored", MAX_COMPAT_NG_RULES.toLong(), count("SELECT COUNT(*) FROM compat_ng_rule"))
-        assertEquals("The rules read (the newest) are the ones kept", 0, countScoped(boardKey))
-        assertEquals("The report counts what was kept", 0, report.ngRulesImported)
+        assertEquals("Nothing of the file went in", 0, countScoped(boardKey))
         // A rule taken off makes room for a new one, as it does below the limit.
         store.deleteNgRule("held-0")
         assertTrue(store.upsertNgRule(ClassicNgRule("new", ClassicNgKind.CATALOG_WORD, boardKey, "new", 2_000_000L)))

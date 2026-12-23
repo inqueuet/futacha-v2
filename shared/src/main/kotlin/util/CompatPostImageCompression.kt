@@ -60,6 +60,8 @@ internal suspend fun compressCompatPostImage(
     runSuspendCatchingPreservingCancellation {
         coroutineContext.ensureActive()
         require(maxBytes > 0) { "Invalid attachment size limit" }
+        // The copies below are whole-size too: a big picture ran a small heap out here, where the other strips refused it.
+        compatStripHeadroomFailure(attachment.bytes)?.let { throw it }
         val format = detectCompatPostImageFormat(attachment.bytes)
         // BitmapFactory never applies EXIF Orientation, so portrait photos
         // were posted sideways once the metadata was dropped (U-1).
@@ -72,7 +74,8 @@ internal suspend fun compressCompatPostImage(
             val extension = requireNotNull(format.extension)
             return@runSuspendCatchingPreservingCancellation ImageData(
                 bytes = sanitized,
-                fileName = compatPostSanitizedFileName(attachment.fileName, extension)
+                fileName = compatPostSanitizedFileName(attachment.fileName, extension),
+                isHandwriting = false // redrawn; one that stays a drawing is marked by its caller (CompatLocationCheck)
             )
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -133,7 +136,7 @@ internal suspend fun compressCompatPostImage(
             if (!bitmap.isRecycled) bitmap.recycle()
         }
         coroutineContext.ensureActive()
-        ImageData(bytes = bytes, fileName = compatPostSanitizedFileName(attachment.fileName, extension))
+        ImageData(bytes = bytes, fileName = compatPostSanitizedFileName(attachment.fileName, extension), isHandwriting = false)
     }
 }
 

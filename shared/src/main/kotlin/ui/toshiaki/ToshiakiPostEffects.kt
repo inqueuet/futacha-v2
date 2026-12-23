@@ -6,6 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,7 +14,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextRange
-import com.valoser.futacha.shared.classic.takeWithoutSplittingSurrogatePair
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.classic.ClassicReplyDraft
 import com.valoser.futacha.shared.classic.ClassicTab
@@ -55,7 +55,10 @@ internal fun ToshiakiPostWorkRestoreEffect(
     var name by postDraft.nameState
     var subject by postDraft.subjectState
     var waitingForPreviousScreen by postSending.waitingForPreviousScreenState
-    fun replaceComment(text: String, selection: TextRange = TextRange(text.length), restoringDraft: Boolean = false) = replaceCommentFn(text, selection, restoringDraft)
+    // Called after the draft's read: the newest composition's step.
+    val latestReplaceCommentFn by rememberUpdatedState(replaceCommentFn)
+    val latestComment by rememberUpdatedState(comment)
+    fun replaceComment(text: String, selection: TextRange = TextRange(text.length), restoringDraft: Boolean = false) = latestReplaceCommentFn(text, selection, restoringDraft)
     LaunchedEffect(ownerKey) {
         try {
             ToshiakiPostWork.previous(ownerKey)?.let { previous ->
@@ -90,11 +93,16 @@ internal fun ToshiakiPostWorkRestoreEffect(
                 deleteKey = effectiveDraft.deleteKey.ifBlank { storedDeleteKey }
             )
             initialDraft = draftWithStoredDeleteKey
-            if (ToshiakiPostDraftField.NAME !in editedDraftFields) name = draft.name.takeWithoutSplittingSurrogatePair(TOSHIAKI_POST_NAME_MAX_CHARS)
-            if (ToshiakiPostDraftField.EMAIL !in editedDraftFields) email = draft.email.takeWithoutSplittingSurrogatePair(TOSHIAKI_POST_EMAIL_MAX_CHARS)
-            if (ToshiakiPostDraftField.SUBJECT !in editedDraftFields) subject = draft.subject.takeWithoutSplittingSurrogatePair(TOSHIAKI_POST_SUBJECT_MAX_CHARS)
+            if (ToshiakiPostDraftField.NAME !in editedDraftFields) name = draft.name
+            if (ToshiakiPostDraftField.EMAIL !in editedDraftFields) email = draft.email
+            if (ToshiakiPostDraftField.SUBJECT !in editedDraftFields) subject = draft.subject
             if (ToshiakiPostDraftField.COMMENT !in editedDraftFields) {
                 replaceComment(draft.comment, TextRange(draft.comment.length), restoringDraft = true)
+            } else {
+                // Typed while the draft was still read (it waits for an earlier screen's work): put after the stored
+                // body, as after a failed read; the save that follows would else replace it.
+                val joined = joinTypedAfterStored(draft.comment, latestComment)
+                if (joined != latestComment) replaceComment(joined, TextRange(joined.length), restoringDraft = true)
             }
             // Quick replies are inserted before opening this form. Put the caret
             // after the generated quote, matching the legacy app's reply flow.

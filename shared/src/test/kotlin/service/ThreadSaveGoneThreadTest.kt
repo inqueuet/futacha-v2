@@ -26,7 +26,7 @@ class ThreadSaveGoneThreadTest {
         }
         try {
             ThreadSaveService(client.http, InMemoryFileSystem()).saveThread("1", "b", "may/b", "https://may.2chan.net/b/",
-                "Test", null, listOf(post(image)), baseDirectory = "manual", writeMetadata = true,
+                "Test", null, listOf(post(image)), isTruncated = false, baseDirectory = "manual", writeMetadata = true,
                 rawHtmlOptions = RawHtmlSaveOptions(enable = rawHtml)).getOrThrow()
         } finally { client.close() }
     }
@@ -98,7 +98,7 @@ class ThreadSaveGoneThreadTest {
         try {
             client.http.bindOriginalMediaSource(store)
             val saved = ThreadSaveService(client.http, InMemoryFileSystem()).saveThread("1", "b", "may/b", "https://may.2chan.net/b/",
-                "Test", null, listOf(post("https://may.2chan.net/b/src/1.jpg")), baseDirectory = "manual", writeMetadata = true,
+                "Test", null, listOf(post("https://may.2chan.net/b/src/1.jpg")), isTruncated = false, baseDirectory = "manual", writeMetadata = true,
                 rawHtmlOptions = RawHtmlSaveOptions(enable = false)).getOrThrow()
             assertEquals(SaveStatus.PARTIAL, saved.status)
         } finally { client.close(); directory.deleteRecursively() }

@@ -3,6 +3,7 @@
 
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
@@ -267,6 +268,8 @@ class PersistentCookieStorage(
                     superseded.forEach { targetCookies.remove(it); removedImported = true }
                 }
                 if (shouldDeletePersistentCookie(cookie, now)) {
+                    // A deletion is a received change too: one received after an older value wins over it at a commit.
+                    transactionCoordinator.received(transactionId, CookieKey(domain, path, cookie.name))
                     if (removeCookieLocked(targetCookies, domain, path, cookie.name) || removedImported) {
                         saveSnapshot = snapshotIfPersistingLocked(transactionId, targetCookies)
                     }
@@ -289,6 +292,7 @@ class PersistentCookieStorage(
                     createdAtMillis = now,
                     importedWithoutScope = importedWithoutScope
                 )
+                transactionCoordinator.received(transactionId, key)
                 val existing = targetCookies[key]
                 if (existing != null && isRepeatedPersistentCookie(existing, stored)) {
                     // Still retry a snapshot an earlier write failed to persist.
@@ -388,6 +392,9 @@ class PersistentCookieStorage(
                     targetCookies[key] = stored.copy(value = value)
                     if (!transactionCoordinator.shouldPersistImmediately(transactionId)) {
                         heldOnlyChanges.getOrPut(checkNotNull(transactionId)) { HashSet() } += key
+                    } else {
+                        // Straight into the jar: later than a server's value a transaction still holds.
+                        transactionCoordinator.received(null, key)
                     }
                     changed++
                 }
@@ -517,7 +524,7 @@ class PersistentCookieStorage(
             persistTransactionBestEffort(transactionId, "successful request")
             result
         } catch (t: Throwable) {
-            withContext(NonCancellable) { rollbackTransaction(transactionId) }
+            cleanUpAfter(t) { rollbackTransaction(transactionId) }
             throw t
         }
     }
@@ -546,14 +553,12 @@ class PersistentCookieStorage(
             persistTransactionBestEffort(transactionId, "completed request")
             return result
         } catch (t: Throwable) {
-            if (t is CancellationException) {
-                withContext(NonCancellable) {
-                    persistTransactionBestEffort(transactionId, "cancelled request")
+            cleanUpAfter(t) {
+                when (t) {
+                    is CancellationException -> persistTransactionBestEffort(transactionId, "cancelled request")
+                    is Exception -> persistTransactionBestEffort(transactionId, "failed request")
+                    else -> rollbackTransaction(transactionId)
                 }
-            } else if (t is Exception) {
-                persistTransactionBestEffort(transactionId, "failed request")
-            } else {
-                rollbackTransaction(transactionId)
             }
             throw t
         }
@@ -578,11 +583,12 @@ class PersistentCookieStorage(
         locked<Unit> {
             saveSnapshot = transactionCoordinator.commit(
                 transactionId = transactionId,
-                applyChanges = { baseSnapshot, stagedSnapshot ->
+                applyChanges = { baseSnapshot, stagedSnapshot, received ->
                     applyTransactionChangesLocked(
                         baseSnapshot = baseSnapshot,
                         stagedSnapshot = stagedSnapshot,
                         heldOnly = transactionId?.let(heldOnlyChanges::get).orEmpty(),
+                        received = received,
                     )
                 },
                 createSnapshot = { createSnapshotLocked(cookies) }
@@ -658,31 +664,48 @@ class PersistentCookieStorage(
         baseSnapshot: Map<CookieKey, StoredCookie>,
         stagedSnapshot: Map<CookieKey, StoredCookie>,
         heldOnly: Set<CookieKey>,
-    ) {
+        received: Map<CookieKey, ReceivedOrder>,
+    ): Boolean {
+        var changed = false
         val changedKeys = LinkedHashSet<CookieKey>().apply {
             addAll(baseSnapshot.keys)
             addAll(stagedSnapshot.keys)
+            addAll(received.keys)
         }
         changedKeys.forEach { key ->
             val baseValue = baseSnapshot[key]
             val stagedValue = stagedSnapshot[key]
-            if (baseValue == stagedValue) return@forEach
+            when (received[key] ?: ReceivedOrder.NotReceived) {
+                // A change the jar received after this one stays (an older Set-Cookie of a long request, applied last).
+                ReceivedOrder.Earlier -> return@forEach
+                // Received after all the jar holds: applied, a deletion too, whatever another commit put there before.
+                ReceivedOrder.Latest -> {
+                    if (cookies[key] != stagedValue) {
+                        if (stagedValue == null) cookies.remove(key) else cookies[key] = stagedValue
+                        changed = true
+                    }
+                    return@forEach
+                }
+                ReceivedOrder.NotReceived -> if (baseValue == stagedValue) return@forEach
+            }
             if (stagedValue == null) {
                 // The transaction dropped the cookie (often only an expiry purge of
                 // its copy). Keep a value another request stored meanwhile.
                 val current = cookies[key]
                 if (current == null || current == baseValue) {
-                    cookies.remove(key)
+                    if (cookies.remove(key) != null) changed = true
                 }
             } else if (key in heldOnly && (baseValue == null || cookies[key] !== baseValue)) {
                 // Only a new value for the cookie the transaction began with (updateHeldValues): it went or changed
                 // meanwhile, and the later state wins.
                 return@forEach
             } else {
+                if (cookies[key] != stagedValue) changed = true
                 cookies[key] = stagedValue
             }
         }
         enforceCookieCapacityLocked(cookies, currentTimeMillis())
+        return changed
     }
 
     /** A snapshot was created but its write failed (the in-memory state is kept for a retry). */

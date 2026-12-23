@@ -1,6 +1,5 @@
 package com.valoser.futacha.shared.state
 
-import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.AppIconVariant
 import com.valoser.futacha.shared.model.CatalogDisplayStyle
 import com.valoser.futacha.shared.model.CatalogMode
@@ -29,6 +28,9 @@ import com.valoser.futacha.shared.util.SaveDirectorySelection
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
+
+/** The longest delete key remembered after a post (a longer one is not remembered, never cut). */
+internal const val MAX_REMEMBERED_DELETE_KEY_LENGTH = 8
 
 @MustUseReturnValues
 internal class AppStatePreferenceOperations(
@@ -59,16 +61,14 @@ internal class AppStatePreferenceOperations(
     private suspend fun <T> setSimple(
         value: T,
         update: suspend (T) -> Unit,
-        label: String,
-        rethrowOnFailure: Boolean = false
-    ) {
-        setAppStateSimplePreference(
+        label: String
+    ): Boolean {
+        return setAppStateSimplePreference(
             value = value,
             update = update,
             label = label,
             tag = tag,
-            rethrowIfCancellation = rethrowIfCancellation,
-            rethrowOnFailure = rethrowOnFailure
+            rethrowIfCancellation = rethrowIfCancellation
         )
     }
 
@@ -77,8 +77,8 @@ internal class AppStatePreferenceOperations(
         serializer: KSerializer<List<T>>,
         update: suspend (String) -> Unit,
         label: String
-    ) {
-        setAppStateListPreference(
+    ): Boolean {
+        return setAppStateListPreference(
             values = values,
             serializer = serializer,
             json = json,
@@ -89,56 +89,67 @@ internal class AppStatePreferenceOperations(
         )
     }
 
-    suspend fun setBackgroundRefreshEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateBackgroundRefreshEnabled, "background refresh state")
+    suspend fun setBackgroundRefreshEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateBackgroundRefreshEnabled, "background refresh state")
     }
 
-    suspend fun setUpdateCheckEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateUpdateCheckEnabled, "update check state")
+    suspend fun setUpdateCheckEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateUpdateCheckEnabled, "update check state")
     }
 
-    suspend fun setWatchAlertEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateWatchAlertEnabled, "watch alert state")
+    suspend fun setWatchAlertEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateWatchAlertEnabled, "watch alert state")
     }
 
-    suspend fun setHasShownPostingNotice(shown: Boolean) {
-        setSimple(shown, storage::updateHasShownPostingNotice, "posting notice state")
+    suspend fun setHasShownPostingNotice(shown: Boolean): Boolean {
+        return setSimple(shown, storage::updateHasShownPostingNotice, "posting notice state")
     }
 
-    suspend fun setPastThreadSearchNoticeHidden(hidden: Boolean) {
-        setSimple(hidden, storage::updatePastThreadSearchNoticeHidden, "past thread search notice state")
+    suspend fun setPastThreadSearchNoticeHidden(hidden: Boolean): Boolean {
+        return setSimple(hidden, storage::updatePastThreadSearchNoticeHidden, "past thread search notice state")
     }
 
-    suspend fun setLastUsedDeleteKey(deleteKey: String) {
-        val sanitized = deleteKey.trim().cutText(8)
-        setSimple(sanitized, storage::updateLastUsedDeleteKey, "last used delete key")
+    /** Whether the key is stored; false when the write failed (logged) or the key is longer than one remembered. */
+    suspend fun setLastUsedDeleteKey(deleteKey: String): Boolean {
+        // Never cut: a cut key is not the one a post was sent with. A longer one is not remembered (the screens refuse it
+        // before; this is the store's own guard).
+        val sanitized = deleteKey.trim().takeIf { it.length <= MAX_REMEMBERED_DELETE_KEY_LENGTH } ?: return false
+        return setSimple(sanitized, storage::updateLastUsedDeleteKey, "last used delete key")
     }
 
-    suspend fun setLightweightModeEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateLightweightModeEnabled, "lightweight mode state")
+    suspend fun setLightweightModeEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateLightweightModeEnabled, "lightweight mode state")
     }
 
-    suspend fun setThreadSummaryModeEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateThreadSummaryModeEnabled, "thread summary mode state")
+    suspend fun setThreadSummaryModeEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateThreadSummaryModeEnabled, "thread summary mode state")
     }
 
-    suspend fun setAiPostFilterEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateAiPostFilterEnabled, "AI post filter state")
+    suspend fun setAiPostFilterEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateAiPostFilterEnabled, "AI post filter state")
     }
 
-    suspend fun setAiCommandEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateAiCommandEnabled, "AI command state")
+    suspend fun setAiCommandEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateAiCommandEnabled, "AI command state")
     }
 
-    /** Whether the new password was kept (the recovery screen opens only then, audit 2026-12-08 G25). */
-    suspend fun setAppLockPassword(password: String): Boolean {
+    /** The check for a newer change and the write are one step: a clear between them was written over. */
+    private val appLockWrites = kotlinx.coroutines.sync.Mutex()
+    private val appLockChanges = java.util.concurrent.atomic.AtomicLong()
+
+    /** The number of a set or a clear of the lock, taken as the person asks for it (before any other thread takes it on). */
+    fun askAppLockChange(): Long = appLockChanges.incrementAndGet()
+
+    /**
+     * Whether the new password was kept (the recovery screen opens only then, audit 2026-12-08 G25). The hash takes a
+     * while: a set or a clear asked for since ([askAppLockChange]) stands, and this one writes nothing over it (解除
+     * pressed during it was undone, and the lock came back with a password nobody was told of).
+     */
+    suspend fun setAppLockPassword(password: String, asked: Long): Boolean {
         val hash = buildAppLockPasswordHashMeasured(password)
-        return try {
-            setSimple(hash, storage::updateAppLockPasswordHash, "app lock password", rethrowOnFailure = true)
-            true
-        } catch (e: Exception) {
-            rethrowIfCancellation(e)
-            false
+        return appLockWrites.withLockOnIo {
+            // Replaced by what the person asked for after it: that one is what they were told of.
+            if (appLockChanges.get() != asked) true else setSimple(hash, storage::updateAppLockPasswordHash, "app lock password")
         }
     }
 
@@ -158,101 +169,95 @@ internal class AppStatePreferenceOperations(
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun clearAppLockPassword(): Boolean {
         // The removed 「生体認証でも解除する」 (owner 2026-12-08): an old "on" is cleared with the lock.
-        setSimple(false, storage::updateAppLockBiometricEnabled, "app lock biometric state")
-        return try {
-            setSimple("", storage::updateAppLockPasswordHash, "app lock password", rethrowOnFailure = true)
-            true
-        } catch (e: Exception) {
-            rethrowIfCancellation(e)
-            false
-        }
+        // Nothing reads it any more, so a failure (logged) changes nothing and the lock itself is still cleared.
+        val _ = setSimple(false, storage::updateAppLockBiometricEnabled, "app lock biometric state")
+        return appLockWrites.withLockOnIo { setSimple("", storage::updateAppLockPasswordHash, "app lock password") }
     }
 
-    suspend fun setManualSaveDirectory(directory: String) {
+    suspend fun setManualSaveDirectory(directory: String): Boolean {
         val sanitized = sanitizeManualSaveDirectoryValue(directory)
-        setSimple(sanitized, storage::updateManualSaveDirectory, "manual save directory")
+        return setSimple(sanitized, storage::updateManualSaveDirectory, "manual save directory")
     }
 
-    suspend fun setManualSaveLocation(location: SaveLocation) {
+    suspend fun setManualSaveLocation(location: SaveLocation): Boolean {
         val rawString = location.toRawString()
-        setSimple(rawString, storage::updateManualSaveDirectory, "manual save location")
+        return setSimple(rawString, storage::updateManualSaveDirectory, "manual save location")
     }
 
-    suspend fun setAttachmentPickerPreference(preference: AttachmentPickerPreference) {
-        setSimple(preference.name, storage::updateAttachmentPickerPreference, "attachment picker preference")
+    suspend fun setAttachmentPickerPreference(preference: AttachmentPickerPreference): Boolean {
+        return setSimple(preference.name, storage::updateAttachmentPickerPreference, "attachment picker preference")
     }
 
-    suspend fun setSaveDirectorySelection(selection: SaveDirectorySelection) {
-        setSimple(selection.name, storage::updateSaveDirectorySelection, "save directory selection")
+    suspend fun setSaveDirectorySelection(selection: SaveDirectorySelection): Boolean {
+        return setSimple(selection.name, storage::updateSaveDirectorySelection, "save directory selection")
     }
 
-    suspend fun setThreadGalleryTapAction(action: ThreadGalleryTapAction) {
-        setSimple(action.name, storage::updateThreadGalleryTapAction, "thread gallery tap action")
+    suspend fun setThreadGalleryTapAction(action: ThreadGalleryTapAction): Boolean {
+        return setSimple(action.name, storage::updateThreadGalleryTapAction, "thread gallery tap action")
     }
 
-    suspend fun setThreadGalleryThumbnailMode(mode: ThreadGalleryThumbnailMode) {
-        setSimple(mode.name, storage::updateThreadGalleryThumbnailMode, "thread gallery thumbnail mode")
+    suspend fun setThreadGalleryThumbnailMode(mode: ThreadGalleryThumbnailMode): Boolean {
+        return setSimple(mode.name, storage::updateThreadGalleryThumbnailMode, "thread gallery thumbnail mode")
     }
 
-    suspend fun setThemeMode(mode: ThemeMode) {
-        setSimple(mode.name, storage::updateThemeMode, "theme mode")
+    suspend fun setThemeMode(mode: ThemeMode): Boolean {
+        return setSimple(mode.name, storage::updateThemeMode, "theme mode")
     }
 
-    suspend fun setThemePalette(palette: ThemePalette) {
-        setSimple(palette.name, storage::updateThemePalette, "theme palette")
+    suspend fun setThemePalette(palette: ThemePalette): Boolean {
+        return setSimple(palette.name, storage::updateThemePalette, "theme palette")
     }
 
-    suspend fun setAppIconVariant(variant: AppIconVariant) {
-        setSimple(variant.name, storage::updateAppIconVariant, "app icon variant")
+    suspend fun setAppIconVariant(variant: AppIconVariant): Boolean {
+        return setSimple(variant.name, storage::updateAppIconVariant, "app icon variant")
     }
 
-    suspend fun setThreadDisplayMode(mode: ThreadDisplayMode) {
-        setSimple(mode.name, storage::updateThreadDisplayMode, "thread display mode")
+    suspend fun setThreadDisplayMode(mode: ThreadDisplayMode): Boolean {
+        return setSimple(mode.name, storage::updateThreadDisplayMode, "thread display mode")
     }
 
-    suspend fun setThreadBodyTextSize(size: ThreadBodyTextSize) {
-        setSimple(size.name, storage::updateThreadBodyTextSize, "thread body text size")
+    suspend fun setThreadBodyTextSize(size: ThreadBodyTextSize): Boolean {
+        return setSimple(size.name, storage::updateThreadBodyTextSize, "thread body text size")
     }
 
-    suspend fun setThreadPostImageSize(size: ThreadPostImageSize) {
-        setSimple(size.name, storage::updateThreadPostImageSize, "thread post image size")
+    suspend fun setThreadPostImageSize(size: ThreadPostImageSize): Boolean {
+        return setSimple(size.name, storage::updateThreadPostImageSize, "thread post image size")
     }
 
-    suspend fun setCompactThreadHeaderEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updateCompactThreadHeaderEnabled, "compact thread header state")
+    suspend fun setCompactThreadHeaderEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updateCompactThreadHeaderEnabled, "compact thread header state")
     }
 
-    suspend fun setPreferredFileManager(packageName: String?, label: String?) {
-        setSimple(
+    suspend fun setPreferredFileManager(packageName: String?, label: String?): Boolean {
+        return setSimple(
             value = packageName.orEmpty() to label.orEmpty(),
             update = { (pkg, currentLabel) -> storage.updatePreferredFileManager(pkg, currentLabel) },
-            label = "preferred file manager",
-            rethrowOnFailure = true
+            label = "preferred file manager"
         )
     }
 
     fun getPreferredFileManager(): Flow<PreferredFileManager?> = preferredFileManagerFlow
 
-    suspend fun setPrivacyFilterEnabled(enabled: Boolean) {
-        setSimple(enabled, storage::updatePrivacyFilterEnabled, "privacy filter state")
+    suspend fun setPrivacyFilterEnabled(enabled: Boolean): Boolean {
+        return setSimple(enabled, storage::updatePrivacyFilterEnabled, "privacy filter state")
     }
 
-    suspend fun setCatalogDisplayStyle(style: CatalogDisplayStyle) {
-        setSimple(style.name, storage::updateCatalogDisplayStyle, "catalog display style")
+    suspend fun setCatalogDisplayStyle(style: CatalogDisplayStyle): Boolean {
+        return setSimple(style.name, storage::updateCatalogDisplayStyle, "catalog display style")
     }
 
-    suspend fun setCatalogGridColumns(columns: Int) {
+    suspend fun setCatalogGridColumns(columns: Int): Boolean {
         val clamped = columns.coerceIn(MIN_CATALOG_GRID_COLUMNS_VALUE, MAX_CATALOG_GRID_COLUMNS_VALUE)
-        setSimple(clamped.toString(), storage::updateCatalogGridColumns, "catalog grid columns")
+        return setSimple(clamped.toString(), storage::updateCatalogGridColumns, "catalog grid columns")
     }
 
-    suspend fun setCatalogFetchRows(rows: Int) {
+    suspend fun setCatalogFetchRows(rows: Int): Boolean {
         val clamped = normalizeCatalogFetchRows(rows)
-        setSimple(clamped.toString(), storage::updateCatalogFetchRows, "catalog fetch rows")
+        return setSimple(clamped.toString(), storage::updateCatalogFetchRows, "catalog fetch rows")
     }
 
-    suspend fun setCatalogMode(boardId: String, mode: CatalogMode) {
-        setAppStateCatalogMode(
+    suspend fun setCatalogMode(boardId: String, mode: CatalogMode): Boolean {
+        return setAppStateCatalogMode(
             boardId = boardId,
             mode = mode,
             tag = tag,
@@ -261,14 +266,16 @@ internal class AppStatePreferenceOperations(
     }
 
     /** Writes the board's mode under its shared key, taking away the copy under the earlier key (D-B1). */
-    suspend fun setCatalogMode(keys: BoardSettingKeys, mode: CatalogMode) {
+    suspend fun setCatalogMode(keys: BoardSettingKeys, mode: CatalogMode): Boolean {
+        var saved = true
         mutateCatalogModeMap(
-            { error -> Logger.e(tag, "Failed to read catalog mode map snapshot", error) },
-            { error -> Logger.e(tag, "Failed to save catalog mode for ${keys.key}: ${mode.name}", error) }
+            { error -> saved = false; Logger.e(tag, "Failed to read catalog mode map snapshot", error) },
+            { error -> saved = false; Logger.e(tag, "Failed to save catalog mode for ${keys.key}: ${mode.name}", error) }
         ) { current ->
             if (current[keys.key] == mode && (keys.legacy == null || keys.legacy !in current)) current
             else current.withBoardSetting(keys, mode)
         }
+        return saved
     }
 
     /**
@@ -289,91 +296,108 @@ internal class AppStatePreferenceOperations(
         if (boardWatchWords) mutateBoardWatchWordMap { current -> current.moved() }
     }
 
-    suspend fun setNgHeaders(headers: List<String>) {
-        setList(normalizeStoredStringList(headers), stringListSerializer, storage::updateNgHeadersJson, "NG headers")
+    /** True when the list was written. */
+    suspend fun setNgHeaders(headers: List<String>): Boolean {
+        return setList(normalizeStoredStringList(headers), stringListSerializer, storage::updateNgHeadersJson, "NG headers")
     }
 
-    suspend fun setNgWords(words: List<String>) {
-        setList(normalizeStoredStringList(words), stringListSerializer, storage::updateNgWordsJson, "NG words")
+    /** True when the list was written. */
+    suspend fun setNgWords(words: List<String>): Boolean {
+        return setList(normalizeStoredStringList(words), stringListSerializer, storage::updateNgWordsJson, "NG words")
     }
 
-    suspend fun setCatalogNgWords(words: List<String>) {
-        setList(normalizeStoredStringList(words), stringListSerializer, storage::updateCatalogNgWordsJson, "catalog NG words")
+    /** True when the list was written. */
+    suspend fun setCatalogNgWords(words: List<String>): Boolean {
+        return setList(normalizeStoredStringList(words), stringListSerializer, storage::updateCatalogNgWordsJson, "catalog NG words")
     }
 
-    suspend fun setWatchWords(words: List<String>) {
-        setList(normalizeStoredStringList(words), stringListSerializer, storage::updateWatchWordsJson, "watch words")
+    /** True when the list was written. */
+    suspend fun setWatchWords(words: List<String>): Boolean {
+        return setList(normalizeStoredStringList(words), stringListSerializer, storage::updateWatchWordsJson, "watch words")
     }
 
-    suspend fun setBoardWatchWords(boardId: String, words: List<String>) {
+    /** True when the board's words were written. */
+    suspend fun setBoardWatchWords(boardId: String, words: List<String>): Boolean {
         val normalizedBoardId = boardId.trim()
         if (normalizedBoardId.isBlank()) {
             Logger.w(tag, "Ignoring board watch words update with blank boardId")
-            return
+            return false
         }
         val sanitizedWords = normalizeStoredStringList(words)
-        try {
+        return try {
             mutateBoardWatchWordMap { current ->
                 current + (normalizedBoardId to sanitizedWords)
             }
+            true
         } catch (error: Exception) {
             rethrowIfCancellation(error)
             Logger.e(tag, "Failed to save board watch words for $normalizedBoardId (${sanitizedWords.size})", error)
+            false
         }
     }
 
     /** Writes the board's own watch words under its shared key, taking away the copy under the earlier key (D-B1). */
-    suspend fun setBoardWatchWords(keys: BoardSettingKeys, words: List<String>) {
+    suspend fun setBoardWatchWords(keys: BoardSettingKeys, words: List<String>): Boolean {
         val sanitizedWords = normalizeStoredStringList(words)
-        try {
+        return try {
             mutateBoardWatchWordMap { current -> current.withBoardSetting(keys, sanitizedWords) }
+            true
         } catch (error: Exception) {
             rethrowIfCancellation(error)
             Logger.e(tag, "Failed to save board watch words for ${keys.key} (${sanitizedWords.size})", error)
+            false
         }
     }
 
-    suspend fun clearBoardWatchWordsOverride(keys: BoardSettingKeys) {
-        try {
+    /** Whether it was written. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun clearBoardWatchWordsOverride(keys: BoardSettingKeys): Boolean {
+        return try {
             mutateBoardWatchWordMap { current -> current.withoutBoardSetting(keys) }
+            true
         } catch (error: Exception) {
             rethrowIfCancellation(error)
             Logger.e(tag, "Failed to clear board watch words override for ${keys.key}", error)
+            false
         }
     }
 
-    suspend fun clearBoardWatchWordsOverride(boardId: String) {
+    /** Whether it was written. */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun clearBoardWatchWordsOverride(boardId: String): Boolean {
         val normalizedBoardId = boardId.trim()
         if (normalizedBoardId.isBlank()) {
             Logger.w(tag, "Ignoring board watch words override clear with blank boardId")
-            return
+            return false
         }
-        try {
+        return try {
             mutateBoardWatchWordMap { current -> current - normalizedBoardId }
+            true
         } catch (error: Exception) {
             rethrowIfCancellation(error)
             Logger.e(tag, "Failed to clear board watch words override for $normalizedBoardId", error)
+            false
         }
     }
 
-    suspend fun setThreadMenuConfig(config: List<ThreadMenuItemConfig>) {
+    suspend fun setThreadMenuConfig(config: List<ThreadMenuItemConfig>): Boolean {
         val normalized = normalizeThreadMenuConfig(config)
-        setList(normalized, threadMenuConfigSerializer, storage::updateThreadMenuConfigJson, "thread menu config")
+        return setList(normalized, threadMenuConfigSerializer, storage::updateThreadMenuConfigJson, "thread menu config")
     }
 
-    suspend fun setThreadSettingsMenuConfig(config: List<ThreadSettingsMenuItemConfig>) {
+    suspend fun setThreadSettingsMenuConfig(config: List<ThreadSettingsMenuItemConfig>): Boolean {
         val normalized = normalizeThreadSettingsMenuConfig(config)
-        setList(normalized, threadSettingsMenuConfigSerializer, storage::updateThreadSettingsMenuConfigJson, "thread settings menu config")
+        return setList(normalized, threadSettingsMenuConfigSerializer, storage::updateThreadSettingsMenuConfigJson, "thread settings menu config")
     }
 
-    suspend fun setThreadMenuEntries(config: List<ThreadMenuEntryConfig>) {
+    suspend fun setThreadMenuEntries(config: List<ThreadMenuEntryConfig>): Boolean {
         val normalized = normalizeThreadMenuEntries(config)
-        setList(normalized, threadMenuEntriesSerializer, storage::updateThreadMenuEntriesConfigJson, "thread menu entries")
+        return setList(normalized, threadMenuEntriesSerializer, storage::updateThreadMenuEntriesConfigJson, "thread menu entries")
     }
 
-    suspend fun setCatalogNavEntries(config: List<CatalogNavEntryConfig>) {
+    suspend fun setCatalogNavEntries(config: List<CatalogNavEntryConfig>): Boolean {
         val normalized = normalizeCatalogNavEntries(config)
-        setList(normalized, catalogNavEntriesSerializer, storage::updateCatalogNavEntriesConfigJson, "catalog nav entries")
+        return setList(normalized, catalogNavEntriesSerializer, storage::updateCatalogNavEntriesConfigJson, "catalog nav entries")
     }
 
     suspend fun addSelfPostIdentifier(threadId: String, identifier: String, boardId: String? = null) {

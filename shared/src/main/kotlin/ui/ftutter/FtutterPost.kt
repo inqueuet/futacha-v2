@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
-import com.valoser.futacha.shared.util.cutText
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,11 +62,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import com.valoser.futacha.shared.ui.futaber.AttachmentRequest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
+import com.valoser.futacha.shared.util.fieldEdit
 
 /** 書き込み先：返信（スレッド）かスレ立て（板）。 */
 internal sealed interface FtutterPostTarget {
@@ -160,22 +165,53 @@ internal const val FTUTTER_DRAFT_STORE_MAX_CHARS = com.valoser.futacha.shared.cl
 internal fun ftutterDraftsNotice(update: FtutterDraftsUpdate): String? =
     if (update.refused) FTUTTER_DRAFT_NOT_SAVED_NOTICE else null
 
+/** The stored drafts could not be written (the store failed): the sheet stays open. */
+internal const val FTUTTER_DRAFT_WRITE_FAILED_NOTICE = "下書きを保存できませんでした"
+
+/** What a sent post says when its draft could not be cleared: the text that comes back the next time was sent. */
+internal const val FTUTTER_POSTED_DRAFT_KEPT_NOTICE = "書き込みました。下書きを消せなかったので、次に開くと送った本文が出ます"
+
 internal const val FTUTTER_DRAFT_NOT_SAVED_NOTICE = "下書きを保存できませんでした（下書きが多すぎます）。送るか、いらない下書きを消してください"
 
 /**
  * 開いた時のコメント：下書きのコメント、（末尾が改行でなければ改行）、引用文（原作どおり）。
  */
+/**
+ * The comment the sheet opens with: the draft's, and [quote] after it unless the draft holds that quote already (a sheet
+ * opened again from the same post, or a failed post's text coming back, added it a second time).
+ */
 internal fun ftutterInitialComment(draftComment: String, quote: String?): String {
     if (quote.isNullOrEmpty()) return draftComment
     if (draftComment.isEmpty()) return quote
+    if (ftutterHoldsQuote(draftComment, quote)) return draftComment
     return draftComment + (if (draftComment.endsWith("\n")) "" else "\n") + quote
+}
+
+/** Whether [comment] has every line of [quote], whole and in a row. */
+internal fun ftutterHoldsQuote(comment: String, quote: String): Boolean {
+    val wanted = quote.removeSuffix("\n").split("\n")
+    val lines = comment.split("\n")
+    if (wanted.isEmpty() || wanted.size > lines.size) return false
+    return (0..lines.size - wanted.size).any { start -> wanted.indices.all { lines[start + it] == wanted[it] } }
 }
 
 /** 本文返信：全行の先頭に`>`を付ける（原作は引用行もそのまま`>>…`にする）。 */
 internal fun ftutterQuoteLines(lines: List<String>): String = lines.joinToString("\n") { ">$it" } + "\n"
 
-/** 削除キーは英数字だけで8文字まで（原作 DeleteKeyNotifier.set）。 */
-internal fun ftutterNormalizeDeleteKey(raw: String): String = raw.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }.cutText(8)
+/** 削除キーの欄の編集の答え：残す文字と、断った時の理由（欄の下に出す）。 */
+internal data class FtutterDeleteKeyEdit(val value: String, val refusal: String?)
+
+internal const val FTUTTER_DELETE_KEY_REFUSED = "使えるのは英数字${FTUTTER_DELETE_KEY_MAX}文字までです。入力した内容は反映していません"
+
+/**
+ * 削除キーの欄の編集：英数字だけで8文字まで。使えない文字を含む編集も、8文字を超える編集も丸ごと断り、前のキーのままにして
+ * 理由を返す。前は使えない文字を黙って除き、貼ったキーと違うキーを覚えた（そのキーでは消せない）。
+ */
+internal fun ftutterDeleteKeyEdit(previous: String, raw: String): FtutterDeleteKeyEdit {
+    val usable = raw.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+    val value = if (usable) fieldEdit(previous, raw, FTUTTER_DELETE_KEY_MAX) else previous
+    return FtutterDeleteKeyEdit(value, if (value == raw) null else FTUTTER_DELETE_KEY_REFUSED)
+}
 
 /** 初回に作る削除キー：英数字から「W」を除いた61種で8文字（原作）。 */
 internal fun ftutterGenerateDeleteKey(random: Random = Random.Default): String {
@@ -204,8 +240,21 @@ internal fun ftutterSourceAttachmentNotice(fileName: String, canAttach: Boolean)
 internal fun ftutterPostOffersUps(uploadAvailable: Boolean): Boolean = uploadAvailable
 
 /** 書き込む・閉じるを押せるか（監査M7：「あぷ小」のアップロード中は、ファイル名が本文に入る前に送る・閉じて放置するのを防ぐ）。 */
-internal fun ftutterPostCanSend(sending: Boolean, attachmentProcessing: Boolean, uploading: Boolean): Boolean =
-    !sending && !attachmentProcessing && !uploading
+/**
+ * Whether 「書き込む」 may send: not while a send is out, the attachment holds the send (a change under way or its question
+ * unanswered, FutaberAttachment.holdsTheSend), an upload runs, or once this sheet's post went out ([sent]): the button
+ * came back while the sent draft was being cleared, and the same post could be sent twice. Nor while the sheet is
+ * [closing] (its draft being kept before it goes): the close then took the sheet, and the send, away.
+ */
+internal fun ftutterPostCanSend(sending: Boolean, attachmentProcessing: Boolean, uploading: Boolean, sent: Boolean, closing: Boolean): Boolean =
+    !sending && !attachmentProcessing && !uploading && !sent && !closing
+
+/** All that a press of 送信 sends: the same press again only when every part of it is the same. */
+internal data class FtutterUnkeptPost(val post: FtutterPostInput, val aimogePictures: List<com.valoser.futacha.shared.util.SanitizedAttachment>)
+
+/** What a send says when its text could not be kept as a draft first: pressed again, it goes without. */
+internal const val FTUTTER_SEND_UNKEPT_DRAFT_MESSAGE =
+    "下書きを残せませんでした。このまま送ると、送信中にアプリが終わった時に本文が残りません。もう一度押すと送ります"
 
 internal fun ftutterPostCanClose(sending: Boolean, uploading: Boolean): Boolean = !sending && !uploading
 
@@ -233,18 +282,26 @@ internal fun FtutterPostDialog(
     deviceInfo: () -> String,
     uploadUps: (suspend (com.valoser.futacha.shared.util.SanitizedAttachment, String) -> Result<String>)?,
     onDeleteKeyChange: (String) -> Unit,
-    /** 下書きを残す。[announce]が真の時（閉じた時）だけ、切った・古いものを落とした知らせを出す。 */
-    onSaveDraft: (draft: FtutterDraft, announce: Boolean) -> Unit,
+    /**
+     * 下書きを残し、残せたかを答える。[announce]が真の時（閉じた時）だけ、残せなかった知らせを出す。シートは残せた時だけ
+     * 「残した」として閉じる。
+     */
+    onSaveDraft: FtutterDraftSaver,
     onSend: suspend (FtutterPostInput) -> Result<String?>,
     onSent: (String?) -> Unit,
+    /** The post went out but its draft could not be cleared: the text that comes back the next time was sent. */
+    onSentDraftKept: () -> Unit = {},
     onDismiss: () -> Unit,
     handwritingEnabled: Boolean = false,
     /** 手書きのコピーを保存する。失敗した時はその文を返し、書き込み画面の中に出す（L22）。 */
     onHandwritingSaved: suspend (ImageData) -> String? = { null },
     /** 書いている手書きを残す場所。アプリと一緒に消えた手書きを、次に開いた時に復元できる（L69）。null なら残さない。 */
     drawingRecoveryFileSystem: com.valoser.futacha.shared.util.FileSystem? = null,
-    /** シートの時の失敗：シートを閉じてトーストを出す。添付は[image]で返し、次に開いた時に戻す。 */
-    onFailed: (toast: FtutterPostToast, image: com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit = { _, _ -> },
+    /**
+     * シートの時の失敗：シートを閉じてトーストを出す。送った本文[draft]と添付[image]を組で返し、次に開いた時に組のまま戻す
+     * （下書きの保存が断られていても、送った本文と画像が食い違わない）。
+     */
+    onFailed: (toast: FtutterPostToast, draft: FtutterDraft, image: com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit = { _, _, _ -> },
     /** 前に失敗した時の添付（シートの時だけ）。 */
     initialImage: com.valoser.futacha.shared.util.SanitizedAttachment? = null
 ) {
@@ -261,6 +318,8 @@ internal fun FtutterPostDialog(
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmOpen by remember { mutableStateOf(false) }
+    /** What the person confirmed: a picture that came back since does not go with the confirmation. */
+    var confirmedAs by remember { mutableStateOf<com.valoser.futacha.shared.ui.picker.PostFormConfirmation?>(null) }
     var clearOpen by remember { mutableStateOf(false) }
     var closeConfirmOpen by remember { mutableStateOf(false) }
     var deleteKeyOpen by remember { mutableStateOf(false) }
@@ -269,19 +328,50 @@ internal fun FtutterPostDialog(
     // この画面で変えた削除キーは、保存が届く前でもすぐ使う（監査L11：変えてすぐ送ると古いキーで送っていた）。
     var deleteKeyNow by remember(deleteKey) { mutableStateOf(deleteKey) }
     var upsBusy by remember { mutableStateOf(false) }
-    val attachment = remember { FutaberAttachment(scope).also { it.restore(initialImage) } }
+    // Links, notifications and the watch wait while a post goes out, as in the other modes.
+    com.valoser.futacha.shared.ui.ReportPostingInFlight(sending || upsBusy)
+    // Every entry asks for its change as the person acts and commits only while it is the newest (PostFormWork): a slower
+    // earlier video, picture, paste or several-picture pick never takes a newer choice's place.
+    val attachment = remember {
+        FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("ftutter:$boardUrl:$target")).also { it.restore(initialImage) }
+    }
+    val work = attachment.work
     // 送信に成功した後は、遅れて動く自動保存が送った本文を下書きへ戻さない。
     var sent by remember { mutableStateOf(false) }
     fun draft() = FtutterDraft(title, name, mail, comment, sourceAttachmentPath)
     LaunchedEffect(attachment.image) { if (attachment.image != null) sourceAttachmentPath = "" }
-    fun saveAndClose() {
-        if (!ftutterPostCanClose(sending, upsBusy)) return
-        onSaveDraft(draft(), true)
+    // Closing waits for the draft to be kept: a refused or failed save does not close as if the text were kept (it said
+    // so and closed, and the text was gone). The person then chooses to go back to it or to drop it.
+    var closing by remember { mutableStateOf(false) }
+    var unsavedCloseOpen by remember { mutableStateOf(false) }
+    fun dismissNow() {
         attachment.clear()
         onDismiss()
     }
+    /**
+     * Keeps the draft, then closes. Typing goes on while it waits: the sheet closes only once what was kept is what it
+     * shows (it closed on the text taken before, and the words typed meanwhile were gone).
+     */
+    fun saveAndClose() {
+        if (!ftutterPostCanClose(sending, upsBusy) || closing) return
+        closing = true
+        scope.launch {
+            try {
+                while (true) {
+                    val taken = draft()
+                    when (onSaveDraft.save(taken, true)) {
+                        FtutterDraftSave.Saved -> if (draft() == taken) { dismissNow(); return@launch }
+                        // (Newer is a clear's answer only.)
+                        FtutterDraftSave.Refused, FtutterDraftSave.Failed, FtutterDraftSave.Newer -> { unsavedCloseOpen = true; return@launch }
+                    }
+                }
+            } finally {
+                closing = false
+            }
+        }
+    }
     fun close() {
-        if (!ftutterPostCanClose(sending, upsBusy)) return
+        if (!ftutterPostCanClose(sending, upsBusy) || closing) return
         // 下書きにファイル本体は残らない。戻る・枠外・閉じるのどこからでも、失う前に確認する（監査M32）。
         // 選んだ直後の処理中や、圧縮の返答待ちのファイルも対象にする。
         if (attachment.image != null || attachment.processing || attachment.pendingCompression != null) {
@@ -290,24 +380,30 @@ internal fun FtutterPostDialog(
             saveAndClose()
         }
     }
+    // The draft is kept while typing, a send under way included (the app ending while it waits for the server kept
+    // neither the result nor the last words). What counts as kept moves only once a write went through: a refused one
+    // is tried again on the next change, also when the text comes back to what it was.
+    val currentSaveDraft by androidx.compose.runtime.rememberUpdatedState(onSaveDraft)
     LaunchedEffect(Unit) {
-        var saved = draft()
+        // What the store held at the opening counts as kept: shown unchanged, it is not written back over a draft stored
+        // since. Anything else the sheet opened with (a quote added, a failed post's text) differs and is kept.
+        val autosave = FtutterDraftAutosave(currentSaveDraft.storedAtOpen) { draft, announce -> currentSaveDraft.save(draft, announce) }
         snapshotFlow { draft() }.collectLatest { current ->
-            if (current == saved) return@collectLatest
+            if (autosave.isKept(current)) return@collectLatest
             delay(FTUTTER_DRAFT_AUTOSAVE_DELAY_MS)
-            if (sending || sent) return@collectLatest
-            saved = current
-            onSaveDraft(current, false)
+            if (sent) return@collectLatest
+            autosave.keep(current)
         }
     }
     // シートの時は jpg・jpeg・png・gif・webp・mp4・webm に絞る（M89）。原作はファイルの選択だったが、画像の一覧が出なくて
     // 困るという声（may 1448778226）でユーザーが変更を認め、画像はギャラリー、動画は別の項目で選ぶ。
-    val onPicked: (com.valoser.futacha.shared.util.ImageData) -> Unit = { picked ->
-        if (!ftutterAttachmentExtensionAllowed(picked.fileName)) attachment.error = FTUTTER_ATTACHMENT_EXTENSION_REFUSED
-        else attachment.offer(picked, capabilities, isReply)
+    val onPicked: suspend (com.valoser.futacha.shared.util.ImageData, AttachmentRequest) -> Unit = { picked, request ->
+        if (!ftutterAttachmentExtensionAllowed(picked.fileName)) { if (work.isLatest(request)) attachment.error = FTUTTER_ATTACHMENT_EXTENSION_REFUSED }
+        else { val _ = attachment.take(picked, capabilities, isReply, request) }
     }
     // 優先ファイルマネージャーは渡さない：渡すとそのファイラーが開き、画像の一覧が出ない声が直らない。
-    val pickVideo = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
+    val pickVideo = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = work,
         preference = AttachmentPickerPreference.MEDIA,
         mimeType = FTUTTER_ATTACHMENT_VIDEO_TYPES,
         maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
@@ -315,7 +411,8 @@ internal fun FtutterPostDialog(
         onSelectionError = { attachment.error = it },
         onImageSelected = onPicked
     )
-    val pick = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
+    val pick = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = work,
         preference = AttachmentPickerPreference.MEDIA,
         mimeType = FTUTTER_ATTACHMENT_IMAGE_TYPES,
         maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
@@ -324,19 +421,24 @@ internal fun FtutterPostDialog(
         onImageSelected = onPicked
     )
     // こちらの追加：コピーした画像を添付する（may 1447450917）。添付の決まりは選んだファイルと同じ。
-    val pasteImage = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
-        onImage = { picked -> attachment.offer(picked, capabilities, isReply) },
+    val pasteImage = com.valoser.futacha.shared.ui.picker.rememberPostClipboardPaste(
+        work = work,
+        onImage = { picked, request -> val _ = attachment.take(picked, capabilities, isReply, request) },
         onError = { attachment.error = it }
     )
-    val pickUps = com.valoser.futacha.shared.ui.board.rememberAttachmentPickerLauncher(
+    // あぷ小 is a change of its own: its read and upload count as work (the send waits from the moment the file comes
+    // back, not only once it was read), and a clear since keeps the body empty.
+    val pickUps = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = work,
+        piece = com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD,
         preference = pickerPreference,
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { error = it },
         // Within the pick's own read: picking again cancels this one, and its busy mark ends with it (an older upload's
         // end no longer cleared the mark of the newer one still under way).
-        onImageSelected = { original ->
-            val upload = uploadUps ?: return@rememberAttachmentPickerLauncher
+        onImageSelected = { original, request ->
+            val upload = uploadUps ?: return@rememberPostAttachmentPickerLauncher
             upsBusy = true
             try {
                 // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
@@ -345,17 +447,23 @@ internal fun FtutterPostDialog(
                 )) {
                     com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> {
                         error = "画像の位置情報を削除できませんでした"
-                        return@rememberAttachmentPickerLauncher
+                        return@rememberPostAttachmentPickerLauncher
                     }
                     com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> {
                         error = "サイズが大きすぎます！"
-                        return@rememberAttachmentPickerLauncher
+                        return@rememberPostAttachmentPickerLauncher
                     }
                     is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> pick.prepared
                 }
                 val picked = prepared.image
+                // A newer あぷ小 pick replaced this one before it went: nothing is sent.
+                if (!work.isLatest(request)) return@rememberPostAttachmentPickerLauncher
                 upload(picked, deleteKeyNow)
-                    .onSuccess { file -> comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, file) }
+                    .onSuccess { file ->
+                        if (!work.commitNow(request) { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, file) }) {
+                            error = "$file をあぷ小へ上げましたが、入力をクリアしたので本文には足していません"
+                        }
+                    }
                     .onFailure { error = it.message ?: "アップロードできませんでした" }
             } finally {
                 upsBusy = false
@@ -364,39 +472,45 @@ internal fun FtutterPostDialog(
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
     androidx.compose.runtime.SideEffect { attachment.aimogeBoard = isAimogeBoard }
-    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(attachment.image, target, boardUrl)
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(attachment.image, target, boardUrl) { error = it }
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = com.valoser.futacha.shared.ui.toshiaki.toshiakiMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
+        work = work,
         onSelectionError = { error = it },
-        onImagesSelected = { picked, notice ->
-            if (!upsBusy) {
+        // Runs as the pick's change, asked for as the picker opened: what the sheet had then decides where they go. A
+        // pick that comes back while a post is on its way is not used: its uploads would race the post, and their names
+        // could not go into the body any more.
+        onImagesSelected = { picked, notice, request ->
+            if (!upsBusy && !sending) {
                 upsBusy = true
-                scope.launch {
-                    @Suppress("TooGenericExceptionCaught") // any failure becomes the message; a cancellation is rethrown
-                    try {
-                        error = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
-                            picked, attachment.image, !(imgB && isReply), isAimogeBoard, boardUrl,
-                            setAttachment = { attachment.offer(it, capabilities, isReply) },
-                            upload = uploadUps?.let { up -> { image -> up(image, deleteKeyNow).getOrThrow() } },
-                            appendName = { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, it) },
-                            owner = aimogeExtrasOwner,
-                            prepareExtra = attachment::prepareExtra,
-                            // S-1: the pictures going to あぷ小 lose their location as the attachment does.
-                            prepareUpload = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP,
-                            notice = notice
-                        ).ifEmpty { null }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // As the other modes do: a picked picture's temporary file that cannot be read (a cache cleared
-                        // under it) is a message, not a crash (audit 2026-12-08 G11).
-                        error = e.message ?: "画像を使えませんでした"
-                    } finally {
-                        upsBusy = false
-                    }
+                @Suppress("TooGenericExceptionCaught") // any failure becomes the message; a cancellation is rethrown
+                try {
+                    error = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
+                        picked, attachment.image, !(imgB && isReply), isAimogeBoard, boardUrl,
+                        setAttachment = { image -> attachment.take(image, capabilities, isReply, request) },
+                        upload = uploadUps?.let { up -> { image -> up(image, deleteKeyNow).getOrThrow() } },
+                        appendName = { name -> work.commitNow(request) { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, name) } },
+                        isLatest = { work.isLatest(request) && !sending },
+                        owner = aimogeExtrasOwner,
+                        prepareExtra = attachment::prepareExtra,
+                        // S-1: the pictures going to あぷ小 lose their location as the attachment does.
+                        prepareUpload = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP,
+                        notice = notice
+                    ).ifEmpty { null }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // As the other modes do: a picked picture's temporary file that cannot be read (a cache cleared
+                    // under it) is a message, not a crash (audit 2026-12-08 G11).
+                    error = e.message ?: "画像を使えませんでした"
+                } finally {
+                    upsBusy = false
                 }
-            } else picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
+            } else {
+                if (sending) error = "書き込み中に選んだ画像は使いません"
+                withContext(kotlinx.coroutines.Dispatchers.IO) { picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard) }
+            }
         }
     )
     fun validateForSend(): Boolean {
@@ -406,35 +520,62 @@ internal fun FtutterPostDialog(
         }
         return true
     }
+    /**
+     * The post told to be sent although its text could not be kept as a draft first: pressed again, that very post goes
+     * (its text, its picture and the あいもげ pictures with it). Anything else is a post not told of yet.
+     */
+    var sendUnkept by remember { mutableStateOf<FtutterUnkeptPost?>(null) }
+    /**
+     * Sends what the sheet shows when pressed, once. The post is taken whole now (text and picture): the result, the
+     * failure record and the draft all use that one post. The sheet stays sending until the result is recorded (the
+     * draft cleared, or the failure kept and the sheet closed): it came back while those waited, and a second send or an
+     * edit then went with, or was recorded from, another moment.
+     */
     fun send() {
-        if (!ftutterPostCanSend(sending, attachment.processing, upsBusy) || !validateForSend()) return
+        if (!ftutterPostCanSend(sending, attachment.holdsTheSend || pasteImage.busy, upsBusy, sent, closing) || !validateForSend()) return
         // 拒否された添付の誤りは、添付が付いていないので送信には関わらない。押したら消して、今回の理由を見せる。
         attachment.clearError()
         sending = true
         error = null
+        val posted = FtutterPostInput(draft(), attachment.image, deleteKeyNow)
         // F-1/Z-1: the あいもげ 2nd and 3rd pictures go with this post as the sheet shows them now.
         val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(boardUrl, attachment.image)
-        scope.launch {
-            val result = try {
-                com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
-                    onSend(FtutterPostInput(draft(), attachment.image, deleteKeyNow))
+        val whole = FtutterUnkeptPost(posted, aimogeExtras.pictures)
+        scope.launchAlwaysCleaning(cleanUp = { sending = false }) {
+            // The text goes into the draft before the post goes out: the app may end while it waits for the server. One
+            // that cannot be kept is told here, and the post goes only when pressed again for the same post.
+            when (onSaveDraft.save(posted.draft, false)) {
+                FtutterDraftSave.Saved -> Unit
+                FtutterDraftSave.Refused, FtutterDraftSave.Failed, FtutterDraftSave.Newer -> if (sendUnkept != whole) {
+                    sendUnkept = whole
+                    error = FTUTTER_SEND_UNKEPT_DRAFT_MESSAGE
+                    return@launchAlwaysCleaning
                 }
+            }
+            val result = try {
+                com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) { onSend(posted) }
             } catch (cancelled: CancellationException) {
-                sending = false
                 throw cancelled
             } catch (failure: Throwable) {
                 Result.failure(failure)
             }
-            sending = false
-            result.onSuccess { posted ->
+            result.onSuccess { id ->
+                // A post that went out keeps the sheet from sending again, also once the clear below ends.
                 sent = true
-                onSaveDraft(FtutterDraft(), false)
-                onSent(posted)
+                val cleared = onSaveDraft.clearSent(posted.draft)
+                onSent(id)
+                // Told after the post's own notice: the draft that comes back the next time was sent.
+                when (cleared) {
+                    FtutterDraftSave.Refused, FtutterDraftSave.Failed -> onSentDraftKept()
+                    // Cleared, or a draft written since stays: the sent text is not in the draft either way.
+                    FtutterDraftSave.Saved, FtutterDraftSave.Newer -> Unit
+                }
             }.onFailure { failure ->
                 // 原作：シートを閉じてサーバーの本文をトーストで出す。本文は下書きに残す（H11・M18）。シートを閉じるので、
                 // 残せなかった時は手で閉じた時と同じく伝える。
-                onSaveDraft(draft(), true)
-                onFailed(ftutterPostFailureToast(failure), attachment.image)
+                // The failed post keeps its own text with its picture (onFailed), whatever the save comes to.
+                val _ = onSaveDraft.save(posted.draft, true)
+                onFailed(ftutterPostFailureToast(failure), posted.draft, posted.image)
             }
         }
     }
@@ -475,27 +616,27 @@ internal fun FtutterPostDialog(
         )
     }
     val multiPick: (() -> Unit)? = pickMany?.takeIf { uploadUps != null || isAimogeBoard }
-        ?.let { many -> { if (ftutterPostCanSend(sending, attachment.processing, upsBusy)) many() } }
+        ?.let { many -> { if (ftutterPostCanSend(sending, attachment.processing, upsBusy, sent, closing)) many() } }
     // 送信中は選ばない（複数選択と同じ守り）。
-    val pickOne: () -> Unit = { if (ftutterPostCanSend(sending, attachment.processing, upsBusy)) pick() }
-    val pickOneVideo: () -> Unit = { if (ftutterPostCanSend(sending, attachment.processing, upsBusy)) pickVideo() }
+    val pickOne: () -> Unit = { if (ftutterPostCanSend(sending, attachment.processing, upsBusy, sent, closing)) pick() }
+    val pickOneVideo: () -> Unit = { if (ftutterPostCanSend(sending, attachment.processing, upsBusy, sent, closing)) pickVideo() }
     val menuHandwriting: @Composable () -> Unit = {
         // こちらの追加：複数の画像を一度に選ぶ（1枚目は添付、残りはあぷ小。あいもげは3枚まで1つの書き込みに）。
         if (pickMany != null && (uploadUps != null || isAimogeBoard)) DropdownMenuItem(
             text = { Text(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_MULTI_PICK_LABEL) },
-            enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy),
+            enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy, sent, closing),
             onClick = { menu = false; pickMany() },
             modifier = Modifier.testTag("ftutter-post-multi")
         )
         DropdownMenuItem(
             text = { Text("画像を貼り付け") },
-            enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy) && !pasteImage.busy,
+            enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy, sent, closing) && !pasteImage.busy,
             onClick = { menu = false; pasteImage.paste() },
             modifier = Modifier.testTag("ftutter-post-paste-image")
         )
         if (handwritingEnabled) DropdownMenuItem(
             text = { Text("手書き") },
-            enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy),
+            enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy, sent, closing),
             onClick = { menu = false; drawingOpen = true },
             modifier = Modifier.testTag("ftutter-post-handwriting")
         )
@@ -513,7 +654,7 @@ internal fun FtutterPostDialog(
     }
     val onSendTap: () -> Unit = {
         if (validateForSend()) {
-            if (confirmBeforePost) confirmOpen = true else send()
+            if (confirmBeforePost) { confirmedAs = work.confirmation(); confirmOpen = true } else send()
         }
     }
     FtutterPostSheet(
@@ -555,7 +696,7 @@ internal fun FtutterPostDialog(
             }
             if (!(imgB && isReply)) {
                 com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending) {
-                    attachment.offer(it, capabilities, isReply)
+                    attachment.offer(it, capabilities, isReply, attachment.work.ask())
                 }
             }
             ftutterPostErrors(attachment.error, handwritingError, error).forEach {
@@ -571,23 +712,28 @@ internal fun FtutterPostDialog(
                     TextButton(onClick = { attachment.cancelCompression() }) { Text("やめる") }
                 }
             }
-            attachment.pendingUps?.let { (video, question) ->
+            attachment.pendingUps?.let { (_, question) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(question, color = colors.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     TextButton(enabled = !upsBusy, modifier = Modifier.testTag("ftutter-video-ups-ok"), onClick = {
-                        attachment.clearPendingUps()
-                        upsBusy = true
-                        scope.launch {
-                            try {
-                                // S-2: the video goes up without its location boxes, as the attachment does.
-                                val sent = com.valoser.futacha.shared.util.SanitizedAttachment.video(video).getOrElse {
-                                    error = "画像の位置情報を削除できませんでした"
-                                    return@launch
-                                }
-                                error = com.valoser.futacha.shared.ui.toshiaki.uploadCompatVideoToUps(sent,
-                                    uploadUps?.let { up -> { v -> up(v, deleteKeyNow).getOrThrow() } },
-                                    appendName = { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, it) })
-                            } finally { upsBusy = false }
+                        // Only the video the newest pick asked about goes up.
+                        val video = attachment.takeUpsAnswer() ?: return@TextButton
+                        val request = work.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
+                        val job = work.start(scope, request) {
+                            // S-2: the video goes up without its location boxes, as the attachment does.
+                            val sentVideo = com.valoser.futacha.shared.util.SanitizedAttachment.video(video).getOrElse {
+                                error = "画像の位置情報を削除できませんでした"
+                                return@start
+                            }
+                            error = com.valoser.futacha.shared.ui.toshiaki.uploadCompatVideoToUps(sentVideo,
+                                uploadUps?.let { up -> { v -> up(v, deleteKeyNow).getOrThrow() } },
+                                appendName = { name ->
+                                    work.commitNow(request) { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, name) }
+                                })
+                        }
+                        if (job != null) {
+                            upsBusy = true
+                            job.invokeOnCompletion { upsBusy = false }
                         }
                     }) { Text("OK") }
                     TextButton(onClick = { attachment.clearPendingUps() }) { Text("やめる") }
@@ -615,7 +761,7 @@ internal fun FtutterPostDialog(
             Spacer(Modifier.weight(1f))
             androidx.compose.material3.Button(
                 onClick = onSendTap,
-                enabled = ftutterPostCanSend(sending, attachment.processing, upsBusy),
+                enabled = ftutterPostCanSend(sending, attachment.holdsTheSend, upsBusy, sent, closing),
                 modifier = Modifier.testTag("ftutter-post-send")
             ) { Text("書き込む") }
         }
@@ -630,11 +776,13 @@ internal fun FtutterPostDialog(
                 Surface(Modifier.fillMaxSize()) {
                     com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostDrawingScreen(
                         onSaved = { image ->
-                            attachment.offer(image, capabilities, isReply)
+                            val saved = attachment.takeDrawing(image, capabilities, isReply)
+                            if (saved is com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.NotAttached) return@ToshiakiPostDrawingScreen saved
                             drawingOpen = false
                             handwritingError = null
                             // The copy's result comes later; the drawing screen does not wait for it (L39).
                             scope.launch { onHandwritingSaved(image)?.let { handwritingError = it } }
+                            saved
                         },
                         onBack = { drawingOpen = false },
                         // 参照ヘルプの「手書き」の節だけを出す（L70。としあき(仮)のヘルプ全体を開いていた）。
@@ -649,8 +797,25 @@ internal fun FtutterPostDialog(
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { confirmOpen = false },
             title = { Text("この内容で書き込みますか？") },
-            confirmButton = { TextButton(onClick = { confirmOpen = false; send() }, modifier = Modifier.testTag("ftutter-post-confirm")) { Text("OK") } },
+            confirmButton = { TextButton(onClick = {
+                confirmOpen = false
+                val asConfirmed = confirmedAs
+                if (asConfirmed != null && work.isAsConfirmed(asConfirmed)) send()
+                else error = com.valoser.futacha.shared.ui.picker.POST_FORM_CHANGED_SINCE_CONFIRMATION
+            }, modifier = Modifier.testTag("ftutter-post-confirm")) { Text("OK") } },
             dismissButton = { TextButton(onClick = { confirmOpen = false }) { Text("キャンセル") } }
+        ) }
+    }
+    if (unsavedCloseOpen) {
+        FutachaAppLockAwareWindow { AlertDialog(
+            onDismissRequest = { unsavedCloseOpen = false },
+            title = { Text("下書きを保存できませんでした") },
+            text = { Text("閉じると、書いた内容は残りません。") },
+            confirmButton = {
+                TextButton(onClick = { unsavedCloseOpen = false; dismissNow() },
+                    modifier = Modifier.testTag("ftutter-post-close-unsaved")) { Text("破棄して閉じる") }
+            },
+            dismissButton = { TextButton(onClick = { unsavedCloseOpen = false }) { Text("書き込みに戻る") } }
         ) }
     }
     if (closeConfirmOpen) {
@@ -675,6 +840,8 @@ internal fun FtutterPostDialog(
                 TextButton(onClick = {
                     clearOpen = false
                     title = ""; name = ""; mail = ""; comment = ""; sourceAttachmentPath = ""
+                    // The clear is the newest change of the body too: an あぷ小 upload under way adds no name to it.
+                    val _ = work.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
                     attachment.clear()
                 }, modifier = Modifier.testTag("ftutter-post-clear-ok")) { Text("OK") }
             },
@@ -704,14 +871,14 @@ internal fun FtutterDeleteKeyDialog(current: String, onDismiss: () -> Unit, onSa
         properties = ftutterInputDialogProperties(),
         modifier = Modifier.imePadding().testTag("ftutter-delete-key-dialog"),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth()) {
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { value = ftutterGenerateDeleteKey(); error = null },
                         modifier = Modifier.testTag("ftutter-delete-key-generate")) { Text("自動生成") }
                 }
                 // 英数字のパスワード用キーボード（監査L10：日本語のキーボードの変換中の文字を捨てて文字が重なり、学習辞書にも残った）。
-                OutlinedTextField(value, { value = ftutterNormalizeDeleteKey(it); error = null }, singleLine = true,
+                OutlinedTextField(value, { edited -> ftutterDeleteKeyEdit(value, edited).let { value = it.value; error = it.refusal } }, singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth().testTag("ftutter-delete-key"))
@@ -736,6 +903,7 @@ internal fun FtutterDeleteKeyDialog(current: String, onDismiss: () -> Unit, onSa
 @Composable
 internal fun FtutterDeletePostDialog(deleteKey: String, onDismiss: () -> Unit, onDelete: (key: String, imageOnly: Boolean) -> Unit) {
     var key by remember { mutableStateOf(deleteKey) }
+    var keyRefusal by remember { mutableStateOf<String?>(null) }
     var imageOnly by remember { mutableStateOf(false) }
     val colors = LocalFtutterColors.current
     FutachaAppLockAwareWindow { AlertDialog(
@@ -743,9 +911,9 @@ internal fun FtutterDeletePostDialog(deleteKey: String, onDismiss: () -> Unit, o
         containerColor = colors.popUp,
         modifier = Modifier.testTag("ftutter-delete-post-dialog"),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 androidx.compose.material3.TextField(
-                    key, { key = ftutterNormalizeDeleteKey(it) }, singleLine = true,
+                    key, { edited -> ftutterDeleteKeyEdit(key, edited).let { key = it.value; keyRefusal = it.refusal } }, singleLine = true,
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii),
                     colors = androidx.compose.material3.TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
@@ -753,6 +921,7 @@ internal fun FtutterDeletePostDialog(deleteKey: String, onDismiss: () -> Unit, o
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("ftutter-delete-post-key")
                 )
+                keyRefusal?.let { Text(it, color = colors.text, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-delete-post-key-refused")) }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     Row(Modifier.weight(1f).clickable { imageOnly = !imageOnly }, verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Checkbox(checked = imageOnly, onCheckedChange = { imageOnly = it })
@@ -778,9 +947,9 @@ internal data class FtutterDeleteKeySync(val own: String? = null, val shared: St
  * The delete key is one for all four modes. [lastSynced] is the value both sides last agreed on in this run (null at the
  * start): the shared one wins at the start, so the key the other modes use stays; later, whichever side moved wins.
  */
-internal fun ftutterDeleteKeySync(own: String?, shared: String?, lastSynced: String?, generate: () -> String): FtutterDeleteKeySync {
+internal fun ftutterDeleteKeySync(own: String?, shared: String, lastSynced: String?, generate: () -> String): FtutterDeleteKeySync {
     val mine = own?.takeIf { it.isNotBlank() }
-    val common = shared?.takeIf { it.isNotBlank() }
+    val common = shared.takeIf { it.isNotBlank() }
     return when {
         mine == null && common == null -> generate().let { FtutterDeleteKeySync(it, it) }
         mine == null -> FtutterDeleteKeySync(own = common)

@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.FilePresence
+import com.valoser.futacha.shared.util.presence
+import com.valoser.futacha.shared.util.OnlyCancelFails
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.util.replaceFile
@@ -60,6 +63,7 @@ internal object SavedThreadIndexRevisionRegistry {
 
     suspend fun current(key: String): Long = mutex.withLock { revisions[key] ?: 0L }
 
+    @OnlyCancelFails
     suspend fun advance(key: String): Long = mutex.withLock {
         ((revisions[key] ?: 0L) + 1L).also { revisions[key] = it }
     }
@@ -141,7 +145,7 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
             return null
         }
         val jsonString = fileSystem.readStringWithin(path, indexByteLimit).getOrElse { error ->
-            if (isPathAlreadyDeleted(error)) {
+            if (fileSystem.presence(path) == FilePresence.Missing) {
                 return null
             }
             throw IllegalStateException("Failed to read saved thread index at '$path': ${error.message}", error)
@@ -181,7 +185,7 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
             return null
         }
         val jsonString = fileSystem.readStringWithin(resolvedSaveLocation, relativePath, indexByteLimit).getOrElse { error ->
-            if (isPathAlreadyDeleted(error)) {
+            if (fileSystem.presence(resolvedSaveLocation, relativePath) == FilePresence.Missing) {
                 return null
             }
             throw IllegalStateException("Failed to read saved thread index at '$relativePath': ${error.message}", error)
@@ -238,6 +242,8 @@ internal suspend fun SavedThreadRepository.readSavedThreadIndexFromFilesUnlocked
     if (backup != null) {
         val repairedBackup = sanitizeAndRepairSavedThreadIndexUnlocked(backup)
         Logger.w("SavedThreadRepository", "Loaded index from backup due to missing/corrupted primary index")
+        // The backup may be minutes older than the damaged primary: what was indexed since is not listed (see the mark).
+        if (primaryCorrupted) markReadFromABackupAfterADamagedPrimary()
         return repairedBackup
     }
 

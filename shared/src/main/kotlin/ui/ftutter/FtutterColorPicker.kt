@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -118,7 +120,7 @@ internal fun FtutterColorPickerDialog(title: String, initial: Color, onReset: ()
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(Modifier.testTag("ftutter-color-picker"), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.verticalScroll(rememberScrollState()).testTag("ftutter-color-picker"), horizontalAlignment = Alignment.CenterHorizontally) {
                 FtutterPickerTabs(themeTab) { themeTab = it }
                 Spacer(Modifier.height(16.dp))
                 if (themeTab) FtutterThemeColorSwatches(hsv.toArgb()) { hsv = ftutterHsvOf(it) }

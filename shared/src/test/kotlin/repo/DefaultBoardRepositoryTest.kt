@@ -12,6 +12,7 @@ import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.PersistentCookieStorage
 import com.valoser.futacha.shared.network.http.futabaUse
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -30,8 +31,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 class DefaultBoardRepositoryTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun authenticationRetryRefreshesExistingCookies() = runBlocking {
         val board = "https://dec.2chan.net/b/"
@@ -281,36 +285,63 @@ class DefaultBoardRepositoryTest {
         assertEquals(2, api.fetchCatalogCalls)
     }
 
+    /**
+     * Two catalog loads of one board with different layouts run at once, each GET with its own layout whatever the jar
+     * holds: the first GET is answered only once the second arrived (under a lock held over the setup and the GET, the
+     * second never came), and the jar holds a third layout at every send.
+     */
     @Test
-    fun concurrentCatalogsWithDifferentSettingsNeverInterleaveSetupAndGet() = runBlocking {
-        val boardUrl = "https://dec.2chan.net/b/"
+    fun catalogLoadsOfOneBoardWithDifferentLayoutsRunTogetherEachWithItsOwnLayout() = runBlocking {
+        val boardUrl = "https://may.2chan.net/b/"
         val storage = PersistentCookieStorage(InMemoryFileSystem(), STORAGE_PATH)
-        val api = FakeBoardApi(
-            fetchCatalogSetupDelayMillis = 20L,
-            fetchCatalogDelayMillis = 20L,
-            onFetchCatalogSetup = {
-                storage.addCookie(
-                    com.valoser.futacha.shared.network.url.Url(boardUrl),
-                    com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
-                )
-            }
+        storage.addCookie(
+            com.valoser.futacha.shared.network.url.Url(boardUrl),
+            com.valoser.futacha.shared.network.cookie.Cookie(name = "posttime", value = "1782122070707", domain = ".2chan.net", path = "/")
         )
-        val repository = DefaultBoardRepository(api = api, parser = FakeHtmlParser(), cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies))
-
-        coroutineScope {
-            listOf(60, 100, 60, 100).map { rows ->
-                async(Dispatchers.Default) {
-                    repository.getCatalogWithSettings(boardUrl, CatalogMode.Catalog, CatalogFetchSettings(rows = rows))
+        val gets = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val secondGetArrived = CompletableDeferred<Unit>()
+        // At every send the jar holds another layout, as when another load of the board wrote it just before.
+        val jarWithAnotherLayout = object : com.valoser.futacha.shared.network.http.CookieStore by storage {
+            override suspend fun cookiesFor(url: String) = cookiesFor(url, null)
+            override suspend fun cookiesFor(url: String, transaction: Long?) =
+                storage.cookiesFor(url, transaction).map { if (it.name == "cxyl") it.copy(value = "9x9x9x0x1") else it }
+        }
+        val client = com.valoser.futacha.shared.network.http.testing.FakeHttp(
+            com.valoser.futacha.shared.network.http.testing.HttpStack.OkHttp,
+            okHttp = { futabaUse(jarWithAnotherLayout) },
+        ) { request ->
+            if (request.queryParameter("mode") == "catset") {
+                // The server answers with its own short default, as Futaba does.
+                return@FakeHttp respond("", headers = mapOf("Set-Cookie" to "cxyl=32x25x4x0x0; path=/b"))
+            }
+            val cxyl = request.header("Cookie").orEmpty().split("; ").filter { it.startsWith("cxyl=") }
+            gets += cxyl.joinToString()
+            if (gets.size == 1) withTimeout(5_000L) { secondGetArrived.await() } else secondGetArrived.complete(Unit)
+            respond("<html><table id='cattable'></table></html>", headers = mapOf("Content-Type" to "text/html; charset=UTF-8"))
+        }
+        val repository = DefaultBoardRepository(
+            api = com.valoser.futacha.shared.network.HttpBoardApi(client.http),
+            parser = FakeHtmlParser(),
+            cookieRepository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies),
+        )
+        try {
+            coroutineScope {
+                val first = async(Dispatchers.Default) {
+                    repository.getCatalogWithSettings(boardUrl, CatalogMode.Catalog, CatalogFetchSettings(rows = 60))
                 }
-            }.awaitAll()
+                while (gets.isEmpty()) delay(5L)
+                val second = async(Dispatchers.Default) {
+                    repository.getCatalogWithSettings(boardUrl, CatalogMode.Catalog, CatalogFetchSettings(rows = 100))
+                }
+                listOf(first, second).awaitAll()
+            }
+        } finally {
+            client.close()
         }
 
-        // Every GET must use the layout set up right before it.
-        val events = api.catalogEvents.toList()
-        events.forEachIndexed { index, event ->
-            if (event.startsWith("setup:")) assertEquals("get", events.getOrNull(index + 1), events.toString())
-        }
-        assertEquals(4, events.count { it == "get" })
+        val layouts = listOf(CatalogFetchSettings(rows = 60), CatalogFetchSettings(rows = 100))
+            .map { "cxyl=" + it.toDefaultBoardRepositoryCxylCookieValue() }
+        assertEquals(layouts, gets.toList())
     }
 
     @Test
@@ -550,6 +581,32 @@ class DefaultBoardRepositoryTest {
         assertEquals(1, parser.extractOpImageUrlCalls)
     }
 
+    /**
+     * A stale cookie on the head read reaches the auth retry, which sets the cookies up again and reads once more.
+     * Before, the lookup took every failure for "no OP image" (and no title), and cached it.
+     */
+    @Test
+    fun fetchOpImageUrl_anAuthFailureIsRetriedWithFreshCookiesNotTakenForNone() = runBlocking {
+        val boardUrl = "https://dec.2chan.net/b/"
+        val api = FakeBoardApi(
+            threadHeadHtml = "<img src=\"/src/a.jpg\">",
+            fetchThreadHeadFailures = mutableListOf(com.valoser.futacha.shared.network.NetworkException("HTTP 403", statusCode = 403))
+        )
+        val parser = FakeHtmlParser(opImageUrl = "https://dec.2chan.net/src/a.jpg")
+        val repository = DefaultBoardRepository(api = api, parser = parser)
+
+        assertEquals("https://dec.2chan.net/src/a.jpg", repository.fetchOpImageUrl(boardUrl, "123"))
+        assertEquals(2, api.fetchThreadHeadCalls)
+
+        val titleApi = FakeBoardApi(
+            threadHeadHtmlByMaxLines = { "<blockquote>題名</blockquote>" },
+            fetchThreadHeadFailures = mutableListOf(com.valoser.futacha.shared.network.NetworkException("HTTP 401", statusCode = 401))
+        )
+        val titles = DefaultBoardRepository(api = titleApi, parser = FakeHtmlParser())
+        val item = CatalogItem(id = "9", threadUrl = "${boardUrl}res/9.htm", title = "10", thumbnailUrl = null, fullImageUrl = null, replyCount = 10)
+        assertEquals("題名", titles.resolveCatalogDisplayTitle(boardUrl, item))
+    }
+
     @Test
     fun fetchOpImageUrl_cachesHelperTimeoutsAsMisses() = runBlocking {
         val boardUrl = "https://dec.2chan.net/b/"
@@ -634,7 +691,7 @@ class DefaultBoardRepositoryTest {
                 if (maxLines == 16) {
                     "<html></html>"
                 } else {
-                    error("unexpected fallback thread head fetch")
+                    never("unexpected fallback thread head fetch")
                 }
             }
         )
@@ -663,7 +720,7 @@ class DefaultBoardRepositoryTest {
         val boardUrl = "https://may.2chan.net/b/"
         val api = FakeBoardApi(
             threadHeadHtmlByMaxLines = {
-                error("unexpected thread head fetch")
+                never("unexpected thread head fetch")
             }
         )
         val repository = DefaultBoardRepository(api = api, parser = FakeHtmlParser())
@@ -1065,14 +1122,12 @@ class DefaultBoardRepositoryTest {
             semaphore = Semaphore(1),
         ) {
             resolveDefaultBoardRepositoryOpImageUrl(
-                threadId = "123",
-                logTag = "DefaultBoardRepositoryTest",
                 fetchThreadHead = { "<img src=\"/src/a.jpg\">" },
                 extractOpImageUrl = { "https://dec.2chan.net/src/a.jpg" }
             )
         }
         assertEquals("https://dec.2chan.net/src/a.jpg", opImage.url)
-        assertFalse(opImage.timedOut)
+        assertFalse(opImage.unfinished)
 
         val busySemaphore = Semaphore(1)
         busySemaphore.acquire()
@@ -1085,7 +1140,7 @@ class DefaultBoardRepositoryTest {
                 "unused"
             }
             assertNull(timedOutOpImage.url)
-            assertTrue(timedOutOpImage.timedOut)
+            assertTrue(timedOutOpImage.unfinished)
         } finally {
             busySemaphore.release()
         }
@@ -1318,6 +1373,8 @@ private class FakeBoardApi(
     private val threadHeadHtml: String = "<img src=\"/src/default.jpg\">",
     private val threadHeadHtmlByMaxLines: ((Int) -> String)? = null,
     private val fetchThreadHeadDelayMillis: Long = 0L,
+    /** Thrown by the next thread head reads, one each, before they answer. */
+    private val fetchThreadHeadFailures: MutableList<Exception> = mutableListOf(),
     private val fetchCatalogSetupError: Exception? = null,
     private val fetchCatalogSetupDelayMillis: Long = 0L,
     private val replyResult: String? = null,
@@ -1365,6 +1422,7 @@ private class FakeBoardApi(
     override suspend fun fetchThreadHead(board: String, threadId: String, maxLines: Int): String {
         fetchThreadHeadCalls += 1
         fetchThreadHeadMaxLines += maxLines
+        if (fetchThreadHeadFailures.isNotEmpty()) throw fetchThreadHeadFailures.removeAt(0)
         if (fetchThreadHeadDelayMillis > 0L) {
             delay(fetchThreadHeadDelayMillis)
         }

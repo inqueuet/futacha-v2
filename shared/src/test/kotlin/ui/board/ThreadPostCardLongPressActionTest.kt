@@ -47,12 +47,12 @@ class ThreadPostCardLongPressActionTest {
 
     @Test fun aPostWithoutAPictureOffersTheMenuAsAnAction() {
         var opened = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             ThreadPostCard(
                 post = post, isOp = false, modifier = Modifier.testTag("card"), posterIdLabel = null, posterIdValue = null,
                 saidaneLabelOverride = null, onQuoteClick = {}, onUrlClick = {}, onLongPress = { opened++ }
             )
-        }
+        }}
         val action = compose.onNodeWithTag("card").fetchSemanticsNode().config.getOrNull(SemanticsActions.OnLongClick)
         assertEquals(THREAD_POST_MENU_ACTION_LABEL, action?.label)
         compose.onNodeWithTag("card").performSemanticsAction(SemanticsActions.OnLongClick)
@@ -62,12 +62,12 @@ class ThreadPostCardLongPressActionTest {
     /** Owner 2026-12-09 (standard parts): the card is a combinedClickable; a long press anywhere on it opens the menu once. */
     @Test fun aLongPressOnTheCardOrItsBodyOpensTheMenuOnce() {
         var opened = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             ThreadPostCard(
                 post = post, isOp = false, modifier = Modifier.testTag("card"), posterIdLabel = null, posterIdValue = null,
                 saidaneLabelOverride = null, onQuoteClick = {}, onUrlClick = {}, onLongPress = { opened++ }
             )
-        }
+        }}
         compose.onNodeWithTag("card").performTouchInput { longClick(Offset(10f, 10f)) }
         compose.waitForIdle()
         assertEquals(1, opened)
@@ -78,14 +78,14 @@ class ThreadPostCardLongPressActionTest {
 
     @Test fun aTapOnTheBodyIsThePostsTap() {
         var tapped = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaPostTap provides { tapped++ }) {
                 ThreadPostCard(
                     post = post, isOp = false, modifier = Modifier.testTag("card"), posterIdLabel = null, posterIdValue = null,
                     saidaneLabelOverride = null, onQuoteClick = {}, onUrlClick = {}, onLongPress = {}
                 )
             }
-        }
+        }}
         compose.onNodeWithText("本文だけのレス", useUnmergedTree = true).performTouchInput { click() }
         compose.waitForIdle()
         assertEquals(1, tapped)
@@ -95,7 +95,7 @@ class ThreadPostCardLongPressActionTest {
     @Test fun aScrollStartingOnAPostShowsNoPressedState() {
         val interactions = mutableListOf<Interaction>()
         val source = MutableInteractionSource()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             LaunchedEffect(source) { source.interactions.collect { interactions += it } }
             LazyColumn(Modifier.testTag("list").height(300.dp)) {
                 items(30) { index ->
@@ -106,7 +106,7 @@ class ThreadPostCardLongPressActionTest {
                     )
                 }
             }
-        }
+        }}
         compose.onNodeWithTag("list").performTouchInput { swipeUp(startY = height - 20f, endY = 20f, durationMillis = 300) }
         compose.waitForIdle()
         assertTrue(interactions.none { it is PressInteraction.Press }, interactions.toString())
@@ -117,12 +117,12 @@ class ThreadPostCardLongPressActionTest {
     }
 
     @Test fun aPostWithoutAMenuOffersNoAction() {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             ThreadPostCard(
                 post = post, isOp = false, modifier = Modifier.testTag("card"), posterIdLabel = null, posterIdValue = null,
                 saidaneLabelOverride = null, onQuoteClick = {}, onUrlClick = {}
             )
-        }
+        }}
         assertNull(compose.onNodeWithTag("card").fetchSemanticsNode().config.getOrNull(SemanticsActions.OnLongClick))
     }
 }

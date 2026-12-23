@@ -172,6 +172,17 @@ class FtutterThreadSupportTest {
         assertTrue(ftutterConversationOf(posts, 2).isEmpty())
     }
 
+    /** The viewer asks by number: a page that leaves an earlier post out answers with the same conversation. */
+    @Test
+    fun aConversationAskedByNumberIsThatPostsWhateverIsLeftOut() = runBlocking {
+        val posts = listOf(post("1"), post("2"), post("3"), post("4", quotes = listOf("3")), post("5", quotes = listOf("2")))
+        for (left in listOf(emptySet(), setOf("1"), setOf("2"), setOf("1", "5"))) {
+            val shown = posts.filterNot { it.id in left }
+            assertEquals(listOf("3" to 0, "4" to 1), ftutterConversationOfPost(shown, "4"), "left out: $left")
+        }
+        assertTrue(ftutterConversationOfPost(posts, "9").isEmpty())
+    }
+
     @Test
     fun repliesIdsAndQuoteTargetsAreCounted() {
         val posts = listOf(

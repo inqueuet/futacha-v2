@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.text.REGEX_ANY
+import com.valoser.futacha.shared.text.REGEX_SPACE
+
 /**
  * Levels kept in the persistent Android log. Debuggable builds keep every
  * level for diagnosis; release builds keep only warnings, errors and the
@@ -9,9 +12,9 @@ internal fun shouldPersistAndroidLogLevel(level: String, debuggable: Boolean): B
     debuggable || (level != "DEBUG" && level != "INFO")
 
 private val logUrlPattern = Regex(
-    """(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9+.\-]{1,15})://(?:[^\p{IsWhite_Space}/?#"'<>@]*@)?([^\p{IsWhite_Space}/?#"'<>]*)([^\p{IsWhite_Space}"'<>]*)"""
+    """(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9+.\-]{1,15})://(?:[^${REGEX_SPACE}/?#"'<>@]*@)?([^${REGEX_SPACE}/?#"'<>]*)([^${REGEX_SPACE}"'<>]*)"""
 )
-private val logQueryPattern = Regex("""\?[^\p{IsWhite_Space}"'<>?]*=[^\p{IsWhite_Space}"'<>]*""")
+private val logQueryPattern = Regex("""\?[^${REGEX_SPACE}"'<>?]*=[^${REGEX_SPACE}"'<>]*""")
 
 /**
  * Removes what a URL can reveal beyond its server: user info, path, query and
@@ -29,7 +32,7 @@ internal fun censorQuotedInput(text: String): String =
     if (QUOTED_INPUT_MARKER !in text) text else text.replace(quotedInputPattern, "$QUOTED_INPUT_MARKER (not logged)")
 
 private const val QUOTED_INPUT_MARKER = "JSON input:"
-private val quotedInputPattern = Regex("""JSON input:[\p{IsWhite_Space}\P{IsWhite_Space}]*?(?=\n\p{IsWhite_Space}*at |\nCaused by:|\nSuppressed:|\z)""")
+private val quotedInputPattern = Regex("""JSON input:${REGEX_ANY}*?(?=\n[${REGEX_SPACE}]*at |\nCaused by:|\nSuppressed:|\z)""")
 
 internal fun redactLogUrls(text: String): String =
     text.replace(logUrlPattern) { match ->

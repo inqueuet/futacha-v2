@@ -47,14 +47,7 @@ internal suspend fun FileSystem.writeNewFile(
             }.getOrThrow()
             updateWrite(journal, journal.entry.copy(state = WriteState.Whole, bytes = writtenBytes))
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any failure, cancellation too, removes the own file
-            try {
-                withContext(NonCancellable) {
-                    delete(base, hidden).getOrThrow()
-                    endWrite(journal)
-                }
-            } catch (@Suppress("TooGenericExceptionCaught") cleanup: Throwable) { // kept with the failure, never instead of it
-                failure.addSuppressed(cleanup)
-            }
+            cleanUpAfter(failure) { removeHiddenFileAndEndWrite(journal) }
             throw failure
         }
         // Whole and recorded: the commit. From here the file is put under a name to the end, also when the save is
@@ -86,10 +79,7 @@ private suspend fun FileSystem.nameNewFile(
             break
         }
         when (renamed) {
-            is RenameOutcome.Renamed -> {
-                endWrite(journal)
-                return renamed.path
-            }
+            is RenameOutcome.Renamed -> return endNamedWrite(journal, renamed)
             // Taken in the meantime: the next name.
             RenameOutcome.Taken -> Unit
             // This storage cannot rename: no other name would work either.
@@ -98,16 +88,14 @@ private suspend fun FileSystem.nameNewFile(
     }
     // Every name taken, or a rename failed: a name of its own.
     val renamed = renameIfAbsent(base, hidden, ownName).getOrNull()
-    if (renamed is RenameOutcome.Renamed) {
-        endWrite(journal)
-        return renamed.path
-    }
+    if (renamed is RenameOutcome.Renamed) return endNamedWrite(journal, renamed)
     return copyNewFileInto(base, ownName, hidden, journal, writtenBytes)
 }
 
 /**
  * The whole [hidden] file copied into [target] (a file the copy makes itself), where the storage cannot rename; the
- * entry names the copy while it is written. On failure both go and the failure is thrown.
+ * entry names the copy while it is written. On failure both go and the failure is thrown. A hidden file that cannot be
+ * removed stays recorded, whichever way the copy ended; so does a cut copy, with the hidden file it is told by.
  */
 private suspend fun FileSystem.copyNewFileInto(
     base: SaveLocation,
@@ -116,11 +104,20 @@ private suspend fun FileSystem.copyNewFileInto(
     journal: WriteJournal,
     expectedBytes: Long,
 ): String {
-    try {
+    var ours: String? = null
+    var copiedWhole = false
+    return finallyCleaning({
+        if (!journal.entry.copyDone && mayStillHoldTheMadeFile(base, target, ours.takeIf { !copiedWhole })) {
+            // The cut copy could not be removed: the record goes on naming it (and says whose it is, also when saying so
+            // is what failed), and the next start removes both.
+            if (journal.entry.copyIdentity != ours) updateWrite(journal, journal.entry.copy(copyIdentity = ours))
+        } else removeHiddenFileAndEndWrite(journal)
+    }) {
         updateWrite(journal, journal.entry.copy(state = WriteState.Copying, copy = target))
         val copied = readByteStream(base, hidden) { source ->
             writeNewByteStream(base, target) { sink ->
                 // Who the made file is, said before its first byte (see WriteJournalEntry.copyIdentity).
+                ours = sink.identity
                 sink.identity?.let { made -> updateWrite(journal, journal.entry.copy(copyIdentity = made)) }
                 val buffer = ByteArray(NEW_FILE_COPY_BUFFER_BYTES)
                 var copiedBytes = 0L
@@ -133,16 +130,12 @@ private suspend fun FileSystem.copyNewFileInto(
                 if (copiedBytes != expectedBytes) throw java.io.IOException("Copied $copiedBytes of $expectedBytes bytes into $target")
             }.getOrThrow()
         }.getOrThrow() ?: throw java.io.IOException("$target is taken")
+        copiedWhole = true
         // Said before the hidden file goes: until then a file under the name is never taken for ours. Not said, the
         // next start leaves the copy (ours, whole) and removes only the hidden file.
         runSuspendCatchingPreservingCancellation { updateWrite(journal, journal.entry.copy(copyDone = true)) }
             .onFailure { Logger.w("NewFileWriter", "The finished copy of $target was not recorded: ${it.message}") }
-        return copied
-    } finally {
-        withContext(NonCancellable) {
-            delete(base, hidden)
-            endWrite(journal)
-        }
+        copied
     }
 }
 

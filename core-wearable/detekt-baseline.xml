@@ -1,0 +1,8 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>SwallowedException:AppNotifications.kt:AppNotifications$failed: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:SuspendResultSupport.kt:error: Exception</ID>
+  </CurrentIssues>
+</SmellBaseline>

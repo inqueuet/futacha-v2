@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed
 import androidx.compose.foundation.layout.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,7 +73,7 @@ internal fun OpenAiApiManagementScreen(store: AiConnectionStore, onDismiss: () -
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (state.apiKeys.isEmpty()) item { Text("APIは未登録です。", color = MaterialTheme.colorScheme.onSurface) }
-                    itemsIndexed(state.apiKeys, key = { _, key -> key.id }) { index, key ->
+                    uniqueItemsIndexed(state.apiKeys, key = { _, key -> key.id }) { index, key ->
                         val keyUsage = usage.keys[key.id]
                         OutlinedCard(Modifier.fillMaxWidth().testTag("api-entry-${key.id}")) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -139,7 +142,7 @@ private fun ApiKeyEditor(store: AiConnectionStore, entry: AiApiKeyInfo?, onDismi
     val scope = rememberCoroutineScope()
     FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(if (entry == null) "APIを追加" else "APIを編集") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(name, { name = visibleFieldEdit(name, it, 60) }, label = { Text("名前（例：個人用）") }, singleLine = true,
                 enabled = !busy, modifier = Modifier.testTag("api-name"))
             OutlinedTextField(key.shown, key::edit, label = { Text(if (entry == null) "APIキー" else "変更時だけAPIキーを入力") },

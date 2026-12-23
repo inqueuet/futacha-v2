@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.leftAsTheyWere
+import androidx.lifecycle.flowWithLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -62,7 +66,6 @@ import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -209,6 +212,8 @@ internal sealed interface ToshiakiHistoryToolsDialog {
 internal class ToshiakiHistoryTools(
     private val appliedSettings: MutableState<HistoryViewSettings>,
     private val scope: CoroutineScope,
+    /** Where an export or an import runs: it goes on when the screen or the mode is left. */
+    private val lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     private val stateStore: AppStateStore
 ) {
     var settings: HistoryViewSettings
@@ -235,7 +240,8 @@ internal class ToshiakiHistoryTools(
     var archiving by mutableStateOf<String?>(null)
         private set
     internal var fileSystem: FileSystem? = null
-    internal var sourceRepositories: List<SavedThreadRepository> = emptyList()
+    internal var sources: com.valoser.futacha.shared.ui.HistoryArchiveSources =
+        com.valoser.futacha.shared.ui.HistoryArchiveSources.of(null, null, null)
     internal var importedHistoryRepository: SavedThreadRepository? = null
     internal var historyRefresher: HistoryRefresher? = null
     internal var appVersion: String? = null
@@ -247,7 +253,7 @@ internal class ToshiakiHistoryTools(
     fun openArchive() = dialogs.show(ToshiakiHistoryToolsDialog.ArchiveChooser)
 
     fun exportAll() = runArchive("エクスポート") {
-        exportAllFutachaHistoryArchive(stateStore, fileSystem, sourceRepositories, appVersion)
+        exportAllFutachaHistoryArchive(stateStore, fileSystem, sources, appVersion)
     }
 
     /**
@@ -272,7 +278,7 @@ internal class ToshiakiHistoryTools(
     }
 
     fun exportSelected(entries: List<ThreadHistoryEntry>) = runArchive("エクスポート") {
-        exportSelectedFutachaHistoryArchive(stateStore, fileSystem, sourceRepositories, appVersion, entries)
+        exportSelectedFutachaHistoryArchive(stateStore, fileSystem, sources, appVersion, entries)
     }
 
     fun importAll() = runArchive("インポート") { toshiakiHistoryImportMessage(importLatest(null)) }
@@ -311,7 +317,9 @@ internal class ToshiakiHistoryTools(
         }
         archiving = actionLabel
         onMessage("履歴の${actionLabel}を開始しました")
-        scope.launch {
+        // The mark goes however the work ends, also when it was cancelled before it started. On lasting work: an
+        // export or an import goes on when the screen or the mode is left.
+        lastingWork.asScope.launchAlwaysCleaning(cleanUp = { archiving = null }) {
             val message = try {
                 block()
             } catch (cancelled: CancellationException) {
@@ -338,11 +346,10 @@ internal class ToshiakiHistoryTools(
         }
         refreshing = true
         scope.launchAlwaysCleaning(cleanUp = { refreshing = false }) {
-            val startedAt = Clock.System.now().toEpochMilliseconds()
             val message = try {
                 val completed = withTimeoutOrNull(TOSHIAKI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                     refresher.refresh(
-                        boardsSnapshot = stateStore.boards.first(),
+                        boardsSnapshot = stateStore.readBoards(),
                         historySnapshot = stateStore.readHistory(),
                         autoSaveBudgetMillis = 0L,
                         maxThreadsPerRun = TOSHIAKI_HISTORY_REFRESH_MAX_THREADS,
@@ -353,7 +360,7 @@ internal class ToshiakiHistoryTools(
                 if (completed == null) {
                     "履歴更新がタイムアウトしました。時間をおいて再度お試しください"
                 } else {
-                    toshiakiHistoryRefreshResultMessage(refresher.lastRefreshError.value, startedAt)
+                    toshiakiHistoryRefreshResultMessage(completed)
                 }
             } catch (busy: HistoryRefresher.RefreshAlreadyRunningException) {
                 buildBoardManagementHistoryRefreshBusyMessage()
@@ -370,11 +377,8 @@ internal class ToshiakiHistoryTools(
 internal fun toshiakiHistoryImportMessage(message: String): String =
     if (message.startsWith("履歴アーカイブを読み込みました")) "$message\n\n$TOSHIAKI_HISTORY_IMPORT_NOTICE" else message
 
-internal fun toshiakiHistoryRefreshResultMessage(error: HistoryRefresher.RefreshError?, startedAtEpochMillis: Long): String {
-    val failed = error?.takeIf { it.timestamp >= startedAtEpochMillis && it.errorCount > 0 }
-        ?: return buildBoardManagementHistoryRefreshSuccessMessage()
-    return "${buildBoardManagementHistoryRefreshSuccessMessage()}（${failed.totalThreads}件中${failed.errorCount}件は取得できませんでした）"
-}
+internal fun toshiakiHistoryRefreshResultMessage(result: HistoryRefresher.RefreshResult): String =
+    buildBoardManagementHistoryRefreshSuccessMessage() + result.leftAsTheyWere?.let { "（$it）" }.orEmpty()
 
 /**
  * The tools, or null when they are off or there is no shared store. The filter is kept for the session
@@ -385,7 +389,7 @@ internal fun rememberCompatHistoryTools(
     stateStore: AppStateStore?,
     preferences: Map<String, String>,
     fileSystem: FileSystem?,
-    sourceRepositories: List<SavedThreadRepository>,
+    sources: com.valoser.futacha.shared.ui.HistoryArchiveSources,
     importedHistoryRepository: SavedThreadRepository?,
     historyRefresher: HistoryRefresher?,
     appVersion: String,
@@ -393,26 +397,29 @@ internal fun rememberCompatHistoryTools(
 ): ToshiakiHistoryTools? {
     val applied = rememberSaveable(stateSaver = HistoryViewSettings.Saver) { mutableStateOf(HistoryViewSettings.Default) }
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val enabled = stateStore != null && toshiakiHistoryToolsEnabled(preferences)
-    val tools = remember(stateStore, applied, scope) {
-        stateStore?.let { ToshiakiHistoryTools(applied, scope, it) }
+    val tools = remember(stateStore, applied, scope, lastingWork) {
+        stateStore?.let { ToshiakiHistoryTools(applied, scope, lastingWork, it) }
     }
     val ownPostTabKeys = remember(preferences) { toshiakiOwnPostTabKeys(preferences) }
     SideEffect {
         tools?.apply {
             this.ownPostTabKeys = ownPostTabKeys
             this.fileSystem = fileSystem
-            this.sourceRepositories = sourceRepositories
+            this.sources = sources
             this.importedHistoryRepository = importedHistoryRepository
             this.historyRefresher = historyRefresher
             this.appVersion = appVersion
             this.onMessage = onMessage
         }
     }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(tools, enabled) {
         val store = stateStore
         if (tools == null || store == null || !enabled) return@LaunchedEffect
-        store.history.collect { tools.appStateHistory = it }
+        // Copied only while the app is started; the newest comes again on the return.
+        store.history.flowWithLifecycle(lifecycle).collect { tools.appStateHistory = it }
     }
     LaunchedEffect(enabled) {
         // Turned off: nothing of it stays open and no load it waited for opens a dialog later; the drawer is back to its
@@ -558,7 +565,7 @@ private fun ToshiakiHistoryArchiveChooserDialog(
         modifier = Modifier.testTag("compat-history-archive-chooser"),
         title = { Text("履歴のエクスポート／インポート") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("ふたちゃと同じ履歴アーカイブを書き出し・読み込みます。")
                 Text(TOSHIAKI_HISTORY_IMPORT_NOTICE)
                 TextButton(onClick = onExport, modifier = Modifier.testTag("compat-history-archive-export")) {

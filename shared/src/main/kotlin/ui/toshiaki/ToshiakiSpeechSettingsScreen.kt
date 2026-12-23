@@ -12,8 +12,11 @@ import coil3.compose.LocalPlatformContext
 import com.valoser.futacha.shared.audio.*
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,6 +37,7 @@ internal fun ToshiakiSpeechSettingsScreen(
     // What is shown and sampled is the voice actually used; the saved choice is only changed by the user (L4).
     val settings = effectiveSpeechSettings(speechSettingsFromPreferences(preferences), runtime?.platform?.available == true)
     val scope = rememberCoroutineScope()
+    val speechLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var voices by remember { mutableStateOf<List<SpeechVoice>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -49,6 +53,8 @@ internal fun ToshiakiSpeechSettingsScreen(
     LaunchedEffect(appLock, speaker) {
         // Background frames are paused, so the composed value above can stay true after the session was
         // locked. Follow the session itself like the mode readers do (L148, same as M63).
+        // The app lock stops a reading in the background too (the screen's frames are paused there).
+        @Suppress("CollectWhileStopped")
         appLock?.sessionUnlocked?.collect { open ->
             if (!open) { sampleJob?.cancel(); speaker.stop(); samplePlaying = false }
         }
@@ -62,7 +68,7 @@ internal fun ToshiakiSpeechSettingsScreen(
         finally { loading = false }
     }
     fun save(key: String, value: String) { scope.launch {
-        try { store.savePreference(key, value) }
+        try { speechLastingWork.async { store.savePreference(key, value) }.await() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { error = "読み上げ設定を保存できませんでした" }
     } }
@@ -76,7 +82,7 @@ internal fun ToshiakiSpeechSettingsScreen(
             }
             VoiceAssetSettings(runtime, settings, onEngine = { save(SPEECH_ENGINE_KEY, it) },
                 onStop = { sampleJob?.cancel(); speaker.stop(); samplePlaying = false },
-                commitEngine = { store.savePreference(SPEECH_ENGINE_KEY, it) })
+                commitEngine = { speechLastingWork.async { store.savePreference(SPEECH_ENGINE_KEY, it) }.await() })
             if (settings.engine == SpeechEngineKind.SYSTEM) {
             Text("端末の音声", style = MaterialTheme.typography.titleMedium)
             if (loading) CircularProgressIndicator(Modifier.size(24.dp))
@@ -115,11 +121,16 @@ internal fun ToshiakiSpeechSettingsScreen(
             if (samplePlaying) TextButton(onClick = { sampleJob?.cancel(); speaker.stop(); samplePlaying = false }) { Text("試聴を停止") }
             else TextButton(enabled = !loading || settings.engine == SpeechEngineKind.VOICEVOX_ZUNDAMON, onClick = {
                 samplePlaying = true; sampleCompleted = false; error = null
+                val earlier = sampleJob
                 sampleJob = scope.launch {
+                    // An earlier sample's end stops the speaker, and may come late (a sentence being made cannot be cut):
+                    // this one speaks only after it, or that end stopped this sample without a word.
+                    earlier?.cancelAndJoin()
+                    val own = currentCoroutineContext()[Job]
                     try { speaker.configure(settings); speaker.speak("ふたちゃの読み上げ音声を確認しています。"); sampleCompleted = true }
                     catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive(); error = speechSampleCancellationMessage(cancelled) }
                     catch (failure: Exception) { error = failure.message ?: "試聴できませんでした" }
-                    finally { speaker.stop(); samplePlaying = false }
+                    finally { speaker.stop(); if (sampleJob === own) samplePlaying = false }
                 }
             }) { Text("試聴") }
             if (sampleCompleted) Text("試聴が終了しました", Modifier.testTag("speech-sample-finished"))
@@ -142,7 +153,7 @@ internal fun speechSampleCancellationMessage(cancelled: CancellationException): 
 @Composable
 private fun SpeechSettingSlider(title: String, tag: String, saved: Float, onSave: (Float) -> Unit) {
     var value by remember(saved) { mutableFloatStateOf(saved) }
-    Text("$title：${(value * 100).toInt()}%")
+    Text("$title：${(value * 100).roundToInt()}%")
     Slider(value = value, onValueChange = { value = it }, valueRange = 0.5f..2f, steps = 14,
         onValueChangeFinished = { onSave(value) }, modifier = Modifier.testTag(tag))
     TextButton(onClick = { value = 1f; onSave(1f) }) { Text("$title を標準に戻す") }

@@ -68,14 +68,14 @@ class AppLockDeviceCredentialTest {
     }
 
     private fun show(store: AppStateStore, credential: FakeCredential?, onUnlocked: () -> Unit) {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(
                 LocalAppLockStateStore provides store,
                 LocalAppLockDeviceCredentialFactory provides { _ -> credential },
             ) {
                 FutachaAppLockScreen(passwordHash = APP_LOCK_DEVICE_CREDENTIAL_MARKER, onUnlocked = onUnlocked)
             }
-        }
+        }}
     }
 
     @Test fun theDeviceLockThenANewPasswordOpensTheApp() {
@@ -202,7 +202,7 @@ class AppLockDeviceCredentialTest {
         val store = AppStateStore(FakePlatformStateStorage())
         val credential = FakeCredential()
         var unlocked = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalAppLockDeviceCredentialFactory provides { _ -> credential }) {
                 FutachaAppLockGateContent(
                     gate = FutachaAppLockGate.Locked,
@@ -212,7 +212,7 @@ class AppLockDeviceCredentialTest {
                     deviceCredentialStore = store,
                 )
             }
-        }
+        }}
         compose.waitUntil(5_000) { credential.asked == 1 }
         compose.onNodeWithTag("app-lock-new-password").performTextInput("abcd1234")
         compose.onNodeWithTag("app-lock-new-password-confirm").performTextInput("abcd1234")

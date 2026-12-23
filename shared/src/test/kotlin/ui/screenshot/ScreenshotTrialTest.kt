@@ -35,14 +35,14 @@ class ScreenshotTrialTest {
 
     @Test fun theLockScreen() {
         val store = AppStateStore(FakePlatformStateStorage())
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(
                 LocalAppLockStateStore provides store,
                 LocalAppLockDeviceCredentialFactory provides { _ -> Never() },
             ) {
                 FutachaAppLockScreen(passwordHash = APP_LOCK_DEVICE_CREDENTIAL_MARKER, onUnlocked = {})
             }
-        }
+        }}
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("src/test/screenshots/trial-lock-screen.png")
     }

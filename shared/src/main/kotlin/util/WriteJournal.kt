@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.model.SaveLocation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -131,11 +132,49 @@ internal suspend fun FileSystem.updateWrite(journal: WriteJournal, entry: WriteJ
 }
 
 /** The write is over: the entry goes (an entry left behind is ended by the next [finishInterruptedWrites]). */
-internal suspend fun FileSystem.endWrite(journal: WriteJournal) {
+private suspend fun FileSystem.endWrite(journal: WriteJournal) {
     withContext(NonCancellable) {
         delete(journal.path).onFailure { Logger.w("WriteJournal", "Could not remove ${journal.path}: ${it.message}") }
     }
 }
+
+/** The hidden file took its name ([renamed] says so): nothing of it is left, and the record goes. */
+internal suspend fun FileSystem.endNamedWrite(journal: WriteJournal, renamed: RenameOutcome.Renamed): String {
+    endWrite(journal)
+    return renamed.path
+}
+
+/**
+ * The hidden file of [journal] is not needed any more (the write failed, or a copy of it is whole under the name): it
+ * goes, and then the record. While it cannot be removed the record stays, so the next start finds and removes it; the
+ * record ended anyway, and a hidden file of up to a whole video stayed for good. After a finished copy the record is
+ * then made to say that only the removal is left ([ReadRecord.CutHidden]). Never fails: the write's own ending stands.
+ */
+internal suspend fun FileSystem.removeHiddenFileAndEndWrite(journal: WriteJournal) {
+    withContext(NonCancellable) {
+        val base = journal.entry.location
+        val own = journal.entry.own
+        val failure = delete(base, own).exceptionOrNull()
+        if (failure == null || presence(base, own) == FilePresence.Missing) {
+            endWrite(journal)
+            return@withContext
+        }
+        Logger.w("WriteJournal", "Could not remove the hidden $own; the next start tries again: ${failure.message}")
+        if (journal.entry.copyDone) {
+            runSuspendCatchingPreservingCancellation {
+                updateWrite(journal, journal.entry.copy(state = WriteState.Writing, copy = null, copyIdentity = null, copyDone = false))
+            }.onFailure { Logger.w("WriteJournal", "The record of $own still names its copy: ${it.message}") }
+        }
+    }
+}
+
+/**
+ * After a write that failed: whether the file it made under [relativePath] ([made] says who it is; null: none was made,
+ * or none said who it is) may still be there. The write itself removes what it made, and that removal may have failed
+ * too. Not known counts as there: its record then stays, for the next start to look again.
+ */
+internal suspend fun FileSystem.mayStillHoldTheMadeFile(base: SaveLocation, relativePath: String, made: String?): Boolean =
+    made != null && runSuspendCatchingPreservingCancellation { fileIdentity(base, relativePath) }.fold({ it == made }, { true })
 
 /**
  * The write ended well: its record goes, or, when it cannot be removed, says [WriteState.Done], so the next start never
@@ -216,7 +255,7 @@ private suspend fun FileSystem.readWriteJournal(path: String): RecordRead {
 /** Moves the record at [path] (holding [text]) out of the way, whole; [RecordRead.Unreadable] while it cannot. */
 private suspend fun FileSystem.setAside(path: String, text: String): RecordRead {
     val kept = "$WRITE_JOURNAL_SET_ASIDE_DIRECTORY/${path.substringAfterLast('/')}"
-    val moved = writeString(kept, text).mapCatching { delete(path).getOrThrow() }
+    val moved = writeString(kept, text).mapSuspendCatching { delete(path).getOrThrow() }
     return moved.fold(
         onSuccess = {
             Logger.w("WriteJournal", "Set aside a write record of a form this version cannot read: $kept")
@@ -250,13 +289,20 @@ suspend fun FileSystem.writeNewInPlace(
     block: suspend (FileWriteSink) -> Unit,
 ): Result<Unit> = runSuspendCatchingPreservingCancellation {
     withWriteJournal(WriteJournalEntry(base, "", relativePath, WriteState.Writing, inPlace = true)) { journal ->
+        var ours: String? = null
         val made = try {
             writeIntoNewFile(base, relativePath) { sink ->
+                ours = sink.identity
                 sink.identity?.let { made -> updateWrite(journal, journal.entry.copy(ownIdentity = made)) }
                 block(sink)
             }.getOrThrow()
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // the record goes with the failure
-            endWrite(journal)
+            // The file made here is removed by the write that failed. Still there (its removal failed too), it stays
+            // recorded, for the next start to remove; the record says whose it is, also when saying so is what failed.
+            cleanUpAfter(failure) {
+                if (!mayStillHoldTheMadeFile(base, relativePath, ours)) endWrite(journal)
+                else if (journal.entry.ownIdentity != ours) updateWrite(journal, journal.entry.copy(ownIdentity = ours))
+            }
             throw failure
         }
         if (!made) {
@@ -391,7 +437,8 @@ internal suspend fun FileSystem.finishEarlierWritesOf(base: SaveLocation, target
         }
         if (listed.entry.location != base || listed.entry.target != target) continue
         val left = finishClaimed(path)
-        if (left is EarlierWrites.Unsettled) return left
+        // Only the removal of a cut hidden file is left: it never takes the name, so it holds no later save back.
+        if (left is EarlierWrites.Unsettled && readRecordOf(listed.entry) !is ReadRecord.CutHidden) return left
     }
     return EarlierWrites.Settled
 }

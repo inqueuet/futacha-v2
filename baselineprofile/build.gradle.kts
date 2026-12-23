@@ -3,6 +3,8 @@ import com.android.build.gradle.internal.tasks.ManagedDeviceInstrumentationTestT
 plugins {
     alias(libs.plugins.android.test)
     alias(libs.plugins.androidx.baselineprofile)
+    alias(libs.plugins.detekt)
+    id("futacha.detekt")
     id("futacha.android.base")
 }
 

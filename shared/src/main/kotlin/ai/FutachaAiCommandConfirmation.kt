@@ -39,17 +39,15 @@ fun FutachaAiCommand.confirmationDetailLines(): List<String> = buildList {
             add("板名: ${parameter("name", "board", "title", "label")?.toConfirmationValue() ?: "（指定なし）"}")
             add("URL: ${boardUrlParameter()?.toConfirmationValue() ?: "（指定なし）"}")
         }
-        FutachaAiAction.DeleteBoard -> addValue("板", boardSelectorParameter())
         FutachaAiAction.SetCatalogMode -> {
-            add("板: ${boardSelectorParameter()?.toConfirmationValue() ?: "表示中の板"}")
+            add("板: ${boardSelector()?.value?.toConfirmationValue() ?: "表示中の板"}")
             addValue("モード", catalogModeParameter())
         }
         FutachaAiAction.AddWatchWord -> addValue("監視ワード", wordParameter())
         FutachaAiAction.AddNgWord -> addValue("NGワード", wordParameter())
         FutachaAiAction.AddNgHeader -> addValue("NGヘッダー", parameter("header") ?: wordParameter())
-        FutachaAiAction.SaveThread,
-        FutachaAiAction.DeleteHistoryEntry,
-        FutachaAiAction.DeleteSavedThread -> {
+        // A delete shows the one target it found, not the values it carried (AiDeleteTarget's lines).
+        FutachaAiAction.SaveThread -> {
             addValue("スレURL", threadUrlParameter())
             addValue("スレ", threadIdParameter())
             addValue("タイトル", parameter("title", "subject"))

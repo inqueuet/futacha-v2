@@ -68,6 +68,8 @@ internal data class ThreadScreenReadAloudCallbacks(
 
 internal data class ThreadScreenReadAloudDependencies(
     val currentSegments: () -> List<ReadAloudSegment>,
+    /** Whether a post may be read now, by the rules and the pictures judged as they are; it waits a moment for them. */
+    val mayBeRead: suspend (postId: String) -> Boolean,
     val runSession: suspend (
         startIndex: Int,
         segments: List<ReadAloudSegment>,
@@ -75,17 +77,27 @@ internal data class ThreadScreenReadAloudDependencies(
         wasCancelledByUser: () -> Boolean,
         callbacks: ThreadReadAloudRunnerCallbacks
     ) -> ThreadReadAloudRunResult = { start, segments, active, cancelled, callbacks ->
-        runThreadReadAloudSession(start, segments, active, cancelled, callbacks, latestSegments = currentSegments)
+        runThreadReadAloudSession(
+            start, segments, active, cancelled, callbacks,
+            segmentNow = { planned ->
+                if (mayBeRead(planned.postId)) currentSegments().firstOrNull { it.postId == planned.postId } else null
+            },
+            latestSegments = currentSegments
+        )
     },
     val resolveFinalState: (Boolean, ReadAloudStatus) -> ThreadReadAloudFinalState = ::resolveThreadReadAloudFinalState
 )
 
 @Composable
-internal fun threadScreenReadAloudDependencies(segments: List<ReadAloudSegment>): ThreadScreenReadAloudDependencies {
+internal fun threadScreenReadAloudDependencies(
+    segments: List<ReadAloudSegment>,
+    mayBeRead: suspend (postId: String) -> Boolean
+): ThreadScreenReadAloudDependencies {
     // A running session asks for the list as it is now (L12): the one captured at composition went stale,
     // so posts hidden by NG later were read and new replies were not.
     val latest = rememberUpdatedState(segments)
-    return remember { ThreadScreenReadAloudDependencies(currentSegments = { latest.value }) }
+    val latestMayBeRead = rememberUpdatedState(mayBeRead)
+    return remember { ThreadScreenReadAloudDependencies(currentSegments = { latest.value }, mayBeRead = { latestMayBeRead.value(it) }) }
 }
 
 internal data class ThreadScreenReadAloudBindings(

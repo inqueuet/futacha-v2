@@ -35,13 +35,13 @@ class AimogeQuestionDialogsTest {
 
     @Test fun aReportTypedForOneQuestionIsNotThereForTheNext() {
         AimogePrompts.attachHost()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme {
                 val del by AimogePrompts.delChoice.collectAsState()
                 val choice by AimogePrompts.choice.collectAsState()
                 AimogeQuestionDialogs(del, choice)
             }
-        }
+        }}
         val answers = mutableListOf<AimogeDelChoice?>()
         scope.launch {
             answers += AimogePrompts.askDelOrReport()

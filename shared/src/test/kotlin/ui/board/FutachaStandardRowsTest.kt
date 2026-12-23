@@ -33,14 +33,14 @@ class FutachaStandardRowsTest {
     @get:Rule val compose = createComposeRule()
 
     private fun filterSheet(standardRows: Boolean, onChange: (HistoryViewSettings) -> Unit = {}) {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             var settings by remember { mutableStateOf(HistoryViewSettings.Default) }
             HistoryFilterSheet(
                 totalCount = 3, filteredCount = 3, settings = settings, boardOptions = emptyList(),
                 onSettingsChanged = { settings = it; onChange(it) }, onReset = {}, onApply = {}, onDismiss = {},
                 standardRows = standardRows
             )
-        }
+        }}
         compose.waitForIdle()
     }
 
@@ -80,9 +80,9 @@ class FutachaStandardRowsTest {
 
     @Test fun theCatalogBarsActionsAreButtonsNotTabs() {
         var navigated: CatalogNavEntryId? = null
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CatalogNavigationBar(menuEntries = defaultCatalogNavEntries(), onNavigate = { navigated = it })
-        }
+        }}
         val refresh = compose.onNodeWithContentDescription("カタログ更新")
         val config = refresh.fetchSemanticsNode().config
         assertEquals(Role.Button, config.getOrNull(SemanticsProperties.Role))

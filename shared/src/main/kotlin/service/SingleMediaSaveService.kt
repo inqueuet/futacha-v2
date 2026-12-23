@@ -4,10 +4,16 @@ package com.valoser.futacha.shared.service
 
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.FileNameTakenException
-import com.valoser.futacha.shared.util. writeByteStreamReplacing
+import com.valoser.futacha.shared.util.ContentDigest
+import com.valoser.futacha.shared.util.ProvenContent
+import com.valoser.futacha.shared.util.ProvenContent.Companion.proveContent
+import com.valoser.futacha.shared.util.counted
+import com.valoser.futacha.shared.util.writeNewFile
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.FilePresence
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.service.MediaSaveSource
 import com.valoser.futacha.shared.service.withMediaSaveSource
@@ -64,10 +70,18 @@ class SingleMediaSaveService(
          */
         lockPerFile: Boolean = false,
         /**
-         * Skips the download when a non-empty file of the fixed name [outputFileNameOverride] is already in the
-         * folder (R-1b). Only with a fixed name and no type subfolder; the result then has alreadySaved = true.
+         * Skips the download when an earlier save into this folder wrote this very address there and the file still
+         * holds what it wrote ([SavedMediaRecords]); the result then has alreadySaved = true. A file of the same name
+         * alone proves nothing: it is downloaded, and compared.
          */
         skipIfAlreadySaved: Boolean = false,
+        /**
+         * Runs once a file this save wrote took its name, before anything that can be cancelled: a cancel after that
+         * point still ends the call with a cancellation (the way back to the caller's thread checks for it), so a caller
+         * that counts the saved files counts here, not on the answer. Not run for a file already there
+         * ([SavedMediaFile.alreadySaved]). No default: each caller decides what a saved file means to it.
+         */
+        whenWritten: (SavedMediaFile) -> Unit,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<SavedMediaFile> = withContext(AppDispatchers.io) { com.valoser.futacha.shared.util.resultCatching {
         val normalizedUrl = mediaUrl.trim()
@@ -77,11 +91,14 @@ class SingleMediaSaveService(
 
         val storageId = storageDirectoryOverride?.sanitizeDirectoryCandidate()
             ?: buildThreadStorageId(boardId = boardId, threadId = threadId)
-        val lockKey = buildThreadStorageLockKey(
+        val folderKey = buildThreadStorageLockKey(
             storageId = "media__${storageId.ifBlank { "manual_root" }}",
             baseDirectory = baseDirectory,
             baseSaveLocation = baseSaveLocation
-        ).let { if (lockPerFile) "$it#$normalizedUrl" else it }
+        )
+        val lockKey = if (lockPerFile) "$folderKey#$normalizedUrl" else folderKey
+        val location = baseSaveLocation ?: SaveLocation.Path(baseDirectory)
+        val records = if (skipIfAlreadySaved) SavedMediaRecords(fileSystem, folderKey) else null
 
         val saveResult = ThreadStorageLockRegistry.withStorageLockOrNull(
             storageId = lockKey,
@@ -90,10 +107,7 @@ class SingleMediaSaveService(
                 try {
                     Result.success(run {
                         requireWritableDestination(baseSaveLocation)
-                        if (skipIfAlreadySaved && responseMediaFileName == null && !useTypeSubdirectory) {
-                            alreadySavedFile(outputFileNameOverride, baseSaveLocation, baseDirectory, storageId)
-                                ?.let { return@run it }
-                        }
+                        records?.provenCopy(location, normalizedUrl)?.let { return@run alreadySaved(it) }
                         val startedAtMillis = Clock.System.now().toEpochMilliseconds()
                         withMediaSaveSource(httpClient, fileSystem, normalizedUrl, originalMediaSource) { source ->
                             val headerContentLength = source.declaredSize
@@ -166,47 +180,50 @@ class SingleMediaSaveService(
                                 ).getOrNull()
                                 require(sourcePath != destination) { "元のファイルと保存先が同じです。別のフォルダを選んでください。" }
                             }
-                            // A caller-chosen name is fixed per target, so a re-save lands on an
-                            // existing file. Replace it only once the new bytes are complete: a
-                            // failed or cancelled save must leave the previous file in place.
-                            val replaceLocation = if (outputFileNameOverride != null || responseMediaFileName != null) {
-                                baseSaveLocation ?: SaveLocation.Path(baseDirectory)
-                            } else null
+                            // A caller-chosen name is fixed per target, so a save can land on a file that is
+                            // there: that file is never replaced (nothing says whose it is or what it holds). The
+                            // same content counts as saved already; other content goes beside it, name_2.jpg and on.
+                            if (outputFileNameOverride != null || responseMediaFileName != null) {
+                                return@withMediaSaveSource saveBesideEarlierFiles(
+                                    location = location,
+                                    relativePath = relativePath,
+                                    normalizedUrl = normalizedUrl,
+                                    records = records,
+                                    mediaType = mediaType,
+                                    savedAt = savedAt,
+                                    whenWritten = whenWritten,
+                                    copyInto = payloadCopy(source, startedAtMillis, headerContentLength, onProgress)
+                                )
+                            }
                             // A name made here from the time can be taken (another save of a file with the same name
                             // in the same millisecond, or a file someone put there): the next free one is used, a_1_2.jpg
                             // and on. A taken name writes nothing and reads nothing from the source (writeIntoNewFile),
-                            // so the next try still has every byte. A name the caller chose is replaced as before.
+                            // so the next try still has every byte.
                             var chosenPath = relativePath
-                            var streamed: StreamedPayload? = null
+                            var byteSize = -1L
+                            val copyInto = payloadCopy(source, startedAtMillis, headerContentLength, onProgress)
                             for (attempt in 1..MAX_FREE_NAME_ATTEMPTS) {
                                 val chosenMediaPath = if (attempt == 1) relativeMediaPath else withNameSuffix(relativeMediaPath, attempt)
                                 chosenPath = storageTarget.relativeStoragePath(chosenMediaPath)
                                 try {
-                                    streamed = streamPayloadToStorage(
-                                        source = source,
-                                        binaryTarget = resolveThreadSaveBinaryWriteTarget(storageTarget, chosenMediaPath),
-                                        replaceLocation = replaceLocation,
-                                        replaceRelativePath = chosenPath,
-                                        startedAtMillis = startedAtMillis,
-                                        declaredSize = headerContentLength,
-                                        onProgress = onProgress
-                                    )
+                                    val _ = writeThreadSaveBinaryStream(
+                                        fileSystem = fileSystem,
+                                        target = resolveThreadSaveBinaryWriteTarget(storageTarget, chosenMediaPath),
+                                        writeTimeoutMillis = WRITE_TIMEOUT_MILLIS,
+                                    ) { sink -> byteSize = copyInto(sink) }
                                     break
                                 } catch (taken: FileNameTakenException) {
-                                    if (replaceLocation != null || attempt == MAX_FREE_NAME_ATTEMPTS) throw taken
+                                    if (attempt == MAX_FREE_NAME_ATTEMPTS) throw taken
                                 }
                             }
-                            val written = checkNotNull(streamed)
-                            // The location may have kept the old file and written beside it.
-                            val savedRelativePath = written.savedRelativePath ?: chosenPath
-
+                            // The commit: told before the first point a cancel can end the call at.
                             SavedMediaFile(
-                                fileName = savedRelativePath.substringAfterLast('/'),
-                                relativePath = savedRelativePath,
+                                fileName = chosenPath.substringAfterLast('/'),
+                                relativePath = chosenPath,
                                 mediaType = mediaType,
-                                byteSize = written.byteSize,
+                                byteSize = byteSize,
                                 savedAtEpochMillis = savedAt
-                            )
+                            ).also(whenWritten)
                         }
                     })
                 } catch (e: CancellationException) {
@@ -220,37 +237,92 @@ class SingleMediaSaveService(
         )
     }}
 
-    /** The file a bulk save already wrote under [fixedName], or null when it must be downloaded (R-1b). */
-    private suspend fun alreadySavedFile(
-        fixedName: String?,
-        baseSaveLocation: SaveLocation?,
-        baseDirectory: String,
-        storageId: String
-    ): SavedMediaFile? {
-        val fileName = fixedName?.substringAfterLast('/')?.substringAfterLast('\\')
-            ?.sanitizeFileNameCandidate()?.takeIf { it.isNotBlank() } ?: return null
-        val relativePath = buildThreadSaveStorageTarget(baseSaveLocation, baseDirectory, storageId)
-            .relativeStoragePath(fileName)
-        val size = try {
-            fileSystem.getFileSize(baseSaveLocation ?: SaveLocation.Path(baseDirectory), relativePath)
+    /**
+     * Writes the payload under [relativePath], or beside a file that is there (`name_2.jpg` and on), never over one.
+     * A file under one of those names that holds exactly what was downloaded is this picture, saved before: nothing is
+     * published then. Compared by content while the download waits under its hidden name (see [writeNewFile]).
+     */
+    private suspend fun saveBesideEarlierFiles(
+        location: SaveLocation,
+        relativePath: String,
+        normalizedUrl: String,
+        records: SavedMediaRecords?,
+        mediaType: SavedMediaType,
+        savedAt: Long,
+        whenWritten: (SavedMediaFile) -> Unit,
+        copyInto: suspend (FileWriteSink) -> Long,
+    ): SavedMediaFile {
+        val folder = relativePath.substringBeforeLast('/', missingDelimiterValue = "")
+        val candidates = (1..MAX_FREE_NAME_ATTEMPTS).map { if (it == 1) relativePath else withNameSuffix(relativePath, it) }
+        val fileName = relativePath.substringAfterLast('/')
+        val dot = fileName.lastIndexOf('.').takeIf { it > 0 } ?: fileName.length
+        var digest: ContentDigest? = null
+        var sameThere: ProvenContent? = null
+        val savedAs = try {
+            fileSystem.writeNewFile(
+                location, folder, ownStem = fileName.substring(0, dot), extension = fileName.substring(dot).removePrefix("."),
+                names = candidates.map { it.substringAfterLast('/') }
+            ) { output ->
+                val count = ContentDigest.ContentCount()
+                val _ = copyInto(withWriteTimeout(output).counted(count))
+                val downloaded = count.end()
+                digest = downloaded
+                sameThere = sameContentUnder(location, candidates, downloaded)
+                if (sameThere != null) throw AlreadySavedException()
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            0L
+        } catch (@Suppress("TooGenericExceptionCaught") ended: Exception) { // thrown on, unless the same picture is there
+            val same = sameThere ?: throw ended
+            records?.remember(normalizedUrl, same.relativePath, same.digest)
+            return alreadySaved(same)
         }
-        if (size <= 0L) return null
-        val extension = fileName.substringAfterLast('.', "").lowercase()
-        return SavedMediaFile(
-            fileName = fileName,
-            relativePath = relativePath,
-            mediaType = resolveSavedMediaType(extension, null),
-            byteSize = size,
-            savedAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
-            alreadySaved = true
-        )
+        val written = checkNotNull(digest)
+        // The commit: told before the first point a cancel can end the call at.
+        val saved = SavedMediaFile(
+            fileName = savedAs.substringAfterLast('/'),
+            relativePath = savedAs,
+            mediaType = mediaType,
+            byteSize = written.size,
+            savedAtEpochMillis = savedAt
+        ).also(whenWritten)
+        records?.remember(normalizedUrl, savedAs, written)
+        return saved
     }
 
-    private class StreamedPayload(val byteSize: Long, val savedRelativePath: String?)
+    /** The first of [candidates] that holds [content]; looked for up to the first free name. */
+    private suspend fun sameContentUnder(location: SaveLocation, candidates: List<String>, content: ContentDigest): ProvenContent? {
+        for (candidate in candidates) {
+            when (fileSystem.presence(location, candidate)) {
+                FilePresence.Missing -> return null
+                FilePresence.Exists -> fileSystem.proveContent(location, candidate, content)?.let { return it }
+                is FilePresence.Unknown -> Unit
+            }
+        }
+        return null
+    }
+
+    /** Ends the writing of a download that is there already; its hidden file goes, nothing is published. */
+    private class AlreadySavedException : Exception("the same content is there already")
+
+    private fun alreadySaved(proof: ProvenContent) = SavedMediaFile(
+        fileName = proof.relativePath.substringAfterLast('/'),
+        relativePath = proof.relativePath,
+        mediaType = resolveSavedMediaType(proof.relativePath.substringAfterLast('.', "").lowercase(), null),
+        byteSize = proof.digest.size,
+        savedAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
+        earlierCopy = proof
+    )
+
+    private fun withWriteTimeout(output: FileWriteSink) = object : FileWriteSink {
+        override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+            val completed = withTimeoutOrNull(WRITE_TIMEOUT_MILLIS) {
+                output.write(bytes, offset, length)
+                true
+            } ?: false
+            check(completed) { "Save aborted: timed out while writing media chunk" }
+        }
+    }
 
     /** In particular, SAF checks its write grant here, before opening a network source. */
     private suspend fun requireWritableDestination(location: SaveLocation?) {
@@ -265,98 +337,67 @@ class SingleMediaSaveService(
     }
 
     /**
-     * Streams [source] to [binaryTarget]. With [replaceLocation] the bytes are written beside an
-     * existing file and swapped in only when complete (see writeByteStreamReplacing); otherwise
-     * the target is cleared first and written in place.
+     * Streams [source] into the sink it is given and answers the size. An empty or short payload fails inside the write,
+     * so what was written is never published. Reads nothing before the sink is there.
      */
-    private suspend fun streamPayloadToStorage(
+    private fun payloadCopy(
         source: MediaSaveSource,
-        binaryTarget: ThreadSaveBinaryWriteTarget,
-        replaceLocation: SaveLocation?,
-        replaceRelativePath: String,
         startedAtMillis: Long,
         declaredSize: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
-    ): StreamedPayload {
-        // Nothing is removed before the write: a new file is made only where the name is free (see writeNewInPlace).
+    ): suspend (FileWriteSink) -> Long = { sink ->
         val buffer = ByteArray(STREAM_READ_BUFFER_BYTES)
         var totalBytesRead = 0L
         var zeroReadCount = 0
         var loopCount = 0L
 
-        val copy: suspend (FileWriteSink) -> Unit = { sink ->
-            while (true) {
-                coroutineContext.ensureActive()
-                val read = withTimeoutOrNull(READ_IDLE_TIMEOUT_MILLIS) {
-                    source.read(buffer)
-                } ?: throw IllegalStateException("保存に失敗しました: ストリーム読み込みがタイムアウトしました")
+        while (true) {
+            coroutineContext.ensureActive()
+            val read = withTimeoutOrNull(READ_IDLE_TIMEOUT_MILLIS) {
+                source.read(buffer)
+            } ?: throw IllegalStateException("保存に失敗しました: ストリーム読み込みがタイムアウトしました")
 
-                if (read == -1) break
-                if (read == 0) {
-                    zeroReadCount += 1
-                    if (zeroReadCount >= MAX_ZERO_READ_RETRIES) {
-                        throw IllegalStateException("保存に失敗しました: メディアストリームが停止しました")
-                    }
-                    delay(ZERO_READ_BACKOFF_MILLIS)
-                    continue
+            if (read == -1) break
+            if (read == 0) {
+                zeroReadCount += 1
+                if (zeroReadCount >= MAX_ZERO_READ_RETRIES) {
+                    throw IllegalStateException("保存に失敗しました: メディアストリームが停止しました")
                 }
-
-                zeroReadCount = 0
-                val requiredSize = totalBytesRead + read
-                if (requiredSize > MAX_FILE_SIZE_BYTES) {
-                    throw IllegalStateException("保存に失敗しました: 実際のファイルサイズが上限を超えました")
-                }
-
-                if (hasEpochDurationExceeded(
-                        Clock.System.now().toEpochMilliseconds(),
-                        startedAtMillis,
-                        MAX_SAVE_DURATION_MILLIS
-                    )
-                ) {
-                    throw IllegalStateException("保存に失敗しました: 処理時間が上限を超えました")
-                }
-
-                sink.write(buffer, 0, read)
-                totalBytesRead = requiredSize
-                onProgress(totalBytesRead, declaredSize)
-
-                loopCount += 1
-                if (loopCount % 32L == 0L) {
-                    yield()
-                }
+                delay(ZERO_READ_BACKOFF_MILLIS)
+                continue
             }
-            // Checked inside the writer so a replacement is abandoned, not published, when the
-            // payload turns out to be empty or short.
-            if (totalBytesRead <= 0L) {
-                throw IllegalStateException("保存に失敗しました: メディアファイルが空です")
-            }
-            check(declaredSize <= 0L || totalBytesRead == declaredSize) { "保存に失敗しました: ファイルを最後まで読み込めませんでした" }
-        }
 
-        // Nothing to remove by name after a failure: a failed in-place write removed the very file it made, and a
-        // replacement never touched the existing file.
-        var savedRelativePath: String? = null
-        if (replaceLocation == null) {
-            writeThreadSaveBinaryStream(
-                fileSystem = fileSystem,
-                target = binaryTarget,
-                writeTimeoutMillis = WRITE_TIMEOUT_MILLIS,
-                block = copy
-            )
-        } else {
-            savedRelativePath = fileSystem.writeByteStreamReplacing(replaceLocation, replaceRelativePath) { output ->
-                copy(object : FileWriteSink {
-                    override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
-                        val completed = withTimeoutOrNull(WRITE_TIMEOUT_MILLIS) {
-                            output.write(bytes, offset, length)
-                            true
-                        } ?: false
-                        check(completed) { "Save aborted: timed out while writing media chunk" }
-                    }
-                })
-            }.getOrThrow()
+            zeroReadCount = 0
+            val requiredSize = totalBytesRead + read
+            if (requiredSize > MAX_FILE_SIZE_BYTES) {
+                throw IllegalStateException("保存に失敗しました: 実際のファイルサイズが上限を超えました")
+            }
+
+            if (hasEpochDurationExceeded(
+                    Clock.System.now().toEpochMilliseconds(),
+                    startedAtMillis,
+                    MAX_SAVE_DURATION_MILLIS
+                )
+            ) {
+                throw IllegalStateException("保存に失敗しました: 処理時間が上限を超えました")
+            }
+
+            sink.write(buffer, 0, read)
+            totalBytesRead = requiredSize
+            onProgress(totalBytesRead, declaredSize)
+
+            loopCount += 1
+            if (loopCount % 32L == 0L) {
+                yield()
+            }
         }
-        return StreamedPayload(totalBytesRead, savedRelativePath)
+        // Checked inside the writer so a replacement is abandoned, not published, when the
+        // payload turns out to be empty or short.
+        if (totalBytesRead <= 0L) {
+            throw IllegalStateException("保存に失敗しました: メディアファイルが空です")
+        }
+        check(declaredSize <= 0L || totalBytesRead == declaredSize) { "保存に失敗しました: ファイルを最後まで読み込めませんでした" }
+        totalBytesRead
     }
 
     /** [path] with `_n` before its extension: `image/a_1.jpg` → `image/a_1_2.jpg`. */
@@ -472,9 +513,12 @@ data class SavedMediaFile(
     val mediaType: SavedMediaType,
     val byteSize: Long,
     val savedAtEpochMillis: Long,
-    /** True when a bulk save found this file already in the folder and did not download it again (R-1b). */
-    val alreadySaved: Boolean = false
-)
+    /** Set when nothing was written: the file that was there, read and found to hold exactly this picture. */
+    val earlierCopy: ProvenContent? = null
+) {
+    /** True when this picture was there already ([earlierCopy] is the proof; a file of the same name is none). */
+    val alreadySaved: Boolean get() = earlierCopy != null
+}
 
 enum class SavedMediaType {
     IMAGE,

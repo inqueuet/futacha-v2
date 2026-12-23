@@ -84,29 +84,14 @@ internal fun futaberPasteItemKind(item: FutaberPasteItem): FutaberPasteKind? = w
 }
 
 /**
- * The newest first; the oldest go when the list would not fit the count or the stored value (the rows that went are
- * returned, for their files). Only a row nothing in the list needs goes: a folder stays while one of its rows is kept, so
- * what is written reads back whole. Cutting from the end took a folder that was older than its rows, and they came back at
- * the top with no folder.
+ * The newest first, whole: a list past the count or the stored value's size is refused ([FutaberPasteboardFullException]).
  */
-internal fun encodeFutaberPasteboard(items: List<FutaberPasteItem>): Pair<String, List<FutaberPasteItem>> {
-    var kept = items
-    while (kept.size > FUTABER_PASTEBOARD_MAX_ITEMS) kept = kept.withoutLastLeaf()
-    while (true) {
-        val encoded = pasteboardJson.encodeToString(ListSerializer(FutaberPasteItem.serializer()), kept)
-        if (encoded.length <= FUTABER_PASTEBOARD_STORE_MAX_CHARS || kept.size <= 1) {
-            val keptIds = kept.mapTo(HashSet()) { it.id }
-            return encoded to items.filterNot { it.id in keptIds }
-        }
-        kept = kept.withoutLastLeaf()
-    }
-}
-
-/** Without the last row that no other row is in (a folder with a row in it is not such a row). */
-private fun List<FutaberPasteItem>.withoutLastLeaf(): List<FutaberPasteItem> {
-    val holding = mapNotNullTo(HashSet()) { it.folder }
-    val last = indexOfLast { !(it.isFolder && it.id in holding) }
-    return if (last < 0) dropLast(1) else filterIndexed { index, _ -> index != last }
+internal fun encodeFutaberPasteboard(items: List<FutaberPasteItem>): String {
+    if (items.size > FUTABER_PASTEBOARD_MAX_ITEMS) throw FutaberPasteboardFullException()
+    val encoded = pasteboardJson.encodeToString(ListSerializer(FutaberPasteItem.serializer()), items)
+    // One row always fits: a version before this one kept a single long row the same way.
+    if (encoded.length > FUTABER_PASTEBOARD_STORE_MAX_CHARS && items.size > 1) throw FutaberPasteboardFullException()
+    return encoded
 }
 
 /**
@@ -125,12 +110,15 @@ internal fun futaberPasteboardPicturesToDelete(
     return gone.mapNotNull { it.imageLocator }.filter(::futaberOwnsPasteboardFile).filter { same(it) !in stillNamed }.distinctBy(::same)
 }
 
-/** [text] kept at the top (one already kept moves up instead of being kept twice). Blank text changes nothing. */
+/**
+ * [text] kept at the top (one already kept moves up instead of being kept twice). Blank text changes nothing; one longer
+ * than a row holds is refused ([FutaberPasteTextTooLongException]): it was cut without a word, and pasted cut later.
+ */
 internal fun futaberPasteboardWithText(items: List<FutaberPasteItem>, text: String, id: String, folder: String? = null): List<FutaberPasteItem> {
-    val kept = text.cutText(FUTABER_PASTEBOARD_MAX_TEXT_CHARS)
-    if (kept.isBlank()) return items
-    val existing = items.firstOrNull { !it.isImage && !it.isFolder && it.text == kept }
-    return listOf((existing ?: FutaberPasteItem(id = id, text = kept)).copy(folder = folder)) + items.filterNot { it === existing }
+    if (text.isBlank()) return items
+    if (text.length > FUTABER_PASTEBOARD_MAX_TEXT_CHARS) throw FutaberPasteTextTooLongException()
+    val existing = items.firstOrNull { !it.isImage && !it.isFolder && it.text == text }
+    return listOf((existing ?: FutaberPasteItem(id = id, text = text)).copy(folder = folder)) + items.filterNot { it === existing }
 }
 
 internal fun futaberPasteboardWithImage(items: List<FutaberPasteItem>, locator: String, name: String, id: String, folder: String? = null): List<FutaberPasteItem> =

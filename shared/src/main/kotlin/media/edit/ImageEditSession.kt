@@ -36,7 +36,7 @@ internal class ImageEditSession private constructor(
         val bytes = preserveEditedImageMetadata(encodeImageEditJpeg(rendered), metadata, rendered.width, rendered.height)
         currentCoroutineContext().ensureActive(); checkActive()
         check(bytes.size <= 16 * 1024 * 1024) { "編集結果が大きすぎます" }
-        ImageData(bytes, "edited-${Clock.System.now().toEpochMilliseconds()}-${Random.nextInt(0, Int.MAX_VALUE).toString(36)}.jpg")
+        ImageData(bytes, "edited-${Clock.System.now().toEpochMilliseconds()}-${Random.nextInt(0, Int.MAX_VALUE).toString(36)}.jpg", isHandwriting = false)
     }
     override fun close() { closed.value = true }
 

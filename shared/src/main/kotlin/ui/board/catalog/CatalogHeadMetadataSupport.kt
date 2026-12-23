@@ -42,7 +42,7 @@ internal fun rememberCatalogHeadMetadataTitles(
 ): Map<String, String> {
     val resolvedTitlesByItemId = remember(boardUrl, repository) { mutableStateMapOf<String, String>() }
     val resolvedCacheKeysByItemId = remember(boardUrl, repository) {
-        mutableStateMapOf<String, CatalogHeadMetadataCacheKey>()
+        mutableStateMapOf<String, CatalogHeadAttempt>()
     }
     val hasHeader = remember(embeddedHtml) {
         embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Header }
@@ -58,8 +58,8 @@ internal fun rememberCatalogHeadMetadataTitles(
         resolvedTitlesByItemId.keys.retainAll(activeCacheKeysByItemId.keys)
         resolvedCacheKeysByItemId.keys.retainAll(activeCacheKeysByItemId.keys)
         val staleItemIds = resolvedCacheKeysByItemId
-            .filter { (itemId, cacheKey) ->
-                activeCacheKeysByItemId[itemId] != cacheKey
+            .filter { (itemId, attempt) ->
+                activeCacheKeysByItemId[itemId] != attempt.key
             }
             .keys
             .toList()
@@ -113,7 +113,7 @@ internal fun rememberCatalogHeadMetadataTitles(
                     val pendingItems = planCatalogHeadMetadataBatch(visibleIds, itemById, attemptedIds) { item ->
                             val cacheKey = activeCacheKeysByItemId[item.id]
                                 ?: buildCatalogHeadMetadataCacheKey(boardUrl, item)
-                            resolvedCacheKeysByItemId[item.id] != cacheKey &&
+                            resolvedCacheKeysByItemId[item.id].isDue(cacheKey, catalogHeadNow()) &&
                                 shouldResolveCatalogThreadTitleFromHead(
                                     boardUrl = boardUrl,
                                     currentTitle = item.title,
@@ -132,7 +132,6 @@ internal fun rememberCatalogHeadMetadataTitles(
                                 semaphore.withPermit {
                                     val cacheKey = activeCacheKeysByItemId[item.id]
                                         ?: buildCatalogHeadMetadataCacheKey(boardUrl, item)
-                                    val fallbackTitle = buildCatalogFallbackDisplayTitle(item)
                                     val title = try {
                                         withTimeoutOrNull(CATALOG_HEAD_METADATA_TIMEOUT_MS) {
                                             repository.resolveCatalogDisplayTitle(
@@ -142,16 +141,16 @@ internal fun rememberCatalogHeadMetadataTitles(
                                             )
                                         }
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: fallbackTitle
                                     } catch (error: CancellationException) {
                                         throw error
                                     } catch (_: Throwable) {
-                                        fallbackTitle
+                                        null
                                     }
                                     CatalogHeadMetadataResult(
                                         itemId = item.id,
                                         cacheKey = cacheKey,
-                                        title = title
+                                        title = title ?: buildCatalogFallbackDisplayTitle(item),
+                                        found = title != null
                                     )
                                 }
                             }
@@ -161,7 +160,7 @@ internal fun rememberCatalogHeadMetadataTitles(
                     resolvedTitles.forEach { result ->
                         if (activeCacheKeysByItemId[result.itemId] == result.cacheKey) {
                             resolvedTitlesByItemId[result.itemId] = result.title
-                            resolvedCacheKeysByItemId[result.itemId] = result.cacheKey
+                            resolvedCacheKeysByItemId[result.itemId] = CatalogHeadAttempt.of(result.cacheKey, result.found, catalogHeadNow())
                         }
                     }
                     }
@@ -190,6 +189,24 @@ internal fun buildCatalogFallbackDisplayTitle(item: CatalogItem): String {
     return item.title?.takeIf { it.isNotBlank() } ?: "無題"
 }
 
+/**
+ * What came of completing the title of a thread as [key] tells it: found ([retryAtMillis] null), or to be asked for again
+ * from then on. A failure was kept as the title found, so one slow moment left a title incomplete until the thread changed.
+ */
+internal data class CatalogHeadAttempt(val key: CatalogHeadMetadataCacheKey, val retryAtMillis: Long?) {
+    companion object {
+        const val RETRY_MILLIS = 30_000L
+        fun of(key: CatalogHeadMetadataCacheKey, found: Boolean, nowMillis: Long) =
+            CatalogHeadAttempt(key, if (found) null else nowMillis + RETRY_MILLIS)
+    }
+}
+
+/** Whether the title is to be asked for now. */
+internal fun CatalogHeadAttempt?.isDue(key: CatalogHeadMetadataCacheKey, nowMillis: Long): Boolean =
+    this == null || this.key != key || (retryAtMillis != null && nowMillis >= retryAtMillis)
+
+internal fun catalogHeadNow(): Long = kotlin.time.Clock.System.now().toEpochMilliseconds()
+
 internal data class CatalogHeadMetadataCacheKey(
     val boardUrl: String,
     val itemId: String,
@@ -200,7 +217,8 @@ internal data class CatalogHeadMetadataCacheKey(
 private data class CatalogHeadMetadataResult(
     val itemId: String,
     val cacheKey: CatalogHeadMetadataCacheKey,
-    val title: String
+    val title: String,
+    val found: Boolean
 )
 
 internal fun buildCatalogHeadMetadataCacheKey(

@@ -13,6 +13,7 @@ import com.valoser.futacha.shared.audio.voicevox.VoicePackLease
 import com.valoser.futacha.shared.audio.voicevox.VoicePcmPlayer
 import com.valoser.futacha.shared.audio.voicevox.VoicePlatform
 import com.valoser.futacha.shared.audio.voicevox.VoicevoxSpeechEngine
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
@@ -37,12 +38,15 @@ import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenReadAloudBind
 import com.valoser.futacha.shared.ui.board.thread.interruptThreadReadAloud
 import com.valoser.futacha.shared.ui.board.thread.ThreadReadAloudRuntimeState
 import com.valoser.futacha.shared.ui.board.thread.buildThreadReadAloudRuntimeBindings
+import org.junit.Rule
 
 /**
  * M73: Futacha's read-aloud wiring through the real bindings, TextSpeaker and VOICEVOX engine
  * (fake native/player only). Reading to the end must stop playback; a seek must only interrupt it.
  */
 class FutachaReadAloudVoiceWiringTest {
+    @get:Rule val never = NeverCalled()
+
     @Test fun readingToTheEndReleasesThePlaybackProtectionAndTheVoiceModel() = runBlocking {
         val voice = Voice()
         val speaker = TextSpeaker(null, null, systemEngine = { voice.engine })
@@ -90,7 +94,7 @@ class FutachaReadAloudVoiceWiringTest {
             override fun createNative(pack: VoicePack): VoiceNativeSession = error("must not load native voice")
             override fun createPlayer(): VoicePcmPlayer = error("must not play audio")
         }
-        val runtime = SpeechRuntime(null, platform, VoiceAssetStore({ root }, { Long.MAX_VALUE }, downloader = { error("must not download") }))
+        val runtime = SpeechRuntime(null, platform, VoiceAssetStore({ root }, { Long.MAX_VALUE }, downloader = { never("must not download") }))
         val entered = CompletableDeferred<Unit>()
         val system = object : SpeechBackend {
             val spoken = mutableListOf<String>()
@@ -138,7 +142,7 @@ class FutachaReadAloudVoiceWiringTest {
                 cancelActiveReadAloud = runtime.cancelActive,
                 interruptActiveReadAloud = { interruptThreadReadAloud(stateBindings, speaker::interrupt) }
             ),
-            ThreadScreenReadAloudDependencies(currentSegments = { segments })
+            ThreadScreenReadAloudDependencies(currentSegments = { segments }, mayBeRead = { true })
         )
     }
 

@@ -236,7 +236,7 @@ class SupportPurchaseClient internal constructor(
         }
     }
 
-    suspend fun purchase(product: SupportProduct): SupportPurchaseResult {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun purchase(product: SupportProduct): SupportPurchaseResult {
         return try {
             // ProductDetails is short-lived.  Google recommends querying it again
             // before launching the flow because stale details can make
@@ -328,6 +328,10 @@ class SupportPurchaseClient internal constructor(
                     withTimeoutOrNull(BILLING_QUERY_TIMEOUT_MILLIS) { consumesSettled.await() } != null &&
                     !consumeFailed
             }
+        } catch (timedOut: TimeoutCancellationException) {
+            // The connect's own time limit (ensureReady): a run not finished, to be tried again, not a cancel of the caller.
+            Logger.w(TAG, "Support purchase recovery timed out: ${timedOut.message.orEmpty()}")
+            false
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -351,7 +355,7 @@ class SupportPurchaseClient internal constructor(
         pendingPurchase?.continuation?.let {
             pendingPurchase = null
             if (it.isActive) {
-                runCatching { it.resume(SupportPurchaseResult.Canceled) }
+                runCatching { it.resume(supportPurchaseAnswerOnClose()) }
                     .onFailure { error ->
                         Logger.w(TAG, "Purchase continuation was already completed during close: ${error.message}")
                     }
@@ -620,6 +624,15 @@ internal const val SUPPORT_PURCHASE_UNCONFIRMED_MESSAGE =
     "購入を確認しています。支払いが済んでいれば自動的に確定されます"
 internal const val SUPPORT_PURCHASE_NOT_OWNED_MESSAGE =
     "この購入が確定したか確認できませんでした。Google Play の購入履歴を確かめてください"
+internal const val SUPPORT_PURCHASE_CLOSED_MESSAGE =
+    "購入の結果を待たずに画面を閉じました。支払いが済んでいれば自動的に確定されます"
+
+/**
+ * What a purchase still open is answered when its client closes (the screen went away). Not "cancelled": the person
+ * did not cancel, and Play may have taken the payment; the purchase is consumed when the app next reads its purchases.
+ */
+internal fun supportPurchaseAnswerOnClose(): SupportPurchaseResult = SupportPurchaseResult.Unconfirmed(SUPPORT_PURCHASE_CLOSED_MESSAGE)
+
 internal const val SUPPORT_PURCHASE_NO_ANSWER_MESSAGE =
     "Google Play から結果が届きませんでした。支払いが済んでいれば自動的に確定されます"
 private const val SUPPORT_PURCHASE_ALREADY_OWNED_MESSAGE =

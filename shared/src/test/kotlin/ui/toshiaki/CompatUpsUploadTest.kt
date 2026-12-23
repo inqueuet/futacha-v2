@@ -147,6 +147,40 @@ class CompatUpsUploadTest {
         }
     }
 
+    /**
+     * A POST whose answer is lost (the connection cut, a server error, an unreadable answer) may have left the file, and is
+     * told so; one refused before anything was sent, or refused by the uploader (4xx), is a plain failure.
+     */
+    @Test
+    fun aLostAnswerToTheUploadIsToldAsPerhapsTaken() = runBlocking {
+        suspend fun uploadWith(answer: suspend com.valoser.futacha.shared.network.http.testing.FakeHttpScope.() -> com.valoser.futacha.shared.network.http.testing.FakeResponse): Throwable? {
+            val client = FakeHttp(HttpStack.OkHttp) { request ->
+                if (request.encodedPath == "/up2/up.php") answer() else respond("<tr></tr>", 200, emptyMap())
+            }
+            return try {
+                uploadCompatUps(client.http, com.valoser.futacha.shared.util.SanitizedAttachment.forTest(ImageData(byteArrayOf(1), "a.png")), "", "key", "",
+                    publishDelayMillis = 0L).exceptionOrNull()
+            } finally { client.close() }
+        }
+        for ((name, answer) in listOf<Pair<String, suspend com.valoser.futacha.shared.network.http.testing.FakeHttpScope.() -> com.valoser.futacha.shared.network.http.testing.FakeResponse>>(
+            "cut" to { com.valoser.futacha.shared.network.http.testing.FakeResponse.Failure(java.io.IOException("connection reset")) },
+            "server error" to { respond("", 503, emptyMap()) },
+            // Accepted, but not in the index afterwards (the index answers with no row of this upload).
+            "not found after" to { respond("ok", 200, emptyMap()) },
+        )) {
+            val error = uploadWith(answer)
+            assertTrue(error is UpsUploadResultUnknown, "$name: $error")
+            assertTrue(error.message.orEmpty().endsWith(TOSHIAKI_UPS_MAY_HAVE_BEEN_ACCEPTED), "$name: ${error.message}")
+        }
+        for ((name, answer) in listOf<Pair<String, suspend com.valoser.futacha.shared.network.http.testing.FakeHttpScope.() -> com.valoser.futacha.shared.network.http.testing.FakeResponse>>(
+            "not sent" to { com.valoser.futacha.shared.network.http.testing.FakeResponse.Failure(com.valoser.futacha.shared.network.RequestNotSentException("blocked")) },
+            "refused" to { respond("", 403, emptyMap()) },
+        )) {
+            val error = uploadWith(answer)
+            assertTrue(error != null && error !is UpsUploadResultUnknown, "$name: $error")
+        }
+    }
+
     /** Audit 49: a slow publish is read again from the index; the file is never posted twice. */
     @Test
     fun aSlowPublishIsFoundOnALaterIndexReadWithOnePost() = runBlocking {

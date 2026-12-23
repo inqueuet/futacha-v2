@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.toggleableState
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -133,10 +136,10 @@ internal fun ftutterMailTarget(mail: String): String? {
     return "https://dec.2chan.net/$dir/src/$name"
 }
 
-/** ポップアップ1枚。[items]は（レスの番号, 深さ）。 */
+/** ポップアップ1枚。[items]は（レスのNo., 深さ）：並びの位置で持つと、レスが減った後に別のレスが出る。 */
 internal data class FtutterPopupLayer(
-    val items: List<Pair<Int, Int>>,
-    val highlight: Int? = null,
+    val items: List<Pair<String, Int>>,
+    val highlight: String? = null,
     /** タップした所の上端（ルート座標px）。ポップアップの下端をそこへ合わせる。null は上詰め。 */
     val anchorTop: Float? = null,
     /** 隠したレス（削除）も出す（置換行のタップ、メニューの「削除されたレス」）。 */
@@ -189,16 +192,19 @@ internal class FtutterPostActions(
  * アプリのスコープで最後まで送り、送信中の印と取れた過去ログはスレッドごとに残す（戻った画面が拾う）。
  */
 @androidx.compose.runtime.Stable
-internal class FtutterThreadActions(val scope: kotlinx.coroutines.CoroutineScope) {
+internal class FtutterThreadActions(val scope: com.valoser.futacha.shared.ui.LastingWork) {
     private val busy = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
-    private val archivedPages = androidx.compose.runtime.mutableStateMapOf<String, ThreadPage>()
+    private val archivedPages = androidx.compose.runtime.mutableStateMapOf<String, com.valoser.futacha.shared.ui.board.thread.ArchivedThreadCopy>()
     // 状態の Map は入れた順を持たないので、捨てる順は別に持つ（L133）。
     private val archiveOrder = ArrayDeque<String>()
+
+    /** Which answer about each thread is the newest one: the thread's screen and 「タブを全て更新」 load the same threads. */
+    val answers = FtutterThreadAnswers()
 
     fun isBusy(key: String): Boolean = busy[key] == true
 
     /** [key]の処理が進行中なら何もせず false を返す（呼び出し側が断ったことを知らせる。L16）。 */
-    fun run(key: String, block: suspend () -> Unit): Boolean {
+    fun run(key: String, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Boolean {
         if (busy[key] == true) return false
         busy[key] = true
         scope.launch {
@@ -207,7 +213,7 @@ internal class FtutterThreadActions(val scope: kotlinx.coroutines.CoroutineScope
         return true
     }
 
-    fun archived(thread: String): ThreadPage? = archivedPages[thread]
+    fun archived(thread: String): com.valoser.futacha.shared.ui.board.thread.ArchivedThreadCopy? = archivedPages[thread]
 
     private val missingArchives = androidx.compose.runtime.mutableStateSetOf<String>()
 
@@ -219,7 +225,7 @@ internal class FtutterThreadActions(val scope: kotlinx.coroutines.CoroutineScope
         missingArchives.add(thread)
     }
 
-    fun putArchived(thread: String, page: ThreadPage) {
+    fun putArchived(thread: String, page: com.valoser.futacha.shared.ui.board.thread.ArchivedThreadCopy) {
         archivedPages.remove(thread)
         archiveOrder.remove(thread)
         while (archiveOrder.size >= FTUTTER_HELD_ARCHIVES) archivedPages.remove(archiveOrder.removeFirst())
@@ -316,14 +322,17 @@ internal fun FtutterThreadScreen(
     reportedPostNgRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> = emptyList(),
     openingTracker: com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker? = null,
     onReadBoundary: (Int, String) -> Unit = { _, _ -> },
-    confirmedFallen: Boolean = ftutterHistoryIsFallen(history)
+    confirmedFallen: Boolean = ftutterHistoryIsFallen(history),
+    /** Settings of one OK, written together; the tests that change none leave it. */
+    savePreferencesTogether: FtutterSaveTogether = { values, onSaved -> values.forEach { (key, value) -> savePreference(key, value) }; onSaved() }
 ) {
     val colors = LocalFtutterColors.current
     val settings = remember(preferences) { parseFtutterThreadSettings(preferences) }
     val toolbar = remember(preferences) { parseFtutterThreadToolbar(preferences) }
     val metrics = remember(preferences) { parseFtutterThreadToolbarMetrics(preferences) }
     val scope = rememberCoroutineScope()
-    val remoteActions = threadActions ?: remember(scope) { FtutterThreadActions(scope) }
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val remoteActions = threadActions ?: remember(lastingWork) { FtutterThreadActions(lastingWork) }
     val actionKey = "${board.id}/${ref.threadId}"
     val clipboard = com.valoser.futacha.shared.ui.rememberPlainTextClipboard()
     val openUrl = rememberFtutterUrlLauncher()
@@ -334,19 +343,19 @@ internal fun FtutterThreadScreen(
         FtutterThreadLoadState(
             pageInitial = initialPage,
             fallenInitial = confirmedFallen,
-            readCountInitial = storedReadCount?.let { stored -> initialPage?.posts?.let { ftutterPostsReadFromSite(it, stored) } ?: stored } ?: 0,
+            readThroughInitial = storedReadCount ?: 0,
         )
     }
-    var page by threadLoad.pageState
-    var liveConfirmed by threadLoad.liveConfirmedState
+    val page by threadLoad.pageState
+    val liveConfirmed by threadLoad.liveConfirmedState
     var loading by threadLoad.loadingState
-    var errorText by threadLoad.errorTextState
+    val errorText by threadLoad.errorTextState
     // 原作の形の更新の失敗：本文を消して「！」だけを出す（読み上げにはこの理由を渡す）。
-    var fallen by threadLoad.fallenState
+    val fallen by threadLoad.fallenState
     LaunchedEffect(confirmedFallen) {
-        if (confirmedFallen) fallen = true
+        if (confirmedFallen) threadLoad.showKnownFallen()
     }
-    var archived by threadLoad.archivedState
+    val archived by threadLoad.archivedState
     val archiveBusy = remoteActions.isBusy("$actionKey:archive")
     var refreshTick by threadLoad.refreshTickState
     // Set by the auto-scroll's reload so the あいもげ repository can hold it back; Futaba ignores it.
@@ -355,16 +364,9 @@ internal fun FtutterThreadScreen(
     var filter by threadSheets.filterState
     var searching by threadSheets.searchingState
     // 「ここまで読んだ」の件数。開いた時の記録で決め、保存する時（更新・戻る）だけ動かす（スクロール中は動かさない）。
-    var readCount by threadLoad.readCountState
-    // Opened without the page in memory, the stored count is in あいもげ's numbering (seq): turn it into this list's
-    // position once the first page is here, or the posts added since would read as read (audit 2026-11-17 M3).
-    val readCountFromSite = remember(board.id, ref.threadId) { booleanArrayOf(initialPage != null || storedReadCount == null) }
-    if (!readCountFromSite[0]) {
-        page?.posts?.let { posts ->
-            readCountFromSite[0] = true
-            readCount = ftutterPostsReadFromSite(posts, storedReadCount ?: 0)
-        }
-    }
+    // 数はサイトの数え方（あいもげは消えたレスも数える）で持ち、並びの中の位置は、レスが変わるたびにここで出す（消えたレスが
+    // あると、前の並びで出した位置は別のレスを指す）。
+    var readThrough by threadLoad.readThroughState
     var restored by threadLoad.restoredState
     var highlight by threadSheets.highlightState
     val layers = remember(board.id, ref.threadId) { mutableStateListOf<FtutterPopupLayer>() }
@@ -379,47 +381,59 @@ internal fun FtutterThreadScreen(
     }
     val visitTracker = openingTracker ?: localOpeningTracker
     val loadedPosts = page?.posts.orEmpty()
+    val readCount = remember(loadedPosts, readThrough) { ftutterPostsReadFromSite(loadedPosts, readThrough) }
     val ngChain = remember(preferences) { preferences.ftutterBool(FtutterKeys.NG_CHAIN, false) }
     val matcher = remember(ngRules, board.url) { FtutterNgMatcher(ngRules, board.url) }
     // 拡張：共通のNG・画像NG（似た画像）・AIの荒らし非表示は、このモードのNGと同じく「NG」として隠す。
     val tabKeyForNg = remember(board, ref.threadId) { com.valoser.futacha.shared.classic.futaber.futaberCompatTabKey(board, ref.threadId) }
-    var phashHidden by threadSheets.phashHiddenState
-    LaunchedEffect(page, phashRules, phashThreshold, compatStore) {
+    var pictures by threadSheets.picturesState
+    val pictureInput = com.valoser.futacha.shared.classic.PictureNgInput(loadedPosts, phashRules, phashThreshold)
+    LaunchedEffect(pictureInput, httpClient, compatStore) {
         val current = page
-        if (current == null || phashRules.isEmpty() || httpClient == null || compatStore == null) {
-            phashHidden = emptySet()
-            return@LaunchedEffect
-        }
-        val snapshotPosts = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-            current.toCompatThreadSnapshot(tabKeyForNg, 0).posts
-        }
-        com.valoser.futacha.shared.ui.toshiaki.collectCompatImagePhashHiddenPostNos(httpClient, compatStore, snapshotPosts, phashRules, phashThreshold) {
-            phashHidden = it
-        }
+        val snapshotPosts = if (current == null || phashRules.isEmpty()) emptyList() else
+            kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { current.toCompatThreadSnapshot(tabKeyForNg, 0).posts }
+        com.valoser.futacha.shared.ui.toshiaki.judgeCompatPictures(httpClient, compatStore, snapshotPosts, phashRules, phashThreshold,
+            madeFrom = pictureInput.posts) { pictures = it }
     }
     val aiHolder = com.valoser.futacha.shared.ui.futaber.rememberFutaberThreadAiHolder(board.id, ref.threadId)
     val reportedPrepared = remember(reportedPostNgRules, tabKeyForNg, board) {
         com.valoser.futacha.shared.ui.futaber.futaberNgPrepare(emptyList(), emptyList(), reportedPostNgRules,
             tabKeyForNg, com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey(board))
     }
-    val reportedHidden by androidx.compose.runtime.produceState<Pair<List<Post>, Set<String>>?>(null, loadedPosts, reportedPrepared) {
-        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-            loadedPosts to com.valoser.futacha.shared.ui.futaber.futaberNgEvaluate(loadedPosts, reportedPrepared)
-        }
-    }
-    val extraHiddenIds = (if (aiStateStore != null) phashHidden + aiHolder.hidden else phashHidden) + reportedHidden?.second.orEmpty()
+    val hiddenByAi = if (aiStateStore != null) aiHolder.hidden else emptySet()
     // 検索語は、打ち終わってから少し後に効かせる（ふたちゃ・ふたばー風と同じ待ち時間。空にした時はすぐ）。
     val appliedQuery = com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery(filter.query)
     val appliedFilter = remember(filter, appliedQuery) { if (filter.query == appliedQuery) filter else filter.copy(query = appliedQuery) }
     // NG（正規表現を含む）・削除の連鎖・行の組み立て・検索は、メインスレッドの外で行う。レスごとのNGの照合はレスとNGが
     // 変わった時だけやり直し、画像NG・AIの結果が少しずつ届く時・検索語や既読が変わる時は、その結果に足すだけにする。
     val work = remember(board.id, ref.threadId) { FtutterThreadWork() }
-    val view by androidx.compose.runtime.produceState<FtutterThreadView?>(
-        null, loadedPosts, settings, appliedFilter, readCount, matcher, commonNgWords, commonNgHeaders, extraHiddenIds, ngChain
-    ) {
+    val viewInput = FtutterViewInput(
+        posts = com.valoser.futacha.shared.ui.SameInstance(loadedPosts), settings = settings, filter = appliedFilter, readCount = readCount,
+        matcher = matcher, commonWords = commonNgWords, commonHeaders = commonNgHeaders, reported = reportedPrepared,
+        hiddenByPicture = pictures?.hidden.orEmpty(), hiddenByAi = hiddenByAi, ngChain = ngChain
+    )
+    val madeView by androidx.compose.runtime.produceState<FtutterMadeView?>(null, viewInput) {
         val job = kotlinx.coroutines.currentCoroutineContext()
-        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-            work.view(loadedPosts, settings, appliedFilter, readCount, matcher, commonNgWords, commonNgHeaders, extraHiddenIds, ngChain) { job.ensureActive() }
+        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { work.view(viewInput) { job.ensureActive() } }
+    }
+    val view = madeView?.view
+    // The rows are of the page on the screen (a search word or the AI's answer may still be on its way into them).
+    val viewOfPage = madeView?.input?.posts == viewInput.posts
+    // 読み上げが、読む直前に1件ずつ聞く：今のレスと今のNGで、そのレスを見せているか（見せていれば今の中身）。
+    val shownNow by rememberUpdatedState<suspend (String) -> Post?> { postId ->
+        // A picture not judged in time, or that cannot be, keeps its post from being read.
+        val decided = com.valoser.futacha.shared.classic.awaitMayLeaveTheScreen(postId, { pictures },
+            { com.valoser.futacha.shared.classic.PictureNgInput(page?.posts.orEmpty(), phashRules, phashThreshold) })
+        page?.posts?.takeIf { decided }?.let { all ->
+            val job = kotlinx.coroutines.currentCoroutineContext()
+            val byPicture = pictures?.hidden.orEmpty()
+            val byAi = if (aiStateStore != null) aiHolder.hidden else emptySet()
+            kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+                val extra = byPicture + byAi + work.reportedIds(all, reportedPrepared) { job.ensureActive() }
+                val hiddenNow = work.hiddenNow(all, settings, matcher, commonNgWords, commonNgHeaders, extra, ngChain) { job.ensureActive() }
+                val at = all.indexOfFirst { it.id == postId }
+                all.getOrNull(at)?.takeUnless { hiddenNow.isHidden(at) }
+            }
         }
     }
     val hidden = view?.hidden ?: FtutterHidden()
@@ -428,20 +442,21 @@ internal fun FtutterThreadScreen(
     // 行の組み立てが追いつくまで古い行が残るので、新しいレスの並びで読むと番号が外れて落ちた（戻る・スワイプ・読み上げ）。
     val posts = view?.posts ?: loadedPosts
     com.valoser.futacha.shared.ui.board.thread.ThreadStatusObservationEffect(
-        historyStateStore, board.id, ref.threadId, if (archived) null else page,
+        historyStateStore, board.id, board.url, ref.threadId, if (archived) null else page,
         live = liveConfirmed && !archived, gone = fallen
     )
     com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryEffect(
         tabKeyForNg, storedReadCount, loadedPosts, selfIds,
         hiddenIds = loadedPosts.indices.filter { hidden.isHidden(it) }.mapTo(mutableSetOf()) { loadedPosts[it].id },
         enabled = FtutterExtension.OPEN_SUMMARY in extensions,
-        live = (liveConfirmed || (initialPage != null && !refreshOnOpen)) && !loading && !archived && !fallen && view?.posts === loadedPosts &&
-            reportedHidden?.first === loadedPosts,
+        live = (liveConfirmed || (initialPage != null && !refreshOnOpen)) && !loading && !archived && !fallen && viewOfPage,
         truncated = page?.let { it.isTruncated || !it.quoteReferencesComplete } == true, onNotice = onNotice, openingTracker = visitTracker
     )
     com.valoser.futacha.shared.ui.board.thread.ThreadViewedObservationEffect(
         historyStateStore, board.id, ref.threadId, page,
-        live = (liveConfirmed || (initialPage != null && !refreshOnOpen)) && !loading && !archived && !fallen
+        live = (liveConfirmed || (initialPage != null && !refreshOnOpen)) && !loading && !archived && !fallen &&
+            // 読んだ記録は、その本文の行が画面の並びになってから付ける。
+            viewOfPage
     )
     // The popups hold positions in the list: kept while new posts are only added at the end, closed when the list was
     // replaced by another (an archive, a shorter page), where the same positions are other posts (re-audit L26).
@@ -512,13 +527,12 @@ internal fun FtutterThreadScreen(
         if (all.isEmpty() || !restored) return
         saveViewport()
         lastSeenPostIndex()?.let { seen ->
-            val next = ftutterReadCountAfter(readCount, seen + 1)
-            if (next != readCount) {
-                readCount = next
-            }
-            onReadCount(ftutterSitePostsRead(all, next))
+            val seenThrough = ftutterSitePostsRead(all, seen + 1)
+            val next = ftutterReadCountAfter(readThrough, seenThrough)
+            if (next != readThrough) readThrough = next
+            onReadCount(next)
             // Stored in the same numbering as the read count, which is what the boundary is looked up with.
-            if (next == seen + 1) all.getOrNull(seen)?.id?.let { onReadBoundary(ftutterSitePostsRead(all, next), it) }
+            if (next == seenThrough) all.getOrNull(seen)?.id?.let { onReadBoundary(next, it) }
         }
     }
     val storeOnLeave by rememberUpdatedState { storePosition() }
@@ -556,6 +570,8 @@ internal fun FtutterThreadScreen(
         refreshOnOpen = refreshOnOpen,
         refreshSignal = refreshSignal,
         repository = repository,
+        remoteActions = remoteActions,
+        answerKey = actionKey,
         searchJumpState = searchJumpState,
         selfIds = selfIds,
         settings = settings,
@@ -583,7 +599,7 @@ internal fun FtutterThreadScreen(
                 .first { it >= rows.size + 1 }
         }
         if (laidOut != null) {
-            listState.scrollToItem(target, offset)
+            com.valoser.futacha.shared.util.scrollUnlessHeld { listState.scrollToItem(target, offset) }
         } else {
             // The list is not on screen (another page is over it): the position is asked of its next layout, and the
             // saving of the reading position starts now instead of waiting for ever (audit C4).
@@ -595,10 +611,11 @@ internal fun FtutterThreadScreen(
     fun jumpAndHighlight(index: Int) {
         val row = rows.indexOfFirst { (it as? FtutterRow.PostRow)?.index == index || (it as? FtutterRow.HiddenRow)?.index == index }
         if (row < 0) return
+        val shownId = posts.getOrNull(index)?.id
         scope.launch {
-            listState.scrollToItem(row)
+            com.valoser.futacha.shared.util.scrollUnlessHeld { listState.scrollToItem(row) }
             // Each jump is a show of its own: a second jump to the same post keeps its full second.
-            highlight = index
+            highlight = shownId
             val show = threadSheets.highlightState.shows
             kotlinx.coroutines.delay(1_000)
             threadSheets.highlightState.endShow(show)
@@ -607,7 +624,7 @@ internal fun FtutterThreadScreen(
     com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpEffect(
         threadUrl = { ftutterThreadUrl(board, ref.threadId) },
         rows = rows,
-        ready = { !loading && view?.posts === loadedPosts && (restored || rows.isEmpty()) },
+        ready = { !loading && viewOfPage && (restored || rows.isEmpty()) },
         onUnavailable = { onNotice(com.valoser.futacha.shared.ui.board.thread.THREAD_SEARCH_JUMP_UNAVAILABLE) },
         matchesPost = { request, row ->
             val ordinal = when (row) {
@@ -620,18 +637,25 @@ internal fun FtutterThreadScreen(
         onJump = { listState.requestScrollToItem(it) }
     )
     fun refresh(fromBottom: Boolean) {
-        if (fromBottom) {
-            // 下へ引っ張る更新は、既読を最後まで進めてから取る（原作の saveKokomadeLast）。
-            readCount = maxOf(readCount, posts.size)
-            onReadCount(ftutterSitePostsRead(posts, readCount))
-            storePosition()
-        } else {
-            storePosition()
+        // 下へ引っ張る更新は、既読を最後まで進めてから取る（原作の saveKokomadeLast）。抽出で絞っている時の下端は、最後のレスまで
+        // 見たことにならない（[lastSeenPostIndex]と同じ）。
+        if (fromBottom && posts.isNotEmpty() && currentFilter == FtutterThreadFilter()) {
+            readThrough = ftutterReadCountAfter(readThrough, ftutterSitePostsRead(posts, posts.size))
+            onReadCount(readThrough)
         }
+        storePosition()
         refreshTick++
     }
     fun pushLayer(layer: FtutterPopupLayer) {
         if (layer.items.isNotEmpty()) layers.add(layer)
+    }
+    // A popup worked out off the main thread: only the last one asked for opens, and none over a list that was replaced
+    // since (the popups open then were closed for the same reason).
+    val popupOpening = remember(board.id, ref.threadId) { com.valoser.futacha.shared.ui.board.boards.LatestOnlyLoad() }
+    fun pushLater(asked: List<Post>, make: suspend () -> FtutterPopupLayer?) {
+        popupOpening.start(scope, load = { kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { make() } }) { layer ->
+            if (layer != null && ftutterPostsOnlyGrew(asked, currentPosts)) pushLayer(layer)
+        }
     }
     val selfIndexes = remember(posts, markedIds) { posts.indices.filter { posts[it].id in markedIds } }
     // 長押ししたレスはNo.で持ち、表示のたびに今の位置を引く（監査M3：位置で持つと、更新でレスが減った・途中に入った時に
@@ -647,6 +671,7 @@ internal fun FtutterThreadScreen(
     val mediaHiddenIds = remember(posts, hidden) {
         hidden.ngIncludingChained.mapNotNullTo(HashSet()) { posts.getOrNull(it)?.id }
     }
+    val currentMediaHiddenIds by rememberUpdatedState(mediaHiddenIds)
     val galleryMemo = remember(board.id, ref.threadId) {
         com.valoser.futacha.shared.ui.OffMainMemo<List<Any?>, List<com.valoser.futacha.shared.classic.ClassicPostSnapshot>?>()
     }
@@ -663,7 +688,7 @@ internal fun FtutterThreadScreen(
     val currentRefresh by rememberUpdatedState { refreshTick++ }
     fun runRemote(label: String, success: String, refreshAfter: Boolean, resultMessage: () -> String = { success },
         busyMessage: String = FTUTTER_REMOTE_BUSY_NOTICE, failureMessage: (Throwable) -> String? = { null },
-        block: suspend () -> Unit) {
+        @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
         // 別の送信の途中に押した時は、送らなかったことを知らせる（L16。以前は何も起きず知らせも無かった）。
         val started = remoteActions.run("$actionKey:remote") {
             val result = com.valoser.futacha.shared.ui.board.thread.performThreadAction {
@@ -711,23 +736,35 @@ internal fun FtutterThreadScreen(
     var imageMenuFor by threadSheets.imageMenuForState
     val imageMenuOn by rememberUpdatedState(FtutterExtension.IMAGE_MENU in extensions)
     val showMyself: (Float?) -> Unit = { anchor ->
-        pushLayer(FtutterPopupLayer(selfIndexes.map { it to 0 }, anchorTop = anchor, forceShow = true))
+        pushLayer(FtutterPopupLayer(ftutterPopupItems(posts, selfIndexes), anchorTop = anchor, forceShow = true))
+    }
+    /** Opens the viewer on [post]'s picture at [url] (null: its own first one). Worked out off the main thread. */
+    fun openPicture(tappedPosts: List<Post>, post: Post, url: String?) {
+        val excludeDeleted = mediaSettings.excludeDeleted
+        val connectAll = mediaSettings.connectAll
+        viewerOpening.start(scope, load = {
+            kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+                val media = ftutterMediaPosts(tappedPosts, excludeDeleted, keepPostId = post.id, onlyPostId = if (connectAll) null else post.id)
+                ftutterPictureOf(media, post.id, url)?.let { FtutterOpenedMedia(media, it, keepPostId = post.id) }
+            }
+        }) { opened -> if (opened != null && opened.start.postNo !in currentMediaHiddenIds) viewer = opened }
     }
     val apuLoaded = remember(board.id, ref.threadId) { androidx.compose.runtime.mutableStateSetOf<String>() }
+    // The actions are kept until the posts change: a link opens a thread through the newest composition's step.
+    val latestOnOpenThreadUrl by rememberUpdatedState(onOpenThreadUrl)
     val actions = remember(posts, context, mediaSettings, mediaHiddenIds, apuLoaded) {
         FtutterPostActions(
             apuLoaded = apuLoaded,
             onPostTap = { index, anchor ->
-                scope.launch {
-                    val tree = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                        ftutterConversationOf(posts, index)
+                posts.getOrNull(index)?.let { tapped ->
+                    pushLater(posts) {
+                        ftutterConversationOfPost(posts, tapped.id).takeIf { it.size >= 2 }?.let { FtutterPopupLayer(it, highlight = tapped.id, anchorTop = anchor) }
                     }
-                    if (tree.size >= 2) pushLayer(FtutterPopupLayer(tree, highlight = index, anchorTop = anchor))
                 }
             },
             onPostLongPress = { index -> menuPost = posts.getOrNull(index)?.id },
             onRepliesTap = { index, anchor ->
-                pushLayer(FtutterPopupLayer(context.replies[posts[index].id].orEmpty().map { it to 0 }, anchorTop = anchor, pinTop = true))
+                pushLayer(FtutterPopupLayer(ftutterPopupItems(posts, context.replies[posts[index].id].orEmpty()), anchorTop = anchor, pinTop = true))
             },
             onIdTap = { index, anchor ->
                 val identity = context.idCounts[posts[index].id]
@@ -735,54 +772,33 @@ internal fun FtutterThreadScreen(
                     // 原作：IPのタップはレス0からの一覧で、押したレスへは送らない（M3）。
                     val fromTop = identity.kind == ClassicHeaderExtractionKind.IP
                     pushLayer(FtutterPopupLayer(
-                        posts.indices.filter { context.idCounts[posts[it].id]?.let { id -> id.kind == identity.kind && id.id == identity.id } == true }.map { it to 0 },
-                        highlight = if (fromTop) null else index, anchorTop = anchor
+                        ftutterPopupItems(posts, posts.indices.filter { context.idCounts[posts[it].id]?.let { id -> id.kind == identity.kind && id.id == identity.id } == true }),
+                        highlight = if (fromTop) null else posts[index].id, anchorTop = anchor
                     ))
                 }
             },
             onIdLongPress = { index -> idMenu = posts.getOrNull(index)?.id },
             onQuoteTap = { index, line, anchor ->
-                scope.launch {
-                    val targets = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                        if (line.trim() == ">....") ftutterQuoteTargets(posts, index)
-                        else ftutterQuoteLineTargets(posts, index, line)
-                    }
-                    pushLayer(FtutterPopupLayer(targets.map { it to 0 }, anchorTop = anchor))
+                pushLater(posts) {
+                    val targets = if (line.trim() == ">....") ftutterQuoteTargets(posts, index) else ftutterQuoteLineTargets(posts, index, line)
+                    FtutterPopupLayer(ftutterPopupItems(posts, targets), anchorTop = anchor)
                 }
             },
-            onUrlTap = { url -> if (ftutterIsThreadUrl(url)) onOpenThreadUrl(url) else openUrl(url) },
+            onUrlTap = { url -> if (ftutterIsThreadUrl(url)) latestOnOpenThreadUrl(url) else openUrl(url) },
             onImageTap = { index ->
                 // 「スレ内の画像を全て繋げて表示する」（既定ON）なら全画像、OFFならそのレスだけ。削除レスの画像は除くが、開いた画像は残す。
                 // 全レスの変換は解析用のスレッドで行う（再監査M23：長いスレではタップのたびにメインで止まった）。
                 val post = posts.getOrNull(index)
                 if (post != null) {
-                    val tappedPosts = posts
-                    val excludeDeleted = mediaSettings.excludeDeleted
-                    val connectAll = mediaSettings.connectAll
-                    viewerOpening.start(scope, load = {
-                        kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                            ftutterMediaPosts(tappedPosts, excludeDeleted, keepPostId = post.id, onlyPostId = if (connectAll) null else post.id)
-                        }
-                    }) { media ->
-                        val at = media.indexOfFirst { it.position == index && it.postNo !in mediaHiddenIds }
-                        if (at >= 0) viewer = media to at
-                    }
+                    openPicture(posts, post, null)
                 }
             },
-            onHiddenTap = { index, anchor -> pushLayer(FtutterPopupLayer(listOf(index to 0), anchorTop = anchor, forceShow = true)) },
+            onHiddenTap = { index, anchor -> pushLayer(FtutterPopupLayer(ftutterPopupItems(posts, listOf(index)), anchorTop = anchor, forceShow = true)) },
             onImageLongPress = { index -> if (imageMenuOn) imageMenuFor = posts.getOrNull(index)?.id },
             imageLongPressOn = imageMenuOn,
             onInlineImageTap = { index, url ->
                 val post = posts.getOrNull(index)
-                if (post != null) viewerOpening.start(scope, load = {
-                    kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                        ftutterMediaPosts(posts, mediaSettings.excludeDeleted, keepPostId = post.id,
-                            onlyPostId = if (mediaSettings.connectAll) null else post.id)
-                    }
-                }) { media ->
-                    val at = media.indexOfFirst { it.postNo !in mediaHiddenIds && com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl(it) == url }
-                    if (at >= 0) viewer = media to at
-                }
+                if (post != null) openPicture(posts, post, url)
             }
         )
     }
@@ -806,9 +822,8 @@ internal fun FtutterThreadScreen(
     fun startReading() {
         val listed = ftutterListedPostIndexes(rows)
         val readPosts = listed.mapNotNull { posts.getOrNull(it) }
-        reader.start(readPosts, ftutterListedBefore(rows, listState.firstVisibleItemIndex)) { i ->
-            val postIndex = listed.getOrNull(i) ?: return@start
-            val row = currentRows.indexOfFirst { (it as? FtutterRow.PostRow)?.index == postIndex }
+        reader.start(readPosts, ftutterListedBefore(rows, listState.firstVisibleItemIndex), shownNow = { shownNow(it) }) { postId ->
+            val row = currentRows.indexOfFirst { (it as? FtutterRow.PostRow)?.let { shown -> currentPosts.getOrNull(shown.index)?.id } == postId }
             if (row >= 0) listState.animateScrollToItem(row)
         }
     }
@@ -832,7 +847,7 @@ internal fun FtutterThreadScreen(
             else -> { storePosition(); if (fromMenu) onAppMenuGesture(action) else onAppGesture(action) }
         }
     }
-    BackHandler(enabled = layers.isNotEmpty()) { layers.removeAt(layers.lastIndex) }
+    BackHandler(enabled = layers.isNotEmpty()) { layers.removeLastOrNull() }
     BackHandler(enabled = layers.isEmpty() && searching) { searching = false; filter = filter.copy(query = "") }
     BackHandler(enabled = layers.isEmpty() && !searching) { storePosition(); onBack() }
 
@@ -845,40 +860,49 @@ internal fun FtutterThreadScreen(
         archiveMissing = remoteActions.archiveMissing(actionKey) && !remoteActions.isBusy("$actionKey:archive"))
     val canFetchArchive = fallen && !archived && httpClient != null
     // 過去ログは画面より長く取り続け、取れたものはスレッドごとに残す（再監査M3）。開いている画面（戻ってきた画面を含む）が拾う。
-    fun fetchArchive(quiet: Boolean = false) {
+    fun fetchArchive() {
         val client = httpClient ?: return
         remoteActions.run("$actionKey:archive") {
-            val got = futaberArchivedThread(client, repository, ref.threadId, board.url, ftutterArchiveJson)
-            if (got != null) remoteActions.putArchived(actionKey, kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { got.ftutterRelinked(checkCancelled = { ensureActive() }) }) else {
-                remoteActions.markArchiveMissing(actionKey)
-                if (!quiet) onNotice("過去ログが見つかりませんでした")
+            when (val got = futaberArchivedThread(client, repository, ref.threadId, board.url, ftutterArchiveJson)) {
+                is com.valoser.futacha.shared.ui.futaber.ArchivedThreadAnswer.Found -> remoteActions.putArchived(actionKey,
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { got.copy.with { it.ftutterRelinked(checkCancelled = { ensureActive() }) } })
+                com.valoser.futacha.shared.ui.futaber.ArchivedThreadAnswer.None -> remoteActions.markArchiveMissing(actionKey)
+                // 答えなかった所がある：無いとは言わず、次に落ちたと分かった時（更新）にもう一度聞く。
+                com.valoser.futacha.shared.ui.futaber.ArchivedThreadAnswer.Unreached -> Unit
             }
         }
     }
     val heldArchive = remoteActions.archived(actionKey)
     // ユーザー指示（2026-11-12）：他モードと同じく、落ちたと分かったら過去ログを自動で1回取りに行く（原作はボタンだけ。ボタンは外した）。
-    var autoArchiveTried by threadLoad.autoArchiveTriedState
-    LaunchedEffect(canFetchArchive, heldArchive) {
-        if (canFetchArchive && heldArchive == null && !autoArchiveTried) {
-            autoArchiveTried = true
-            fetchArchive(quiet = true)
-        }
+    val goneAnswers by threadLoad.goneAnswersState
+    LaunchedEffect(canFetchArchive, heldArchive, goneAnswers) {
+        if (canFetchArchive && heldArchive == null && threadLoad.takeArchiveAsk(known = remoteActions.archiveMissing(actionKey))) fetchArchive()
     }
-    LaunchedEffect(heldArchive) {
-        if (heldArchive != null && page !== heldArchive) {
-            page = heldArchive
-            archived = true
-            errorText = null
-            onPageLoaded(heldArchive.posts)
+    val latestOnPageLoaded by androidx.compose.runtime.rememberUpdatedState(onPageLoaded)
+    LaunchedEffect(heldArchive, fallen) {
+        // 重ねる間に更新が生きた本文を出したら、過去ログは出さない（出すのは落ちている間だけ）。
+        while (heldArchive != null && threadLoad.wantsArchive()) {
+            // 画面にあるレスは、過去ログに無くても残す。
+            val visible = page
+            val shown = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { heldArchive.over(visible, visibleIsLocalCopy = false) }
+            if (!threadLoad.showArchive(visible, shown)) continue
+            latestOnPageLoaded(shown.posts)
+            break
         }
     }
 
     // 拡張：AIの要約・荒らし非表示（共有のAIスイッチがONの時だけ動く）。
     if (aiStateStore != null) {
+        val hiddenByRules = madeView?.takeIf { it.input.copy(filter = viewInput.filter, readCount = viewInput.readCount, hiddenByAi = hiddenByAi) == viewInput }?.view?.hiddenByRules
+        val withheld = remember(hiddenByRules, pictures, pictureInput, ngChain) {
+            com.valoser.futacha.shared.classic.WithheldFromAi.of(hiddenByRules, pictures, pictureInput, ngChain)
+        }
         val aiOrdered = remember(rows, posts) { ftutterListedPostIndexes(rows).mapNotNull { posts.getOrNull(it)?.id } }
         val aiKeys = remember(rows, posts) { ftutterAiItemKeys(rows, posts) }
         com.valoser.futacha.shared.ui.futaber.FutaberThreadAiByIds(
-            aiHolder, aiStateStore, page, tabKeyForNg, title, markedIds, listState, aiOrdered, aiKeys
+            aiHolder, aiStateStore, page, tabKeyForNg, title, markedIds, listState, aiOrdered, aiKeys,
+            // Read by an AI only while the rows were made from the posts, the rules and the pictures of now.
+            withheld = withheld
         )
     }
     // 拡張：オートスクロール（他モードと同じ処理。ポップアップ・画像の表示中は進めない）。
@@ -939,6 +963,7 @@ internal fun FtutterThreadScreen(
         remoteActions = remoteActions,
         rows = rows,
         savePreference = savePreference,
+        savePreferencesTogether = savePreferencesTogether,
         scope = scope,
         selfIndexes = selfIndexes,
         settings = settings,
@@ -963,7 +988,7 @@ internal fun FtutterThreadScreen(
                 // 原作は見出しに「ID:」「IP:」を残す（M4）。
                 title = { Text(context.idCounts[posts[index].id]?.display ?: id) },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text("コピー", modifier = Modifier.fillMaxWidth().clickable {
                             idMenu = null
                             clipboard.setText(id) { onNotice("$id\nをコピーしました") }
@@ -998,7 +1023,7 @@ internal fun FtutterThreadScreen(
         soudaneSent = soudaneSent,
     )
     if (reorderMenu) {
-        FtutterOrderEditorHost(FtutterOrderEditorKind.POST_MENU, preferences, savePreference, onClose = { reorderMenu = false })
+        FtutterOrderEditorHost(FtutterOrderEditorKind.POST_MENU, preferences, savePreferencesTogether, onClose = { reorderMenu = false })
     }
     chooseQuoteFor?.let { post ->
         val candidates = buildList {
@@ -1021,7 +1046,7 @@ internal fun FtutterThreadScreen(
                 onDismissRequest = { imageMenuFor = null },
                 title = { Text("No.${post.id} の画像") },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         TextButton(onClick = { imageMenuFor = null; onSearchImage(imageUrl) }, modifier = Modifier.testTag("ftutter-image-menu-search")) {
                             Text("画像検索")
                         }
@@ -1072,7 +1097,7 @@ internal fun FtutterThreadScreen(
             ngKindFor = null
             val ngBoard = FtutterNgBoard(board.name, board.url)
             ngDraft = if (choice == 0) {
-                FtutterNgRule(com.valoser.futacha.shared.parser.messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN)), FtutterNgType.WORD.stored, ita = ngBoard)
+                FtutterNgRule(ftutterNgWordText(post), FtutterNgType.WORD.stored, ita = ngBoard)
             } else {
                 FtutterNgRule(ftutterPosterIdentity(post)?.display.orEmpty(), FtutterNgType.ID.stored, ita = ngBoard)
             }
@@ -1219,6 +1244,7 @@ internal fun FtutterThreadToolbar(
                     DropdownMenuItem(
                         text = { Text("プライバシー") },
                         leadingIcon = { Checkbox(checked = settings.isPrivacy, onCheckedChange = null) },
+                        modifier = Modifier.semantics { toggleableState = androidx.compose.ui.state.ToggleableState(settings.isPrivacy) },
                         onClick = { open = false; onMenu(FtutterThreadMenuItem.PRIVACY) }
                     )
                     DropdownMenuItem(text = { Text("スレを保存") }, onClick = { open = false; onMenu(FtutterThreadMenuItem.SAVE) })

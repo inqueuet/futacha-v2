@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.classic.ClassicNgRule
@@ -44,10 +45,11 @@ internal inline fun FutaberPostDraftEffects(
     var postComment by postCommentRef
     var postSubject by postSubjectRef
     var postTarget by postTargetRef
+    val latestSaveDraftNow by rememberUpdatedState(saveDraftNow)
     LaunchedEffect(postTarget?.draftKey) {
         val target = postTarget ?: return@LaunchedEffect
         snapshotFlow { postSubject to postComment }.debounce(400).collect { (subject, comment) ->
-            saveDraftNow(target, subject, comment)
+            latestSaveDraftNow(target, subject, comment)
         }
     }
     // The board's own limits (size, formats, whether replies may carry a file), refreshed when writing starts.
@@ -177,6 +179,7 @@ internal inline fun FutaberSettingsHost(
     history: List<ThreadHistoryEntry>,
     imageNgRules: List<ClassicNgRule>,
     noinline launchStore: (String, suspend () -> Unit) -> Unit,
+    noinline changeDeleteKey: (String) -> Unit,
     mediaServices: FutaberMediaServices?,
     ngHeadersRef: StateRef<List<String>>,
     ngWordsRef: StateRef<List<String>>,
@@ -214,7 +217,7 @@ internal inline fun FutaberSettingsHost(
                     writePreference(FutaberPreferenceKeys.POST_EMAIL, email)
                     writePreference(FutaberPreferenceKeys.POST_CONFIRM, if (confirm) "ON" else "OFF")
                 },
-                onDeleteKeyChange = { key -> launchStore("save the delete key") { stateStore.setLastUsedDeleteKey(key) } },
+                onDeleteKeyChange = changeDeleteKey,
                 ngWords = ngWords,
                 ngHeaders = ngHeaders,
                 catalogNgWords = catalogNgWords,
@@ -228,9 +231,9 @@ internal inline fun FutaberSettingsHost(
                 onDeleteNgRule = deleteNgRule,
                 onDeleteNgRules = deleteNgRules,
                 // Each edit is applied to the list stored at that moment, so two quick "×" both count.
-                onEditCatalogNgWords = { edit -> launchStore("save catalog NG words") { stateStore.updateCatalogNgWords(edit) } },
-                onEditNgWords = { edit -> launchStore("save NG words") { stateStore.updateNgWords(edit) } },
-                onEditNgHeaders = { edit -> launchStore("save NG headers") { stateStore.updateNgHeaders(edit) } },
+                onEditCatalogNgWords = { edit -> launchStore("save catalog NG words") { stateStore.updateCatalogNgWords(edit).orThrow() } },
+                onEditNgWords = { edit -> launchStore("save NG words") { stateStore.updateNgWords(edit).orThrow() } },
+                onEditNgHeaders = { edit -> launchStore("save NG headers") { stateStore.updateNgHeaders(edit).orThrow() } },
                 mediaServices = mediaServices,
                 appVersion = appVersion,
                 stateStore = stateStore,
@@ -240,9 +243,9 @@ internal inline fun FutaberSettingsHost(
                 onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
                 onClose = { settingsOpen = false; parityB7b.settingsAtNg = false },
                 startAtNg = parityB7b.settingsAtNg,
-                watchWords = stateStore.observedWatchWords.collectAsState(emptyList<String>()).value,
-                boardWatchWordCount = stateStore.observedBoardWatchWords.collectAsState(emptyMap<String, List<String>>()).value.size,
-                onEditWatchWords = { edit -> launchStore("save watch words") { stateStore.updateWatchWords(edit) } },
+                watchWords = stateStore.observedWatchWords.collectAsStateWithLifecycle(emptyList<String>()).value,
+                boardWatchWordCount = stateStore.observedBoardWatchWords.collectAsStateWithLifecycle(emptyMap<String, List<String>>()).value.size,
+                onEditWatchWords = { edit -> launchStore("save watch words") { stateStore.updateWatchWords(edit).orThrow() } },
                 // C33: an NG thread typed by its address, kept as the catalog's long press keeps it.
                 ngThreadTarget = { input -> futaberNgThreadTarget(input, boards) },
                 onAddNgThread = { target -> registerNgThreadTarget(target) },

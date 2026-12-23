@@ -7,11 +7,12 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.cutText
-import com.valoser.futacha.shared.classic.TabReplyCount
-import com.valoser.futacha.shared.classic.ThreadSnapshotSave
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -179,7 +180,7 @@ internal fun ToshiakiReadAloudDialogHost(
     var speechSnapshot by opening.speechSnapshotState
     var speechThumbnails by readAloud.speechThumbnailsState
     fun pauseReadAloud(): Unit = pauseReadAloudFn()
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
+    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
     fun seekReadAloudCursor(index: Int, autoPlay: Boolean = readingAloud || readAloudJob?.isActive == true): Unit = seekReadAloudCursorFn(index, autoPlay)
     fun startReadAloud(startPostIndex: Int = if (readAloudCursor < 0) visibleReadAloudIndex() else readAloudCursor): Unit = startReadAloudFn(startPostIndex)
     fun stopReadAloudByUser(message: String? = null): Unit = stopReadAloudByUserFn(message)
@@ -227,6 +228,7 @@ internal fun ToshiakiThreadOtherMenuHost(
     onOpenCommonNg: (() -> Unit)?,
     onUndoClose: () -> Unit,
     openUrl: (String) -> Unit,
+    openInBrowser: com.valoser.futacha.shared.ui.BrowserOpener,
     otherMenuRouteRef: StateRef<ClassicOtherMenuRoute?>,
     otherMenuRouteState: MutableState<ClassicOtherMenuRoute?>,
     ownPostNos: Set<String>,
@@ -257,7 +259,7 @@ internal fun ToshiakiThreadOtherMenuHost(
     var otherMenuRoute by otherMenuRouteRef
     var readAloudCursor by readAloud.readAloudCursorState
     fun closeCurrentThread() = closeCurrentThreadFn()
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit) = launchThreadStoreSafelyFn(operation, userMessage, block)
+    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) = launchThreadStoreSafelyFn(operation, userMessage, block)
     fun saveCompatPage(mode: String) = saveCompatPageFn(mode)
     suspend fun scrollToNewRepliesOrBottom() = scrollToNewRepliesOrBottomFn()
     fun startReadAloud(startPostIndex: Int = if (readAloudCursor < 0) visibleReadAloudIndex() else readAloudCursor) = startReadAloudFn(startPostIndex)
@@ -275,6 +277,7 @@ internal fun ToshiakiThreadOtherMenuHost(
             canUndoClose = canUndoClose,
             clipboard = clipboard,
             openUrl = openUrl,
+            openInBrowser = openInBrowser,
             share = share,
             ownPostNos = ownPostNos,
             saidaneExtractThreshold = saidaneExtractThreshold,
@@ -324,7 +327,7 @@ internal fun ToshiakiThreadArchiveSearchHost(
     tab: ClassicTab,
 ) {
     var archiveSearchOpen by dialogs.archiveSearchOpenState
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
+    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
     if (archiveSearchOpen) {
         ToshiakiArchiveSearchDialog(
             httpClient = httpClient,
@@ -368,7 +371,7 @@ internal fun ToshiakiHeaderExtractionHost(
             onDismissRequest = { headerExtractionPost = null },
             title = { Text("抽出") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     kinds.forEach { kind ->
                         val label = when (kind) {
                             ClassicHeaderExtractionKind.QUOTE -> "引用したレスを抽出"
@@ -495,7 +498,7 @@ internal fun ToshiakiPostNgHost(
     tab: ClassicTab,
 ) {
     var ngPost by dialogs.ngPostState
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
+    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
     ngPost?.let { post ->
         ToshiakiPostNgDialog(
             post = post,
@@ -521,12 +524,34 @@ internal fun ToshiakiPostNgHost(
                             ) displayValue else ""
                         )
                     )
-                    if (added) outlivingWork.report("$displayValue\n登録しました")
+                    outlivingWork.report(if (added) "$displayValue\n登録しました" else "NGの登録に失敗しました")
                 }
                 ngPost = null
             }
         )
     }
+}
+
+/**
+ * A person's deletion of a post. Once the board took it, it is told as sent, whatever becomes of this device's own steps
+ * after that: a mark that could not be written was told as 「削除処理に失敗しました」, and the person sent it again.
+ */
+internal suspend fun runToshiakiPostDeletion(
+    imageOnly: Boolean,
+    send: suspend () -> Unit,
+    tell: (String) -> Unit,
+    markDeleted: suspend () -> Unit,
+    reload: () -> Unit,
+) {
+    runSuspendCatchingPreservingCancellation { send() }.onFailure { failure ->
+        tell(failure.toCompatUserMessage("削除できませんでした"))
+        return
+    }
+    tell(if (imageOnly) "画像削除を送信しました" else "削除を送信しました")
+    runSuspendCatchingPreservingCancellation { markDeleted() }
+        .onFailure { Logger.e("CompatibilityThread", "Deletion accepted, but the stored body was not marked", it) }
+    // The board's own answer shows the deletion, also when the mark failed.
+    reload()
 }
 
 @Composable
@@ -547,14 +572,14 @@ internal fun ToshiakiThreadDeleteDialogHost(
     var deletePassword by dialogs.deletePasswordState
     var deletePost by dialogs.deletePostState
     var snapshot by opening.snapshotState
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit) = launchThreadStoreSafelyFn(operation, userMessage, block)
+    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) = launchThreadStoreSafelyFn(operation, userMessage, block)
     suspend fun load(manual: Boolean, refreshOnActivation: Boolean = false, bypassCache: Boolean = false) = loadFn(manual, refreshOnActivation, bypassCache)
     deletePost?.let { post ->
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { deletePost = null },
             title = { Text("レス削除 No.${post.postNo}") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     TextField(
                         deletePassword,
                         { deletePassword = fieldEdit(deletePassword, it, TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH) },
@@ -575,28 +600,21 @@ internal fun ToshiakiThreadDeleteDialogHost(
                     launchThreadStoreSafely("post deletion", "削除処理に失敗しました") {
                         store.saveCompatPostDeleteKey(stateStore, deleteKeyBoardUrl, password)
                         if (repository == null) outlivingWork.report("通信機能を初期化できませんでした")
-                        else runSuspendCatchingPreservingCancellation {
-                            repository.deleteByUser(tab.originalUrl, tab.threadNo, post.postNo, password, imageOnly)
-                        }
-                            .onSuccess {
-                                val revised = snapshot?.let { current ->
-                                    applyCompatOwnDeletion(
-                                        snapshot = current,
-                                        postNo = post.postNo,
-                                        imageOnly = imageOnly,
-                                        revision = Clock.System.now().toEpochMilliseconds()
-                                    )
+                        else runToshiakiPostDeletion(
+                            imageOnly = imageOnly,
+                            send = { repository.deleteByUser(tab.originalUrl, tab.threadNo, post.postNo, password, imageOnly) },
+                            tell = outlivingWork::report,
+                            markDeleted = {
+                                // The mark goes on the body stored, in one step of the store: the screen's copy may be
+                                // older (it replaced the newer posts, saved with the clock's time as its revision). The
+                                // screen shows the stored body when it holds the post, else marks its own copy only.
+                                val stored = store.markOwnPostDeleted(tab.key, post.postNo, imageOnly)
+                                val shown = stored ?: snapshot?.let { current ->
+                                    applyCompatOwnDeletion(snapshot = current, postNo = post.postNo, imageOnly = imageOnly)
                                 }
-                                if (revised != null) {
-                                    snapshot = revised
-                                    // The deletion marks a post; the replies stay as they are.
-                                    when (store.saveThreadSnapshot(revised, TabReplyCount.Kept)) {
-                                        is ThreadSnapshotSave.Saved -> Unit
-                                        // A newer body is stored: the fresh load below shows the board's own.
-                                        is ThreadSnapshotSave.Stale -> Unit
-                                    }
-                                }
-                                outlivingWork.report(if (imageOnly) "画像削除を送信しました" else "削除を送信しました")
+                                if (shown != null) snapshot = shown
+                            },
+                            reload = {
                                 // The reference client follows the deletion request with a
                                 // fresh response replacement. Bypass the compatibility cache
                                 // so the local optimistic replacement is reconciled with the
@@ -605,8 +623,8 @@ internal fun ToshiakiThreadDeleteDialogHost(
                                     delay(500)
                                     load(manual = true, bypassCache = true)
                                 }
-                            }
-                            .onFailure { outlivingWork.report(it.toCompatUserMessage("削除できませんでした")) }
+                            },
+                        )
                     }
                 }) { Text("送信する") }
             },
@@ -624,13 +642,13 @@ internal fun ToshiakiMediaContextMenuHost(
     errorState: MutableState<String?>,
     fileSystem: FileSystem?,
     imageNgRegistrationState: MutableState<ClassicPostSnapshot?>,
-    longRunningScope: CoroutineScope,
+    longRunningScope: com.valoser.futacha.shared.ui.LastingWork,
     dialogs: ToshiakiThreadDialogState,
     mediaContextPostState: MutableState<ClassicPostSnapshot?>,
     mediaSaver: SingleMediaSaveService?,
     onSaveNotice: (String) -> Unit,
     searchUrlTargetFn: (ClassicPostSnapshot, ToshiakiImageSearchTarget) -> Unit,
-    openUrl: (String) -> Unit,
+    openInBrowser: com.valoser.futacha.shared.ui.BrowserOpener,
     preferences: Map<String, String>,
     scope: CoroutineScope,
     searchAscii2dFn: (ClassicPostSnapshot) -> Unit,
@@ -658,7 +676,7 @@ internal fun ToshiakiMediaContextMenuHost(
             saveCoroutineScope = longRunningScope,
             onSaveResult = onSaveNotice,
             clipboard = clipboard,
-            openUrl = openUrl,
+            openInBrowser = openInBrowser,
             share = share,
             searchGoogle = { post, mode -> searchGoogle(post, mode) },
             searchAscii2d = { searchAscii2d(it) },
@@ -686,7 +704,7 @@ internal fun ToshiakiImageNgRegistrationHost(
 ) {
     var error by opening.errorState
     var imageNgRegistration by dialogs.imageNgRegistrationState
-    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
+    fun launchThreadStoreSafely(operation: String, userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = launchThreadStoreSafelyFn(operation, userMessage, block)
     imageNgRegistration?.let { post ->
         val mediaUrl = resolveCompatViewerMediaUrl(post).orEmpty()
         ToshiakiImageNgRegistrationDialog(
@@ -702,7 +720,7 @@ internal fun ToshiakiImageNgRegistrationHost(
                 } else {
                     error = "NG画像登録中"
                     launchThreadStoreSafely("thread image pHash NG registration", "画像NGの保存に失敗しました") {
-                        fetchCompatImagePhash(client, mediaUrl)
+                        fetchCompatImagePhash(client, mediaUrl, fallbackImageUrl = post.thumbnailUrl)
                             .onSuccess { phash ->
                                 // Not saved (its board or tab went away meanwhile): thrown, so the screen says it failed instead of 「登録しました」.
                                 check(store.upsertNgRule(

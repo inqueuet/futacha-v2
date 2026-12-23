@@ -21,6 +21,21 @@ class ThreadHtmlParserCoreTest {
         assertFalse(outOfTime.quoteReferencesComplete)
     }
 
+    /** A page cut inside a reply is not the whole thread, whatever part of the reply came; a table that holds no reply may stay open. */
+    @Test fun aPageThatEndsInsideAReplyIsTruncated() = runBlocking {
+        fun reply(number: Int) = """<table border=0><tr><td class=rtd><span class="cno">No.$number</span><blockquote>body $number</blockquote></td></tr></table>"""
+        val head = """<div class="thre" data-res="900"><span class="cno">No.900</span><blockquote>op</blockquote></div>"""
+        val whole = head + reply(901) + reply(902)
+        assertFalse(ThreadHtmlParserCore.parseThread(whole).isTruncated)
+        assertFalse(ThreadHtmlParserCore.parseThread("$whole<table border=0><tr><td>menu").isTruncated)
+        val start = whole.indexOf("No.902")
+        for (cut in start until whole.length - "</table>".length step 3) {
+            val page = ThreadHtmlParserCore.parseThread(whole.take(cut))
+            assertTrue(page.isTruncated, "cut at ${whole.substring(start, cut)}")
+            assertTrue(page.posts.any { it.id == "901" }, "the replies before the cut stay")
+        }
+    }
+
     @Test fun wordsEndingInNoAreQuotedTextInsteadOfPostNumbers() = runBlocking {
         val html = """
             <div class="thre" data-res="1"><span class="cno">No.1</span><blockquote>casino2<br>piano 3</blockquote></div>

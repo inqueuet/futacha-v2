@@ -17,10 +17,6 @@ class PickerReadArchitectureTest {
 
     /** Callbacks that may start their own coroutine, and why. */
     private val allowed = mapOf(
-        // One import at a time: a second pick is refused while one is under way (pending/active), and a permit is
-        // checked before it is committed.
-        "ModelImportPicker.kt" to 1,
-        "DeviceVideoPicker.kt" to 1,
         // Each export is written into the document the person chose for it: two exports never write the same thing.
         "FutaberViewerPlatform.kt" to 1,
         // The notification permission's answer (no file read): the switch is saved only for the session that asked
@@ -159,13 +155,14 @@ class PickerReadArchitectureTest {
         // One at a time: the receiver starts nothing while its own work (the MHT import, the several-picture upload,
         // the backup) is under way, and a pick is refused meanwhile. ToshiakiSettingsScreen also has the font below.
         "FutachaMhtList.kt" to 1,
-        "FtutterPost.kt" to 1,
-        "ToshiakiPostScreen.kt" to 1,
         "ToshiakiSettingsScreen.kt" to 3,
         // The newest wins by its own control: the font change carries the number taken when the picker opened and is
         // made only while it is the newest (changeCompatCustomFont); the old-settings import cancels the earlier one.
         "FutaberCustomFont.kt" to 1,
         "FtutterApp.kt" to 1,
+        // Not a picker: the sort dialog's onSelected (a chosen order, no file read), whose store write runs on the
+        // catalog's lasting work.
+        "ToshiakiCatalogScreen.kt" to 1,
     )
 
     /**
@@ -228,10 +225,26 @@ class PickerReadArchitectureTest {
         assertEquals(0, launchesInPickerCallbacks(now).size)
     }
 
+    /** A receiver's launch on lasting work is seen as one of its own, as a scope's is. */
+    @Test fun theReceiverRuleSeesALaunchOnLastingWork() {
+        val code = """
+            val pick = rememberCompatFontPickerLauncher(onSelected = { selected, asked -> lastingWork.launch { save(selected, asked) } })
+            val folder = rememberDirectoryPickerLauncher(onDirectorySelected = { location -> lastingWork.async { record(location) }.await() })
+            val read = rememberFutaberPhotoPicker(onPicked = { image -> show(image) })
+        """.trimIndent()
+        assertEquals(listOf(1, 2), launchesInReceivers(code))
+        val callback = """
+            fun picker() {
+                val b = rememberExperienceProfileActivityResultLauncher(OpenDocument()) { uri, _ -> lastingWork.launch { read(uri) } }
+            }
+        """.trimIndent()
+        assertEquals(1, launchesInPickerCallbacks(callback).size)
+    }
+
     companion object {
         // Both launcher forms: the one with a purpose was missed at first and the rule saw no picker of it (2026-12-15).
         private val registration = Regex("""\b(?:rememberExperienceProfileActivityResultLauncher|rememberPurposeResultLauncher)\s*\(""")
-        private val launch = Regex("""\b\w*[sS]cope\.launch\b""")
+        private val launch = Regex("""\b\w*([sS]cope|[wW]ork)\.(launch|async)\b""")
         private val localFunction = Regex("""\bfun\s+(\w+)\s*\(""")
 
         /** One entry per `scope.launch` in a picker's result callback or in a local function it calls. */
@@ -250,7 +263,11 @@ class PickerReadArchitectureTest {
         }.toList()
 
         private val receiver = Regex("""\b(onImageSelected|onImagesSelected|onDirectorySelected|onPicked|onSelected)\s*=\s*\{""")
-        private val anyLaunch = Regex("""\b\w*[sS]cope\.launch\w*\b|\blaunch(Settings\w*|Screen\w*|Compat\w*)\b""")
+        // A launch on lasting work is a coroutine of its own too (until 2026-12-22 only a scope's was seen, so a receiver
+        // moved onto lasting work dropped out of the table below unseen).
+        private val anyLaunch = Regex(
+            """\b\w*([sS]cope|[wW]ork)\.(launch\w*|async)\b|\blaunch(Settings\w*|Screen\w*|Compat\w*|Store\w*|Lasting\w*)\b"""
+        )
 
         /** The line of each launch in a lambda handed to a picker as its receiver. */
         fun launchesInReceivers(code: String): List<Int> = receiver.findAll(code).flatMap { match ->

@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.board.thread
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.network.boardAddressKey
 import com.valoser.futacha.shared.service.toThreadPageWithFiles
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.repository.IMPORTED_HISTORY_DIRECTORY
@@ -11,7 +12,6 @@ import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.ui.board.fileSystem
-import com.valoser.futacha.shared.ui.board.normalizeBoardUrlForOfflineLookup
 
 internal fun buildOfflineBoardIdCandidates(
     boardId: String,
@@ -42,19 +42,23 @@ internal fun buildExpectedOfflineBoardKeys(
     initialHistoryBoardUrl: String?
 ): Set<String> {
     return buildSet {
-        normalizeBoardUrlForOfflineLookup(effectiveBoardUrl)?.let(::add)
-        normalizeBoardUrlForOfflineLookup(boardUrl)?.let(::add)
-        normalizeBoardUrlForOfflineLookup(initialHistoryBoardUrl)?.let(::add)
+        boardAddressKey(effectiveBoardUrl)?.let(::add)
+        boardAddressKey(boardUrl)?.let(::add)
+        initialHistoryBoardUrl?.let(::boardAddressKey)?.let(::add)
     }
 }
 
+/**
+ * Whether a copy found is of the thread's board. Its own address decides, also for one found by the board's id: an id is
+ * given out again after its board is deleted, and another board's copy of the same number was shown as this thread. Only
+ * a copy without an address is taken by the id it was found with.
+ */
 internal fun shouldUseOfflineMetadataCandidate(
     candidateBoardId: String?,
     metadata: SavedThreadMetadata,
     expectedBoardKeys: Set<String>
-): Boolean {
-    return candidateBoardId != null || metadata.matchesBoardForOfflineFallback(expectedBoardKeys)
-}
+): Boolean =
+    if (metadata.boardUrl.isBlank()) candidateBoardId != null else metadata.matchesBoardForOfflineFallback(expectedBoardKeys)
 
 internal data class OfflineThreadLookupContext(
     val boardIdCandidates: List<String?>,
@@ -251,7 +255,7 @@ internal suspend fun loadOfflineThreadPageCandidate(
 
 internal fun SavedThreadMetadata.matchesBoardForOfflineFallback(expectedBoardKeys: Set<String>): Boolean {
     if (expectedBoardKeys.isEmpty()) return true
-    val metadataBoardKey = normalizeBoardUrlForOfflineLookup(boardUrl) ?: return false
+    val metadataBoardKey = boardAddressKey(boardUrl) ?: return false
     return metadataBoardKey in expectedBoardKeys
 }
 

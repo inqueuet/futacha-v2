@@ -106,7 +106,7 @@ class HiddenTextShownTest {
 
     /** The unmerged tree, as TalkBack reads it: no node says the hidden text, until its action reveals it. */
     @Test fun noNodeSaysTheHiddenTextUntilItIsRevealed() {
-        compose.setContent { ThreadMessageText(html, isDeleted = false, quoteReferences = emptyList(), onQuoteClick = {}, onUrlClick = {}) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { ThreadMessageText(html, isDeleted = false, quoteReferences = emptyList(), onQuoteClick = {}, onUrlClick = {}) }}
         compose.waitForIdle()
         val nodes = compose.onRoot(useUnmergedTree = true).fetchSemanticsNode().all()
         assertTrue(nodes.none { secret in it.says() }, nodes.joinToString { it.says() })

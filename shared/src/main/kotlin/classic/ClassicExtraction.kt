@@ -46,6 +46,16 @@ data class ClassicThreadNgRuleIndex(
         get() = bodyAndHeaderRegexes.isNotEmpty() || bodyRegexes.isNotEmpty() || headerRegexes.isNotEmpty()
 }
 
+private val CLASSIC_HEADER_POST_NO_REGEX = Regex("no\\.([0-9]+)")
+
+/**
+ * The posts a header rule names by number. としあき(仮)'s NG登録 offers 「No.123」 among a post's header lines and stores it as a
+ * header word, but the number is no part of the header text the words are looked for in: such a rule hid nothing. The
+ * whole word has to be the number, so 「No.12」 never hides No.123.
+ */
+private fun classicHeaderPostNos(headerWords: List<String>): Set<String> =
+    headerWords.mapNotNullTo(HashSet()) { CLASSIC_HEADER_POST_NO_REGEX.matchEntire(it)?.groupValues?.get(1) }
+
 fun buildCompatThreadNgRuleIndex(
     rules: List<ClassicNgRule>,
     scopeKey: String,
@@ -67,14 +77,15 @@ fun buildCompatThreadNgRuleIndex(
         .filter(String::isNotBlank)
         .distinct()
         .toList()
+    val headerWords = normalizedValues(ClassicNgKind.THREAD_REFUSE)
     return ClassicThreadNgRuleIndex(
         postNos = scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_POST_NO }
-            .map(ClassicNgRule::normalizedValue).toSet(),
+            .map(ClassicNgRule::normalizedValue).toSet() + classicHeaderPostNos(headerWords),
         posterIds = scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_POSTER_ID }
             .mapNotNull { parseCompatPosterIdentity(it.normalizedValue)?.display }.toSet(),
         bodyAndHeaderWords = normalizedValues(ClassicNgKind.THREAD_WORD),
         bodyWords = normalizedValues(ClassicNgKind.THREAD_IGNORE),
-        headerWords = normalizedValues(ClassicNgKind.THREAD_REFUSE),
+        headerWords = headerWords,
         imageUrls = scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_IMAGE }
             .map(ClassicNgRule::normalizedValue).toSet(),
         imagePhashes = scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH }
@@ -87,10 +98,10 @@ fun buildCompatThreadNgRuleIndex(
 
 fun ClassicPostSnapshot.matchesCompatThreadNg(
     index: ClassicThreadNgRuleIndex,
-    imagePhash: String? = null,
+    imagePhashes: List<String> = emptyList(),
     imagePhashThreshold: Int = ClassicImagePhash.DEFAULT_THRESHOLD
 ): Boolean {
-    if (matchesCompatThreadNgWithoutText(index, imagePhash, imagePhashThreshold)) return true
+    if (matchesCompatThreadNgWithoutText(index, imagePhashes, imagePhashThreshold)) return true
     if (!index.hasTextWords()) return false
 
     val rawText = postBodyHtmlFor(messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText()
@@ -101,17 +112,17 @@ fun ClassicPostSnapshot.matchesCompatThreadNg(
 /** Post number, poster ID, image URL and image hash rules: everything but the word rules. */
 private fun ClassicPostSnapshot.matchesCompatThreadNgWithoutText(
     index: ClassicThreadNgRuleIndex,
-    imagePhash: String?,
+    /** The hash of each of the post's pictures that has one. */
+    imagePhashes: List<String>,
     imagePhashThreshold: Int
 ): Boolean {
     if (postNo in index.postNos) return true
     if (classicPosterIdentity(this)?.display in index.posterIds) return true
-    if (imageUrl in index.imageUrls || thumbnailUrl in index.imageUrls) return true
-    if (imagePhash != null && index.imagePhashes.any {
-            ClassicImagePhash.isSimilar(imagePhash, it, imagePhashThreshold)
-        }
-    ) return true
-    return false
+    if (index.imageUrls.isNotEmpty() && (imageUrl in index.imageUrls || thumbnailUrl in index.imageUrls ||
+            // The 2nd and 3rd pictures hide their post as the first does.
+            attachments.any { it.url in index.imageUrls || it.thumbnailUrl in index.imageUrls })) return true
+    return imagePhashes.isNotEmpty() && index.imagePhashes.isNotEmpty() &&
+        SimilarPictures.of(index.imagePhashes, imagePhashThreshold).let { similar -> imagePhashes.any(similar::matches) }
 }
 
 private fun ClassicThreadNgRuleIndex.hasTextWords(): Boolean =
@@ -141,10 +152,10 @@ private inline fun classicThreadNgTextMatches(
     if (index.bodyAndHeaderWords.any { plainText.contains(it) || header.contains(it) }) return true
     if (!index.hasRegexWords()) return false
     val raw = rawText()
-    if (index.bodyRegexes.any { it.matches(raw) }) return true
+    if (index.bodyRegexes.any { it.takes(raw) }) return true
     val rawHeader = rawHeaderFields()
-    if (index.headerRegexes.any { regex -> rawHeader.any(regex::matches) }) return true
-    return index.bodyAndHeaderRegexes.any { regex -> regex.matches(raw) || rawHeader.any(regex::matches) }
+    if (index.headerRegexes.any { regex -> rawHeader.any(regex::takes) }) return true
+    return index.bodyAndHeaderRegexes.any { regex -> regex.takes(raw) || rawHeader.any(regex::takes) }
 }
 
 /**
@@ -207,7 +218,7 @@ fun filterCompatThreadPostsCached(
     index: ClassicThreadNgRuleIndex,
     aiHiddenPostNos: Set<String> = emptySet(),
     previous: ClassicThreadNgFilterCache? = null,
-    imagePhashes: Map<String, String> = emptyMap(),
+    imagePhashes: Map<String, List<String>> = emptyMap(),
     imagePhashThreshold: Int = ClassicImagePhash.DEFAULT_THRESHOLD
 ): ClassicThreadNgFilterResult {
     if (!ngEnabled) return ClassicThreadNgFilterResult(posts, previous)
@@ -216,7 +227,7 @@ fun filterCompatThreadPostsCached(
     val entries = HashMap<String, ClassicThreadNgTextEntry>()
     val visible = posts.filter { post ->
         if (post.postNo in aiHiddenPostNos) return@filter false
-        if (post.matchesCompatThreadNgWithoutText(index, imagePhashes[post.postNo], imagePhashThreshold)) {
+        if (post.matchesCompatThreadNgWithoutText(index, imagePhashes[post.postNo].orEmpty(), imagePhashThreshold)) {
             return@filter false
         }
         if (!hasWords) return@filter true
@@ -250,7 +261,7 @@ fun ClassicPostSnapshot.matchesCompatThreadNg(
 ): Boolean {
     return matchesCompatThreadNg(
         index = buildCompatThreadNgRuleIndex(rules, scopeKey, boardKey),
-        imagePhash = imagePhash,
+        imagePhashes = listOfNotNull(imagePhash),
         imagePhashThreshold = imagePhashThreshold
     )
 }
@@ -261,11 +272,11 @@ fun filterCompatThreadPosts(
     ngEnabled: Boolean,
     index: ClassicThreadNgRuleIndex,
     aiHiddenPostNos: Set<String> = emptySet(),
-    imagePhashes: Map<String, String> = emptyMap(),
+    imagePhashes: Map<String, List<String>> = emptyMap(),
     imagePhashThreshold: Int = ClassicImagePhash.DEFAULT_THRESHOLD
 ): List<ClassicPostSnapshot> = if (!ngEnabled) posts else posts.filter { post ->
     post.postNo !in aiHiddenPostNos && !post.matchesCompatThreadNg(
-        index, imagePhash = imagePhashes[post.postNo], imagePhashThreshold = imagePhashThreshold
+        index, imagePhashes = imagePhashes[post.postNo].orEmpty(), imagePhashThreshold = imagePhashThreshold
     )
 }
 

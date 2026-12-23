@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
+import com.valoser.futacha.shared.util.WorkQueue
+import com.valoser.futacha.shared.util.inTurn
 import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.classic.CLASSIC_CLOSED_BATCH_MAX
 import com.valoser.futacha.shared.classic.CLASSIC_TAB_VIEW_SHOWN_ONLY
@@ -69,15 +72,21 @@ internal interface FtutterTabWriter {
      * Adds [url]'s tab (the shared one when it has a place, else the old row) and puts it first in this mode's order unless
      * it is a tab already. [seed] fills what the history cannot say yet: the tab is written before a first opening's row.
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun open(url: String, seed: FtutterTabSeed? = null)
     /** This mode's order after a drag: [shown] (every tab shown, in order) first, the tabs not shown after them. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun move(shown: List<String>)
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun close(urls: List<String>)
-    /** False when the ★ was refused (the cap); the reason has been told. */
+    /** False when the ★ was refused (the cap) or not written; the reason has been told. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun protect(url: String, on: Boolean): Boolean
-    /** Brings back the newest closed tab this mode may bring back, or null. */
-    suspend fun restore(): FtutterRestoredTab?
+    /** Brings back the newest closed tab this mode may bring back. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun restore(): FtutterTabRestore
     /** [url]'s page was read: [page] fills what its tab could not say when it was added (audit round 6: a link has no title). */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun pageRead(url: String, page: FtutterTabSeed) {}
     /** The closed threads with no shared place this session can still bring back (they are not in the shared record). */
     val legacyClosedCount: Int get() = 0
@@ -103,20 +112,62 @@ internal fun ftutterTabSeedFromPage(storedTitle: String, posts: List<Post>): Ftu
         FtutterTabSeed(ftutterThreadTitle(storedTitle, first), first.thumbnailUrl.orEmpty(), (posts.size - 1).coerceAtLeast(0))
     }
 
-/** A tab brought back: [tab] is the shared tab (null for a thread only in this mode's old rows). */
-internal data class FtutterRestoredTab(val url: String, val tab: ClassicTab?)
+/** What bringing a closed tab back came to. */
+internal sealed interface FtutterTabRestore {
+    /** [tab] is the shared tab (null for a thread only in this mode's old rows). */
+    data class Back(val url: String, val tab: ClassicTab?) : FtutterTabRestore
+    /** No closed tab is left to bring back. */
+    data object Nothing : FtutterTabRestore
+    /** The write was not taken (told by the write): the tab is still closed and can be brought back again. */
+    data object NotSaved : FtutterTabRestore
+}
+
+/** The writes of this mode's tabs waiting and running together; one more is refused and told as a failure. */
+private const val FTUTTER_TAB_WRITES_MAX = 256
+
+/**
+ * The one queue of this mode's tab writes (as long as the app, as the tabs are): the tab bar's changes and an import's
+ * tabs, one at a time in the order asked (CLAUDE.md, asynchronous 2). FtutterTabWritesArchitectureTest keeps every
+ * write of the tabs in this file on it.
+ */
+internal val ftutterTabWrites = WorkQueue("ftutter-tabs", FTUTTER_TAB_WRITES_MAX)
 
 /** [FtutterTabWriter] on the shared store; without one (previews) every tab stays in the old rows. */
 internal class FtutterStoreTabWriter(
     private val store: ClassicStore?,
     private val boards: () -> List<BoardSummary>,
     private val history: () -> List<ThreadHistoryEntry>,
-    /** Edits one of this mode's old rows (a URL list) as one change. */
-    private val editRow: (String, (List<String>) -> List<String>) -> Unit,
+    /**
+     * Edits one of this mode's old rows (a URL list) as one change and answers what the write came to; one not taken is
+     * told there. The change only computes the row: what this writer remembers is set once the answer says it is stored.
+     */
+    private val editRow: suspend (String, (List<String>) -> List<String>) -> FtutterStoredWrite,
     private val notice: (String) -> Unit,
     private val now: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() }
 ) : FtutterTabWriter {
     private val profile = FTUTTER_TAB_PROFILE
+
+    /** True once the row holds the change (also when it already did). */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun rowHolds(key: String, change: (List<String>) -> List<String>): Boolean = when (editRow(key, change)) {
+        FtutterStoredWrite.Written, FtutterStoredWrite.Unchanged -> true
+        FtutterStoredWrite.Refused, FtutterStoredWrite.Failed -> false
+    }
+
+    // Every change runs in its turn on the one queue of this mode's tab writes: each reads the tabs and writes them
+    // again, so two run side by side lost one (a close while an open was on its way left the tab open).
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    override suspend fun open(url: String, seed: FtutterTabSeed?) = ftutterTabWrites.inTurn { openInTurn(url, seed) }
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    override suspend fun pageRead(url: String, page: FtutterTabSeed) = ftutterTabWrites.inTurn { pageReadInTurn(url, page) }
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    override suspend fun move(shown: List<String>) = ftutterTabWrites.inTurn { moveInTurn(shown) }
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    override suspend fun close(urls: List<String>) = ftutterTabWrites.inTurn { closeInTurn(urls) }
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    override suspend fun protect(url: String, on: Boolean): Boolean = ftutterTabWrites.inTurn { protectInTurn(url, on) }
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    override suspend fun restore(): FtutterTabRestore = ftutterTabWrites.inTurn { restoreInTurn() }
 
     private suspend fun order(store: ClassicStore): Pair<List<ClassicTab>, List<String>> {
         val tabs = store.tabs.first()
@@ -127,6 +178,7 @@ internal class FtutterStoreTabWriter(
      * Every tab shown gets a mark, for its place. Only a tab this mode opened itself ([openedKey]) is dated: the trim's
      * first group is "only ふたったー風 opened it", and a tab another mode opened is merely shown here (audit L2).
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     private suspend fun writeOrder(store: ClassicStore, tabs: List<ClassicTab>, urls: List<String>, openedKey: String? = null) {
         val byUrl = tabs.associateBy { it.canonicalUrl }
         val stamp = now()
@@ -138,12 +190,13 @@ internal class FtutterStoreTabWriter(
         })
     }
 
-    override suspend fun open(url: String, seed: FtutterTabSeed?) {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun openInTurn(url: String, seed: FtutterTabSeed?) {
         val store = store
         val boards = boards()
         val tab = store?.let { ftutterSharedTabsPlan(listOf(url), boards, history(), now()).tabs.firstOrNull() }?.withFtutterSeed(seed)
         if (store == null || tab == null) {
-            editRow(FtutterKeys.TABS) { ftutterPushTab(it, url) }
+            val _ = rowHolds(FtutterKeys.TABS) { ftutterPushTab(it, url) }
             return
         }
         if (store.boards.first().none { it.key == tab.boardKey }) {
@@ -151,7 +204,7 @@ internal class FtutterStoreTabWriter(
         }
         val isNew = store.tabs.first().none { it.key == tab.key }
         if (!store.openSharedTab(tab, profile = null)) {
-            editRow(FtutterKeys.TABS) { ftutterPushTab(it, url) }
+            val _ = rowHolds(FtutterKeys.TABS) { ftutterPushTab(it, url) }
             return
         }
         // The new tab is the newest without this mode's mark, so it is first; a known tab keeps its place. The whole
@@ -165,6 +218,7 @@ internal class FtutterStoreTabWriter(
     /** The last page read; set before its tab is looked for, so either [pageRead] or the end of [open] fills the tab. */
     private var lastPageRead: Pair<String, FtutterTabSeed>? = null
 
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     private suspend fun fillFromPage(store: ClassicStore, url: String, page: FtutterTabSeed) {
         // The key as [open] makes it: the screen's address and the tab's canonical one can be written differently.
         val key = ftutterSharedTabsPlan(listOf(url), boards(), history(), now()).tabs.firstOrNull()?.key ?: return
@@ -174,12 +228,14 @@ internal class FtutterStoreTabWriter(
         }
     }
 
-    override suspend fun pageRead(url: String, page: FtutterTabSeed) {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun pageReadInTurn(url: String, page: FtutterTabSeed) {
         lastPageRead = url to page
         store?.let { fillFromPage(it, url, page) }
     }
 
-    override suspend fun move(shown: List<String>) {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun moveInTurn(shown: List<String>) {
         val store = store
         val current = if (store != null) order(store) else null
         val sharedSet = current?.second.orEmpty().toHashSet()
@@ -192,9 +248,9 @@ internal class FtutterStoreTabWriter(
         val legacy = shown.filter { it !in sharedSet }
         if (legacy.size > 1) {
             val legacySet = legacy.toHashSet()
-            editRow(FtutterKeys.TABS) { row ->
+            val _ = rowHolds(FtutterKeys.TABS) { row ->
                 val inRow = legacy.filter { it in row }
-                if (inRow.size < 2) return@editRow row
+                if (inRow.size < 2) return@rowHolds row
                 val next = inRow.iterator()
                 val inRowSet = inRow.toHashSet()
                 row.map { if (it in legacySet && it in inRowSet) next.next() else it }
@@ -202,44 +258,45 @@ internal class FtutterStoreTabWriter(
         }
     }
 
-    override suspend fun close(urls: List<String>) {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun closeInTurn(urls: List<String>) {
         if (urls.isEmpty()) return
         val store = store
         val tabs = store?.tabs?.first().orEmpty()
         val shared = tabs.filter { it.canonicalUrl in urls }
-        if (store != null && shared.isNotEmpty()) {
-            store.closeTabs(shared.mapTo(HashSet()) { it.key }, now(), closedBy = ExperienceProfile.FTUTTER.persistedValue)
-        }
         // The rest are only in the old rows; taking them out there closes no shared tab.
         val sharedUrls = shared.mapTo(HashSet()) { it.canonicalUrl }
-        // A shared tab's URL also leaves the old rows if it is there (a thread whose board was added after the migration),
-        // so it does not come back from them once the shared tab is gone (audit L1).
-        if (sharedUrls.isNotEmpty()) {
-            editRow(FtutterKeys.TABS) { row -> if (row.none { it in sharedUrls }) row else row.filter { it !in sharedUrls } }
-            editRow(FtutterKeys.PROTECTED) { row -> if (row.none { it in sharedUrls }) row else row.filter { it !in sharedUrls } }
+        // A shared tab's URL leaves the old row first if it is there (a thread whose board was added after the migration):
+        // left there, the tab came back from it once the shared one was closed (audit L1). When the row does not take the
+        // change (told there) nothing is closed; when the close below fails, the shared tab is still open.
+        if (sharedUrls.isNotEmpty() &&
+            !rowHolds(FtutterKeys.TABS) { row -> if (row.none { it in sharedUrls }) row else row.filter { it !in sharedUrls } }) return
+        if (store != null && shared.isNotEmpty()) {
+            store.closeTabs(shared.mapTo(HashSet()) { it.key }, now(), closedBy = ExperienceProfile.FTUTTER.persistedValue)
+            val _ = rowHolds(FtutterKeys.PROTECTED) { row -> if (row.none { it in sharedUrls }) row else row.filter { it !in sharedUrls } }
         }
-        if (shared.isNotEmpty()) lastSharedClose = now()
         val rest = urls.filter { it !in sharedUrls }.toSet()
         if (rest.isNotEmpty()) {
             val stamp = now()
-            editRow(FtutterKeys.TABS) { row ->
-                // The edit may run again (a store that retries); the same close is recorded once.
-                row.forEachIndexed { index, url ->
-                    if (url in rest && legacyClosed.none { it.url == url && it.closedAt == stamp }) legacyClosed.addLast(FtutterLegacyClosed(url, index, stamp))
-                }
-                while (legacyClosed.size > CLASSIC_CLOSED_BATCH_MAX) legacyClosed.removeFirst()
+            var taken = emptyList<FtutterLegacyClosed>()
+            val closed = rowHolds(FtutterKeys.TABS) { row ->
+                taken = row.mapIndexedNotNull { index, url -> if (url in rest) FtutterLegacyClosed(url, index, stamp) else null }
                 row - rest
             }
-            editRow(FtutterKeys.PROTECTED) { it - rest }
+            // Not written: the tabs are still open, so there is nothing to bring back and their protection stays.
+            if (!closed) return
+            legacyClosed.addAll(taken)
+            while (legacyClosed.size > CLASSIC_CLOSED_BATCH_MAX) legacyClosed.removeFirst()
+            val _ = rowHolds(FtutterKeys.PROTECTED) { it - rest } // a failure is told by the edit
         }
     }
 
-    override suspend fun protect(url: String, on: Boolean): Boolean {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun protectInTurn(url: String, on: Boolean): Boolean {
         val store = store
         val tab = store?.tabs?.first()?.firstOrNull { it.canonicalUrl == url }
         if (store == null || tab == null) {
-            editRow(FtutterKeys.PROTECTED) { if (on) (it + url).distinct() else it - url }
-            return true
+            return rowHolds(FtutterKeys.PROTECTED) { if (on) (it + url).distinct() else it - url }
         }
         if (on && !tab.favorite) {
             val cap = ftutterStarCap(classicSharedTabLimit(store.preferences.first()))
@@ -253,59 +310,95 @@ internal class FtutterStoreTabWriter(
             TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
         }
         // A protection not taken in yet is in the old row too.
-        if (!on) editRow(FtutterKeys.PROTECTED) { it - url }
-        return true
+        return on || rowHolds(FtutterKeys.PROTECTED) { it - url }
     }
 
-    override suspend fun restore(): FtutterRestoredTab? {
-        val legacy = legacyClosed.lastOrNull()
-        if (legacy != null && legacy.closedAt > lastSharedClose) return restoreLegacy()
-        val tab = store?.popClosedTabBatch(profile, now())?.tabs?.firstOrNull()?.tab
-        return tab?.let { FtutterRestoredTab(it.canonicalUrl, it) } ?: restoreLegacy()
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun restoreInTurn(): FtutterTabRestore {
+        // The newest of the two records, by when each still there was closed: one brought back no longer counts.
+        val legacySince = legacyClosed.lastOrNull()?.closedAt ?: Long.MIN_VALUE
+        val tab = store?.popClosedTabBatch(profile, now(), closedSinceEpochMillis = legacySince)?.tabs?.firstOrNull()?.tab
+        return tab?.let { FtutterTabRestore.Back(it.canonicalUrl, it) } ?: restoreLegacy()
     }
 
-    private fun restoreLegacy(): FtutterRestoredTab? {
-        val closed = legacyClosed.removeLastOrNull() ?: return null
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun restoreLegacy(): FtutterTabRestore {
+        val closed = legacyClosed.lastOrNull() ?: return FtutterTabRestore.Nothing
         // Back at its place in the old row; the protection does not come back (the original).
-        editRow(FtutterKeys.TABS) { row -> if (closed.url in row) row else row.toMutableList().apply { add(minOf(closed.index, size), closed.url) } }
-        return FtutterRestoredTab(closed.url, null)
+        val back = rowHolds(FtutterKeys.TABS) { row -> if (closed.url in row) row else row.toMutableList().apply { add(minOf(closed.index, size), closed.url) } }
+        // Forgotten only once the row holds it: before, a failed write lost the tab from both.
+        if (!back) return FtutterTabRestore.NotSaved
+        val _ = legacyClosed.remove(closed)
+        return FtutterTabRestore.Back(closed.url, null)
     }
 
     /** Closed threads with no shared place: memory only, as the original's undo (they have no shared record). */
     private val legacyClosed = ArrayDeque<FtutterLegacyClosed>()
-    private var lastSharedClose = Long.MIN_VALUE
     override val legacyClosedCount: Int get() = legacyClosed.size
 }
 
 private data class FtutterLegacyClosed(val url: String, val index: Int, val closedAt: Long)
 
-/** The tab keys of a `.ftt` import that are not written as settings (plan B7a). */
-internal val FTUTTER_IMPORT_TAB_KEYS: Set<String> = setOf(FtutterKeys.TABS, FtutterKeys.PROTECTED, FtutterKeys.OPENING)
+/** What an import's tabs came to. [unstarred]: protections that could not get a ★; the others: rows the store did not take. */
+internal data class FtutterImportedTabsResult(val unstarred: Int, val tabsNotSaved: Int, val protectionsNotSaved: Int, val openingNotSaved: Boolean) {
+    val notice: String?
+        get() = listOfNotNull(
+            "タブ ${tabsNotSaved}件".takeIf { tabsNotSaved > 0 },
+            "タブの保護 ${protectionsNotSaved}件".takeIf { protectionsNotSaved > 0 },
+            "開いていたタブの選択".takeIf { openingNotSaved },
+        ).takeIf { it.isNotEmpty() }?.joinToString("、", postfix = "を保存できませんでした")
+}
 
 /**
  * A `.ftt` import's tabs (audit L1): the ones with a shared place go to the shared tabs as the migration does
- * ([ftutterAddLegacyTabs]); the rest are added to this mode's old rows. Returns how many protections could not get a ★.
+ * ([ftutterAddLegacyTabs]); the rest are added to this mode's old rows. [imported] is the file's own tabs only. The file's
+ * open tab is taken when this mode has none open: the person's own choice is not replaced. [editRow] answers what the
+ * write came to, and what was not written is told ([FtutterImportedTabsResult.notice]).
  */
 internal suspend fun ftutterImportTabs(
     store: ClassicStore?,
     boards: List<BoardSummary>,
     history: List<ThreadHistoryEntry>,
-    imported: Map<String, String>,
+    imported: FtutterImportedTabs,
+    historyLimit: Int?,
     nowEpochMillis: Long,
-    editRow: (String, (List<String>) -> List<String>) -> Unit
-): Int {
-    val urls = parseFtutterTabs(imported).urls
-    if (urls.isEmpty()) return 0
-    val protected = parseFtutterProtected(imported)
+    editRow: suspend (String, com.valoser.futacha.shared.classic.StoredEdit) -> FtutterStoredWrite
+): FtutterImportedTabsResult = ftutterTabWrites.inTurn { ftutterImportTabsInTurn(store, boards, history, imported, historyLimit, nowEpochMillis, editRow) }
+
+private suspend fun ftutterImportTabsInTurn(
+    store: ClassicStore?,
+    boards: List<BoardSummary>,
+    history: List<ThreadHistoryEntry>,
+    imported: FtutterImportedTabs,
+    historyLimit: Int?,
+    nowEpochMillis: Long,
+    editRow: suspend (String, com.valoser.futacha.shared.classic.StoredEdit) -> FtutterStoredWrite
+): FtutterImportedTabsResult {
+    if (imported.urls.isEmpty()) return FtutterImportedTabsResult(0, 0, 0, openingNotSaved = false)
+    suspend fun saved(key: String, edit: com.valoser.futacha.shared.classic.StoredEdit): Boolean = when (editRow(key, edit)) {
+        FtutterStoredWrite.Written, FtutterStoredWrite.Unchanged -> true
+        FtutterStoredWrite.Refused, FtutterStoredWrite.Failed -> false
+    }
+    suspend fun addRows(key: String, rows: List<String>): Boolean = saved(key) { stored ->
+        val read = com.valoser.futacha.shared.classic.ftutter.readFtutterList(stored)
+        com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList((read.items + rows).distinct()))
+    }
     val result = store?.let {
-        ftutterAddLegacyTabs(it, boards, history, urls, protected, nowEpochMillis,
-            imported[FtutterKeys.HISTORY_LIMIT]?.let { ftutterHistoryLimit(imported) })
+        ftutterAddLegacyTabs(it, boards, history, imported.urls, imported.protected, nowEpochMillis, historyLimit)
     }
     val added = result?.added.orEmpty().toHashSet()
-    val rest = urls.filter { it !in added }
-    if (rest.isNotEmpty()) {
-        editRow(FtutterKeys.TABS) { (it + rest).distinct() }
-        rest.filter { it in protected }.takeIf { it.isNotEmpty() }?.let { kept -> editRow(FtutterKeys.PROTECTED) { (it + kept).distinct() } }
+    val rest = imported.urls.filter { it !in added }
+    val restSaved = rest.isEmpty() || addRows(FtutterKeys.TABS, rest)
+    val protections = if (restSaved) rest.filter { it in imported.protected } else emptyList()
+    val protectionsSaved = protections.isEmpty() || addRows(FtutterKeys.PROTECTED, protections)
+    val opening = imported.opening?.takeIf { it in added || restSaved }
+    val openingSaved = opening == null || saved(FtutterKeys.OPENING) { stored ->
+        if (stored.isNullOrBlank()) com.valoser.futacha.shared.classic.StoredRewrite.replacing(opening) else null
     }
-    return result?.unstarred ?: 0
+    return FtutterImportedTabsResult(
+        unstarred = result?.unstarred ?: 0,
+        tabsNotSaved = if (restSaved) 0 else rest.size,
+        protectionsNotSaved = if (protectionsSaved) 0 else protections.size,
+        openingNotSaved = !openingSaved,
+    )
 }

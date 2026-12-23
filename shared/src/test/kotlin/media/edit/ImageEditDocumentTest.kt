@@ -106,4 +106,74 @@ class ImageEditDocumentTest {
         assertContentEquals(byteArrayOf(7), fs.readBytes(target, "edited_images/edited-123-abc.jpg").getOrThrow())
         assertEquals(listOf("edited-123-abc.jpg"), fs.listFiles(target, "edited_images").map { it.substringAfterLast('/') })
     }
+
+    /** Two presses before the next frame: each region has its own id, and a full document takes no more. */
+    @Test fun regionsAddedWithNoFrameBetweenHaveTheirOwnIds() {
+        val history = ImageEditHistory()
+        val ids = (1..20).map { history.addRegion() }
+        assertEquals((1..16).toList() + List(4) { null }, ids)
+        assertEquals(16, history.document.value.regions.size)
+    }
+
+    private fun at(x: Float) = EditPoint(x, .5f)
+    private fun ImageEditHistory.draw(vararg xs: Float) {
+        val drag = beginGesture()
+        beginStroke(drag, at(xs[0]), .08f, false)
+        xs.drop(1).forEach { extendStroke(drag, at(it)) }
+        commit()
+    }
+
+    /** An undo (or whatever ends a drag) with another finger: the drag going on touches no finished stroke. */
+    @Test fun aDragEndedByAnotherFingerChangesNothingMore() {
+        val endings = mapOf<String, (ImageEditHistory) -> Unit>("undo" to { it.undo() }, "redo" to { it.undo(); it.redo() },
+            "cancel" to { it.cancelGesture() }, "review" to { val _ = it.review(it.document.value.pixels) })
+        for ((name, end) in endings) {
+            val history = ImageEditHistory()
+            history.draw(.1f, .2f); history.draw(.3f, .4f)
+            val drag = history.beginGesture()
+            history.beginStroke(drag, at(.5f), .08f, false)
+            end(history)
+            val after = history.document.value
+            history.extendStroke(drag, at(.9f))
+            history.beginStroke(drag, at(.9f), .08f, false)
+            assertFalse(history.isOpen(drag), name)
+            assertEquals(after, history.document.value, name)
+        }
+    }
+
+    /** A stroke as long as the limit is what one built at once would be, and one more point is refused. */
+    @Test fun aLongStrokeIsWholeAndEndsAtTheLimit() {
+        val history = ImageEditHistory()
+        val drag = history.beginGesture()
+        val points = List(32_768) { EditPoint((it % 1000) / 1000f, .5f) }
+        history.beginStroke(drag, points[0], .08f, false)
+        val early = history.document.value.strokes.single().points
+        for (i in 1 until points.size) history.extendStroke(drag, points[i])
+        assertEquals(1, early.size, "a state handed out before stays as it was")
+        assertFailsWith<IllegalArgumentException> { history.extendStroke(drag, at(.1f)) }
+        history.commit()
+        assertEquals(ImageEditDocument(strokes = listOf(EditStroke(points, .08f, false))), history.document.value)
+        history.undo()
+        assertEquals(emptyList(), history.document.value.strokes)
+        history.redo()
+        assertEquals(points, history.document.value.strokes.single().points)
+    }
+
+    /** What one point allocates does not grow with the stroke (each one copied all before it). */
+    @Test fun aPointCostsTheSameHoweverLongTheStroke() {
+        val threads = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val history = ImageEditHistory()
+        val drag = history.beginGesture()
+        history.beginStroke(drag, at(.1f), .08f, false)
+        fun allocated(count: Int): Long {
+            val before = threads.getThreadAllocatedBytes(Thread.currentThread().id)
+            repeat(count) { history.extendStroke(drag, at(.2f)) }
+            return threads.getThreadAllocatedBytes(Thread.currentThread().id) - before
+        }
+        val _ = allocated(1_000)
+        val short = allocated(1_000)
+        val _ = allocated(27_000)
+        val long = allocated(1_000)
+        assertTrue(long < short * 3, "$short bytes for 1000 points at first, $long after 29000")
+    }
 }

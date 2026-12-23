@@ -1,4 +1,5 @@
 package com.valoser.futacha.shared.ui.futaber
+import com.valoser.futacha.shared.ui.board.thread.PageAdoption
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +23,9 @@ internal class FutaberThreadLoadState {
     var archiveNotice by archiveNoticeState
     val offlineCopyNoticeState = mutableStateOf<String?>(null)
     var offlineCopyNotice by offlineCopyNoticeState
+
+    /** Which load's answer may be put in the states above ([FutaberThreadPages]). */
+    val adoption = PageAdoption()
 }
 
 /** The menus, sheets and dialogs open over the thread shown, and what they were opened for. A new one for each thread, like the `remember(board.id, ref.threadId)` states it replaced. */
@@ -84,8 +88,8 @@ internal class FutaberThreadViewState {
     var pendingScrollOrdinal by pendingScrollOrdinalState
     val smallImagesState = mutableStateOf(false)
     var smallImages by smallImagesState
-    val phashHiddenState = mutableStateOf(emptySet<String>())
-    var phashHidden by phashHiddenState
+    /** The posts whose picture looks like a registered NG image. */
+    val pictureNg = FutaberPictureNg()
     val ngSnapshotState = mutableStateOf<FutaberNgSnapshot?>(null)
     var ngSnapshot by ngSnapshotState
     val restoredState = mutableStateOf(false)

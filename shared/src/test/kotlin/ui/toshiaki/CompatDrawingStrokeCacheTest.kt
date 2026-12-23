@@ -161,4 +161,35 @@ class CompatDrawingStrokeCacheTest {
         val allowed = if (System.getProperty("os.name").orEmpty().startsWith("Linux")) 4 else 3
         kotlin.test.assertTrue(maxDelta <= allowed, "max channel delta $maxDelta (allowed $allowed)")
     }
+
+    /** A frame draws only the points added since the last one, and the picture is the one a whole redraw gives. */
+    @Test
+    fun aGrowingStrokeIsDrawnPieceByPiece() {
+        val cache = ToshiakiActiveStrokeCache()
+        val points = List(200) { index -> (index * 0.5f + 5f) to (20f + index % 7) }
+        var last = IntArray(0)
+        for (count in 1..points.size) {
+            last = render { cache.draw(this, 1, stroke(Color.Red, *points.take(count).toTypedArray()), size) }
+        }
+        // The dot, the first line with it, then one piece a frame.
+        assertEquals(1 + 2 + (points.size - 2), cache.drawnPieces)
+        assertPixelsClose(render { drawCompatDrawingStroke(stroke(Color.Red, *points.toTypedArray())) }, last)
+        val next = stroke(Color.Blue, *points.reversed().toTypedArray())
+        val second = render { cache.draw(this, 2, next, size) }
+        assertPixelsClose(render { drawCompatDrawingStroke(next) }, second)
+    }
+
+    /** A whole redraw makes only the copies it keeps. */
+    @Test
+    fun aWholeRedrawMakesNoCopyItThrowsAway() {
+        val strokes = List(60) { stroke(Color.Black, 5f + it % 12 * 9.5f to 4f + it / 12 * 9.5f, 6f + it % 12 * 9.5f to 4f + it / 12 * 9.5f) } // apart: each edge is blended once
+        var bytes = 0L
+        render { bytes = size.width.toLong() * size.height.toLong() * 4 }
+        val cache = ToshiakiDrawingStrokeCache(checkpointEvery = 10, checkpointBytes = bytes * 2)
+        val drawn = render { cache.draw(this, strokes) }
+        assertEquals(2, cache.checkpointBitmapsMade)
+        assertPixelsClose(render { strokes.forEach { drawCompatDrawingStroke(it) } }, drawn)
+        val undone = render { cache.draw(this, strokes.dropLast(5)) }
+        assertPixelsClose(render { strokes.dropLast(5).forEach { drawCompatDrawingStroke(it) } }, undone)
+    }
 }

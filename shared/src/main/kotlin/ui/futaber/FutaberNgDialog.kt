@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.util.fieldEdit
+import com.valoser.futacha.shared.util.cutText
 
 private enum class NgSection(val label: String, val hint: String) {
     Words("ワード", "本文に含まれる語句"),
@@ -62,7 +64,7 @@ internal fun FutaberNgDialog(
     val colors = LocalFutaberColors.current
     var section by rememberSaveable { mutableStateOf(if (initialHeader.isNotBlank()) NgSection.Headers else NgSection.Words) }
     var input by rememberSaveable(stateSaver = BoundedSavedText) {
-        mutableStateOf((if (initialHeader.isNotBlank()) initialHeader else initialWord).futaberTakeChars(FUTABER_NG_MAX_LENGTH))
+        mutableStateOf((if (initialHeader.isNotBlank()) initialHeader else initialWord).cutText(FUTABER_NG_MAX_LENGTH))
     }
     val current = if (section == NgSection.Words) words else headers
     val change = if (section == NgSection.Words) onChangeWords else onChangeHeaders
@@ -123,7 +125,7 @@ internal fun FutaberNgDialog(
                         Text("登録はありません", color = colors.meta, fontSize = 13.sp, modifier = Modifier.padding(top = 12.dp))
                     } else {
                         LazyColumn(Modifier.heightIn(max = 240.dp).padding(top = 8.dp).testTag("futaber-ng-list")) {
-                            items(current, key = { it }) { entry ->
+                            uniqueItems(current, key = { it }) { entry ->
                                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(entry, color = colors.body, fontSize = 14.sp, modifier = Modifier.weight(1f))
                                     IconButton(

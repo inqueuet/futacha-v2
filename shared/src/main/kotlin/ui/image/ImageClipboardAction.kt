@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.image
 
 
 import com.valoser.futacha.shared.network.BodyStatuses
+import com.valoser.futacha.shared.media.source.OriginalMediaInvalidated
 import com.valoser.futacha.shared.media.source.OriginalMediaNotCached
 import com.valoser.futacha.shared.media.source.OriginalMediaRequest
 import com.valoser.futacha.shared.media.source.originalMediaSourceOrNull
@@ -49,11 +50,12 @@ private suspend fun fetchAndWriteImage(client: FutachaHttp, url: String, writeIm
     val cached = client.originalMediaSourceOrNull()?.let { source ->
         try {
             source.acquire(OriginalMediaRequest(url, allowNetwork = false)).use { lease ->
-                require(lease.info.sizeBytes in 1..maximum.toLong()) { "コピーする画像が大きすぎます" }
-                lease.readAt(0L, lease.info.sizeBytes.toInt())
+                requireNotNull(lease.readWhole(maximum)) { "コピーする画像が大きすぎます" }
             }
         } catch (_: OriginalMediaNotCached) {
             null
+        } catch (_: OriginalMediaInvalidated) {
+            null // The cache was cleared meanwhile: fetched as one not cached.
         }
     }
     val bytes = cached ?: client.execute(HttpRequestSpec(HttpMethodName.GET, url)) { response ->
@@ -81,7 +83,8 @@ internal fun isImageCopyTarget(url: String?): Boolean {
 /** "画像をコピー" for a mode's image actions; null when there is no client. One copy runs at a time. */
 @androidx.compose.runtime.Composable
 internal fun rememberImageCopyAction(client: FutachaHttp?, onMessage: (String) -> Unit): ((String) -> Unit)? {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Asked for by a person: it goes on when the picture's screen is left on a slow line.
+    val scope = com.valoser.futacha.shared.ui.rememberLastingWork()
     val message by androidx.compose.runtime.rememberUpdatedState(onMessage)
     val busy = androidx.compose.runtime.remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     if (client == null) return null
@@ -95,7 +98,7 @@ internal fun rememberImageCopyAction(client: FutachaHttp?, onMessage: (String) -
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { message(e.message ?: IMAGE_COPY_FAILED_MESSAGE) }
                 finally { busy.set(false) }
-            }
+            } else message("画像をコピーしています。お待ちください")
         }
     }
 }

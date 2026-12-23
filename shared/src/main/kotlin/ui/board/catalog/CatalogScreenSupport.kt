@@ -42,9 +42,23 @@ internal sealed interface CatalogUiState {
     /**
      * [partial]: a step of a list still being made (the board's own catalog shown while the watch-word sources are
      * fetched). It is shown, but not kept as the catalog's history (re-audit M32).
+     * [loadedFor]: the order the list was loaded in. Right after the order changes, the screen still holds the earlier
+     * order's list for a moment: what keeps or saves a list for the order now chosen takes only one loaded for it.
      */
-    data class Success(val content: CatalogPageContent, val partial: Boolean = false) : CatalogUiState
+    data class Success(val content: CatalogPageContent, val loadedFor: CatalogMode, val partial: Boolean = false) : CatalogUiState
     data class Error(val message: String = "カタログを読み込めませんでした") : CatalogUiState
+}
+
+/**
+ * The list [state] holds that may be kept and saved as the history of [mode], or null. A step of a list still being made
+ * is not kept: the reply marks (+N) stay and the history gets the finished list only (re-audit M32: each step was saved,
+ * so the finished list compared with a step and lost its marks). Nor is a list loaded in another order: right after the
+ * order changes the screen still holds the earlier order's list, which would be saved as the new order's history.
+ */
+internal fun catalogHistoryListFor(state: CatalogUiState, mode: CatalogMode): CatalogUiState.Success? {
+    val success = state as? CatalogUiState.Success ?: return null
+    if (success.partial) return null
+    return success.takeIf { it.loadedFor == mode }
 }
 
 internal sealed interface ArchiveSearchState {
@@ -152,7 +166,8 @@ internal fun buildCreateThreadSuccessMessage(threadId: String?): String {
 }
 
 internal fun buildCreateThreadFailureMessage(error: Throwable): String =
-    com.valoser.futacha.shared.ui.board.postFailureMessage(error) {
+    if (error is com.valoser.futacha.shared.ui.board.FutachaPostNotSentException) error.message.orEmpty()
+    else com.valoser.futacha.shared.ui.board.postFailureMessage(error) {
         buildPostingAwareFailureMessage(failurePrefix = "スレッド作成に失敗しました", error = it, fallbackDetail = "不明なエラー")
     }
 

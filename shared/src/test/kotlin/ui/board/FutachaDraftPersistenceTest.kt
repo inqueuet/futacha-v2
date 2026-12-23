@@ -10,6 +10,7 @@ import com.valoser.futacha.shared.classic.ClassicReplyDraft
 import com.valoser.futacha.shared.classic.ClassicTab
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.site.compatTabKey
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.ui.toshiaki.FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY
 import com.valoser.futacha.shared.ui.toshiaki.FUTACHA_DRAFT_PERSIST_STORAGE_KEY
 import com.valoser.futacha.shared.ui.toshiaki.toshiakiBooleanPreferenceSummary
@@ -30,6 +31,7 @@ import kotlin.test.assertTrue
 import com.valoser.futacha.shared.ui.board.thread.ThreadReplyDialogState
 import com.valoser.futacha.shared.ui.board.thread.ThreadReplyDraft
 import com.valoser.futacha.shared.ui.board.thread.clearThreadReplyDraftAfterSubmit
+import org.junit.Rule
 
 /**
  * ふたちゃの「下書きを端末に保存」（機能そろえ バッチ4）：空の判定、タブ・板が共有ストアにある時だけ書くこと、
@@ -38,6 +40,8 @@ import com.valoser.futacha.shared.ui.board.thread.clearThreadReplyDraftAfterSubm
  */
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class FutachaDraftPersistenceTest {
+    @get:Rule val never = NeverCalled()
+
     private val boardUrl = "https://may.2chan.net/b/"
     private val threadUrl = "${boardUrl}res/1001.htm"
     private val tabKey = compatTabKey(threadUrl)
@@ -122,6 +126,41 @@ class FutachaDraftPersistenceTest {
             FutachaDraftFields(sent.name, sent.email, sent.subject, sent.comment, sent.imageData?.image), reopened))
         assertNull(store.loadDraft(tabKey))
         assertTrue(attachmentFiles(directory).isEmpty())
+    }
+
+    /** Reading the picture fails once: the text edited since is saved, the picture stays, and the next screen has both. */
+    @Test
+    fun aPictureNotReadThisTimeStaysWithTheDraftWhateverIsWrittenMeanwhile() = withStore { store, fs, directory ->
+        openTab(store)
+        val owner = FutachaDraftOwner.Reply(tabKey)
+        val picture = ImageData(byteArrayOf(9, 8, 7), "photo.png", isHandwriting = true)
+        val first = FutachaDraftSession().apply { storedDraftRead = true }
+        persistFutachaDraft(store, fs, owner, FutachaDraftFields(comment = "本文", image = picture), first)
+        val notNow = object : com.valoser.futacha.shared.util.FileSystem by fs {
+            override suspend fun <T> readByteStream(path: String, block: suspend (com.valoser.futacha.shared.util.FileReadSource) -> T): Result<T> =
+                Result.failure(java.io.IOException("not now"))
+        }
+        for (edited in listOf(FutachaDraftFields(comment = "書き足し"), FutachaDraftFields())) {
+            val session = FutachaDraftSession()
+            val restored = assertNotNull(loadFutachaDraft(store, notNow, owner, session))
+            assertNull(restored.fields.image)
+            assertTrue(restored.attachmentLost)
+            assertEquals(FutachaDraftWrite.Saved, persistFutachaDraft(store, notNow, owner, edited, session))
+            val again = assertNotNull(loadFutachaDraft(store, fs, owner, FutachaDraftSession()))
+            assertEquals(edited.comment, again.fields.comment)
+            assertEquals(listOf<Byte>(9, 8, 7), again.fields.image?.bytes?.toList())
+            assertEquals(true, again.fields.image?.isHandwriting)
+        }
+        // Another picture chosen takes its place.
+        val session = FutachaDraftSession()
+        loadFutachaDraft(store, notNow, owner, session)
+        persistFutachaDraft(store, notNow, owner, FutachaDraftFields(image = ImageData(byteArrayOf(1), "b.png")), session)
+        assertEquals(1, attachmentFiles(directory).size)
+        // A file that is gone is let go of.
+        attachmentFiles(directory).forEach { it.delete() }
+        val gone = FutachaDraftSession()
+        assertTrue(assertNotNull(loadFutachaDraft(store, fs, owner, gone)).attachmentLost)
+        assertEquals(FutachaDraftWrite.Deleted, persistFutachaDraft(store, fs, owner, FutachaDraftFields(), gone))
     }
 
     @Test
@@ -260,7 +299,7 @@ class FutachaDraftPersistenceTest {
     @Test
     fun aRestoredPictureWaitsAsTheInputAndOneTheFormProcessedStays() {
         var state = ThreadReplyDialogState()
-        val form = futachaReplyDraftFormBinding(ThreadReplyDialogStateBinding({ state }, { state = it }), sending = { null })
+        val form = futachaReplyDraftFormBinding(ThreadReplyDialogStateBinding({ state }, { state = it }), sending = { null }, sendRecord = FutachaSendRecord())
         val stored = ImageData(byteArrayOf(1), "stored.jpg")
         form.restore(FutachaDraftFields(comment = "本文", image = stored))
         assertNull(state.draft.imageData)
@@ -278,7 +317,7 @@ class FutachaDraftPersistenceTest {
         var image: com.valoser.futacha.shared.util.SanitizedAttachment? = null
         var pending: ImageData? = null
         var draft = CreateThreadDraft()
-        val build = futachaCreateThreadDraftFormBinding({ draft }, { image }, { pending }, { draft = it }, { image = it }, { pending = it }, { true }, sending = { null })
+        val build = futachaCreateThreadDraftFormBinding({ draft }, { image }, { pending }, { draft = it }, { image = it }, { pending = it }, { true }, sending = { null }, sendRecord = FutachaSendRecord())
         build.restore(FutachaDraftFields(comment = "本文", image = stored))
         assertNull(image)
         assertTrue(pending === stored)
@@ -306,7 +345,7 @@ class FutachaDraftPersistenceTest {
         assertEquals(newer, session.lastEnqueued)
 
         session.lastEnqueued = fields
-        writeEnqueuedFutachaDraft(session, fields, write = { FutachaDraftWrite.Saved }) { error("no failure") }
+        writeEnqueuedFutachaDraft(session, fields, write = { FutachaDraftWrite.Saved }) { never("no failure") }
         assertEquals(fields, session.lastEnqueued)
     }
 }

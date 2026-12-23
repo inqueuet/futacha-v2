@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -73,13 +73,10 @@ class FutachaThreadOpeningPositionInstrumentedTest {
     }
     private fun assertStaysAtTop(thread: String) {
         awaitPosition(thread) { it.index == 0 }
-        val until = android.os.SystemClock.uptimeMillis() + 600
-        do {
-            rule.waitForIdle()
+        rule.letTimePass(600) {
             assertEquals(0, positions.getValue(thread).index)
             rule.onAllNodesWithText("thread-$thread row-0", substring = true).onFirst().assertIsDisplayed()
-            android.os.SystemClock.sleep(10)
-        } while (android.os.SystemClock.uptimeMillis() < until)
+        }
     }
     @Test fun aFirstOpenStaysAtTheTopAfterTheDeferredPageArrives() {
         fetchGate = CompletableDeferred()
@@ -98,11 +95,7 @@ class FutachaThreadOpeningPositionInstrumentedTest {
         val saved = awaitPosition("830000") { it.postId == id("830000", 20) }
         assertTrue(saved.index in 20..25) // Header items precede the post rows.
         rule.onAllNodesWithText("thread-830000 row-20", substring = true).onFirst().assertIsDisplayed()
-        val until = android.os.SystemClock.uptimeMillis() + 600
-        do {
-            rule.waitForIdle(); assertEquals(saved, positions.getValue("830000"))
-            android.os.SystemClock.sleep(10)
-        } while (android.os.SystemClock.uptimeMillis() < until)
+        rule.letTimePass(600) { assertEquals(saved, positions.getValue("830000")) }
     }
     @Test fun aNewThreadStartsAtTheTopAfterLeavingAnotherThreadAtItsBottom() {
         open(); assertStaysAtTop("830000")

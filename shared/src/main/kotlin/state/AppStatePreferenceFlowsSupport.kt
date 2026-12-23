@@ -125,7 +125,7 @@ internal fun buildAppStatePreferenceFlows(
             .map { raw -> decodeThreadPostImageSizeValue(raw) }
             .distinctUntilChanged(),
         appLockPasswordHash = storage.appLockPasswordHash
-            .map { raw -> sanitizeAppLockPasswordHash(raw) }
+            .map { raw -> effectiveAppLockValue(raw) }
             .distinctUntilChanged(),
         lastUsedDeleteKey = storage.lastUsedDeleteKey
             .map { raw -> raw?.cutText(8).orEmpty() }

@@ -6,13 +6,14 @@ import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.state.AppStateBoardRoute
 import com.valoser.futacha.shared.state.AppStateBoardStore
 import com.valoser.futacha.shared.state.PlatformStateStorage
+import com.valoser.futacha.shared.util.AnswerNotGivenException
 import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.launchAnswering
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -92,15 +93,34 @@ internal class RoutedBoardStore(
 
     override fun start(scope: CoroutineScope) {
         if (!started.compareAndSet(false, true)) return
-        scope.launch { decided.complete(BoardStoreChoice.choose(app, compat(), storage, databaseName)) }
+        // Answered however it ends: a store that cannot be made is no board list this start, as a failed choice is;
+        // a cancelled start (the store closed) is told to the waiters instead of keeping them for ever.
+        val _ = scope.launchAnswering(decided) {
+            val store = try {
+                compat()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any failure: no board list this start
+                Logger.e("RoutedBoardStore", "The compatibility store could not be made; no board list this start", failure)
+                return@launchAnswering AppStateBoardRoute.Unavailable(failure)
+            }
+            BoardStoreChoice.choose(app, store, storage, databaseName)
+        }
     }
 
     override suspend fun route(): AppStateBoardRoute {
         if (!started.get() && (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            withTimeoutOrNull(UNSTARTED_LIMIT_MILLIS) { decided.await() }?.let { return it }
+            withTimeoutOrNull(UNSTARTED_LIMIT_MILLIS) { decidedRoute() }?.let { return it }
             check(started.get()) { "The board store's choice was not started (BoardStoreChoice: call AppStateStore.startBoardStoreChoice)" }
         }
-        return decided.await()
+        return decidedRoute()
+    }
+
+    /** The choice, or no board list when its start ended without one. */
+    private suspend fun decidedRoute(): AppStateBoardRoute = try {
+        decided.await()
+    } catch (notGiven: AnswerNotGivenException) {
+        AppStateBoardRoute.Unavailable(notGiven)
     }
 
     private companion object {

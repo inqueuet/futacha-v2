@@ -211,7 +211,8 @@ class WearViewModel internal constructor(
             WearLog.d(POLL_LOG_TAG, "v2 phone reachable=$reachable")
             if (reconnectPolicy.onReachability(reachable, elapsedRealtime())) commands.requestSnapshot()
             // The phone can no longer be controlled from here.
-            if (!reachable) ReadAloudLiveUpdateNotifier.cancel(appContext)
+            // A refused removal is logged there; the notice's own timeout ends it, and the next snapshot tries again.
+            if (!reachable) { val _ = ReadAloudLiveUpdateNotifier.cancel(appContext) }
             phoneReach.connectedNodes()
                 .addOnSuccessListener { nodes ->
                     if (phoneWatchRuns.isCurrentNotice(run, notice)) onConnectedNodes(nodes.isNotEmpty(), reachable)

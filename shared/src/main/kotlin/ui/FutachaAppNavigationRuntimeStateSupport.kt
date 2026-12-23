@@ -35,6 +35,7 @@ internal fun rememberFutachaNavigationRuntimeState(
     coroutineScope: CoroutineScope,
     compatibilityStore: ClassicStore? = null
 ): FutachaNavigationRuntimeState {
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val assemblyContext = remember(
         screenBindings,
         updateNavigationState,
@@ -61,7 +62,7 @@ internal fun rememberFutachaNavigationRuntimeState(
             compatibilityStore = compatibilityStore,
             navigationState = navigationState,
             shouldUseLightweightMode = shouldUseLightweightMode,
-            longRunningScope = coroutineScope
+            longRunningScope = lastingWork
         )
     }
     val resolvedDestinationContent = remember(

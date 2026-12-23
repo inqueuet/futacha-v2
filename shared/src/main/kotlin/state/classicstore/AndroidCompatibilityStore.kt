@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state.classicstore
 
+import com.valoser.futacha.shared.classic.closedAtEpochMillis
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.CatalogDroppedTracking
 import com.valoser.futacha.shared.classic.CatalogSaveAfterRead
@@ -78,7 +80,10 @@ import com.valoser.futacha.shared.classic.ClassicToolbarItem
 import com.valoser.futacha.shared.classic.ClassicToolbarSurface
 import com.valoser.futacha.shared.classic.ClassicWorkspaceRecord
 import com.valoser.futacha.shared.classic.ClassicSettingsBackup
+import com.valoser.futacha.shared.classic.ClassicRestoreLeftOut
+import com.valoser.futacha.shared.classic.ClassicRestoreRefusedException
 import com.valoser.futacha.shared.classic.ClassicSettingsBackupImportReport
+import com.valoser.futacha.shared.classic.withoutUnrestorableRows
 import com.valoser.futacha.shared.classic.ClassicToolbarBackup
 import com.valoser.futacha.shared.classic.ClassicToolbarBackupItem
 import com.valoser.futacha.shared.classic.THREAD_CACHE_LIMIT_KEYS
@@ -228,6 +233,15 @@ class AndroidCompatibilityStore(
      * be the one stored. Not a lock: a write that asks for another from inside runs it at once.
      */
     private val writes = Dispatchers.IO.limitedParallelism(1, "compat-store-writes")
+
+    /**
+     * Every write of this store runs here: on [writes], and to its end once asked for, even when the caller is cancelled
+     * meanwhile (a screen or a dialog that leaves). A write waiting its turn behind others is not dropped, and one under
+     * way is not cut; a closed store still refuses it. A cancelled caller's coroutine ends once the write did, with no
+     * thread held while it waits. `OwnerWritesFinishArchitectureTest` keeps every write on it.
+     */
+    private suspend fun <T> onTheWriter(block: suspend kotlinx.coroutines.CoroutineScope.() -> T): T =
+        withContext(NonCancellable + writes, block)
     private val lifecycleJob = SupervisorJob()
     private val lifecycleScope = CoroutineScope(lifecycleJob + Dispatchers.IO)
     // The expiry job is scheduled from IO callers and UI callers alike. Each
@@ -296,12 +310,11 @@ class AndroidCompatibilityStore(
 
     suspend fun initialize() {
         initializeRunsForTest++
-        loadFailedState.value = false
         try {
             initializeOnce()
         } catch (error: Throwable) {
             if (error !is CancellationException) {
-                publishStatesAfterFailedInitialization()
+                cleanUpAfter(error) { publishStatesAfterFailedInitialization() }
                 // Placeholders stay private (M7); report the failure so the app can offer a retry (M74).
                 if (!loadedState.value) loadFailedState.value = true
             }
@@ -410,7 +423,8 @@ class AndroidCompatibilityStore(
      * 12-S1 (design part 2, 1-5): the daily backup of the user's data into [directory], unless one was made within a
      * day. On the connection every write goes through (Room's, or today's helper's at 14) and inside this store's
      * [mutex], so no write of this store or of the new tables' DAOs lands in the middle of it. Not recorded by
-     * [compatSqlWrapperForTest]: it is not one of the store's own statements. Null when nothing was written.
+     * [compatSqlWrapperForTest]: it is not one of the store's own statements. Null when nothing was written. Only the
+     * rows are copied under [mutex]; the indexes and the check run with nothing held.
      */
     @IgnorableReturnValue // what was written, for tests; a failure throws
     suspend fun backUpUserDataIfDue(
@@ -420,14 +434,20 @@ class AndroidCompatibilityStore(
         if (closed) throw CancellationException("Compatibility store is closed")
         if (!com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.isDue(directory, nowMillis)) return@withContext null
         val opened = database()
-        mutex.withLock {
-            if (closed) throw CancellationException("Compatibility store is closed")
-            if (!com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.isDue(directory, nowMillis)) return@withLock null
-            com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopies {
-                com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.copy(
-                    opened.writeSql(), directory, nowMillis,
-                    checkpoint = { com.valoser.futacha.shared.state.room.compat.CompatDatabases.backupCheckpointForTest(it) },
-                )
+        val checkpoint: (com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.Point) -> Unit =
+            { com.valoser.futacha.shared.state.room.compat.CompatDatabases.backupCheckpointForTest(it) }
+        // Once begun it ends whole, also for a caller cancelled meanwhile: a copy let go half way made that day's backup late.
+        withContext(kotlinx.coroutines.NonCancellable) {
+            val copied = mutex.withLock {
+                if (closed) throw CancellationException("Compatibility store is closed")
+                if (!com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.isDue(directory, nowMillis)) return@withLock null
+                com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopies {
+                    com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.copyRows(opened.writeSql(), directory, nowMillis, checkpoint = checkpoint)
+                }
+            }
+            if (copied == null || !com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.checkCopy(copied, checkpoint)) null
+            else com.valoser.futacha.shared.state.room.compat.CompatDatabases.withCopies {
+                com.valoser.futacha.shared.state.room.compat.CompatUserDataBackup.publish(copied, checkpoint)
             }
         }
     }
@@ -796,13 +816,14 @@ class AndroidCompatibilityStore(
         }
     }
 
-    override suspend fun popClosedTabBatch(profile: String, nowEpochMillis: Long): ClosedTabBatch? {
+    override suspend fun popClosedTabBatch(profile: String, nowEpochMillis: Long, closedSinceEpochMillis: Long): ClosedTabBatch? {
         var observation = 0L
         val cleanup = mutateThenCleanup(
             afterCommit = { if (observation != 0L) scheduleClosedBatchExpiry(null, observation) },
             refresh = setOf(ClassicObservableState.TABS, ClassicObservableState.WORKSPACE, ClassicObservableState.TAB_VIEWS)
         ) { db ->
             val batch = classicClosedBatchFor(db.readClosedBatches(), profile, nowEpochMillis)
+                ?.takeIf { it.closedAtEpochMillis >= closedSinceEpochMillis }
                 ?: return@mutateThenCleanup AttachmentCleanupMutation<ClosedTabBatch?>(null)
             val trimmedAttachments = db.restoreClosedBatch(batch)
             observation = nextClosedBatchObservation()
@@ -1004,10 +1025,28 @@ class AndroidCompatibilityStore(
 
     override suspend fun loadDraft(tabKey: String): ClassicReplyDraft? = read { it.readDraft(tabKey) }
 
+    override suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?): ClassicReplyDraft? =
+        mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+            edit(db.readDraft(tabKey))?.also { changed -> db.upsertDraft(changed) }
+        }
+
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteDraft(tabKey: String) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
         db.removeDraftRow(tabKey)
         Unit
+    }
+
+    override suspend fun changeDraft(
+        tabKey: String,
+        change: (ClassicReplyDraft?) -> com.valoser.futacha.shared.classic.DraftChange<ClassicReplyDraft>,
+    ): com.valoser.futacha.shared.classic.DraftChange<ClassicReplyDraft> = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+        change(db.readDraft(tabKey)).also { done ->
+            when (done) {
+                is com.valoser.futacha.shared.classic.DraftChange.Store -> db.upsertDraft(done.row)
+                com.valoser.futacha.shared.classic.DraftChange.Remove -> db.removeDraftRow(tabKey)
+                com.valoser.futacha.shared.classic.DraftChange.Leave -> Unit
+            }
+        }
     }
 
     override suspend fun mirrorModeDrafts(
@@ -1039,6 +1078,7 @@ class AndroidCompatibilityStore(
             when (step) {
                 is com.valoser.futacha.shared.classic.DraftMirrorStep.Write -> db.upsertDraft(step.row)
                 com.valoser.futacha.shared.classic.DraftMirrorStep.Remove -> db.removeDraftRow(tabKey)
+                is com.valoser.futacha.shared.classic.DraftMirrorStep.Release -> db.upsertDraft(step.row)
                 is com.valoser.futacha.shared.classic.DraftMirrorStep.Keep -> Unit
             }
             val record = step.record
@@ -1052,10 +1092,28 @@ class AndroidCompatibilityStore(
 
     override suspend fun loadBuildDraft(boardKey: String): ClassicBuildDraft? = read { it.readBuildDraft(boardKey) }
 
+    override suspend fun editBuildDraft(boardKey: String, edit: (ClassicBuildDraft?) -> ClassicBuildDraft?): ClassicBuildDraft? =
+        mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+            edit(db.readBuildDraft(boardKey))?.also { changed -> db.upsertBuildDraft(changed) }
+        }
+
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteBuildDraft(boardKey: String) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
         db.delete("compat_build_draft", "board_key=?", arrayOf(boardKey))
         Unit
+    }
+
+    override suspend fun changeBuildDraft(
+        boardKey: String,
+        change: (ClassicBuildDraft?) -> com.valoser.futacha.shared.classic.DraftChange<ClassicBuildDraft>,
+    ): com.valoser.futacha.shared.classic.DraftChange<ClassicBuildDraft> = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+        change(db.readBuildDraft(boardKey)).also { done ->
+            when (done) {
+                is com.valoser.futacha.shared.classic.DraftChange.Store -> db.upsertBuildDraft(done.row)
+                com.valoser.futacha.shared.classic.DraftChange.Remove -> { val _ = db.delete("compat_build_draft", "board_key=?", arrayOf(boardKey)) }
+                com.valoser.futacha.shared.classic.DraftChange.Leave -> Unit
+            }
+        }
     }
 
     override suspend fun saveThreadSnapshot(snapshot: ClassicThreadSnapshot, replyCount: TabReplyCount): ThreadSnapshotSave = mutate(
@@ -1065,6 +1123,21 @@ class AndroidCompatibilityStore(
         val saved = db.writeThreadSnapshot(snapshot, replyCount, rejectStale = true)
         if (saved is ThreadSnapshotSave.Saved) db.enforceThreadSnapshotQuota()
         saved
+    }
+
+    override suspend fun markOwnPostDeleted(tabKey: String, postNo: String, imageOnly: Boolean): ClassicThreadSnapshot? = mutate(
+        refresh = setOf(ClassicObservableState.TABS)
+    ) { db ->
+        val stored = db.readThreadSnapshot(tabKey).snapshot ?: return@mutate null
+        val revised = com.valoser.futacha.shared.classic.applyCompatOwnDeletion(
+            snapshot = stored, postNo = postNo, imageOnly = imageOnly, revision = stored.revision + 1
+        ) ?: return@mutate null
+        validateThreadSnapshot(revised)
+        when (db.writeThreadSnapshot(revised, TabReplyCount.Kept, rejectStale = true)) {
+            is ThreadSnapshotSave.Saved -> revised
+            // Not reached: nothing else writes inside this step, and the revision is one after the stored one.
+            is ThreadSnapshotSave.Stale -> null
+        }
     }
 
     // Loading a body is a read; every thread open used to hold a write
@@ -1787,9 +1860,9 @@ class AndroidCompatibilityStore(
         }
     }
 
-    override suspend fun exportSettingsBackup(): String = read { db -> encodeCompatSettingsBackup(db.readSettingsBackupData()) }
+    override suspend fun exportSettingsBackup(): String = read { db -> encodeCompatSettingsBackup(db.readSettingsBackupData().withoutUnrestorableRows().first) }
 
-    override suspend fun exportSettingsBackupPart(part: com.valoser.futacha.shared.classic.SettingsBackupPart): String =
+    override suspend fun exportSettingsBackupPart(part: com.valoser.futacha.shared.classic.SettingsBackupPart): com.valoser.futacha.shared.classic.SettingsBackupFile =
         read { db -> com.valoser.futacha.shared.classic.encodeSettingsBackupPart(db.readSettingsBackupData(), part) }
 
     /** Everything a settings backup can hold, read in the caller's transaction and not yet encoded or size-checked. */
@@ -1942,7 +2015,7 @@ class AndroidCompatibilityStore(
                 // once (the oldest first, restored or not) and the restore said how many were left. A restore that brings
                 // no tab leaves the device's own trim as it is.
                 val closing = db.planTabTrim()
-                if (closing.isNotEmpty()) throw com.valoser.futacha.shared.classic.ClassicRestoreRefusedException(
+                if (closing.isNotEmpty()) throw ClassicRestoreRefusedException(
                     "復元するとタブが上限を超え、${closing.size}件が閉じるため、復元しませんでした。" +
                         "この端末のタブを閉じてから、もう一度復元してください"
                 )
@@ -1985,8 +2058,14 @@ class AndroidCompatibilityStore(
                         SQLiteDatabase.CONFLICT_REPLACE
                     ) > 0
                 }.map { it.id }.let { restoredIds ->
-                    // Only the newest rules up to the limit are read and applied; the rest would neither show, apply
-                    // nor be deletable, and would stop new NG being added (L91). Report the restored ones kept.
+                    // Every rule here and in the file is kept, or nothing is restored: past the limit the oldest rules
+                    // of this device were deleted in silence (or the file's own, by their times).
+                    val over = db.readableNgRuleCount() - MAX_COMPAT_NG_RULES
+                    if (over > 0) throw ClassicRestoreRefusedException(
+                        "復元するとNGが上限の${MAX_COMPAT_NG_RULES}件を${over}件超えるため、復元しませんでした。" +
+                            "この端末のNGを減らしてから、もう一度復元してください"
+                    )
+                    // Only rows of a kind this version cannot read are left to go here (they would take the room).
                     db.trimNgRules()
                     db.countStoredNgRules(restoredIds)
                 }
@@ -1998,7 +2077,16 @@ class AndroidCompatibilityStore(
                     historyImported = keptHistory,
                     preferencesImported = importedPreferences,
                     ngRulesImported = importedNgRules,
-                    toolbarsImported = restoredToolbars
+                    toolbarsImported = restoredToolbars,
+                    leftOut = ClassicRestoreLeftOut(
+                        tabs = if (restoreUserSettings) backup.tabs.size - keptTabs else 0,
+                        history = if (restoreUserSettings) backup.history.size - keptHistory else 0,
+                        boardSettings = if (restoreUserSettings) {
+                            backup.catalogPreferences.count { it.boardKey !in validBoardKeys }
+                        } else 0,
+                        ngRules = if (restoreNgRules) backup.ngRules.size - importedNgRules else 0,
+                        toolbars = if (restoreUserSettings) backup.toolbars.size - restoredToolbars else 0,
+                    ),
                 ),
                 candidates = trimmedAttachments,
                 retained = db.readRetainedAttachmentLocators()
@@ -2096,7 +2184,9 @@ class AndroidCompatibilityStore(
             // A sending row without its start time (written by an older build or a restore) counts from when it was
             // due, as archiveReportNextAttemptAt already does (audit 60): it was never taken back and woke the retry
             // work again and again.
-            "state='sending' AND COALESCE(sending_started_at,next_attempt_at)<=?",
+            // CAST: an expression has no type of its own, and SQLite puts every number before every text (arguments are
+            // bound as text). Without it the compare was always true, and each batch still being sent was taken back.
+            "state='sending' AND COALESCE(sending_started_at,next_attempt_at)<=CAST(? AS INTEGER)",
             arrayOf(staleBefore.toString())
         )
     }
@@ -2501,7 +2591,7 @@ class AndroidCompatibilityStore(
         reconcileSharedTabs: Boolean = false,
         publishLocked: (T) -> Unit = {},
         block: (ClassicSql) -> T
-    ): T = withContext(writes) { transaction(refresh, block, reconcileSharedTabs, publishLocked) }
+    ): T = onTheWriter { transaction(refresh, block, reconcileSharedTabs, publishLocked) }
 
     /**
      * [mutate] whose attachments are cleaned once it has committed, even when the caller is cancelled meanwhile (a
@@ -2514,7 +2604,7 @@ class AndroidCompatibilityStore(
         afterCommit: (AttachmentCleanupMutation<T>) -> Unit = {},
         reconcileSharedTabs: Boolean = false,
         block: (ClassicSql) -> AttachmentCleanupMutation<T>
-    ): AttachmentCleanupMutation<T> = withContext(writes) {
+    ): AttachmentCleanupMutation<T> = onTheWriter {
         val committed = transaction(refresh, block, reconcileSharedTabs)
         withContext(NonCancellable) {
             cleanupAttachments(committed)
@@ -2580,6 +2670,13 @@ class AndroidCompatibilityStore(
 
     /** Whether this store's history is on the rows, as decided under its mutex (the import's mark). */
     internal suspend fun historyOnTableDecided(): Boolean = locked { _, _ -> historyOnTable }
+
+    /** The rows the tab trim reads; past them it trims nothing ([planTabTrim]). Tests set a small number. */
+    @Volatile
+    private var tabTrimReadRows: Int = MAX_COMPAT_TAB_TRIM_READ_ROWS
+
+    /** Tests: the tab trim's read limit, so a test reaches "more rows than the trim reads" with a few hundred rows. */
+    internal fun setTabTrimReadRowsForTest(rows: Int) { tabTrimReadRows = rows }
 
     /** Tests of the steps before the import (design 9 4): the history taken as on the table. */
     internal fun takeHistoryAsOnTableForTest() { historyOnTable = true; historyDecided = true }
@@ -2648,7 +2745,7 @@ class AndroidCompatibilityStore(
     }
 
     /** The settings' "もう一度試す" for the patrol results: the count back to 0 (the next start tries again). */
-    private suspend fun resetWatchResultFailures(): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun resetWatchResultFailures(): Boolean = withContext(NonCancellable + Dispatchers.IO) {
         val opened = database() as? CompatOpenedDatabase.OnRoom ?: return@withContext false
         mutex.withLock { ClassicWatchResultRows.resetFailures(opened.writeSql()) }
         true
@@ -3045,8 +3142,11 @@ class AndroidCompatibilityStore(
     private val heldPassSides = mutableSetOf<SharedBoardSide>()
 
     /** Under [mutex], outside a transaction: [block] with the opened database, attachments cleaned after the lock. */
-    private suspend fun <T> locked(block: (CompatOpenedDatabase, MutableList<AttachmentCleanupMutation<Unit>>) -> T): T =
-        withContext(writes) {
+    // Its block runs on the writer, off the main thread.
+    private suspend fun <T> locked(
+        @com.valoser.futacha.shared.util.OffMainOnly block: (CompatOpenedDatabase, MutableList<AttachmentCleanupMutation<Unit>>) -> T
+    ): T =
+        onTheWriter {
             if (closed) throw CancellationException("Compatibility store is closed")
             val opened = database()
             val cleanups = mutableListOf<AttachmentCleanupMutation<Unit>>()
@@ -3257,7 +3357,12 @@ class AndroidCompatibilityStore(
         states.preferences?.let { preferencesState.value = it }
         states.ngRules?.let { ngRulesState.value = it }
         states.tabViews?.let { tabViewsState.value = it }
-        if (states.all) loadedState.value = true
+        if (states.all) {
+            loadedState.value = true
+            // Only a load that went through ends the failure: cleared as a retry began, the screen that offers it left with
+            // the retry, and a second failure was never shown.
+            loadFailedState.value = false
+        }
     }
 
     private fun refreshStates(db: ClassicSql, refresh: Set<ClassicObservableState>) =
@@ -3446,11 +3551,16 @@ class AndroidCompatibilityStore(
                 buildList {
                     while (postCursor.moveToNext()) {
                         val position = postCursor.getInt(0)
-                        runCatching {
+                        // Only a row that does not decode is damaged (a lack of memory says nothing about it).
+                        val decoded = try {
                             json.decodeFromString(ClassicPostSnapshot.serializer(), postCursor.getString(1))
-                        }.onSuccess { decoded ->
-                            add(if (decoded.position == position) decoded else decoded.copy(position = position))
-                        }.onFailure {
+                        } catch (_: IllegalArgumentException) {
+                            null
+                        }
+                        if (decoded != null) {
+                            // Numbered as read: a damaged row left out leaves no gap, which every change of the body refused.
+                            add(if (decoded.position == size) decoded else decoded.copy(position = size))
+                        } else {
                             corruptPositions += position
                             Logger.w(
                                 "AndroidCompatibilityStore",
@@ -3547,8 +3657,14 @@ class AndroidCompatibilityStore(
     /** Tests: the job waiting for the pending batch's notice to end, if any. */
     internal val closedBatchExpiryJobForTest: Job? get() = synchronized(closedBatchExpiryLock) { closedBatchExpiryJob }
 
+    /**
+     * Test seam: added to the expiry job's context. A test that records statements puts an ended job here, so that the
+     * expiry, which runs at a moment of its own, never starts. Empty in production.
+     */
+    internal var closedBatchExpiryContextForTest: kotlin.coroutines.CoroutineContext = kotlin.coroutines.EmptyCoroutineContext
+
     private fun launchClosedBatchExpiry(batch: ClosedTabBatch): Job =
-        lifecycleScope.launch {
+        lifecycleScope.launch(closedBatchExpiryContextForTest) {
             // Until the notice ends (seconds), not the record's 24 h: the load there finds nothing pending and this
             // ends, instead of waking every second for a day (audit 2026-12-08 S04-02). A record past its 24 h goes at
             // the next start's initialize or the next load, as before.
@@ -3607,7 +3723,7 @@ class AndroidCompatibilityStore(
         predicate: (ClosedTabBatch) -> Boolean = { true }
     ): List<ClosedTabBatch> = query(
         "compat_closed_batch",
-        arrayOf("batch_json"),
+        arrayOf("rowid", "length(batch_json)"),
         "length(batch_json)<=?",
         arrayOf(MAX_COMPAT_CLOSED_BATCH_JSON_CHARS.toString()),
         null,
@@ -3615,13 +3731,24 @@ class AndroidCompatibilityStore(
         "expires_at DESC",
         CLASSIC_CLOSED_BATCH_MAX.toString()
     ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) {
-                runCatching { json.decodeFromString(closedBatchSerializer, cursor.getString(0)) }
-                    .getOrNull()
-                    ?.takeIf(predicate)
-                    ?.let(::add)
-            }
+        buildList { while (cursor.moveToNext()) add(cursor.getLong(0) to cursor.getInt(1)) }
+    }.mapNotNull { (row, chars) ->
+        val text = readClosedBatchJson(row, chars)
+        runCatching { json.decodeFromString(closedBatchSerializer, text) }.getOrNull()?.takeIf(predicate)
+    }
+
+    /**
+     * One record's text, in pieces: a row over the cursor window's 2 MB cannot be read whole, and a close of very many
+     * tabs (with their drafts) makes one. The read then failed, and with it every later close until the record expired.
+     */
+    private fun ClassicSql.readClosedBatchJson(row: Long, chars: Int): String = buildString(chars) {
+        var from = 1
+        while (from <= chars) {
+            rawQuery(
+                "SELECT substr(batch_json, ?, ?) FROM compat_closed_batch WHERE rowid=?",
+                arrayOf(from.toString(), CLOSED_BATCH_PIECE_CHARS.toString(), row.toString())
+            ).use { piece -> if (piece.moveToFirst()) append(piece.getString(0)) }
+            from += CLOSED_BATCH_PIECE_CHARS
         }
     }
 
@@ -3958,9 +4085,19 @@ class AndroidCompatibilityStore(
         return attachmentLocators
     }
 
-    /** The tabs [trimTabs] takes now, read from every row (not only the ones the screens read). */
+    /**
+     * The tabs [trimTabs] takes now, decided over every row (not only the ones the screens read). The rule takes the
+     * oldest first and counts the exempt and the rows over all the tabs, so it is never decided from part of them: the
+     * rows are read newest first, and with more than [tabTrimReadRows] the oldest were never read, so a trim of the rows
+     * read would take tabs the rule keeps while older ones stay. Then nothing is trimmed (CLAUDE.md, ownership 4: refuse
+     * the whole when the whole cannot be checked); the screens read only the newest rows anyway.
+     */
     private fun ClassicSql.planTabTrim(extraExempt: Set<String> = emptySet()): Set<String> {
-        val tabs = readTabs(limit = MAX_COMPAT_TAB_TRIM_READ_ROWS)
+        val tabs = readTabs(limit = tabTrimReadRows + 1)
+        if (tabs.size > tabTrimReadRows) {
+            Logger.w("AndroidCompatibilityStore", "More than $tabTrimReadRows tab rows: the tab trim waits (it cannot see them all)")
+            return emptySet()
+        }
         // The shared rule of the four modes (plan B4, same as iOS and desktop): stars, the active tab, the modes' own
         // rows and the tabs a screen holds stay, and only the others decide. The trimmed tabs are not a close: no
         // closed-tab record, and the reconciliation finds nothing of them in the modes' rows.

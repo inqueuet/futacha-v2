@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.util.inTurn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -7,9 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.datetime.toLocalDateTime
@@ -163,6 +162,16 @@ class AimogeSecretStoreException(message: String) : Exception(message)
 private val secretsJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
 /**
+ * What a look for the stored delete key found. "Could not be read" is never "there is none": a new key made for it was
+ * stored over the person's own once the store could be read again, and their posts could not be deleted any more.
+ */
+sealed interface AimogeStoredDeleteKey {
+    class Held(val key: String) : AimogeStoredDeleteKey
+    data object None : AimogeStoredDeleteKey
+    data object NotRead : AimogeStoredDeleteKey
+}
+
+/**
  * The app-lifetime holder of the あいもげ approval. Nothing here sends a post: after an approval the person
  * presses send again (AM-B9/AM-B10).
  *
@@ -175,14 +184,15 @@ class AimogeAuth(
     private val persistPending: Boolean,
     private val nowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() }
 ) {
-    private val mutex = AimogeStoreLock()
+    private val turns = AimogeStoreTurns("aimoge-auth")
     private var memoryPending: AimogePendingAuthorization? = null
     private val mutableStatus = MutableStateFlow(AimogeAuthStatus(supported = storage != null))
     val status: StateFlow<AimogeAuthStatus> = mutableStatus.asStateFlow()
 
     init {
         // The store is Android Keystore / iOS Keychain: read it off the main thread (this ran in Application.onCreate).
-        aimogeStoreScope.launch { val _ = runCatching { refresh() } }
+        // A read that fails leaves the account signed out until the next refresh asks again.
+        aimogeStoreScope.launch { val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { refresh() } }
     }
 
     /** Set while the last read failed; a write then would erase what could not be read, so it is refused. */
@@ -262,26 +272,26 @@ class AimogeAuth(
      * Starts over when the store cannot be read: the approval, the delete key and any waiting approval are lost.
      * Returns false when it still cannot be used afterwards.
      */
-    suspend fun resetUnreadable(): Boolean = mutex.withLock {
-        val store = storage ?: return@withLock false
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun resetUnreadable(): Boolean = turns.inTurn {
+        val store = storage ?: return@inTurn false
         // The screen's "unreadable" can be stale (a Keystore read that failed while the device was locked works
         // after unlocking): read again first, and never wipe a store that can be read.
         val current = load()
         if (!unreadable) {
             refreshStatus(current)
-            return@withLock true
+            return@inTurn true
         }
         memoryPending = null
         resets++
-        try { store.reset() } catch (e: Exception) { return@withLock false }
+        try { store.reset() } catch (e: Exception) { return@inTurn false }
         val secrets = load()
-        if (unreadable) return@withLock false
+        if (unreadable) return@inTurn false
         refreshStatus(secrets)
         true
     }
 
     /** Recomputes the expiry state (the settings page calls this when it opens). */
-    suspend fun refresh() = mutex.withLock { refreshStatus(load()) }
+    suspend fun refresh() = turns.inTurn { refreshStatus(load()) }
 
     /** How many times [resetUnreadable] started the store over; an approval begun before one is not kept. */
     private var resets = 0
@@ -293,11 +303,11 @@ class AimogeAuth(
      */
     suspend fun begin(boardSlug: String): AimogeBeginResult {
         if (storage == null) return AimogeBeginResult.Failed(AIMOGE_UNSUPPORTED_MESSAGE)
-        val prepared = mutex.withLock {
+        val prepared = turns.inTurn {
             var secrets = load()
             val installationId = secrets.installationId ?: newAimogeInstallationId().also {
                 secrets = secrets.copy(installationId = it)
-                if (!trySave(secrets)) return@withLock null
+                if (!trySave(secrets)) return@inTurn null
             }
             installationId to resets
         } ?: return AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
@@ -318,13 +328,13 @@ class AimogeAuth(
                 }
             )
         }
-        return mutex.withLock {
+        return turns.inTurn {
             // The store was started over while the request was out: the approval belonged to what was there.
-            if (resets != resetsAtStart) return@withLock AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+            if (resets != resetsAtStart) return@inTurn AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
             val pending = AimogePendingAuthorization(state, verifier, boardSlug, installationId, nowMillis())
             if (persistPending) {
                 val secrets = load()
-                if (unreadable || !trySave(secrets.copy(pending = pending))) return@withLock AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
+                if (unreadable || !trySave(secrets.copy(pending = pending))) return@inTurn AimogeBeginResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
             } else memoryPending = pending
             AimogeBeginResult.Open(started.authorizationUrl)
         }
@@ -334,11 +344,11 @@ class AimogeAuth(
      * Forgets a waiting approval (the iOS session ended without a return, or the person cancelled). False when the
      * stored wait could not be removed (audit 45): it then still stands, and a return for it is still handled.
      */
-    suspend fun cancelPending(): Boolean = mutex.withLock {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun cancelPending(): Boolean = turns.inTurn {
         memoryPending = null
-        if (!persistPending) return@withLock true
+        if (!persistPending) return@inTurn true
         val secrets = load()
-        if (unreadable) return@withLock false
+        if (unreadable) return@inTurn false
         secrets.pending == null || trySave(secrets.copy(pending = null))
     }
 
@@ -347,8 +357,8 @@ class AimogeAuth(
      * second delivery of the same address (a recreated Activity, a repeated tap) is ignored and the code is sent
      * once. Every exchange failure asks for a new approval; the code is never sent again.
      */
-    suspend fun handleReturn(url: String): AimogeReturnResult {
-        val taken = mutex.withLock { takeReturn(url) }
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun handleReturn(url: String): AimogeReturnResult {
+        val taken = turns.inTurn { takeReturn(url) }
         val exchange = when (taken) {
             is TakenReturn.Done -> return taken.result
             is TakenReturn.Exchange -> taken
@@ -362,7 +372,7 @@ class AimogeAuth(
                 if (e.status == 503 && e.code == "APP_AUTH_DISABLED") AIMOGE_AUTH_DISABLED_MESSAGE else AIMOGE_RETRY_APPROVAL_MESSAGE
             )
         }
-        return mutex.withLock {
+        return turns.inTurn {
             val stored = AimogeStoredCredential(credential.credential, credential.credentialId, credential.expiresAtMillis, pending.boardSlug)
             if (!trySave(load().copy(credential = stored))) AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE)
             else AimogeReturnResult.Approved
@@ -382,6 +392,8 @@ class AimogeAuth(
         if (refusal != null) {
             // access_denied / cancelled: the waiting approval is dropped and the person is told once.
             val secrets = load()
+            // Nothing was read of the wait: that is not "no wait", and the person who came back from the browser is told.
+            if (persistPending && unreadable) return@done done(AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE))
             val pending = (if (persistPending) secrets.pending else memoryPending) ?: return@done done(AimogeReturnResult.Ignored)
             // A refusal without our state (missing or malformed) could come from anyone: the wait is kept.
             if (refusal.state != pending.state) return@done done(AimogeReturnResult.Ignored)
@@ -396,6 +408,7 @@ class AimogeAuth(
         }
         val received = parseAimogeAuthReturn(url) ?: return@done done(AimogeReturnResult.Ignored)
         var secrets = load()
+        if (persistPending && unreadable) return@done done(AimogeReturnResult.Failed(AIMOGE_SAVE_FAILED_MESSAGE))
         val pending = (if (persistPending) secrets.pending else memoryPending) ?: return@done done(AimogeReturnResult.Ignored)
         if (pending.state != received.state) return@done done(AimogeReturnResult.Ignored)
         memoryPending = null
@@ -411,13 +424,13 @@ class AimogeAuth(
     }
 
     /** Revokes on the server; the local credential is removed whatever the server answers. */
-    suspend fun revoke(): AimogeRevokeResult {
-        val removed: Any = mutex.withLock {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun revoke(): AimogeRevokeResult {
+        val removed: Any = turns.inTurn {
             val secrets = load()
             // Audit 44: a store that could not be read is not "nothing to revoke".
-            if (unreadable) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
-            val credential = secrets.credential ?: return@withLock AimogeRevokeResult.Revoked
-            if (!trySave(secrets.copy(credential = null))) return@withLock AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
+            if (unreadable) return@inTurn AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
+            val credential = secrets.credential ?: return@inTurn AimogeRevokeResult.Revoked
+            if (!trySave(secrets.copy(credential = null))) return@inTurn AimogeRevokeResult.ServerUnconfirmed(AIMOGE_SAVE_FAILED_MESSAGE)
             credential
         }
         // Removed here first; the server is told outside the lock.
@@ -431,7 +444,7 @@ class AimogeAuth(
     }
 
     /** The credential to send with a write, checked on the device only (no request). Null when absent or expired. */
-    suspend fun credentialForWrite(): String? = mutex.withLock {
+    suspend fun credentialForWrite(): String? = turns.inTurn {
         usableCredential(loadDroppingRejected())?.credential
     }
 
@@ -439,34 +452,63 @@ class AimogeAuth(
      * Drops the stored credential when it is still [credential] (a newer approval is kept). The credential is unusable
      * from now on either way; false means the store still holds it (its removal is retried on the next use).
      */
-    suspend fun forgetCredential(credential: String): Boolean = mutex.withLock {
+    suspend fun forgetCredential(credential: String): Boolean = turns.inTurn {
         rejected += credential
         val secrets = load()
-        if (secrets.credential?.credential != credential) return@withLock !unreadable
+        if (secrets.credential?.credential != credential) return@inTurn !unreadable
         val removed = trySave(secrets.copy(credential = null))
         // A failed save did not update the status: the settings page must still stop showing "approved".
         if (!removed) refreshStatus(secrets)
         removed
     }
 
-    /** The credential and its id for a write (the record keeps the id to notice a new approval). Null when absent or expired. */
-    suspend fun writeIdentity(): AimogeWriteIdentity? = mutex.withLock {
-        usableCredential(loadDroppingRejected())?.let { AimogeWriteIdentity(it.credential, it.credentialId) }
+    /** The credential and its id for a write (the record keeps the id to notice a new approval); None when absent or expired. */
+    suspend fun writeIdentity(): AimogeStored<AimogeWriteIdentity> = turns.inTurn {
+        stored(usableCredential(loadDroppingRejected())?.let { AimogeWriteIdentity(it.credential, it.credentialId) })
     }
 
-    /** The delete key, only once the person agreed to send it (J7); null otherwise. */
-    suspend fun consentedDeleteKey(): String? = mutex.withLock {
+    /** The delete key, only once the person agreed to send it (J7); None otherwise. */
+    suspend fun consentedDeleteKey(): AimogeStored<String> = turns.inTurn {
         val secrets = load()
-        secrets.deleteKey?.takeIf { it.isNotEmpty() && secrets.deleteKeyConsentAtMillis != null }
+        stored(secrets.deleteKey?.takeIf { it.isNotEmpty() && secrets.deleteKeyConsentAtMillis != null })
+    }
+
+    /** [value] as the load just made found it: with none, whether there is none or it could not be read. */
+    private fun <T : Any> stored(value: T?): AimogeStored<T> = when {
+        value != null -> AimogeStored.Held(value)
+        unreadable -> AimogeStored.NotRead
+        else -> AimogeStored.None
     }
 
     /** Whether a write on [boardUrl] would need an approval first (the banner above the post screen). */
     fun needsApproval(): Boolean = status.value.supported && !status.value.approved
 
-    suspend fun deleteKey(): String? = mutex.withLock { load().deleteKey }
+    /** The stored key, or that it could not be read now ([AimogeStoredDeleteKey]). */
+    suspend fun deleteKey(): AimogeStoredDeleteKey = turns.inTurn {
+        val secrets = load()
+        val key = secrets.deleteKey?.takeIf { it.isNotEmpty() }
+        when {
+            key != null -> AimogeStoredDeleteKey.Held(key)
+            unreadable -> AimogeStoredDeleteKey.NotRead
+            else -> AimogeStoredDeleteKey.None
+        }
+    }
+
+    /**
+     * Makes and stores a key when none is stored; a stored one stays. False when it cannot be told whether there is one,
+     * or the new one could not be saved. The look and the write are one turn, on one read.
+     */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun ensureDeleteKey(): Boolean = turns.inTurn {
+        val secrets = load()
+        when {
+            unreadable -> false
+            !secrets.deleteKey.isNullOrEmpty() -> true
+            else -> trySave(secrets.copy(deleteKey = newAimogeDeleteKey(), deleteKeyConsentAtMillis = null))
+        }
+    }
 
     /** False when the key could not be saved (the store is unreadable or failed). */
-    suspend fun setDeleteKey(value: String?): Boolean = mutex.withLock {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun setDeleteKey(value: String?): Boolean = turns.inTurn {
         val secrets = load()
         val next = value?.takeIf { it.isNotEmpty() }
         // A changed key must be agreed to again (J7): the server ties the key to the account.
@@ -474,30 +516,30 @@ class AimogeAuth(
         trySave(secrets.copy(deleteKey = next, deleteKeyConsentAtMillis = consent))
     }
 
-    suspend fun setDeleteKeyConsent(agreed: Boolean): Boolean = mutex.withLock {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun setDeleteKeyConsent(agreed: Boolean): Boolean = turns.inTurn {
         val secrets = load()
         trySave(secrets.copy(deleteKeyConsentAtMillis = if (agreed && secrets.deleteKey != null) nowMillis() else null))
     }
 
-    suspend fun holdDraft(draft: AimogeHeldDraft): Boolean = mutex.withLock {
+    suspend fun holdDraft(draft: AimogeHeldDraft): Boolean = turns.inTurn {
         trySave(load().copy(heldDraft = draft.copy(savedAtMillis = nowMillis())))
     }
 
     /** The held draft for [boardUrl] and [threadId], or null (also once 24 hours have passed; then it is removed). */
-    suspend fun takeHeldDraft(boardUrl: String, threadId: String?): AimogeHeldDraft? = mutex.withLock {
+    suspend fun takeHeldDraft(boardUrl: String, threadId: String?): AimogeHeldDraft? = turns.inTurn {
         val secrets = load()
-        val held = secrets.heldDraft ?: return@withLock null
+        val held = secrets.heldDraft ?: return@inTurn null
         if (nowMillis() - held.savedAtMillis > AIMOGE_HELD_DRAFT_LIFETIME_MILLIS) {
             trySave(secrets.copy(heldDraft = null))
-            return@withLock null
+            return@inTurn null
         }
-        if (held.boardUrl != boardUrl || held.threadId != threadId) return@withLock null
+        if (held.boardUrl != boardUrl || held.threadId != threadId) return@inTurn null
         trySave(secrets.copy(heldDraft = null))
         held
     }
 
     /** Drops an expired held draft and an expired waiting approval (called at launch). */
-    suspend fun discardExpired() = mutex.withLock {
+    suspend fun discardExpired() = turns.inTurn {
         val secrets = load()
         val now = nowMillis()
         // Audit 90: a draft saved "in the future" (the clock was moved back) is the person's text, so it is kept but
@@ -509,7 +551,7 @@ class AimogeAuth(
         if (draft != secrets.heldDraft || pending != secrets.pending) trySave(secrets.copy(heldDraft = draft, pending = pending))
     }
 
-    internal suspend fun hasPersistedPending(): Boolean = mutex.withLock { load().pending != null }
+    internal suspend fun hasPersistedPending(): Boolean = turns.inTurn { load().pending != null }
     internal fun hasMemoryPending(): Boolean = memoryPending != null
 }
 
@@ -530,6 +572,23 @@ fun aimogeExpiryText(expiresAtMillis: Long, zone: kotlinx.datetime.TimeZone = ko
     return "${t.month.ordinal + 1}/${t.day} ${two(t.hour)}:${two(t.minute)}"
 }
 
+/**
+ * A part of the stored approval a write needs. What could not be read now is not "none": a failed read of the device's
+ * key was told as "approve the app first" to a person who had approved it.
+ */
+sealed interface AimogeStored<out T> {
+    data class Held<T>(val value: T) : AimogeStored<T>
+    data object None : AimogeStored<Nothing>
+    data object NotRead : AimogeStored<Nothing>
+}
+
+/** The value, or leaves through the case that holds. */
+internal inline fun <T> AimogeStored<T>.orLeave(none: () -> Nothing, notRead: () -> Nothing): T = when (this) {
+    is AimogeStored.Held -> value
+    AimogeStored.None -> none()
+    AimogeStored.NotRead -> notRead()
+}
+
 /** What a write sends as `x-aimg-token`, and the id kept in the request record. Never printed. */
 class AimogeWriteIdentity(val credential: String, val credentialId: String) {
     override fun toString(): String = "AimogeWriteIdentity(…)"
@@ -538,12 +597,14 @@ class AimogeWriteIdentity(val credential: String, val credentialId: String) {
 internal val aimogeStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 /**
- * The lock around the あいもげ secret stores. Their reads and writes go to Android Keystore / iOS Keychain and a file,
- * so they run off the main thread even when a screen calls them from its own scope.
+ * The turns of one あいもげ secret store's holder: each read-change-write runs on its own queue, one at a time and holding
+ * no lock (the store reads and writes Android Keystore / iOS Keychain and a file: never under a lock, and off the main
+ * thread even when a screen calls from its own scope; LockIoArchitectureTest). A caller cancelled waits for the turn it
+ * started to end, so its next step comes after what that turn wrote, as with the lock before.
  */
-internal class AimogeStoreLock {
-    private val mutex = Mutex()
-    suspend fun <T> withLock(block: suspend () -> T): T = withContext(Dispatchers.Default) { mutex.withLock { block() } }
+internal class AimogeStoreTurns(name: String) {
+    private val queue = com.valoser.futacha.shared.util.WorkQueue(name, maxRequests = 64)
+    suspend fun <T> inTurn(block: suspend () -> T): T = queue.inTurn(block)
 }
 
 /**
@@ -563,8 +624,9 @@ internal class AndroidAimogeSecretStorage(
 ) : AimogeSecretStorage {
     private val directory = context.noBackupFilesDir
     private val file = File(directory, fileName)
+    // No monitor: each storage is used by one holder, one call at a time on its queue (AimogeStoreTurns), and the
+    // disk is never touched under a lock.
 
-    @Synchronized
     override fun read(): String? {
         // Audit 47: no more than the limit is ever read. A .bak left by AtomicFile is put back first (StoredFile).
         val bytes = when (val stored = readStoredFile(file, FILE_LIMIT_BYTES.toLong())) {
@@ -580,7 +642,6 @@ internal class AndroidAimogeSecretStorage(
         }
     }
 
-    @Synchronized
     override fun write(value: String) {
         val plain = value.encodeToByteArray()
         check(plain.size <= MAX_BYTES)
@@ -589,7 +650,6 @@ internal class AndroidAimogeSecretStorage(
         if (written is StoredWrite.Failed) throw java.io.IOException("${file.name}: ${written.stage} failed", written.cause)
     }
 
-    @Synchronized
     override fun reset() {
         val deleted = (listOf(file) + sharedKeyFiles.map { File(directory, it) }).map(::deleteStoredFile).all { it }
         deleteKeyEntry(ALIAS)
@@ -638,18 +698,21 @@ fun installAndroidAimogeAuth(context: Context, appVersion: String) {
  * Opens the approval page in a browser app, never in futacha itself (our https filter only takes thread
  * addresses, but the page must not depend on that). Returns false when no browser is installed.
  */
-fun openAimogeApprovalPage(context: Context, url: String): Boolean {
+suspend fun openAimogeApprovalPage(context: Context, url: String): Boolean {
     val uri = url.toUri()
-    val pm = context.packageManager
-    val probe = Intent(Intent.ACTION_VIEW, "https://example.com/".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
-    @Suppress("DEPRECATION")
-    val browsers = pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
-        .mapNotNull { it.activityInfo?.packageName }
-        .filter { it != context.packageName }
-        .distinct()
-    @Suppress("DEPRECATION")
-    val preferred = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-    val target = aimogeBrowserPackage(browsers, preferred, context.packageName) ?: return false
+    // The browsers are asked for off the main thread: each question to the package manager is a call to the system.
+    val target = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.io) {
+        val pm = context.packageManager
+        val probe = Intent(Intent.ACTION_VIEW, "https://example.com/".toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+        @Suppress("DEPRECATION")
+        val browsers = pm.queryIntentActivities(probe, PackageManager.MATCH_ALL)
+            .mapNotNull { it.activityInfo?.packageName }
+            .filter { it != context.packageName }
+            .distinct()
+        @Suppress("DEPRECATION")
+        val preferred = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        aimogeBrowserPackage(browsers, preferred, context.packageName)
+    } ?: return false
     val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(target)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return runCatching { context.startActivity(intent) }.isSuccess

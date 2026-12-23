@@ -49,6 +49,8 @@ internal fun CatalogCard(
     resolvedDisplayTitle: String?,
     resolveHeadMetadata: Boolean,
     matchedWatchWords: List<String>,
+    /** The cell's own side in pixels, as the grid lays it out: the picture fills the cell. */
+    pictureSizePx: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     /** MIX only: the short board name and age, and the count shown instead of the reply count (そうだねN). */
@@ -60,8 +62,6 @@ internal fun CatalogCard(
     val titleSize = features?.intValue("catalog", "catalogGridViewTitleFontSize", 6..30)
     val countOnImage = features?.value("catalog", "catalogGridViewResCountOnThumb") != "OFF"
     val isWatchWordMatch = matchedWatchWords.isNotEmpty()
-    val density = LocalDensity.current
-    val targetSizePx = with(density) { 50.dp.toPx().toInt() }
     val hasPreviewImage = !item.thumbnailUrl.isNullOrBlank() || !item.fullImageUrl.isNullOrBlank()
     val displayTitle = resolveCatalogDisplayTitle(
         item = item,
@@ -106,7 +106,7 @@ internal fun CatalogCard(
                         thumbnailUrl = item.thumbnailUrl,
                         fullImageUrl = item.fullImageUrl,
                         rewriteThumbnailPath = !isAimogeNewsBoard(item.threadUrl),
-                        targetSizePx = targetSizePx,
+                        targetSizePx = pictureSizePx,
                         contentDescription = displayTitle,
                         modifier = Modifier.fillMaxSize(),
                         fallbackTint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -175,8 +175,7 @@ internal fun CatalogListItem(
     val rows = features?.intValue("catalog", "catalogListViewLineNum", 3..20)
     val minimumRowHeight = rows?.let { with(LocalDensity.current) { (maxOf(window.width, window.height).toFloat() / it).toDp() } } ?: 0.dp
     val isWatchWordMatch = matchedWatchWords.isNotEmpty()
-    val density = LocalDensity.current
-    val targetSizePx = with(density) { 72.dp.toPx().toInt() }
+    val targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(72.dp)
     val hasPreviewImage = !item.thumbnailUrl.isNullOrBlank() || !item.fullImageUrl.isNullOrBlank()
     val displayTitle = resolveCatalogDisplayTitle(
         item = item,

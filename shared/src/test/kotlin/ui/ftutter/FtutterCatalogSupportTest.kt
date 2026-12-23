@@ -15,6 +15,11 @@ import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
 import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 
 class FtutterCatalogSupportTest {
+    // An address of あいもげ is one of its boards only while its sites are on.
+    private val sites = com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled
+    @kotlin.test.BeforeTest fun on() { com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true }
+    @kotlin.test.AfterTest fun restore() { com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = sites }
+
     private fun item(id: String, title: String?, replies: Int = 0, board: String = "https://may.2chan.net/27/") =
         CatalogItem(id = id, threadUrl = "${board}res/$id.htm", title = title, thumbnailUrl = null, fullImageUrl = null, replyCount = replies)
 
@@ -198,6 +203,33 @@ class FtutterCatalogSupportTest {
         assertEquals("ねこ", ftutterBoardNameFromPage("""<span id="tit">ねこ＠ふたば</span>""", "https://may.2chan.net/27/"))
         assertEquals("二次元裏（img）", ftutterBoardNameFromPage("""<span id='tit'>二次元裏＠ふたば</span>""", "https://img.2chan.net/b/"))
         assertNull(ftutterBoardNameFromPage("<html></html>", "https://may.2chan.net/27/"))
+    }
+
+    /** Every order of up to five boards of the three sections: a press changes the list as shown, or the board is at that end. */
+    @Test
+    fun everyBoardMoveIsSeenInItsSection() {
+        fun shown(boards: List<BoardSummary>) = boards.groupBy(::ftutterListSection).mapValues { (_, rows) -> rows.map { it.id } }
+        val kinds = listOf(true to "https://may.2chan.net/b/", false to "https://may.2chan.net/b/", false to "https://nijiurachan.net/b/ai2/")
+        assertEquals(3, kinds.map { (pinned, url) -> ftutterListSection(board("x", url, pinned)) }.distinct().size)
+        var moves = 0
+        fun orders(size: Int): List<List<Pair<Boolean, String>>> =
+            if (size == 0) listOf(emptyList()) else orders(size - 1).flatMap { rest -> kinds.map { rest + it } }
+        for (boards in (1..5).flatMap(::orders).map { order -> order.mapIndexed { i, (pinned, url) -> board("b$i", url, pinned) } }) {
+            for (moved in boards) for (up in listOf(true, false)) {
+                val section = ftutterListSection(moved)
+                val before = shown(boards).getValue(section)
+                val at = before.indexOf(moved.id)
+                val to = if (up) at - 1 else at + 1
+                val expected = if (to !in before.indices) before else before.toMutableList().apply { add(to, removeAt(at)) }
+                val after = shown(ftutterMoveBoard(boards, moved.id, up))
+                assertEquals(shown(boards) + (section to expected), after, "$moved up=$up in $boards")
+                val end = shown(ftutterMoveBoardToEnd(boards, moved.id, toTop = up))
+                val atEnd = (before - moved.id).let { if (up) listOf(moved.id) + it else it + moved.id }
+                assertEquals(shown(boards) + (section to atEnd), end, "$moved to the end, up=$up in $boards")
+                moves++
+            }
+        }
+        assertTrue(moves > 1_000)
     }
 
     @Test

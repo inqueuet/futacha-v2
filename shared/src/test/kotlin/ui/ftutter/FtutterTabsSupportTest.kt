@@ -118,7 +118,9 @@ class FtutterTabsSupportTest {
         val byBoard = entry(5, 1).copy(boardUrl = "https://may.2chan.net/27/futaba.php")
         assertEquals(url(5), ftutterHistoryThreadUrl(byBoard, listOf(board)))
         assertEquals(url(1), ftutterHistoryThreadUrl(entry(1, 1).copy(boardUrl = "http://may.2chan.net/27/res/1.htm"), emptyList()))
-        assertNull(ftutterHistoryThreadUrl(byBoard.copy(boardId = "other"), listOf(board)))
+        // The address says the board, whatever id it was given; a row whose board is nowhere in the list has no address.
+        assertEquals(url(5), ftutterHistoryThreadUrl(byBoard.copy(boardId = "other"), listOf(board)))
+        assertNull(ftutterHistoryThreadUrl(byBoard, emptyList()))
     }
 
     @Test

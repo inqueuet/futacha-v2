@@ -14,9 +14,11 @@ import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadMenuEntryConfig
+import com.valoser.futacha.shared.network.boardAddressKey
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.repo.BoardRepository
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.state.FakePlatformStateStorage
@@ -53,8 +55,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 class FutachaAppTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun aiCommandForwardingOnlyForScreenHandledSuccessfulActions() {
         assertTrue(
@@ -225,22 +230,24 @@ class FutachaAppTest {
         var historyCleared = false
         val entry = historyEntry()
         val preferenceMutations = buildFutachaPreferenceMutationCallbacks(
-            coroutineScope = this,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             inputs = FutachaPreferenceMutationInputs(
-                setUpdateCheckEnabled = { updateCheckEnabled = it },
-                setBackgroundRefreshEnabled = { backgroundRefreshEnabled = it },
-                setLightweightModeEnabled = { lightweightEnabled = it },
-                setManualSaveDirectory = { manualSaveDirectory = it },
-                setAttachmentPickerPreference = { attachmentPickerPreference = it },
-                setSaveDirectorySelection = { saveDirectorySelection = it },
-                setManualSaveLocation = { manualSaveLocation = it },
-                setPreferredFileManager = { packageName, label -> preferredFileManager = packageName to label },
-                setThreadMenuEntries = { threadMenuEntries = it },
-                setCatalogNavEntries = { catalogNavEntries = it }
-            )
+                setUpdateCheckEnabled = { updateCheckEnabled = it; true },
+                setBackgroundRefreshEnabled = { backgroundRefreshEnabled = it; true },
+                setLightweightModeEnabled = { lightweightEnabled = it; true },
+                setManualSaveDirectory = { manualSaveDirectory = it; true },
+                setAttachmentPickerPreference = { attachmentPickerPreference = it; true },
+                setSaveDirectorySelection = { saveDirectorySelection = it; true },
+                setManualSaveLocation = { manualSaveLocation = it; true },
+                setPreferredFileManager = { packageName, label -> preferredFileManager = packageName to label; true },
+                setThreadMenuEntries = { threadMenuEntries = it; true },
+                setCatalogNavEntries = { catalogNavEntries = it; true }
+            ),
+            onNotSaved = { error("every write is taken here") }
         )
         val historyMutations = buildFutachaHistoryMutationCallbacks(
-            coroutineScope = this,
+            work = LastingWork.onTheTestsScope(this),
+            tellFailure = {},
             dismissHistoryEntry = { dismissedEntry = it },
             updateHistoryEntry = { updatedEntry = it },
             clearHistory = { historyCleared = true }
@@ -262,8 +269,8 @@ class FutachaAppTest {
         preferenceMutations.onManualSaveLocationChanged(com.valoser.futacha.shared.model.SaveLocation.Path("/tmp"))
         preferenceMutations.onFileManagerSelected("pkg", "label")
         preferenceMutations.onClearPreferredFileManager()
-        preferenceMutations.onThreadMenuEntriesChanged(emptyList())
-        preferenceMutations.onCatalogNavEntriesChanged(emptyList())
+        preferenceMutations.onThreadMenuEntriesChanged.write(emptyList()) {}
+        preferenceMutations.onCatalogNavEntriesChanged.write(emptyList()) {}
         historyMutations.onDismissHistoryEntry(entry)
         historyMutations.onUpdateHistoryEntry(entry)
         historyMutations.onClearHistory()
@@ -299,7 +306,7 @@ class FutachaAppTest {
         val entry = historyEntry()
         val navigationCallbacks = FutachaNavigationCallbacks(
             onHistoryEntrySelected = { selectedEntry = it },
-            onSavedThreadSelected = {},
+            onSavedThreadSelected = { _, _ -> },
             onCatalogThreadSelected = { _, _, _, _, _ -> },
             onSavedThreadsDismissed = {},
             onBoardSelectionCleared = {},
@@ -341,18 +348,19 @@ class FutachaAppTest {
         val boards = listOf(board(id = "img"))
         val entry = historyEntry(boardId = "img")
         val preferenceMutations = buildFutachaPreferenceMutationCallbacks(
-            coroutineScope = this,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             inputs = FutachaPreferenceMutationInputs(
-                setBackgroundRefreshEnabled = { backgroundRefreshEnabled = it },
-                setLightweightModeEnabled = {},
-                setManualSaveDirectory = {},
-                setAttachmentPickerPreference = {},
-                setSaveDirectorySelection = {},
-                setManualSaveLocation = {},
-                setPreferredFileManager = { _, _ -> },
-                setThreadMenuEntries = {},
-                setCatalogNavEntries = {}
-            )
+                setBackgroundRefreshEnabled = { backgroundRefreshEnabled = it; true },
+                setLightweightModeEnabled = { true },
+                setManualSaveDirectory = { true },
+                setAttachmentPickerPreference = { true },
+                setSaveDirectorySelection = { true },
+                setManualSaveLocation = { true },
+                setPreferredFileManager = { _, _ -> true },
+                setThreadMenuEntries = { true },
+                setCatalogNavEntries = { true }
+            ),
+            onNotSaved = { error("every write is taken here") }
         )
         val historyMutations = FutachaHistoryMutationCallbacks(
             onDismissHistoryEntry = {},
@@ -360,6 +368,7 @@ class FutachaAppTest {
             onClearHistory = {}
         )
         val bundle = buildFutachaScreenBindingsBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             coroutineScope = this,
             inputs = FutachaScreenBindingsInputs(
                 history = listOf(entry),
@@ -432,7 +441,7 @@ class FutachaAppTest {
             FutachaRepositoryHolderInputs(
                 httpClient = null,
                 cookieRepository = null,
-                createSharedRepository = { _, _ -> error("should not create shared repository") },
+                createSharedRepository = { _, _ -> never("should not create shared repository") },
                 createOwnedRepository = { ownedRepository }
             )
         )
@@ -441,7 +450,7 @@ class FutachaAppTest {
                 httpClient = com.valoser.futacha.shared.network.http.OkHttpFutachaHttp(com.valoser.futacha.shared.network.http.createRootOkHttpClient()),
                 cookieRepository = null,
                 createSharedRepository = { _, _ -> sharedRepository },
-                createOwnedRepository = { error("should not create owned repository") }
+                createOwnedRepository = { never("should not create owned repository") }
             )
         )
         val existingRepositoryHolder = buildFutachaRepositoryHolder(
@@ -449,8 +458,8 @@ class FutachaAppTest {
                 existingRepository = sharedRepository,
                 httpClient = null,
                 cookieRepository = null,
-                createSharedRepository = { _, _ -> error("should not create shared repository") },
-                createOwnedRepository = { error("should not create owned repository") }
+                createSharedRepository = { _, _ -> never("should not create shared repository") },
+                createOwnedRepository = { never("should not create owned repository") }
             )
         )
 
@@ -461,9 +470,9 @@ class FutachaAppTest {
         assertFalse(existingRepositoryHolder.ownsRepository)
         assertSame(sharedRepository, existingRepositoryHolder.repository)
 
-        closeOwnedFutachaRepository(explicitSharedHolder) { error("unexpected: $it") }
-        closeOwnedFutachaRepository(existingRepositoryHolder) { error("unexpected: $it") }
-        closeOwnedFutachaRepository(sharedHolder) { error("unexpected: $it") }
+        closeOwnedFutachaRepository(explicitSharedHolder) { never("unexpected: $it") }
+        closeOwnedFutachaRepository(existingRepositoryHolder) { never("unexpected: $it") }
+        closeOwnedFutachaRepository(sharedHolder) { never("unexpected: $it") }
 
         assertEquals(0, sharedRepository.closeAsyncCalls)
         assertEquals(1, ownedRepository.closeAsyncCalls)
@@ -618,7 +627,7 @@ class FutachaAppTest {
         var refreshCount = 0
         var skippedCleared = false
         val preferenceMutations = buildFutachaPreferenceMutationCallbacks(
-            coroutineScope = this,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             inputs = FutachaPreferenceMutationInputs(
                 setBackgroundRefreshEnabled = store::setBackgroundRefreshEnabled,
                 setLightweightModeEnabled = store::setLightweightModeEnabled,
@@ -629,10 +638,12 @@ class FutachaAppTest {
                 setPreferredFileManager = store::setPreferredFileManager,
                 setThreadMenuEntries = store::setThreadMenuEntries,
                 setCatalogNavEntries = store::setCatalogNavEntries
-            )
+            ),
+            onNotSaved = { error("every write is taken here") }
         )
         val historyMutations = buildFutachaHistoryMutationCallbacks(
-            coroutineScope = this,
+            work = LastingWork.onTheTestsScope(this),
+            tellFailure = {},
             dismissHistoryEntry = {},
             updateHistoryEntry = store::upsertHistoryEntry,
             clearHistory = { skippedCleared = true }
@@ -643,7 +654,7 @@ class FutachaAppTest {
             setNavigationState = { navigationState = it }
         )
         val boardScreenCallbacks = buildFutachaBoardScreenCallbacks(
-            coroutineScope = this,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             inputs = FutachaBoardScreenCallbackInputs(
                 currentNavigationState = { navigationState },
                 setNavigationState = { navigationState = it },
@@ -773,7 +784,7 @@ class FutachaAppTest {
         var registeredUrl: String? = null
         val navigationCallbacks = FutachaNavigationCallbacks(
             onHistoryEntrySelected = {},
-            onSavedThreadSelected = { selectedSavedThread = it },
+            onSavedThreadSelected = { thread, _ -> selectedSavedThread = thread },
             onCatalogThreadSelected = { threadId, title, replies, thumbnailUrl, threadUrl ->
                 catalogSelection = listOf(threadId, title, replies, thumbnailUrl, threadUrl)
             },
@@ -818,7 +829,7 @@ class FutachaAppTest {
             preferencesState = screenBindings.screenPreferencesState
         )
         val savedThread = savedThread(threadId = "saved-123", boardId = "img", boardName = "img")
-        savedProps.onThreadClick(savedThread)
+        savedProps.onThreadClick(savedThread, "")
         savedProps.onBack()
         assertSame(manualRepository, savedProps.repository)
         assertEquals(savedThread, selectedSavedThread)
@@ -934,7 +945,7 @@ class FutachaAppTest {
         var navigationState = FutachaNavigationState()
         val savedBoardsSnapshots = mutableListOf<List<BoardSummary>>()
         val callbacks = buildFutachaBoardScreenCallbacks(
-            coroutineScope = this,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             inputs = FutachaBoardScreenCallbackInputs(
                 currentNavigationState = { navigationState },
                 setNavigationState = { navigationState = it },
@@ -1050,7 +1061,8 @@ class FutachaAppTest {
                 threadId = "456",
                 boardId = "img",
                 boardName = "img"
-            )
+            ),
+            ""
         )
         assertEquals(
             FutachaNavigationState(
@@ -1808,8 +1820,8 @@ class FutachaAppTest {
 
         assertEquals("may-b", requireNotNull(selection).boardId)
         assertEquals(
-            historyBoardLookupKey("https://may.2chan.net/b/"),
-            historyBoardLookupKey("http://may.2chan.net/b/futaba.php?mode=cat")
+            boardAddressKey("https://may.2chan.net/b/"),
+            boardAddressKey("http://may.2chan.net/b/futaba.php?mode=cat")
         )
     }
 
@@ -1828,6 +1840,7 @@ class FutachaAppTest {
 
         val selection = resolveSavedThreadSelection(
             thread = savedThread,
+            boardUrl = "",
             boards = listOf(board(id = "img-b", name = "img"))
         )
 
@@ -1848,6 +1861,7 @@ class FutachaAppTest {
 
         val selection = resolveSavedThreadSelection(
             thread = savedThread,
+            boardUrl = "",
             boards = listOf(board(id = "img-b", name = "img"))
         )
 
@@ -1857,18 +1871,16 @@ class FutachaAppTest {
     }
 
     @Test
-    fun resolveSavedThreadSelection_returnsFallbackSelectionWhenBoardIsMissing() {
+    fun resolveSavedThreadSelection_returnsNullWhenBoardIsMissing() {
         val savedThread = savedThread(boardId = "missing", boardName = "saved-board")
 
         val selection = resolveSavedThreadSelection(
             thread = savedThread,
+            boardUrl = "",
             boards = emptyList()
         )
 
-        requireNotNull(selection)
-        assertEquals("missing", selection.boardId)
-        assertEquals("saved-board", selection.boardName)
-        assertTrue(selection.isSavedThreadsVisible)
+        assertNull(selection)
     }
 
     @Test
@@ -1969,11 +1981,11 @@ class FutachaAppTest {
         store.addSelfPostIdentifier(threadId = entry.threadId, identifier = "ID:abc", boardId = "img")
         repository.addThreadToIndex(savedThread(boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
-        dismissHistoryEntry(
+        assertEquals(HistoryDeletion.Done, dismissHistoryEntry(
             stateStore = store,
             autoSavedThreadRepository = repository,
             entry = entry
-        )
+        ))
 
         assertEquals(emptyList(), store.history.first())
         assertEquals(emptyMap(), store.selfPostIdentifiersByThread.first())
@@ -1984,24 +1996,25 @@ class FutachaAppTest {
     fun dismissHistoryEntry_removesStoreStateWhenAutoSavedDeleteFails() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())
         val repository = SavedThreadRepository(
-            DeleteRecursivelyFailingFileSystem(InMemoryFileSystem()),
+            DeleteRecursivelyFailingFileSystem(InMemoryFileSystem().also { files ->
+                val folder = com.valoser.futacha.shared.repository.resolveSavedThreadStorageId(savedThread(boardId = "img"))
+                files.writeString("saved_threads/$folder/1.jpg", "picture").getOrThrow()
+            }),
             baseDirectory = "saved_threads"
         )
         val entry = historyEntry(boardId = "img")
         store.setHistory(listOf(entry))
         store.addSelfPostIdentifier(threadId = entry.threadId, identifier = "ID:abc", boardId = "img")
         repository.addThreadToIndex(savedThread(boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
-        var failureCount = 0
-        dismissHistoryEntry(
+        val deleted = dismissHistoryEntry(
             stateStore = store,
             autoSavedThreadRepository = repository,
             entry = entry,
-            onAutoSavedThreadDeleteFailure = { failureCount += 1 }
         )
 
         assertEquals(emptyList(), store.history.first())
         assertEquals(emptyMap(), store.selfPostIdentifiersByThread.first())
-        assertEquals(1, failureCount)
+        assertEquals(1, (deleted as HistoryDeletion.SavedCopiesLeft).failures.size)
     }
 
     @Test
@@ -2017,7 +2030,7 @@ class FutachaAppTest {
         repository.addThreadToIndex(savedThread(boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         storage.failHistoryUpdate = true
 
-        dismissHistoryEntry(stateStore = store, autoSavedThreadRepository = repository, entry = entry)
+        assertEquals(HistoryDeletion.NotWritten, dismissHistoryEntry(stateStore = store, autoSavedThreadRepository = repository, entry = entry))
 
         assertEquals("removeHistoryEntry", store.lastStorageError.value?.operation)
         assertEquals(listOf(entry.threadId), store.history.first().map { it.threadId })
@@ -2026,13 +2039,15 @@ class FutachaAppTest {
     }
 
     @Test
-    fun historyMutationLaunch_logsAFailureInsteadOfThrowing() = runBlocking {
+    fun historyMutationLaunch_tellsAFailureInsteadOfThrowing() = runBlocking {
         var ran = false
-        runHistoryMutationLoggingFailure("dismiss") {
+        val told = mutableListOf<String>()
+        runHistoryMutationTellingFailure("dismiss", told::add) {
             ran = true
             error("history write failed")
         }
         assertTrue(ran)
+        assertEquals(listOf(HISTORY_CHANGE_FAILED_NOTICE), told)
     }
 
     @Test
@@ -2048,11 +2063,11 @@ class FutachaAppTest {
         repository.addThreadToIndex(savedThread(threadId = "456", boardId = "dat"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
         var clearedCount = 0
 
-        clearHistory(
+        assertEquals(HistoryDeletion.Done, clearHistory(
             stateStore = store,
             autoSavedThreadRepository = repository,
             onSkippedThreadsCleared = { clearedCount += 1 }
-        )
+        ))
 
         assertEquals(emptyList(), store.history.first())
         assertEquals(emptyMap(), store.selfPostIdentifiersByThread.first())
@@ -2072,19 +2087,33 @@ class FutachaAppTest {
         store.setHistory(listOf(entry))
         store.addSelfPostIdentifier(threadId = "123", identifier = "ID:abc", boardId = "img")
         repository.addThreadToIndex(savedThread(threadId = "123", boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
-        var failureCount = 0
         var clearedCount = 0
-        clearHistory(
+        val cleared = clearHistory(
             stateStore = store,
             autoSavedThreadRepository = repository,
             onSkippedThreadsCleared = { clearedCount += 1 },
-            onAutoSavedThreadDeleteFailure = { failureCount += 1 }
         )
 
         assertEquals(emptyList(), store.history.first())
         assertEquals(emptyMap(), store.selfPostIdentifiersByThread.first())
-        assertEquals(1, failureCount)
+        assertEquals(1, (cleared as HistoryDeletion.SavedCopiesLeft).failures.size)
         assertEquals(1, clearedCount)
+    }
+
+    /** A history that cannot be written is "not written", not done: the saved copies stay with the rows. */
+    @Test
+    fun clearHistory_saysNotWrittenWhenTheHistoryCannotBeWritten() = runBlocking {
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "saved_threads")
+        val entry = historyEntry(threadId = "123", boardId = "img")
+        store.setHistory(listOf(entry))
+        repository.addThreadToIndex(savedThread(threadId = "123", boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+        storage.failHistoryUpdate = true
+
+        assertEquals(HistoryDeletion.NotWritten, clearHistory(stateStore = store, autoSavedThreadRepository = repository, onSkippedThreadsCleared = {}))
+        assertEquals(listOf("123"), store.history.first().map { it.threadId })
+        assertEquals(listOf("123"), repository.getAllThreads().map { it.threadId })
     }
 
     private fun board(
@@ -2164,6 +2193,8 @@ private class TestVersionChecker(
 }
 
 private class TestBoardRepository : BoardRepository {
+    @get:Rule val never = NeverCalled()
+
     var closeAsyncCalls = 0
 
     override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> = emptyList()
@@ -2171,11 +2202,11 @@ private class TestBoardRepository : BoardRepository {
     override suspend fun fetchOpImageUrl(board: String, threadId: String): String? = null
 
     override suspend fun getThread(board: String, threadId: String): ThreadPage {
-        error("not needed")
+        never("not needed")
     }
 
     override suspend fun getThreadByUrl(threadUrl: String): ThreadPage {
-        error("not needed")
+        never("not needed")
     }
 
     override suspend fun voteSaidane(board: String, threadId: String, postId: String) = Unit

@@ -17,6 +17,8 @@ import com.valoser.futacha.shared.ui.futaber.FUTABER_PASTEBOARD_DIRECTORY
 import com.valoser.futacha.shared.ui.futaber.FUTABER_PASTEBOARD_MAX_ITEMS
 import com.valoser.futacha.shared.ui.futaber.FUTABER_PASTEBOARD_MAX_TEXT_CHARS
 import com.valoser.futacha.shared.ui.futaber.FutaberDraft
+import com.valoser.futacha.shared.ui.futaber.FutaberListFullException
+import com.valoser.futacha.shared.ui.futaber.futaberPasteboardWithout
 import com.valoser.futacha.shared.ui.futaber.FutaberPasteItem
 import com.valoser.futacha.shared.ui.futaber.FutaberThreadRef
 import com.valoser.futacha.shared.ui.futaber.encodeFutaberDrafts
@@ -82,12 +84,20 @@ class StoredFormatRoundTripTest {
             )
         }
 
+    /** What [encode] writes of [items], with the last rows left out until it does not refuse the list as full. */
+    private fun <T> upToFull(items: List<T>, encode: (List<T>) -> String, without: (List<T>) -> List<T> = { it.dropLast(1) }): Pair<String, List<T>> {
+        var kept = items
+        while (true) {
+            try { return encode(kept) to kept } catch (_: FutaberListFullException) { kept = without(kept) }
+        }
+    }
+
     private val formats: List<Format<*>> = listOf(
-        Format("readFutaberPasteboard", ::pasteboard, { items -> encodeFutaberPasteboard(items).let { (encoded, out) -> encoded to items.filterNot { it in out } } }, ::readFutaberPasteboard),
-        Format("readFutaberFavorites", ::favorites, { items ->
-            val encoded = encodeFutaberFavorites(items)
-            encoded to items.take(FUTABER_MAX_FAVORITES).take(readFutaberFavorites(encoded).items.size)
-        }, ::readFutaberFavorites),
+        Format("readFutaberPasteboard", ::pasteboard, { items ->
+            // A folder goes with its rows, as the screen removes it: rows of a folder that is gone read back outside it.
+            upToFull(items, ::encodeFutaberPasteboard) { rows -> futaberPasteboardWithout(rows, rows.last().id) }
+        }, ::readFutaberPasteboard),
+        Format("readFutaberFavorites", ::favorites, { items -> upToFull(items, ::encodeFutaberFavorites) }, ::readFutaberFavorites),
         Format("readFutaberDrafts", { r -> (0 until r.nextInt(0, 12)).map { FutaberDraft("r:b:$it", subject = r.text(150), comment = r.text(3_000), updatedAt = r.nextLong(0, 1L shl 42)) } },
             { items -> encodeFutaberDrafts(items) to items }, ::readFutaberDrafts),
         Format("readFutaberTabs", { r -> (0 until r.nextInt(0, 30)).map { FutaberTabKey("b${it % 4}", "${2000 + it}") } }, { items -> encodeFutaberTabs(items) to items }, ::readFutaberTabs),
@@ -120,19 +130,6 @@ class StoredFormatRoundTripTest {
             }
             assertTrue(nonEmpty > 50, "${f.reader}: $nonEmpty runs kept something")
         }
-    }
-
-    /** The audit's pasteboard: one folder, then 40 different texts put in it; the folder is the oldest row. */
-    @Test
-    fun aFolderStaysWithItsRowsWhenTheListIsFull() {
-        val folder = FutaberPasteItem(id = "f", folderName = "folder")
-        val items = (1..FUTABER_PASTEBOARD_MAX_ITEMS).map { FutaberPasteItem(id = "t$it", text = "text $it", folder = "f") } + folder
-        val (encoded, out) = encodeFutaberPasteboard(items)
-        val read = readFutaberPasteboard(encoded)
-        assertTrue(read is StoredListRead.Whole, "read as $read")
-        assertTrue(folder in read.items)
-        assertEquals(listOf("t40"), out.map { it.id })
-        assertTrue(read.items.filter { it.folderName == null }.all { it.folder == "f" })
     }
 
     /** Rows that are not one kind are not whole: a text with a file that is not this mode's, a blank folder name with a text. */

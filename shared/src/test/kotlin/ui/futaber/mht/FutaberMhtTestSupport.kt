@@ -32,6 +32,9 @@ internal class MhtTestFileSystem(
     /** As on the devices: the rename refuses a name that is taken. */
     override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String): Result<RenameOutcome> =
         runCatching {
+            require(fromRelative.substringBeforeLast('/', "") == toRelative.substringBeforeLast('/', "")) {
+                "Rename must stay in the same directory"
+            }
             if (delegate.exists(toRelative)) return@runCatching RenameOutcome.Taken
             val bytes = delegate.readBytes(fromRelative).getOrThrow()
             delegate.writeBytes(toRelative, bytes).getOrThrow()

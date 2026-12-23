@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
-import com.valoser.futacha.shared.util.cutText
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -105,7 +106,6 @@ internal fun toshiakiAppLockPasswordError(password: String, confirmation: String
 }
 
 /** [limit] chars of the text; a cut between the two halves of a surrogate pair stops one character earlier. */
-internal fun String.toshiakiTakeChars(limit: Int): String = cutText(limit)
 
 internal class ToshiakiAppStateSettingsState(val lockEnabled: Boolean, val icon: AppIconVariant) {
     fun summary(setting: ToshiakiAppStateSetting): String = when (setting) {
@@ -116,8 +116,9 @@ internal class ToshiakiAppStateSettingsState(val lockEnabled: Boolean, val icon:
 
 @Composable
 internal fun rememberCompatAppStateSettings(stateStore: AppStateStore?): ToshiakiAppStateSettingsState {
-    val hash by (stateStore?.appLockPasswordHash ?: flowOf<String?>(null)).collectAsStateWithLifecycle(null)
-    val icon by (stateStore?.appIconVariant ?: flowOf(AppIconVariant.Current)).collectAsStateWithLifecycle(AppIconVariant.Current)
+    // Each flow is made once per store: one made at each composition was collected again at each composition.
+    val hash by remember(stateStore) { stateStore?.appLockPasswordHash ?: flowOf<String?>(null) }.collectAsStateWithLifecycle(null)
+    val icon by remember(stateStore) { stateStore?.appIconVariant ?: flowOf(AppIconVariant.Current) }.collectAsStateWithLifecycle(AppIconVariant.Current)
     return remember(hash, icon) { ToshiakiAppStateSettingsState(!hash.isNullOrBlank(), icon) }
 }
 
@@ -154,7 +155,7 @@ private fun ToshiakiAppLockDialog(stateStore: AppStateStore, enabled: Boolean, o
             onDismissRequest = onDismiss,
             title = { Text(ToshiakiAppStateSetting.AppLock.title) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         com.valoser.futacha.shared.ui.appLockSettingDescription(enabled),
                         color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp
@@ -222,16 +223,14 @@ private fun ToshiakiAppIconDialog(stateStore: AppStateStore, selected: AppIconVa
             onDismissRequest = onDismiss,
             title = { Text(ToshiakiAppStateSetting.AppIcon.title) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(resolveAppIconSectionDescription(), color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
                     TOSHIAKI_OFFERED_APP_ICONS.forEach { variant ->
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable(role = Role.RadioButton) {
+                                .selectable(selected = selected == variant, role = Role.RadioButton) {
                                     scope.launch {
-                                        try { stateStore.setAppIconVariant(variant); error = null }
-                                        catch (e: CancellationException) { throw e }
-                                        catch (_: Exception) { error = "設定を保存できませんでした。" }
+                                        error = if (stateStore.setAppIconVariant(variant)) null else "設定を保存できませんでした。"
                                     }
                                 }
                                 .testTag("compat-app-icon-${variant.name}"),

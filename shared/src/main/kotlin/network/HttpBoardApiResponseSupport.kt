@@ -39,7 +39,7 @@ internal interface BoundedBodyReader {
 
 /**
  * The port's body is a blocking source: each read runs on IO, and a read that outlasts the idle time (or whose caller
- * is cancelled or out of budget) is ended by closing the body, which fails the blocked read on either stack.
+ * is cancelled or out of budget) is ended by cancelling the response, which fails the blocked read.
  */
 private class ViewBodyReader(private val response: HttpResponseView) : BoundedBodyReader {
     private val source by lazy { response.body }
@@ -61,7 +61,7 @@ private class ViewBodyReader(private val response: HttpResponseView) : BoundedBo
             result.getOrElse { failure -> throw failure }
         }
     }
-    private fun close() { val _ = runCatching { source.close() } }
+    private fun close() = response.cancel()
     override fun cancel() = close()
 }
 
@@ -287,7 +287,8 @@ internal suspend fun readHttpBoardApiResponseBytesWithLimit(
                 }
                 val requiredSize = totalBytes + read
                 if (requiredSize > output.size) {
-                    val newSize = nextHttpBoardApiResponseBufferSize(
+                    val newSize = grownHttpBoardApiResponseBufferSize(
+                        contentLength = contentLength,
                         currentSize = output.size,
                         requiredSize = requiredSize,
                         maxBytes = maxBytes,
@@ -437,6 +438,14 @@ internal suspend fun readHttpBoardApiResponseHeadBytesWithLimit(
     } ?: throw httpBoardApiResponseReadTimeout("head", responseTotalTimeoutMillis)
 }
 
+/**
+ * The first array of a body whose length the server said: that length, but never more than
+ * [OUTSIDE_SAID_LENGTH_FIRST_ARRAY_BYTES] before any byte came (an array sized from a length the outside said is made
+ * only through this, SaidLengthArrayArchitectureTest). A server that said 20 MiB had 20 MiB made at once, before it
+ * sent anything, for every request in flight. Once the first array is filled by bytes that came, it grows once to the
+ * said length ([grownHttpBoardApiResponseBufferSize]): an honest body still needs about its own length (and the first
+ * array), and a server must send 1 MiB before the rest is made.
+ */
 internal fun initialHttpBoardApiResponseBodyBufferSize(
     contentLength: Long?,
     maxBytes: Int,
@@ -448,11 +457,29 @@ internal fun initialHttpBoardApiResponseBodyBufferSize(
     )
     val knownLength = contentLength ?: return fallback
     return if (knownLength in 0..maxBytes.toLong()) {
-        knownLength.toInt()
+        minOf(knownLength, OUTSIDE_SAID_LENGTH_FIRST_ARRAY_BYTES.toLong()).toInt()
     } else {
         fallback
     }
 }
+
+/**
+ * The next size of a body's array that [requiredSize] no longer fits: the said length once, when it fits there (the first
+ * array filled by bytes that came), else doubling as [nextHttpBoardApiResponseBufferSize] does (a body longer than it said).
+ */
+internal fun grownHttpBoardApiResponseBufferSize(
+    contentLength: Long?,
+    currentSize: Int,
+    requiredSize: Int,
+    maxBytes: Int,
+    minimumGrowthSize: Int,
+): Int {
+    val said = contentLength?.takeIf { it in requiredSize.toLong()..maxBytes.toLong() && it > currentSize }
+    return said?.toInt() ?: nextHttpBoardApiResponseBufferSize(currentSize, requiredSize, maxBytes, minimumGrowthSize)
+}
+
+/** The most an array sized from a length the outside said may be before the bytes come. */
+internal const val OUTSIDE_SAID_LENGTH_FIRST_ARRAY_BYTES = 1024 * 1024
 
 internal fun nextHttpBoardApiResponseBufferSize(
     currentSize: Int,

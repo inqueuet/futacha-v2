@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.util.CatalogTitleCompletionPolicy
 import kotlin.test.*
 import com.valoser.futacha.shared.ui.board.catalog.buildCatalogHeadMetadataCacheKey
+import com.valoser.futacha.shared.ui.board.catalog.CatalogHeadAttempt
 import com.valoser.futacha.shared.ui.board.mix.planMixHeadMetadata
 
 class MixHeadMetadataPlanTest {
@@ -17,10 +18,14 @@ class MixHeadMetadataPlanTest {
         val img = (1..10).map { entry("https://img.2chan.net/b/", "$it") }
         val all = (may + img).associateBy { it.key.asString() }
         val want = CatalogTitleCompletionPolicy(enabled = true, allowFallbackHeadScan = true)
-        val plan = planMixHeadMetadata(all, all.keys.toList(), emptyMap()) { want }
+        val plan = planMixHeadMetadata(all, all.keys.toList(), emptyMap(), 1_000L) { want }
         assertEquals(12, plan.size)
-        val done = mapOf(plan[0].key.asString() to buildCatalogHeadMetadataCacheKey(plan[0].board.url, plan[0].item))
-        assertFalse(plan[0] in planMixHeadMetadata(all, all.keys.toList(), done) { want })
+        val done = mapOf(plan[0].key.asString() to CatalogHeadAttempt(buildCatalogHeadMetadataCacheKey(plan[0].board.url, plan[0].item), null))
+        assertFalse(plan[0] in planMixHeadMetadata(all, all.keys.toList(), done, 1_000L) { want })
+        // One that failed is asked for again, but not at once.
+        val failed = done.mapValues { it.value.copy(retryAtMillis = 5_000L) }
+        assertFalse(plan[0] in planMixHeadMetadata(all, all.keys.toList(), failed, 4_999L) { want })
+        assertEquals(plan[0], planMixHeadMetadata(all, all.keys.toList(), failed, 5_000L) { want }.first())
         assertNotEquals(may[0].key.asString(), img[0].key.asString())
     }
 }

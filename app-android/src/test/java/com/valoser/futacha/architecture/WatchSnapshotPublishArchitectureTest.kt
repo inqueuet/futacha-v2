@@ -52,4 +52,36 @@ class WatchSnapshotPublishArchitectureTest {
             val owner = function.findAll(code.substring(0, match.range.first)).lastOrNull()?.groupValues?.get(1)
             if (owner in allowed) null else "$owner:${code.substring(0, match.range.first).count { it == '\n' } + 1}"
         }.toList()
+
+    /**
+     * What the watch shows never carries titles the phone's lock hid, whichever way it came in: the one write of the
+     * shown history goes through the lock's cutoff, which is kept on disk (WatchTitlesHiddenUpTo), and no part keeps a
+     * cutoff of its own in memory. Each kept one in memory only, so a new process took the history back with its titles.
+     */
+    @Test fun whatIsShownGoesThroughTheLocksCutoffKeptOnDisk() {
+        val code = blankCommentsAndStrings(store.text)
+        assertTrue("the shown history goes through the cutoff", Regex("""\bsnapshotState\.value\s*=\s*allowedNow\(""").containsMatchIn(code))
+        val wear = Konsist.scopeFromProduction(moduleName = "app-wear").files
+        val ownCutoffs = wear.filter { Regex("""\bvar\s+titlesHiddenUpTo\b""").containsMatchIn(it.text) }.map { it.nameWithExtension }
+        assertEquals("cutoffs kept apart from WatchTitlesHiddenUpTo", emptyList<String>(), ownCutoffs)
+        val alerts = wear.single { it.nameWithExtension == "WatchAlertNotifier.kt" && it.path.replace('\\', '/').contains("/live/") }
+        assertTrue("the watch's alerts ask the cutoff", alerts.text.contains("WatchTitlesHiddenUpTo.hidden("))
+    }
+
+    /**
+     * The phone's place among its snapshots reaches the watch both ways, so the watch can tell a history made after the
+     * lock was taken off with no clock: every snapshot is numbered with the process's place, the lock word is made only by
+     * the part that picks its form by what the watch declared, and the watch declares the ordered form. (Without the
+     * order, a phone clock that was ahead at the lock and set right later kept the titles hidden for as long.)
+     */
+    @Test fun thePhonesOrderReachesTheWatchWithTheLockAndEachSnapshot() {
+        val sync = ProductionCode.files.single { it.nameWithExtension == "WatchSyncManager.kt" }.text
+        val code = blankCommentsAndStrings(sync)
+        assertTrue("snapshots carry the process's place", Regex("""\.withWatchSendOrder\(\s*sessionOrder\s*\)""").containsMatchIn(code))
+        val sends = Regex("""sendMessage\([^)]*WATCH_TITLES_HIDDEN_PATH\s*,\s*(\w+)""").findAll(code).toList()
+        assertEquals("one send of the lock word", 1, sends.size)
+        assertTrue("the lock word's form is picked by what the watch declared", Regex("""\bval\s+${sends.single().groupValues[1]}\s*=\s*watchTitlesHiddenPayloadFor\(""").containsMatchIn(code))
+        val declared = java.io.File(java.io.File("..").canonicalFile, "app-wear/src/main/res/values/wear.xml").readText()
+        assertTrue("the watch declares the ordered lock word", "<item>futacha_watch_lock_order</item>" in declared)
+    }
 }

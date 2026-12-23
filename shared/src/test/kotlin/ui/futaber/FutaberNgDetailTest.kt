@@ -161,11 +161,11 @@ class FutaberNgDetailTest {
 
     @Test fun theSheetRowsAreAddedOnlyWithTheExtensionAndOnlyWhenTheyShowSomething() {
         val ops = FutaberPostDetailOps(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
-        val none = futaberPostDetailActions(false, ops, thread[1], thread, {}, {}, { _, _, _ -> })
+        val none = futaberPostDetailActions(false, ops, thread[1], thread, {}, {}, { _, _, _ -> }, {})
         assertTrue(none.isEmpty())
-        val ids = futaberPostDetailActions(true, ops, thread[1], thread, {}, {}, { _, _, _ -> }).map { it.id }
+        val ids = futaberPostDetailActions(true, ops, thread[1], thread, {}, {}, { _, _, _ -> }, {}).map { it.id }
         assertEquals(listOf("select-copy", "select-search", "quick-quote", "related", "conversation", "same-id"), ids)
-        val lone = futaberPostDetailActions(true, ops, thread[3], thread, {}, {}, { _, _, _ -> }).map { it.id }
+        val lone = futaberPostDetailActions(true, ops, thread[3], thread, {}, {}, { _, _, _ -> }, {}).map { it.id }
         assertEquals(listOf("select-copy", "select-search", "quick-quote", "same-ip"), lone)
     }
 
@@ -176,7 +176,7 @@ class FutaberNgDetailTest {
         var bubble: Pair<FutaberQuoteKind, List<String>>? = null
         val actions = futaberPostDetailActions(true, ops, thread[1], thread, { closed++ }, { quote = it }, { kind, posts, _ ->
             bubble = kind to posts.map { it.id }
-        }).associateBy { it.id }
+        }, {}).associateBy { it.id }
         actions.getValue("select-copy").onClick()
         assertEquals(FutachaPostItemSelectionMode.COPY, ops.selection?.mode)
         actions.getValue("quick-quote").onClick()

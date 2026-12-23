@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>EmptyElseBlock:SavedHtmlViewerActivity.kt:SavedHtmlViewerActivity$if (it is kotlinx.coroutines.CancellationException) throw it</ID>
     <ID>LongMethod:FutachaAppFunctionService.kt:FutachaAppFunctionService$private fun execute</ID>
     <ID>LongMethod:FutachaApplication.kt:FutachaApplication$override fun onCreate</ID>
     <ID>LongMethod:HistoryRefreshWorker.kt:HistoryRefreshWorker$private suspend fun doExclusiveWork: Result</ID>
@@ -13,7 +12,6 @@
     <ID>SwallowedException:HistoryRefreshWorker.kt:HistoryRefreshWorker$e: TimeoutCancellationException</ID>
     <ID>TooGenericExceptionCaught:AndroidModeSwitchCoordinator.kt:AndroidModeSwitchCoordinator$error: Throwable</ID>
     <ID>TooGenericExceptionCaught:AndroidModeSwitchCoordinator.kt:AndroidModeSwitchCoordinator$failure: Throwable</ID>
-    <ID>TooGenericExceptionCaught:AndroidModeSwitchCoordinator.kt:AndroidModeSwitchCoordinator$rollbackFailure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ArchiveReportWorker.kt:ArchiveReportWorker$error: Exception</ID>
     <ID>TooGenericExceptionCaught:BenchmarkFixtureReceiver.kt:BenchmarkFixtureReceiver$error: Exception</ID>
     <ID>TooGenericExceptionCaught:ExternalIntentActivity.kt:ExternalIntentActivity$error: RuntimeException</ID>

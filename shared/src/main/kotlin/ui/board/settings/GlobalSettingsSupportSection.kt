@@ -21,20 +21,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.billing.SupportProduct
 import com.valoser.futacha.shared.billing.SupportPurchaseResult
-import com.valoser.futacha.shared.billing.rememberSupportPurchaseClient
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.ui.board.SettingsSection
 
 
 @Composable
 internal fun GlobalSettingsSupportPurchaseSection(
+    /** Made by the screen, outside the list: it lives as long as the screen, not as long as the item is shown. */
+    purchaseClient: com.valoser.futacha.shared.billing.SupportPurchaseClient,
+    /** Whether a purchase is under way; the screen's, as [purchaseClient]. */
+    purchasing: androidx.compose.runtime.MutableState<Boolean>,
     snackbarHostState: androidx.compose.material3.SnackbarHostState
 ) {
-    val purchaseClient = rememberSupportPurchaseClient()
+    val notices = com.valoser.futacha.shared.ui.board.rememberFutachaNotices(snackbarHostState)
     val coroutineScope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var products by remember { mutableStateOf<List<SupportProduct>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
-    var isPurchasing by remember { mutableStateOf(false) }
+    var isPurchasing by purchasing
     var loadError by remember { mutableStateOf<String?>(null) }
     val storeName = "Google Play"
 
@@ -94,7 +98,9 @@ internal fun GlobalSettingsSupportPurchaseSection(
                     product = product,
                     enabled = !isPurchasing,
                     onClick = {
-                        coroutineScope.launch {
+                        // The purchase runs on lasting work: scrolling the item away or leaving the screen does not drop
+                        // its result, told by the notices every screen shows.
+                        lastingWork.launch {
                             isPurchasing = true
                             val message = try {
                                 val purchaseResult = purchaseClient.purchase(product)
@@ -109,7 +115,7 @@ internal fun GlobalSettingsSupportPurchaseSection(
                                 // Also when the purchase call is cancelled or throws: the buttons must not stay disabled.
                                 isPurchasing = false
                             }
-                            snackbarHostState.showSnackbar(message)
+                            notices(message)
                         }
                     }
                 )

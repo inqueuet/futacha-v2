@@ -73,7 +73,9 @@ class ToshiakiSettingsShownSaveTest {
         compose.setContent {
             MaterialTheme {
                 CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                    ToshiakiSettingsScreen(path, store, preferences, null, onNavigate = {}, onBack = {})
+                    com.valoser.futacha.shared.ui.WithTestLastingWork {
+                        ToshiakiSettingsScreen(path, store, preferences, null, onNavigate = {}, onBack = {})
+                    }
                 }
             }
         }

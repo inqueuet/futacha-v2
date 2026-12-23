@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.launchAnswering
 import com.valoser.futacha.shared.classic.removeDuplicateBoardSummaries
 import com.valoser.futacha.shared.site.upgradeOfficialFutabaHttpUrl
 import com.valoser.futacha.shared.media.MediaFeatureSettings
@@ -34,6 +35,7 @@ import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.endingQuietlyOnFailure
 import com.valoser.futacha.shared.util.PreferredFileManager
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import kotlinx.coroutines.CoroutineScope
@@ -54,11 +56,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import com.valoser.futacha.shared.util.finishOnceAsked
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -120,8 +122,13 @@ class AppStateStore internal constructor(
     historyNowMillis: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
 ) {
     private val observationScope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
+    /** A read that fails is logged and told through [lastStorageError]; the sharing stops, and reads again when watched again. */
     private fun <T> Flow<T>.shared(): Flow<T> =
-        flowOn(AppDispatchers.io).shareIn(observationScope, SharingStarted.WhileSubscribed(0, 0), replay = 1)
+        endingQuietlyOnFailure(TAG, "A watched setting") { failure ->
+            _lastStorageError.value = StorageError("observe", failure.message ?: failure::class.simpleName.orEmpty(),
+                kotlin.time.Clock.System.now().toEpochMilliseconds())
+            tellFailure(OBSERVED_DATA_NOT_READ_MESSAGE)
+        }.flowOn(AppDispatchers.io).shareIn(observationScope, SharingStarted.WhileSubscribed(0, 0), replay = 1)
 
     fun close() { observationScope.cancel() }
 
@@ -201,8 +208,31 @@ class AppStateStore internal constructor(
     private val _lastStorageError = MutableStateFlow<StorageError?>(null)
     val lastStorageError: StateFlow<StorageError?> = _lastStorageError.asStateFlow()
 
+    private val failuresTold = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val _failureToTell = MutableStateFlow<String?>(null)
+
+    /**
+     * A failure no answer carries (the work ran by itself), in the words to show. The app shows it in every mode and then
+     * says so with [failureWasTold]. [lastStorageError] is a record for the caller and the tests: no screen shows it, so a
+     * failure left only there reached nobody.
+     */
+    val failureToTell: StateFlow<String?> = _failureToTell.asStateFlow()
+
+    /** Shows [message] once in this process (the same reading fails again at every screen). */
+    fun tellFailure(message: String) {
+        if (failuresTold.add(message)) _failureToTell.value = message
+    }
+
+    fun failureWasTold(message: String) {
+        val _ = _failureToTell.compareAndSet(message, null)
+    }
+
     companion object {
         private const val TAG = "AppStateStore"
+        internal const val OBSERVED_DATA_NOT_READ_MESSAGE = "保存データの一部を読み込めませんでした。表示が古いことがあります"
+        internal const val BOARDS_NOT_READ_MESSAGE = "板の一覧を読み込めませんでした。アプリを開き直してください"
+        internal const val BOARDS_NOT_WRITTEN_MESSAGE = "板の一覧の変更を保存できませんでした"
+        internal const val HISTORY_NOT_READ_MESSAGE = "履歴を読み込めませんでした。アプリを開き直してください"
         private const val SCROLL_DEBOUNCE_DELAY_MS = 2_000L
         private const val SELF_IDENTIFIER_MAX_ENTRIES = 20
         private const val SELF_POST_KEY_DELIMITER = "::"
@@ -220,7 +250,7 @@ class AppStateStore internal constructor(
         runStorageMutation = ::runStorageMutation,
         tag = TAG
     )
-    private val historyOperations = AppStateHistoryOperations(
+    internal val historyOperations = AppStateHistoryOperations(
         tag = TAG,
         historyCoordinator = historyCoordinator,
         scrollPersistenceCoordinator = scrollPersistenceCoordinator,
@@ -253,6 +283,24 @@ class AppStateStore internal constructor(
     }
     val observedBoards: Flow<List<BoardSummary>> = boards.shared()
 
+    /**
+     * The boards as they are now, for work that needs an answer. Fails when they cannot be read this start, where
+     * [boards] gives nothing: a one-shot read of it waited for ever (a watch run kept its lock, a mode switch never ended).
+     */
+    suspend fun readBoards(): List<BoardSummary> {
+        (boardStore?.route() as? AppStateBoardRoute.Unavailable)?.let { unavailable ->
+            throw java.io.IOException(BOARDS_NOT_READ_MESSAGE, unavailable.reason)
+        }
+        return boards.first()
+    }
+
+    /** Whether a stored list is there that does not decode ([boards] is then empty, and says nothing of the person's boards). */
+    suspend fun storedBoardsUnreadable(): Boolean {
+        if (boardRoute() != AppStateBoardRoute.DataStore) return false
+        val raw = storage.boardsJson.first() ?: return false
+        return kotlinx.coroutines.withContext(AppDispatchers.parsing) { decodeAppStateBoardsResult(raw, json) }.isFailure
+    }
+
     private val dataStoreBoardsExplicitlyEmpty: Flow<Boolean> = storage.boardsJson.map { raw ->
         raw?.trim()?.let { value -> value.length <= 32 && value.filterNot(Char::isWhitespace) == "[]" } == true
     }.distinctUntilChanged()
@@ -281,11 +329,13 @@ class AppStateStore internal constructor(
             val route = store.route()
             // 12-S7 (design 6-1): after the boards' choice, as its order says; told once when it cannot be made.
             historyRouteChoice?.let { choose ->
+                // Answered however it ends (a cancel of the store's scope too): a waiter is never kept for ever.
+                val _ = observationScope.launchAnswering(historyRouteDecided) { choose() }
                 observationScope.launch {
-                    val history = choose()
-                    historyRouteDecided.complete(history)
+                    val history = historyRouteOrUnavailable()
                     if (history is com.valoser.futacha.shared.state.room.compat.HistoryRoute.Unavailable) {
                         runStorageMutation("history", { "Where the history is could not be decided this start" }) { throw history.reason }
+                        tellFailure(HISTORY_NOT_READ_MESSAGE)
                     }
                 }
             }
@@ -293,9 +343,12 @@ class AppStateStore internal constructor(
                 AppStateBoardRoute.DataStore -> Unit
                 is AppStateBoardRoute.Table -> route.table.writeFailures.collect { failure ->
                     runStorageMutation("updateBoards", { "A board pass could not write the boards" }) { throw failure }
+                    tellFailure(BOARDS_NOT_WRITTEN_MESSAGE)
                 }
-                is AppStateBoardRoute.Unavailable ->
+                is AppStateBoardRoute.Unavailable -> {
                     runStorageMutation("boards", { "The boards could not be read this start" }) { throw route.reason }
+                    tellFailure(BOARDS_NOT_READ_MESSAGE)
+                }
             }
         }
     }
@@ -309,7 +362,18 @@ class AppStateStore internal constructor(
      */
     suspend fun historyRoute(): com.valoser.futacha.shared.state.room.compat.HistoryRoute =
         if (historyRouteChoice == null || boardStore == null) com.valoser.futacha.shared.state.room.compat.HistoryRoute.Sync
-        else historyRouteDecided.await()
+        else historyRouteOrUnavailable()
+
+    /** The history's choice, or unavailable when the choice ended without one (its scope cancelled, a failure). */
+    private suspend fun historyRouteOrUnavailable(): com.valoser.futacha.shared.state.room.compat.HistoryRoute = try {
+        historyRouteDecided.await()
+    } catch (notGiven: com.valoser.futacha.shared.util.AnswerNotGivenException) {
+        com.valoser.futacha.shared.state.room.compat.HistoryRoute.Unavailable(notGiven)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // the choice failed: unavailable this start
+        com.valoser.futacha.shared.state.room.compat.HistoryRoute.Unavailable(failure)
+    }
 
     // Any read failure, not only an unavailable store (audit 2026-12-08 S03-03): an SQLite error or an unreadable
     // row ended this flow, and the shared observation's scope has no handler, so the process went down.
@@ -320,20 +384,28 @@ class AppStateStore internal constructor(
                 historyFileStore.changes.map { Unit },
                 storage.historyJson.map { Unit }
             )
-                .mapNotNull {
-                    try {
-                        historyFileStore.readHistorySnapshot(
-                            clearLegacyHistoryJson = { storage.updateHistoryJson("[]") }
-                        ) {
-                            storage.historyJson.first()
+                .map {
+                    var failing = 0L
+                    var read: List<ThreadHistoryEntry>? = null
+                    while (read == null) {
+                        read = try {
+                            historyFileStore.readHistorySnapshot(
+                                clearLegacyHistoryJson = { storage.updateHistoryJson("[]") }
+                            ) {
+                                storage.historyJson.first()
+                            }
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            // An unavailable read is not a loaded empty history: subscribers keep waiting (or keep what
+                            // they show), and it is read again on its own. Waiting for the next change of the history
+                            // left a screen loading until the app was started again, when one read failed at the start.
+                            failing++
+                            if (failing == 1L) Logger.e(TAG, "Failed to observe saved history; still trying", error)
+                            null
                         }
-                    } catch (error: Exception) {
-                        if (error is kotlinx.coroutines.CancellationException) throw error
-                        // An unavailable read is not a loaded empty history. Keep
-                        // subscribers waiting, and retry on the next storage event.
-                        Logger.e(TAG, "Failed to observe saved history", error)
-                        null
+                        if (read == null) kotlinx.coroutines.delay(historyReadBackoffMillis(failing))
                     }
+                    read
                 }
                 .distinctUntilChanged()
         } else {
@@ -374,7 +446,7 @@ class AppStateStore internal constructor(
      * Changes the media settings. Settings stored by another version are kept as they are: the change throws
      * [MediaFeatureSettingsKeptException] (the switches tell "設定を保存できませんでした", as for a failed write).
      */
-    suspend fun updateMediaFeatureSettings(change: (MediaFeatureSettings) -> MediaFeatureSettings) {
+    suspend fun updateMediaFeatureSettings(change: (MediaFeatureSettings) -> MediaFeatureSettings): Unit = finishOnceAsked {
         mediaFeatureSettingsMutex.withLock {
             val previous = when (val read = MediaFeatureSettings.read(storage.mediaFeatureSettingsJson.first())) {
                 MediaFeatureSettingsRead.NothingReadable -> MediaFeatureSettings.Disabled
@@ -472,7 +544,7 @@ class AppStateStore internal constructor(
      * Saves [boards]. A failure is recorded in [lastStorageError] and not thrown, as before; the result says whether the
      * boards were saved, for a caller that must not report success (or go on to what depends on the boards) when not.
      */
-    suspend fun setBoards(boards: List<BoardSummary>): Boolean =
+    suspend fun setBoards(boards: List<BoardSummary>): Boolean = finishOnceAsked {
         when (val route = boardRoute()) {
             AppStateBoardRoute.DataStore -> boardsCoordinator.setBoards(boards)
             is AppStateBoardRoute.Table ->
@@ -480,11 +552,12 @@ class AppStateStore internal constructor(
             is AppStateBoardRoute.Unavailable ->
                 runReportedMutation("setBoards", { "Failed to save ${boards.size} boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
         }
+    }
 
     /** As [setBoards]: true when the change was saved, or when [transform] changed nothing. */
     suspend fun updateBoards(
         transform: (List<BoardSummary>) -> List<BoardSummary>
-    ): Boolean =
+    ): Boolean = finishOnceAsked {
         when (val route = boardRoute()) {
             AppStateBoardRoute.DataStore -> boardsCoordinator.updateBoards(transform)
             is AppStateBoardRoute.Table ->
@@ -492,40 +565,43 @@ class AppStateStore internal constructor(
             is AppStateBoardRoute.Unavailable ->
                 runReportedMutation("updateBoards", { "Failed to update boards" }) { throw IllegalStateException("The boards are not available this start", route.reason) }
         }
+    }
 
     /** Throws when the history was not written, told through [lastStorageError] too (as before 2026-12-15). */
-    suspend fun setHistory(history: List<ThreadHistoryEntry>) {
-        val failure = historyOperations.setHistory(history).failure() ?: return
+    suspend fun setHistory(history: List<ThreadHistoryEntry>): Unit = finishOnceAsked {
+        val failure = historyOperations.setHistory(history).failure() ?: return@finishOnceAsked
         runStorageMutation("setHistory", { "Failed to save history with ${history.size} entries" }, rethrowOnFailure = true) {
             throw failure
         }
     }
 
     /** See [AppStateHistoryOperations.beginHistoryImport]. */
-    suspend fun beginHistoryImport(): HistoryImportTicket = historyOperations.beginHistoryImport()
+    suspend fun beginHistoryImport(): HistoryImportTicket = finishOnceAsked { historyOperations.beginHistoryImport() }
 
     suspend fun mergeImportedHistory(
         imported: Collection<ThreadHistoryEntry>,
         ticket: HistoryImportTicket
-    ): HistoryArchiveImportMergeResult = historyOperations.mergeImportedHistory(imported, ticket)
+    ): HistoryArchiveImportMergeResult = finishOnceAsked { historyOperations.mergeImportedHistory(imported, ticket) }
 
-    suspend fun endHistoryImport(ticket: HistoryImportTicket) = historyOperations.endHistoryImport(ticket)
+    suspend fun endHistoryImport(ticket: HistoryImportTicket) = finishOnceAsked {
+        historyOperations.endHistoryImport(ticket)
+    }
 
     /**
      * Whether the history was cleared. A failure other than a cancellation is told through [lastStorageError], not
      * thrown (audit 2026-12-08 S03-02); [clearHistoryIf] still throws for the callers that must know.
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun clearHistory(): Boolean {
+    suspend fun clearHistory(): Boolean = finishOnceAsked {
         // What follows a clear (the copies holding history) runs only once the history was cleared: before 2026-12-15
         // a history that could not be read was told as cleared, and the copies went while the rows stayed.
-        if (!reported("clearHistory", { "Failed to clear the history" }, historyOperations.clearHistory())) return false
-        return runReportedMutation("clearHistory", { "Failed to clear the history" }) { onAllHistoryCleared?.invoke() }
+        if (!reported("clearHistory", { "Failed to clear the history" }, historyOperations.clearHistory())) return@finishOnceAsked false
+        return@finishOnceAsked runReportedMutation("clearHistory", { "Failed to clear the history" }) { onAllHistoryCleared?.invoke() }
     }
 
     /** The rows removed, null when [covered] said no. Throws when the history could not be read or written. */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    internal suspend fun clearHistoryIf(covered: (List<ThreadHistoryEntry>) -> Boolean): List<ThreadHistoryEntry>? {
+    internal suspend fun clearHistoryIf(covered: (List<ThreadHistoryEntry>) -> Boolean): List<ThreadHistoryEntry>? = finishOnceAsked {
         val removed = when (val change = historyOperations.clearHistoryIf(covered)) {
             is HistoryChange.Committed -> change.result
             is HistoryChange.Unchanged -> change.result
@@ -533,7 +609,7 @@ class AppStateStore internal constructor(
             is HistoryChange.Refused -> throw change.reason
         }
         if (removed != null) onAllHistoryCleared?.invoke()
-        return removed
+        return@finishOnceAsked removed
     }
 
     /**
@@ -542,7 +618,7 @@ class AppStateStore internal constructor(
      */
     suspend fun updateHistory(
         transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>
-    ) = historyOperations.updateHistory(transform).throwIfRefused()
+    ) = finishOnceAsked { historyOperations.updateHistory(transform).throwIfRefused() }
 
     /**
      * Whether [change] left the history as asked. When not, the reason is told through [lastStorageError] (a history
@@ -564,47 +640,69 @@ class AppStateStore internal constructor(
         }
     }
 
-    suspend fun setBackgroundRefreshEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setBackgroundRefreshEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setBackgroundRefreshEnabled(enabled)
+    }
 
-    suspend fun setUpdateCheckEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setUpdateCheckEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setUpdateCheckEnabled(enabled)
+    }
 
-    suspend fun setWatchAlertEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setWatchAlertEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setWatchAlertEnabled(enabled)
+    }
 
-    suspend fun setHasShownPostingNotice(shown: Boolean) =
+    suspend fun setHasShownPostingNotice(shown: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setHasShownPostingNotice(shown)
+    }
 
-    suspend fun setPastThreadSearchNoticeHidden(hidden: Boolean) =
+    suspend fun setPastThreadSearchNoticeHidden(hidden: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setPastThreadSearchNoticeHidden(hidden)
+    }
 
-    suspend fun setLastUsedDeleteKey(deleteKey: String) =
+    suspend fun setLastUsedDeleteKey(deleteKey: String): Boolean = finishOnceAsked {
         preferenceOperations.setLastUsedDeleteKey(deleteKey)
+    }
 
-    suspend fun setLightweightModeEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setLightweightModeEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setLightweightModeEnabled(enabled)
+    }
 
-    suspend fun setThreadSummaryModeEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThreadSummaryModeEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setThreadSummaryModeEnabled(enabled)
+    }
 
-    suspend fun setAiPostFilterEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setAiPostFilterEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setAiPostFilterEnabled(enabled)
+    }
 
-    suspend fun setAiCommandEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setAiCommandEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setAiCommandEnabled(enabled)
+    }
 
     /** Whether the password was kept (audit 2026-12-08 G25). */
-    suspend fun setAppLockPassword(password: String): Boolean =
-        preferenceOperations.setAppLockPassword(password)
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setAppLockPassword(password: String): Boolean = finishOnceAsked {
+        // Its turn is taken as it is called, before the hashing (finishOnceAsked runs on the caller at once).
+        val asked = preferenceOperations.askAppLockChange()
+        preferenceOperations.setAppLockPassword(password, asked)
+    }
 
     /**
      * After [password] unlocked a `sha256-v1` [verifiedHash], stores the same password as
      * `pbkdf2-v1` — only if the hash was not changed meanwhile. A failure leaves the old hash
      * (the next unlock tries again) and never fails the unlock.
      */
-    suspend fun migrateAppLockPasswordHash(password: String, verifiedHash: String): Boolean =
+    suspend fun migrateAppLockPasswordHash(password: String, verifiedHash: String): Boolean = finishOnceAsked {
         preferenceOperations.migrateAppLockPasswordHash(password, verifiedHash)
+    }
 
     /**
      * The only place that drops the biometric key on its own: the explicit clear action. A UI
@@ -612,88 +710,125 @@ class AppStateStore internal constructor(
      * failure) and delete a key that is still in use (Phase 9 audit 2).
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun clearAppLockPassword(): Boolean {
+    suspend fun clearAppLockPassword(): Boolean = finishOnceAsked {
+        val _ = preferenceOperations.askAppLockChange() // a password still being hashed is not written over this clear
         // A failed write leaves the lock (and its biometrics) on, so its key is kept (audit 3).
         val cleared = preferenceOperations.clearAppLockPassword()
         if (cleared) deleteAppLockBiometricKey()
-        return cleared
+        cleared
     }
 
-    suspend fun setManualSaveDirectory(directory: String) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setManualSaveDirectory(directory: String): Boolean = finishOnceAsked {
         preferenceOperations.setManualSaveDirectory(directory)
+    }
 
     /**
      * Set manual save location using SaveLocation (path, URI, or bookmark).
      * Persists the raw string representation internally.
      */
-    suspend fun setManualSaveLocation(location: SaveLocation) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setManualSaveLocation(location: SaveLocation): Boolean = finishOnceAsked {
         preferenceOperations.setManualSaveLocation(location)
+    }
 
-    suspend fun setAttachmentPickerPreference(preference: AttachmentPickerPreference) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setAttachmentPickerPreference(preference: AttachmentPickerPreference): Boolean = finishOnceAsked {
         preferenceOperations.setAttachmentPickerPreference(preference)
+    }
 
-    suspend fun setSaveDirectorySelection(selection: SaveDirectorySelection) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setSaveDirectorySelection(selection: SaveDirectorySelection): Boolean = finishOnceAsked {
         preferenceOperations.setSaveDirectorySelection(selection)
+    }
 
-    suspend fun setThreadGalleryTapAction(action: ThreadGalleryTapAction) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThreadGalleryTapAction(action: ThreadGalleryTapAction): Boolean = finishOnceAsked {
         preferenceOperations.setThreadGalleryTapAction(action)
+    }
 
-    suspend fun setThreadGalleryThumbnailMode(mode: ThreadGalleryThumbnailMode) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThreadGalleryThumbnailMode(mode: ThreadGalleryThumbnailMode): Boolean = finishOnceAsked {
         preferenceOperations.setThreadGalleryThumbnailMode(mode)
+    }
 
-    suspend fun setThemeMode(mode: ThemeMode) =
-        preferenceOperations.setThemeMode(mode)
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThemeMode(mode: ThemeMode): Boolean = finishOnceAsked { preferenceOperations.setThemeMode(mode) }
 
-    suspend fun setThemePalette(palette: ThemePalette) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThemePalette(palette: ThemePalette): Boolean = finishOnceAsked {
         preferenceOperations.setThemePalette(palette)
+    }
 
-    suspend fun setAppIconVariant(variant: AppIconVariant) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setAppIconVariant(variant: AppIconVariant): Boolean = finishOnceAsked {
         preferenceOperations.setAppIconVariant(variant)
+    }
 
-    suspend fun setThreadDisplayMode(mode: ThreadDisplayMode) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThreadDisplayMode(mode: ThreadDisplayMode): Boolean = finishOnceAsked {
         preferenceOperations.setThreadDisplayMode(mode)
+    }
 
-    suspend fun setThreadBodyTextSize(size: ThreadBodyTextSize) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThreadBodyTextSize(size: ThreadBodyTextSize): Boolean = finishOnceAsked {
         preferenceOperations.setThreadBodyTextSize(size)
+    }
 
-    suspend fun setThreadPostImageSize(size: ThreadPostImageSize) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setThreadPostImageSize(size: ThreadPostImageSize): Boolean = finishOnceAsked {
         preferenceOperations.setThreadPostImageSize(size)
+    }
 
-    suspend fun setCompactThreadHeaderEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setCompactThreadHeaderEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setCompactThreadHeaderEnabled(enabled)
+    }
 
-    suspend fun setPreferredFileManager(packageName: String?, label: String?) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setPreferredFileManager(packageName: String?, label: String?): Boolean = finishOnceAsked {
         preferenceOperations.setPreferredFileManager(packageName, label)
+    }
 
     fun getPreferredFileManager(): Flow<PreferredFileManager?> =
         preferenceOperations.getPreferredFileManager()
 
-    suspend fun setPrivacyFilterEnabled(enabled: Boolean) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setPrivacyFilterEnabled(enabled: Boolean): Boolean = finishOnceAsked {
         preferenceOperations.setPrivacyFilterEnabled(enabled)
+    }
 
-    suspend fun setCatalogDisplayStyle(style: CatalogDisplayStyle) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setCatalogDisplayStyle(style: CatalogDisplayStyle): Boolean = finishOnceAsked {
         preferenceOperations.setCatalogDisplayStyle(style)
+    }
 
-    suspend fun setCatalogGridColumns(columns: Int) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setCatalogGridColumns(columns: Int): Boolean = finishOnceAsked {
         preferenceOperations.setCatalogGridColumns(columns)
+    }
 
-    suspend fun setCatalogFetchRows(rows: Int) =
-        preferenceOperations.setCatalogFetchRows(rows)
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setCatalogFetchRows(rows: Int): Boolean = finishOnceAsked { preferenceOperations.setCatalogFetchRows(rows) }
 
-    suspend fun setCatalogMode(boardId: String, mode: CatalogMode) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setCatalogMode(boardId: String, mode: CatalogMode): Boolean = finishOnceAsked {
         preferenceOperations.setCatalogMode(boardId, mode)
+    }
 
     /** The board's catalog mode under its shared key ([BoardSettingKeys], D-B1). */
-    suspend fun setCatalogMode(keys: BoardSettingKeys, mode: CatalogMode) =
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun setCatalogMode(keys: BoardSettingKeys, mode: CatalogMode): Boolean = finishOnceAsked {
         preferenceOperations.setCatalogMode(keys, mode)
+    }
 
     /**
      * The migration of the board-keyed settings (D-B1, stage `boardkeyed-maps-v1`): moves them from the keys earlier
      * versions used to the shared ones ([moves]: earlier key to shared key). Fails when a map cannot be read or
      * written; an unreadable board watch word map is left as it is.
      */
-    internal suspend fun moveBoardKeyedSettings(moves: Map<String, String>) {
-        if (moves.isEmpty()) return
+    internal suspend fun moveBoardKeyedSettings(moves: Map<String, String>): Unit = finishOnceAsked {
+        if (moves.isEmpty()) return@finishOnceAsked
         wordListEditMutex.withLockOnIo {
             preferenceOperations.moveBoardKeyedSettings(moves, boardWatchWords = storedBoardWatchWordsForEdit() != null)
         }
@@ -703,101 +838,116 @@ class AppStateStore internal constructor(
     // A whole list written by set... is for a list that does not start from the stored one (a test, an import). The
     // app's own edits go through update..., which re-applies the edit to the latest stored list under one lock: a list
     // read first and written after lost what changed in between (WordListEditArchitectureTest).
-    suspend fun setNgHeaders(headers: List<String>) {
-        if (storedWordListForEdit(AppStateWordList.NG_HEADERS) != null) preferenceOperations.setNgHeaders(headers)
+    suspend fun setNgHeaders(headers: List<String>): WordListEdit = finishOnceAsked {
+        if (storedWordListForEdit(AppStateWordList.NG_HEADERS) == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.setNgHeaders(headers))
     }
 
-    suspend fun setNgWords(words: List<String>) {
-        if (storedWordListForEdit(AppStateWordList.NG_WORDS) != null) preferenceOperations.setNgWords(words)
+    suspend fun setNgWords(words: List<String>): WordListEdit = finishOnceAsked {
+        if (storedWordListForEdit(AppStateWordList.NG_WORDS) == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.setNgWords(words))
     }
 
-    suspend fun setCatalogNgWords(words: List<String>) {
-        if (storedWordListForEdit(AppStateWordList.CATALOG_NG_WORDS) != null) preferenceOperations.setCatalogNgWords(words)
+    suspend fun setCatalogNgWords(words: List<String>): WordListEdit = finishOnceAsked {
+        if (storedWordListForEdit(AppStateWordList.CATALOG_NG_WORDS) == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.setCatalogNgWords(words))
     }
 
-    suspend fun setWatchWords(words: List<String>) {
-        if (storedWordListForEdit(AppStateWordList.WATCH_WORDS) != null) preferenceOperations.setWatchWords(words)
+    suspend fun setWatchWords(words: List<String>): WordListEdit = finishOnceAsked {
+        if (storedWordListForEdit(AppStateWordList.WATCH_WORDS) == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.setWatchWords(words))
     }
 
-    suspend fun setBoardWatchWords(boardId: String, words: List<String>) {
-        if (storedBoardWatchWordsForEdit() != null) preferenceOperations.setBoardWatchWords(boardId, words)
+    suspend fun setBoardWatchWords(boardId: String, words: List<String>): WordListEdit = finishOnceAsked {
+        if (storedBoardWatchWordsForEdit() == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.setBoardWatchWords(boardId, words))
     }
 
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun clearBoardWatchWordsOverride(boardId: String) {
-        if (storedBoardWatchWordsForEdit() != null) preferenceOperations.clearBoardWatchWordsOverride(boardId)
+    suspend fun clearBoardWatchWordsOverride(boardId: String): WordListEdit = finishOnceAsked {
+        if (storedBoardWatchWordsForEdit() == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.clearBoardWatchWordsOverride(boardId))
     }
 
     /** The board's own watch words under its shared key ([BoardSettingKeys], D-B1). */
-    suspend fun setBoardWatchWords(keys: BoardSettingKeys, words: List<String>) {
-        if (storedBoardWatchWordsForEdit() != null) preferenceOperations.setBoardWatchWords(keys, words)
+    suspend fun setBoardWatchWords(keys: BoardSettingKeys, words: List<String>): WordListEdit = finishOnceAsked {
+        if (storedBoardWatchWordsForEdit() == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.setBoardWatchWords(keys, words))
     }
 
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun clearBoardWatchWordsOverride(keys: BoardSettingKeys) {
-        if (storedBoardWatchWordsForEdit() != null) preferenceOperations.clearBoardWatchWordsOverride(keys)
+    suspend fun clearBoardWatchWordsOverride(keys: BoardSettingKeys): WordListEdit = finishOnceAsked {
+        if (storedBoardWatchWordsForEdit() == null) WordListEdit.UNREADABLE
+        else WordListEdit.of(preferenceOperations.clearBoardWatchWordsOverride(keys))
     }
 
     /**
      * Atomically re-applies [edit] to the board's own watch words, only when the board has its own (no list of its own is
      * made from the global one): read under either key, written under the shared one.
      */
-    suspend fun updateOwnBoardWatchWords(keys: BoardSettingKeys, edit: (List<String>) -> List<String>) {
+    suspend fun updateOwnBoardWatchWords(keys: BoardSettingKeys, edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
-            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo
-            if (!boardLists.hasBoardSetting(keys)) return@withLockOnIo
-            preferenceOperations.setBoardWatchWords(keys, edit(boardLists.boardSetting(keys).orEmpty()))
+            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo WordListEdit.UNREADABLE
+            // No list of its own: nothing to change, and nothing was refused.
+            if (!boardLists.hasBoardSetting(keys)) return@withLockOnIo WordListEdit.SAVED
+            WordListEdit.of(preferenceOperations.setBoardWatchWords(keys, edit(boardLists.boardSetting(keys).orEmpty())))
         }
     }
 
     /** [updateBoardWatchWords] for [keys]' board: read under either key, written under the shared one (D-B1). */
-    suspend fun updateBoardWatchWords(keys: BoardSettingKeys, edit: (List<String>) -> List<String>) {
+    suspend fun updateBoardWatchWords(keys: BoardSettingKeys, edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
-            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo
+            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo WordListEdit.UNREADABLE
             val base = boardLists.boardSetting(keys)
                 ?: storedWordListForEdit(AppStateWordList.WATCH_WORDS)
-                ?: return@withLockOnIo
-            preferenceOperations.setBoardWatchWords(keys, edit(base))
+                ?: return@withLockOnIo WordListEdit.UNREADABLE
+            WordListEdit.of(preferenceOperations.setBoardWatchWords(keys, edit(base)))
         }
     }
 
     /** Atomically re-applies [edit] to the latest stored NG headers. */
-    suspend fun updateNgHeaders(edit: (List<String>) -> List<String>) {
+    suspend fun updateNgHeaders(edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
-            storedWordListForEdit(AppStateWordList.NG_HEADERS)?.let { preferenceOperations.setNgHeaders(edit(it)) }
+            val stored = storedWordListForEdit(AppStateWordList.NG_HEADERS) ?: return@withLockOnIo WordListEdit.UNREADABLE
+            WordListEdit.of(preferenceOperations.setNgHeaders(edit(stored)))
         }
     }
 
     /** Atomically re-applies [edit] to the latest stored NG words. */
-    suspend fun updateNgWords(edit: (List<String>) -> List<String>) {
+    suspend fun updateNgWords(edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
-            storedWordListForEdit(AppStateWordList.NG_WORDS)?.let { preferenceOperations.setNgWords(edit(it)) }
+            val stored = storedWordListForEdit(AppStateWordList.NG_WORDS) ?: return@withLockOnIo WordListEdit.UNREADABLE
+            WordListEdit.of(preferenceOperations.setNgWords(edit(stored)))
         }
     }
 
     /**
      * Atomically decides on the latest stored catalog NG words: [decide] answers the new list (null: leave it) and what
-     * to tell. Null when the stored list cannot be read (nothing is written then).
+     * to tell. Null when the stored list cannot be read, or the write failed (the stored list is as it was then).
      */
-    suspend fun <R> decideCatalogNgWords(decide: (List<String>) -> Pair<List<String>?, R>): R? =
+    suspend fun <R> decideCatalogNgWords(decide: (List<String>) -> Pair<List<String>?, R>): R? = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
             val stored = storedWordListForEdit(AppStateWordList.CATALOG_NG_WORDS) ?: return@withLockOnIo null
             val (words, told) = decide(stored)
-            if (words != null) preferenceOperations.setCatalogNgWords(words)
+            // A failed write tells nothing of a change: it is as when the list cannot be read.
+            if (words != null && !preferenceOperations.setCatalogNgWords(words)) return@withLockOnIo null
             told
         }
+    }
 
     /** Atomically re-applies [edit] to the latest stored catalog NG words. */
-    suspend fun updateCatalogNgWords(edit: (List<String>) -> List<String>) {
+    suspend fun updateCatalogNgWords(edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
-            storedWordListForEdit(AppStateWordList.CATALOG_NG_WORDS)?.let { preferenceOperations.setCatalogNgWords(edit(it)) }
+            val stored = storedWordListForEdit(AppStateWordList.CATALOG_NG_WORDS) ?: return@withLockOnIo WordListEdit.UNREADABLE
+            WordListEdit.of(preferenceOperations.setCatalogNgWords(edit(stored)))
         }
     }
 
     /** Atomically re-applies [edit] to the latest stored global watch words. */
-    suspend fun updateWatchWords(edit: (List<String>) -> List<String>) {
+    suspend fun updateWatchWords(edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
-            storedWordListForEdit(AppStateWordList.WATCH_WORDS)?.let { preferenceOperations.setWatchWords(edit(it)) }
+            val stored = storedWordListForEdit(AppStateWordList.WATCH_WORDS) ?: return@withLockOnIo WordListEdit.UNREADABLE
+            WordListEdit.of(preferenceOperations.setWatchWords(edit(stored)))
         }
     }
 
@@ -805,15 +955,15 @@ class AppStateStore internal constructor(
      * Atomically re-applies [edit] to the board's watch words; without an
      * override the global list is the starting point, as in the editor.
      */
-    suspend fun updateBoardWatchWords(boardId: String, edit: (List<String>) -> List<String>) {
+    suspend fun updateBoardWatchWords(boardId: String, edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {
             val normalizedBoardId = boardId.trim()
-            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo
+            val boardLists = storedBoardWatchWordsForEdit() ?: return@withLockOnIo WordListEdit.UNREADABLE
             // An unreadable global list is not the starting point of a new override either.
             val base = boardLists[normalizedBoardId]
                 ?: storedWordListForEdit(AppStateWordList.WATCH_WORDS)
-                ?: return@withLockOnIo
-            preferenceOperations.setBoardWatchWords(normalizedBoardId, edit(base))
+                ?: return@withLockOnIo WordListEdit.UNREADABLE
+            WordListEdit.of(preferenceOperations.setBoardWatchWords(normalizedBoardId, edit(base)))
         }
     }
 
@@ -850,17 +1000,24 @@ class AppStateStore internal constructor(
      * [lastStorageError], until [resetUnreadableWordList] (「初期化する」).
      */
     private suspend fun storedWordListForEdit(list: AppStateWordList): List<String>? {
-        val raw = storedWordListJson(list).first()
+        val raw = readForEdit(list) { storedWordListJson(list).first() }.getOrElse { return null }
         return withContext(AppDispatchers.parsing) { readStoredStringListValue(raw, json, stringListSerializer) }
             .getOrElse { error -> refuseUnreadableWordListEdit(list, error); null }
     }
 
     /** [storedWordListForEdit] for the per-board watch words. */
     private suspend fun storedBoardWatchWordsForEdit(): Map<String, List<String>>? {
-        val raw = storage.boardWatchWordsJson.first()
+        val raw = readForEdit(AppStateWordList.BOARD_WATCH_WORDS) { storage.boardWatchWordsJson.first() }.getOrElse { return null }
         return withContext(AppDispatchers.parsing) { readStoredStringListMapValue(raw, json, stringListMapSerializer) }
             .getOrElse { error -> refuseUnreadableWordListEdit(AppStateWordList.BOARD_WATCH_WORDS, error); null }
     }
+
+    /**
+     * The stored value, or why it could not be read, told as an unreadable list is. The storage's own failure is no
+     * IOException ([StorageException]): one let out ended the app from the button that asked for the edit.
+     */
+    private suspend fun readForEdit(list: AppStateWordList, read: suspend () -> String?): Result<String?> =
+        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { read() }.onFailure { refuseUnreadableWordListEdit(list, it) }
 
     private suspend fun refuseUnreadableWordListEdit(list: AppStateWordList, error: Throwable) {
         runStorageMutation(
@@ -875,8 +1032,11 @@ class AppStateStore internal constructor(
      * 「初期化する」 for a list found unreadable: it is replaced by an empty one, so it can be edited and saved again.
      * A list that reads by now is left as it is. True when it was reset (L87).
      */
-    suspend fun resetUnreadableWordList(list: AppStateWordList): Boolean = wordListEditMutex.withLockOnIo {
-        val raw = storedWordListJson(list).first()
+    suspend fun resetUnreadableWordList(list: AppStateWordList): Boolean = finishOnceAsked {
+        wordListEditMutex.withLockOnIo {
+        // A read that keeps failing is "not reset": the dialog stays open for another try, and the failure no longer
+        // ends the app from the dialog's button.
+        val raw = readForEdit(list) { storedWordListJson(list).first() }.getOrElse { return@withLockOnIo false }
         if (withContext(AppDispatchers.parsing) { isStoredWordListReadable(list, raw) }) return@withLockOnIo false
         var reset = false
         runStorageMutation("reset ${list.name}", { "Failed to reset the unreadable ${list.name}" }) {
@@ -895,18 +1055,23 @@ class AppStateStore internal constructor(
         }
         reset
     }
+    }
 
-    suspend fun setThreadMenuConfig(config: List<ThreadMenuItemConfig>) =
+    suspend fun setThreadMenuConfig(config: List<ThreadMenuItemConfig>) = finishOnceAsked {
         preferenceOperations.setThreadMenuConfig(config)
+    }
 
-    suspend fun setThreadSettingsMenuConfig(config: List<ThreadSettingsMenuItemConfig>) =
+    suspend fun setThreadSettingsMenuConfig(config: List<ThreadSettingsMenuItemConfig>) = finishOnceAsked {
         preferenceOperations.setThreadSettingsMenuConfig(config)
+    }
 
-    suspend fun setThreadMenuEntries(config: List<ThreadMenuEntryConfig>) =
+    suspend fun setThreadMenuEntries(config: List<ThreadMenuEntryConfig>) = finishOnceAsked {
         preferenceOperations.setThreadMenuEntries(config)
+    }
 
-    suspend fun setCatalogNavEntries(config: List<CatalogNavEntryConfig>) =
+    suspend fun setCatalogNavEntries(config: List<CatalogNavEntryConfig>) = finishOnceAsked {
         preferenceOperations.setCatalogNavEntries(config)
+    }
 
     /**
      * Records the person's own post. A failure other than a cancellation is logged and told through [lastStorageError]
@@ -914,11 +1079,12 @@ class AppStateStore internal constructor(
      * catch, so a full disk closed the app right after a reply that had been sent. The history mark is skipped when the
      * mark itself was not kept.
      */
-    suspend fun addSelfPostIdentifier(threadId: String, identifier: String, boardId: String? = null) {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun addSelfPostIdentifier(threadId: String, identifier: String, boardId: String? = null): Unit = finishOnceAsked {
         val recorded = runReportedMutation("addSelfPostIdentifier", { "Failed to record an own post in thread $threadId" }) {
             preferenceOperations.addSelfPostIdentifier(threadId, identifier, boardId)
         }
-        if (!recorded) return
+        if (!recorded) return@finishOnceAsked
         // Not marked: told through lastStorageError; the post number above is kept, which is what marks the post.
         val _ = reported(
             "markHistorySelfPost",
@@ -931,23 +1097,26 @@ class AppStateStore internal constructor(
         )
     }
 
-    suspend fun removeSelfPostIdentifiersForThread(threadId: String, boardId: String? = null) =
+    suspend fun removeSelfPostIdentifiersForThread(threadId: String, boardId: String? = null) = finishOnceAsked {
         preferenceOperations.removeSelfPostIdentifiersForThread(threadId, boardId)
+    }
 
     /** Removes the person's own post numbers of several threads (threadId to boardId) with one write. */
-    suspend fun removeSelfPostIdentifiersForThreads(threads: Collection<Pair<String, String?>>) =
+    suspend fun removeSelfPostIdentifiersForThreads(threads: Collection<Pair<String, String?>>) = finishOnceAsked {
         preferenceOperations.removeSelfPostIdentifiersForThreads(threads)
+    }
 
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun clearSelfPostIdentifiers() =
+    suspend fun clearSelfPostIdentifiers() = finishOnceAsked {
         preferenceSnapshotCoordinator.clearSelfPostIdentifierMap()
+    }
 
     /**
      * Insert or update a history entry while keeping the existing order intact.
      * This is used for incremental updates (e.g., refreshing metadata) without
      * requiring the caller to manage the whole list manually.
      */
-    suspend fun upsertHistoryEntry(entry: ThreadHistoryEntry) {
+    suspend fun upsertHistoryEntry(entry: ThreadHistoryEntry): Unit = finishOnceAsked {
         // Not written: told through lastStorageError (a history write never fails the screen that made it).
         val _ = reported("upsertHistoryEntry", { "Failed to update history thread ${entry.threadId}" }, historyOperations.upsertHistoryEntry(entry))
     }
@@ -970,17 +1139,17 @@ class AppStateStore internal constructor(
      * thrown (ふたちゃ records an open from a LaunchedEffect without a catch, so a full disk once closed the app on
      * every thread opened): a failed write is [HistoryOpenOutcome.NotSaved] and is told through [lastStorageError].
      */
-    suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, request: HistoryOpenRequest): HistoryOpenOutcome {
+    suspend fun prependOrReplaceHistoryEntry(entry: ThreadHistoryEntry, request: HistoryOpenRequest): HistoryOpenOutcome = finishOnceAsked {
         val outcome = historyOperations.prependOrReplaceHistoryEntry(entry, request)
         if (outcome == HistoryOpenOutcome.NotSaved) {
             val _ = runReportedMutation("prependOrReplaceHistoryEntry", { "Failed to record history thread ${entry.threadId}" }) {
                 throw IllegalStateException("The history could not be read or written")
             }
         }
-        return outcome
+        return@finishOnceAsked outcome
     }
 
-    suspend fun prependOrReplaceHistoryEntries(entries: List<ThreadHistoryEntry>) {
+    suspend fun prependOrReplaceHistoryEntries(entries: List<ThreadHistoryEntry>): Unit = finishOnceAsked {
         // Not written: told through lastStorageError (a history write never fails the screen that made it).
         val _ = reported(
             "prependOrReplaceHistoryEntries",
@@ -1000,36 +1169,51 @@ class AppStateStore internal constructor(
     suspend fun otherModeOpens(): Result<List<OtherModeOpen>> = historyOperations.otherModeOpens()
 
     /** としあき(仮)'s store took [opens] (or their rows are gone here): they are no longer kept. */
-    suspend fun otherModeOpensApplied(opens: Collection<OtherModeOpen>): Result<Unit> = historyOperations.otherModeOpensApplied(opens)
+    suspend fun otherModeOpensApplied(opens: Collection<OtherModeOpen>): Result<Unit> = finishOnceAsked {
+        historyOperations.otherModeOpensApplied(opens)
+    }
 
     /** Forgets the deletions of [entries]: としあき(仮) opened them again (plan B3). One made after [request] stays. */
-    suspend fun forgetHistoryTombstones(entries: Collection<ThreadHistoryEntry>, request: HistoryOpenRequest) =
+    suspend fun forgetHistoryTombstones(entries: Collection<ThreadHistoryEntry>, request: HistoryOpenRequest) = finishOnceAsked {
         historyOperations.forgetHistoryTombstones(entries, request)
+    }
 
-    /** A restore the person chose: rows [transform] adds come in whatever their deletion (plan B3). */
-    suspend fun restoreHistory(transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>) =
-        historyOperations.restoreHistory(transform).throwIfRefused()
+    /** The rows here moved to the board [move] names; none is lost. A refused write or an unreadable history is thrown. */
+    suspend fun rekeyHistory(move: (ThreadHistoryEntry) -> ThreadHistoryEntry): Unit = finishOnceAsked {
+        historyOperations.rekeyHistory(move).failure()?.let { throw it }
+    }
+
+    /**
+     * A restore the person chose: rows [transform] adds come in whatever their deletion (plan B3). Thrown when the
+     * history could not be read or written: the restore did not reach the other modes, and its screen says so.
+     */
+    suspend fun restoreHistory(transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>) = finishOnceAsked {
+        historyOperations.restoreHistory(transform).failure()?.let { throw it }
+    }
 
     /** Rows the person chose to import: thrown when the history could not be read or written (nothing was imported). */
-    suspend fun importHistoryEntries(entries: List<ThreadHistoryEntry>) {
+    suspend fun importHistoryEntries(entries: List<ThreadHistoryEntry>): Unit = finishOnceAsked {
         historyOperations.prependOrReplaceHistoryEntries(entries).failure()?.let { throw it }
     }
 
-    suspend fun mergeHistoryEntries(entries: Collection<ThreadHistoryEntry>) =
+    suspend fun mergeHistoryEntries(entries: Collection<ThreadHistoryEntry>) = finishOnceAsked {
         historyOperations.mergeHistoryEntries(entries).throwIfRefused()
+    }
 
     /**
      * Whether the row is removed (and its deletion kept); a failure, or a history that cannot be read, is told through
      * [lastStorageError], not thrown (audit 2026-12-08 S03-02), and is false: what follows a removal must not run.
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun removeHistoryEntry(entry: ThreadHistoryEntry): Boolean =
+    suspend fun removeHistoryEntry(entry: ThreadHistoryEntry): Boolean = finishOnceAsked {
         reported("removeHistoryEntry", { "Failed to remove history thread ${entry.threadId}" }, historyOperations.removeHistoryEntry(entry))
+    }
 
     /** As [removeHistoryEntry], for several rows with one write. */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun removeHistoryEntries(entries: Collection<ThreadHistoryEntry>): Boolean =
+    suspend fun removeHistoryEntries(entries: Collection<ThreadHistoryEntry>): Boolean = finishOnceAsked {
         reported("removeHistoryEntries", { "Failed to remove ${entries.size} history entries" }, historyOperations.removeHistoryEntries(entries))
+    }
 
     suspend fun cancelAllPendingHistoryScrollUpdates() =
         historyOperations.cancelAllPendingScrollUpdates()
@@ -1046,7 +1230,7 @@ class AppStateStore internal constructor(
 
     suspend fun updateHistoryScrollPositionImmediately(
         request: AppStateHistoryScrollUpdateRequest
-    ) = historyOperations.updateHistoryScrollPositionImmediate(request).throwIfRefused()
+    ) = finishOnceAsked { historyOperations.updateHistoryScrollPositionImmediate(request).throwIfRefused() }
 
     /**
      * Write used by the debounced scroll job and the scope-less fallback.
@@ -1058,7 +1242,7 @@ class AppStateStore internal constructor(
         historyOperations.persistHistoryScrollPosition(request).throwIfRefused()
     }
 
-    suspend fun seedIfEmpty(defaults: AppStateSeedDefaults) {
+    suspend fun seedIfEmpty(defaults: AppStateSeedDefaults): Unit = finishOnceAsked {
         try {
             val seedBundles = buildAppStateSeedPayload(
                 AppStateSeedPayloadInputs(
@@ -1076,22 +1260,27 @@ class AppStateStore internal constructor(
                 AppStateBoardRoute.DataStore -> Unit
                 // 12-S6 (design §4 「最初の板と空」): the same seed and the same repairs, on the table.
                 is AppStateBoardRoute.Table -> {
-                    val defaults = decodeAppStateBoardsResult(seedBundles.boards.boardsJson, json).getOrThrow()
+                    val defaults = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { decodeAppStateBoardsResult(seedBundles.boards.boardsJson, json) }.getOrThrow()
                     route.table.seed(defaults) { boards ->
                         removeDuplicateBoardSummaries(boards).map { board ->
                             val upgraded = upgradeOfficialFutabaHttpUrl(board.url)
                             if (upgraded == board.url) board else board.copy(url = upgraded)
                         }
                     }
-                    return
+                    return@finishOnceAsked
                 }
-                is AppStateBoardRoute.Unavailable -> return
+                is AppStateBoardRoute.Unavailable -> return@finishOnceAsked
             }
             val storedBoards = storage.boardsJson.first()
-            val decodedBoards = storedBoards?.let { decodeAppStateBoardsResult(it, json) }
+            val decodedBoards = storedBoards?.let { kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { decodeAppStateBoardsResult(it, json) } }
             if (decodedBoards?.isFailure == true) {
-                Logger.w(TAG, "Repairing corrupted boards preference from startup defaults")
-                storage.updateBoardsJson(seedBundles.boards.boardsJson)
+                // The app cannot be used with no list to show, so the first boards are put in; the person's own list is
+                // kept beside them, in one write (a write over it alone lost every board it named).
+                if (storage.replaceUnreadableBoardsJson(storedBoards, seedBundles.boards.boardsJson)) {
+                    Logger.w(TAG, "The stored boards could not be read: kept aside, and the startup defaults put in")
+                } else {
+                    Logger.w(TAG, "The stored boards could not be read and could not be kept aside: left as they are")
+                }
             } else {
                 // A board saved more than once (the tutorial copies of 2026-10-13 全体検証 7.6) crashes the board
                 // lists, which key their rows by id. Keep one of each.

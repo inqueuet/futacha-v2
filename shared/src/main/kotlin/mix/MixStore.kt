@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.mix
 
+import com.valoser.futacha.shared.util.inTurn
+import com.valoser.futacha.shared.util.finishOnceAsked
 import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.cutTextEnd
 import com.valoser.futacha.shared.classic.ClassicStore
@@ -11,7 +13,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-private val mixStoreMutex = Mutex()
+// One read-change-write of the store at a time, on a queue: no lock is held over the disk (LockIoArchitectureTest).
+private val mixStoreMutex = com.valoser.futacha.shared.util.WorkQueue("mix-store", maxRequests = 64)
 private val mixJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 /**
@@ -84,29 +87,45 @@ class MixStore(private val store: ClassicStore) {
         MixLoadResult.ReadOnly(emptyList(), "保存データを読み込めませんでした")
     }
 
-    suspend fun create(name: String, members: List<String>, order: MixOrderKind, nowMillis: Long): MixCreateResult {
+    suspend fun create(name: String, members: List<String>, order: MixOrderKind, nowMillis: Long): MixCreateResult =
+        finishOnceAsked { add(name, members, order, nowMillis, once = false) }
+
+    /** [create], or the MIX of that name, boards and order already there: decided in the store's turn, so a double tap makes one. */
+    suspend fun createOnce(name: String, members: List<String>, order: MixOrderKind, nowMillis: Long): MixCreateResult =
+        finishOnceAsked { add(name, members, order, nowMillis, once = true) }
+
+    private suspend fun add(name: String, members: List<String>, order: MixOrderKind, nowMillis: Long, once: Boolean): MixCreateResult {
         var written: String? = null
+        var there: String? = null
         val result = mutate { list ->
+            if (once) list.firstOrNull { it.name == cleanName(name) && it.members == members && it.order == order }?.let {
+                there = it.id
+                return@mutate "" // nothing to write
+            }
             if (list.size >= MAX_MIX_COUNT) return@mutate "まとめカタログは${MAX_MIX_COUNT}個までです"
             val id = "__mix__" + newMixIdSuffix(nowMillis, list)
             validateMixDefinition(MixDefinition(id, cleanName(name), members, order, nowMillis))?.let { return@mutate it }
             written = id
             list + MixDefinition(id, cleanName(name), members, order, nowMillis)
         }
+        there?.let { return MixCreateResult.Created(it) }
         return when (result) {
             MixWriteResult.Ok -> MixCreateResult.Created(checkNotNull(written) { "a write with no definition" })
             is MixWriteResult.Refused -> MixCreateResult.Refused(result.message)
         }
     }
 
-    suspend fun update(id: String, transform: (MixDefinition) -> MixDefinition): MixWriteResult = mutate { list ->
+    suspend fun update(id: String, transform: (MixDefinition) -> MixDefinition): MixWriteResult = finishOnceAsked {
+        mutate { list ->
         val old = list.firstOrNull { it.id == id } ?: return@mutate "まとめカタログが見つかりません"
         val new = transform(old).let { it.copy(id = old.id, name = cleanName(it.name)) }
         validateMixDefinition(new)?.let { return@mutate it }
         list.map { if (it.id == id) new else it }
     }
+    }
 
-    suspend fun move(id: String, toIndex: Int): MixWriteResult = mutate { list ->
+    suspend fun move(id: String, toIndex: Int): MixWriteResult = finishOnceAsked {
+        mutate { list ->
         val from = list.indexOfFirst { it.id == id }
         if (from < 0) return@mutate "まとめカタログが見つかりません"
         val mutable = list.toMutableList()
@@ -114,30 +133,33 @@ class MixStore(private val store: ClassicStore) {
         mutable.add(toIndex.coerceIn(0, mutable.size), item)
         mutable
     }
+    }
 
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun delete(id: String): MixWriteResult = mutate { list ->
+    suspend fun delete(id: String): MixWriteResult = finishOnceAsked {
+        mutate { list ->
         if (list.none { it.id == id }) return@mutate "まとめカタログが見つかりません"
         list.filterNot { it.id == id }
     }
+    }
 
     /** lambda は Refused の文（String）か新しい一覧（List）を返す。 */
-    private suspend fun mutate(block: (List<MixDefinition>) -> Any): MixWriteResult = mixStoreMutex.withLock {
+    private suspend fun mutate(block: (List<MixDefinition>) -> Any): MixWriteResult = mixStoreMutex.inTurn {
         val loaded = load()
-        if (loaded is MixLoadResult.ReadOnly) return MixWriteResult.Refused("まとめカタログを変更できません：${loaded.reason}")
+        if (loaded is MixLoadResult.ReadOnly) return@inTurn MixWriteResult.Refused("まとめカタログを変更できません：${loaded.reason}")
         val current = (loaded as MixLoadResult.Ok).mixes
         @Suppress("UNCHECKED_CAST")
         val result = block(current)
-        if (result is String) return MixWriteResult.Refused(result)
+        if (result is String) return@inTurn MixWriteResult.Refused(result)
         @Suppress("UNCHECKED_CAST")
         val json = mixJson.encodeToString(MixFile.serializer(), MixFile(MIX_FORMAT_VERSION, result as List<MixDefinition>))
-        if (!isValidCompatPreference(MIX_DEFINITIONS_KEY, json)) return MixWriteResult.Refused("まとめカタログが多すぎて保存できません")
+        if (!isValidCompatPreference(MIX_DEFINITIONS_KEY, json)) return@inTurn MixWriteResult.Refused("まとめカタログが多すぎて保存できません")
         try {
             store.savePreference(MIX_DEFINITIONS_KEY, json)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            return MixWriteResult.Refused("まとめカタログを保存できませんでした")
+            return@inTurn MixWriteResult.Refused("まとめカタログを保存できませんでした")
         }
         MixWriteResult.Ok
     }

@@ -114,6 +114,7 @@ internal fun toshiakiCacheHealthCheckDue(
  * in the store's transaction). An answer that comes after the address changed, or after the switch went off, is
  * dropped. Gives whether it was stored. The one writer of the health values; a store failure throws.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun runToshiakiCacheHealthCheck(
     store: ClassicStore,
     httpClient: FutachaHttp,

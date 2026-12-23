@@ -75,24 +75,24 @@ class FutachaDraftReadFailureTest {
         }
         val messages = mutableListOf<String>()
         var fields by mutableStateOf(FutachaDraftFields())
-        compose.setContent {
-            val form = remember { FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { null }) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
+            val form = remember { FutachaDraftFormBinding(sendRecord = FutachaSendRecord(), read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { null }) }
             FutachaDraftPersistenceEffect(flaky, fileSystem, FutachaDraftOwner.Reply(tabKey), enabled = true, form = form,
                 onMessage = { messages += it })
-        }
+        }}
         compose.waitUntil(5_000) { FUTACHA_DRAFT_LOAD_FAILED_NOTICE in messages }
         fields = fields.copy(comment = "追記")
         // Well past the wait before a write: nothing was written over the draft that was not read.
         compose.mainClock.advanceTimeBy(3_000)
         compose.waitForIdle()
-        runBlocking { FutachaDraftWriter.run { } }
+        runBlocking { FutachaDraftWriter.answer { } }
         assertEquals("保存した本文", runBlocking { store.loadDraft(tabKey) }?.comment)
 
         failing.set(false)
         compose.waitUntil(60_000) { fields.comment == "保存した本文\n追記" }
         compose.mainClock.advanceTimeBy(3_000)
         compose.waitForIdle()
-        runBlocking { FutachaDraftWriter.run { } }
+        runBlocking { FutachaDraftWriter.answer { } }
         val written = assertNotNull(runBlocking { store.loadDraft(tabKey) })
         assertEquals("保存した本文\n追記", written.comment)
         assertEquals("key", written.deleteKey)
@@ -111,13 +111,13 @@ class FutachaDraftReadFailureTest {
         var shown: FutachaDraftFields? = null
         var edit: ((FutachaDraftFields) -> Unit)? = null
         val restoration = StateRestorationTester(compose)
-        restoration.setContent {
+        restoration.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             var fields by rememberSaveable(stateSaver = fieldsSaver) { mutableStateOf(FutachaDraftFields()) }
             shown = fields
             edit = { fields = it }
-            val form = remember { FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { null }) }
+            val form = remember { FutachaDraftFormBinding(sendRecord = FutachaSendRecord(), read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { null }) }
             FutachaDraftPersistenceEffect(store, fileSystem, owner, enabled = enabled, form = form, onMessage = {})
-        }
+        }}
         compose.waitUntil(5_000) { shown?.image != null }
         // The picture is removed, and the app ends before that is written (switched off: nothing is written on the way out).
         edit!!.invoke(shown!!.copy(image = null))
@@ -129,7 +129,7 @@ class FutachaDraftReadFailureTest {
         assertNotNull(runBlocking { store.loadDraft(tabKey) }?.attachmentUri, "the stored draft still names the picture")
         enabled = true
         compose.waitForIdle()
-        runBlocking { FutachaDraftWriter.run { } }
+        runBlocking { FutachaDraftWriter.answer { } }
         compose.waitForIdle()
         assertEquals("本文", shown?.comment)
         assertNull(shown?.image, "the removed picture came back")

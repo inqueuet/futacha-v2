@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.graphics.Color
@@ -91,7 +90,7 @@ class ThreadThumbnailTransitionInstrumentedTest {
                     if (visible.value) {
                         if (toshiaki) ToshiakiPostRow(ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "test",
                             imageUrl = original, thumbnailUrl = thumbnail, thumbnailWidth = 250,
-                            thumbnailHeight = 125, imageFileSizeBytes = 1024), fontSize = 14, thumbnailSize = 250)
+                            thumbnailHeight = 125, imageFileSizeBytes = 1024), fontSize = 14, thumbnailSize = 250, privacyAlpha = 1f)
                         else ThreadPostCard(Post("1", 0, null, null, "", messageHtml = "test",
                             imageUrl = original, thumbnailUrl = thumbnail, thumbnailWidth = 250,
                             thumbnailHeight = 125, imageFileSizeBytes = 1024), isOp = true,

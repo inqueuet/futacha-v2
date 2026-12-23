@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -25,7 +24,6 @@ import com.valoser.futacha.shared.ui.image.HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY
 import com.valoser.futacha.shared.ui.image.HIGH_QUALITY_THUMBNAIL_PREFERENCE_PATH
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
-import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures
@@ -256,7 +254,7 @@ internal fun globalSettingsDisplaySectionItems(
 
 @Composable
 private fun HighQualityThumbnailSetting(features: FutachaSharedFeatures) {
-    val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val current = HighQualityThumbnailMode.fromStored(
         features.value(HIGH_QUALITY_THUMBNAIL_PREFERENCE_PATH, HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY)
     )
@@ -288,8 +286,8 @@ private fun HighQualityThumbnailSetting(features: FutachaSharedFeatures) {
             selected = current == mode,
             onClick = {
                 if (mode != current) {
-                    scope.launch {
-                        runCatching {
+                    lastingWork.launch {
+                        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                             features.store.savePreference(
                                 classicPreferenceStorageKey(
                                     HIGH_QUALITY_THUMBNAIL_PREFERENCE_PATH,
@@ -297,7 +295,10 @@ private fun HighQualityThumbnailSetting(features: FutachaSharedFeatures) {
                                 ),
                                 mode.storedValue
                             )
-                        }.onFailure { Logger.e("GlobalSettings", "Failed to save thumbnail quality", it) }
+                        }.onFailure {
+                            Logger.e("GlobalSettings", "Failed to save thumbnail quality", it)
+                            features.notify(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)
+                        }
                     }
                 }
             }
@@ -321,8 +322,8 @@ private fun HighQualityThumbnailSetting(features: FutachaSharedFeatures) {
             .fillMaxWidth()
             .testTag("thumbnail-gif-animation-switch")
             .toggleable(value = animateGif, role = androidx.compose.ui.semantics.Role.Switch) { next ->
-                scope.launch {
-                    runCatching {
+                lastingWork.launch {
+                    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                         features.store.savePreference(
                             classicPreferenceStorageKey(
                                 HIGH_QUALITY_THUMBNAIL_PREFERENCE_PATH,
@@ -330,7 +331,10 @@ private fun HighQualityThumbnailSetting(features: FutachaSharedFeatures) {
                             ),
                             if (next) "ON" else "OFF"
                         )
-                    }.onFailure { Logger.e("GlobalSettings", "Failed to save GIF animation", it) }
+                    }.onFailure {
+                        Logger.e("GlobalSettings", "Failed to save GIF animation", it)
+                        features.notify(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)
+                    }
                 }
             }
     )

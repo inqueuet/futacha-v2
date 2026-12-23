@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import com.valoser.futacha.shared.ui.util.ScrollableToolbarRow
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -322,7 +324,7 @@ private fun ToshiakiToolbarOverflowDialog(
         onDismissRequest = onDismiss,
         title = { Text("その他") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (inactive.isEmpty()) Text("ツールバー外の操作はありません")
                 inactive.forEach { command ->
                     TextButton(

@@ -22,7 +22,7 @@ internal fun clipboardImageData(bytes: ByteArray): ImageData {
     }
     val extension = detectCompatPostImageFormat(bytes).extension
         ?: error("コピーされた内容は対応する画像ではありません。画像そのものをコピーしてください")
-    return ImageData(bytes, "clipboard.$extension")
+    return ImageData(bytes, "clipboard.$extension", isHandwriting = false)
 }
 
 /**
@@ -65,6 +65,43 @@ internal fun rememberClipboardImagePaste(
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { currentError(failure.message ?: "画像を貼り付けられませんでした") }
                 finally { state.busy = false }
+            }
+        }
+    }
+    return state
+}
+
+/**
+ * A post form's paste: the change of its attachment is asked for as 「貼り付け」 is pressed, the clipboard is read as that
+ * change (counted in [PostFormWork.isWorking]), and [onImage] runs inside it with its request, for the form to commit
+ * through [PostFormWork.commitNow]. A change asked for since (another pick, a shared picture, a removal, a reset) drops
+ * the pasted picture: a shared picture taken while the clipboard was read was replaced by the slower paste before.
+ */
+@Composable
+internal fun rememberPostClipboardPaste(
+    work: PostFormWork,
+    onImage: suspend (ImageData, com.valoser.futacha.shared.util.ChangeRequest<PostFormSlot>) -> Unit,
+    onError: (String) -> Unit
+): ClipboardImagePasteState {
+    val reader = rememberClipboardImageReader()
+    val scope = rememberCoroutineScope()
+    val currentImage by rememberUpdatedState(onImage)
+    val currentError by rememberUpdatedState(onError)
+    val state = remember(work) { ClipboardImagePasteState() }
+    state.paste = {
+        if (!state.busy) {
+            val request = work.ask()
+            val job = work.start(scope, request) {
+                try {
+                    val image = reader()
+                    if (work.isLatest(request)) currentImage(image, request)
+                }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { if (work.isLatest(request)) currentError(failure.message ?: "画像を貼り付けられませんでした") }
+            }
+            if (job != null) {
+                state.busy = true
+                job.invokeOnCompletion { state.busy = false }
             }
         }
     }

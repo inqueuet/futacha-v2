@@ -75,7 +75,7 @@ internal class RegexStructureParser(private val pattern: String) {
                             members[members.lastIndex] = 2
                         }
                         c == '[' -> { members[members.lastIndex] = 2; members += 0 }
-                        c == ']' && members.last() == 2 -> members.removeAt(members.lastIndex)
+                        c == ']' && members.last() == 2 -> members.removeLastOrNull()
                         c == '^' && members.last() == 0 -> members[members.lastIndex] = 1
                         else -> members[members.lastIndex] = 2
                     }

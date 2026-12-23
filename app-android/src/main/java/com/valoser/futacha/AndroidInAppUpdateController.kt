@@ -1,6 +1,7 @@
 package com.valoser.futacha
 
-import androidx.core.content.edit
+import com.valoser.futacha.shared.util.PreferencesCommit
+import com.valoser.futacha.shared.util.commitEdits
 import android.app.Activity
 import android.content.Context
 import androidx.lifecycle.Lifecycle
@@ -513,8 +514,14 @@ internal class InAppUpdateFlowRecord(
         private fun preferencesFlowStore(appContext: Context): InAppUpdateFlowStore = object : InAppUpdateFlowStore {
             private val preferences by lazy { appContext.getSharedPreferences(FLOW_RECORD_PREFERENCES, Context.MODE_PRIVATE) }
             override fun read(): String? = preferences.getString(KEY_STARTED_FLOW, null)
+            // On the record's own writer thread, written before it returns: the update restarts the app, and `apply()`
+            // could leave the record unwritten when the process ended.
             override fun write(record: String?) {
-                preferences.edit { if (record == null) remove(KEY_STARTED_FLOW) else putString(KEY_STARTED_FLOW, record) }
+                val written = preferences.commitEdits { if (record == null) remove(KEY_STARTED_FLOW) else putString(KEY_STARTED_FLOW, record) }
+                when (written) {
+                    PreferencesCommit.Written -> Unit
+                    is PreferencesCommit.NotWritten -> Logger.w(TAG, "The started update's record could not be written")
+                }
             }
         }
     }

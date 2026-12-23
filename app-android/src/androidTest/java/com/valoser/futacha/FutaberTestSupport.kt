@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.ui.futaber.FutaberDisplaySettings

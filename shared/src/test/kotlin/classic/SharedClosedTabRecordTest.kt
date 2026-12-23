@@ -65,6 +65,25 @@ class SharedClosedTabRecordTest {
         } finally { store.close() }
     }
 
+    @Test fun aCloseOfVeryManyTabsIsBroughtBackAndStopsNoLaterClose() = withRoot { root ->
+        val store = open(root)
+        try {
+            // Over the 2 MB one row of a cursor can hold.
+            val many = (1..800).map { tab(it, title = "題".repeat(1_000)) }
+            store.savePreference(CLASSIC_SHARED_TAB_LIMIT_KEY, "$CLASSIC_SHARED_TAB_LIMIT_MAX")
+            store.importSettingsBackup(encodeCompatSettingsBackup(ClassicSettingsBackup(exportedAtEpochMillis = 1L, tabs = many)),
+                restoreUserSettings = true, restoreNgRules = false)
+            assertEquals(800, store.tabs.first().size)
+            assertNotNull(store.closeTabs(many.map { it.key }.toSet(), now, closedBy = futacha))
+            assertEquals(1, store.countClosedTabBatches(futacha, now + 1))
+            store.openTab(tab(900))
+            assertNotNull(store.closeTabs(setOf(key(900)), now + 2, closedBy = futacha), "a later close still works")
+            assertEquals(key(900), store.popClosedTabBatch(futacha, now + 3)?.tabs?.single()?.tab?.key)
+            assertEquals(many.map { it.title }.toSet(), store.popClosedTabBatch(futacha, now + 3)?.tabs?.map { it.tab.title }?.toSet())
+            assertEquals(801, store.tabs.first().size, "all came back")
+        } finally { store.close() }
+    }
+
     @Test fun theRecordAndTheMarksSurviveARestartAndComeBackInOrder() = withRoot { root ->
         val first = open(root)
         try {

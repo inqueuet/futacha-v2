@@ -158,17 +158,6 @@ internal fun resolveThreadAiSourcePosts(page: ThreadPage): List<Post> {
     return page.posts
 }
 
-/**
- * The posts a summary reads: what the screen shows (none of [hiddenPostIds], which NG, the shared rules and the hidden
- * deleted rows hide), each body with its hidden text marked. Every AI service gets the same; the summary's key is the
- * digest of exactly this.
- */
-internal fun resolveThreadSummarySourcePosts(posts: List<Post>, hiddenPostIds: Set<String>): List<Post> =
-    posts.mapNotNull { post ->
-        if (post.id in hiddenPostIds) null
-        else post.copy(messageHtml = postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
-    }
-
 internal fun resolveThreadAiPostModerationSourcePosts(posts: List<Post>): List<Post> {
     val duplicatePostIds = findDuplicatePostIds(posts)
     return posts.filter { post ->

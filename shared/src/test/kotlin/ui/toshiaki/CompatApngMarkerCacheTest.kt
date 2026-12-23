@@ -67,6 +67,41 @@ class CompatApngMarkerCacheTest {
         }
     }
 
+    /** A cell scrolled away stops the load once nobody else waits for it; one still waited for goes on. */
+    @Test
+    fun aLoadNobodyWaitsForIsStopped() = runBlocking {
+        coroutineScope {
+            val cache = ToshiakiApngMarkerCache(this)
+            val started = CompletableDeferred<Unit>()
+            var stopped = false
+            val url = "https://example.test/left.png"
+            val cell = async {
+                cache.getOrLoad(url) {
+                    started.complete(Unit)
+                    try { kotlinx.coroutines.awaitCancellation() } finally { stopped = true }
+                }
+            }
+            started.await()
+            cell.cancel()
+            cell.join()
+            yield()
+            assertTrue(stopped, "the load went on after the only cell waiting for it left")
+            // Shared: one of two cells leaving does not stop the load the other still waits for.
+            val release = CompletableDeferred<Unit>()
+            val loading = CompletableDeferred<Unit>()
+            val shared = "https://example.test/shared.png"
+            val first = async { cache.getOrLoad(shared) { loading.complete(Unit); release.await(); Result.success(true) } }
+            loading.await()
+            val second = async { cache.getOrLoad(shared) { Result.success(false) } }
+            yield()
+            first.cancel()
+            first.join()
+            release.complete(Unit)
+            assertTrue(second.await().getOrThrow())
+            assertEquals(true, cache.get(shared))
+        }
+    }
+
     @Test
     fun failedLookupIsNotPermanentlyCached() = runBlocking {
         coroutineScope {

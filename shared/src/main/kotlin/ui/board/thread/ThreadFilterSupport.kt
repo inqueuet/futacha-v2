@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.material.icons.Icons
@@ -276,7 +277,7 @@ internal fun matchesKeyword(lowerText: String, subject: String, keywordInput: St
 }
 
 internal val THREAD_FILTER_URL_REGEX =
-    Regex("""https?://[^\p{IsWhite_Space}"'<>]+|www\.[^\p{IsWhite_Space}"'<>]+""", RegexOption.IGNORE_CASE)
+    Regex("""https?://[^${REGEX_SPACE}"'<>]+|www\.[^${REGEX_SPACE}"'<>]+""", RegexOption.IGNORE_CASE)
 private val THREAD_FILTER_SAIDANE_COUNT_REGEX = Regex("""\p{Nd}+""")
 
 private fun canonicalNgFilters(values: List<String>): List<String> =

@@ -186,12 +186,11 @@ class CompatHistoryToolsTest {
     }
 
     @Test
-    fun theRefreshMessageCountsOnlyThisRunsFailures() {
-        assertEquals("履歴を更新しました", toshiakiHistoryRefreshResultMessage(null, 100L))
-        val old = HistoryRefresher.RefreshError(errorCount = 2, totalThreads = 5, timestamp = 50L, errors = emptyList())
-        assertEquals("履歴を更新しました", toshiakiHistoryRefreshResultMessage(old, 100L))
-        val now = old.copy(timestamp = 150L)
-        assertEquals("履歴を更新しました（5件中2件は取得できませんでした）", toshiakiHistoryRefreshResultMessage(now, 100L))
+    fun theRefreshMessageTellsWhatThisRunLeft() {
+        assertEquals("履歴を更新しました", toshiakiHistoryRefreshResultMessage(HistoryRefresher.RefreshResult(5, 0, 0)))
+        assertEquals("履歴を更新しました（5件中2件は取得できませんでした）", toshiakiHistoryRefreshResultMessage(HistoryRefresher.RefreshResult(5, 2, 0)))
+        assertEquals("履歴を更新しました（3件は確認できていません）", toshiakiHistoryRefreshResultMessage(HistoryRefresher.RefreshResult(5, 0, 3)))
+        assertEquals("履歴を更新しました（5件中1件は取得できませんでした、3件は確認できていません）", toshiakiHistoryRefreshResultMessage(HistoryRefresher.RefreshResult(5, 1, 3)))
     }
 
     /** 監査M22：裏で作るドロワーの行は、行の対応・絞り込み・印・件数とも以前（画面の中で作っていた）と同じ。 */

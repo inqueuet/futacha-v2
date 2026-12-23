@@ -1,11 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
 import com.valoser.futacha.shared.model.Post
-import com.valoser.futacha.shared.state.AppStateStore
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import com.valoser.futacha.shared.ui.board.stateStore
-import com.valoser.futacha.shared.ui.board.ThreadReplyDialogStateBinding
 
 internal data class ThreadScreenOverlayActionCallbacks(
     val onDismissPostActionSheet: () -> Unit,
@@ -15,26 +10,24 @@ internal data class ThreadScreenOverlayActionCallbacks(
     val onDeleteDialogDismiss: () -> Unit,
     val onDeleteDialogConfirm: (Post) -> Unit,
     val onQuoteSelectionDismiss: () -> Unit,
-    val onReplySubmit: () -> Unit
 )
 
 internal data class ThreadScreenOverlayActionInputs(
     val currentPostOverlayState: () -> ThreadPostOverlayState,
     val setPostOverlayState: (ThreadPostOverlayState) -> Unit,
     val isSelfPost: (Post) -> Boolean,
-    val replyDialogBinding: ThreadReplyDialogStateBinding,
     val effectiveBoardUrl: String,
     val threadId: String,
-    val boardId: String,
-    val stateStore: AppStateStore?,
-    val coroutineScope: CoroutineScope,
     val updateLastUsedDeleteKey: (String) -> Unit,
     val showMessage: (String) -> Unit,
     val refreshThread: () -> Unit,
     val actionBindings: ThreadScreenActionBindings,
     val threadDeleteByUserActionCallbacks: ThreadDeleteByUserActionCallbacks,
-    val threadReplyActionCallbacks: ThreadReplyActionCallbacks
 )
+
+// A reply is sent only by the thread screen's own submit (handleThreadScreenReplySubmit), which the host requires. A
+// second way here skipped the sending flag, the posting notice and the あいもげ extras, and put a dialog state computed
+// before the send over what was typed meanwhile.
 
 internal fun buildThreadScreenOverlayActionCallbacks(
     inputs: ThreadScreenOverlayActionInputs
@@ -107,55 +100,6 @@ internal fun buildThreadScreenOverlayActionCallbacks(
             inputs.setPostOverlayState(
                 dismissThreadQuoteOverlay(inputs.currentPostOverlayState())
             )
-        },
-        onReplySubmit = {
-            val submitState = inputs.replyDialogBinding.currentState()
-            val submitOutcome = resolveThreadScreenReplySubmitOutcome(
-                state = submitState,
-                boardUrl = inputs.effectiveBoardUrl,
-                threadId = inputs.threadId
-            )
-            if (submitOutcome.validationMessage != null) {
-                inputs.showMessage(submitOutcome.validationMessage)
-            } else {
-                val replyActionConfig = submitOutcome.actionConfig
-                val dismissedState = submitOutcome.dismissedState
-                if (replyActionConfig != null && dismissedState != null) {
-                    val replyJob = inputs.actionBindings.launch(
-                        successMessage = "返信を送信しました",
-                        failurePrefix = "返信の送信に失敗しました",
-                        onFailure = { error -> inputs.showMessage(futachaReplyFailureMessage(error)) },
-                        onSuccess = { thisNo ->
-                            if (!thisNo.isNullOrBlank()) {
-                                inputs.stateStore?.let { store ->
-                                    inputs.coroutineScope.launch {
-                                        store.addSelfPostIdentifier(
-                                            threadId = inputs.threadId,
-                                            identifier = thisNo,
-                                            boardId = inputs.boardId.ifBlank { null }
-                                        )
-                                    }
-                                }
-                            }
-                            val completedState = submitOutcome.completedState
-                            if (completedState != null) {
-                                inputs.replyDialogBinding.setState(completedState)
-                                inputs.refreshThread()
-                            }
-                        }
-                    ) {
-                        performThreadReplyAction(
-                            config = replyActionConfig,
-                            callbacks = inputs.threadReplyActionCallbacks
-                        )
-                    }
-                    // Another action in progress: keep the dialog (and its draft) open instead of dropping it.
-                    if (replyJob != null) {
-                        inputs.replyDialogBinding.setState(dismissedState)
-                        submitOutcome.normalizedPassword?.let(inputs.updateLastUsedDeleteKey)
-                    }
-                }
-            }
         }
     )
 }

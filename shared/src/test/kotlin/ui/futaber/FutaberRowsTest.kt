@@ -202,11 +202,11 @@ class FutaberRowsTest {
             entry("", "may27", "https://may.2chan.net/27/res/.htm")
         )
         assertEquals(setOf("100", "200", "300"), futaberReadThreadIds(history, board))
-        // The tutorial board (not an official address): its own id only.
+        // The tutorial board (not an official address): by its address like any other, whatever id the row has.
         val tutorial = BoardSummary(id = "tutorial", name = "チュートリアル", category = "", url = "https://www.example.com/t/", description = "")
         assertEquals(
-            setOf("1"),
-            futaberReadThreadIds(listOf(entry("1", "tutorial", "https://www.example.com/t/res/1.htm"), entry("2", "x", "https://www.example.com/t/res/2.htm")), tutorial)
+            setOf("1", "2"),
+            futaberReadThreadIds(listOf(entry("3", "tutorial", "https://elsewhere.example/t/res/3.htm"), entry("1", "tutorial", "https://www.example.com/t/res/1.htm"), entry("2", "x", "https://www.example.com/t/res/2.htm")), tutorial)
         )
         assertEquals(emptySet(), futaberReadThreadIds(emptyList(), board))
     }

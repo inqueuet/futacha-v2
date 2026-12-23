@@ -2,10 +2,11 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.cleanUpBestEffort
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.awaitResult
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
@@ -51,6 +52,7 @@ class ImageZipSaveService(
     private val fileSystem: FileSystem,
     private val originalMediaSource: OriginalMediaSource? = httpClient.originalMediaSourceOrNull()
 ) {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun save(
         mediaUrls: List<String>,
         boardId: String,
@@ -65,7 +67,13 @@ class ImageZipSaveService(
             currentItem: String,
             currentItemBytes: Long,
             currentItemTotalBytes: Long
-        ) -> Unit = { _, _, _, _, _ -> }
+        ) -> Unit = { _, _, _, _, _ -> },
+        /**
+         * Runs once the ZIP took its name, before anything that can be cancelled: a cancel after that point still ends
+         * the call with a cancellation (the way back to the caller's thread checks for it), so a caller that would say
+         * "cancelled" says what this was told instead (saved). No default: each caller decides what a saved ZIP says.
+         */
+        whenWritten: (ImageZipSaveResult) -> Unit,
     ): Result<ImageZipSaveResult> = withContext(AppDispatchers.io) {
         try {
             sweepStaleZipStagingFiles(fileSystem)
@@ -84,7 +92,6 @@ class ImageZipSaveService(
             require(urls.none { com.valoser.futacha.shared.media.localMediaSavePath(it) == destination }) {
                 "元のファイルとZIP保存先が同じです"
             }
-            val relativePath = fileName
             // R-1d: one save of this ZIP at a time; its downloaded media are kept until the archive is written.
             val resumeKey = fileName.removeSuffix(".zip")
             ZipResumeLocks.withLock(resumeKey) {
@@ -93,8 +100,16 @@ class ImageZipSaveService(
             var failedItems = 0
             val failedUrls = mutableListOf<String>()
             var byteSize = 0L
-            val writer: suspend (com.valoser.futacha.shared.util.FileWriteSink) -> Unit = { sink ->
-                val zip = StreamingStoredZipWriter(sink)
+            val location = baseSaveLocation ?: SaveLocation.Path(baseDirectory).also {
+                fileSystem.createDirectory(baseDirectory).getOrThrow()
+            }
+            // The file name is fixed per thread. A save made after media are gone from the server (or from a page cut
+            // short) took the place of an archive that still held them: only one that holds everything may replace it
+            // ([writeZipKeepingEarlier]). Written again under another name, the media just downloaded are used again.
+            val fill: suspend (StreamingStoredZipWriter) -> Unit = { zip ->
+                savedItems = 0
+                failedItems = 0
+                failedUrls.clear()
                 val usedNames = mutableSetOf<String>()
                 val completed = java.util.concurrent.atomic.AtomicInteger(0)
                 // R-1a: up to MEDIA_BATCH_CONCURRENCY downloads run ahead into their own staging files while the
@@ -153,7 +168,7 @@ class ImageZipSaveService(
                                 }
                             } finally {
                                 if (staged is StagedZipItem.Ready && !staged.kept) {
-                                    withContext(kotlinx.coroutines.NonCancellable) { releaseStaging(staged.stagingPath) }
+                                    cleanUpBestEffort("a staged archive entry") { releaseStaging(staged.stagingPath) }
                                 }
                                 consumed = index + 1
                                 permits.release()
@@ -162,7 +177,7 @@ class ImageZipSaveService(
                     }
                 } catch (failure: Throwable) {
                     // Entries staged ahead of a failed archive are not in it; remove their staging files now.
-                    withContext(kotlinx.coroutines.NonCancellable) {
+                    cleanUpAfter(failure) {
                         launched.toList().drop(consumed).forEach { deferred ->
                             // awaitResult: a download the failed scope cancelled is only one with nothing to remove, not a cancel of this save.
                             val ready = deferred.awaitResult().getOrNull() as? StagedZipItem.Ready
@@ -172,22 +187,22 @@ class ImageZipSaveService(
                     throw failure
                 }
                 require(savedItems > 0) { "メディアを保存できませんでした" }
-                byteSize = zip.finish()
             }
-            val location = baseSaveLocation ?: SaveLocation.Path(baseDirectory).also {
-                fileSystem.createDirectory(baseDirectory).getOrThrow()
-            }
-            // The file name is fixed per thread, so a re-save must not destroy the
-            // previous archive when this one fails or is cancelled midway.
+            // A re-save must not destroy the previous archive when this one fails or is cancelled midway.
             val savedPath = try {
-                fileSystem.writeByteStreamReplacing(location, relativePath, writer).getOrThrow()
+                val written = fileSystem.writeZipKeepingEarlier(location, resumeKey, writtenAnew = emptySet(), fill)
+                byteSize = written.byteSize
+                written.path
             } catch (failure: Throwable) {
                 // Cut off or failed: what was downloaded and not yet noted in the manifest is noted now.
-                withContext(kotlinx.coroutines.NonCancellable) { resume.flush() }
+                cleanUpAfter(failure) { resume.flush() }
                 throw failure
             }
+            // The commit: told before the first point a cancel can end the call at.
+            val saved = ImageZipSaveResult(savedPath, savedItems, failedItems, byteSize, failedUrls)
+            whenWritten(saved)
             withContext(kotlinx.coroutines.NonCancellable) { resume.clear() }
-            Result.success(ImageZipSaveResult(savedPath, savedItems, failedItems, byteSize, failedUrls))
+            Result.success(saved)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -283,10 +298,10 @@ class ImageZipSaveService(
             onProgress(completed.incrementAndGet(), total, requestedName, currentBytes, declaredSize)
             StagedZipItem.Ready(stagingPath, storedName, currentBytes, kept = kept)
         } catch (cancelled: CancellationException) {
-            withContext(kotlinx.coroutines.NonCancellable) { releaseStaging(stagingPath) }
+            cleanUpAfter(cancelled) { releaseStaging(stagingPath) }
             throw cancelled
         } catch (failure: Throwable) {
-            withContext(kotlinx.coroutines.NonCancellable) { releaseStaging(stagingPath) }
+            cleanUpAfter(failure) { releaseStaging(stagingPath) }
             // Report the failure's completion too: with overlapping downloads no later callback may carry it.
             onProgress(completed.incrementAndGet(), total, requestedName, currentBytes, declaredSize)
             StagedZipItem.Failed(url)
@@ -331,7 +346,9 @@ private object ZipStaging {
     val active = mutableSetOf<String>()
 
     suspend fun newPath(index: Int): String {
-        val now = Clock.System.now().toEpochMilliseconds()
+        // Never before this process started, even with the clock set back: the sweep then never takes a file of this
+        // process for a leftover, whatever it read of [active].
+        val now = maxOf(Clock.System.now().toEpochMilliseconds(), processStartEpochMillis)
         val path = "$ZIP_STAGING_DIRECTORY/t$now-${kotlin.random.Random.nextLong().toULong()}-$index.media"
         mutex.withLock { active += path.substringAfterLast('/') }
         return path
@@ -356,12 +373,14 @@ internal fun isStaleZipStagingFile(name: String, processStartEpochMillis: Long, 
 /** Removes staged entries left by a save that was killed; never fails the caller. */
 internal suspend fun sweepStaleZipStagingFiles(fileSystem: FileSystem) {
     try {
-        ZipStaging.mutex.withLock {
-            fileSystem.listFiles(ZIP_STAGING_DIRECTORY)
-                .map { it.trim().trimEnd('/').substringAfterLast('/') }
-                .filter { isStaleZipStagingFile(it, ZipStaging.processStartEpochMillis, ZipStaging.active) }
-                .forEach { fileSystem.delete("$ZIP_STAGING_DIRECTORY/$it") }
-        }
+        // The live names are copied under the lock (memory only); the folder is listed and cleaned outside it (no disk
+        // under a lock: LockIoArchitectureTest). A name made after the copy is stamped after this process started, so
+        // it is never a leftover.
+        val active = ZipStaging.mutex.withLock { ZipStaging.active.toSet() }
+        fileSystem.listFiles(ZIP_STAGING_DIRECTORY)
+            .map { it.trim().trimEnd('/').substringAfterLast('/') }
+            .filter { isStaleZipStagingFile(it, ZipStaging.processStartEpochMillis, active) }
+            .forEach { val _ = fileSystem.delete("$ZIP_STAGING_DIRECTORY/$it") } // one not removed goes at the next sweep
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Throwable) {
@@ -394,11 +413,13 @@ internal class StreamingStoredZipWriter(
      * data descriptor are still completed (so streaming readers can step over
      * it) but the entry is left out of the central directory and
      * [ZipEntrySkippedException] is thrown. Sink failures propagate as is.
+     * [verify] has no default: a source that ends early reads as a whole one, so
+     * each caller says what the file must hold.
      */
     suspend fun writeEntry(
         name: String,
         maxEntryBytes: Long,
-        verify: (size: Long, crc32: Long) -> Unit = { _, _ -> },
+        verify: (size: Long, crc32: Long) -> Unit,
         read: suspend (ByteArray) -> Int
     ): Long {
         val nameBytes = name.encodeToByteArray()
@@ -453,6 +474,9 @@ internal class StreamingStoredZipWriter(
         entries += StoredZipEntry(nameBytes, finalCrc, compressedSize, size, offset)
         return size
     }
+
+    /** The files put in so far and what each holds. */
+    fun contents(): Map<String, ZipEntryContent> = entries.associate { it.name.decodeToString() to ZipEntryContent(it.size, it.crc) }
 
     private suspend fun appendToBlocks(bytes: ByteArray, length: Int) {
         var position = 0

@@ -4,16 +4,21 @@ package com.valoser.futacha.shared.ui.ftutter
 internal data class FtutterDraftImport(
     val encoded: String,
     val added: Int,
-    val rejected: Int
+    val rejected: Int,
+    /** Drafts of the file for a thread it holds another draft of, with another text: the first one is taken. */
+    val conflicting: Int,
 ) {
-    val summary: String get() = "下書き ${added}件" + if (rejected == 0) "" else
-        "、下書き ${rejected}件は取り込みません（今の下書きと重複、または保存上限超過）"
-    val notice: String? get() = if (rejected == 0) null else
-        "下書き ${rejected}件は取り込みませんでした（今の下書きと重複、または保存上限超過）。今の下書きは残しました"
+    val summary: String get() = "下書き ${added}件" + (if (rejected == 0) "" else
+        "、下書き ${rejected}件は取り込みません（今の下書きと重複、または保存上限超過）") + if (conflicting == 0) "" else
+        "、下書き ${conflicting}件は取り込みません（ファイルの中に同じ宛先の別の下書きがあります）"
+    val notice: String? get() = listOfNotNull(
+        if (rejected == 0) null else "下書き ${rejected}件は取り込みませんでした（今の下書きと重複、または保存上限超過）。今の下書きは残しました",
+        if (conflicting == 0) null else "下書き ${conflicting}件は取り込みませんでした（ファイルの中に同じ宛先の別の下書きがあります）",
+    ).takeIf { it.isNotEmpty() }?.joinToString("。")
 }
 
 /** Existing order and values win; a rejected large candidate does not prevent later small ones. */
-internal fun ftutterMergeImportedDrafts(stored: String?, imported: Map<String, FtutterDraft>): FtutterDraftImport {
+internal fun ftutterMergeImportedDrafts(stored: String?, imported: Map<String, FtutterDraft>, conflicting: Int): FtutterDraftImport {
     val merged = LinkedHashMap(parseFtutterDrafts(stored))
     var added = 0
     var rejected = 0
@@ -33,7 +38,7 @@ internal fun ftutterMergeImportedDrafts(stored: String?, imported: Map<String, F
         if (encodeFtutterDraftsForStore(candidate).length > FTUTTER_DRAFT_STORE_MAX_CHARS) rejected++
         else { merged[key] = draft; added++ }
     }
-    return FtutterDraftImport(encodeFtutterDraftsForStore(merged), added, rejected)
+    return FtutterDraftImport(encodeFtutterDraftsForStore(merged), added, rejected, conflicting)
 }
 
 /** The most drafts an import adds to, and the longest fields it takes; past them a candidate is left out whole. */

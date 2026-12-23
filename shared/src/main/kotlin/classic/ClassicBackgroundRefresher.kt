@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.cleanUpBestEffort
 import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.model.CatalogFetchSettings
@@ -18,11 +20,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
-import com.valoser.futacha.shared.site.canonicalizeThreadUrl
 
 const val CLASSIC_EXISTENCE_PROBE_TIMEOUT_MILLIS = 5_000L
 const val CLASSIC_EXISTENCE_BUDGET_MILLIS = 30_000L
-private const val WATCH_CHECK_WRITE_BATCH = 10
 /** The foreground compatibility catalog's default; shared refreshes use the repository's effective layout. */
 internal const val CLASSIC_DEFAULT_CATALOG_THREAD_COUNT = 300
 /** Key of the last tab whose existence was probed; the next run continues after it. */
@@ -36,6 +36,8 @@ const val CLASSIC_BACKGROUND_UPDATE_BOARD_CURSOR_KEY = "compat.background.update
 internal const val CLASSIC_EXISTENCE_PROBE_PARALLELISM = 3
 
 data class ClassicBackgroundRefreshResult(
+    /** How each check ended: no default, so no result can leave out that one was cut short. */
+    val ends: Map<PatrolCheck, PatrolEnd>,
     val updatedTabs: Int = 0,
     val deadTabs: Int = 0,
     val skippedTabs: Int = 0,
@@ -103,11 +105,13 @@ suspend fun refreshCompatTabsInBackground(
     watchCheckBudgetMillis: Long = CLASSIC_EXISTENCE_BUDGET_MILLIS,
     /**
      * Called right after newly matched watch threads are recorded, before any
-     * later phase runs. Recording marks a match as seen, so a host that notifies
-     * only from the returned result loses the notification when its timeout
-     * cancels the remaining phases. Runs non-cancellably.
+     * later phase runs, with them and those an earlier patrol could not tell. Its answer
+     * is whether they are told (or not wanted); false or a failure leaves them for the
+     * next patrol. A host that notifies only from the returned result loses the
+     * notification when its timeout cancels the remaining phases. Runs non-cancellably. Not called while the
+     * person's notice switch ([CLASSIC_WATCH_NOTIFY_KEY]) is off: this function reads it, so no host has to.
      */
-    onWatchMatchesRecorded: (suspend (List<ClassicWatchMatch>) -> Unit)? = null
+    onWatchMatchesRecorded: (suspend (List<ClassicWatchMatch>) -> Boolean)? = null
 ): ClassicBackgroundRefreshResult {
     val run = ClassicBackgroundRefreshRun(
         store = store, repository = repository, nowEpochMillis = nowEpochMillis, maxTabs = maxTabs,
@@ -123,10 +127,12 @@ suspend fun refreshCompatTabsInBackground(
     // Shared patrols use the same AppState layout as the modern catalog (L98), independently of the active mode.
     val catalogSettings = classicCatalogFetchSettingsFromPreferences(store.preferences.first())
         ?: repository.getCatalogFetchSettings()
-    if (checkWatchWords) run.watchPhase(boards, catalogSettings)
-    if (checkUpdates) run.updatePhase(tabs, boards, catalogSettings)
-    if (checkExistence) run.existencePhase(tabs)
-    return with(run) { ClassicBackgroundRefreshResult(updated, dead, skipped, failures, newWatchMatches, unfinished) }
+    val ends = mapOf(
+        PatrolCheck.WATCH to run.endOf(checkWatchWords) { watchPhase(boards, catalogSettings) },
+        PatrolCheck.UPDATE to run.endOf(checkUpdates) { updatePhase(tabs, boards, catalogSettings) },
+        PatrolCheck.EXISTENCE to run.endOf(checkExistence) { existencePhase(tabs) },
+    )
+    return with(run) { ClassicBackgroundRefreshResult(ends, updated, dead, skipped, failures, newWatchMatches, unfinished) }
 }
 
 /**
@@ -146,7 +152,7 @@ private class ClassicBackgroundRefreshRun(
     val existenceBudgetMillis: Long,
     val updateBudgetMillis: Long?,
     val watchCheckBudgetMillis: Long,
-    val onWatchMatchesRecorded: (suspend (List<ClassicWatchMatch>) -> Unit)?,
+    val onWatchMatchesRecorded: (suspend (List<ClassicWatchMatch>) -> Boolean)?,
 ) {
     var updated = 0
     var dead = 0
@@ -156,6 +162,33 @@ private class ClassicBackgroundRefreshRun(
     val newWatchMatches = mutableListOf<ClassicWatchMatch>()
     val deadline = budgetMillis?.let { TimeSource.Monotonic.markNow() + it.milliseconds }
     fun remainingMillis(): Long = deadline?.let { (-it.elapsedNow()).inWholeMilliseconds } ?: Long.MAX_VALUE
+
+    /** Runs one check when it is [asked] for and says how it ended, from what it counted meanwhile. */
+    suspend fun endOf(asked: Boolean, check: suspend ClassicBackgroundRefreshRun.() -> Unit): PatrolEnd {
+        if (!asked) return PatrolEnd.NOT_ASKED
+        val failuresBefore = failures
+        val unfinishedBefore = unfinished
+        check()
+        return when {
+            failures > failuresBefore -> PatrolEnd.FAILED
+            unfinished > unfinishedBefore -> PatrolEnd.CUT_SHORT
+            else -> PatrolEnd.DONE
+        }
+    }
+
+    /**
+     * The person's notice switch as it is stored now, null when it cannot be read. Read again at each record and right
+     * before each notice: one turned off during a run (minutes long) was told by the reading from its start.
+     */
+    suspend fun noticesWanted(): Boolean? = runSuspendCatchingPreservingCancellation { store.loadPreference(CLASSIC_WATCH_NOTIFY_KEY) != "OFF" }.getOrNull()
+
+    /** An unread switch is not "off": what is owed stays owed. */
+    suspend fun noticesOfThisRun(): PatrolNotices = when {
+        onWatchMatchesRecorded == null -> PatrolNotices.NOT_THIS_RUN
+        noticesWanted() == false -> PatrolNotices.SWITCHED_OFF
+        else -> PatrolNotices.TELLS
+    }
+
     /** Runs [block] within the remaining budget; null when it ran out. */
     suspend fun <T> withinBudget(limitMillis: Long = Long.MAX_VALUE, block: suspend () -> T): T? {
         val allowed = minOf(limitMillis, remainingMillis())
@@ -168,6 +201,24 @@ private class ClassicBackgroundRefreshRun(
         throw cancelled
     } catch (_: Throwable) {
         null
+    }
+
+    /** Tells the matches still owing a notice, and records those told; to the end, also for a cancelled run. */
+    suspend fun tellWatchMatches(
+        watcher: ClassicWatcherRepository,
+        matches: List<ClassicWatchMatch>,
+        tell: suspend (List<ClassicWatchMatch>) -> Boolean,
+    ) = withContext(NonCancellable) {
+        val owing = watcher.owingNotice(matches.mapTo(HashSet()) { it.history.canonicalUrl })
+        val untold = matches.filter { it.history.canonicalUrl in owing }.distinctBy { it.history.canonicalUrl }
+        // Turned off: what was found is never told later. Not readable: it stays owed for the next patrol.
+        val wanted = noticesWanted()
+        val told = untold.isNotEmpty() && if (wanted != true) wanted == false else runCatching { tell(untold) }
+            .onFailure { com.valoser.futacha.shared.util.Logger.w("ClassicBackgroundRefresh", "${untold.size} matches were not told: ${it::class.simpleName}") }
+            .getOrDefault(false)
+        if (told) {
+            val _ = commitGate { watcher.noticeGiven(owing) }
+        }
     }
 
     suspend fun watchPhase(boards: List<ClassicBoard>, catalogSettings: CatalogFetchSettings) {
@@ -211,14 +262,12 @@ private class ClassicBackgroundRefreshRun(
                         )
                         // One preference write per catalog instead of one per match.
                         var newUrls = emptySet<String>()
-                        if (commitGate { newUrls = watcher.recordAll(matches) }) {
+                        if (commitGate { newUrls = watcher.recordAll(matches, noticesOfThisRun()) }) {
                             val recorded = matches.filter { it.history.canonicalUrl in newUrls }
                                 .distinctBy { it.history.canonicalUrl }
                             newWatchMatches += recorded
-                            if (recorded.isNotEmpty() && onWatchMatchesRecorded != null) {
-                                withContext(NonCancellable) {
-                                    runCatching { onWatchMatchesRecorded(recorded) }
-                                }
+                            if (onWatchMatchesRecorded != null && matches.isNotEmpty()) {
+                                tellWatchMatches(watcher, matches, onWatchMatchesRecorded)
                             }
                         }
                     } catch (cancelled: CancellationException) {
@@ -229,37 +278,23 @@ private class ClassicBackgroundRefreshRun(
                 }
             }
         }
-        // Outcomes are written in batches; the last batch is written even when
-        // the time budget cancels the probes, so finished checks are kept.
-        val pendingChecks = linkedMapOf<ClassicWatchResult, Boolean>()
-        suspend fun flushChecks() {
-            if (pendingChecks.isEmpty()) return
-            val batch = pendingChecks.toMap()
-            pendingChecks.clear()
-            val _ = commitGate { watcher.markCheckedAll(batch, nowEpochMillis) }
-        }
         val completed = try {
-            withinBudget(minOf(watchCheckBudgetMillis, watchRemainingMillis().coerceAtLeast(0))) {
-                watcher.load(nowEpochMillis).filter { it.active && it.checkedAtEpochMillis < nowEpochMillis }
-                    .sortedBy { it.checkedAtEpochMillis }.take(100).forEach { result ->
-                        try {
-                            val gone = withTimeoutOrNull(existenceProbeTimeoutMillis) {
-                                repository.probeThread(result.history.originalUrl) == ThreadPresence.GONE
-                            }
-                            if (gone == null) failures++
-                            pendingChecks[result] = gone ?: false
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Throwable) {
-                            failures++
-                            pendingChecks[result] = false
-                        }
-                        if (pendingChecks.size >= WATCH_CHECK_WRITE_BATCH) flushChecks()
-                    }
-                true
-            } ?: false
-        } finally {
-            withContext(NonCancellable) { flushChecks() }
+            checkWatchResultsAlive(
+                watcher = watcher,
+                nowEpochMillis = nowEpochMillis,
+                limits = WatchLivenessLimits(
+                    maxProbes = 100,
+                    budgetMillis = minOf(watchCheckBudgetMillis, watchRemainingMillis().coerceAtLeast(0), remainingMillis()),
+                    probeTimeoutMillis = existenceProbeTimeoutMillis,
+                    shown = WATCHED_THREADS_SHOWN,
+                ),
+                probe = { repository.probeThread(it.history.originalUrl) },
+                commitGate = commitGate,
+                onFailure = { failures++ },
+            )
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            if (failure is CancellationException) throw failure
+            failures++; watchPhaseStopped(failure)
         }
         if (!completed) unfinished++
         watchCompleted = completed && unfinished == unfinishedBeforeWatch
@@ -300,6 +335,7 @@ private class ClassicBackgroundRefreshRun(
             .filter { it.key in tabBoardKeys }
         var boardCursor = previousBoardCursor
         var startedBoards = 0
+        var cutBoards = 0
         try {
             orderedBoards.forEach boardLoop@{ board ->
                 val boardTabs = tabs.filter { it.boardKey == board.key }
@@ -315,12 +351,12 @@ private class ClassicBackgroundRefreshRun(
                 startedBoards++
                 try {
                     val catalog = withinBudget(updateRemainingMillis()) { fetchCatalog(board.originalUrl, CatalogMode.Catalog) }
-                        ?: run { unfinished++; return@boardLoop }
+                        ?: run { unfinished++; cutBoards++; return@boardLoop }
                     // Canonicalizing every catalog URL is CPU work (thousands of items for a large
                     // catalog); keep it off a caller that runs on the main dispatcher.
                     val (byCanonicalUrl, byThreadId) = withContext(AppDispatchers.parsing) {
                         catalog.mapNotNull { item ->
-                            com.valoser.futacha.shared.site.canonicalizeThreadUrl(item.threadUrl)
+                            com.valoser.futacha.shared.site.storeCanonicalThreadOf(item.threadUrl)
                                 ?.canonicalUrl
                                 ?.let { it to item }
                         }.toMap() to catalog.associateBy { it.id }
@@ -349,9 +385,10 @@ private class ClassicBackgroundRefreshRun(
                 }
             }
         } finally {
-            // A run that started every board needs no cursor (the next one starts from the top, as
-            // before); otherwise remember where this run stopped.
-            val next = if (startedBoards >= orderedBoards.size) null else boardCursor
+            // A run that read every board needs no cursor (the next one starts from the top, as before); otherwise
+            // remember where this run stopped. One whose time ran out inside a board did not read them all: with no
+            // cursor the next run spent its time on the same first boards again.
+            val next = if (startedBoards >= orderedBoards.size && cutBoards == 0) null else boardCursor
             val save = if (next != null) next != previousBoardCursor else previousBoardCursor != null
             if (save) {
                 withContext(NonCancellable) {
@@ -525,3 +562,9 @@ suspend fun ClassicStore.applyCatalogReplyCount(
 /** [applyCatalogReplyCount] for a whole catalog's worth of tabs; returns how many tabs changed. */
 suspend fun ClassicStore.applyCatalogReplyCountsOneByOne(updates: List<ClassicCatalogReplyCountUpdate>): Int =
     updates.count { applyCatalogReplyCount(it.tabKey, it.canonicalUrl, it.replyCount) }
+
+/** A store that cannot be read or written ends the watch phase only: the later phases and the run's own records go on. */
+private fun watchPhaseStopped(failure: Throwable): Boolean {
+    Logger.w("ClassicBackgroundRefresher", "The watch phase stopped: ${failure::class.simpleName}")
+    return false
+}

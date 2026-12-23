@@ -1,4 +1,4 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 package com.valoser.futacha
 
 import android.content.ContextWrapper

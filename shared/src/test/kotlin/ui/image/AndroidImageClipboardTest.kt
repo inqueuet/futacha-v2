@@ -109,4 +109,29 @@ class ImageCopyTargetTest {
         assertEquals(listOf(false), requests.map { it.allowNetwork })
         assertTrue(written.contentEquals(png))
     }
+
+    /** A cached original is copied whole at every size the copy takes, also past what one positional read takes (2 MiB). */
+    @Test fun aCachedOriginalOverOneReadsLimitIsCopiedWhole() = kotlinx.coroutines.runBlocking {
+        val url = "https://may.2chan.net/b/src/1.png"
+        val directory = Files.createTempDirectory("copy-original").toFile()
+        val bytes = ByteArray(2 * 1024 * 1024 + 1) { it.toByte() }
+        val session = com.valoser.futacha.shared.media.source.OriginalMediaSession("copy", { _, sink ->
+            sink.write(bytes)
+            com.valoser.futacha.shared.media.source.OriginalMediaInfo("image/png", bytes.size.toLong(), resolvedUrl = url)
+        })
+        val client = FakeHttp(HttpStack.OkHttp) { _ -> error("a cached original is not fetched again") }
+        try {
+            session.configure(com.valoser.futacha.shared.media.source.OriginalMediaCacheConfiguration(
+                okio.Path.Companion.run { directory.path.toPath() }, 64L * 1024 * 1024))
+            session.acquire(com.valoser.futacha.shared.media.source.OriginalMediaRequest(url)).close()
+            client.http.bindOriginalMediaSource(session)
+            var written: ByteArray? = null
+            copyImageUrlToClipboard(client.http, url, writeImage = { written = it })
+            assertTrue(written.contentEquals(bytes))
+        } finally {
+            kotlinx.coroutines.withTimeout(5_000) { session.closeAndAwait() }
+            client.close()
+            val _ = directory.deleteRecursively()
+        }
+    }
 }

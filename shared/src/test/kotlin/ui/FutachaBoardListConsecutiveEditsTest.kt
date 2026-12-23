@@ -21,21 +21,22 @@ class FutachaBoardListConsecutiveEditsTest {
         BoardSummary(id = id, name = id, category = "", url = "https://may.2chan.net/$id/futaba.php", description = "", pinned = pinned)
 
     /** The real board-list callbacks wired to the app callbacks over a store that takes time to save. */
-    private class Harness(scope: CoroutineScope, initial: List<BoardSummary>) {
+    private class Harness(scope: CoroutineScope, initial: List<BoardSummary>, val saves: Boolean = true) {
         var stored = initial
         private val mutex = Mutex()
         val callbacks: BoardManagementBoardListCallbacks
 
         init {
             val app = buildFutachaBoardScreenCallbacks(
-                coroutineScope = scope,
+                coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope),
                 inputs = FutachaBoardScreenCallbackInputs(
                     currentNavigationState = { FutachaNavigationState() },
                     setNavigationState = {},
-                    updateBoards = { transform -> mutex.withLock { delay(5); stored = transform(stored) }; true }
+                    updateBoards = { transform -> if (saves) { mutex.withLock { delay(5); stored = transform(stored) } }; saves }
                 )
             )
             callbacks = buildBoardManagementInteractionBindingsBundle(
+                lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope),
                 historyInputs = BoardManagementHistoryInteractionInputs(
                     coroutineScope = scope, closeDrawer = {}, openDrawer = {}, onExternalMenuAction = {},
                     onHistoryEntrySelected = {}, onHistoryRefresh = {}, onHistoryCleared = {}, showSnackbar = {}
@@ -81,18 +82,30 @@ class FutachaBoardListConsecutiveEditsTest {
         harness.callbacks.onPinClick(shown, 1)
         // Meanwhile a board is added and another deleted (AI command, another screen).
         harness.stored = harness.stored.filterNot { it.id == "a" } + board("d")
-        harness.callbacks.onReorder(listOf(board("c"), board("b"), board("a")))
+        harness.callbacks.onReorder(listOf(board("c"), board("b"), board("a"))) {}
         delay(100)
 
         assertEquals(listOf("c", "b", "d"), harness.stored.map { it.id })
         assertEquals(true, harness.stored.first { it.id == "b" }.pinned)
     }
 
+    /** A reorder that was not saved says so, so the list shows the stored order again (the dragged one stayed). */
+    @Test
+    fun aReorderNotSavedTellsTheList() = runBlocking {
+        val shown = listOf(board("a"), board("b"))
+        val harness = Harness(this, shown, saves = false)
+        var notSaved = 0
+        harness.callbacks.onReorder(listOf(board("b"), board("a"))) { notSaved++ }
+        delay(100)
+        assertEquals(1, notSaved)
+        assertEquals(listOf("a", "b"), harness.stored.map { it.id })
+    }
+
     @Test
     fun aPlainListStillReplacesTheStoredOrder() = runBlocking {
         val harness = Harness(this, listOf(board("a"), board("b")))
         buildFutachaBoardScreenCallbacks(
-            coroutineScope = this,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             inputs = FutachaBoardScreenCallbackInputs(
                 currentNavigationState = { FutachaNavigationState() },
                 setNavigationState = {},

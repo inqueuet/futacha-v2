@@ -398,7 +398,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -491,12 +491,13 @@ internal fun Throwable.toCompatUserMessage(fallback: String): String {
     val raw = message.orEmpty()
     return when {
         this is com.valoser.futacha.shared.service.MediaSaveDestinationException -> raw
+        this is com.valoser.futacha.shared.service.EarlierSaveKeptException -> raw
+        this is TsumanneRegistrationUnknownException -> raw
         // Another save holds the save: nothing was tried, so not "…できませんでした" (L142).
         this is com.valoser.futacha.shared.service.ThreadSaveAlreadyRunningException -> "別の保存を実行中です"
         // A deletion, del request or vote whose answer could not be read may have been applied
         // (L83): not "…できませんでした", and not naming del (shown as 通報 under review mode).
-        this is com.valoser.futacha.shared.network.NetworkException &&
-            raw.contains(com.valoser.futacha.shared.network.HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED) ->
+        com.valoser.futacha.shared.network.actionResultIsUnknown(this) ->
             "送信しましたが、結果を確認できませんでした。スレッドを再読み込みして確認してください"
         raw == JAPANESE_TTS_UNAVAILABLE_MESSAGE -> JAPANESE_TTS_UNAVAILABLE_MESSAGE
         raw.contains(toshiakiAppHttp404Regex) -> "ページは見つかりません（404）"

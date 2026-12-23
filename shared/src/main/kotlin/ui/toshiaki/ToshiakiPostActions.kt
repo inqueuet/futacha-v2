@@ -30,7 +30,7 @@ internal fun sendToshiakiPost(
     comment: String,
     fileSystem: FileSystem?,
     isBuild: Boolean,
-    lastingScope: CoroutineScope?,
+    lastingScope: com.valoser.futacha.shared.ui.LastingWork,
     leave: () -> Unit,
     postSending: ToshiakiPostSendState,
     onBuildCreated: (String?) -> Unit,
@@ -66,14 +66,19 @@ internal fun sendToshiakiPost(
         message = validationError
     } else if (waitingForPreviousScreen) {
         message = "前の書き込みの送信が終わるまでお待ちください"
-    } else if (!sending && !attachmentWork.busy && !clipboardPaste.busy) {
+    } else if (!sending && (attachmentWork.busy || clipboardPaste.busy)) {
+        // A send pressed while a picture is still read or prepared would go with the one before, or none.
+        message = com.valoser.futacha.shared.ui.picker.POST_FORM_STILL_WORKING
+    } else if (!sending) {
         // Claim the guard before the coroutine is dispatched, so a second
         // tap in the same frame cannot send the post twice (E-13).
         sending = true
         // F-1/F-5: the あいもげ 2nd and 3rd pictures go with this post as the form shows them now (a pick still
         // preparing them is waited for).
         val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.originalUrl, attachment)
-        postSend[0] = (lastingScope ?: scope).launchCompatScreenAction("CompatPost", { failure ->
+        // What goes: the draft is cleared after the send unless it was written since.
+        val sent = com.valoser.futacha.shared.ui.picker.SentText(subject, comment, kotlin.time.Clock.System.now().toEpochMilliseconds())
+        postSend[0] = lastingScope.asScope.launchCompatScreenAction("CompatPost", { failure ->
             message = failure.toCompatUserMessage("操作に失敗しました")
         }) {
             // After a created thread the guard is kept until the screen is left, so a second
@@ -91,6 +96,11 @@ internal fun sendToshiakiPost(
                     return@launchCompatScreenAction
                 }
                 runSuspendCatchingPreservingCancellation {
+                    // Recorded while it goes: a form opened after the app ended says what may have happened to the post.
+                    // A failure that throws is sorted by the record itself (an unknown result keeps it).
+                    com.valoser.futacha.shared.ui.picker.PostSendMarks(store).whileSending(
+                        toshiakiPostSendKey(board.originalUrl, isBuild, tab), endOf = { com.valoser.futacha.shared.ui.picker.PostSendEnd.Accepted },
+                    ) {
                     com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) {
                     if (isBuild) {
                         checkNotNull(repository).createThread(
@@ -117,7 +127,16 @@ internal fun sendToshiakiPost(
                         )
                     }
                     }
-                }.onSuccess { responseId ->
+                    }
+                }.onSuccess { run ->
+                    val responseId = when (run) {
+                        is com.valoser.futacha.shared.ui.picker.PostSendRun.Sent -> run.value
+                        // Nothing was sent: the form keeps its text and says why.
+                        is com.valoser.futacha.shared.ui.picker.PostSendRun.NotSent -> {
+                            if (screenPresent[0]) postFailureMessage = run.why.shown else onLastingNotice?.invoke(run.why.shown)
+                            return@onSuccess
+                        }
+                    }
                     draftLoaded = false
                     draftLoadFailed = false
                     suspend fun finishLocalStep(operation: suspend () -> Unit) {
@@ -137,13 +156,25 @@ internal fun sendToshiakiPost(
                             }
                         }
                     }
-                    finishLocalStep {
-                        if (isBuild) store.deleteBuildDraft(board.key) else store.deleteDraft(tab.key)
-                    }
-                    finishLocalStep {
-                        attachmentLocator?.let { locator ->
-                            fileSystem?.let { deleteCompatPostAttachment(it, locator, deleteContainer = true) }
+                    val draft = removeAcceptedToshiakiPostDraft(
+                        removeDraft = { removeSentToshiakiDraft(store, if (isBuild) board.key else null, tab.key, sent) },
+                        removeDraftFile = {
+                            val locator = attachmentLocator
+                            val files = fileSystem
+                            if (locator != null && files != null) {
+                                // Ignorable: a file nothing names any more is swept with the drafts.
+                                val _ = deleteCompatPostAttachment(files, locator, deleteContainer = true)
+                            }
                         }
+                    )
+                    when (draft) {
+                        // The draft of the sent post is gone: so is the record that it was sent.
+                        // A newer draft written since stays as it is, and it is not the sent text either.
+                        ToshiakiAcceptedPostDraft.Removed, ToshiakiAcceptedPostDraft.Newer ->
+                            com.valoser.futacha.shared.ui.picker.PostSendMarks(store).sentDraftCleared(toshiakiPostSendKey(board.originalUrl, isBuild, tab))
+                        // Said where it outlives the form: the post was accepted, and the draft that comes back is sent.
+                        ToshiakiAcceptedPostDraft.Kept -> onLastingNotice?.invoke(TOSHIAKI_POSTED_DRAFT_KEPT_NOTICE)
+                            ?: run { if (screenPresent[0]) postFailureMessage = TOSHIAKI_POSTED_DRAFT_KEPT_NOTICE }
                     }
                     if (isBuild) {
                         keepSendingGuard = true
@@ -165,3 +196,60 @@ internal fun sendToshiakiPost(
     }
 
 }
+
+/** A toshiaki post's draft once the board accepted the post. */
+internal enum class ToshiakiAcceptedPostDraft {
+    Removed,
+    /** A draft written since the send (newer than the post) stays, with its file. */
+    Newer,
+    /** The draft could not be removed: it comes back when the form opens again, with the text already posted. */
+    Kept,
+}
+
+internal const val TOSHIAKI_POSTED_DRAFT_KEPT_NOTICE =
+    "投稿しました。下書きを消せなかったため、次に開くフォームには送信済みの内容が残っています"
+
+/**
+ * Removes the draft of an accepted post, then its attachment file. The file goes only with the draft: a draft left
+ * behind names a whole file, so it comes back as it was (the file was removed anyway, and the draft came back without
+ * its picture, silently). [ToshiakiAcceptedPostDraft.Kept] is told to the person, who would otherwise send it again.
+ */
+@com.valoser.futacha.shared.util.OutcomeOfARequest
+internal suspend fun removeAcceptedToshiakiPostDraft(
+    removeDraft: suspend () -> Boolean,
+    removeDraftFile: suspend () -> Unit,
+): ToshiakiAcceptedPostDraft {
+    val removed = runSuspendCatchingPreservingCancellation { removeDraft() }
+        .onFailure { Logger.e("CompatPost", "Post accepted, but its draft could not be removed", it) }
+        .getOrNull() ?: return ToshiakiAcceptedPostDraft.Kept
+    if (!removed) return ToshiakiAcceptedPostDraft.Newer
+    runSuspendCatchingPreservingCancellation { removeDraftFile() }
+        .onFailure { Logger.e("CompatPost", "Post accepted, but its draft's file could not be removed", it) }
+    return ToshiakiAcceptedPostDraft.Removed
+}
+
+/**
+ * Removes the draft of a post that went with [sent] (the new-thread draft of [buildBoardKey], else the reply draft of
+ * [tabKey]), in one change with its read, unless it was written since [sent]. Answers whether it went: false when a
+ * draft written since stays. Before, the draft went whatever it held by then.
+ */
+@com.valoser.futacha.shared.util.OutcomeOfARequest
+@com.valoser.futacha.shared.util.OutlivesTheScreen
+internal suspend fun removeSentToshiakiDraft(
+    store: ClassicStore,
+    buildBoardKey: String?,
+    tabKey: String,
+    sent: com.valoser.futacha.shared.ui.picker.SentText,
+): Boolean {
+    // None stored: the sent text is in no draft, which is what the clear is for.
+    fun decide(older: Boolean?) = if (older != false) com.valoser.futacha.shared.classic.DraftChange.Remove
+        else com.valoser.futacha.shared.classic.DraftChange.Leave
+    val done = if (buildBoardKey != null) {
+        store.changeBuildDraft(buildBoardKey) { row -> decide(row?.let { sent.covers(it.subject, it.comment, it.updatedAtEpochMillis) }) }
+    } else store.changeDraft(tabKey) { row -> decide(row?.let { sent.covers(it.subject, it.comment, it.updatedAtEpochMillis) }) }
+    return done == com.valoser.futacha.shared.classic.DraftChange.Remove
+}
+
+/** The form a としあき send belongs to, for its mark ([com.valoser.futacha.shared.ui.picker.PostSendMarks]). */
+internal fun toshiakiPostSendKey(boardUrl: String, isBuild: Boolean, tab: ClassicTab): com.valoser.futacha.shared.ui.picker.PostSendKey =
+    com.valoser.futacha.shared.ui.picker.PostSendKey("toshiaki", boardUrl, if (isBuild) null else tab.threadNo)

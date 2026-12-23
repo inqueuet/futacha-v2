@@ -2,6 +2,10 @@
 
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.readBytesWithin
+import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.util.cleanUpBestEffort
 import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
@@ -101,6 +105,8 @@ internal fun historyArchiveManifestProblem(manifest: HistoryArchiveManifest): St
     return null
 }
 
+private val compactMetadataJson = Json { ignoreUnknownKeys = true }
+
 suspend fun importHistoryArchive(
     fileSystem: FileSystem,
     destinationRepository: SavedThreadRepository,
@@ -125,7 +131,7 @@ suspend fun importHistoryArchive(
         }
         val manifestPayload = fileSystem.readHistoryArchiveBytes(manifestPath, MAX_HISTORY_ARCHIVE_MANIFEST_BYTES)
             .getOrThrow().decodeToString()
-        val manifest = json.decodeFromString(
+        val manifest = json.decodeStored(
             HistoryArchiveManifest.serializer(),
             manifestPayload
         )
@@ -300,8 +306,14 @@ private suspend fun restoreHistoryArchiveEntryPayload(
         return result
     } finally {
         if (!indexed) {
-            withContext(NonCancellable) {
-                withTimeoutOrNull(30_000L) { destinationRepository.deletePath(destinationStorageId) }
+            cleanUpBestEffort("an import that was not indexed") {
+                withTimeoutOrNull(30_000L) {
+                    // Asked of the index, not of the answer of the write: one that was made and answered a failure names
+                    // this folder, and removing it left a row with no files. Not read, the folder stays too.
+                    val named = runSuspendCatchingPreservingCancellation { destinationRepository.namesStorage(destinationStorageId) }
+                    if (named.getOrNull() == false) destinationRepository.deletePath(destinationStorageId)
+                    else Result.failure(java.io.IOException("the index names it, or could not be read", named.exceptionOrNull()))
+                }?.onFailure { Logger.w("HistoryArchiveImport", "Kept the folder of an import told as failed: ${it.message}") }
             }
         }
     }
@@ -380,7 +392,13 @@ private suspend fun restoreHistoryArchiveEntryPayloadFiles(
         // Not indexed: the caller deletes what was copied, and the complete copy stays.
         return RestoredHistoryArchivePayloadResult(hasRestoredPayload = false, isPartial = true, keptComplete = true)
     }
-    val updatedMetadataPayload = json.encodeToString(SavedThreadMetadata.serializer(), updatedMetadata)
+    // Written as a save writes it, compact and within what the reader accepts: spread over lines, a body near the limit
+    // went over it, and the thread told as restored could not be opened.
+    val updatedMetadataPayload = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+        fitThreadSaveMetadataPayload(
+            updatedMetadata, copiedSize, { compactMetadataJson.encodeToString(SavedThreadMetadata.serializer(), it) }
+        ).payload
+    }.getOrElse { return DAMAGED_HISTORY_ARCHIVE_PAYLOAD }
     destinationRepository.writeStringAt("$destinationStorageId/metadata.json", updatedMetadataPayload)
         .getOrElse {
             return DAMAGED_HISTORY_ARCHIVE_PAYLOAD
@@ -545,17 +563,10 @@ internal fun isImportedArchiveStorageRevision(storageId: String, logicalId: Stri
     return revision.length == 32 && revision.all { it in '0'..'9' || it in 'a'..'f' }
 }
 
+/**
+ * A file of an archive, at most [maxBytes] of it, through the shared bounded read: with the file's size known the array
+ * is made once at that size (a file needs about its own size). The loop of its own gathered the file in a buffer and
+ * copied it out, so a 32 MiB payload needed 64 MiB.
+ */
 internal suspend fun FileSystem.readHistoryArchiveBytes(path: String, maxBytes: Long): Result<ByteArray> =
-    readByteStream(path) { source ->
-        val out = okio.Buffer()
-        val chunk = ByteArray(8192)
-        while (true) {
-            coroutineContext.ensureActive()
-            val count = source.read(chunk, 0, minOf(chunk.size.toLong(), maxBytes - out.size + 1).toInt())
-            if (count < 0) break
-            check(count > 0) { "History archive read made no progress" }
-            require(count <= maxBytes - out.size) { "History archive file exceeds its permitted size" }
-            out.write(chunk, 0, count)
-        }
-        out.readByteArray()
-    }
+    readBytesWithin(path, maxBytes)

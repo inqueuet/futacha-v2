@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import kotlinx.coroutines.currentCoroutineContext
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Animatable
@@ -222,7 +223,9 @@ internal fun ToshiakiBidirectionalPullRefresh(
     // pull hint is gesture-owned, so an ordinary load must not expose it.
     var pullRefreshActive by remember { mutableStateOf(false) }
     var headerHeightPx by remember { mutableIntStateOf(0) }
+    /** Only moves the hint back: anything may end it. The refresh a pull asked for is [refreshJob], which nothing here ends. */
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    var refreshJob by remember { mutableStateOf<Job?>(null) }
 
     suspend fun animateOffset(start: Float, target: Float) {
         animate(
@@ -266,7 +269,9 @@ internal fun ToshiakiBidirectionalPullRefresh(
             // nested-scroll observer sees the last delta.  Never leave the
             // visual hint armed in that case; a real refresh is represented
             // by `refreshing` and will redraw the loading state separately.
-            if (displayOffset != 0f) {
+            // While a pull's refresh runs, the hint is that refresh's: a finger lifted then took it away, and the load
+            // running in the same work ended with it.
+            if (displayOffset != 0f && !pullRefreshActive) {
                 settleJob?.cancel()
                 resetPullState()
             }
@@ -281,16 +286,18 @@ internal fun ToshiakiBidirectionalPullRefresh(
         if (trigger) {
             pullRefreshActive = true
             settleJob?.cancel()
-            settleJob = scope.launch {
+            refreshJob = scope.launch {
+                val own = currentCoroutineContext()[Job]
                 try {
                     animateOffset(displayOffset, direction * threshold)
                     latestOnRefresh()
-                    animateOffset(displayOffset, 0f)
+                    if (refreshJob === own && pullRefreshActive) animateOffset(displayOffset, 0f)
                 } finally {
                     // The reference app removes the pull hint after the refresh callback,
                     // including timeout/cancellation paths.  Leaving the last
                     // drag offset here makes "画面を引っ張って…" remain on screen.
-                    resetPullState()
+                    // A pull begun since (the screen already showed this refresh as ended) keeps its own.
+                    if (refreshJob === own && (pullRefreshActive || !pointerGestureActive)) resetPullState()
                 }
             }
         } else {

@@ -3,7 +3,7 @@ package com.valoser.futacha.shared.ui
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import com.valoser.futacha.shared.network.BoardUrlResolver
+import com.valoser.futacha.shared.network.registeredBoardOf
 import com.valoser.futacha.shared.ui.board.RegisteredThreadNavigation
 
 private val FUTACHA_NAVIGATION_THREAD_URL_REGEX = Regex("""/res/\p{Nd}+\.html?""", RegexOption.IGNORE_CASE)
@@ -12,12 +12,7 @@ internal fun resolveHistoryEntrySelection(
     entry: ThreadHistoryEntry,
     boards: List<BoardSummary>
 ): FutachaThreadSelection? {
-    val entryBoardUrlKey = historyBoardLookupKey(entry.boardUrl)
-    val targetBoard = boards.firstOrNull { entry.boardId.isNotBlank() && it.id == entry.boardId }
-        ?: entryBoardUrlKey?.let { key ->
-            boards.firstOrNull { historyBoardLookupKey(it.url) == key }
-        }
-        ?: boards.firstOrNull { it.name == entry.boardName }
+    val targetBoard = registeredBoardOf(entry.boardId, entry.boardName, entry.boardUrl, boards)
 
     return targetBoard?.let { board ->
         FutachaThreadSelection(
@@ -34,40 +29,16 @@ internal fun resolveHistoryEntrySelection(
     }
 }
 
-/**
- * Board identity used to match a history entry with a registered board. Both sides go
- * through the same normalization: thread URLs (`/b/res/1.htm`) and board pages
- * (`/b/futaba.php`) reduce to the board directory, and http/https are treated alike.
- */
-internal fun historyBoardLookupKey(url: String): String? {
-    val trimmed = url.trim().substringBefore('#').substringBefore('?')
-    if (trimmed.isBlank()) return null
-    val boardBase = runCatching { BoardUrlResolver.resolveBoardBaseUrl(trimmed) }.getOrNull()
-        ?: return null
-    return boardBase
-        .lowercase()
-        .substringAfter("://")
-        .trimEnd('/')
-        .takeIf { it.isNotBlank() }
-}
-
+/** [boardUrl] is the address the save itself holds; null when no registered board has it. */
 internal fun resolveSavedThreadSelection(
     thread: SavedThread,
+    boardUrl: String,
     boards: List<BoardSummary>
 ): FutachaThreadSelection? {
-    val targetBoard = boards.firstOrNull { it.id == thread.boardId }
-        ?: boards.firstOrNull { it.name == thread.boardName }
-    val fallbackBoardId = targetBoard?.id
-        ?: thread.boardId.trim().ifBlank { thread.boardName.trim() }
-    if (fallbackBoardId.isBlank()) {
-        return null
-    }
-    val fallbackBoardName = targetBoard?.name
-        ?: thread.boardName.trim().ifBlank { fallbackBoardId }
-
+    val targetBoard = registeredBoardOf(thread.boardId, thread.boardName, boardUrl, boards) ?: return null
     return FutachaThreadSelection(
-        boardId = fallbackBoardId,
-        boardName = fallbackBoardName,
+        boardId = targetBoard.id,
+        boardName = targetBoard.name,
         threadId = thread.threadId,
         threadTitle = thread.title,
         threadReplies = thread.postCount,

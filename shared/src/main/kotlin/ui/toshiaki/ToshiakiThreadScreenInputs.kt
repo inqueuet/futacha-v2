@@ -53,7 +53,8 @@ internal data class ToshiakiThreadScreenData(
 @Immutable
 internal data class ToshiakiThreadScreenActions(
     val onDrawerGestureAvailabilityChanged: (Boolean) -> Unit,
-    val consumePostRefreshRequest: () -> Boolean = { false },
+    val postRefreshRequested: () -> Boolean = { false },
+    val onPostRefreshed: () -> Unit = {},
     val onSaveNotice: (String) -> Unit,
     /** Opens the common NG lists; null (no shared store) leaves the NG menu as it is. */
     val onOpenCommonNg: (() -> Unit)? = null,
@@ -90,7 +91,7 @@ internal data class ToshiakiThreadScreenParts(
     val httpClient: FutachaHttp?,
     val cookieRepository: CookieRepository?,
     val fileSystem: FileSystem?,
-    val longRunningScope: CoroutineScope,
+    val longRunningScope: com.valoser.futacha.shared.ui.LastingWork,
     /** The thread save running in the workspace, shown again when its thread comes back (L48). */
     val pageSaves: ToshiakiPageSaves,
     val store: ClassicStore,

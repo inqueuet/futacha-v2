@@ -146,6 +146,37 @@ class PastThreadSearchAnswerTableTest {
         assertEquals(14, unknownSeen)
     }
 
+    /** Words of digits are a thread's number or a title: "none found" only after both were asked, at every place offered. */
+    @Test fun digitsAreLookedUpAsANumberAndThenAsWords() = runBlocking<Unit> {
+        for (typed in listOf("2024", "２０２４", " 1440038751 ")) for (numberKept in listOf(true, false)) for (titled in listOf(true, false)) for (sources in ArchiveSources.entries) {
+            val asked = mutableListOf<String>()
+            val client = FakeHttp(HttpStack.OkHttp) { request ->
+                asked += request.url
+                when (request.host) {
+                    "may.inqueuet.com" -> when {
+                        "/res/1417196768" in request.url -> respond("<html></html>", 200)
+                        "/res/" in request.url -> if (numberKept) respond("<html></html>", 200) else respond("", 404)
+                        titled -> respond(inqueuetFound, 200, mapOf("Content-Type" to "application/json"))
+                        else -> respond("""{"results":[]}""", 200, mapOf("Content-Type" to "application/json"))
+                    }
+                    else -> respond("", 200)
+                }
+            }
+            try {
+                val answer = searchPastThreads(client.http, Json { ignoreUnknownKeys = true }, typed, ArchiveSearchScope("may", "b"), sources)
+                val row = "$typed kept=$numberKept titled=$titled $sources: $asked"
+                assertEquals(numberKept || titled, answer is ArchiveSearchAnswer.Found, row)
+                val number = typed.trim().map { '0' + Character.digit(it, 10) }.joinToString("")
+                assertEquals("https://may.inqueuet.com/b/res/$number.htm", asked.first(), row)
+                assertTrue(asked.first().all { it.code < 128 }, row)
+                if (!numberKept) assertTrue(asked.any { "may.inqueuet.com/search?" in it }, "searched as words: $row")
+                if (answer is ArchiveSearchAnswer.NoneFound || sources == ArchiveSources.All) {
+                    assertTrue(asked.any { "futakuro.com" in it } && asked.any { "futabaforest.net" in it }, "every place was asked: $row")
+                }
+            } finally { client.close() }
+        }
+    }
+
     @Test fun aTimeoutInsideIsAnAnswerAndLeavingStillEndsTheSearch() = runBlocking<Unit> {
         val aimoge = ArchiveSearchScope("aimoge", "aimg", "aimg")
         val unused = FakeHttp(HttpStack.OkHttp) { error("an あいもげ board never asks the Futaba places") }

@@ -43,6 +43,23 @@ suspend inline fun <T> runSuspendCatchingPreservingCancellation(
 }
 
 /**
+ * [transform] of the success, as [Result.mapCatching] but a cancellation goes on: `mapCatching` catches every Throwable,
+ * so a cancel during [transform] became a failure (a journal's set-aside took a cancel for an unreadable record).
+ */
+suspend inline fun <T, R> Result<T>.mapSuspendCatching(crossinline transform: suspend (T) -> R): Result<R> =
+    fold(onSuccess = { value -> runSuspendCatchingPreservingCancellation { transform(value) } }, onFailure = { Result.failure(it) })
+
+/**
+ * [transform] of the failure, as [Result.recoverCatching] but a cancellation goes on, the one the failure carries too: a
+ * rethrow inside `recoverCatching` is caught again, so `if (e is CancellationException) throw e` there rethrew nothing.
+ */
+suspend inline fun <T> Result<T>.recoverSuspendCatching(crossinline transform: suspend (Throwable) -> T): Result<T> =
+    fold(onSuccess = { Result.success(it) }, onFailure = { failure ->
+        if (failure is CancellationException && failure !is TimeoutCancellationException) throw failure
+        runSuspendCatchingPreservingCancellation { transform(failure) }
+    })
+
+/**
  * This job's answer, or a failure when it failed or was cancelled. Only the caller's own cancellation goes on: the
  * cancel of the job awaited is not the caller's. Awaited inside [runSuspendCatchingPreservingCancellation], a cancelled
  * job's cancel ended the caller as if it had been cancelled itself (a failed ZIP save awaiting the downloads it had

@@ -285,12 +285,15 @@ internal fun rememberThreadScreenMutableStateBundle(
         lastBusyActionNoticeAtMillis = remember { mutableLongStateOf(defaults.lastBusyActionNoticeAtMillis) },
         saidaneOverrides = remember(threadId) { mutableStateMapOf<String, String>() },
         postOverlayState = remember(boardId, threadId) { mutableStateOf(defaults.postOverlayState) },
-        isReplyDialogVisible = remember { mutableStateOf(defaults.isReplyDialogVisible) },
-        selectedThreadFilterOptions = remember { mutableStateOf(defaults.selectedThreadFilterOptions) },
+        // Kept across the process ending (the reply's text is kept already, and the dialog showing it now comes back too).
+        isReplyDialogVisible = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.isReplyDialogVisible) },
+        selectedThreadFilterOptions = rememberSaveable(stateSaver = ThreadFilterOptionsSaver) {
+            mutableStateOf(defaults.selectedThreadFilterOptions)
+        },
         selectedThreadSortOption = rememberSaveable { mutableStateOf(defaults.selectedThreadSortOption) },
         threadFilterKeyword = rememberSaveable(stateSaver = CuttableSavedText) { mutableStateOf(defaults.threadFilterKeyword) },
         threadFilterCache = remember(threadId) { linkedMapOf() },
-        modalOverlayState = remember { mutableStateOf(defaults.modalOverlayState) },
+        modalOverlayState = rememberSaveable(stateSaver = ThreadModalOverlaySaver) { mutableStateOf(defaults.modalOverlayState) },
         ngFilteringEnabled = rememberSaveable(boardId, threadId) { mutableStateOf(defaults.ngFilteringEnabled) },
         replyName = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedText) { mutableStateOf(defaults.replyName) },
         replyEmail = rememberSaveable(boardId, threadId, stateSaver = BoundedSavedText) { mutableStateOf(defaults.replyEmail) },
@@ -310,3 +313,22 @@ internal fun rememberThreadScreenMutableStateBundle(
         mediaPreviewState = remember { mutableStateOf(defaults.mediaPreviewState) }
     )
 }
+
+/** The filters chosen, by name (at most one of each; a name no longer known is left out). */
+internal val ThreadFilterOptionsSaver = com.valoser.futacha.shared.util.boundedListSaver<Set<ThreadFilterOption>>(
+    save = { options -> options.map { it.name } },
+    restore = { saved ->
+        saved.mapNotNull { name -> ThreadFilterOption.entries.firstOrNull { it.name == name } }.toSet()
+    }
+)
+
+/** Which of the gallery, the settings and the cookie screens shows. */
+internal val ThreadModalOverlaySaver = com.valoser.futacha.shared.util.boundedListSaver<ThreadModalOverlayState>(
+    save = { state ->
+        listOf(state.isGalleryVisible, state.isGlobalSettingsVisible, state.isCookieRecoveryGuideVisible, state.isCookieManagementVisible)
+    },
+    restore = { saved ->
+        if (saved.size != 4 || saved.any { it !is Boolean }) null
+        else ThreadModalOverlayState(saved[0] as Boolean, saved[1] as Boolean, saved[2] as Boolean, saved[3] as Boolean)
+    }
+)

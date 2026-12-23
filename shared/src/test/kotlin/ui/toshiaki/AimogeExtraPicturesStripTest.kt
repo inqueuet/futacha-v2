@@ -1,11 +1,13 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.staged
 import com.valoser.futacha.shared.util.stashed
 import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import kotlinx.coroutines.runBlocking
+import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import kotlin.test.AfterTest
@@ -24,6 +26,8 @@ import com.valoser.futacha.shared.util.stripCompatPickedPicture
  */
 @RunWith(RobolectricTestRunner::class)
 class AimogeExtraPicturesStripTest {
+    @get:Rule val never = NeverCalled()
+
     private val board = "https://nijiurachan.net/b/ai2/"
     private val gifs = CompatPostGifMetadataStripTest()
 
@@ -35,8 +39,8 @@ class AimogeExtraPicturesStripTest {
     private fun pick(owner: Any, prepareExtra: suspend (ImageData) -> Result<SanitizedAttachment>, vararg pictures: ImageData): String = runBlocking {
         applyCompatPickedPictures(
             pictures.toList().staged(), current = null, attachmentAllowed = true, isAimoge = true, boardUrl = board,
-            setAttachment = { true }, upload = { error("never") }, appendName = { error("never") },
-            owner = owner, prepareExtra = prepareExtra, prepareUpload = asIs
+            setAttachment = { true }, upload = { never("never") }, appendName = { never("never") },
+            owner = owner, prepareExtra = prepareExtra, prepareUpload = asIs, isLatest = { true }
         )
     }
 
@@ -58,8 +62,8 @@ class AimogeExtraPicturesStripTest {
         val owner = Any()
         applyCompatPreparedPictures(
             listOf(gif("1.gif"), gif("2.gif")).map(SanitizedAttachment::forTest).stashed(), current = null, attachmentAllowed = true,
-            isAimoge = true, boardUrl = board, setAttachment = { true }, upload = { error("never") }, appendName = { error("never") },
-            owner = owner
+            isAimoge = true, boardUrl = board, setAttachment = { true }, upload = { never("never") }, appendName = { never("never") },
+            owner = owner, isLatest = { true }
         )
         assertContentEquals(gifs.animatedGif(withMetadata = true), AimogePendingExtras.of(board, owner).single().bytes)
     }
@@ -78,8 +82,8 @@ class AimogeExtraPicturesStripTest {
         val message = applyCompatPickedPictures(
             listOf(gif("1.gif"), gif("2.gif"), gif("3.gif"), gif("4.gif")).staged(), current = null, attachmentAllowed = true,
             isAimoge = false, boardUrl = "https://may.2chan.net/b/futaba.php",
-            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = {}, prepareExtra = asIs,
-            prepareUpload = { if (it.fileName == "3.gif") Result.failure(IllegalStateException("broken")) else SanitizedAttachment.picked(it) }
+            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = { true }, prepareExtra = asIs,
+            prepareUpload = { if (it.fileName == "3.gif") Result.failure(IllegalStateException("broken")) else SanitizedAttachment.picked(it) }, isLatest = { true }
         )
         assertEquals(2, uploaded.size, message)
         uploaded.forEach { assertContentEquals(gifs.animatedGif(withMetadata = false), it.bytes, it.fileName) }
@@ -89,7 +93,7 @@ class AimogeExtraPicturesStripTest {
         applyCompatPreparedPictures(
             listOf(gif("1.gif"), gif("2.gif")).map(SanitizedAttachment::forTest).stashed(), current = null, attachmentAllowed = true,
             isAimoge = false, boardUrl = "https://may.2chan.net/b/futaba.php",
-            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = {}
+            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = { true }, isLatest = { true }
         )
         assertContentEquals(gifs.animatedGif(withMetadata = true), uploaded.single().bytes)
     }
@@ -110,8 +114,8 @@ class AimogeExtraPicturesStripTest {
         applyCompatPickedPictures(
             listOf(gif("1.gif"), gif("2.gif")).staged(), current = null, attachmentAllowed = true,
             isAimoge = false, boardUrl = "https://may.2chan.net/b/futaba.php",
-            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = {}, prepareExtra = asIs,
-            prepareUpload = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP
+            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = { true }, prepareExtra = asIs,
+            prepareUpload = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP, isLatest = { true }
         )
         assertContentEquals(gifs.animatedGif(withMetadata = false), uploaded.single().bytes)
     }

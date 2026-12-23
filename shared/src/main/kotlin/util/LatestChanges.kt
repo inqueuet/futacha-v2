@@ -117,6 +117,9 @@ class LatestChanges<K : Any> {
 class LatestPickedRead(private val scope: CoroutineScope) {
     @Volatile private var latest: Job? = null
 
+    /** The newest read is still under way (one that was cancelled, or stopped for a newer one, is not). */
+    val isReading: Boolean get() = latest?.isActive == true
+
     fun start(read: suspend (isLatest: () -> Boolean) -> Unit): Job {
         latest?.cancel()
         lateinit var job: Job

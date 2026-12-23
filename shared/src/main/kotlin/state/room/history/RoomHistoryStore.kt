@@ -137,7 +137,7 @@ internal class RoomHistoryStore(
 
     private fun publish(history: List<ThreadHistoryEntry>): List<ThreadHistoryEntry> {
         snapshotState.value = history
-        fileSystem?.let { AutoSaveHistoryRegistry.publish(it, history) }
+        fileSystem?.let { AutoSaveHistoryRegistry.publish(it, history, everyEntryRead = true) }
         return history
     }
 

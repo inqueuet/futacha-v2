@@ -37,7 +37,8 @@ class OpenOnPhoneCommandSourceContractTest {
         }
         val relay = body("sendOpenCommandAndBringPhoneAppToFront")
         // The phone app is brought up only once a phone took the command (audit 07; since 12-15 on the send's answer).
-        assertTrue(relay.contains("sendCommand(command, onNotSent, onSent = { bringPhoneAppToFront(deepLink) })"))
+        // A link that could not hold every parameter is not made (null): the command still goes over the Data Layer.
+        assertTrue(relay.contains("sendCommand(command, onNotSent, onSent = { deepLink?.let(::bringPhoneAppToFront) })"))
         assertFalse("the command is sent only as a fallback", source.contains("openDeepLinkOnPhoneOrFallback"))
         assertEquals(1, Regex("""sendCommand\(command, onNotSent, """).findAll(source).count())
     }

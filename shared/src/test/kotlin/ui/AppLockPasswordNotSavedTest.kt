@@ -13,20 +13,21 @@ import kotlin.test.assertTrue
 class AppLockPasswordNotSavedTest {
     private fun callbacks(scope: kotlinx.coroutines.CoroutineScope, saved: Boolean, asked: MutableList<String>) =
         buildFutachaPreferenceMutationCallbacks(
-            coroutineScope = scope,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope),
             inputs = FutachaPreferenceMutationInputs(
-                setBackgroundRefreshEnabled = {},
-                setLightweightModeEnabled = {},
+                setBackgroundRefreshEnabled = { true },
+                setLightweightModeEnabled = { true },
                 setAppLockPassword = { password -> asked += "set:$password"; saved },
                 clearAppLockPassword = { asked += "clear"; saved },
-                setManualSaveDirectory = {},
-                setAttachmentPickerPreference = {},
-                setSaveDirectorySelection = {},
-                setManualSaveLocation = {},
-                setPreferredFileManager = { _, _ -> },
-                setThreadMenuEntries = {},
-                setCatalogNavEntries = {}
-            )
+                setManualSaveDirectory = { true },
+                setAttachmentPickerPreference = { true },
+                setSaveDirectorySelection = { true },
+                setManualSaveLocation = { true },
+                setPreferredFileManager = { _, _ -> true },
+                setThreadMenuEntries = { true },
+                setCatalogNavEntries = { true }
+            ),
+            onNotSaved = { error("every write is taken here") }
         )
 
     @Test

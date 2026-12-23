@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.graphics.Bitmap
@@ -65,7 +64,7 @@ class ThreadFeedbackStuInstrumentedTest {
                         "toshiaki" -> ToshiakiProfileTheme(null) {
                             ToshiakiMainScreen(shown.map { ClassicBoard(compatBoardKey(it.url), it.name, it.url, it.url, 0) },
                                 onOpenDrawer = {}, onCloseDrawer = {}, onOpenSettings = {}, onOpenHelp = {}, onOpenSavedThreads = {},
-                                onUpdateBoards = {}, onBoardSelected = {}, onBoardUpsert = {}, onBoardDelete = {}, onBoardsReordered = {},
+                                onUpdateBoards = {}, onBoardSelected = {}, onBoardsUpsert = { _, _ -> }, onBoardsDelete = { _, _ -> }, onBoardsReordered = {},
                                 boardsFromBottom = bottom)
                         }
                         "futaber" -> FutaberTheme(FutaberThemeMode.Light) {
@@ -161,7 +160,7 @@ class ThreadFeedbackStuInstrumentedTest {
         rule.setContent { MaterialTheme { ToshiakiProfileTheme(null) {
             Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             ToshiakiPostRow(snapshot, ownPostNos = setOf("101"), fontSize = 18, thumbnailSize = 64,
-                onQuoteClick = { clicked = it })
+                onQuoteClick = { clicked = it }, privacyAlpha = 1f)
             }
         } } }
         val body = snapshot.messageHtml.toCompatPlainText()

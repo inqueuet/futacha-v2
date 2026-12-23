@@ -50,7 +50,7 @@ class ThreadProvisionalRestoreNetworkPageTest {
         var completions = 0
         var layout by mutableStateOf(ThreadDisplayedPostsLayout())
         lateinit var listState: LazyListState
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             listState = rememberLazyListState()
             val restoreState = ThreadInitialScrollRestoreState(
                 shouldRestore = !completed, savedIndex = 7, savedOffset = 0, savedPostId = "8", totalItems = 10
@@ -73,7 +73,7 @@ class ThreadProvisionalRestoreNetworkPageTest {
             // Like ThreadContentLayout: the layout of the page is reported by a child effect, after the page.
             val posts = shownPage.posts
             LaunchedEffect(posts) { layout = ThreadDisplayedPostsLayout(posts, 0) }
-        }
+        }}
         compose.waitForIdle()
         assertEquals(0, completions, "the local copy lacks the saved post, so the restore is not complete yet")
 
@@ -96,7 +96,7 @@ class ThreadProvisionalRestoreNetworkPageTest {
         var provisional by mutableStateOf(true)
         var completions = 0
         var layout by mutableStateOf(ThreadDisplayedPostsLayout())
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val listState = rememberLazyListState()
             ThreadInitialScrollRestoreEffect(
                 threadId = "1",
@@ -116,7 +116,7 @@ class ThreadProvisionalRestoreNetworkPageTest {
             }
             val posts = shownPage.posts
             LaunchedEffect(posts) { layout = ThreadDisplayedPostsLayout(posts, 0) }
-        }
+        }}
         compose.waitForIdle()
         Snapshot.withMutableSnapshot {
             provisional = false

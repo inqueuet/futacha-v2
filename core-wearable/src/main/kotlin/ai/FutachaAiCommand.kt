@@ -255,13 +255,16 @@ const val FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS = 64
 const val FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS = 12_000
 
 /**
- * Why [parameters] from a caller that can report an error are refused, or null when [sanitizeFutachaAiCommandParameters]
- * keeps each of them whole: such a caller is told instead of having a parameter cut or dropped without a word (a text
- * over the limit was cut to 12,000 characters and run).
+ * Why [parameters] are refused, or null when every one of them can be kept whole: a command is never run with a
+ * parameter cut or dropped without a word (a text over the limit was cut to 12,000 characters and run; a link's 33rd
+ * pair was dropped; a NUL was taken out, so `A%00B` became `AB`, also in a command id, which then matched another).
  */
 fun futachaAiCommandParameterRefusal(parameters: Map<String, String>): String? {
     if (parameters.size > FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT) {
         return "Too many parameters (${parameters.size}); at most $FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT are accepted"
+    }
+    if (parameters.keys.map { it.normalizedAiIdentifier() }.toSet().size != parameters.size) {
+        return "A parameter is given twice"
     }
     for ((key, value) in parameters) {
         if (key.trim().length > FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS) {
@@ -276,31 +279,28 @@ fun futachaAiCommandParameterRefusal(parameters: Map<String, String>): String? {
     return null
 }
 
-fun sanitizeFutachaAiCommandParameters(parameters: Map<String, String>): Map<String, String> {
-    // Audit 79: the commandId comes first, so the count cap never drops it (a retry then got a new id and ran twice).
-    val (commandIds, others) = parameters.entries.filter { (key, _) -> key.isNotBlank() }
-        .partition { (key, _) -> key.normalizedAiIdentifier() == "commandid" }
-    return (commandIds + others)
-        .asSequence()
-        .take(FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT)
-        .mapNotNull { (key, value) ->
-            val sanitizedKey = key
-                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS + 1)
-                .filterNot { it == '\u0000' }
-                .trim()
-                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_KEY_CHARS)
-            val sanitizedValue = value
-                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS + 1)
-                .filterNot { it == '\u0000' }
-                .trim()
-                .cutText(FUTACHA_AI_COMMAND_MAX_PARAMETER_VALUE_CHARS)
-            if (sanitizedKey.isBlank() || sanitizedValue.isBlank()) {
-                null
-            } else {
-                sanitizedKey to sanitizedValue
-            }
-        }
-        .toMap()
+/** What a command's parameters came to: every one kept whole, or the whole command refused. */
+sealed interface FutachaAiParameters {
+    /** Each parameter as given, trimmed; a blank one is no parameter. */
+    data class Accepted(val parameters: Map<String, String>) : FutachaAiParameters
+
+    data class Refused(val reason: String) : FutachaAiParameters
+}
+
+/**
+ * The one way a command's parameters are taken in, whatever brought them (a link, an App Function, the bridge, an
+ * intent): all of them are checked as given ([futachaAiCommandParameterRefusal]) before anything is changed, and either
+ * kept whole or refused together. Nothing is cut, and no parameter is dropped to make room.
+ */
+fun acceptFutachaAiCommandParameters(parameters: Map<String, String>): FutachaAiParameters {
+    futachaAiCommandParameterRefusal(parameters)?.let { return FutachaAiParameters.Refused(it) }
+    return FutachaAiParameters.Accepted(
+        parameters.entries.mapNotNull { (key, value) ->
+            val keptKey = key.trim()
+            val keptValue = value.trim()
+            if (keptKey.isEmpty() || keptValue.isEmpty()) null else keptKey to keptValue
+        }.toMap()
+    )
 }
 
 private fun String.normalizedAiParameterName(): String {
@@ -319,7 +319,12 @@ data class FutachaAiConfirmationRequest(
     val title: String,
     val message: String,
     val confirmLabel: String = "実行",
-    val dismissLabel: String = "キャンセル"
+    val dismissLabel: String = "キャンセル",
+    /**
+     * What the confirmation showed, for a command that deletes one thing: the run after OK resolves the command again
+     * and goes on only when it finds this same target. Null for other commands.
+     */
+    val target: String? = null
 )
 
 sealed interface FutachaAiCommandOutcome {

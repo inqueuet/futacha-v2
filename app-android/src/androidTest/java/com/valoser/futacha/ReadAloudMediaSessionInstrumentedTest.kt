@@ -1,6 +1,7 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.app.Notification
 import android.app.NotificationManager
 import android.media.MediaMetadata
@@ -111,7 +112,7 @@ class ReadAloudMediaSessionInstrumentedTest {
                 registration.publish(ReadAloudMediaControl.State("スレの題", isPlaying = false, index = 0, total = 3))
             }
             lease.close()
-            Thread.sleep(1_000)
+            rule.letTimePass(1_000)
             org.junit.Assert.assertTrue(readAloudNotificationShown())
             val controller = readAloudController()
             rule.waitUntil(5_000) { controller.playbackState?.state == PlaybackState.STATE_PAUSED }
@@ -135,7 +136,7 @@ class ReadAloudMediaSessionInstrumentedTest {
         }
         try {
             AndroidSpeechPlaybackService.acquire(rule.activity) {}.close()
-            Thread.sleep(1_000)
+            rule.letTimePass(1_000)
             org.junit.Assert.assertTrue(readAloudNotificationShown())
             rule.activity.startService(android.content.Intent(rule.activity, AndroidSpeechPlaybackService::class.java)
                 .setAction(AndroidSpeechPlaybackService.ACTION_STOP))

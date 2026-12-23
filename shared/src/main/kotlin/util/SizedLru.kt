@@ -22,6 +22,17 @@ internal class SizedLru<K, V>(private val maxEntries: Int, private val maxBytes:
         return hit.value
     }
 
+    /** Takes [key] out; nothing when it is not kept. */
+    fun remove(key: K) {
+        entries.remove(key)?.let { totalBytes -= it.bytes }
+    }
+
+    /** Takes everything out. */
+    fun clear() {
+        entries.clear()
+        totalBytes = 0L
+    }
+
     /** Keeps [value] when it fits alone, evicting the least recently used for room; false (nothing changed) when it cannot. */
     fun put(key: K, value: V): Boolean {
         val itemBytes = sizeOf(key, value)

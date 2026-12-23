@@ -18,7 +18,7 @@ class CompatAnimatedImageReadSupportTest {
 
     @Test
     fun boundedAnimatedImageRead_rejectsPayloadBeyondLimit() {
-        assertFailsWith<IllegalArgumentException> {
+        assertFailsWith<com.valoser.futacha.shared.util.ReadLimitExceededException> {
             Buffer().write(ByteArray(33)).readBoundedCompatAnimatedImageBytes(maxBytes = 32)
         }
     }

@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 

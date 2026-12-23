@@ -4,10 +4,12 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.network.BoardUrlResolver
+import com.valoser.futacha.shared.network.BoardsOfRows
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.buildInqueuetArchiveThreadUrl
 import com.valoser.futacha.shared.network.buildInqueuetArchiveThreadUrlFromUrl
 import com.valoser.futacha.shared.network.extractArchiveSearchScope
+import com.valoser.futacha.shared.network.futabaAddressOfArchive
 import com.valoser.futacha.shared.network.isInqueuetArchiveUrl
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.Logger
@@ -64,30 +66,19 @@ internal fun resolveArchiveBaseUrl(
  */
 internal fun repairArchiveRewrittenHistoryBoard(
     entry: ThreadHistoryEntry,
-    boardById: Map<String, BoardSummary>
+    boards: BoardsOfRows
 ): ThreadHistoryEntry {
-    if (entry.boardId.isBlank() || !entry.boardUrl.contains(INQUEUET_DOMAIN, ignoreCase = true)) return entry
+    if (entry.boardId.isBlank()) return entry
     if (!isInqueuetArchiveUrl(entry.boardUrl)) return entry
-    val board = boardById[entry.boardId]
+    val board = boards.of(entry)
     val boardUrl = board?.url?.takeIf { it.isNotBlank() }
-        ?: futabaUrlOfInqueuetUrl(entry.boardUrl)
+        ?: futabaAddressOfArchive(entry.boardUrl).takeIf { it != entry.boardUrl }
         ?: return entry
     return entry.copy(
         boardUrl = boardUrl,
         boardName = board?.name?.takeIf { it.isNotBlank() } ?: entry.boardName
     )
 }
-
-private const val INQUEUET_DOMAIN = "inqueuet.com"
-
-/** `https://may.inqueuet.com/b` → `https://may.2chan.net/b`; null without a server name. */
-private fun futabaUrlOfInqueuetUrl(url: String): String? = runCatching {
-    val parsed = Url(url.trim())
-    val server = parsed.host.lowercase().trim('.').removeSuffix(".$INQUEUET_DOMAIN")
-        .takeIf { it.isNotBlank() && '.' !in it }
-        ?: return null
-    "https://$server.2chan.net${parsed.encodedPath}"
-}.getOrNull()
 
 internal fun normalizeHistoryArchiveQuery(raw: String, maxLength: Int): String {
     if (maxLength <= 0) return ""

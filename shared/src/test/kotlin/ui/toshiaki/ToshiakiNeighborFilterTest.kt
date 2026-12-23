@@ -39,14 +39,14 @@ class ToshiakiNeighborFilterTest {
         var hidden by mutableStateOf(emptySet<String>())
         // What the last composition was given: a frame counts once the change has been composed.
         var composedHidden: Set<String>? = null
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             androidx.compose.runtime.SideEffect { composedHidden = hidden }
             ToshiakiThreadPagerNeighborPreview(
                 tab = tab, snapshot = snapshot, fontSize = 14, thumbnailSize = 64, upsThumbnailSize = 64,
                 upsThumbnailMethod = "", wifiConnected = true, privacyAlpha = 1f, hideDefaultNameAndSubject = false,
                 simpleQuoteCount = false, saidaneDisplayMode = "", saidaneThreshold = 0, ngEnabled = true, aiHiddenPostNos = hidden,
             )
-        }
+        }}
         compose.waitUntil(5_000) { shown("隠される本文") }
         compose.mainClock.autoAdvance = false
         compose.runOnIdle { hidden = setOf("101") }
@@ -69,11 +69,12 @@ class ToshiakiNeighborFilterTest {
     }
 
     @Test fun aListIsGivenOnlyForTheConditionsItWasMadeWith() {
-        val made = ToshiakiNeighborFilter(tab.key, 3, true, false, emptyList(), emptyMap(), emptySet(), 10)
+        val made = ToshiakiNeighborFilter(tab.key, 3, true, false, false, emptyList(), emptyMap(), emptySet(), 10)
         val list = ToshiakiNeighborVisiblePosts(made, snapshot.posts)
         assertEquals(snapshot.posts, list.postsFor(made))
         assertNull(list.postsFor(made.copy(aiHiddenPostNos = setOf("101"))))
         assertNull(list.postsFor(made.copy(ngEnabled = true)))
+        assertNull(list.postsFor(made.copy(ngChain = true)))
         assertNull(list.postsFor(made.copy(showDeletedPosts = false)))
         assertNull(list.postsFor(made.copy(revision = 4)))
         assertNull(list.postsFor(made.copy(imageNgPhashThreshold = 11)))

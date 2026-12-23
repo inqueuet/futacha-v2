@@ -1,6 +1,5 @@
 // Exercise shared internal UI/decoder boundaries from the Android host's real
 // device test target without adding them to the production public API.
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 
 package com.valoser.futacha
 
@@ -143,7 +142,7 @@ class RuntimeStabilityInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides imageLoader) {
                     ToshiakiViewerScreen(tab, 0, store = faultyStore, preferences = emptyMap(), ngRules = emptyList(),
                         httpClient = null, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
-                        onOpenSettings = {}, onOpenCommonSettings = {}, onBack = { returned.set(true) })
+                        onOpenSettings = {}, onOpenCommonSettings = {}, onBack = { returned.set(true) }, onSaveNotice = {})
                 }
             }
         }
@@ -243,7 +242,7 @@ class RuntimeStabilityInstrumentedTest {
         val error = runCatching {
             CompatFallbackGifDecoder(ImageSource(oversized.buffer(), FileSystem.SYSTEM), Options(context)).decode()
         }.exceptionOrNull()
-        assertTrue(error is IllegalArgumentException && error.message.orEmpty().contains("Animated image exceeds"))
+        assertTrue("refused at the limit: $error", error is com.valoser.futacha.shared.util.ReadLimitExceededException)
         assertTrue(emitted <= 32L * 1024 * 1024 + 8192)
         assertTrue(closed)
     }

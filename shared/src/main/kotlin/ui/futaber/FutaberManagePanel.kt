@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.util.ScrollableToolbarRow
 
 import androidx.compose.foundation.background
@@ -136,7 +137,7 @@ internal fun FutaberManagePanel(
     onClearTabs: () -> Unit,
     onClose: () -> Unit,
     /** Refreshes the threads of the history ("一括更新" of the history band, an extension); null hides the button. */
-    onRefreshHistory: (suspend () -> Unit)? = null,
+    onRefreshHistory: (suspend () -> FutaberHistoryRefresh)? = null,
     /** A row whose board is not registered asks to add the board and opens it (official boards); null keeps it disabled. */
     onAddBoardAndOpen: ((FutaberBoardAddRequest) -> Unit)? = null,
     /** Set with the saved-box extension: a long press on a saved thread shows how complete the save is. */
@@ -332,6 +333,15 @@ private fun FutaberSavedBoxBody(
         }
         savedBox.errorMessage != null && mht.entries.isEmpty() -> FutaberMessage(savedBox.errorMessage)
         else -> LazyColumn(Modifier.fillMaxSize().testTag("futaber-saved-list")) {
+            // The MHT files do not stand for the saved threads: those not read (yet) are told, or they look deleted.
+            (savedBox.errorMessage ?: "保存したスレを読み込んでいます…".takeIf { savedBox.isLoading })?.let { state ->
+                item(key = "saved-state") {
+                    Text(
+                        state, color = colors.settingsHeader, fontSize = 12.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("futaber-saved-state")
+                    )
+                }
+            }
             if (mht.available) {
                 item(key = "mht-total") {
                     Text(
@@ -340,10 +350,10 @@ private fun FutaberSavedBoxBody(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag("futaber-mht-summary")
                     )
                 }
-                items(mht.entries, key = { "mht:" + it.fileName }) { entry ->
+                uniqueItems(mht.entries, key = { "mht:" + it.fileName }) { entry ->
                     ManageRow(
                         title = entry.title,
-                        thumbnail = rememberFutaberMhtThumbnailUri(entry).orEmpty(),
+                        thumbnail = rememberFutaberMhtThumbnailUri(entry, mht.thumbnailOf).orEmpty(),
                         subtitle = entry.boardName.ifBlank { "MHT" },
                         trailing = futaberMhtDetail(entry),
                         count = entry.postCount,
@@ -373,7 +383,7 @@ private fun FutaberSavedBoxBody(
                 when (extra) {
                     FutaberManageExtra.HtmlSaves -> {
                         item(key = "saved-header") { MhtSectionTitle("保存したスレッド（HTML）") }
-                        items(savedBox.threads, key = { it.storageId ?: "${it.boardId}:${it.threadId}" }) { saved ->
+                        uniqueItems(savedBox.threads, key = { it.storageId ?: "${it.boardId}:${it.threadId}" }) { saved ->
                             val openable = futaberBoardForSaved(saved, boards) != null
                             ManageRow(
                                 title = saved.title.ifBlank { "(無題)" },
@@ -474,7 +484,7 @@ private fun FutaberFavoritesBody(
     val otherTabs by otherSource.collectAsStateWithLifecycle(emptyList())
     val others = remember(otherTabs, boards) { futaberOtherModeFavorites(otherTabs, boards) }
     LazyColumn(Modifier.fillMaxSize().testTag("futaber-favorites-list")) {
-        items(favorites, key = { "${it.favorite.boardId}:${it.favorite.threadId}" }) { view ->
+        uniqueItems(favorites, key = { "${it.favorite.boardId}:${it.favorite.threadId}" }) { view ->
             val openable = futaberRefForFavorite(view, boards) != null
             ManageRow(
                 title = view.favorite.title,
@@ -494,7 +504,7 @@ private fun FutaberFavoritesBody(
             item(key = "other-favorites-header") {
                 MhtSectionTitle("他のモードのお気に入り（読み取り専用）", Modifier.testTag(FutaberManageExtra.OtherFavorites.tag))
             }
-            items(others, key = { "other:" + it.tab.key }) { other ->
+            uniqueItems(others, key = { "other:" + it.tab.key }) { other ->
                 val ref = other.ref
                 val target = ref?.let { r -> boards.firstOrNull { it.id == r.boardId } }
                 val addRequest = if (target != null || onAddBoardAndOpen == null) null else futaberBoardAddRequestForOtherFavorite(other)
@@ -528,7 +538,7 @@ private fun FutaberHistoryBody(
     editing: Boolean,
     onOpenHistory: (ThreadHistoryEntry) -> Unit,
     onDeleteHistory: (ThreadHistoryEntry) -> Unit,
-    onRefreshHistory: (suspend () -> Unit)?,
+    onRefreshHistory: (suspend () -> FutaberHistoryRefresh)?,
     onAddBoardAndOpen: ((FutaberBoardAddRequest) -> Unit)?,
     historyTools: FutaberHistoryTools,
     historyRowsMemo: com.valoser.futacha.shared.ui.OffMainMemo<List<Any?>, List<ThreadHistoryEntry>?>
@@ -564,7 +574,7 @@ private fun FutaberHistoryBody(
         else if (made == null) Unit
         else if (shown.isEmpty()) FutaberMessage("条件に合う履歴はありません") else
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("futaber-history-list")) {
-            items(shown, key = ::futaberHistoryRowKey) { entry ->
+            uniqueItems(shown, key = ::futaberHistoryRowKey) { entry ->
                 val openable = futaberRefForHistory(entry, boards) != null
                 val addRequest = if (openable || onAddBoardAndOpen == null) null else futaberBoardAddRequestForHistory(entry)
                 ManageRow(
@@ -603,7 +613,7 @@ private fun FutaberTabsBody(
     Column(Modifier.fillMaxSize()) {
         if (tabs.isNotEmpty()) {
             LazyColumn(Modifier.fillMaxWidth().testTag("futaber-tabs-list")) {
-                items(tabs, key = { "${it.key.boardId}:${it.key.threadId}" }) { tab ->
+                uniqueItems(tabs, key = { "${it.key.boardId}:${it.key.threadId}" }) { tab ->
                     ManageRow(
                         title = tab.title,
                         thumbnail = tab.thumbnailUrl,
@@ -683,7 +693,7 @@ private fun ManageRow(
             CatalogPreviewImage(
                 thumbnailUrl = thumbnail.ifBlank { null },
                 fullImageUrl = null,
-                targetSizePx = 150,
+                targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(50.dp),
                 contentDescription = "",
                 modifier = Modifier.size(50.dp).background(colors.fill),
                 fallbackTint = colors.meta

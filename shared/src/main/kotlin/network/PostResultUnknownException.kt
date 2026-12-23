@@ -17,3 +17,20 @@ class PostResultUnknownException(
     statusCode: Int? = null,
     serverBody: String? = null,
 ) : NetworkException(message, statusCode, cause, serverBody)
+
+/**
+ * A deletion, a del request or a vote that was sent, or may have been, whose result is not known (Futaba and あいもげ).
+ * Never told as "could not be sent". Screens tell it by this type ([actionResultIsUnknown]), never by its words.
+ */
+class ActionResultUnknownException(
+    message: String,
+    cause: Throwable? = null,
+    statusCode: Int? = null,
+    serverBody: String? = null,
+) : NetworkException(message, statusCode, cause, serverBody)
+
+private const val ACTION_CAUSE_DEPTH = 16
+
+/** Whether [error], or one of its causes, is an action whose result is not known. */
+fun actionResultIsUnknown(error: Throwable): Boolean =
+    generateSequence(error) { it.cause }.take(ACTION_CAUSE_DEPTH).any { it is ActionResultUnknownException }

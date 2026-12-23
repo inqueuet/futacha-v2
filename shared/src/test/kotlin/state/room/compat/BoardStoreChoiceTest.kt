@@ -195,4 +195,35 @@ class BoardStoreChoiceTest {
 
     @Suppress("unused") private fun compat(url: String, order: Int) =
         checkNotNull(canonicalizeBoardUrl(url)).let { ClassicBoard(compatBoardKey(it), "互換$order", it, url, order) }
+
+    @Test fun boardsThatCannotBeReadFailAOneShotReadAndAreTold() = runBlocking {
+        val undecided = object : AppStateBoardStore {
+            override fun start(scope: CoroutineScope) = Unit
+            override suspend fun route() = AppStateBoardRoute.Unavailable(IllegalStateException("closed this time"))
+        }
+        val state = AppStateStore(FakePlatformStateStorage(), boardStore = undecided)
+        try {
+            // Waited for ever: a watch run kept its lock, a mode switch never ended.
+            val read = kotlinx.coroutines.withTimeout(10_000) { runCatching { state.readBoards() } }
+            assertTrue(read.isFailure)
+            state.startBoardStoreChoice()
+            val told = kotlinx.coroutines.withTimeout(10_000) { state.failureToTell.first { it != null } }
+            assertEquals(AppStateStore.BOARDS_NOT_READ_MESSAGE, told)
+            state.failureWasTold(told!!)
+            state.tellFailure(told)
+            assertEquals(null, state.failureToTell.value, "the same failure is told once in a process")
+        } finally {
+            state.close()
+        }
+    }
+
+    @Test fun onlyAStoredListThatDoesNotDecodeIsUnreadable() = runBlocking {
+        for ((stored, unreadable) in listOf(null to false, "[]" to false, encode(listOf(may)) to false, "{not json" to true)) {
+            val storage = FakePlatformStateStorage()
+            if (stored != null) storage.updateBoardsJson(stored)
+            val state = AppStateStore(storage)
+            assertEquals(unreadable, state.storedBoardsUnreadable(), "$stored")
+            state.close()
+        }
+    }
 }

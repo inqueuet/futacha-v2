@@ -25,9 +25,9 @@ internal data class ThreadGlobalSettingsCallbacks(
         get() = preferencesCallbacks.onFileManagerSelected
     val onClearPreferredFileManager: (() -> Unit)?
         get() = preferencesCallbacks.onClearPreferredFileManager
-    val onThreadMenuEntriesChanged: (List<ThreadMenuEntryConfig>) -> Unit
+    val onThreadMenuEntriesChanged: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<ThreadMenuEntryConfig>
         get() = preferencesCallbacks.onThreadMenuEntriesChanged
-    val onCatalogNavEntriesChanged: (List<CatalogNavEntryConfig>) -> Unit
+    val onCatalogNavEntriesChanged: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<CatalogNavEntryConfig>
         get() = preferencesCallbacks.onCatalogNavEntriesChanged
 }
 

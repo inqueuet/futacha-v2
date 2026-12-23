@@ -163,7 +163,7 @@ internal fun ThreadPostActionSheet(
             onDismissRequest = { showReportConfirmation = false },
             title = { Text("削除依頼 No.${post.id}") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(futachaReportConfirmationBody(post.id))
                     // Owner 2026-12-09 (standard parts): the row is the checkbox, for a tap on its words and for TalkBack.
                     if (delAndNg != null) Row(
@@ -228,7 +228,7 @@ internal fun DeleteByUserDialog(
         },
         title = { Text("No.${post.id} を削除") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = passwordInputState.value,
                     onValueChange = { nextValue ->

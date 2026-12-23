@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -368,6 +369,8 @@ internal class ThreadProvisionalScrollRestoreHolder {
     var restoredLayout: ThreadDisplayedPostsLayout? = null
     /** The page [restoredLayout] was shown for. */
     var restoredPage: com.valoser.futacha.shared.model.ThreadPage? = null
+    /** The person scrolled since the provisional restore: they are reading, and the list is not moved again. */
+    var movedByHand: Boolean = false
 }
 
 @Composable
@@ -384,8 +387,24 @@ internal fun ThreadInitialScrollRestoreEffect(
     currentPage: com.valoser.futacha.shared.model.ThreadPage? = null
 ) {
     val provisionalRestore = remember(threadId) { ThreadProvisionalScrollRestoreHolder() }
+    val latestOnRestoreCompleted by rememberUpdatedState(onRestoreCompleted)
+    val latestOnRestoreFailed by rememberUpdatedState(onRestoreFailed)
+    LaunchedEffect(threadId, lazyListState) {
+        lazyListState.interactionSource.interactions.collect { interaction ->
+            if (interaction is androidx.compose.foundation.interaction.DragInteraction.Start && provisionalRestore.restoredLayout != null) {
+                provisionalRestore.movedByHand = true
+            }
+        }
+    }
     LaunchedEffect(threadId, restoreState, displayedPostsLayout, isProvisionalContent) {
         if (!restoreState.shouldRestore) return@LaunchedEffect
+        if (provisionalRestore.movedByHand) {
+            provisionalRestore.movedByHand = false
+            provisionalRestore.restoredLayout = null
+            provisionalRestore.restoredPage = null
+            latestOnRestoreCompleted()
+            return@LaunchedEffect
+        }
         if (restoreState.savedPostId != null && displayedPostsLayout.posts.isEmpty()) {
             return@LaunchedEffect
         }
@@ -407,7 +426,7 @@ internal fun ThreadInitialScrollRestoreEffect(
             // exists); the position applied to it stands. Do not scroll again.
             provisionalRestore.restoredLayout = null
             provisionalRestore.restoredPage = null
-            onRestoreCompleted()
+            latestOnRestoreCompleted()
             return@LaunchedEffect
         }
         // The predicted content count can become available before LazyColumn
@@ -430,7 +449,7 @@ internal fun ThreadInitialScrollRestoreEffect(
                 // actually installed so scrollToItem cannot target a missing
                 // row.
                 totalItems = actualTotalItems,
-                onFailure = onRestoreFailed
+                onFailure = latestOnRestoreFailed
             )
             if (restored) break
             delay(16L)
@@ -445,7 +464,7 @@ internal fun ThreadInitialScrollRestoreEffect(
             ) {
                 provisionalRestore.restoredLayout = null
                 provisionalRestore.restoredPage = null
-                onRestoreCompleted()
+                latestOnRestoreCompleted()
             } else {
                 provisionalRestore.restoredLayout = displayedPostsLayout
                 provisionalRestore.restoredPage = currentPage

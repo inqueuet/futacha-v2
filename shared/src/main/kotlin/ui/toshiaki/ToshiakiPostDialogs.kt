@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.privacy.privacyWindowFilter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
@@ -87,7 +88,7 @@ internal fun ToshiakiImageNgRegistrationDialog(
         onDismissRequest = onDismiss,
         title = { Text("NG画像に登録") },
         text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 AsyncImage(
                     model = imageUrl,
                     imageLoader = LocalFutachaImageLoader.current,
@@ -190,7 +191,7 @@ internal fun ToshiakiExtractionMenuDialog(
         onDismissRequest = onDismiss,
         title = { Text("抽出") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 entries.forEach { (label, kind) ->
                     TextButton(onClick = { onExtract(kind, label) }, modifier = Modifier.fillMaxWidth()) {
                         Text(label, modifier = Modifier.fillMaxWidth())
@@ -227,7 +228,7 @@ internal fun ToshiakiReplyPreviewPopup(
     simpleQuoteCount: Boolean,
     saidaneDisplayMode: String,
     saidaneThreshold: Int,
-    privacyAlpha: Float = 1f,
+    privacyAlpha: Float,
     posterIdentityProgress: Map<String, List<ClassicPosterIdentityProgress>> = emptyMap(),
     onDismiss: () -> Unit,
     onQuoteClick: (Int, String) -> Unit,
@@ -255,7 +256,7 @@ internal fun ToshiakiReplyPreviewPopup(
         ) {
             val quoteListState = remember(posts) { androidx.compose.foundation.lazy.LazyListState() }
             LazyColumn(Modifier.fillMaxWidth(), state = quoteListState) {
-                items(posts, key = { "${it.postNo}:${it.position}" }) { post ->
+                uniqueItems(posts, key = { "${it.postNo}:${it.position}" }) { post ->
                     ToshiakiPostRow(
                         post = post,
                         ownPostNos = ownPostNos,
@@ -319,8 +320,8 @@ fun ToshiakiPostContextDialog(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 8.dp
         ) {
-            // A large menu on a short screen scrolls instead of leaving it, like 18-20.
-            Column(if (menuScalePercent == 100) Modifier else Modifier.verticalScroll(rememberScrollState())) {
+            // On a short screen the menu scrolls instead of leaving it, at every size (18-20 only when it is large).
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 com.valoser.futacha.shared.ui.board.PostActionPreview(post.postNo, post.messageHtml)
                 markControls()
                 HorizontalDivider()
@@ -360,7 +361,7 @@ internal fun ToshiakiPostNgDialog(
         onDismissRequest = onDismiss,
         title = null,
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = onlyThisThread, onCheckedChange = { onlyThisThread = it })
                     Text("このスレッドのみ")

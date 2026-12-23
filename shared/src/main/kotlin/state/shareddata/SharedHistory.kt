@@ -76,7 +76,7 @@ suspend fun synchronizeSharedHistory(
             .flowOn(Dispatchers.Default)
             .collect { compatHistory ->
                 pass("compatibility history") {
-                    val boards = stateStore.boards.first()
+                    val boards = stateStore.readBoards()
                     stateStore.updateHistory { current -> mergeCompatibilityHistory(current, compatHistory, boards) }
                 }
             }
@@ -116,7 +116,7 @@ suspend fun mergeRestoredHistoryIntoAppState(
 ) {
     val compatHistory = compatibilityStore.history.first().filter { it.canonicalUrl in restoredUrls }
     if (compatHistory.isEmpty()) return
-    val boards = stateStore.boards.first()
+    val boards = stateStore.readBoards()
     stateStore.restoreHistory { current -> mergeCompatibilityHistory(current, compatHistory, boards) }
 }
 

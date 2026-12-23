@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +52,7 @@ internal const val FUTACHA_AUTHOR_URL = "https://x.com/create_app_null"
 internal fun shouldOpenCompatChangeLog(savedVersion: String?, currentVersion: String): Boolean =
     !savedVersion.isNullOrBlank() && isNewerVersion(savedVersion, currentVersion)
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun consumeCompatChangeLogUpdate(
     store: ClassicStore,
     currentVersion: String
@@ -75,10 +77,11 @@ internal fun ToshiakiChangeLogScreen(
     onBack: () -> Unit
 ) {
     val openUrl = rememberUrlLauncher()
+    val changeLogLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     LaunchedEffect(store, appVersion) {
         if (appVersion.isNotBlank()) {
             runSuspendCatchingPreservingCancellation {
-                store.savePreference(TOSHIAKI_USED_VERSION_KEY, appVersion)
+                changeLogLastingWork.async { store.savePreference(TOSHIAKI_USED_VERSION_KEY, appVersion) }.await()
             }.onFailure { failure ->
                 Logger.e("CompatChangeLog", "Failed to save the displayed version", failure)
             }
@@ -130,7 +133,7 @@ internal fun ToshiakiChangeLogContent(modifier: Modifier = Modifier) {
         ),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        items(FUTACHA_CHANGE_LOG_ENTRIES, key = FutachaChangeLogEntry::version) { entry ->
+        uniqueItems(FUTACHA_CHANGE_LOG_ENTRIES, key = FutachaChangeLogEntry::version) { entry ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -175,6 +178,8 @@ internal fun ToshiakiLicenseScreen(onBack: () -> Unit, initialAssetId: String? =
         initialFirstVisibleItemIndex = FUTACHA_LICENSE_ASSETS.indexOfFirst { it.id == initialAssetId }.coerceAtLeast(0)
     )
     var selected by remember { mutableStateOf<FutachaLicenseAsset?>(null) }
+    // A text has a place of its own: sharing the list's lost where the list was.
+    val textState = remember(selected) { androidx.compose.foundation.lazy.LazyListState() }
     var paragraphs by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(selected) {
         paragraphs = null
@@ -205,7 +210,7 @@ internal fun ToshiakiLicenseScreen(onBack: () -> Unit, initialAssetId: String? =
                 .fillMaxSize()
                 .padding(padding)
                 .testTag("compat-license-list"),
-            state = listState
+            state = if (selected != null) textState else listState
         ) {
             val shown = selected
             if (shown != null) {
@@ -213,7 +218,7 @@ internal fun ToshiakiLicenseScreen(onBack: () -> Unit, initialAssetId: String? =
                 item { Text(shown.text, Modifier.padding(10.dp)) }
                 items(paragraphs ?: listOf("読み込み中…")) { Text(it, Modifier.padding(horizontal = 10.dp)) }
             } else {
-                items(FUTACHA_LICENSE_ASSETS, key = { it.id }) { asset ->
+                uniqueItems(FUTACHA_LICENSE_ASSETS, key = { it.id }) { asset ->
                     if (asset.resourcePath != null) {
                         TextButton(onClick = { selected = asset }, modifier = Modifier.fillMaxWidth().testTag("compat-license-${asset.id}"),
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)) {

@@ -3,7 +3,9 @@ package com.valoser.futacha.shared.ui.futaber
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -56,7 +58,7 @@ internal fun FutaberAppLockDialog(
             textContentColor = colors.body,
             title = { Text("起動ロック") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
                         com.valoser.futacha.shared.ui.appLockSettingDescription(enabled),
                         color = colors.meta, fontSize = 13.sp

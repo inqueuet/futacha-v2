@@ -75,6 +75,22 @@ class PersistentCookieSupportTest {
     }
 
     @Test
+    /**
+     * The delete decision and the expiry agree for every pairing of Max-Age and Expires (RFC 6265 5.3: Max-Age decides
+     * alone): a positive Max-Age with an Expires already past deleted a cookie the expiry kept.
+     */
+    fun expirationHelpers_deleteAgreesWithTheExpiryForEveryPairing() {
+        val now = 1_000_000L
+        for (maxAge in listOf(null, -1, 0, 5)) for (expires in listOf(null, now - 1, now, now + 60_000)) {
+            val cookie = Cookie(name = "a", value = "1", maxAge = maxAge, expires = expires?.let(::GMTDate))
+            val expiresAt = resolvePersistentCookieExpiresAt(cookie, now)
+            val expected = (maxAge != null && maxAge <= 0) || (maxAge == null && expiresAt != null && expiresAt <= now)
+            assertEquals(expected, shouldDeletePersistentCookie(cookie, now), "Max-Age=$maxAge Expires=$expires")
+        }
+        assertFalse(shouldDeletePersistentCookie(Cookie(name = "a", value = "1", maxAge = 86_400, expires = GMTDate(now - 3_600_000)), now))
+    }
+
+    @Test
     fun expirationHelpers_resolveAndDeleteFromMaxAgeAndExpires() {
         val now = 1_000L
 
@@ -230,7 +246,7 @@ class PersistentCookieSupportTest {
         val applied = linkedMapOf("a" to "1", "external" to "3")
         val commitPayload = coordinator.commit(
             transactionId = committedId,
-            applyChanges = { baseSnapshot, stagedSnapshot ->
+            applyChanges = { baseSnapshot, stagedSnapshot, _ ->
                 (baseSnapshot.keys + stagedSnapshot.keys).forEach { key ->
                     val stagedValue = stagedSnapshot[key]
                     if (baseSnapshot[key] == stagedValue) return@forEach
@@ -240,6 +256,7 @@ class PersistentCookieSupportTest {
                         applied[key] = stagedValue
                     }
                 }
+                true
             },
             createSnapshot = { "committed" }
         )

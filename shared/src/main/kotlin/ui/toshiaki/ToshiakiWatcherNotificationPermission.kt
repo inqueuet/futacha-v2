@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -13,7 +14,7 @@ import androidx.core.content.ContextCompat
 internal fun rememberCompatWatcherNotificationPermission(onResult: (Boolean) -> Unit): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberExperienceProfileActivityResultLauncher(ActivityResultContracts.RequestPermission()) { granted, _ -> onResult(granted) }
-    return {
+    return rememberNewestCall { ->
         if (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context,
                 Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) onResult(true)
         // ALREADY_WAITING: the permission dialog shows already, and its answer comes to onResult.
@@ -24,7 +25,7 @@ internal fun rememberCompatWatcherNotificationPermission(onResult: (Boolean) -> 
 @Composable
 internal fun rememberCompatWatcherNotificationSettings(): () -> Result<Unit> {
     val context = LocalContext.current
-    return {
+    return rememberNewestCall { ->
         runCatching {
             val manager = context.getSystemService(android.app.NotificationManager::class.java)
             if (manager.getNotificationChannel("watch_alerts") == null) {

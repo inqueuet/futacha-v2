@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 
 /** D-B6 (J6): one delete key for all the modes. */
 class FtutterDeleteKeySyncTest {
-    private fun sync(own: String?, shared: String?, last: String?) = ftutterDeleteKeySync(own, shared, last) { "NEWKEY12" }
+    private fun sync(own: String?, shared: String, last: String?) = ftutterDeleteKeySync(own, shared, last) { "NEWKEY12" }
 
     @Test
     fun aFreshInstallMakesOneKeyForBoth() = assertEquals(FtutterDeleteKeySync("NEWKEY12", "NEWKEY12"), sync(null, " ", null))
@@ -14,7 +14,7 @@ class FtutterDeleteKeySyncTest {
     fun theSharedKeyWinsAtTheStartAndFillsTheEmptySide() {
         assertEquals(FtutterDeleteKeySync(own = "common"), sync("mine", "common", null))
         assertEquals(FtutterDeleteKeySync(own = "common"), sync(null, "common", null))
-        assertEquals(FtutterDeleteKeySync(shared = "mine"), sync("mine", null, null))
+        assertEquals(FtutterDeleteKeySync(shared = "mine"), sync("mine", "", null))
         assertEquals(FtutterDeleteKeySync(), sync("same", "same", null))
     }
 

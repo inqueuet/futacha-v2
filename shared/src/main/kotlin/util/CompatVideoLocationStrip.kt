@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.text.REGEX_ANY
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.text.REGEX_WORD
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.stripCompatLocationOnly
 import com.valoser.futacha.shared.util.CompatPostImageFormat
@@ -10,7 +13,8 @@ import com.valoser.futacha.shared.util.detectCompatPostImageFormat
  * - a file that starts as ISO base media (whatever its name): the location boxes renamed `free` and zeroed;
  * - then every video (WebM, a box tree that does not read, a name that hides the kind): ISO 6709 coordinates zeroed and
  *   the GPS and place fields of any XMP packet blanked ([scrubVideoLocationText]) - the XMP `uuid` box of an MP4 included.
- *   An unreadable file is therefore never sent with the place it was filmed (S-2: it was before, as it was).
+ *   A file whose boxes do not read is scrubbed this way too (it went as it was before). Places kept as numbers in a timed
+ *   metadata track (some action cameras') are not looked for: such a video keeps them.
  * - a WebM/Matroska file (EBML): also the value of every tag whose name is a place (`LOCATION`, `RECORDING_LOCATION`,
  *   GPS, latitude, longitude, coordinates), whatever its form ([scrubMatroskaLocationTags]). Only ISO 6709 text was
  *   found before, so `LOCATION=35.5, 139.5` went as it was (owner's check, 2026-12-07).
@@ -204,19 +208,19 @@ private fun indexOf(b: ByteArray, needle: ByteArray, from: Int): Int {
  */
 // Gemini 12-07 r2 R2-M03: never a namespace declaration (`xmlns:City="..."`).
 private const val XMP_LOCATION_NAME =
-    """(?!xmlns:)[A-Za-z][\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}.-]*:(?:GPS[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|Location[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|LocationCreated|LocationShown|City|State|Country[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|Sublocation|ProvinceState|WorldRegion|shotLocation[\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}]*|Lat|Lon|Long|Latitude|Longitude)"""
+    """(?!xmlns:)[A-Za-z][${REGEX_WORD}.-]*:(?:GPS[${REGEX_WORD}]*|Location[${REGEX_WORD}]*|LocationCreated|LocationShown|City|State|Country[${REGEX_WORD}]*|Sublocation|ProvinceState|WorldRegion|shotLocation[${REGEX_WORD}]*|Lat|Lon|Long|Latitude|Longitude)"""
 
-private val XMP_LOCATION_ATTRIBUTE = Regex("""\p{IsWhite_Space}$XMP_LOCATION_NAME\p{IsWhite_Space}*=\p{IsWhite_Space}*(?:"[^"]*"|'[^']*')""", RegexOption.IGNORE_CASE)
+private val XMP_LOCATION_ATTRIBUTE = Regex("""[${REGEX_SPACE}]$XMP_LOCATION_NAME[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(?:"[^"]*"|'[^']*')""", RegexOption.IGNORE_CASE)
 
 /** Gemini 12-07 r2 R2-M03: the tag's name ends there (`\b` also ended it at a `-` or `.`: `<ns:State-Changed/>`). */
-private const val XMP_NAME_END = """(?=[\p{IsWhite_Space}/>])"""
+private const val XMP_NAME_END = """(?=[${REGEX_SPACE}/>])"""
 
 /** A start tag's attributes, quoted values read whole, not ending in `/` (Gemini 12-07 H-04). */
 private const val XMP_ATTRIBUTES = """(?:[^>"'/]|"[^"]*"|'[^']*'|/(?!>))*"""
 
 private val XMP_LOCATION_EMPTY_ELEMENT = Regex("""<($XMP_LOCATION_NAME)$XMP_NAME_END$XMP_ATTRIBUTES/>""", RegexOption.IGNORE_CASE)
 
-private val XMP_LOCATION_ELEMENT = Regex("""<($XMP_LOCATION_NAME)$XMP_NAME_END$XMP_ATTRIBUTES>[\p{IsWhite_Space}\P{IsWhite_Space}]*?</\1\p{IsWhite_Space}*>""", RegexOption.IGNORE_CASE)
+private val XMP_LOCATION_ELEMENT = Regex("""<($XMP_LOCATION_NAME)$XMP_NAME_END$XMP_ATTRIBUTES>${REGEX_ANY}*?</\1[${REGEX_SPACE}]*>""", RegexOption.IGNORE_CASE)
 
 /**
  * [packet] with each location attribute and element replaced by as many spaces, so its length stays. Gemini 12-07

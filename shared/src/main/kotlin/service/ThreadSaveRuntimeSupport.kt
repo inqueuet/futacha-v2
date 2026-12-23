@@ -2,53 +2,8 @@ package com.valoser.futacha.shared.service
 
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.lruMap
-import com.valoser.futacha.shared.model.SavedThreadMetadata
 
 internal fun <K, V> createThreadSaveLruCache(maxSize: Int): MutableMap<K, V> = lruMap(maxSize)
-
-internal fun buildThreadSaveMetadataPayloadWithStableSize(
-    metadata: SavedThreadMetadata,
-    baseTotalSize: Long,
-    encodeMetadata: (SavedThreadMetadata) -> String
-): Pair<String, Long> {
-    require(baseTotalSize >= 0L) { "baseTotalSize must be non-negative" }
-    var estimatedSize = 0L
-    var payload = encodeMetadata(metadata.copy(totalSize = baseTotalSize))
-    repeat(8) {
-        val size = measureThreadSaveUtf8ByteLength(payload)
-        if (size == estimatedSize) {
-            return payload to size
-        }
-        estimatedSize = size
-        payload = encodeMetadata(metadata.copy(totalSize = checkedThreadSaveSizeAdd(baseTotalSize, size)))
-    }
-    val finalSize = measureThreadSaveUtf8ByteLength(payload)
-    return payload to finalSize
-}
-
-internal fun measureThreadSaveUtf8ByteLength(value: String): Long {
-    var total = 0L
-    var index = 0
-    while (index < value.length) {
-        val code = value[index].code
-        val nextCode = value.getOrNull(index + 1)?.code
-        val hasSurrogatePair =
-            code in 0xD800..0xDBFF &&
-                nextCode != null &&
-                nextCode in 0xDC00..0xDFFF
-        total += when {
-            code <= 0x7F -> 1L
-            code <= 0x7FF -> 2L
-            hasSurrogatePair -> {
-                index += 1
-                4L
-            }
-            else -> 3L
-        }
-        index += 1
-    }
-    return total
-}
 
 internal fun buildThreadSaveMediaDownloadKey(
     url: String,
@@ -121,10 +76,3 @@ internal fun enforceThreadSaveBudget(
     }
 }
 
-internal fun checkedThreadSaveSizeAdd(left: Long, right: Long): Long {
-    require(left >= 0L && right >= 0L) { "Thread save sizes must be non-negative" }
-    if (right > Long.MAX_VALUE - left) {
-        throw IllegalStateException("Thread save size overflow")
-    }
-    return left + right
-}

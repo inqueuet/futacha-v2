@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.repo.aimoge.AIMOGE_EXTRA_PICTURES_MAX
 import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
 import com.valoser.futacha.shared.util.isVideoAttachmentName
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.PickedPicture
 import com.valoser.futacha.shared.util.SanitizedAttachment
-import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.CancellationException
 import com.valoser.futacha.shared.util.stripCompatLocationChecked
 import com.valoser.futacha.shared.util.stripCompatVideoChecked
@@ -66,9 +66,16 @@ private fun <T> splitPictures(
 /**
  * Applies a pick: the first becomes the attachment, the rest go to あぷ小 (Futaba) one after another, or are held to
  * go with the あいもげ post. Returns the message to show. A failed upload stops nothing: the names that went up stay.
- * The first picture is handed to the form as picked ([setAttachment]: the form processes it as any other pick, and
- * says whether it took it). Empty when there is nothing to say beyond what the form itself shows (it refused the first
- * picture or asks about it, and nothing else was done): the caller shows no message then.
+ *
+ * Runs as the form's change of its attachment, asked for as the picker opened, so where the pictures go is decided by
+ * the form as it was then ([current]): a picture attached, shared or removed since made the pick stale and it never got
+ * here. The first picture is handed to the form ([setAttachment]), which processes it as any other pick and answers
+ * only once it is the attachment (true), or refused, failed or asks first (false). Only then does anything else happen:
+ * when the form did not take the first one, nothing goes to あぷ小 and no 2nd or 3rd picture is held (an upload made
+ * while the first one was refused, or waited for a compression question, stayed outside with no post). Before each
+ * upload the pick must still be the newest change ([isLatest]): one the person replaced sends nothing more.
+ * Empty when there is nothing to say beyond what the form itself shows (it refused the first picture or asks about it,
+ * and nothing else was done): the caller shows no message then.
  */
 internal suspend fun applyCompatPickedPictures(
     picked: List<PickedPicture>,
@@ -76,9 +83,16 @@ internal suspend fun applyCompatPickedPictures(
     attachmentAllowed: Boolean,
     isAimoge: Boolean,
     boardUrl: String,
-    setAttachment: (ImageData) -> Boolean,
+    setAttachment: suspend (ImageData) -> Boolean,
     upload: (suspend (SanitizedAttachment) -> String)?,
-    appendName: (String) -> Unit,
+    /**
+     * Adds a name that went up to the body, through the pick's own change (PostFormWork.commitNow), and answers whether
+     * it is in the body now: false when the form was started over (or another pick came) since. The names not added are
+     * told: the pictures are on あぷ小 already.
+     */
+    appendName: (String) -> Boolean,
+    /** Whether the pick is still the newest change of the form's attachment. */
+    isLatest: () -> Boolean,
     /** The form picking ([rememberAimogeExtrasOwner]): the あいもげ pictures go only with its post. */
     owner: Any? = null,
     /**
@@ -97,10 +111,13 @@ internal suspend fun applyCompatPickedPictures(
     // Owner 2026-12-07 (external review 12-07): the pictures wait in temp files and are read one at a time.
     applyPictures(
         picked, PickedPicture::read, PickedPicture::isHandwriting, current, attachmentAllowed, isAimoge, boardUrl,
-        setAttachment, upload, appendName, owner, { prepareExtra(it.read()) }, { prepareUpload(it.read()) }, notice
+        setAttachment, upload, appendName, isLatest, owner, { prepareExtra(it.read()) }, { prepareUpload(it.read()) }, notice
     )
 } finally {
-    picked.forEach(PickedPicture::discard)
+    // Off the caller's thread (a screen's), and to the end also when the pick was cancelled.
+    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+        picked.forEach(PickedPicture::discard)
+    }
 }
 
 /**
@@ -113,13 +130,15 @@ internal suspend fun locateCompatPickedPictures(picked: List<PickedPicture>): Li
     try {
         for (picture in picked) {
             located += SanitizedAttachment.Stashed.of(SanitizedAttachment.locationOnly(picture.read()).getOrThrow(), picture.directory)
-            picture.discard()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { picture.discard() }
         }
         done = true
         return located
     } finally {
-        if (!done) located.forEach(SanitizedAttachment.Stashed::discard)
-        picked.forEach(PickedPicture::discard)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+            if (!done) located.forEach(SanitizedAttachment.Stashed::discard)
+            picked.forEach(PickedPicture::discard)
+        }
     }
 }
 
@@ -134,19 +153,23 @@ internal suspend fun applyCompatPreparedPictures(
     attachmentAllowed: Boolean,
     isAimoge: Boolean,
     boardUrl: String,
-    setAttachment: (ImageData) -> Boolean,
+    setAttachment: suspend (ImageData) -> Boolean,
     upload: (suspend (SanitizedAttachment) -> String)?,
-    appendName: (String) -> Unit,
+    /** As [applyCompatPickedPictures]'s. */
+    appendName: (String) -> Boolean,
+    isLatest: () -> Boolean,
     owner: Any? = null,
     /** As [applyCompatPickedPictures]'s. */
     notice: String? = null
 ): String = try {
     applyPictures(
         picked, { it.read().image }, SanitizedAttachment.Stashed::isHandwriting, current, attachmentAllowed, isAimoge, boardUrl,
-        setAttachment, upload, appendName, owner, { Result.success(it.read()) }, { Result.success(it.read()) }, notice
+        setAttachment, upload, appendName, isLatest, owner, { Result.success(it.read()) }, { Result.success(it.read()) }, notice
     )
 } finally {
-    picked.forEach(SanitizedAttachment.Stashed::discard)
+    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+        picked.forEach(SanitizedAttachment.Stashed::discard)
+    }
 }
 
 private suspend fun <T> applyPictures(
@@ -158,9 +181,10 @@ private suspend fun <T> applyPictures(
     attachmentAllowed: Boolean,
     isAimoge: Boolean,
     boardUrl: String,
-    setAttachment: (ImageData) -> Boolean,
+    setAttachment: suspend (ImageData) -> Boolean,
     upload: (suspend (SanitizedAttachment) -> String)?,
-    appendName: (String) -> Unit,
+    appendName: (String) -> Boolean,
+    isLatest: () -> Boolean,
     owner: Any?,
     prepareExtra: suspend (T) -> Result<SanitizedAttachment>,
     prepareUpload: suspend (T) -> Result<SanitizedAttachment>,
@@ -170,11 +194,20 @@ private suspend fun <T> applyPictures(
     // Read once: the form gets this object, and the あいもげ pictures are paired with this same one.
     val firstImage = split.attachment?.let { read(it) }
     // Audit 2026-12-08 G13: a form that refused the picture or asks first (compress?) said 「1枚目を添付しました」 too.
-    val firstTaken = firstImage?.let(setAttachment) ?: false
+    val firstTaken = if (firstImage != null) setAttachment(firstImage) else false
     // External review 2026-12-08: the pick's own notice (a picture that could not be read, which one is first instead)
     // first; shown before, it was replaced by this message at once.
     val parts = listOfNotNull(notice).toMutableList()
     if (firstTaken) parts += "1枚目を添付しました"
+    if (split.attachment != null && !firstTaken) {
+        // Nothing goes along with a first picture the form did not take: no あぷ小 upload, no 2nd or 3rd picture.
+        val rest = split.uploads.size + split.aimogeExtras.size
+        if (rest > 0) parts += "1枚目を添付できなかったので、2枚目からは使いません"
+        if (split.dropped > 0) parts += "${split.dropped}枚は数の上限を超えたので使いません"
+        if (parts.isEmpty()) return ""
+        return parts.joinToString("。")
+    }
+    if (!isLatest()) return ""
     if (isAimoge) {
         // The picture the extras go with, as picked (AimogePendingExtras' Held.first, design 3).
         val first = firstImage ?: current?.image
@@ -193,10 +226,11 @@ private suspend fun <T> applyPictures(
                     null
                 }
             }
+            if (!isLatest()) return ""
             if (first != null && extras.isNotEmpty()) {
                 val kept = if (split.attachment != null) emptyList() else AimogePendingExtras.of(boardUrl, owner)
                 AimogePendingExtras.set(boardUrl, kept + extras, owner, first)
-                parts += "ほか${extras.size}枚をあいもげへ一緒に送ります（合わせて${1 + AimogePendingExtras.of(boardUrl).size}枚）"
+                parts += "ほか${extras.size}枚をあいもげへ一緒に送ります（合わせて${1 + AimogePendingExtras.of(boardUrl, owner).size}枚）"
             } else if (split.attachment != null) AimogePendingExtras.clearFor(owner)
         } finally {
             preparingFor?.let(AimogePendingExtras::endPreparing)
@@ -210,12 +244,16 @@ private suspend fun <T> applyPictures(
             var failed = 0
             var maybeAccepted = 0
             var done = 0
+            var notSent = 0
+            val notAdded = ArrayList<String>()
             for (image in split.uploads) {
+                // A pick the person replaced sends nothing more outside.
+                if (!isLatest()) { notSent++; continue }
                 try {
                     val stripped = prepareUpload(image).getOrThrow()
                     val prepared = prepareCompatUpsUpload(stripped).getOrThrow()
-                    appendName(upload(prepared.image))
-                    done++
+                    val name = upload(prepared.image)
+                    if (appendName(name)) done++ else notAdded += name
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -227,6 +265,8 @@ private suspend fun <T> applyPictures(
             if (done > 0) parts += "${done}枚をあぷ小へ上げ、本文にファイル名を足しました"
             if (maybeAccepted > 0) parts += "${maybeAccepted}枚は受け付けられた可能性があります。あぷ小の一覧を確認してください"
             if (failed > 0) parts += "${failed}枚はあぷ小へ上げられませんでした"
+            if (notAdded.isNotEmpty()) parts += toshiakiUploadedButNotAddedMessage(notAdded)
+            if (notSent > 0) parts += "${notSent}枚は別の添付を選んだので上げませんでした"
         }
     }
     if (split.dropped > 0) parts += "${split.dropped}枚は数の上限を超えたので使いません"
@@ -244,11 +284,22 @@ private suspend fun <T> applyPictures(
  * form reads its picture back from a file (としあき(仮)'s draft), so the same bytes count as the same picture.
  */
 @androidx.compose.runtime.Composable
-internal fun rememberAimogeExtrasOwner(attachment: SanitizedAttachment?, vararg keys: Any?, matchContent: Boolean = false): Any {
+internal fun rememberAimogeExtrasOwner(
+    attachment: SanitizedAttachment?,
+    vararg keys: Any?,
+    matchContent: Boolean = false,
+    /** Shows a message in the form (the pictures it had put aside were let go). */
+    onNotice: (String) -> Unit,
+): Any {
     val owner = androidx.compose.runtime.remember(*keys) { Any() }
-    val keyList = keys.toList()
+    // Made with the owner: the pictures are put aside under the keys the owner was made for, which the dispose reads.
+    val keyList = androidx.compose.runtime.remember(*keys) { keys.toList() }
     androidx.compose.runtime.DisposableEffect(owner) { onDispose { AimogePendingExtras.park(owner, keyList) } }
-    val slot = AimogePendingExtras.changes.collectAsState()
+    val latestOnNotice = androidx.compose.runtime.rememberUpdatedState(onNotice)
+    androidx.compose.runtime.LaunchedEffect(owner) {
+        if (AimogePendingExtras.takeLost(keyList)) latestOnNotice.value(com.valoser.futacha.shared.repo.aimoge.AIMOGE_EXTRAS_LOST_NOTICE)
+    }
+    val slot = AimogePendingExtras.changes.collectAsStateWithLifecycle()
     androidx.compose.runtime.LaunchedEffect(owner, attachment, slot.value) {
         AimogePendingExtras.follow(owner, attachment, keyList, matchContent)
     }
@@ -295,16 +346,23 @@ internal fun toshiakiVideoUpsOffer(
     return ToshiakiVideoUpsOffer.Offer("この板は${label}を添付できません。あぷ小へ上げて、本文にファイル名を入れますか？")
 }
 
-/** Uploads [video] to あぷ小 and adds its name to the body; returns the message to show. */
+/** What is told of names that went up to あぷ小 but did not go into the body (the form was started over since). */
+internal fun toshiakiUploadedButNotAddedMessage(names: List<String>): String =
+    "${names.joinToString("、")} をあぷ小へ上げましたが、入力をやり直したので本文には足していません"
+
+/**
+ * Uploads [video] to あぷ小 and adds its name to the body; returns the message to show. [appendName] adds it through the
+ * upload's own change (PostFormWork.commitNow) and answers whether it is in the body now; a name not added is told.
+ */
 internal suspend fun uploadCompatVideoToUps(
     video: SanitizedAttachment,
     upload: (suspend (SanitizedAttachment) -> String)?,
-    appendName: (String) -> Unit
+    appendName: (String) -> Boolean
 ): String {
     if (upload == null) return "あぷ小へ上げられません（通信の準備ができていません）"
     return try {
         val name = upload(video)
-        appendName(name)
+        if (!appendName(name)) return toshiakiUploadedButNotAddedMessage(listOf(name))
         "$name をあぷ小へ上げ、本文にファイル名を足しました"
     } catch (e: CancellationException) {
         throw e

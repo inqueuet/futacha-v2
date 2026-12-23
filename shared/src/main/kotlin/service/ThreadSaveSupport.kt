@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.network.BoardUrlResolver
@@ -9,19 +10,19 @@ import com.valoser.futacha.shared.parser.normalizeFutabaArchiveApuViewLabelHtml
 import com.valoser.futacha.shared.network.http.MimeType
 import kotlin.text.RegexOption
 
-private val IMAGE_SRC_REGEX = Regex("""<img(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val LINK_HREF_REGEX = Regex("""<a(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])href\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val VIDEO_SRC_REGEX = Regex("""<video(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val SOURCE_SRC_REGEX = Regex("""<source(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
-private val CHARSET_REGEX = Regex("""<meta(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])charset\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?([^"'>\p{IsWhite_Space}]+)""", RegexOption.IGNORE_CASE)
+private val IMAGE_SRC_REGEX = Regex("""<img(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val LINK_HREF_REGEX = Regex("""<a(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])href[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val VIDEO_SRC_REGEX = Regex("""<video(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val SOURCE_SRC_REGEX = Regex("""<source(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['"]([^'"]+)['"][^>]{0,700}>""", RegexOption.IGNORE_CASE)
+private val CHARSET_REGEX = Regex("""<meta(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])charset[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?([^"'>${REGEX_SPACE}]+)""", RegexOption.IGNORE_CASE)
 private val CONTENT_TYPE_META_REGEX = Regex(
-    """<meta(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])http-equiv\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?Content-Type["']?[^>]{0,700}>""",
+    """<meta(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])http-equiv[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?Content-Type["']?[^>]{0,700}>""",
     RegexOption.IGNORE_CASE
 )
-private val CONTENT_TYPE_CHARSET_REGEX = Regex("""charset\p{IsWhite_Space}*=\p{IsWhite_Space}*[^"'>;\p{IsWhite_Space}]+""", RegexOption.IGNORE_CASE)
-private val CONTENT_TYPE_CONTENT_ATTR_REGEX = Regex("""(?<![A-Za-z0-9_])content\p{IsWhite_Space}*=\p{IsWhite_Space}*(["'])([^"']*)\1""", RegexOption.IGNORE_CASE)
+private val CONTENT_TYPE_CHARSET_REGEX = Regex("""charset[${REGEX_SPACE}]*=[${REGEX_SPACE}]*[^"'>;${REGEX_SPACE}]+""", RegexOption.IGNORE_CASE)
+private val CONTENT_TYPE_CONTENT_ATTR_REGEX = Regex("""(?<![A-Za-z0-9_])content[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(["'])([^"']*)\1""", RegexOption.IGNORE_CASE)
 private val META_REFRESH_ATTRIBUTE_REGEX = Regex(
-    """(?<![A-Za-z0-9_])http-equiv\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?\p{IsWhite_Space}*refresh(?![A-Za-z0-9_])""",
+    """(?<![A-Za-z0-9_])http-equiv[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?[${REGEX_SPACE}]*refresh(?![A-Za-z0-9_])""",
     RegexOption.IGNORE_CASE
 )
 private val HEAD_OPEN_REGEX = Regex("""<head(?![A-Za-z0-9_])[^>]*>""", RegexOption.IGNORE_CASE)
@@ -299,24 +300,34 @@ internal fun replaceSavedMediaPaths(
     // The host part must not span whitespace, quotes or tag ends, or one match swallows
     // everything from the first URL to the last file name in the same run of text.
     val srcPatterns = listOf(
-        Regex("https?://[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
-        Regex("//[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("https?://[^${REGEX_SPACE}\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("//[^${REGEX_SPACE}\"'<>]+/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
         Regex("/$escapedBoard/src/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE)
     )
     val thumbPatterns = listOf(
-        Regex("https?://[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
-        Regex("//[^\\p{IsWhite_Space}\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("https?://[^${REGEX_SPACE}\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
+        Regex("//[^${REGEX_SPACE}\"'<>]+/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE),
         Regex("/$escapedBoard/thumb/([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE)
     )
 
+    // Futaba's page links relatively, so the map (absolute addresses) did not match it: a file is found by its folder on
+    // the site and its name, and one not in the map is named where a save puts it (a video is in videos/, not src/).
+    val savedByName = urlToPathMap.entries.associate { (url, path) ->
+        url.substringBefore('#').substringBefore('?').split('/').takeLast(2).joinToString("/") to path
+    }
     srcPatterns.forEach { regex ->
         updated = regex.replace(updated) { matchResult ->
-            "$normalizedBoard/src/${matchResult.groupValues[1]}"
+            val name = matchResult.groupValues[1]
+            savedByName["src/$name"] ?: buildThreadSaveRelativePath(
+                normalizedBoard,
+                resolveThreadSaveFileType(ThreadSaveMediaRequestType.FULL_IMAGE, name.substringAfterLast('.', "")),
+                name
+            )
         }
     }
     thumbPatterns.forEach { regex ->
         updated = regex.replace(updated) { matchResult ->
-            "$normalizedBoard/thumb/${matchResult.groupValues[1]}"
+            savedByName["thumb/${matchResult.groupValues[1]}"] ?: "$normalizedBoard/thumb/${matchResult.groupValues[1]}"
         }
     }
     return updated

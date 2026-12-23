@@ -69,3 +69,6 @@ GoogleService-Info.plist
 
 # The outside audit of 2026-12-01 is kept out of the repository (docs/archive/v2-phase11-plan.md).
 docs/android-wear-audit-2026-12-01*.md
+
+# Memory dumps of a JVM that ran out of memory: large, and they hold what the process held.
+*.hprof

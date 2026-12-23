@@ -20,7 +20,6 @@ import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 import com.valoser.futacha.shared.util.StateRef
@@ -67,7 +66,8 @@ internal fun FutachaCompatThreadDeepLinkHost(
 internal fun FutachaUnregisteredBoardHost(
     coroutineScope: CoroutineScope,
     isAppUnlocked: Boolean,
-    pendingOpenAfterBoardAddRef: StateRef<ThreadHistoryEntry?>,
+    pendingOpenAfterBoardAddRef: StateRef<Pair<ThreadHistoryEntry, ScreenMove>?>,
+    screenMoves: ScreenMoves,
     stateStore: AppStateStore,
     threadDeepLinkErrorRef: StateRef<String?>,
     unregisteredBoardRequestRef: StateRef<FutachaUnregisteredBoardRequest?>,
@@ -78,17 +78,19 @@ internal fun FutachaUnregisteredBoardHost(
     unregisteredBoardRequest?.takeIf { isAppUnlocked }?.let { request ->
         FutachaUnregisteredBoardDialog(request, onDismiss = { unregisteredBoardRequest = null }) { name, url, entry ->
             unregisteredBoardRequest = null
+            // The open is asked for by this press: what the person goes to while the board is saved is not left.
+            val move = screenMoves.sinceNow()
             coroutineScope.launch {
                 val added = try {
                     // Whether it was added is read from the saved list below (a board already there counts too).
                     val _ = stateStore.updateBoards { boards -> addFutachaBoardIfMissing(boards, name, url) }
-                    resolveHistoryEntrySelection(entry, stateStore.boards.first()) != null
+                    resolveHistoryEntrySelection(entry, stateStore.readBoards()) != null
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
                     false
                 }
-                if (added) pendingOpenAfterBoardAdd = entry
+                if (added) pendingOpenAfterBoardAdd = entry to move
                 else threadDeepLinkError = "板を追加できませんでした"
             }
         }
@@ -109,6 +111,7 @@ internal fun FutachaAiConfirmationHost(
     historyRefresher: HistoryRefresher,
     isAppUnlocked: Boolean,
     navigationStateRef: StateRef<FutachaNavigationState>,
+    screenMoves: ScreenMoves,
     observedRuntimeState: FutachaObservedRuntimeState,
     pendingAiConfirmationRef: StateRef<FutachaAiConfirmationRequest?>,
     persistedBoards: List<BoardSummary>,
@@ -116,6 +119,8 @@ internal fun FutachaAiConfirmationHost(
     stateStore: AppStateStore,
     updateNavigationState: (FutachaNavigationState) -> Unit,
 ) {
+    // A confirmed command is the person's: it runs on lasting work, so closing the dialog never stops it half way.
+    val aiLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var aiResultMessage by aiResultMessageRef
     var navigationState by navigationStateRef
     var pendingAiConfirmation by pendingAiConfirmationRef
@@ -135,8 +140,15 @@ internal fun FutachaAiConfirmationHost(
                         if (!appLock.isUnlocked) return@TextButton
                         val confirmedRequest = request
                         pendingAiConfirmation = null
-                        coroutineScope.launch {
-                            val outcome = try {
+                        // The person's confirmation is a move: the command moves the screen only while no later move
+                        // was made (ScreenMoves).
+                        val move = screenMoves.ask()
+                        aiLastingWork.launch {
+                            val outcome = runAiCommandTold(
+                                TAG,
+                                confirmedRequest.command,
+                                failed = { message -> FutachaAiCommandOutcome.Failed(message) }
+                            ) {
                                 executeFutachaAiCommand(
                                     command = confirmedRequest.command,
                                     inputs = FutachaAiRouterInputs(
@@ -144,7 +156,7 @@ internal fun FutachaAiConfirmationHost(
                                         boards = persistedBoards,
                                         history = persistedHistory,
                                         navigationState = navigationState,
-                                        updateNavigationState = updateNavigationState,
+                                        updateNavigationState = screenMoves.aiMover(move, updateNavigationState),
                                         historyRefresher = historyRefresher,
                                         savedThreadRepository = observedRuntimeState.activeSavedThreadsRepository,
                                         autoSavedThreadRepository = effectiveAutoSavedThreadRepository,
@@ -155,18 +167,7 @@ internal fun FutachaAiConfirmationHost(
                                         compatibilityStore = compatibilityStore,
                                         importedHistoryRepository = aiImportedHistoryRepository
                                     ),
-                                    confirmed = true
-                                )
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (error: Throwable) {
-                                Logger.e(
-                                    TAG,
-                                    "Confirmed AI command failed: ${confirmedRequest.command.action}",
-                                    error
-                                )
-                                FutachaAiCommandOutcome.Failed(
-                                    buildAiCommandUnexpectedFailureMessage(error)
+                                    confirmedBy = confirmedRequest
                                 )
                             }
                             val shouldForward = shouldForwardAiCommandToScreen(
@@ -239,7 +240,8 @@ internal fun FutachaAiGlobalSettingsHost(
             historyEntries = persistedHistory,
             fileSystem = fileSystem,
             autoSavedThreadRepository = effectiveAutoSavedThreadRepository,
-            openFileManagerPickerRequest = aiFileManagerPickerRequest
+            openFileManagerPickerRequest = aiFileManagerPickerRequest,
+            onFileManagerPickerRequestTaken = { aiFileManagerPickerRequest = 0 }
         )
     }
 }

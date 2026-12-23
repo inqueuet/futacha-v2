@@ -13,7 +13,7 @@ import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.state.AppStateStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import com.valoser.futacha.shared.ui.board.sanitizeStoredDeleteKey
+import com.valoser.futacha.shared.ui.board.storableDeleteKey
 import com.valoser.futacha.shared.ui.board.stateStore
 import com.valoser.futacha.shared.ui.board.collectPreferenceAsState
 
@@ -40,11 +40,15 @@ internal fun rememberThreadScreenPersistentBindings(
     var fallbackDeleteKey by rememberSaveable(stateSaver = SecretSavedText) { mutableStateOf("") }
     val lastUsedDeleteKey = lastUsedDeleteKeyState?.value ?: fallbackDeleteKey
     val updateLastUsedDeleteKey: (String) -> Unit = remember(stateStore, coroutineScope) {
-        { value: String ->
-            val sanitized = sanitizeStoredDeleteKey(value)
+        updateKey@{ value: String ->
+            // A key longer than a remembered one may be is not remembered (never cut): the remembered key stays.
+            val sanitized = storableDeleteKey(value) ?: return@updateKey
             val store = stateStore
             if (store != null) {
-                coroutineScope.launch { store.setLastUsedDeleteKey(sanitized) }
+                coroutineScope.launch {
+                    // Only the remembering failed (logged there): the post went out with the key typed.
+                    val _ = store.setLastUsedDeleteKey(sanitized)
+                }
             } else {
                 fallbackDeleteKey = sanitized
             }

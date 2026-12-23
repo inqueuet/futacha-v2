@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -53,8 +52,9 @@ class FtutterPostGuidanceInstrumentedTest {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"), "https://may.2chan.net/b/", "検証板",
                 initial, null, "", confirm, BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
-                onDeleteKeyChange = { savedKey = it }, onSaveDraft = { _, _ -> },
-                onSend = { sends++; submitted = it; Result.success("456") }, onSent = {}, onDismiss = {})
+                onDeleteKeyChange = { savedKey = it }, onSaveDraft = { _, _ -> com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
+                onSend = { sends++; submitted = it; Result.success("456") }, onSent = {}, onDismiss = {},
+            )
         } } }
         rule.onNodeWithTag("ftutter-post-key-required").assertIsDisplayed()
         rule.onNodeWithText("共有された画像を添付").performScrollTo().performClick()
@@ -197,8 +197,9 @@ class FtutterPostGuidanceInstrumentedTest {
                 FtutterDraft(comment = "取り込んだ本文", sourceAttachmentPath = "/imported/old.png"), null, "KEY", false,
                 BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
-                onDeleteKeyChange = {}, onSaveDraft = { _, _ -> },
-                onSend = { Result.success(null) }, onSent = {}, onDismiss = {})
+                onDeleteKeyChange = {}, onSaveDraft = { _, _ -> com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
+                onSend = { Result.success(null) }, onSent = {}, onDismiss = {},
+            )
         } } }
     }
 
@@ -226,8 +227,9 @@ class FtutterPostGuidanceInstrumentedTest {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"), "https://may.2chan.net/b/", "検証板",
                 FtutterDraft(comment = "取消しても残す"), null, "", true, BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
-                onDeleteKeyChange = { keyChanges++ }, onSaveDraft = { _, _ -> },
-                onSend = { sends++; Result.success(null) }, onSent = {}, onDismiss = {})
+                onDeleteKeyChange = { keyChanges++ }, onSaveDraft = { _, _ -> com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
+                onSend = { sends++; Result.success(null) }, onSent = {}, onDismiss = {},
+            )
         } } }
         rule.onNodeWithTag("ftutter-post-set-delete-key").performClick()
         rule.onNodeWithTag("ftutter-delete-key").performTextInput("DISCARD")
@@ -245,8 +247,9 @@ class FtutterPostGuidanceInstrumentedTest {
             FtutterPostDialog(FtutterPostTarget.Reply("test", "123"), "https://may.2chan.net/b/", "検証板",
                 FtutterDraft(), null, "EXISTING", true, BoardPostingCapabilities(1_000_000, setOf("png")),
                 AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
-                onDeleteKeyChange = { keyChanges++ }, onSaveDraft = { _, _ -> },
-                onSend = { sends++; Result.success(null) }, onSent = {}, onDismiss = {})
+                onDeleteKeyChange = { keyChanges++ }, onSaveDraft = { _, _ -> com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
+                onSend = { sends++; Result.success(null) }, onSent = {}, onDismiss = {},
+            )
         } } }
         rule.onNodeWithTag("ftutter-post-key-required").assertDoesNotExist()
         rule.onNodeWithTag("ftutter-post-send").performClick()

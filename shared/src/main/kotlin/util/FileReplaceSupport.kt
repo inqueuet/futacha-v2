@@ -2,7 +2,9 @@
 
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.model.SaveLocation
+import com.valoser.futacha.shared.util.ProvenContent.Companion.proveContent
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
@@ -25,10 +27,35 @@ import kotlin.time.Clock
  * and each replace first finishes what a killed replace of the file left; when that is not settled, the save fails
  * before writing anything (it used to go on, and the killed save's whole file, still recorded, was read and later named
  * in place of this one).
+ *
+ * There, what is under the name is read before the first byte is written, and the file is removed only while it still
+ * holds exactly that ([ProvenContent]): one another app made or edited while the new content was on its way (a ZIP can
+ * take minutes) stays under the name, and the new file takes a dated name. The new file is read back before the earlier
+ * one goes ([readsBackAs]); a storage that kept less than it answered fails the save, the earlier file as it was. Both
+ * reads go through the files in pieces of 64 KB. What is left open is the one step between the last look and the
+ * removal: a chosen folder has no "remove if it is still this".
  */
 suspend fun FileSystem.writeByteStreamReplacing(
     base: SaveLocation,
     relativePath: String,
+    block: suspend (FileWriteSink) -> Unit
+): Result<String> = writeReplacing(base, relativePath, seen = null, block)
+
+/**
+ * [writeByteStreamReplacing] for a caller that read the file there itself and decided from what it [seen] that it may
+ * go: only that very content is removed, not one that took its place between the caller's read and this save.
+ */
+internal suspend fun FileSystem.writeByteStreamReplacing(
+    base: SaveLocation,
+    relativePath: String,
+    seen: ContentThere,
+    block: suspend (FileWriteSink) -> Unit
+): Result<String> = writeReplacing(base, relativePath, seen, block)
+
+private suspend fun FileSystem.writeReplacing(
+    base: SaveLocation,
+    relativePath: String,
+    seen: ContentThere?,
     block: suspend (FileWriteSink) -> Unit
 ): Result<String> = runSuspendCatchingPreservingCancellation {
     if (supportsAtomicReplace(base)) {
@@ -54,35 +81,31 @@ suspend fun FileSystem.writeByteStreamReplacing(
             is EarlierWrites.Unsettled ->
                 throw java.io.IOException("An earlier save of $relativePath is not finished yet (${earlier.why})", earlier.cause)
         }
+        val earlierContent = seen ?: contentThere(base, relativePath)
         val now = Clock.System.now().toEpochMilliseconds()
         val own = siblingSavedFilePath(
             relativePath,
             partialFileName(relativePath.substringAfterLast('/'), now, Random.nextLong().toULong().toString(16))
         )
-        // Hidden and recorded while it is written (see WriteJournal); counted, so a copy can tell a whole one.
+        // Hidden and recorded while it is written (see WriteJournal); counted, so a copy can tell a whole one, and read
+        // back before the earlier file may go.
         withWriteJournal(WriteJournalEntry(base, relativePath, own, WriteState.Writing)) { journal ->
-            var writtenBytes = 0L
             try {
-                writeByteStream(base, own) { sink ->
-                    block(object : FileWriteSink {
-                        override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
-                            sink.write(bytes, offset, length)
-                            writtenBytes += length
-                        }
-                    })
-                }.getOrThrow()
-                // The new file is whole; only now may the previous one go away. This is the commit (see below).
-                updateWrite(journal, journal.entry.copy(state = WriteState.Whole, bytes = writtenBytes))
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any ending before the commit, a cancel too, removes the own file
-                withContext(NonCancellable) {
-                    delete(base, own)
-                    endWrite(journal)
+                val count = ContentDigest.ContentCount()
+                writeByteStream(base, own) { sink -> block(sink.counted(count)) }.getOrThrow()
+                val written = count.end()
+                if (!readsBackAs(base, own, written)) {
+                    throw java.io.IOException("The storage did not keep all of the new $relativePath")
                 }
+                // The new file is whole; only now may the previous one go away. This is the commit (see below).
+                updateWrite(journal, journal.entry.copy(state = WriteState.Whole, bytes = written.size))
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // any ending before the commit, a cancel too, removes the own file
+                cleanUpAfter(failure) { removeHiddenFileAndEndWrite(journal) }
                 throw failure
             }
             // From the commit on, the replace runs to its end, also when the save is cancelled: a cancel left it to the
             // next start, which then put in the new file the caller had been told was not saved (CombinedFaultSweepTest).
-            withContext(NonCancellable) { publishReplacement(base, relativePath, journal, Publisher.TheSave) }
+            withContext(NonCancellable) { publishReplacement(base, relativePath, journal, Publisher.TheSave(earlierContent)) }
         }
     }
 }
@@ -103,7 +126,7 @@ internal suspend fun FileSystem.publishReplacement(
     publisher: Publisher,
 ): String {
     val own = journal.entry.own
-    if (!journal.entry.earlierRemoved && publisher == Publisher.ALaterStart) {
+    if (!journal.entry.earlierRemoved && publisher is Publisher.ALaterStart) {
         // Whatever is under the name now may be anyone's: another app may have made or edited it while this process was
         // dead, and its bytes, size or identity prove nothing. It is never removed; the new file takes the name only
         // while it is free (it used to remove the file there as the earlier one, another app's too).
@@ -115,14 +138,21 @@ internal suspend fun FileSystem.publishReplacement(
             }
             is FilePresence.Unknown -> throw java.io.IOException("Could not tell whether $target is there", there.cause)
         }
-    } else if (!journal.entry.earlierRemoved) {
+    } else if (publisher is Publisher.TheSave && !journal.entry.earlierRemoved) {
         // Said first: a start that finishes this write after the removal must not take another app's later file for
         // the earlier one (SaveInterferenceSweepTest, SaveFaultSweepTest).
-        updateWrite(journal, journal.entry.copy(earlierRemoved = true))
-        if (exists(base, target)) {
-            val removed = delete(base, target)
-            if (removed.isFailure || exists(base, target)) {
-                Logger.w("FileReplace", "Kept the previous $target because it could not be removed (${removed.exceptionOrNull()?.message})")
+        try {
+            updateWrite(journal, journal.entry.copy(earlierRemoved = true))
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // told as failed: nothing may appear later
+            // Nothing was removed yet, so the save can still end as if it had not begun. Left recorded as whole, the next
+            // start put the new file beside the earlier one, after the person had been told that it was not saved.
+            cleanUpAfter(failure) { removeHiddenFileAndEndWrite(journal) }
+            throw failure
+        }
+        when (val inTheWay = removeTheEarlier(base, target, publisher.earlier)) {
+            null -> Unit
+            else -> {
+                Logger.w("FileReplace", "Kept the file under $target: $inTheWay")
                 return publishUnderDatedName(base, target, journal)
             }
         }
@@ -133,10 +163,7 @@ internal suspend fun FileSystem.publishReplacement(
         throw java.io.IOException("The new $target could not take its name yet; it is kept and finished later", failure)
     }
     return when (renamed) {
-        is RenameOutcome.Renamed -> {
-            endWrite(journal)
-            renamed.path
-        }
+        is RenameOutcome.Renamed -> if (renamed.path == target) endNamedWrite(journal, renamed) else takeTheAskedName(base, target, journal, renamed)
         // Another save or app made the name after the old file went: theirs stays, ours takes a dated name.
         RenameOutcome.Taken -> {
             Logger.w("FileReplace", "$target was taken in the meantime")
@@ -147,13 +174,51 @@ internal suspend fun FileSystem.publishReplacement(
     }
 }
 
+/**
+ * The provider put the new file under a name of its own ([given]) although [target] is free: asked once more, as the
+ * readers look under the usual name only (an index saved under "index (1).json" read as no index). Refused again, or
+ * the name taken meanwhile, it stays where it is.
+ */
+private suspend fun FileSystem.takeTheAskedName(base: SaveLocation, target: String, journal: WriteJournal, given: RenameOutcome.Renamed): String {
+    Logger.w("FileReplace", "The provider named the new $target ${given.path}; asked again")
+    // The record follows the file, so a start finishes a second rename that was killed.
+    // Not said, the record names a file that is gone, and a start only closes it.
+    runSuspendCatchingPreservingCancellation { updateWrite(journal, journal.entry.copy(own = given.path)) }
+        .onFailure { Logger.w("FileReplace", "The name the provider gave was not recorded: ${it.message}") }
+    val again = renameIfAbsent(base, given.path, target).getOrNull()
+    return endNamedWrite(journal, again as? RenameOutcome.Renamed ?: given)
+}
+
+/**
+ * Removes the file under [target] when it still holds what the save found there as it began ([earlier]). Null when the
+ * name is free afterwards as far as is known (the rename that follows refuses a name that is taken); else why the file
+ * there stays.
+ */
+private suspend fun FileSystem.removeTheEarlier(base: SaveLocation, target: String, earlier: ContentThere): String? {
+    val proven = when (earlier) {
+        is ContentThere.Read -> proveContent(base, target, earlier.digest)
+        ContentThere.Missing, is ContentThere.NotRead -> null
+    }
+    if (proven == null) return when (presence(base, target)) {
+        FilePresence.Missing, is FilePresence.Unknown -> null
+        FilePresence.Exists -> "it is not known to be the one this save began with"
+    }
+    val removed = delete(proven.base, proven.relativePath)
+    // Asked of the file, not of the answer: a provider that timed out after it had removed the file left the
+    // usual name empty, with the new file under a dated one. Not known: the rename refuses a name that is taken.
+    return when (presence(base, target)) {
+        FilePresence.Exists -> "it could not be removed (${removed.exceptionOrNull()?.message})"
+        FilePresence.Missing, is FilePresence.Unknown -> null
+    }
+}
+
 /** Who gives a whole new file its name ([publishReplacement]). */
-internal enum class Publisher {
-    /** The save itself, which saw the earlier file when it began: it removes it, then names the new one. */
-    TheSave,
+internal sealed interface Publisher {
+    /** The save itself, which read what was under the name when it began ([earlier]): that content it removes, then names the new one. */
+    class TheSave(val earlier: ContentThere) : Publisher
 
     /** A start finishing a replace a killed process left: it removes nothing under the name. */
-    ALaterStart,
+    data object ALaterStart : Publisher
 }
 
 /**
@@ -170,9 +235,8 @@ private suspend fun FileSystem.publishUnderDatedName(base: SaveLocation, target:
     val dated = siblingSavedFilePath(target, "$stem-$stamp-w${Random.nextLong().toULong().toString(36)}$dotExtension")
     val renamed = renameIfAbsent(base, journal.entry.own, dated).getOrNull()
     if (renamed is RenameOutcome.Renamed) {
-        endWrite(journal)
         Logger.w("FileReplace", "Kept the new file as ${renamed.path}")
-        return renamed.path
+        return endNamedWrite(journal, renamed)
     }
     if (renamed == RenameOutcome.Unsupported || renamed == null) {
         copyInto(base, dated, journal)?.let { return it }
@@ -191,12 +255,14 @@ private suspend fun FileSystem.copyInto(base: SaveLocation, target: String, jour
     val whole = journal.entry
     val expectedBytes = whole.bytes
     val copied: String?
+    var ours: String? = null
     try {
         updateWrite(journal, whole.copy(state = WriteState.Copying, copy = target))
         copied = readByteStream(base, whole.own) { source ->
             writeNewByteStream(base, target) { sink ->
                 // Who the made file is, said before its first byte: the next start removes a file under the name only
                 // when it is this very file (see WriteJournalEntry.copyIdentity).
+                ours = sink.identity
                 sink.identity?.let { made -> updateWrite(journal, journal.entry.copy(copyIdentity = made)) }
                 val buffer = ByteArray(COPY_INTO_NAME_BUFFER_BYTES)
                 var copiedBytes = 0L
@@ -215,9 +281,14 @@ private suspend fun FileSystem.copyInto(base: SaveLocation, target: String, jour
         // No look at the copy by its name afterwards: another app may have replaced it under the name by then, and a
         // check that removed a file of the wrong size removed theirs (SaveInterferenceSweepTest). The count above, in
         // the very file the copy made, says whether it is whole.
-    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // the made file is gone; the entry goes back
-        if (failure !is Error) {
-            withContext(NonCancellable) { runSuspendCatchingPreservingCancellation { updateWrite(journal, whole) } }
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+        // The made file is gone, and the entry goes back; still there (its removal failed too), the entry goes on naming
+        // it, so that the next start removes it and the whole hidden file is read meanwhile. Forgotten, the cut copy
+        // stayed under the usual name for good.
+        if (failure !is Error) cleanUpAfter(failure) {
+            updateWrite(journal, if (mayStillHoldTheMadeFile(base, target, ours)) {
+                whole.copy(state = WriteState.Copying, copy = target, copyIdentity = ours)
+            } else whole)
         }
         throw failure
     }
@@ -231,10 +302,7 @@ private suspend fun FileSystem.copyInto(base: SaveLocation, target: String, jour
     withContext(NonCancellable) {
         // Said before the hidden file goes: until then a file under the name is never taken for ours.
         runSuspendCatchingPreservingCancellation { updateWrite(journal, journal.entry.copy(copyDone = true)) }
-            .onSuccess {
-                delete(base, whole.own).onFailure { Logger.w("FileReplace", "Could not remove the copied ${whole.own}: ${it.message}") }
-                endWrite(journal)
-            }
+            .onSuccess { removeHiddenFileAndEndWrite(journal) }
             // The hidden file stays recorded as whole; the next start puts it beside the copy (a duplicate, not a loss).
             .onFailure { Logger.w("FileReplace", "The finished copy of $target was not recorded: ${it.message}") }
     }

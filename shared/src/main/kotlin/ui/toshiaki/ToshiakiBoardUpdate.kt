@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.http.get
@@ -9,6 +10,8 @@ import com.valoser.futacha.shared.network.http.isSuccess
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,11 +48,11 @@ private const val TOSHIAKI_BOARD_MENU_MAX_TITLE_CHARS = 256
 private const val TOSHIAKI_BOARD_MENU_URL_MAX_CHARS = 8_192
 
 private val TOSHIAKI_BOARD_ANCHOR_REGEX = Regex(
-    """<a(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])href\p{IsWhite_Space}*=\p{IsWhite_Space}*[\"']([^\"']+)[\"'][^>]*>(.*?)</a\p{IsWhite_Space}*>""",
+    """<a(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])href[${REGEX_SPACE}]*=[${REGEX_SPACE}]*[\"']([^\"']+)[\"'][^>]*>(.*?)</a[${REGEX_SPACE}]*>""",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 )
 private val TOSHIAKI_HTML_TAG_REGEX = Regex("<[^>]*>")
-private val TOSHIAKI_WHITESPACE_REGEX = Regex("\\p{IsWhite_Space}+")
+private val TOSHIAKI_WHITESPACE_REGEX = Regex("[${REGEX_SPACE}]+")
 
 internal data class ToshiakiBoardMenuUpdate(
     val addedOrUpdated: Int,
@@ -162,6 +165,7 @@ private fun decodeCompatHtmlEntities(value: String): String = value
     .replace("&#39;", "'", ignoreCase = true)
     .replace("&nbsp;", " ", ignoreCase = true)
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun updateCompatBoardsFromMenu(
     httpClient: FutachaHttp,
     store: ClassicStore,
@@ -252,7 +256,7 @@ internal fun ToshiakiBoardUpdateDialog(
         onDismissRequest = onDismiss,
         title = { Text("板一覧の取得") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("ふたばちゃんねるアドレス")
                 TextField(
                     value = url,

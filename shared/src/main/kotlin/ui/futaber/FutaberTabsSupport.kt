@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.network.registeredBoardOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import kotlinx.serialization.builtins.ListSerializer
@@ -87,9 +88,7 @@ internal fun futaberTabViews(
 
 /** The thread to open for a history row, or null when its board is no longer registered. */
 internal fun futaberRefForHistory(entry: ThreadHistoryEntry, boards: List<BoardSummary>): FutaberThreadRef? {
-    val board = boards.firstOrNull { it.id == entry.boardId }
-        ?: boards.firstOrNull { entry.boardId.isBlank() && it.url == entry.boardUrl }
-        ?: return null
+    val board = registeredBoardOf(entry.boardId, entry.boardName, entry.boardUrl, boards) ?: return null
     return FutaberThreadRef(board.id, entry.threadId, entry.title.ifBlank { "(無題)" }, entry.titleImageUrl, entry.replyCount)
 }
 

@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
@@ -17,8 +18,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -279,14 +278,7 @@ class ThreadDrawerBackGestureInstrumentedTest {
     }
 
     private fun waitForIme(visible: Boolean) {
-        rule.waitUntil(5_000) {
-            var showing = false
-            rule.runOnUiThread {
-                showing = ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
-                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            }
-            showing == visible
-        }
+        if (visible) rule.awaitKeyboard() else rule.awaitNoKeyboard()
     }
 
     private fun swipe(start: Float, end: Float, y: Float, cancel: Boolean = false) {
@@ -314,7 +306,6 @@ class ThreadDrawerBackGestureInstrumentedTest {
             }
         }
         inject(MotionEvent.ACTION_UP, if (cancel) start else end)
-        SystemClock.sleep(500)
-        rule.waitForIdle()
+        rule.letTimePass(500)
     }
 }

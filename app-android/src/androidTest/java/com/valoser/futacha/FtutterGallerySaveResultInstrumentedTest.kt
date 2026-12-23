@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -30,7 +29,7 @@ class FtutterGallerySaveResultInstrumentedTest {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterTheme(null, FtutterBrightness.LIGHT) {
                     FtutterGalleryScreen(media = posts, columns = 2, privacyAlpha = 1f, tools = tools,
-                        onColumns = {}, onOpenViewer = {}, onBackToPost = {}, onClose = {})
+                        onColumns = {}, onOpenViewer = {}, onBackToPost = {}, onClose = {}, onSaveNotice = {})
                 }
             }
         }
@@ -43,7 +42,7 @@ class FtutterGallerySaveResultInstrumentedTest {
     @Test fun aRunningSelectionSaveCanBeCancelled() {
         val started = CompletableDeferred<Unit>()
         var cancelled = false
-        show(FtutterMediaSaveTools("test", {}, {}, { _, progress ->
+        show(FtutterMediaSaveTools("test", {}, {}, { _, _, progress ->
             progress(1); started.complete(Unit)
             try { awaitCancellation() } finally { cancelled = true }
         }, false))
@@ -56,10 +55,10 @@ class FtutterGallerySaveResultInstrumentedTest {
 
     @Test fun aStoppedSaveShowsTheReasonAndKeepsTheSelectionForARetry() {
         var calls = 0
-        show(FtutterMediaSaveTools("test", {}, {}, { selected, _ ->
+        show(FtutterMediaSaveTools("test", {}, {}, { selected, _, _ ->
             calls++
-            if (calls == 1) FtutterBatchSaveResult(0, selected.size, "保存先に書き込めません。設定の「保存先」でフォルダを選び直してください。")
-            else FtutterBatchSaveResult(selected.size, 0)
+            if (calls == 1) FtutterBatchSaveResult(0, selected, "保存先に書き込めません。設定の「保存先」でフォルダを選び直してください。")
+            else FtutterBatchSaveResult(selected.size, emptyList())
         }, false))
         rule.onNodeWithText("選び直してください", substring = true).assertIsDisplayed()
         // The selection is still there: saving again needs no reselection.
@@ -68,5 +67,19 @@ class FtutterGallerySaveResultInstrumentedTest {
         rule.onNodeWithTag("ftutter-gallery-save-ok").performClick()
         rule.onNodeWithText("2個のファイルを保存しました").assertIsDisplayed()
         assertEquals(2, calls)
+    }
+
+    @Test fun onlyTheFileThatWasNotSavedStaysSelected() {
+        val asked = mutableListOf<List<String>>()
+        show(FtutterMediaSaveTools("test", {}, {}, { selected, _, _ ->
+            asked += selected
+            if (asked.size == 1) FtutterBatchSaveResult(1, selected.drop(1)) else FtutterBatchSaveResult(selected.size, emptyList())
+        }, false))
+        rule.onNodeWithText("1個は保存できませんでした", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("ftutter-gallery-save").performClick()
+        rule.onNodeWithText("1個のファイルを保存しますか？").assertIsDisplayed()
+        rule.onNodeWithTag("ftutter-gallery-save-ok").performClick()
+        rule.onNodeWithText("1個のファイルを保存しました").assertIsDisplayed()
+        assertEquals(listOf(asked[0].drop(1)), asked.drop(1))
     }
 }

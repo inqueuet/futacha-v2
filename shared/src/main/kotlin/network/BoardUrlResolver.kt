@@ -138,10 +138,10 @@ internal object BoardUrlResolver {
         // Board URLs like `/board/futaba.php` still only drop the trailing file segment.
         val directorySegments = segments.toMutableList().apply {
             if (lastOrNull()?.contains('.') == true) {
-                removeAt(lastIndex)
+                removeLastOrNull()
             }
             if (lastOrNull()?.equals("res", ignoreCase = true) == true) {
-                removeAt(lastIndex)
+                removeLastOrNull()
             }
         }
         

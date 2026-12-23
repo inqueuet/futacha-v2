@@ -17,11 +17,13 @@ import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.defaultThreadMenuEntries
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.network.ArchiveSearchScope
+import com.valoser.futacha.shared.network.boardAddressKey
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.IMPORTED_HISTORY_DIRECTORY
 import com.valoser.futacha.shared.repository.SavedThreadRepository
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.service.SavedMediaFile
@@ -158,8 +160,11 @@ import com.valoser.futacha.shared.ui.board.thread.moveToPreviousThreadSearchMatc
 import com.valoser.futacha.shared.ui.board.thread.nextThreadSearchResultIndex
 import com.valoser.futacha.shared.ui.board.thread.normalizeThreadSearchResultIndex
 import com.valoser.futacha.shared.ui.board.thread.previousThreadSearchResultIndex
+import org.junit.Rule
 
 class ThreadScreenLoadLogicTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun performThreadLoadWithOfflineFallback_usesArchiveAndOfflinePaths() = runBlocking {
         val remoteFailure = NetworkException("HTTP error", statusCode = 404)
@@ -187,7 +192,7 @@ class ThreadScreenLoadLogicTest {
                     offlineFallbackTimeoutMillis = 100L
                 ),
                 callbacks = ThreadLoadRunnerCallbacks(
-                    loadRemoteByUrl = { error("unused") },
+                    loadRemoteByUrl = { never("unused") },
                     loadRemoteByBoard = { _, _ -> throw remoteFailure },
                     loadArchiveFallback = {
                         ArchiveFallbackOutcome.Success(
@@ -195,7 +200,7 @@ class ThreadScreenLoadLogicTest {
                             threadUrl = "https://may.2chan.net/b/res/123.htm"
                         )
                     },
-                    loadOfflineFallback = { error("unused") }
+                    loadOfflineFallback = { never("unused") }
                 )
             )
         )
@@ -218,7 +223,7 @@ class ThreadScreenLoadLogicTest {
                 ),
                 callbacks = ThreadLoadRunnerCallbacks(
                     loadRemoteByUrl = { throw IllegalStateException("network timeout") },
-                    loadRemoteByBoard = { _, _ -> error("unused") },
+                    loadRemoteByBoard = { _, _ -> never("unused") },
                     loadArchiveFallback = { ArchiveFallbackOutcome.NoMatch },
                     loadOfflineFallback = { page },
                     onOfflineFallbackMiss = { offlineMissCalled = true }
@@ -252,7 +257,7 @@ class ThreadScreenLoadLogicTest {
             ),
             callbacks = ThreadLoadRunnerCallbacks(
                 loadRemoteByUrl = { throw remoteFailure },
-                loadRemoteByBoard = { _, _ -> error("unused") },
+                loadRemoteByBoard = { _, _ -> never("unused") },
                 loadArchiveFallback = {
                     archiveCalled = true
                     ArchiveFallbackOutcome.Success(
@@ -282,7 +287,7 @@ class ThreadScreenLoadLogicTest {
                     preferOfflineFallbackAfterLocalStale = true
                 ),
                 callbacks = ThreadLoadRunnerCallbacks(
-                    loadRemoteByUrl = { error("unused") },
+                    loadRemoteByUrl = { never("unused") },
                     loadRemoteByBoard = { _, _ -> throw NetworkException("HTTP error", statusCode = status) },
                     loadArchiveFallback = { archiveCalls++; ArchiveFallbackOutcome.NotFound },
                     loadOfflineFallback = { page }
@@ -315,9 +320,9 @@ class ThreadScreenLoadLogicTest {
                 localStaleLoadTimeoutMillis = 100L
             ),
             callbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unused") },
-                loadRemoteByBoard = { _, _ -> error("unused") },
-                loadArchiveFallback = { error("unused") },
+                loadRemoteByUrl = { never("unused") },
+                loadRemoteByBoard = { _, _ -> never("unused") },
+                loadArchiveFallback = { never("unused") },
                 loadOfflineFallback = { error("fallback should not be used") },
                 loadLocalStalePage = {
                     staleCalled = true
@@ -351,10 +356,10 @@ class ThreadScreenLoadLogicTest {
                 localStaleLoadTimeoutMillis = 100L
             ),
             callbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unused") },
-                loadRemoteByBoard = { _, _ -> error("unused") },
-                loadArchiveFallback = { error("unused") },
-                loadOfflineFallback = { error("unused") },
+                loadRemoteByUrl = { never("unused") },
+                loadRemoteByBoard = { _, _ -> never("unused") },
+                loadArchiveFallback = { never("unused") },
+                loadOfflineFallback = { never("unused") },
                 loadLocalStalePage = {
                     disabledCalled = true
                     null
@@ -376,10 +381,10 @@ class ThreadScreenLoadLogicTest {
                 localStaleLoadTimeoutMillis = 1L
             ),
             callbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unused") },
-                loadRemoteByBoard = { _, _ -> error("unused") },
-                loadArchiveFallback = { error("unused") },
-                loadOfflineFallback = { error("unused") },
+                loadRemoteByUrl = { never("unused") },
+                loadRemoteByBoard = { _, _ -> never("unused") },
+                loadArchiveFallback = { never("unused") },
+                loadOfflineFallback = { never("unused") },
                 loadLocalStalePage = {
                     delay(10_000L)
                     null
@@ -410,9 +415,32 @@ class ThreadScreenLoadLogicTest {
                     if (segment.postId == "1") current = listOf(seg("1"), seg("3"), seg("4"))
                 }
             ),
+            segmentNow = { planned -> current.firstOrNull { it.postId == planned.postId } },
             latestSegments = { current }
         )
         assertEquals(listOf("1", "3", "4"), spoken)
+        assertTrue(result.completedNormally)
+    }
+
+    /** The text is chosen after the scroll: a post hidden while the list goes to it is left out, and the next one is read. */
+    @Test
+    fun runThreadReadAloudSession_doesNotReadAPostHiddenWhileScrollingToIt() = runBlocking {
+        fun seg(id: String) = ReadAloudSegment(postIndex = id.toInt(), postId = id, body = id)
+        var current = listOf(seg("1"), seg("2"), seg("3"))
+        val spoken = mutableListOf<String>()
+        val result = runThreadReadAloudSession(
+            startIndex = 0,
+            segments = current,
+            isRunnerActive = { true },
+            wasCancelledByUser = { false },
+            callbacks = ThreadReadAloudRunnerCallbacks(
+                scrollToSegment = { segment -> if (segment.postId == "2") current = listOf(seg("1"), seg("3")) },
+                speakSegment = { spoken += it.postId }
+            ),
+            segmentNow = { planned -> current.firstOrNull { it.postId == planned.postId } },
+            latestSegments = { current }
+        )
+        assertEquals(listOf("1", "3"), spoken)
         assertTrue(result.completedNormally)
     }
 
@@ -427,6 +455,7 @@ class ThreadScreenLoadLogicTest {
         val successResult = runThreadReadAloudSession(
             startIndex = 0,
             segments = segments,
+            segmentNow = { it },
             isRunnerActive = { true },
             wasCancelledByUser = { false },
             callbacks = ThreadReadAloudRunnerCallbacks(
@@ -465,6 +494,7 @@ class ThreadScreenLoadLogicTest {
         val cancelledResult = runThreadReadAloudSession(
             startIndex = 1,
             segments = segments,
+            segmentNow = { it },
             isRunnerActive = { true },
             wasCancelledByUser = { true },
             callbacks = ThreadReadAloudRunnerCallbacks(
@@ -516,6 +546,7 @@ class ThreadScreenLoadLogicTest {
         val result = runThreadReadAloudSession(
             startIndex = 0,
             segments = segments,
+            segmentNow = { it },
             isRunnerActive = { true },
             wasCancelledByUser = { false },
             callbacks = ThreadReadAloudRunnerCallbacks(
@@ -540,6 +571,7 @@ class ThreadScreenLoadLogicTest {
         val result = runThreadReadAloudSession(
             startIndex = 0,
             segments = segments,
+            segmentNow = { it },
             isRunnerActive = { true },
             wasCancelledByUser = { false },
             callbacks = ThreadReadAloudRunnerCallbacks(
@@ -576,6 +608,7 @@ class ThreadScreenLoadLogicTest {
                     runThreadReadAloudSession(
                         startIndex = 0,
                         segments = segments,
+                        segmentNow = { it },
                         isRunnerActive = { true },
                         wasCancelledByUser = { true },
                         callbacks = ThreadReadAloudRunnerCallbacks(
@@ -799,10 +832,10 @@ class ThreadScreenLoadLogicTest {
         )
 
         assertTrue(
-            metadata.matchesBoardForOfflineFallback(setOf("https://may.2chan.net/b"))
+            metadata.matchesBoardForOfflineFallback(setOfNotNull(boardAddressKey("https://may.2chan.net/b/")))
         )
         assertFalse(
-            metadata.matchesBoardForOfflineFallback(setOf("https://may.2chan.net/img"))
+            metadata.matchesBoardForOfflineFallback(setOfNotNull(boardAddressKey("https://img.2chan.net/b/")))
         )
     }
 
@@ -822,7 +855,7 @@ class ThreadScreenLoadLogicTest {
     @Test
     fun buildExpectedOfflineBoardKeys_normalizesDistinctUrls() {
         assertEquals(
-            setOf("https://may.2chan.net/b", "https://dec.2chan.net/img"),
+            setOf("may.2chan.net/b", "dec.2chan.net/img"),
             buildExpectedOfflineBoardKeys(
                 effectiveBoardUrl = "https://may.2chan.net/b/futaba.php",
                 boardUrl = "https://MAY.2CHAN.NET/b/",
@@ -843,7 +876,7 @@ class ThreadScreenLoadLogicTest {
 
         assertEquals(listOf("b", "hist", "img", null), lookupContext.boardIdCandidates)
         assertEquals(
-            setOf("https://may.2chan.net/b", "https://dec.2chan.net/img"),
+            setOf("may.2chan.net/b", "dec.2chan.net/img"),
             lookupContext.expectedBoardKeys
         )
 
@@ -1068,7 +1101,7 @@ class ThreadScreenLoadLogicTest {
     }
 
     @Test
-    fun shouldUseOfflineMetadataCandidate_allowsExplicitBoardId_andValidFallbackBoardKeyOnly() {
+    fun aCopyKeptOfflineIsOfTheBoardOfItsOwnAddress() {
         val metadata = SavedThreadMetadata(
             threadId = "123",
             boardId = "b",
@@ -1097,25 +1130,23 @@ class ThreadScreenLoadLogicTest {
             totalSize = 1L
         )
 
-        assertTrue(
-            shouldUseOfflineMetadataCandidate(
-                candidateBoardId = "b",
-                metadata = metadata,
-                expectedBoardKeys = setOf("https://other.invalid")
-            )
-        )
+        // Found by the board's id, but its own address is another board's: the id was given out again.
+        assertFalse(shouldUseOfflineMetadataCandidate("b", metadata, setOf("img.2chan.net/b")))
+        assertTrue(shouldUseOfflineMetadataCandidate("b", metadata, setOf("may.2chan.net/b")))
+        assertTrue(shouldUseOfflineMetadataCandidate("b", metadata.copy(boardUrl = ""), setOf("img.2chan.net/b")), "a copy without an address")
+        assertFalse(shouldUseOfflineMetadataCandidate(null, metadata.copy(boardUrl = ""), setOf("img.2chan.net/b")))
         assertTrue(
             shouldUseOfflineMetadataCandidate(
                 candidateBoardId = null,
                 metadata = metadata,
-                expectedBoardKeys = setOf("https://may.2chan.net/b")
+                expectedBoardKeys = setOf("may.2chan.net/b")
             )
         )
         assertFalse(
             shouldUseOfflineMetadataCandidate(
                 candidateBoardId = null,
                 metadata = metadata,
-                expectedBoardKeys = setOf("https://may.2chan.net/img")
+                expectedBoardKeys = setOf("may.2chan.net/img")
             )
         )
     }
@@ -1494,7 +1525,7 @@ class ThreadScreenLoadLogicTest {
             overrideThreadUrl = null
         )
 
-        assertEquals(ThreadUiState.Success(page), successState.uiState)
+        assertEquals(ThreadUiState.Success(isRestoredSnapshot = false, page), successState.uiState)
         assertEquals("123", successState.historyEntry.threadId)
         assertEquals("may-b", successState.historyEntry.boardId)
         assertEquals("body", successState.historyEntry.title)
@@ -1508,7 +1539,7 @@ class ThreadScreenLoadLogicTest {
             overrideThreadUrl = null,
             usedOffline = true
         )
-        assertEquals(ThreadUiState.Success(page), initialOutcome.uiState)
+        assertEquals(ThreadUiState.Success(isRestoredSnapshot = false, page), initialOutcome.uiState)
         assertEquals("123", initialOutcome.historyEntry?.threadId)
         assertEquals("may-b", initialOutcome.historyEntry?.boardId)
         assertEquals("body", initialOutcome.historyEntry?.title)
@@ -1525,7 +1556,7 @@ class ThreadScreenLoadLogicTest {
             overrideThreadUrl = null,
             usedOffline = false
         )
-        assertEquals(ThreadUiState.Success(page), refreshOutcome.uiState)
+        assertEquals(ThreadUiState.Success(isRestoredSnapshot = false, page), refreshOutcome.uiState)
         assertEquals("123", refreshOutcome.historyEntry?.threadId)
         assertEquals("may-b", refreshOutcome.historyEntry?.boardId)
         assertEquals("body", refreshOutcome.historyEntry?.title)
@@ -1776,7 +1807,7 @@ class ThreadScreenLoadLogicTest {
             )
         )
         assertEquals(
-            ThreadAutoSaveAvailability.Throttled,
+            ThreadAutoSaveAvailability.Ready,
             resolveThreadAutoSaveAvailability(
                 pageThreadId = "123",
                 expectedThreadId = "123",
@@ -1791,7 +1822,7 @@ class ThreadScreenLoadLogicTest {
             )
         )
         assertEquals(
-            60_000L,
+            1_000L,
             remainingThreadAutoSaveDelayMillis(
                 nowMillis = Long.MIN_VALUE,
                 previousMillis = Long.MAX_VALUE,
@@ -1920,7 +1951,7 @@ class ThreadScreenLoadLogicTest {
             performThreadAutoSave(
                 config = config,
                 callbacks = ThreadAutoSaveRunnerCallbacks(
-                    saveThread = { _, onInitialSavedThread ->
+                    saveThread = { _, onInitialSavedThread, _ ->
                         onInitialSavedThread(savedThread.copy(status = com.valoser.futacha.shared.model.SaveStatus.DOWNLOADING))
                         Result.success(savedThread)
                     }
@@ -1933,7 +1964,7 @@ class ThreadScreenLoadLogicTest {
         val failureResult = performThreadAutoSave(
             config = config,
             callbacks = ThreadAutoSaveRunnerCallbacks(
-                saveThread = { _, _ -> Result.failure(IllegalStateException("boom")) }
+                saveThread = { _, _, _ -> Result.failure(IllegalStateException("boom")) }
             )
         )
         assertEquals(20L, failureResult.completionState.nextTimestampMillis)

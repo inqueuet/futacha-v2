@@ -19,12 +19,12 @@ class VideoEditSourceTest {
         fs.writeBytes(abandoned, header).getOrThrow()
         fs.writeBytes(original, header).getOrThrow()
         fs.createDirectory("$root/device-video-not-a-session").getOrThrow()
-        val first = VideoEditSource.import(fs, root, "first", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+        val first = VideoEditSource.import(fs, root, "first", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
         try {
             assertFalse(fs.exists(abandoned))
             assertContentEquals(header, fs.readBytes(original).getOrThrow())
             assertTrue(fs.exists("$root/device-video-not-a-session"))
-            val second = VideoEditSource.import(fs, root, "second", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+            val second = VideoEditSource.import(fs, root, "second", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
             try { assertContentEquals(header, fs.readBytes(first.path).getOrThrow()) }
             finally { second.close() }
         } finally { first.close() }
@@ -35,7 +35,7 @@ class VideoEditSourceTest {
         val fs = DeleteFailingFileSystem()
         val gate = MediaFeatureGate().apply { update(enabled) }
         val root = "/virtual/editor-delete-${kotlin.random.Random.nextLong()}"
-        val source = VideoEditSource.import(fs, root, "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+        val source = VideoEditSource.import(fs, root, "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
         fs.failDeletes = true
 
         // Used to throw from the picker's finally block and crash the app.
@@ -51,10 +51,24 @@ class VideoEditSourceTest {
         fs.writeBytes("$root/device-video-123-abc/input.mp4", header).getOrThrow()
         fs.failDeletes = true
 
-        val source = VideoEditSource.import(fs, root, "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+        val source = VideoEditSource.import(fs, root, "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
 
         assertContentEquals(header, fs.readBytes(source.path).getOrThrow())
         source.close()
+    }
+
+    /** The screen goes without the person closing the edit: a kept one's folder waits for the next screen, another goes. */
+    @Test fun lettingGoLeavesAKeptEditAndRemovesOneNeverKept(): Unit = runBlocking {
+        val fs = InMemoryFileSystem()
+        val gate = MediaFeatureGate().apply { update(enabled) }
+        for (kept in listOf(true, false)) {
+            val root = "/virtual/editor-let-go-$kept-${kotlin.random.Random.nextLong()}"
+            val source = VideoEditSource.import(fs, root, "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
+            if (kept) VideoEditSession.keep(fs, source.workDirectory, source.path.substringAfterLast('/'), "v", "text", null).getOrThrow()
+            source.letGo()
+            assertEquals(kept, fs.exists(source.path))
+            assertFailsWith<IllegalStateException> { source.useFile { } }
+        }
     }
 
     private class DeleteFailingFileSystem(
@@ -84,7 +98,7 @@ class VideoEditSourceTest {
         val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(enabled) }
         val payload = header + ByteArray(700_000) { (it % 251).toByte() }
         val reader = Reader(payload, chunk = 140_000)
-        val source = VideoEditSource.import(fs, "/virtual/editor", "phone.mov", reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+        val source = VideoEditSource.import(fs, "/virtual/editor", "phone.mov", reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
         try {
             assertEquals(payload.size, reader.position); assertEquals(payload.size.toLong(), source.byteSize)
             assertEquals(VIDEO_EDIT_COPY_BUFFER, reader.maxBuffer)
@@ -102,7 +116,7 @@ class VideoEditSourceTest {
         val permit = gate.permit(MediaFeature.VIDEO_EDITOR)!!
         gate.update(MediaFeatureSettings.Disabled); gate.update(enabled)
         val reader = Reader(header)
-        assertFailsWith<IllegalStateException> { VideoEditSource.import(fs, "/virtual/editor", "v", reader, gate, permit) }
+        assertFailsWith<IllegalStateException> { VideoEditSource.import(fs, "/virtual/editor", "v", reader, gate, permit, null) }
         assertEquals(0, reader.calls); assertTrue(fs.listFiles("/virtual/editor").isEmpty())
         assertNull(MediaFeatureGate().permit(MediaFeature.VIDEO_EDITOR))
     }
@@ -116,7 +130,7 @@ class VideoEditSourceTest {
                 }
             }
             try {
-                VideoEditSource.import(fs, "/virtual/editor", "v", reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+                VideoEditSource.import(fs, "/virtual/editor", "v", reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
                 fail("must not publish a cancelled source")
             } catch (failure: Exception) {
                 if (cancel) assertIs<CancellationException>(failure) else assertIs<IllegalStateException>(failure)
@@ -127,14 +141,31 @@ class VideoEditSourceTest {
     @Test fun invalidTruncatedAndOversizedInputsLeaveNoWorkFiles() = runBlocking {
         val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(enabled) }
         for (bytes in listOf(ByteArray(0), header.copyOf(8), ByteArray(100), header + ByteArray(30))) {
-            assertFails { VideoEditSource.import(fs, "/virtual/editor", "v", Reader(bytes, 3), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, maxBytes = 20) }
+            assertFails { VideoEditSource.import(fs, "/virtual/editor", "v", Reader(bytes, 3), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null, maxBytes = 20) }
             assertTrue(fs.listFiles("/virtual/editor").isEmpty())
         }
         assertEquals(VideoContainer.WEBM, editableVideoContainer(byteArrayOf(0x1a, 0x45, 0xdf.toByte(), 0xa3.toByte()) + ByteArray(8)))
     }
+    /**
+     * A copy that ends before the size its provider told is a video cut off, and none to edit, wherever it was cut; the
+     * whole one, one of a size not told and a longer one are taken. A video whose index comes first plays when it is cut,
+     * so nothing later found out.
+     */
+    @Test fun aVideoThatEndsBeforeItsToldSizeIsNotTaken() = runBlocking {
+        val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(enabled) }
+        val whole = header + ByteArray(1_000) { 1 }
+        suspend fun take(bytes: ByteArray, told: Long?) = runCatching {
+            VideoEditSource.import(fs, "/virtual/editor", "v", Reader(bytes, 100), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, told).close()
+        }
+        for (size in listOf(12, 13, 500, whole.size - 1)) {
+            assertEquals(VIDEO_CUT_SHORT_MESSAGE, take(whole.copyOf(size), whole.size.toLong()).exceptionOrNull()?.message, "$size bytes")
+            assertTrue(fs.listFiles("/virtual/editor").isEmpty())
+        }
+        for (told in listOf(whole.size.toLong(), whole.size - 1L, 5L, null)) take(whole, told).getOrThrow()
+    }
     @Test fun closeWaitsForCodecReaderBeforeDeletingItsInput() = runBlocking {
         val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(enabled) }
-        val source = VideoEditSource.import(fs, "/virtual/editor", "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+        val source = VideoEditSource.import(fs, "/virtual/editor", "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
         val started = CompletableDeferred<Unit>(); val finish = CompletableDeferred<Unit>()
         val reader = launch { source.useFile { started.complete(Unit); finish.await(); assertTrue(fs.exists(it)) } }
         started.await()
@@ -145,7 +176,7 @@ class VideoEditSourceTest {
     }
     @Test fun onlyVideoOffCancelsAnActiveCodecAndRejectsItsLateResult() = runBlocking {
         val fs = InMemoryFileSystem(); val gate = MediaFeatureGate().apply { update(enabled) }
-        val source = VideoEditSource.import(fs, "/virtual/editor", "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+        val source = VideoEditSource.import(fs, "/virtual/editor", "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
         val started = CompletableDeferred<Unit>()
         val reading = async {
             assertFailsWith<CancellationException> { source.useFile { started.complete(Unit); awaitCancellation() } }
@@ -164,7 +195,7 @@ class VideoEditSourceTest {
             override fun dispatch(context: CoroutineContext, block: Runnable) { check(queue.trySend(block).isSuccess) }
         }
         val importing = launch(dispatcher) {
-            VideoEditSource.import(fs, "/virtual/editor", "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+            VideoEditSource.import(fs, "/virtual/editor", "v", Reader(header), gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
             fail("handoff must be cancelled")
         }
         queue.receive().run() // start import; its copy runs on the I/O dispatcher.

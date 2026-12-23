@@ -86,8 +86,8 @@ internal fun validateVideoEditDocument(document: MosaicDocument, info: VideoEdit
 /** Native exporters write only inside the owned session directory; failure never publishes a file. */
 internal suspend fun VideoEditSource.export(
     context: android.content.Context?, fileSystem: FileSystem, info: VideoEditInfo, document: MosaicDocument, onProgress: (Float) -> Unit
-): String {
-    var output: String? = null
+): EditedVideo {
+    var output: EditedVideo? = null
     try {
         return useFile { input ->
             validateVideoEditDocument(document, info)
@@ -95,19 +95,18 @@ internal suspend fun VideoEditSource.export(
             requirePreservableVideoMetadata(input)
             currentCoroutineContext().ensureActive(); checkActive()
             // Made empty here, under a name no other file has: the encoder then fills this file, and a failure removes only it.
-            val target = com.valoser.futacha.shared.util.LocalNewFile.reserve(
-                java.io.File(input.substringBeforeLast('/')), "edited-${Clock.System.now().toEpochMilliseconds()}", ".mp4",
-            ).path
-            output = target
+            val made = EditedVideo.reserve(java.io.File(input.substringBeforeLast('/')), Clock.System.now().toEpochMilliseconds())
+            output = made
+            val target = made.path
             exportDeviceVideo(context, input, info, document, target, onProgress)
             currentCoroutineContext().ensureActive(); checkActive()
             preserveEditedVideoMetadata(input, target, document.regions.size)
             currentCoroutineContext().ensureActive(); checkActive()
             verifyVideoEditTiming(info, inspectDeviceVideo(target))
-            target
+            made
         }
     } catch (failure: Throwable) {
-        try { withContext(NonCancellable) { output?.let { fileSystem.delete(it).getOrThrow() } } }
+        try { withContext(NonCancellable) { output?.let { fileSystem.delete(it.path).getOrThrow() } } }
         catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
         throw failure
     }
@@ -115,16 +114,20 @@ internal suspend fun VideoEditSource.export(
 
 private const val VIDEO_EDIT_SAVE_NAME_TRIES = 50
 
-internal suspend fun saveEditedVideo(source: VideoEditSource, fs: FileSystem, output: String, location: SaveLocation): String =
+internal suspend fun saveEditedVideo(source: VideoEditSource, fs: FileSystem, output: EditedVideo, location: SaveLocation,
+    /**
+     * The path of the video that took its name, told before a cancel can end the call (the read's way back from its
+     * thread checks for one): the editor shows it as saved instead of saying nothing of a file that is there.
+     */
+    whenWritten: (String) -> Unit): String =
     source.useFile { input ->
-        require(output.substringBeforeLast('/') == input.substringBeforeLast('/'))
-        val name = output.substringAfterLast('/')
-        require(name.matches(Regex("edited-[0-9]+-[a-z0-9]+\\.mp4")))
+        require(output.folder == input.substringBeforeLast('/')) { "別の動画の書き出し結果です" }
+        val name = output.name
         fs.createDirectory(location, "edited_videos").getOrThrow()
-        val stem = name.removeSuffix(".mp4")
+        val stem = name.removeSuffix(EditedVideo.EXTENSION)
         // A file of its own first, then the plain name if free, else the next free one: an earlier save is never
         // replaced or removed, whatever a lookup answered (see writeNewFile).
-        fs.readByteStream(output) { reader ->
+        fs.readByteStream(output.path) { reader ->
             fs.writeNewFile(location, "edited_videos", stem, "mp4",
                 listOf(name) + (2..VIDEO_EDIT_SAVE_NAME_TRIES).map { "$stem-$it.mp4" }) { sink ->
                 val buffer = ByteArray(VIDEO_EDIT_COPY_BUFFER)
@@ -137,6 +140,6 @@ internal suspend fun saveEditedVideo(source: VideoEditSource, fs: FileSystem, ou
                 }
                 // The source's final permit check is part of the save: a save stopped here leaves nothing.
                 currentCoroutineContext().ensureActive(); source.checkActive()
-            }
+            }.also(whenWritten)
         }.getOrThrow()
     }

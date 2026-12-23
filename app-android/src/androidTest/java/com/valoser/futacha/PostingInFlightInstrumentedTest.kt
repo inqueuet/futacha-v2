@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -114,24 +113,8 @@ class PostingInFlightInstrumentedTest {
      * (11-1: in the shard logcat the keyboard was shown half a second around the tap and the send never started).
      * Waits for the keyboard, then for the button to keep its place for 300 ms.
      */
-    private fun waitForTheKeyboardToSettle() {
-        rule.waitUntil(10_000) {
-            var shown = false
-            rule.runOnUiThread {
-                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
-                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
-            }
-            shown
-        }
-        var last: androidx.compose.ui.geometry.Rect? = null
-        var since = 0L
-        rule.waitUntil(10_000) {
-            val bounds = rule.onAllNodesWithContentDescription("送信する").onFirst().fetchSemanticsNode().boundsInWindow
-            val now = android.os.SystemClock.uptimeMillis()
-            if (bounds != last) { last = bounds; since = now }
-            now - since >= 300
-        }
-    }
+    private fun waitForTheKeyboardToSettle() =
+        rule.awaitKeyboardAndStillness { rule.onAllNodesWithContentDescription("送信する").onFirst() }
 
     private fun sendAndCheckCount() {
         // The modern screens read 送信時の確認 from the stored preferences, which arrive after the first frame (until then

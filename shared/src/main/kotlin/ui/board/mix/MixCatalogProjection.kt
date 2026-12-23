@@ -142,10 +142,12 @@ internal fun rememberMixSearch(
     normalizeTitle: (String) -> String = { normalizeMixSearchText(it, policy) },
 ): List<MixEntry> {
     val words = androidx.compose.runtime.remember(query, policy) { mixSearchWords(query, policy) }
+    val latestNormalizeTitle = androidx.compose.runtime.rememberUpdatedState(normalizeTitle)
     val index by androidx.compose.runtime.produceState<MixSearchIndex?>(null, entries, policy, resolvedTitles) {
         value = withContext(AppDispatchers.parsing) {
             val context = currentCoroutineContext()
-            MixSearchIndex.of(entries, resolvedTitles, { context.ensureActive() }, normalizeTitle)
+            val normalize = latestNormalizeTitle.value
+            MixSearchIndex.of(entries, resolvedTitles, { context.ensureActive() }, normalize)
         }
     }
     val found by androidx.compose.runtime.produceState(entries, entries, words, index) {

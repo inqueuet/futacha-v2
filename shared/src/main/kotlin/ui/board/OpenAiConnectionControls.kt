@@ -78,7 +78,7 @@ internal fun OpenAiConnectionControls(ngStyleHiding: Boolean = false, connection
         OutlinedButton(onClick = { showApiManagement = true }, enabled = state.loaded && !unreadable && !busy,
             modifier = Modifier.fillMaxWidth().testTag("openai-api-management-open")) { Text("API管理（有効${state.apiKeys.count { it.enabled }} / 登録${state.apiKeys.size}件）") }
         Text("利用制限時は、API管理で登録した順に次の利用可能なAPIへ自動で切り替えます。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (moderation == AiProvider.BOTH) Text("端末内AIとOpenAIを併用します。どちらかが明確な候補と判定すると折りたたみます。判定元は理由に表示します。見逃しを減らせる一方、誤判定が増える場合があります。一方が未対応・利用制限中でも他方は継続します。引用部分は両方のAI判定から除外します。", color = MaterialTheme.colorScheme.onSurface)
+        if (moderation == AiProvider.BOTH) Text("端末内AIとOpenAIを併用します。どちらかが明確な候補と判定すると${if (ngStyleHiding) "非表示にします。" else "折りたたみます。判定元は理由に表示します。"}見逃しを減らせる一方、誤判定が増える場合があります。一方が未対応・利用制限中でも他方は継続します。引用部分は両方のAI判定から除外します。", color = MaterialTheme.colorScheme.onSurface)
         if (usesCloud) {
         Text("同文再投稿・本文内の反復は端末側でもコピペ候補として判定します。引用を含むレスや短い相づちはこの反復判定の対象外です。端末内AIとの併用時は会話の文脈も参考にします。", color = MaterialTheme.colorScheme.onSurface)
         OpenAiUsageControls(store)
@@ -111,7 +111,7 @@ internal fun OpenAiConnectionControls(ngStyleHiding: Boolean = false, connection
             Text(if (ngStyleHiding) "判定候補をNGと同様に非表示にする" else "判定候補を自動で折りたたむ", Modifier.weight(1f).padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurface)
             Switch(checked = autoHide, onCheckedChange = null, enabled = !busy)
         }
-        Text(if (ngStyleHiding) "OFFでは本文を隠しません。ONではNGと同様に一覧から非表示にします。NG表示切替で再表示し、NG抽出で確認できます。スレ主・自分のレスは対象外です。" else "OFFでは本文を隠しません。ONでも折りたたんだ本文は展開できます。スレ主・自分のレスは対象外です。",
+        Text(if (ngStyleHiding) "OFFでは本文を隠しません。ONではNGと同様に一覧から非表示にします。NG表示切替で再表示し、NG抽出で確認できます。スレッドの最初の投稿と自分のレスは対象外です。" else "OFFでは本文を隠しません。ONでも折りたたんだ本文は展開できます。スレッドの最初の投稿と自分のレスは対象外です。",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("荒らし判定に使用するOpenAIのModeration APIは現在無料ですが、利用制限があります。今後有料になる可能性があり、有料化の有無や時期は不明です。判定のために投稿本文を送信します。画像・動画は送信しません。",
             color = MaterialTheme.colorScheme.onSurfaceVariant)

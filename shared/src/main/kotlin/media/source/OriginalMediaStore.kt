@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.source
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.keepOpened
 import com.valoser.futacha.shared.util.awaitResult
 import coil3.disk.DiskCache
@@ -95,6 +96,10 @@ fun interface OriginalMediaDownloader {
     suspend fun retryAfter(retry: Int, failure: Throwable): Boolean = false
 }
 
+/**
+ * Every call throws a [CancellationException] only when its own caller was cancelled. What the source itself dropped
+ * (a clear, a close) is [OriginalMediaInvalidated].
+ */
 interface OriginalMediaSource {
     val cacheIdentity: String
     fun registerCacheImporter(importer: OriginalMediaCacheImporter): AutoCloseable? = null
@@ -120,6 +125,11 @@ data class OriginalMediaShutdownReport(
     val oldestAgeMillis: Long
 )
 
+/**
+ * The store's own files cannot be used: the cache does not open, or a download cannot be written to it (a full disk).
+ * The network was not at fault, so a consumer shows or saves the original without the cache. Told as a plain failure, no
+ * picture could be shown on a full disk.
+ */
 class OriginalMediaCacheUnavailable(cause: Throwable) : IOException("Original media cache is unavailable", cause)
 
 /**
@@ -128,6 +138,14 @@ class OriginalMediaCacheUnavailable(cause: Throwable) : IOException("Original me
  * on, and must not create a network client.
  */
 class OriginalMediaNotCached : IOException("Original media is not cached")
+
+/**
+ * The original asked for was dropped while it was fetched (the image cache was cleared, or the store closed). The caller
+ * was not cancelled, so this is a failure and never a [CancellationException]: told as a cancel, a save under way ended
+ * without a word, as if the person had stopped it, and a ZIP or a whole thread stopped at the first such file.
+ */
+class OriginalMediaInvalidated(cause: Throwable? = null) :
+    IOException("画像のキャッシュが消されたため、取得が途中で終わりました", cause)
 
 /**
  * One owner for original downloads and files. Consumers share an in-flight job and obtain
@@ -222,7 +240,22 @@ class OriginalMediaStore(
             return Lease(file, fileSystem, info, identity, fromCache, dispatcher, release, references)
         }
 
-        /** Opens the file for this one read; a parser should use [withReader]. */
+        /**
+         * The whole file, or null when it is empty or over [maxBytes]. One array of the exact size, filled in pieces
+         * through one open file, so its peak is the file's own size once. The one way to read a whole original:
+         * [readAt] refuses more than [MAX_READ_BYTES] at once (OriginalWholeReadArchitectureTest).
+         */
+        suspend fun readWhole(maxBytes: Int): ByteArray? {
+            if (info.sizeBytes !in 1..maxBytes.toLong()) return null
+            return withContext(dispatcher) {
+                check(!closed.value) { "Original media lease is closed" }
+                val whole = ByteArray(info.sizeBytes.toInt())
+                fileSystem.openReadOnly(file).use { handle -> fill(handle, 0L, whole) }
+                whole
+            }
+        }
+
+        /** Opens the file for this one read of a part, at most 2 MiB; a parser should use [withReader], a reader of the whole [readWhole]. */
         suspend fun readAt(offset: Long, length: Int): ByteArray = withContext(dispatcher) {
             check(!closed.value) { "Original media lease is closed" }
             fileSystem.openReadOnly(file).use { handle -> readFrom(handle, offset, length) }
@@ -258,14 +291,19 @@ class OriginalMediaStore(
             require(offset >= 0 && length in 0..MAX_READ_BYTES && offset <= Long.MAX_VALUE - length)
             if (offset >= info.sizeBytes || length == 0) return ByteArray(0)
             val result = ByteArray(minOf(length.toLong(), info.sizeBytes - offset).toInt())
+            fill(handle, offset, result)
+            return result
+        }
+
+        /** Fills [into] from [offset], looking for a cancel between pieces of at most [MAX_READ_BYTES]. */
+        private suspend fun fill(handle: FileHandle, offset: Long, into: ByteArray) {
             var count = 0
-            while (count < result.size) {
+            while (count < into.size) {
                 currentCoroutineContext().ensureActive()
-                val read = handle.read(offset + count, result, count, result.size - count)
+                val read = handle.read(offset + count, into, count, minOf(MAX_READ_BYTES, into.size - count))
                 if (read <= 0) throw IOException("Original media ended before its recorded size")
                 count += read
             }
-            return result
         }
 
         override fun close() {
@@ -318,7 +356,8 @@ class OriginalMediaStore(
                 created.job = scope.async(start = CoroutineStart.LAZY) { load(created) }
                 // A lazy job cancelled before its body starts never enters load's finally.
                 created.job.invokeOnCompletion { failure ->
-                    if (failure != null) created.progress.update { it.copy(failure = failure) }
+                    // Told to players that were not cancelled themselves: a dropped download is a failure to them.
+                    if (failure != null) created.progress.update { it.copy(failure = droppedOr(failure)) }
                     cleanupScope.launch {
                         mutex.withLock {
                             created.finished = true
@@ -340,7 +379,7 @@ class OriginalMediaStore(
         val references = LeaseReferences { cleanupScope.launch { release(entry, allowPlaybackLinger.value) } }
         // No suspending return after ownership transfer: cancellation must not discard the lease.
         return SharedOriginalMediaPlayback(entry.progress, dispatcher, completedLease = {
-            val asset = entry.job.await()
+            val asset = entry.job.awaitResult().getOrElse { throw droppedOr(it) }
             currentCoroutineContext().ensureActive()
             references.retain()
             Lease(asset.snapshot.data, asset.disk.fileSystem, asset.info, asset.identity, asset.fromCache,
@@ -365,10 +404,10 @@ class OriginalMediaStore(
     private suspend fun acquireOnce(request: OriginalMediaRequest): Lease? {
         val entry = join(request, playback = false)
         try {
-            val asset = entry.job.await()
+            val asset = entry.job.awaitResult().getOrElse { throw droppedOr(it) }
             currentCoroutineContext().ensureActive()
             mutex.withLock {
-                if (entry.retired || closed.value) throw CancellationException("Original media request invalidated")
+                if (entry.retired || closed.value) throw OriginalMediaInvalidated()
             }
             // Do not wrap this return in withContext: prompt cancellation on its return
             // could discard a newly created lease before the caller can close it.
@@ -376,8 +415,8 @@ class OriginalMediaStore(
                 cleanupScope.launch { release(entry) }
             })
         } catch (failure: Throwable) {
-            withContext(NonCancellable + dispatcher) { release(entry) }
-            if (failure is CancellationException && currentCoroutineContext().isActive && entry.superseded && !closed.value) {
+            cleanUpAfter(failure) { withContext(dispatcher) { release(entry) } }
+            if (failure is OriginalMediaInvalidated && currentCoroutineContext().isActive && entry.superseded && !closed.value) {
                 return null
             }
             throw failure
@@ -392,9 +431,22 @@ class OriginalMediaStore(
         var pendingOwned = false
         try {
             val disk = cache.await()
+            mutex.withLock { ensureCurrentLocked(entry) }
+            // Read with no lock, so one slow original does not hold up every other. A clear meanwhile is seen below, and what
+            // was opened is let go there. The cache's own files are first opened here (its journal is made): a full disk
+            // fails at this step.
+            val cached = localWrite { readCached(disk, entry) }
+            pending = (cached as? Cached.Found)?.asset
             pending = mutex.withLock {
                 ensureCurrentLocked(entry)
-                readCached(disk, entry)
+                // Broken files are removed under the lock, looked at again there: another request may have replaced them.
+                if (cached != Cached.Broken) pending else localWrite {
+                    when (val again = readCached(disk, entry)) {
+                        is Cached.Found -> again.asset
+                        Cached.Missing -> null
+                        Cached.Broken -> { disk.remove(pointerKey(entry.diskKey)); null }
+                    }
+                }
             }
             if (pending == null && !entry.request.allowNetwork && !downloader.mayHaveCached(entry.request)) {
                 throw OriginalMediaNotCached()
@@ -403,12 +455,12 @@ class OriginalMediaStore(
                 var retries = 0
                 while (pending == null) {
                     val revision = "asset-${Random.nextLong().toULong().toString(16)}-${Random.nextLong().toULong().toString(16)}"
-                    val editor = disk.openEditor(revision) ?: throw IOException("Cannot create original media cache entry")
+                    val editor = localWrite { disk.openEditor(revision) ?: throw IOException("Cannot create original media cache entry") }
                     var downloading = true
                     try {
                         var fromLegacyCache = false
-                        val rawSink = disk.fileSystem.sink(editor.data)
-                        val readHandle = try { disk.fileSystem.openOriginalMediaReadHandle(editor.data) }
+                        val rawSink = localWrite { disk.fileSystem.sink(editor.data) }
+                        val readHandle = try { localWrite { disk.fileSystem.openOriginalMediaReadHandle(editor.data) } }
                         catch (failure: Throwable) { rawSink.close(); throw failure }
                         entry.readHandle = readHandle
                         entry.progress.value = OriginalMediaReadState(
@@ -417,10 +469,12 @@ class OriginalMediaStore(
                         )
                         val streamingSink = object : Sink by rawSink {
                             override fun write(source: Buffer, byteCount: Long) {
-                                rawSink.write(source, byteCount)
-                                // Native Okio uses stdio buffering underneath Sink. Publish only
-                                // after fflush exposes bytes to the independently opened reader.
-                                rawSink.flush()
+                                localWrite {
+                                    rawSink.write(source, byteCount)
+                                    // Native Okio uses stdio buffering underneath Sink. Publish only
+                                    // after fflush exposes bytes to the independently opened reader.
+                                    rawSink.flush()
+                                }
                                 entry.progress.update { it.copy(availableBytes = it.availableBytes + byteCount) }
                             }
                         }
@@ -477,8 +531,13 @@ class OriginalMediaStore(
                         val discarded = !ownedRevision || cleanupIo("remove failed original media") { disk.remove(revision) }
                         // Keep the original failure and do not retry if its file could not be discarded.
                         if (!discarded || !downloading || failure is CancellationException || failure is OriginalMediaNotCached ||
+                            failure is OriginalMediaCacheUnavailable ||
                             entry.playbackRequested.value || retries >= 2 || !downloader.retryAfter(retries++, failure)
                         ) {
+                            // The body came whole and only its keeping failed: the store's files again, not the network.
+                            if (!downloading && failure is IOException && failure !is OriginalMediaCacheUnavailable) {
+                                throw OriginalMediaCacheUnavailable(failure)
+                            }
                             throw failure
                         }
                         mutex.withLock {
@@ -516,28 +575,46 @@ class OriginalMediaStore(
         }
     }
 
-    private fun readCached(disk: DiskCache, entry: Entry): Asset? {
+    private sealed interface Cached {
+        class Found(val asset: Asset) : Cached
+        data object Missing : Cached
+
+        /** The index names a file that is not the original it says. */
+        data object Broken : Cached
+    }
+
+    private fun readCached(disk: DiskCache, entry: Entry): Cached {
         val pointer = disk.openSnapshot(pointerKey(entry.diskKey))?.use { snapshot ->
             runCatching {
                 if ((disk.fileSystem.metadata(snapshot.data).size ?: Long.MAX_VALUE) > MAX_INDEX_BYTES) return@runCatching null
                 json.decodeFromString<Pointer>(disk.fileSystem.read(snapshot.data) { readUtf8() })
             }.getOrNull()
-        } ?: return null
-        if (entry.request.reloadToken != 0L && pointer.reloadToken != entry.request.reloadToken) return null
-        val snapshot = disk.openSnapshot(pointer.revision) ?: return null
+        } ?: return Cached.Missing
+        if (entry.request.reloadToken != 0L && pointer.reloadToken != entry.request.reloadToken) return Cached.Missing
+        val snapshot = disk.openSnapshot(pointer.revision) ?: return Cached.Missing
         val valid = runCatching {
             pointer.info.cacheable && pointer.info.sizeBytes > 0 &&
                 disk.fileSystem.metadata(snapshot.data).size == pointer.info.sizeBytes
         }.getOrDefault(false)
         if (!valid) {
             snapshot.close()
-            disk.remove(pointer.revision)
-            disk.remove(pointerKey(entry.diskKey))
-            return null
+            disk.remove(pointer.revision) // this revision's own name: no other original has it
+            return Cached.Broken
         }
-        return Asset(snapshot, disk, pointer.info, pointer.revision, fromCache = true)
+        return Cached.Found(Asset(snapshot, disk, pointer.info, pointer.revision, fromCache = true))
     }
 
+    /** [write] to the store's own files: its failure is the store's, never the network's. */
+    private inline fun <T> localWrite(write: () -> T): T =
+        try { write() } catch (failure: OriginalMediaCacheUnavailable) { throw failure } catch (failure: IOException) {
+            throw OriginalMediaCacheUnavailable(failure)
+        }
+
+    /** What a caller that was not cancelled is told of [failure], the end of a download this store may have stopped. */
+    private fun droppedOr(failure: Throwable): Throwable =
+        if (failure is CancellationException) OriginalMediaInvalidated(failure) else failure
+
+    /** Inside the download's own job only: a cancel there ends that job, and its waiters are told by [droppedOr]. */
     private fun ensureCurrentLocked(entry: Entry) {
         if (closed.value || entry.retired || entry.generation != generation || (entry.users == 0 && !entry.lingering)) {
             throw CancellationException("Original media request invalidated")

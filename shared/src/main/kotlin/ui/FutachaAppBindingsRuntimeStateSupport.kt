@@ -50,8 +50,10 @@ internal fun rememberFutachaBindingsRuntimeState(
     onWatchAlertSettingChangeRequested: ((Boolean) -> Unit)? = null,
     onUnregisteredBoard: (FutachaUnregisteredBoardRequest) -> Unit = {}
 ): FutachaBindingsRuntimeState {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val refreshHistoryEntries: suspend () -> Unit = {
         CrashReporter.log("history_refresh_started source=drawer")
+        var partly: HistoryRefresher.RefreshResult? = null
         try {
             run {
                 val completed = kotlinx.coroutines.withTimeoutOrNull(UI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
@@ -67,6 +69,7 @@ internal fun rememberFutachaBindingsRuntimeState(
                 if (completed == null) {
                     throw UiHistoryRefreshTimeoutException()
                 }
+                if (completed.leftAsTheyWere != null) partly = completed
             }
             CrashReporter.setKey("last_history_refresh_result", "success")
         } catch (error: CancellationException) {
@@ -82,15 +85,20 @@ internal fun rememberFutachaBindingsRuntimeState(
             )
             throw error
         }
+        // Told in place of 「履歴を更新しました」 by the screen that asked; not a failure to report.
+        partly?.let { throw HistoryRefreshPartlyFailedException(it) }
     }
+    val sharedNotices = com.valoser.futacha.shared.ui.board.LocalFutachaSharedSnackbar.current
     val preferenceMutations = buildFutachaPreferenceMutationCallbacks(
-        coroutineScope = coroutineScope,
+        coroutineScope = compositionLastingWork,
         inputs = FutachaPreferenceMutationInputs(
             setUpdateCheckEnabled = stateStore::setUpdateCheckEnabled,
             setBackgroundRefreshEnabled = stateStore::setBackgroundRefreshEnabled,
             setWatchAlertEnabled = { enabled ->
                 if (onWatchAlertSettingChangeRequested != null) {
+                    // Only asked here: the activity asks for the permission first, stores it and tells its failure itself.
                     onWatchAlertSettingChangeRequested(enabled)
+                    true
                 } else {
                     stateStore.setWatchAlertEnabled(enabled)
                 }
@@ -116,9 +124,11 @@ internal fun rememberFutachaBindingsRuntimeState(
             setCatalogFetchRows = stateStore::setCatalogFetchRows,
             setManualSaveLocation = stateStore::setManualSaveLocation,
             setPreferredFileManager = stateStore::setPreferredFileManager,
-            setThreadMenuEntries = stateStore::setThreadMenuEntries,
-            setCatalogNavEntries = stateStore::setCatalogNavEntries
-        )
+            // A failed write is logged by the store and answered false: the settings show the order stored again.
+            setThreadMenuEntries = { entries -> stateStore.setThreadMenuEntries(entries) },
+            setCatalogNavEntries = { entries -> stateStore.setCatalogNavEntries(entries) }
+        ),
+        onNotSaved = { sharedNotices?.tell(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE) }
     )
     val directoryPickerLauncher = rememberDirectoryPickerLauncher(
         onDirectorySelected = { pickedLocation ->
@@ -132,41 +142,56 @@ internal fun rememberFutachaBindingsRuntimeState(
     val importedHistoryRepository = remember(fileSystem) {
         buildImportedHistoryRepository(fileSystem)
     }
-    val clearHistoryEntries: suspend () -> Unit = {
-        clearHistory(
-            stateStore = stateStore,
-            autoSavedThreadRepository = effectiveAutoSavedThreadRepository,
-            importedHistoryRepository = importedHistoryRepository,
-            compatibilityStore = compatibilityStore,
-            onSkippedThreadsCleared = historyRefresher::clearSkippedThreads,
-            onAutoSavedThreadDeleteFailure = {
-                Logger.e(FUTACHA_APP_BINDINGS_TAG, "Failed to clear auto saved threads", it)
-            }
-        )
-    }
+    val historyLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val historyMutations = buildFutachaHistoryMutationCallbacks(
-        coroutineScope = coroutineScope,
+        work = historyLastingWork,
+        tellFailure = { message -> sharedNotices?.tell(message) },
         dismissHistoryEntry = { entry ->
-            dismissHistoryEntry(
-                stateStore = stateStore,
-                autoSavedThreadRepository = effectiveAutoSavedThreadRepository,
-                importedHistoryRepository = importedHistoryRepository,
-                compatibilityStore = compatibilityStore,
-                entry = entry,
-                onAutoSavedThreadDeleteFailure = {
-                    Logger.e(FUTACHA_APP_BINDINGS_TAG, "Failed to delete auto-saved thread ${entry.threadId}", it)
+            when (
+                val deleted = dismissHistoryEntry(
+                    stateStore = stateStore,
+                    autoSavedThreadRepository = effectiveAutoSavedThreadRepository,
+                    importedHistoryRepository = importedHistoryRepository,
+                    compatibilityStore = compatibilityStore,
+                    entry = entry,
+                )
+            ) {
+                HistoryDeletion.Done -> Unit
+                HistoryDeletion.NotWritten -> sharedNotices?.tell(HISTORY_DELETION_NOT_WRITTEN_MESSAGE)
+                is HistoryDeletion.SavedCopiesLeft -> {
+                    deleted.failures.forEach {
+                        Logger.e(FUTACHA_APP_BINDINGS_TAG, "Failed to delete auto-saved thread ${entry.threadId}", it)
+                    }
+                    sharedNotices?.tell(HISTORY_DELETION_COPIES_LEFT_MESSAGE)
                 }
-            )
+            }
         },
         updateHistoryEntry = stateStore::upsertHistoryEntry,
-        clearHistory = clearHistoryEntries
+        clearHistory = {
+            when (
+                val cleared = clearHistory(
+                    stateStore = stateStore,
+                    autoSavedThreadRepository = effectiveAutoSavedThreadRepository,
+                    importedHistoryRepository = importedHistoryRepository,
+                    compatibilityStore = compatibilityStore,
+                    onSkippedThreadsCleared = historyRefresher::clearSkippedThreads,
+                )
+            ) {
+                HistoryDeletion.Done -> sharedNotices?.tell(HISTORY_CLEARED_NOTICE)
+                HistoryDeletion.NotWritten -> sharedNotices?.tell(HISTORY_DELETION_NOT_WRITTEN_MESSAGE)
+                is HistoryDeletion.SavedCopiesLeft -> {
+                    cleared.failures.forEach { Logger.e(FUTACHA_APP_BINDINGS_TAG, "Failed to clear auto saved threads", it) }
+                    sharedNotices?.tell(HISTORY_DELETION_COPIES_LEFT_MESSAGE)
+                }
+            }
+        }
     )
-    val historyArchiveSourceRepositories = remember(
+    val historyArchiveSources = remember(
         effectiveAutoSavedThreadRepository,
         observedRuntimeState.activeSavedThreadsRepository,
         importedHistoryRepository
     ) {
-        futachaHistoryArchiveSources(
+        HistoryArchiveSources.of(
             effectiveAutoSavedThreadRepository,
             observedRuntimeState.activeSavedThreadsRepository,
             importedHistoryRepository
@@ -219,39 +244,50 @@ internal fun rememberFutachaBindingsRuntimeState(
                 exportAllFutachaHistoryArchive(
                     stateStore = stateStore,
                     fileSystem = fileSystem,
-                    sourceRepositories = historyArchiveSourceRepositories,
+                    sources = historyArchiveSources,
                     appVersion = observedRuntimeState.appVersion,
                     reportFailedCopies = true
                 )
             },
             onHistoryExportThenClear = {
-                exportAllFutachaHistoryArchiveThenClear(
-                    stateStore = stateStore,
-                    fileSystem = fileSystem,
-                    sourceRepositories = historyArchiveSourceRepositories,
-                    appVersion = observedRuntimeState.appVersion,
-                    clearHistory = { manifest ->
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                            val removed = stateStore.clearHistoryIf { isHistoryCoveredByArchive(it, manifest) }
-                                ?: return@withContext false
-                            dismissHistoryEntries(
-                                stateStore, effectiveAutoSavedThreadRepository, importedHistoryRepository,
-                                compatibilityStore, removed, removeFromState = false,
-                                onAutoSavedThreadDeleteFailure = {
-                                    Logger.e(FUTACHA_APP_BINDINGS_TAG, "Failed to clear archived threads", it)
+                // The export and the clear after it run on lasting work: leaving the screen never stops them half way.
+                historyLastingWork.async {
+                    exportAllFutachaHistoryArchiveThenClear(
+                        stateStore = stateStore,
+                        fileSystem = fileSystem,
+                        sources = historyArchiveSources,
+                        appVersion = observedRuntimeState.appVersion,
+                        clearHistory = { manifest ->
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                val removed = stateStore.clearHistoryIf { isHistoryCoveredByArchive(it, manifest) }
+                                    ?: return@withContext false
+                                when (
+                                    val cleared = dismissHistoryEntries(
+                                        stateStore, effectiveAutoSavedThreadRepository, importedHistoryRepository,
+                                        compatibilityStore, removed, removeFromState = false,
+                                    )
+                                ) {
+                                    // The rows were removed above (removeFromState = false): never "not written" here.
+                                    HistoryDeletion.Done, HistoryDeletion.NotWritten -> Unit
+                                    is HistoryDeletion.SavedCopiesLeft -> {
+                                        cleared.failures.forEach {
+                                            Logger.e(FUTACHA_APP_BINDINGS_TAG, "Failed to clear archived threads", it)
+                                        }
+                                        sharedNotices?.tell(HISTORY_DELETION_COPIES_LEFT_MESSAGE)
+                                    }
                                 }
-                            )
-                            historyRefresher.clearSkippedThreads()
-                            true
+                                historyRefresher.clearSkippedThreads()
+                                true
+                            }
                         }
-                    }
-                )
+                    )
+                }.await()
             },
             onHistoryExportSelected = { selectedEntries ->
                 exportSelectedFutachaHistoryArchive(
                     stateStore = stateStore,
                     fileSystem = fileSystem,
-                    sourceRepositories = historyArchiveSourceRepositories,
+                    sources = historyArchiveSources,
                     appVersion = observedRuntimeState.appVersion,
                     selectedEntries = selectedEntries,
                     reportFailedCopies = true

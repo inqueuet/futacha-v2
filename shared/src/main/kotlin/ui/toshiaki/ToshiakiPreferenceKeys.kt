@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.cutText
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,20 +87,26 @@ internal fun rememberCompatPostDeleteKey(
     return shared?.takeIf { it.isNotBlank() } ?: preferences.toshiakiStoredPostDeleteKey()
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun ClassicStore.saveCompatPostDeleteKey(
     stateStore: AppStateStore?,
     boardUrl: String,
     value: String
 ) {
     if (boardSiteOf(boardUrl) != BoardSite.FUTABA) return
-    val key = toshiakiPostDeleteKeyForStorage(value)
-    stateStore?.setLastUsedDeleteKey(key)
-    savePreference(TOSHIAKI_POST_DELETE_KEY_STORAGE_KEY, key)
+    // A key longer than the reference app's eight is not remembered (never cut): the remembered key stays.
+    val key = toshiakiStorableDeleteKey(value) ?: return
+    // Only the remembering failed: the post or the deletion goes on with the key typed. Neither copy's failure is thrown
+    // (this mode's own one was, and a deletion was then not sent at all), and one failing does not stop the other.
+    val _ = runSuspendCatchingPreservingCancellation { stateStore?.setLastUsedDeleteKey(key) }
+        .onFailure { failure -> Logger.e("CompatPost", "The delete key was not remembered for the other modes", failure) }
+    val _ = runSuspendCatchingPreservingCancellation { savePreference(TOSHIAKI_POST_DELETE_KEY_STORAGE_KEY, key) }
+        .onFailure { failure -> Logger.e("CompatPost", "The delete key was not remembered", failure) }
 }
 
-internal fun toshiakiPostDeleteKeyForStorage(value: String): String {
-    return value.trim().cutText(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH)
-}
+/** The post's delete key to remember, or null when it is longer than the reference app's eight: a key is never cut. */
+internal fun toshiakiStorableDeleteKey(value: String): String? =
+    value.trim().takeIf { it.length <= TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH }
 
 internal fun parseCompatPercent(value: String?, defaultPercent: Int = 20): Float =
     (value?.filter(Char::isDigit)?.toIntOrNull() ?: defaultPercent)

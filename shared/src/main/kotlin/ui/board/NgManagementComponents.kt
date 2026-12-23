@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import com.valoser.futacha.shared.util.BoundedSavedText
 import androidx.compose.foundation.BorderStroke
@@ -85,6 +90,30 @@ private fun SectionChip(
     }
 }
 
+/** The message the screen shows now, inside a sheet that covers it: an answer under the sheet was never seen. */
+@Composable
+internal fun SheetNotice(notices: androidx.compose.material3.SnackbarHostState?) {
+    val data = notices?.currentSnackbarData ?: return
+    Text(
+        text = data.visuals.message,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = androidx.compose.ui.Modifier.testTag("sheet-notice").semantics { liveRegion = LiveRegionMode.Polite }
+    )
+}
+
+/** The word being added from [field]: the field is emptied once [listed] holds it, unless something else was typed. */
+@Composable
+private fun rememberAskedWord(field: MutableState<String>, listed: List<String>): MutableState<String?> {
+    val asked = remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(asked.value, listed) {
+        val word = asked.value ?: return@LaunchedEffect
+        if (listed.none { it.equals(word, ignoreCase = true) }) return@LaunchedEffect
+        if (field.value.trim() == word) field.value = ""
+        asked.value = null
+    }
+    return asked
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NgManagementSheet(
@@ -97,6 +126,8 @@ internal fun NgManagementSheet(
     onRemoveHeader: (String) -> Unit,
     onRemoveWord: (String) -> Unit,
     onToggleFiltering: () -> Unit,
+    /** The screen's messages, shown in the sheet, which covers the screen's own; null when the caller shows them over it. */
+    notices: androidx.compose.material3.SnackbarHostState?,
     initialInput: String? = null,
     includeHeaderSection: Boolean = true,
     includeWordSection: Boolean = true
@@ -122,22 +153,22 @@ internal fun NgManagementSheet(
             section = allowedSections.first()
         }
     }
-    var input by rememberSaveable(section, stateSaver = BoundedSavedText) { mutableStateOf("") }
+    // One field for each list: what was typed stays when the other chip is pressed.
+    val headerInput = rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
+    val wordInput = rememberSaveable(stateSaver = BoundedSavedText) { mutableStateOf("") }
+    var input by (if (section == NgManagementSection.Header) headerInput else wordInput)
+    // A word added leaves its field once the list holds it: one that could not be stored stays, to be added again.
+    val headerAsked = rememberAskedWord(headerInput, ngHeaders)
+    val wordAsked = rememberAskedWord(wordInput, ngWords)
     // Saved with the input so a configuration change (rotation) re-runs this
     // effect without overwriting what the user typed.
     var appliedInputKey by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
-    LaunchedEffect(section, initialInput) {
-        val prefill = when (section) {
-            NgManagementSection.Header -> if (includeHeaderSection) {
-                initialInput?.takeIf { it.isNotBlank() } ?: ""
-            } else {
-                ""
-            }
-            NgManagementSection.Word -> ""
-        }
-        ngManagementPrefillToApply(appliedInputKey, section.name, initialInput, prefill)?.let { (key, text) ->
+    LaunchedEffect(initialInput) {
+        // Only the headers' field takes it, once for each text given.
+        val prefill = if (includeHeaderSection) initialInput?.takeIf { it.isNotBlank() }.orEmpty() else ""
+        ngManagementPrefillToApply(appliedInputKey, NgManagementSection.Header.name, initialInput, prefill)?.let { (key, text) ->
             appliedInputKey = key
-            input = text
+            headerInput.value = text
         }
     }
     val inputState = rememberStableTextInputState(
@@ -197,6 +228,7 @@ internal fun NgManagementSheet(
                 }
             }
 
+            SheetNotice(notices)
             if (allowedSections.size > 1) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     allowedSections.forEach { availableSection ->
@@ -225,10 +257,9 @@ internal fun NgManagementSheet(
                             val trimmed = input.trim()
                             if (trimmed.isEmpty()) return@IconButton
                             when (section) {
-                                NgManagementSection.Header -> onAddHeader(trimmed)
-                                NgManagementSection.Word -> onAddWord(trimmed)
+                                NgManagementSection.Header -> { headerAsked.value = trimmed; onAddHeader(trimmed) }
+                                NgManagementSection.Word -> { wordAsked.value = trimmed; onAddWord(trimmed) }
                             }
-                            input = ""
                         },
                         enabled = input.isNotBlank()
                     ) {
@@ -256,7 +287,7 @@ internal fun NgManagementSheet(
                         .defaultMinSize(minHeight = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(
+                    uniqueItems(
                         items = entries,
                         key = { entry -> "${section.name}:$entry" }
                     ) { entry ->

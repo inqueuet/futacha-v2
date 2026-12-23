@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.inTurn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,7 +11,8 @@ import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
 
 const val MANUAL_POST_MARKS_KEY = "compat.manualPostMarks"
 private val markJson = Json { ignoreUnknownKeys = true }
-private val markMutex = Mutex()
+// One read-change-write of the store at a time, on a queue: no lock is held over the disk (LockIoArchitectureTest).
+private val markMutex = com.valoser.futacha.shared.util.WorkQueue("manual-post-marks", maxRequests = 1024) // a burst of marks from several screens (one per post)
 private val markPostNoPattern = Regex("[0-9]{1,20}")
 
 @Serializable
@@ -36,12 +38,12 @@ suspend fun setManualPostMark(store: ClassicStore, url: String, postNo: String, 
     val mark = ManualPostMark(manualMarkThreadUrl(url), postNo)
     require(mark.postNo.matches(markPostNoPattern) && mark.threadUrl.length <= 240)
     store.isLoaded.first { it }
-    return markMutex.withLock {
+    return markMutex.inTurn {
         val previous = decodeManualPostMarks(store.preferences.first()[MANUAL_POST_MARKS_KEY]).filterNot { it == mark }
         val wanted = if (marked) listOf(mark) + previous else previous
         val next = wanted.take(MANUAL_POST_MARK_LIMIT).toMutableList()
         var encoded = markJson.encodeToString(next)
-        while (encoded.length > 18_000 && next.isNotEmpty()) { next.removeAt(next.lastIndex); encoded = markJson.encodeToString(next) }
+        while (encoded.length > 18_000 && next.isNotEmpty()) { next.removeLastOrNull(); encoded = markJson.encodeToString(next) }
         store.savePreference(MANUAL_POST_MARKS_KEY, encoded)
         wanted.size - next.size
     }

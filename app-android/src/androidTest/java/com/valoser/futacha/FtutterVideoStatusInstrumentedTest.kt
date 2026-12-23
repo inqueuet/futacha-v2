@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.net.Uri
@@ -112,6 +111,16 @@ class FtutterVideoStatusInstrumentedTest {
         }
         rule.onNodeWithTag("ftutter-viewer-loop").performClick()
         rule.waitUntil(5000) { rule.runOnIdle { player.javaClass.getMethod("getRepeatMode").invoke(player) == 1 } }
+        // The speaker button opens the volume; the player follows the slider and the mute, and 「消音」 off gives it back.
+        fun volume() = rule.runOnIdle { player.javaClass.getMethod("getVolume").invoke(player) as Float }
+        rule.onNodeWithTag("ftutter-viewer-sound").assertDoesNotExist()
+        rule.onNodeWithTag("ftutter-viewer-sound-toggle").performClick()
+        rule.onNodeWithTag("ftutter-viewer-volume").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0.4f) }
+        rule.waitUntil(5000) { kotlin.math.abs(volume() - 0.4f) < 0.01f }
+        rule.onNodeWithTag("ftutter-viewer-mute").performClick()
+        rule.waitUntil(5000) { volume() == 0f }
+        rule.onNodeWithTag("ftutter-viewer-mute").performClick()
+        rule.waitUntil(5000) { kotlin.math.abs(volume() - 0.4f) < 0.01f }
         assertTrue(opened.isEmpty())
     }
 
@@ -125,9 +134,10 @@ class FtutterVideoStatusInstrumentedTest {
                     FtutterViewerScreen(media = listOf(ClassicPostSnapshot(position = 0, postNo = "60", timestamp = "",
                         messageHtml = "video", imageUrl = url.value)), initialIndex = 0,
                         settings = FtutterMediaSettings(showStrip = false, videoAutoPlay = false, videoLoop = false), privacyAlpha = 1f,
-                        tools = FtutterMediaSaveTools("test", {}, {}, { _, _ -> FtutterBatchSaveResult(0, 0) }, false), posts = emptyList(),
+                        tools = FtutterMediaSaveTools("test", {}, {}, { _, _, _ -> FtutterBatchSaveResult(0, emptyList()) }, false), posts = emptyList(),
+                        hiddenPosts = FtutterHiddenIds(emptySet(), emptySet()), design = FtutterDesignSettings(),
                         conversationOf = { emptyList() }, onToggleStrip = {}, onSearch = {},
-                        onOpenBrowser = { opened += it }, onBackToPost = {}, onClose = {})
+                        onOpenBrowser = { opened += it }, onBackToPost = {}, onClose = {}, onSaveNotice = {})
                 }
             }
         }

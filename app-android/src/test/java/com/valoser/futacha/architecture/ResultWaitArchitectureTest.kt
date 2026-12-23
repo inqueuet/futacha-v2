@@ -124,7 +124,9 @@ class ResultWaitArchitectureTest {
             state.filter { name ->
                 // Taken whole: to the end of the statement, or through a scope function (`pending.also { pending = null }`,
                 // `pending?.let { ... }`, `pending!!`), which the manual save once could have been written as unseen.
-                Regex("""\bval\s+\w+\s*(?::[^=\n]+)?=\s*$name\s*(?:\[[^\]]*\]\s*)?(?:\?:|\n|;|\)|!!|\??\.(?:also|let|run|apply|takeIf|takeUnless)\b)""").containsMatchIn(region)
+                Regex("""\bval\s+\w+\s*(?::[^=\n]+)?=\s*$name\s*(?:\[[^\]]*\]\s*)?(?:\?:|\n|;|\)|!!|\??\.(?:also|let|run|apply|takeIf|takeUnless)\b)""").containsMatchIn(region) ||
+                    // Used at once with no local of its own: `pending.also { pending = null }?.invoke(picked)`, `pending?.invoke(picked)`.
+                    Regex("""(?<![\w.])$name\s*(?:\[[^\]]*\]\s*)?(?:!!\s*)?\??\.(?:also|let|run|apply|invoke)\b""").containsMatchIn(region)
             }.map { "${source.name}:$it" }
         }.distinct().toList()
     }
@@ -135,7 +137,7 @@ class ResultWaitArchitectureTest {
     @Test
     fun noResultCallbackReadsStateKeptOnlyInRemember() {
         val wrappers = wrappers()
-        assertTrue("the wrappers are found: $wrappers", "rememberFutaberPhotoPicker" in wrappers)
+        assertTrue("the wrappers are found: $wrappers", "rememberFutaberPostPhotoPicker" in wrappers)
         assertTrue("a wrapper with a local helper is found: $wrappers", "rememberDirectoryPickerLauncher" in wrappers)
         val callees = callees(wrappers)
         val found = sources.filter { it.name != "ExperienceProfileActivityResultLauncher.kt" }.flatMap { reads(it, callees) }
@@ -169,6 +171,13 @@ class ResultWaitArchitectureTest {
                 val request = pending?.let { it }
             }
         """))
+        // Used at once, with no local of its own.
+        for (use in listOf("pending.also { pending = null }?.invoke(uri)", "pending?.invoke(uri)", "pending?.let { it(uri) }", "pending!!.invoke(uri)")) {
+            assertEquals(use, listOf("X.kt:pending"), check("""
+                var pending by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+                val launcher = rememberExperienceProfileActivityResultLauncher(OpenDocument()) { uri, _ -> $use }
+            """))
+        }
         // An array slot set as the picker opens.
         assertEquals(listOf("X.kt:asked"), check("""
             val asked = androidx.compose.runtime.remember { arrayOfNulls<Change>(1) }
@@ -270,9 +279,34 @@ class ResultWaitArchitectureTest {
     fun theWaitedResultsOutliveTheActivityThatAskedForThem() {
         val main = sources.single { it.name == "MainActivity.kt" }.text
         val destroy = main.substring(main.indexOf("override fun onDestroy()")).let { it.substring(0, closing(it, it.indexOf('{'))) }
-        assertTrue("dropped only when finishing", Regex("""if\s*\(\s*isFinishing\s*\)\s*com\.valoser\.futacha\.shared\.util\.forgetActivityResultsAwaited\(\)""").containsMatchIn(destroy))
+        assertTrue("dropped only when finishing", Regex("""if\s*\(\s*isFinishing\s*(&&\s*!\w+\s*)?\)\s*com\.valoser\.futacha\.shared\.util\.forgetActivityResultsAwaited\(\)""").containsMatchIn(destroy))
         assertTrue("nothing else is dropped at destroy", !Regex("""noteActivityResultReturned""").containsMatchIn(destroy))
         assertTrue("saved", "outState.putIntArray(KEY_AWAITED_RESULT_CODES" in main)
         assertTrue("restored", "savedInstanceState?.getIntArray(KEY_AWAITED_RESULT_CODES)" in main)
     }
+
+    /**
+     * A purpose that no longer names a request (the process ended while the other app showed) is told: the font, the
+     * wallpaper and the model picked then were dropped with nothing said, and the person picked again and again.
+     */
+    @Test fun aPickWhoseRequestIsGoneIsTold() {
+        val decoders = sources.sumOf { purposeDecode.findAll(it.text).count() }
+        assertTrue("found only $decoders reads of a pick's request", decoders >= 3)
+        assertEquals(emptyList<String>(), sources.flatMap { source -> untold(source.text).map { "${source.name}: $it" } })
+        assertEquals(listOf("decodeFont"), untold("val change = decodeFont(purpose) ?: return@picker\napply(change)"))
+        assertEquals(listOf("decodeFont"), untold("val change = decodeFont(purpose)\nif (change == null) { return@picker }\napply(change)"))
+        assertEquals(emptyList<String>(), untold("val change = decodeFont(purpose)\nif (change == null) {\n tell(POST_FORM_PICK_LOST)\n return@picker\n}"))
+        assertEquals(emptyList<String>(), untold("val request = decodeModel(purpose, store)\nif (request == null && uri != null) error(POST_FORM_PICK_LOST)"))
+    }
+
+    private val purposeDecode = Regex("""\bval\s+(\w+)\s*=\s*(decode\w+)\(\s*purpose\b[^()]*\)""")
+
+    /** The reads of a pick's request whose "gone" is not told. */
+    private fun untold(code: String): List<String> = purposeDecode.findAll(code).filterNot { read ->
+        val gone = Regex("""^\s*if\s*\(\s*${read.groupValues[1]}\s*==\s*null\b[^\n{]*(\{?)""").find(code.substring(read.range.last + 1))
+        gone != null && if (gone.groupValues[1].isEmpty()) "PICK_LOST" in gone.value else {
+            val open = read.range.last + 1 + gone.range.last
+            "PICK_LOST" in code.substring(open, closing(code, open))
+        }
+    }.map { it.groupValues[2] }.toList()
 }

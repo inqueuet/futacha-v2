@@ -32,14 +32,14 @@ class AppLockRecoverySmallScreenTest {
     @Test fun theSetButtonCanBeReachedOnAShortScreen() {
         val store = AppStateStore(FakePlatformStateStorage())
         val credential = AlwaysYes()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(
                 LocalAppLockStateStore provides store,
                 LocalAppLockDeviceCredentialFactory provides { _ -> credential },
             ) {
                 FutachaAppLockScreen(passwordHash = APP_LOCK_DEVICE_CREDENTIAL_MARKER, onUnlocked = {})
             }
-        }
+        }}
         compose.waitUntil(5_000) { credential.asked == 1 }
         compose.waitForIdle()
 

@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.isSuccess
@@ -116,7 +121,7 @@ internal fun ftutterOpenUrlBoard(url: String, existing: List<BoardSummary>): Str
 }
 
 // Built once, not for each page (A21).
-private val FTUTTER_BOARD_TITLE = Regex("""id\p{IsWhite_Space}*=\p{IsWhite_Space}*["']?tit["']?[^>]*>(.*?)<""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+private val FTUTTER_BOARD_TITLE = Regex("""id[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?tit["']?[^>]*>(.*?)<""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 private val FTUTTER_BOARD_TITLE_TAG = Regex("<[^>]*>")
 
 /** 原作の板名の取り方：`#tit` の中身から「＠ふたば」を除き、「二次元裏」にはホストの先頭を添える。 */
@@ -188,10 +193,19 @@ internal fun ftutterBoardSection(board: BoardSummary): String =
     if (com.valoser.futacha.shared.site.boardSiteOf(board.url) == com.valoser.futacha.shared.site.BoardSite.AIMOGE) {
         FTUTTER_AIMOGE_SECTION
     } else {
-        "2chan.net"
+        FTUTTER_FUTABA_SECTION
     }
 
+internal const val FTUTTER_FUTABA_SECTION = "2chan.net"
 internal const val FTUTTER_AIMOGE_SECTION = "nijiurachan.net"
+internal const val FTUTTER_FAVORITES_SECTION = "お気に入り"
+
+/**
+ * The section of the board list [board] is shown in. The list and its moves (上へ, 下へ, 一番上へ, 一番下へ) both take it
+ * from here: the moves knew only the favourites, so one press swapped a board with one of another section, unseen.
+ */
+internal fun ftutterListSection(board: BoardSummary): String =
+    if (board.pinned) FTUTTER_FAVORITES_SECTION else ftutterBoardSection(board)
 
 /** 区切りの帯（原作の DividerCard：「お気に入り」「2chan.net」）。 */
 @Composable
@@ -229,9 +243,10 @@ internal fun FtutterBoardListScreen(
     var menuFor by remember { mutableStateOf<BoardSummary?>(null) }
     var confirmDelete by remember { mutableStateOf<BoardSummary?>(null) }
     var confirmMove by remember { mutableStateOf<Pair<BoardSummary, Boolean>?>(null) }
-    val favorites = boards.filter { it.pinned }
-    val others = boards.filterNot { it.pinned || ftutterBoardSection(it) == FTUTTER_AIMOGE_SECTION }
-    val aimogeOthers = boards.filter { !it.pinned && ftutterBoardSection(it) == FTUTTER_AIMOGE_SECTION }
+    val bySection = boards.groupBy(::ftutterListSection)
+    val favorites = bySection[FTUTTER_FAVORITES_SECTION].orEmpty()
+    val others = bySection[FTUTTER_FUTABA_SECTION].orEmpty()
+    val aimogeOthers = bySection[FTUTTER_AIMOGE_SECTION].orEmpty()
     val showUrl = boards.size > 1
 
     Column(Modifier.fillMaxSize().testTag("ftutter-boards")) {
@@ -243,16 +258,16 @@ internal fun FtutterBoardListScreen(
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("ftutter-board-list"),
             verticalArrangement = if (boardsFromBottom) androidx.compose.foundation.layout.Arrangement.Bottom else androidx.compose.foundation.layout.Arrangement.Top) {
             item(key = "favorites-header") { FtutterDividerCard("お気に入り") }
-            items(favorites, key = { "fav-" + it.id }) { board ->
+            uniqueItems(favorites, key = { "fav-" + it.id }) { board ->
                 FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up })
             }
             item(key = "others-header") { FtutterDividerCard("2chan.net") }
-            items(others, key = { "other-" + it.id }) { board ->
+            uniqueItems(others, key = { "other-" + it.id }) { board ->
                 FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up })
             }
             if (aimogeOthers.isNotEmpty()) {
                 item(key = "aimoge-header") { FtutterDividerCard(FTUTTER_AIMOGE_SECTION) }
-                items(aimogeOthers, key = { "aimoge-" + it.id }) { board ->
+                uniqueItems(aimogeOthers, key = { "aimoge-" + it.id }) { board ->
                     FtutterBoardRow(board, showUrl, onOpenBoard, onEditBoards, { menuFor = it }, { b, up -> confirmMove = b to up })
                 }
             }
@@ -314,7 +329,7 @@ internal fun FtutterBoardListScreen(
             onDismissRequest = { menuFor = null },
             modifier = Modifier.testTag("ftutter-board-menu"),
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("ブラウザで開く", color = colors.text, fontSize = 17.sp, modifier = Modifier.fillMaxWidth()
                         .clickable { menuFor = null; onOpenUrl(ftutterBoardBaseUrl(board.url) + "futaba.htm") }
                         .padding(vertical = 14.dp).testTag("ftutter-board-open-browser"))
@@ -355,14 +370,14 @@ internal fun FtutterBoardListScreen(
     }
 }
 
-/** 1つ上・下へ（原作の swap）。お気に入りとその他の区分の中で入れ替える。 */
+/** 1つ上・下へ（原作の swap）。一覧に出ている区分（[ftutterListSection]）の中で入れ替える。 */
 internal fun ftutterMoveBoard(boards: List<BoardSummary>, id: String, up: Boolean): List<BoardSummary> {
     val index = boards.indexOfFirst { it.id == id }
     if (index < 0) return boards
-    val pinned = boards[index].pinned
+    val section = ftutterListSection(boards[index])
     val step = if (up) -1 else 1
     var target = index + step
-    while (target in boards.indices && boards[target].pinned != pinned) target += step
+    while (target in boards.indices && ftutterListSection(boards[target]) != section) target += step
     if (target !in boards.indices) return boards
     return boards.toMutableList().apply { add(target, removeAt(index)) }
 }
@@ -371,7 +386,7 @@ internal fun ftutterMoveBoard(boards: List<BoardSummary>, id: String, up: Boolea
 internal fun ftutterMoveBoardToEnd(boards: List<BoardSummary>, id: String, toTop: Boolean): List<BoardSummary> {
     val board = boards.firstOrNull { it.id == id } ?: return boards
     val rest = boards.filterNot { it.id == id }.toMutableList()
-    val group = rest.withIndex().filter { it.value.pinned == board.pinned }.map { it.index }
+    val group = rest.withIndex().filter { ftutterListSection(it.value) == ftutterListSection(board) }.map { it.index }
     val insertAt = when {
         group.isEmpty() -> if (toTop) 0 else rest.size
         toTop -> group.first()
@@ -470,7 +485,7 @@ internal fun FtutterAddBoardDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("板追加") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 TextField(
                     value = input,
                     onValueChange = { input = it; error = null },
@@ -507,7 +522,7 @@ internal fun FtutterAddBoardDialog(
                                 error = "この環境では板一覧を取得できません"
                             } else {
                                 busy = true
-                                scope.launch {
+                                scope.launchAlwaysCleaning(cleanUp = { busy = false }) {
                                     val result = bulk()
                                     busy = false
                                     result.onSuccess { onNotice("追加しました"); onDismiss() }
@@ -521,13 +536,13 @@ internal fun FtutterAddBoardDialog(
                                 return@TextButton
                             }
                             busy = true
-                            scope.launch {
+                            scope.launchAlwaysCleaning(cleanUp = { busy = false }) {
                                 val name = fetchFtutterBoardName(httpClient, kind.url)
                                 busy = false
                                 // 原作は板のページを読めない時（存在しない板など）は何も足さずに閉じる（H10）。
                                 if (name == null) {
                                     onDismiss()
-                                    return@launch
+                                    return@launchAlwaysCleaning
                                 }
                                 onAdd(
                                     com.valoser.futacha.shared.ui.board.boards.createCustomBoardSummary(

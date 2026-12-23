@@ -25,7 +25,7 @@ class CancellationCatchArchitectureTest {
     private val coroutineCalls = setOf(
         "withContext", "delay", "await", "awaitAll", "joinAll", "withTimeout", "withTimeoutOrNull", "withLock", "receive",
         "suspendCancellableCoroutine", "suspendCoroutine", "awaitCancellation", "coroutineScope", "supervisorScope",
-        "runInterruptible", "cancelAndJoin", "outsideCall", "outsideWork",
+        "runInterruptible", "cancelAndJoin", "outsideCall", "outsideWork", "outsideRead",
     )
 
     /**

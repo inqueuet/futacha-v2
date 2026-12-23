@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -11,9 +12,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 /** Phase 14 stage 4 (11-S7): one lock per key, and no key left behind once its users are gone. */
 class KeyedMutexTest {
+    @get:Rule val never = NeverCalled()
+
     @Test fun oneKeyRunsOneAtATimeAndOtherKeysDoNotWait() = runBlocking {
         val locks = KeyedMutex<String>()
         val inside = AtomicInteger(); var most = 0
@@ -60,7 +64,7 @@ class KeyedMutexTest {
         val held = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
         val holder = launch { locks.withLock("a") { held.complete(Unit); release.await() } }
         held.await()
-        val waiter = launch { locks.withLock("a") { error("never runs") } }
+        val waiter = launch { locks.withLock("a") { never("never runs") } }
         yield()
         waiter.cancelAndJoin()
         release.complete(Unit); holder.join()

@@ -7,6 +7,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.window.DialogProperties
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary
@@ -29,7 +30,7 @@ internal fun FutachaMhtSaveRun(
     val controller = rememberFutaberMhtSaveController(library, request, startWith = fullImages)
     val share = rememberCompatShareLauncher()
     val current = controller.step
-    // While the file is being written, leaving the dialog (the button or Back) stops the save: the file being written is
+    // While the file is being written, leaving the dialog (the button or Back, not a touch beside it) stops the save: the file being written is
     // removed, and a file saved before for the same thread stays as it was.
     val cancelSave: () -> Unit = {
         controller.cancel()
@@ -44,7 +45,9 @@ internal fun FutachaMhtSaveRun(
                 Text(if (running != null && running.total > 0) "保存しています… ${running.done}/${running.total}" else "保存しています…")
             },
             confirmButton = { CircularProgressIndicator() },
-            dismissButton = { TextButton(onClick = cancelSave, modifier = Modifier.testTag("futacha-mht-cancel")) { Text("キャンセル") } }
+            dismissButton = { TextButton(onClick = cancelSave, modifier = Modifier.testTag("futacha-mht-cancel")) { Text("キャンセル") } },
+            // A stray touch beside the window does not stop the save.
+            properties = DialogProperties(dismissOnClickOutside = false)
         ) }
         is MhtSaveStep.Done -> FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = onDismiss,

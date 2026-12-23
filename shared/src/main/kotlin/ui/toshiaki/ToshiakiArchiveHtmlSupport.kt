@@ -1,14 +1,16 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_WORD
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 
 private val archiveMetaTagRegex = Regex("""(?ius)<meta(?![A-Za-z0-9_])[^>]{0,4096}>""")
-private val archiveAttributeRegex = Regex("""([\p{IsAlphabetic}\p{M}\p{Nd}\p{Pc}\p{IsJoin_Control}-]+)\p{IsWhite_Space}*=\p{IsWhite_Space}*(?:"([^"]*)"|'([^']*)'|([^\p{IsWhite_Space}>]+))""")
-private val archiveRefreshUrlRegex = Regex("""(?ius)^\p{IsWhite_Space}*(\p{Nd}+)(?:\.\p{Nd}+)?\p{IsWhite_Space}*;\p{IsWhite_Space}*url\p{IsWhite_Space}*=\p{IsWhite_Space}*(.+?)\p{IsWhite_Space}*$""")
+private val archiveAttributeRegex = Regex("""([${REGEX_WORD}-]+)[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(?:"([^"]*)"|'([^']*)'|([^${REGEX_SPACE}>]+))""")
+private val archiveRefreshUrlRegex = Regex("""(?ius)^[${REGEX_SPACE}]*(\p{Nd}+)(?:\.\p{Nd}+)?[${REGEX_SPACE}]*;[${REGEX_SPACE}]*url[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(.+?)[${REGEX_SPACE}]*$""")
 
 /** A refresh after longer than this is a periodic reload of the page, not a redirect. */
 private const val ARCHIVE_REDIRECT_MAX_DELAY_SECONDS = 10
-private val forestDataStartRegex = Regex("""\${'$'}data\p{IsWhite_Space}*=\p{IsWhite_Space}*`""")
+private val forestDataStartRegex = Regex("""\${'$'}data[${REGEX_SPACE}]*=[${REGEX_SPACE}]*`""")
 
 /** Only a meta refresh is a redirect; links and JavaScript can also contain url=. */
 internal fun extractArchiveMetaRefresh(html: String): String? {

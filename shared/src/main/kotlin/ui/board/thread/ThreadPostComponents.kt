@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
@@ -216,7 +217,7 @@ internal fun ThreadPostCard(
                 ImageRequest.Builder(platformContext)
                     .data(displayUrl)
                     .crossfade(false)
-                    .size(thumbnailTargetWidthPx, thumbnailTargetHeightPx)
+                    .size(thumbnailTargetWidthPx, thumbnailTargetHeightPx).scale(coil3.size.Scale.FIT)
                     // Futaba thumbnails are at most 250px: enlarging them while
                     // decoding adds no detail and uses ~12x the memory cache.
                     .precision(Precision.INEXACT)
@@ -246,9 +247,7 @@ internal fun ThreadPostCard(
                     boxWidthPx = if (windowWidthPx > 0) minOf(thumbnailTargetWidthPx, windowWidthPx)
                         else thumbnailTargetWidthPx,
                     boxHeightPx = thumbnailTargetHeightPx,
-                    originalSizeBytes = post.imageFileSizeBytes,
-                    isUnmeteredConnection = highQualityMode == HighQualityThumbnailMode.UNMETERED &&
-                        com.valoser.futacha.shared.util.isCompatWifiConnected(platformContext)
+                    originalSizeBytes = post.imageFileSizeBytes
                 )
             }
             val quality = rememberThreadHighQualityThumbnail(
@@ -360,7 +359,7 @@ internal fun ThreadPostCard(
             if (features != null) {
                 val method = features.value("thread", "threadUpsThumbMethod") ?: com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_DEFAULT_APU_SMALL_THUMB_METHOD
                 val wifi = !com.valoser.futacha.shared.ui.toshiaki.toshiakiApuSmallThumbEnabled(method, false) &&
-                    com.valoser.futacha.shared.ui.toshiaki.toshiakiApuSmallThumbEnabled(method, true) && com.valoser.futacha.shared.util.isCompatWifiConnected(platformContext)
+                    com.valoser.futacha.shared.ui.toshiaki.toshiakiApuSmallThumbEnabled(method, true) && rememberUnmeteredNetwork()
                 // Start from the cached result so a post scrolled back into view
                 // keeps its height instead of growing a frame later.
                 val cachedUrls = remember(post.messageHtml, post.imageUrl, post.thumbnailUrl, method, wifi) {
@@ -891,38 +890,29 @@ private fun ThreadPostCompactMetadata(
     }
 }
 
-private val threadInlineMediaCache = LinkedHashMap<String, List<String>>()
+private val threadInlineMediaCache = com.valoser.futacha.shared.util.SizedLru<String, List<String>>(
+    maxEntries = 512, maxBytes = 2L * 1024 * 1024
+) { html, urls -> (html.length.toLong() + urls.sumOf { it.length }) * 2 }
 private val threadInlineMediaMutex = kotlinx.coroutines.sync.Mutex()
-private var threadInlineMediaBytes = 0
 
 /** Non-blocking cache lookup for composition; null when not yet extracted. */
 private fun peekThreadInlineMediaUrls(html: String, method: String, wifi: Boolean): List<String>? {
     if (!com.valoser.futacha.shared.ui.toshiaki.toshiakiApuSmallThumbEnabled(method, wifi)) return emptyList()
     if (!threadInlineMediaMutex.tryLock()) return null
-    return try { threadInlineMediaCache[html] } finally { threadInlineMediaMutex.unlock() }
+    return try { threadInlineMediaCache.get(html) } finally { threadInlineMediaMutex.unlock() }
 }
 
 private suspend fun cachedThreadInlineMediaUrls(html: String, method: String, wifi: Boolean): List<String> {
     if (!com.valoser.futacha.shared.ui.toshiaki.toshiakiApuSmallThumbEnabled(method, wifi)) return emptyList()
     threadInlineMediaMutex.lock()
     try {
-        threadInlineMediaCache.remove(html)?.let {
-            threadInlineMediaCache[html] = it
-            return it
-        }
+        threadInlineMediaCache.get(html)?.let { return it }
     } finally { threadInlineMediaMutex.unlock() }
     val urls = com.valoser.futacha.shared.ui.toshiaki.toshiakiInlineApuSmallMediaUrls(html)
     threadInlineMediaMutex.lock()
     try {
-        if (html !in threadInlineMediaCache) {
-            threadInlineMediaCache[html] = urls
-            threadInlineMediaBytes += (html.length + urls.sumOf { it.length }) * 2
-            while (threadInlineMediaCache.size > 512 || threadInlineMediaBytes > 2 * 1024 * 1024) {
-                val oldest = threadInlineMediaCache.entries.first()
-                threadInlineMediaBytes -= (oldest.key.length + oldest.value.sumOf { it.length }) * 2
-                threadInlineMediaCache.remove(oldest.key)
-            }
-        }
+        // One too large to keep is worked out again when asked; it pushes nothing out.
+        val _ = threadInlineMediaCache.put(html, urls)
     } finally { threadInlineMediaMutex.unlock() }
     return urls
 }

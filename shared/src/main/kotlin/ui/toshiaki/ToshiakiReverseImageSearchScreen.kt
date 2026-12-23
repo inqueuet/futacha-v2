@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.cookie.WebViewCookieOut
 import com.valoser.futacha.shared.network.cookie.WebViewSetCookie
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -64,7 +65,7 @@ internal data class ToshiakiBrowserState(
 )
 
 private val toshiakiReverseSearchAbsoluteHttpUrl = Regex(
-    "^https?://[^/?#\\p{IsWhite_Space}]+(?:[/?#]|$)",
+    "^https?://[^/?#${REGEX_SPACE}]+(?:[/?#]|$)",
     RegexOption.IGNORE_CASE
 )
 

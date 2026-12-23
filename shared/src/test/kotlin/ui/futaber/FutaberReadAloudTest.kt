@@ -16,7 +16,7 @@ class FutaberReadAloudTest {
     @Test fun aScrollThatNeverFinishesDoesNotStallTheReading() = runBlocking {
         val engine = FakeEngine()
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, 0) { kotlinx.coroutines.awaitCancellation() }
+        reader.startShown(posts, 0) { kotlinx.coroutines.awaitCancellation() }
         withTimeout(15_000) { reader.awaitIdle() }
         assertEquals(listOf("一番目", "三番目", "五番目"), engine.spoken)
     }
@@ -26,7 +26,7 @@ class FutaberReadAloudTest {
         val initial = listOf(post("1", "削除済み", deleted = true))
         var polls = 0
         val reader = FutaberReadAloud(this, { engine }, livePollMillis = 1)
-        reader.start(initial, 0, loadNewPosts = {
+        reader.startShown(initial, 0, loadNewPosts = {
             if (++polls == 1) initial + post("2", "新着本文") else null
         }) {}
         reader.awaitIdle()
@@ -42,7 +42,7 @@ class FutaberReadAloudTest {
         val messages = mutableListOf<String?>()
         lateinit var reader: FutaberReadAloud
         reader = FutaberReadAloud(this, { engine }, livePollMillis = 1)
-        reader.start(posts, 0, loadNewPosts = {
+        reader.startShown(posts, 0, loadNewPosts = {
             polls++
             when (polls) {
                 1 -> throw IllegalStateException("no connection")
@@ -62,7 +62,7 @@ class FutaberReadAloudTest {
         val engine = FakeEngine()
         var polls = 0
         val reader = FutaberReadAloud(this, { engine }, livePollMillis = 1)
-        reader.start(posts, 0, loadNewPosts = {
+        reader.startShown(posts, 0, loadNewPosts = {
             polls++
             if (polls <= 2) posts + listOf(post("6", "六番目"), post("6", "六番目")) else null
         }) {}
@@ -77,7 +77,7 @@ class FutaberReadAloudTest {
         val engine = FakeEngine()
         val entered = CompletableDeferred<Unit>()
         val reader = FutaberReadAloud(this, { engine }, livePollMillis = 1)
-        reader.start(posts, 0, loadNewPosts = { entered.complete(Unit); kotlinx.coroutines.awaitCancellation() }) {}
+        reader.startShown(posts, 0, loadNewPosts = { entered.complete(Unit); kotlinx.coroutines.awaitCancellation() }) {}
         entered.await()
         reader.stop()
         reader.awaitIdle()
@@ -93,7 +93,7 @@ class FutaberReadAloudTest {
         val start = listOf(FutaberRow(0, post("1", "一番目")), FutaberRow(1, post("3", "三番目")))
         var shown = start
         val scrolled = mutableListOf<Int>()
-        futaberStartReadAloudFollowing(reader, start, 0, { shown }) { scrolled += it }
+        futaberStartReadAloudFollowing(reader, start, 0, { shown }, shownNow = { no -> shown.firstOrNull { it.post.id == no }?.post }) { scrolled += it }
         awaitCondition { engine.spoken.isNotEmpty() }
         // A search or NG changed the list: post 3 is now the first row.
         shown = listOf(FutaberRow(1, post("3", "三番目")), FutaberRow(0, post("1", "一番目")))
@@ -101,6 +101,55 @@ class FutaberReadAloudTest {
         reader.awaitIdle()
         assertEquals(listOf("一番目", "三番目"), engine.spoken)
         assertEquals(0, scrolled.last(), "Post 3 is scrolled to where it is now")
+    }
+
+    /** Every post given or loaded stays shown; the row is told as its place among the posts of the start. */
+    private fun FutaberReadAloud.startShown(
+        posts: List<Post>, firstVisibleRow: Int, loadNewPosts: (suspend () -> List<Post>?)? = null, scrollToRow: suspend (Int) -> Unit
+    ) {
+        val shown = LinkedHashMap(posts.associateBy { it.id })
+        val loading: (suspend () -> List<Post>?)? = loadNewPosts?.let { load -> { load()?.onEach { shown[it.id] = it } } }
+        start(posts, firstVisibleRow, shownNow = { shown[it] }, loadNewPosts = loading) { no -> scrollToRow(posts.indexOfFirst { it.id == no }) }
+    }
+
+    /** A post hidden, or deleted, after the reading began is not read; one whose text changed is read as it is now. */
+    @Test fun whatIsNoLongerShownIsNotRead() = runBlocking {
+        val engine = FakeEngine(blockOn = "一番目")
+        val reader = FutaberReadAloud(this, { engine })
+        var shown = posts.associateBy { it.id }
+        reader.start(posts, 0, shownNow = { shown[it] }) {}
+        awaitCondition { engine.spoken.isNotEmpty() }
+        shown = mapOf("1" to posts.first(), "5" to post("5", "書き直し"))
+        engine.gate.complete(Unit)
+        reader.awaitIdle()
+        assertEquals(listOf("一番目", "書き直し"), engine.spoken)
+    }
+
+    /** Hidden while the list scrolls to it: the text chosen before the scroll is not spoken. */
+    @Test fun aPostHiddenWhileTheListScrollsToItIsNotRead() = runBlocking {
+        val engine = FakeEngine()
+        val reader = FutaberReadAloud(this, { engine })
+        var shown = posts.associateBy { it.id }
+        reader.start(posts, 0, shownNow = { shown[it] }) { no -> if (no == "3") shown = shown - "3" }
+        reader.awaitIdle()
+        assertEquals(listOf("一番目", "五番目"), engine.spoken)
+    }
+
+    /** Waiting for new posts: one hidden from the start is not new when NG lets it go, and a hidden new one is not read. */
+    @Test fun aPostThatWasOnlyHiddenIsNotReadAsNew() = runBlocking {
+        val engine = FakeEngine()
+        val old = post("4", "前から隠れていた")
+        val all = posts + old
+        var hidden = setOf("4", "7")
+        var polls = 0
+        val page = all + post("6", "六番目") + post("7", "隠れた新着")
+        val reader = FutaberReadAloud(this, { engine }, livePollMillis = 1)
+        reader.start(posts, 0, shownNow = { no -> page.firstOrNull { it.id == no && no !in hidden } }, receivedPostIds = all.map { it.id },
+            loadNewPosts = {
+                when (++polls) { 1 -> page; 2 -> { hidden = emptySet(); page }; else -> null }
+            }) {}
+        reader.awaitIdle()
+        assertEquals(listOf("一番目", "三番目", "五番目", "六番目"), engine.spoken)
     }
 
     private class FakeEngine(val failOn: String? = null, val blockOn: String? = null) : FutaberSpeechEngine {
@@ -143,7 +192,7 @@ class FutaberReadAloudTest {
         val engine = FakeEngine()
         val scrolled = mutableListOf<Int>()
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) { scrolled += it }
+        reader.startShown(posts, firstVisibleRow = 0) { scrolled += it }
         reader.awaitIdle()
         assertEquals(listOf("一番目", "三番目", "五番目"), engine.spoken)
         assertEquals(listOf(0, 2, 4), scrolled)
@@ -157,7 +206,7 @@ class FutaberReadAloudTest {
     fun startingMidThreadSkipsWhatIsAbove() = runBlocking {
         val engine = FakeEngine()
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 2) {}
+        reader.startShown(posts, firstVisibleRow = 2) {}
         reader.awaitIdle()
         assertEquals(listOf("三番目", "五番目"), engine.spoken)
     }
@@ -166,12 +215,12 @@ class FutaberReadAloudTest {
     fun nothingLeftToReadIsReportedInsteadOfStartingSilently() = runBlocking {
         val engine = FakeEngine()
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 99) {}
+        reader.startShown(posts, firstVisibleRow = 99) {}
         reader.awaitIdle()
         assertTrue(engine.spoken.isEmpty())
         assertEquals(FUTABER_NOTHING_TO_READ_MESSAGE, reader.message)
         assertFalse(reader.isReading)
-        reader.start(listOf(post("9", "&gt;")), 0) {}
+        reader.startShown(listOf(post("9", "&gt;")), 0) {}
         reader.awaitIdle()
         assertEquals(FUTABER_NOTHING_TO_READ_MESSAGE, reader.message)
     }
@@ -180,7 +229,7 @@ class FutaberReadAloudTest {
     fun stopCancelsTheSessionAndTheEngineAndReportsNoFailure() = runBlocking {
         val engine = FakeEngine(blockOn = "一番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, 0) {}
+        reader.startShown(posts, 0) {}
         awaitCondition { reader.currentPostId == "1" && engine.spoken.isNotEmpty() }
         assertTrue(reader.isReading)
         assertEquals("1", reader.currentPostId)
@@ -197,7 +246,7 @@ class FutaberReadAloudTest {
     fun anEngineFailureEndsTheSessionWithItsReason() = runBlocking {
         val engine = FakeEngine(failOn = "三番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, 0) {}
+        reader.startShown(posts, 0) {}
         reader.awaitIdle()
         assertEquals("音声エンジンが応答しません", reader.message)
         assertFalse(reader.isReading)
@@ -209,9 +258,9 @@ class FutaberReadAloudTest {
         val engine = FakeEngine(blockOn = "一番目")
         var created = 0
         val reader = FutaberReadAloud(this, { created += 1; engine })
-        reader.start(posts, 0) {}
+        reader.startShown(posts, 0) {}
         awaitCondition { engine.spoken.isNotEmpty() }
-        reader.start(posts, 0) {}
+        reader.startShown(posts, 0) {}
         assertEquals(1, created)
         assertEquals(1, engine.prepared)
         reader.dispose()
@@ -224,7 +273,7 @@ class FutaberReadAloudTest {
     fun skippingForwardCutsTheCurrentPostAndCarriesOnFromTheNextReadablePost() = runBlocking {
         val engine = FakeEngine(blockOn = "一番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         awaitCondition { engine.spoken.contains("一番目") }
         reader.skip(1)
         reader.awaitIdle()
@@ -241,7 +290,7 @@ class FutaberReadAloudTest {
     fun skippingBackReadsThePreviousPostAgainAndThenTheRest() = runBlocking {
         val engine = FakeEngine(blockOn = "三番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 2) {}
+        reader.startShown(posts, firstVisibleRow = 2) {}
         awaitCondition { engine.spoken.contains("三番目") }
         reader.skip(-1)
         engine.gate.complete(Unit)
@@ -256,7 +305,7 @@ class FutaberReadAloudTest {
         reader.skip(1) // idle: nothing happens
         assertFalse(reader.isReading)
         assertTrue(engine.spoken.isEmpty())
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         awaitCondition { engine.spoken.contains("一番目") }
         reader.skip(99)
         reader.awaitIdle()
@@ -267,7 +316,7 @@ class FutaberReadAloudTest {
     fun theReplacedRunDoesNotClearTheRunThatReplacedIt() = runBlocking {
         val engine = FakeEngine(blockOn = "三番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         awaitCondition { engine.spoken.contains("三番目") }
         reader.skip(-1)
         // While the new run is reading, the state belongs to it.
@@ -282,7 +331,7 @@ class FutaberReadAloudTest {
     fun stoppingRightAfterASkipLeavesNothingReading() = runBlocking {
         val engine = FakeEngine(blockOn = "三番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 2) {}
+        reader.startShown(posts, firstVisibleRow = 2) {}
         awaitCondition { engine.spoken.contains("三番目") }
         reader.skip(-1)
         reader.stop()
@@ -295,7 +344,7 @@ class FutaberReadAloudTest {
     fun stoppingRightAfterTheStartLeavesNothingReading() = runBlocking {
         val engine = FakeEngine()
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         reader.stop()
         reader.awaitIdle()
         assertFalse(reader.isReading)
@@ -310,7 +359,7 @@ class FutaberReadAloudTest {
     fun pausingKeepsReadingStateAndPositionAndResumeReadsThePausedPostAgain() = runBlocking {
         val engine = FakeEngine(blockOn = "三番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         awaitCondition { engine.spoken.contains("三番目") }
         assertEquals(3, reader.segmentCount)
         assertEquals(1, reader.currentIndex)
@@ -337,7 +386,7 @@ class FutaberReadAloudTest {
         val engine = FakeEngine(blockOn = "一番目")
         val scrolled = mutableListOf<Int>()
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) { scrolled += it }
+        reader.startShown(posts, firstVisibleRow = 0) { scrolled += it }
         awaitCondition { engine.spoken.contains("一番目") }
         reader.pause()
         reader.awaitIdle()
@@ -360,7 +409,7 @@ class FutaberReadAloudTest {
     fun seekingWhileReadingCarriesOnFromTheChosenPost() = runBlocking {
         val engine = FakeEngine(blockOn = "一番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         awaitCondition { engine.spoken.contains("一番目") }
         reader.seekTo(2)
         reader.awaitIdle()
@@ -373,7 +422,7 @@ class FutaberReadAloudTest {
     fun stoppingWhilePausedEndsEverythingAndAStartAfterwardsBeginsAfresh() = runBlocking {
         val engine = FakeEngine(blockOn = "一番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         awaitCondition { engine.spoken.contains("一番目") }
         reader.pause()
         reader.stop()
@@ -386,7 +435,7 @@ class FutaberReadAloudTest {
         assertFalse(reader.isReading)
         val second = FakeEngine()
         val again = FutaberReadAloud(this, { second })
-        again.start(posts, firstVisibleRow = 2) {}
+        again.startShown(posts, firstVisibleRow = 2) {}
         again.awaitIdle()
         assertEquals(listOf("三番目", "五番目"), second.spoken)
     }
@@ -399,7 +448,7 @@ class FutaberReadAloudTest {
         reader.resume()
         assertFalse(reader.isPaused)
         assertFalse(reader.isReading)
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         // The run has not reached its first post yet: there is no position to keep.
         reader.pause()
         assertFalse(reader.isPaused)
@@ -411,7 +460,7 @@ class FutaberReadAloudTest {
     fun aRunReplacedByAPauseDoesNotMoveThePositionOrClearTheState() = runBlocking {
         val engine = FakeEngine(blockOn = "三番目")
         val reader = FutaberReadAloud(this, { engine })
-        reader.start(posts, firstVisibleRow = 0) {}
+        reader.startShown(posts, firstVisibleRow = 0) {}
         awaitCondition { engine.spoken.contains("三番目") }
         reader.skip(1) // a replacing run that is paused before it gets far
         reader.pause()
@@ -435,7 +484,7 @@ class FutaberReadAloudTest {
         var polls = 0
         val entered = CompletableDeferred<Unit>()
         val reader = FutaberReadAloud(this, { engine }, livePollMillis = 1)
-        reader.start(posts, 0, loadNewPosts = {
+        reader.startShown(posts, 0, loadNewPosts = {
             polls++
             if (polls == 1) { entered.complete(Unit); posts } else posts + post("6", "六番目")
         }) {}

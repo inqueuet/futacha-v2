@@ -64,9 +64,15 @@ internal interface ContinueShortcutLauncher {
 internal class ContinueShortcutOwner(
     private val launcher: ContinueShortcutLauncher,
     private val later: (delayMillis: Long, retry: () -> Unit) -> Unit,
+    /**
+     * Whether the thread's title stays off the launcher now, read at each change: the app's one answer for every place
+     * outside ([com.valoser.futacha.shared.service.TitlesOutsideTheApp], hidden until the app read the lock setting).
+     * No default: the owner kept a flag of its own that started shown, so a start whose read of the lock failed showed
+     * the title under the lock.
+     */
+    private val titleHidden: () -> Boolean,
     private val onFailure: (Throwable) -> Unit = {},
 ) {
-    private var titleHidden = false
     /** The history keys of every thread in some mode's history now; null until the histories were read once. */
     private var historyKeys: Set<String>? = null
     private var retryPending = false
@@ -76,8 +82,8 @@ internal class ContinueShortcutOwner(
     fun shownDynamic(): ShownContinueShortcut? =
         runCatching { launcher.shown() }.onFailure(onFailure).getOrNull()?.takeIf { it.dynamic }
 
-    fun setTitleHidden(hidden: Boolean) {
-        titleHidden = hidden
+    /** Whether the title is hidden may have changed ([titleHidden]): what the launcher shows is made as asked again. */
+    fun titlesChanged() {
         keepAsAsked()
     }
 
@@ -94,7 +100,7 @@ internal class ContinueShortcutOwner(
         // A show or a removal the launcher did not take is not tried again: the reader's next change shows anew. What must
         // hold (no title under the lock, no thread that left every history) is read back and kept by keepAsAsked.
         val _ = when (action) {
-            is ReadAloudContinueShortcutAction.Show -> attempt { launcher.push(action, titleHidden, inHistory(action.threadUrl) == true) }
+            is ReadAloudContinueShortcutAction.Show -> attempt { launcher.push(action, titleHidden(), inHistory(action.threadUrl) == true) }
             ReadAloudContinueShortcutAction.Remove -> attempt { launcher.removeDynamic() }
             ReadAloudContinueShortcutAction.None -> false
         }
@@ -152,14 +158,14 @@ internal class ContinueShortcutOwner(
             // so its leaving is told also after a restart.
             url != null && !shown.inHistory && inHistory == true ->
                 Change.MARK to { change(shown, sameThread(keptTitle), inHistory = true) }
-            titleHidden && shown.longLabel != CONTINUE_READING_PLAIN_LABEL ->
+            titleHidden() && shown.longLabel != CONTINUE_READING_PLAIN_LABEL ->
                 Change.HIDE_THE_TITLE to if (url == null) launcher::updateToNoThread else { { change(shown, sameThread(""), shown.inHistory) } }
             else -> null
         }
     }
 
     private fun change(shown: ShownContinueShortcut, show: ReadAloudContinueShortcutAction.Show, inHistory: Boolean): Boolean =
-        if (shown.dynamic) launcher.push(show, titleHidden, inHistory) else launcher.update(show, titleHidden, inHistory)
+        if (shown.dynamic) launcher.push(show, titleHidden(), inHistory) else launcher.update(show, titleHidden(), inHistory)
 
     /** Whether [threadUrl]'s thread is in some history now; null before the histories were read or for no thread of a site. */
     private fun inHistory(threadUrl: String): Boolean? {

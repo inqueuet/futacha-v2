@@ -166,9 +166,13 @@ class FutaberExtrasTest {
     }
 
     @Test fun theVideoPanelHidesOnlyWhilePlayingWithHiddenControls() {
-        val ready = com.valoser.futacha.shared.ui.board.VideoPlayerState.Ready
-        assertFalse(futaberVideoShowsPanel(ready, controlsVisible = false))
-        assertTrue(futaberVideoShowsPanel(ready, controlsVisible = true))
+        for (state in listOf(
+            com.valoser.futacha.shared.ui.board.VideoPlayerState.Ready,
+            com.valoser.futacha.shared.ui.board.VideoPlayerState.Rebuffering // a moment's wait for data while it plays
+        )) {
+            assertFalse(futaberVideoShowsPanel(state, controlsVisible = false))
+            assertTrue(futaberVideoShowsPanel(state, controlsVisible = true))
+        }
         for (state in listOf(
             com.valoser.futacha.shared.ui.board.VideoPlayerState.Idle,
             com.valoser.futacha.shared.ui.board.VideoPlayerState.Buffering,
@@ -233,7 +237,10 @@ class FutaberExtrasTest {
     @Test
     fun bubbleRowKeysAreDistinct() {
         val post = Post(id = "1", author = null, subject = null, timestamp = "", messageHtml = "", imageUrl = null, thumbnailUrl = null)
-        val keys = futaberBubbleRowKeys(listOf(post, post.copy(id = "2"), post))
-        assertEquals(listOf("1", "2", "1#1"), keys)
+        val keys = futaberBubbleRowKeys(listOf(post, post.copy(id = "2"), post, post.copy(id = "1#1")))
+        // A repeat's key is one no other row has: the number with "#1" was another row's own number.
+        assertEquals(4, keys.toSet().size)
+        assertEquals(listOf("1", "2"), keys.take(2))
+        assertEquals("1#1", keys[3])
     }
 }

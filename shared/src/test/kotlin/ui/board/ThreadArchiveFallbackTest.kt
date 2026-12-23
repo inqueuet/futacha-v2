@@ -61,7 +61,7 @@ class ThreadArchiveFallbackTest {
         val hosts = mutableListOf<String>()
         val client = FakeHttp(HttpStack.OkHttp) { request -> hosts += request.host; respond("missing", 404) }
         try {
-            assertEquals(ArchiveFallbackOutcome.NoMatch, fetch(client, repository {
+            assertEquals(ArchiveFallbackOutcome.Unreached, fetch(client, repository {
                 delay(10_000)
                 error("unreachable")
             }))
@@ -94,4 +94,21 @@ class ThreadArchiveFallbackTest {
         } finally { client.close() }
     }
 
+    /** Every place with every way of not answering: "none has it" is said only when each archive answered. */
+    @Test fun anArchiveThatDidNotAnswerIsNeverTakenForOneWithoutTheThread() = runBlocking<Unit> {
+        val hosts = listOf("inqueuet", "dev2.ftbucket.info", "futabaforest.net", "kako.futakuro.com")
+        val silent = mapOf<String, () -> Nothing>(
+            "503" to { throw NetworkException("busy", statusCode = 503) }, "429" to { throw NetworkException("many", statusCode = 429) },
+            "offline" to { throw okio.IOException("offline") })
+        for (host in listOf<String?>(null) + hosts) for (way in silent) {
+            val client = FakeHttp(HttpStack.OkHttp) { request ->
+                if (request.host != host) respond("missing", 404)
+                else when (way.key) { "503" -> respond("busy", 503); "429" -> respond("many", 429); else -> way.value() }
+            }
+            try {
+                val outcome = fetch(client, repository { if (host == "inqueuet") way.value() else throw NetworkException("gone", statusCode = 404) })
+                assertEquals(if (host == null) ArchiveFallbackOutcome.NotFound else ArchiveFallbackOutcome.Unreached, outcome, "$host ${way.key}")
+            } finally { client.close() }
+        }
+    }
 }

@@ -1,6 +1,7 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.PlannedFailures
+import com.valoser.futacha.shared.testing.letTimePass
 import com.valoser.futacha.shared.classic.TabUpdate
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -57,10 +58,12 @@ class CompatCatalogTitleRepairFailureInstrumentedTest {
         rule.activity.deleteDatabase(db)
     }
 
+    private val diskFull = PlannedFailures("the repaired title's write fails")
+
     @Test fun aFailedTitleRepairLeavesTheOpenedThreadAndItsTab() {
         val failing = object : ClassicStore by storage {
             override suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): TabUpdate =
-                throw IOException("L45 test: disk full")
+                diskFull.fail(IOException("L45 test: disk full"))
         }
         rule.setContent { MaterialTheme { ToshiakiApp(failing, repository = repo, onExitApplication = {}) } }
         rule.onNodeWithText(boardUrl).performClick()
@@ -69,10 +72,11 @@ class CompatCatalogTitleRepairFailureInstrumentedTest {
         titleAvailable.set(true)
         rule.onNodeWithTag("compat-catalog-item-845", useUnmergedTree = true).performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-catalog-grid").fetchSemanticsNodes().isEmpty() }
-        // The repair runs after opening (it waits for the head lookup); give it time to fail.
-        Thread.sleep(3_000)
-        rule.waitForIdle()
+        // The repair runs after opening (it waits for the head lookup); once it failed, what follows from it gets its time.
+        rule.waitUntil(15_000) { diskFull.count > 0 }
+        rule.letTimePass(1_000)
         rule.onAllNodesWithText("スレッドを開けませんでした", substring = true).assertCountEquals(0)
+        diskFull.assertHappened()
         assertTrue("The opened thread keeps its tab", runBlocking { storage.tabs.first() }.any { it.threadNo == "845" })
     }
 }

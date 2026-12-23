@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.graphics.Color
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,7 +59,7 @@ class FtutterHiddenMediaInstrumentedTest {
                         preferences, parseFtutterDesign(preferences), null, emptySet(), null,
                         { _, _ -> }, {}, {}, {}, { _, _, _, _ -> }, {}, {}, {}, {},
                         ngRules = ngRules, initialPage = page, refreshOnOpen = false,
-                        mediaTools = FtutterMediaSaveTools("fixture", {}, { saved += it }, { urls, _ -> saved.addAll(urls); FtutterBatchSaveResult(urls.size, 0) }, false))
+                        mediaTools = FtutterMediaSaveTools("fixture", {}, { saved += it }, { urls, _, _ -> saved.addAll(urls); FtutterBatchSaveResult(urls.size, emptyList()) }, false))
                 }
             }
         }
@@ -101,13 +101,8 @@ class FtutterHiddenMediaInstrumentedTest {
         rule.onNode(hasTestTag("ftutter-post-image") and hasAnyAncestor(hasTestTag("ftutter-popup")), useUnmergedTree = true)
             .performTouchInput { click() }
         // A negative assertion must also cover the off-main media conversion, not just
-        // the synchronous tap. Pump frames while that small local task can complete.
-        val until = android.os.SystemClock.uptimeMillis() + 500
-        do {
-            rule.waitForIdle()
-            rule.onNodeWithTag("ftutter-viewer").assertDoesNotExist()
-            android.os.SystemClock.sleep(10)
-        } while (android.os.SystemClock.uptimeMillis() < until)
+        // the synchronous tap: that small local task gets its time.
+        rule.letTimePass(500) { rule.onNodeWithTag("ftutter-viewer").assertDoesNotExist() }
         rule.onNodeWithTag("ftutter-popup").assertIsDisplayed()
     }
     @Test fun galleryOpeningKeepsTheOriginalPostIndexAfterHiddenMediaAreRemoved() {

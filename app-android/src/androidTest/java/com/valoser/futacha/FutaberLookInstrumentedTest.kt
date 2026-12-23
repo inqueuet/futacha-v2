@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.provider.Settings
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toPixelMap
@@ -24,7 +25,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.geometry.Offset
 import androidx.core.view.ViewCompat
@@ -123,9 +123,7 @@ class FutaberLookInstrumentedTest {
     }
 
     private fun settle() {
-        rule.waitForIdle()
-        Thread.sleep(800) // pictures and the drawer's slide
-        rule.waitForIdle()
+        rule.letTimePass(800) // pictures and the drawer's slide
     }
 
     private val density get() = rule.density.density
@@ -182,8 +180,7 @@ class FutaberLookInstrumentedTest {
     }
 
     private fun shot(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(500)
+        rule.letTimePass(500)
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommand("screencap -p /data/local/tmp/futaber-look-$modeName-$name.png")
         java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }
@@ -471,11 +468,12 @@ class FutaberLookInstrumentedTest {
         val listBottom = bounds("futaber-thread-list").bottom
         repeat(4) {
             val y = rule.onAllNodesWithTag("futaber-reply-count").fetchSemanticsNodes().first().boundsInRoot.center.y
-            if (y + 40f * density < listBottom) return@repeat
-            rule.onNodeWithTag("futaber-thread-list").performTouchInput {
-                swipe(Offset(centerX, centerY), Offset(centerX, centerY - 120f * density), durationMillis = 600)
+            if (y + 40f * density >= listBottom) {
+                rule.onNodeWithTag("futaber-thread-list").performTouchInput {
+                    swipe(Offset(centerX, centerY), Offset(centerX, centerY - 120f * density), durationMillis = 600)
+                }
+                settle()
             }
-            settle()
         }
         val mark = rule.onAllNodesWithTag("futaber-reply-count").fetchSemanticsNodes().first()
         assertTrue("room under the mark", mark.boundsInRoot.center.y + 40f * density < listBottom)

@@ -5,6 +5,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
+import com.valoser.futacha.shared.state.orSettingNotSaved
 import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,7 +27,7 @@ import com.valoser.futacha.shared.ui.toshiaki.toshiakiPrivacyEnabled
 import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.ui.toshiaki.parseCompatPercent
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 internal const val PRIVACY_FILTER_KEY = "compat.privacy.screenFilter"
 internal const val PRIVACY_STRENGTH_KEY = "compat.privacy.screenStrength"
@@ -95,27 +96,29 @@ internal fun PrivacyModeHost(
     // saved preference, which handed every LocalPrivacyMode reader (each image cell, the title bars) a new state (L66).
     val inheritedImageStrength by remember(preferences, compatibilityMode) {
         derivedStateOf(structuralEqualityPolicy()) {
-            if (compatibilityMode) ((1f - parseCompatPercent(preferences.value.classicPreferenceValue("thread", "commonPrivacyAlpha"))) * 100f).toInt() else 50
+            if (compatibilityMode) ((1f - parseCompatPercent(preferences.value.classicPreferenceValue("thread", "commonPrivacyAlpha"))) * 100f).roundToInt() else 50
         }
     }
     val enabled = if (compatibilityMode) compatEnabled else modernEnabled
-    val scope = rememberCoroutineScope()
-    var error by remember { mutableStateOf<String?>(null) }
+    // A setting the person chose is saved even when the screen it was chosen on goes.
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val errors = com.valoser.futacha.shared.ui.rememberScreenMessage()
+    var error by errors.state
     val settingsWindows = remember { mutableIntStateOf(0) }
-    fun persist(block: suspend () -> Unit) {
-        scope.launch {
-            try { block(); error = null }
+    fun persist(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
+        lastingWork.launch {
+            try { block(); errors.clear() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { error = "プライバシー設定を保存できませんでした。もう一度お試しください。" }
+            catch (_: Exception) { errors.tell("プライバシー設定を保存できませんでした。もう一度お試しください。") }
         }
     }
-    val setEnabled: (Boolean) -> Unit = remember(store, stateStore, compatibilityMode, scope) {
+    val setEnabled: (Boolean) -> Unit = remember(store, stateStore, compatibilityMode, lastingWork) {
         { next -> persist {
             if (compatibilityMode) store.savePreference(TOSHIAKI_COMMON_PRIVACY_STORAGE_KEY, if (next) "ON" else "OFF")
-            else stateStore?.setPrivacyFilterEnabled(next)
+            else stateStore?.setPrivacyFilterEnabled(next)?.orSettingNotSaved()
         } }
     }
-    val save: (String, String) -> Unit = remember(store, scope) { { key, value -> persist { store.savePreference(key, value) } } }
+    val save: (String, String) -> Unit = remember(store, lastingWork) { { key, value -> persist { store.savePreference(key, value) } } }
     // A new state only when something it holds changes, so a preference unrelated to privacy recomposes no reader (L66).
     val state = remember(enabled, options, compatibilityMode, error, inheritedImageStrength, setEnabled, save, settingsWindows) {
         PrivacyModeState(enabled, options, compatibilityMode,
@@ -128,6 +131,14 @@ internal fun PrivacyModeHost(
         val draw = enabled && options.scope == PrivacyScope.SCREEN && settingsWindows.intValue == 0
         Box(Modifier.fillMaxSize().then(if (draw) Modifier.privacyFilter(options) else Modifier)) {
             content()
+        }
+        // The settings show their own failure; a switch pressed elsewhere (a thread's menu) looked like nothing pressed.
+        error?.takeIf { settingsWindows.intValue == 0 }?.let { told ->
+            com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow { AlertDialog(
+                onDismissRequest = { error = null },
+                text = { Text(told) },
+                confirmButton = { TextButton(onClick = { error = null }) { Text("閉じる") } }
+            ) }
         }
         // あいもげ writes ask at the tap (AM-B10), the same in all 4 modes.
         com.valoser.futacha.shared.ui.aimoge.AimogeWritePromptHost(store)
@@ -221,9 +232,9 @@ internal fun PrivacySettingsControls() {
             }
         }
         if (state.options.scope == PrivacyScope.IMAGES) {
-            Text("画像の暗さ ${imageStrength.toInt()}%")
+            Text("画像の暗さ ${imageStrength.roundToInt()}%")
             ValueSlider(imageStrength, { imageStrength = it }, valueRange = 0f..100f, steps = 9,
-                onValueChangeFinished = { state.save(PRIVACY_IMAGE_STRENGTH_KEY, imageStrength.toInt().toString()) },
+                onValueChangeFinished = { state.save(PRIVACY_IMAGE_STRENGTH_KEY, imageStrength.roundToInt().toString()) },
                 modifier = Modifier.testTag("privacy-image-strength"))
             Text("文字と操作ボタンの明るさは変えません。未調整の場合は既存の画像透明度を使います。")
         } else {
@@ -234,9 +245,9 @@ internal fun PrivacySettingsControls() {
                 Text(filter.label, Modifier.padding(start = 8.dp))
             }
         }
-        Text("フィルターの強さ ${strength.toInt()}%")
+        Text("フィルターの強さ ${strength.roundToInt()}%")
         ValueSlider(strength, { strength = it }, valueRange = 20f..80f, steps = 5,
-            onValueChangeFinished = { state.save(PRIVACY_STRENGTH_KEY, strength.toInt().toString()) },
+            onValueChangeFinished = { state.save(PRIVACY_STRENGTH_KEY, strength.roundToInt().toString()) },
             modifier = Modifier.testTag("privacy-filter-strength"))
         Text("強くすると自分からも読みにくくなります。カタログ・スレッドの「プライバシー」からも切り替えられます。", style = MaterialTheme.typography.bodyMedium)
         }

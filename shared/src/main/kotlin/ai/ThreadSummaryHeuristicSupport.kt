@@ -1,11 +1,15 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
+
+/** How long a mode waits for a summary by an external service (a long thread is asked for in parts). */
+internal const val EXTERNAL_THREAD_SUMMARY_TIMEOUT_MS = 300_000L
 
 private const val SUMMARY_MAX_SOURCE_POSTS = 80
 private const val SUMMARY_MAX_SOURCE_CHARS = 10_000
@@ -15,10 +19,10 @@ private const val SUMMARY_MAX_HEADLINE_CHARS = 120
 private const val SUMMARY_MAX_BULLET_CHARS = 300
 private const val SUMMARY_MAX_OUTPUT_CHARS = 1_000
 
-private val whitespaceRegex = Regex("\\p{IsWhite_Space}+")
+private val whitespaceRegex = Regex("[${REGEX_SPACE}]+")
 private val quoteLineRegex = Regex("^>+")
-private val summaryLineMarkerRegex = Regex("""^(\p{Nd}+[.)、]\p{IsWhite_Space}*|[-・*•●]\p{IsWhite_Space}*)""")
-private val urlRegex = Regex("""https?://\P{IsWhite_Space}+|www\.\P{IsWhite_Space}+""", RegexOption.IGNORE_CASE)
+private val summaryLineMarkerRegex = Regex("""^(\p{Nd}+[.)、][${REGEX_SPACE}]*|[-・*•●][${REGEX_SPACE}]*)""")
+private val urlRegex = Regex("""https?://[^${REGEX_SPACE}]+|www\.[^${REGEX_SPACE}]+""", RegexOption.IGNORE_CASE)
 
 fun buildExtractiveThreadSummary(
     input: ThreadSummaryInput,

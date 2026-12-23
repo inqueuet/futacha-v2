@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 /**
@@ -71,7 +73,7 @@ fun FileManagerPickerDialog(
                     Text("ファイラーアプリを読み込み中...")
                 }
                 listing == FileManagerListing.Unavailable -> {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text("ファイラーアプリの一覧を読めませんでした。")
                         TextButton(onClick = { attempt++ }) { Text("もう一度読む") }
                     }

@@ -86,6 +86,13 @@ class ChosenDocumentReplaceTest {
         var job: Job? = null
         var onOperation: (String) -> Unit = {}
 
+        /** What the document's app keeps of a write it reports as done (null: all of it). */
+        var keepsOnly: ((ByteArray) -> ByteArray)? = null
+
+        /** How many looks after the close still find the content of before (an app that shows a write a little later). */
+        var showsLate = 0
+        private var stale: ByteArray? = null
+
         /** True when this operation is the faulty one; it throws unless [beforeThrow] is to run first. */
         /** A second fault in the same run, by operation number (in the clean-up the first one started, too). */
         val more = HashMap<Int, String>()
@@ -113,10 +120,18 @@ class ChosenDocumentReplaceTest {
 
         fun restart() { dead = false; faultAt = -1; fault = "" }
 
-        val document = object : ChosenDocument {
+        val document: ChosenDocument = opened(stopsAtACancel = true)
+
+        /** The document through an opening of its own: a cancel of the write did not stop it. */
+        val reopened: ChosenDocument = opened(stopsAtACancel = false)
+
+        private fun opened(stopsAtACancel: Boolean): ChosenDocument = object : ChosenDocument {
             override fun openRead(): InputStream {
+                // As the real one: its cancel signal has fired, and every later open through it is refused.
+                if (stopsAtACancel && "cancel" in met) throw IOException("stopped by the cancel")
                 op("openRead")
-                val all = bytes ?: throw IOException("the document is gone")
+                val earlier = stale
+                val all = if (earlier != null && showsLate > 0) { showsLate--; earlier } else bytes ?: throw IOException("the document is gone")
                 return object : InputStream() {
                     val inner = ByteArrayInputStream(all)
                     override fun read() = inner.read()
@@ -126,6 +141,7 @@ class ChosenDocumentReplaceTest {
             override fun openWrite(): ChosenDocumentOutput {
                 op("openWrite")
                 if (bytes == null) throw IOException("the document is gone")
+                if (showsLate > 0) stale = bytes?.copyOf()
                 if (truncates) bytes = ByteArray(0)
                 var at = 0
                 fun put(b: ByteArray, off: Int, len: Int) {
@@ -143,7 +159,10 @@ class ChosenDocumentReplaceTest {
                         }
                         put(b, off, len)
                     }
-                    override fun close() { op("close") }
+                    override fun close() {
+                        op("close")
+                        keepsOnly?.let { kept -> bytes = bytes?.let(kept) }
+                    }
                 }, truncated = truncates)
             }
         }
@@ -165,6 +184,7 @@ class ChosenDocumentReplaceTest {
                 return out.size().toLong()
             }
             override fun openKept(id: String, part: String): InputStream { op("openKept"); return ByteArrayInputStream(kept.getValue("$id.$part")) }
+            override fun holds(id: String, part: String): Boolean { op("holds"); return "$id.$part" in kept }
             override fun record(id: String, documentKey: String, displayName: String, addedGrant: Int) {
                 op("record")
                 records[id] = documentKey
@@ -192,7 +212,7 @@ class ChosenDocumentReplaceTest {
             }
         }
 
-        fun recover() = recoverChosenDocuments(keep, reopen = { document })
+        fun recover() = recoverChosenDocuments(keep, reopen = { reopened })
 
         fun copy(kind: Kind): World = World(kind).also {
             it.bytes = bytes?.copyOf()
@@ -210,7 +230,7 @@ class ChosenDocumentReplaceTest {
         world.kept["kept-1.$NEW"] = byteArrayOf(8)
         world.records["kept-1"] = "content://other"
         val ids = ArrayDeque(listOf("kept-1", "kept-1", "kept-2"))
-        replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(byteArrayOf(4, 5)) }, addedGrant = 3,
+        replaceChosenDocument(world.document, { world.reopened }, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(byteArrayOf(4, 5)) }, addedGrant = 3,
             newId = { ids.removeFirst() })
         assertEquals(listOf(4, 5), world.bytes!!.map(Byte::toInt))
         assertEquals(listOf(7), world.kept.getValue("kept-1.$EARLIER").map(Byte::toInt), "the other write's earlier copy is as it was")
@@ -226,7 +246,7 @@ class ChosenDocumentReplaceTest {
 
     private suspend fun runIn(scope: kotlinx.coroutines.CoroutineScope, world: World, from: ByteArray): Result<Unit> {
         val task = scope.async(start = CoroutineStart.LAZY) {
-            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(from) }, addedGrant = 3)
+            replaceChosenDocument(world.document, { world.reopened }, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(from) }, addedGrant = 3)
         }
         world.job = task
         return try {
@@ -293,13 +313,8 @@ class ChosenDocumentReplaceTest {
                     afterADeath(kind, from, world, where, Random(where.hashCode()))
                     continue
                 }
-                if (result.isSuccess) {
-                    assertContentEquals(from, world.bytes, "$where: told as done, so the new file is there")
-                    world.restart()
-                    world.recover()
-                    assertContentEquals(from, world.bytes, "$where: told as done, and still there after the next start")
-                    continue
-                }
+                // Every operation is part of the write, the removal of its record too: no fault is told as done.
+                assertTrue(result.isFailure, "$where: told as done")
                 // A failure or a cancel in this process: the same rule as after a restart. Never written after the
                 // fault; the earlier content is there whole or rescued; nothing left aside.
                 assertContentEquals(world.atFault, world.bytes, "$where: the document was written after the failure")
@@ -463,7 +478,7 @@ class ChosenDocumentReplaceTest {
     fun aSourceThatCannotBeReadTouchesNothing() = runBlocking<Unit> {
         val world = World(kinds.first())
         val result = runCatching {
-            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { throw IOException("no such file") }, addedGrant = 3)
+            replaceChosenDocument(world.document, { world.reopened }, "content://doc", "picture.png", world.keep, source = { throw IOException("no such file") }, addedGrant = 3)
         }
         assertTrue(result.isFailure)
         assertEquals(0, world.operations)
@@ -529,7 +544,7 @@ class ChosenDocumentReplaceTest {
         val go = java.util.concurrent.CountDownLatch(1)
         world.onOperation = { name -> if (name == pauseAt && !reached.isCompleted) { reached.complete(Unit); go.await() } }
         val writing = async(Dispatchers.IO) {
-            replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.last()) }, addedGrant = 3)
+            replaceChosenDocument(world.document, { world.reopened }, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.last()) }, addedGrant = 3)
         }
         try {
             reached.await()
@@ -540,7 +555,7 @@ class ChosenDocumentReplaceTest {
             assertContentEquals(before, world.bytes, "paused at $pauseAt: the check left the document to the write under way")
             assertEquals(keptBefore, world.kept.keys.toSet(), "paused at $pauseAt: and the copies it is making")
             assertFailsWith<ChosenDocumentBusyException> {
-                replaceChosenDocument(world.document, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.first()) }, addedGrant = 3)
+                replaceChosenDocument(world.document, { world.reopened }, "content://doc", "picture.png", world.keep, source = { ByteArrayInputStream(sources.first()) }, addedGrant = 3)
             }
         } finally {
             // Always let the write go on: a failed check must fail the test, not leave it waiting for ever.
@@ -562,5 +577,36 @@ class ChosenDocumentReplaceTest {
         assertTrue(run(world, sources.first()).isSuccess)
         assertContentEquals(sources.first(), world.bytes)
         assertTrue(world.records.isEmpty() && world.kept.isEmpty() && world.rescued.isEmpty())
+    }
+
+    /**
+     * The document's app takes every byte, reports no failure, and kept nothing, a part, or other bytes: it is told as
+     * failed, and the earlier content is rescued. It was told as saved, and the only copy of the earlier content dropped.
+     */
+    @Test
+    fun anAppThatKeptLessThanItWasGivenNeverCostsTheEarlierContent() {
+        val keeps = mapOf<String, (ByteArray) -> ByteArray>(
+            "nothing" to { _ -> ByteArray(0) }, "half" to { b -> b.copyOf(b.size / 2) }, "all but a byte" to { b -> b.copyOf(b.size - 1) },
+            "as many other bytes" to { b -> ByteArray(b.size) { (b[it] + 1).toByte() } }, "more than it was given" to { b -> b + byteArrayOf(1) },
+        )
+        for (kind in kinds.filter(::canBeWritten)) for (from in sources.take(2)) for ((what, keepsOnly) in keeps) {
+            val world = World(kind).apply { this.keepsOnly = keepsOnly }
+            val where = "$kind, ${from.size} bytes, kept $what"
+            assertTrue(run(world, from).exceptionOrNull() is ChosenDocumentNotKeptException, "$where: told as done")
+            assertNothingLost(kind, from, world, where)
+            assertTrue(world.records.isEmpty() && world.kept.isEmpty(), "$where: left aside")
+        }
+    }
+
+    /** An app that shows the new content only a little later is no failure. */
+    @Test
+    fun aContentThatShowsALittleLaterIsSaved() {
+        for (late in 1 until READ_BACK_WAITS_MILLIS.size) {
+            val world = World(kinds.first()).apply { showsLate = late }
+            // The looks before the write are not counted: [World.showsLate] starts at the opening for writing.
+            assertTrue(run(world, sources.first()).isSuccess, "shown at look ${late + 1}")
+            assertContentEquals(sources.first(), world.bytes)
+            assertTrue(world.rescued.isEmpty())
+        }
     }
 }

@@ -76,10 +76,10 @@ class FutachaDraftQueueMeasureTest {
             var shown by mutableStateOf(true)
             var restoredAtNanos = 0L
             var restored: FutachaDraftFields? = null
-            val form = FutachaDraftFormBinding(read = { fields }, isOpen = { open }, restore = {
+            val form = FutachaDraftFormBinding(sendRecord = FutachaSendRecord(), read = { fields }, isOpen = { open }, restore = {
                 restored = it; restoredAtNanos = System.nanoTime(); fields = it
             }, sending = { null })
-            compose.setContent {
+            compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
                 // Read here so that the closed form and the left screen are each composed.
                 if (!open && shown) Unit
                 if (shown) {
@@ -87,7 +87,7 @@ class FutachaDraftQueueMeasureTest {
                         store, slow, FutachaDraftOwner.Reply(tabKey), enabled = true, form = form, onMessage = {}
                     )
                 }
-            }
+            }}
             settle()
             writes.set(0)
             repeat(5) { index ->
@@ -111,7 +111,7 @@ class FutachaDraftQueueMeasureTest {
             assertEquals("p4.jpg", restored?.image?.fileName)
             assertTrue(writes.get() <= expectedWritesAtMost, "writes ${writes.get()}")
         } finally {
-            runBlocking { FutachaDraftWriter.run { } }
+            runBlocking { FutachaDraftWriter.answer { } }
             store.close()
             directory.deleteRecursively()
         }
@@ -119,7 +119,7 @@ class FutachaDraftQueueMeasureTest {
 
     private fun settle() {
         repeat(20) { compose.mainClock.advanceTimeByFrame(); compose.waitForIdle(); Thread.sleep(5) }
-        runBlocking { FutachaDraftWriter.run { } }
+        runBlocking { FutachaDraftWriter.answer { } }
         compose.waitForIdle()
     }
 

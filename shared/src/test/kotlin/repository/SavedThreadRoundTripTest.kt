@@ -34,7 +34,7 @@ class SavedThreadRoundTripTest {
             title = "title",
             expiresAtLabel = "soon",
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true
         ).getOrThrow()
 

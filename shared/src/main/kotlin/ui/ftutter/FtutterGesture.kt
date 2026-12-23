@@ -67,11 +67,13 @@ internal fun FtutterGestureLayer(
             .then(
                 Modifier.pointerInput(Unit) {
                     awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        // Read once the finger is down: this waits for the next touch right after the last one, and
+                        // the settings changed in between took effect one gesture late.
                         val tracker = FtutterGestureTracker(sensitivityState.value)
                         val gestureOn = gestureOnState.value
                         val swipeOn = swipeOnState.value
                         val map = mapState.value
-                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         if (!gestureOn && !swipeOn) return@awaitEachGesture
                         val slop = viewConfiguration.touchSlop
                         var total = Offset.Zero

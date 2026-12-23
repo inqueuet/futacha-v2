@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -101,6 +103,14 @@ internal fun OpenAiUsageControls(store: AiConnectionStore) {
     }
 }
 
+/**
+ * The refusals the person closed the notice of: those since the request that last succeeded (by its number). The limit is
+ * the app's, not one screen's: kept by the screen, the same notice opened again with every thread.
+ */
+internal object OpenAiLimitNoticeClosed {
+    var after by mutableStateOf<Long?>(null)
+}
+
 /** A failure notice only; normal analysis never displays a progress panel. */
 @Composable
 internal fun OpenAiLimitNotice(enabled: Boolean, connectionStore: AiConnectionStore? = null) {
@@ -110,9 +120,7 @@ internal fun OpenAiLimitNotice(enabled: Boolean, connectionStore: AiConnectionSt
     val connection by store.state.collectAsStateWithLifecycle()
     if (connection.moderationProvider == AiProvider.DEVICE) return
     val usage by store.usage.state.collectAsStateWithLifecycle()
-    var dismissed by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(usage.lastStatus) { if (usage.lastStatus in 200..299) dismissed = false }
-    if (usage.lastStatus != 429 || dismissed) return
+    if (usage.lastStatus != 429 || OpenAiLimitNoticeClosed.after == usage.successfulRequests) return
     // Checked before starting the 1-second ticker: while another key is usable nothing is shown,
     // and only a usage change (a new response) can make every key wait again.
     val current = Clock.System.now().toEpochMilliseconds()
@@ -122,7 +130,7 @@ internal fun OpenAiLimitNotice(enabled: Boolean, connectionStore: AiConnectionSt
     }) return
     rememberUsageNow()
     FutachaAppLockAwareWindow { AlertDialog(
-        onDismissRequest = { dismissed = true },
+        onDismissRequest = { OpenAiLimitNoticeClosed.after = usage.successfulRequests },
         title = { Text("OpenAIの判定を一時停止（429）") },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
@@ -131,6 +139,6 @@ internal fun OpenAiLimitNotice(enabled: Boolean, connectionStore: AiConnectionSt
                 OpenAiUsageControls(store)
             }
         },
-        confirmButton = { TextButton(onClick = { dismissed = true }) { Text("閉じる") } }
+        confirmButton = { TextButton(onClick = { OpenAiLimitNoticeClosed.after = usage.successfulRequests }) { Text("閉じる") } }
     ) }
 }

@@ -6,12 +6,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import com.valoser.futacha.shared.util.isVideoAttachmentName
@@ -21,7 +21,6 @@ import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementAddBoardSu
 import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementBulkAddSuccessMessage
 import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementDeleteBoardSuccessMessage
 import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementDialogCallbacks
-import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryBatchDeleteMessage
 import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryDrawerCallbacks
 import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryRefreshBusyMessage
 import com.valoser.futacha.shared.ui.board.boards.buildBoardManagementHistoryRefreshFailureMessage
@@ -482,7 +481,6 @@ class BoardManagementScreenTest {
             "履歴の更新に失敗しました: boom",
             buildBoardManagementHistoryRefreshFailureMessage(IllegalStateException("boom"))
         )
-        assertEquals("履歴を一括削除しました", buildBoardManagementHistoryBatchDeleteMessage())
         assertEquals("\"img\" を追加しました", buildBoardManagementAddBoardSuccessMessage("img"))
         assertEquals("2件の板を追加しました", buildBoardManagementBulkAddSuccessMessage(2))
         assertEquals("\"img\" を削除しました", buildBoardManagementDeleteBoardSuccessMessage(board()))
@@ -525,27 +523,28 @@ class BoardManagementScreenTest {
         assertTrue(isGlobalSettingsVisible)
     }
 
-    /** Re-audit L36: the drawer closes at once after the batch delete, not when the snackbar goes away. */
+    /** The drawer closes at once after the batch delete, and says nothing itself: the clear tells its own result once it ended. */
     @Test
-    fun batchDeleteClosesTheDrawerWhileTheSnackbarIsShown() = runBlocking {
+    fun batchDeleteClosesTheDrawerWithoutWaitingForTheClear() = runBlocking {
         var drawerClosedCount = 0
-        val snackbarShown = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var clearsStarted = 0
+        val said = mutableListOf<String>()
         val callbacks = buildBoardManagementHistoryDrawerCallbacks(
             coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             closeDrawer = { drawerClosedCount += 1 },
             onHistoryEntrySelected = {},
             onHistoryRefresh = {},
-            onHistoryCleared = {},
-            // A snackbar stays until it is dismissed.
-            showSnackbar = { snackbarShown.complete(Unit); kotlinx.coroutines.awaitCancellation() },
+            onHistoryCleared = { clearsStarted += 1 }, // its work goes on elsewhere and has not ended
+            showSnackbar = { said += it },
             currentIsHistoryRefreshing = { false },
             setIsHistoryRefreshing = {}
         )
         callbacks.onBatchDeleteClick()
-        snackbarShown.await()
         yield()
+        assertEquals(1, clearsStarted)
         assertEquals(1, drawerClosedCount)
-        coroutineContext.cancelChildren()
+        assertEquals(emptyList(), said, "told as deleted before the deletion ended")
     }
 
     @Test
@@ -558,6 +557,7 @@ class BoardManagementScreenTest {
         var isHistoryRefreshing = false
         val callbacks = buildBoardManagementHistoryDrawerCallbacks(
             coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             closeDrawer = { drawerClosedCount += 1 },
             onHistoryEntrySelected = { selectedThreadId = it.threadId },
             onHistoryRefresh = { refreshCount += 1 },
@@ -585,7 +585,7 @@ class BoardManagementScreenTest {
         assertEquals("123", selectedThreadId)
         assertEquals(1, refreshCount)
         assertEquals(1, clearedCount)
-        assertEquals("履歴を一括削除しました", snackbarMessage)
+        assertNotEquals("履歴を一括削除しました", snackbarMessage, "the clear tells its own result")
         assertFalse(isHistoryRefreshing)
         assertEquals(2, drawerClosedCount)
     }
@@ -599,6 +599,7 @@ class BoardManagementScreenTest {
         var snackbarMessage: String? = null
         val callbacks = buildBoardManagementDialogCallbacks(
             coroutineScope = this,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             onAddBoard = { name, url -> added += name to url; true },
             onBoardDeleted = { deletedBoard = it; true },
             setIsAddDialogVisible = { isAddDialogVisible = it },
@@ -704,6 +705,7 @@ class BoardManagementScreenTest {
         var selectedBoard: BoardSummary? = null
         var reorderedBoards: List<BoardSummary>? = null
         val bundle = buildBoardManagementInteractionBindingsBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             historyInputs = BoardManagementHistoryInteractionInputs(
                 coroutineScope = this,
                 closeDrawer = {},
@@ -800,6 +802,7 @@ class BoardManagementScreenTest {
         val preferencesState = ScreenPreferencesState(appVersion = "1.0.0")
         val preferencesCallbacks = ScreenPreferencesCallbacks()
         val interactionBindings = buildBoardManagementInteractionBindingsBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this),
             historyInputs = BoardManagementHistoryInteractionInputs(
                 coroutineScope = this,
                 closeDrawer = {},

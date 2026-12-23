@@ -293,18 +293,18 @@ class CompatVideoLocationStripTest {
         applyCompatPickedPictures(
             listOf(ImageData(androidMp4(), "1.mp4"), ImageData(androidMp4(), "2.mp4")).staged(), current = null, attachmentAllowed = true,
             isAimoge = false, boardUrl = "https://may.2chan.net/b/futaba.php",
-            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = {},
+            setAttachment = { true }, upload = { uploaded += it; it.fileName }, appendName = { true },
             prepareExtra = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP,
-            prepareUpload = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP
+            prepareUpload = com.valoser.futacha.shared.ui.futaber.FUTABER_UPS_STRIP, isLatest = { true }
         )
         assertFalse(uploaded.single().bytes.has(place))
     }
 
     // ふたばー風・ふたったー風 attach a video as it is (no processing step): its location boxes now go on the way.
     @Test fun theFrozenModesAttachmentTakesAVideoWithoutItsLocation() {
-        val attachment = com.valoser.futacha.shared.ui.futaber.FutaberAttachment(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
+        val attachment = com.valoser.futacha.shared.ui.futaber.FutaberAttachment(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), com.valoser.futacha.shared.ui.picker.PostFormWork("test"))
         val capabilities = com.valoser.futacha.shared.network.BoardPostingCapabilities(maxFileSizeBytes = 100_000, supportedExtensions = setOf("jpg", "mp4", "webm"))
-        attachment.offer(ImageData(androidMp4(), "clip.mp4"), capabilities, isReply = false)
+        attachment.offer(ImageData(androidMp4(), "clip.mp4"), capabilities, isReply = false, attachment.work.ask())
         // SanitizedAttachment step 2: the video's strip ends with the location check, off the main thread (it was set
         // at once before).
         val attached = kotlinx.coroutines.runBlocking {

@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -20,6 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -85,7 +86,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
             ToshiakiProfileTheme("mono") {
                 if (shown.value) ToshiakiPostScreen(tab, board, repo, store = storage,
                     preferences = mapOf("compat.control.controlPostConfirm" to "OFF"), appVersion = "test", fileSystem = null,
-                    onToolbarEdit = {}, onPostSent = { postSent.incrementAndGet() }, lastingScope = lasting,
+                    onToolbarEdit = {}, onPostSent = { postSent.incrementAndGet() }, lastingScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(lasting),
                     onBack = { backs.incrementAndGet() })
             }
         }
@@ -98,9 +99,12 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
         rule.waitForIdle()
         release.complete(Unit)
 
-        rule.waitUntil(10_000) { sent.get() == 1 && runBlocking { storage.loadDraft(tab.key) } == null }
+        // Told last, after the draft went and the record of the send was closed.
+        rule.waitUntil(10_000) { postSent.get() > 0 }
         rule.waitForIdle()
-        assertEquals("The reply is told as sent", 1, postSent.get())
+        assertEquals("The reply is told as sent, once", 1, postSent.get())
+        assertEquals(1, sent.get())
+        assertNull("Its draft is cleared", runBlocking { storage.loadDraft(tab.key) })
         assertEquals("No back from a screen already gone", 0, backs.get())
         assertEquals("l47key", runBlocking { storage.loadPreference(TOSHIAKI_POST_DELETE_KEY_STORAGE_KEY) })
     }
@@ -120,7 +124,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
                     if (shown.value) androidx.compose.runtime.key(generation.value) {
                         ToshiakiPostScreen(tab, board, repo, store = storage,
                             preferences = mapOf("compat.control.controlPostConfirm" to "OFF"), appVersion = "test", fileSystem = null,
-                            onToolbarEdit = {}, onPostSent = {}, lastingScope = lasting, onBack = {})
+                            onToolbarEdit = {}, onPostSent = {}, lastingScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(lasting), onBack = {})
                     }
                 }
             }
@@ -135,9 +139,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
 
         // The same post screen again, while the first send has not ended.
         rule.runOnUiThread { generation.value += 1; shown.value = true }
-        rule.waitForIdle()
-        Thread.sleep(500)
-        rule.waitForIdle()
+        rule.letTimePass(500)
         org.junit.Assert.assertTrue("The draft being sent is not offered again",
             rule.onAllNodesWithText("L47 body").fetchSemanticsNodes().isEmpty())
 
@@ -164,7 +166,7 @@ class CompatPostSendOutlivesScreenInstrumentedTest {
             ToshiakiProfileTheme("mono") {
                 if (shown.value) ToshiakiPostScreen(tab, board, failing, store = storage,
                     preferences = mapOf("compat.control.controlPostConfirm" to "OFF"), appVersion = "test", fileSystem = null,
-                    onToolbarEdit = {}, onPostSent = {}, lastingScope = lasting, onLastingNotice = { notices += it }, onBack = {})
+                    onToolbarEdit = {}, onPostSent = {}, lastingScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(lasting), onLastingNotice = { notices += it }, onBack = {})
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithText("L47 body").fetchSemanticsNodes().isNotEmpty() }

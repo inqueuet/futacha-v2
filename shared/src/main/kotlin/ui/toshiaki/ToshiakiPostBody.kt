@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.valoser.futacha.shared.classic.takeWithoutSplittingSurrogatePair
 import com.valoser.futacha.shared.classic.ClassicTab
 import com.valoser.futacha.shared.classic.ClassicToolbarItem
 import com.valoser.futacha.shared.classic.ClassicToolbarSurface
@@ -77,6 +76,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.TextFieldColors
 import com.valoser.futacha.shared.ui.picker.ClipboardImagePasteState
 import com.valoser.futacha.shared.util.StateRef
+import com.valoser.futacha.shared.util.visibleFieldEdit
 @Composable
 internal fun ToshiakiPostBody(
     acceptAttachment: (ImageData) -> Unit,
@@ -182,7 +182,7 @@ internal fun ToshiakiPostBody(
                 .verticalScroll(formScrollState)
                 .padding(horizontal = 10.dp, vertical = 0.dp)
         ) {
-            com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending, onAttach = { acceptAttachment(it); true })
+            com.valoser.futacha.shared.ui.board.IncomingSharedAttachmentButton(enabled = !sending, onAttach = { acceptAttachment(it); true /* put back by the form when it does not take it */ })
             // Keep the compact reference app spacing while retaining enough vertical
             // room for the label, baseline and IME text.  A fixed 45dp box
             // clips the glyphs on current Material3 fonts.
@@ -197,9 +197,9 @@ internal fun ToshiakiPostBody(
                 inputTransformation = remember(commentState) {
                     androidx.compose.foundation.text.input.InputTransformation {
                         if (changes.changeCount > 0) editedDraftFields.add(ToshiakiPostDraftField.COMMENT)
-                        if (length > TOSHIAKI_POST_COMMENT_MAX_CHARS) {
-                            replace(TOSHIAKI_POST_COMMENT_MAX_CHARS, length, "")
-                        }
+                        // An edit that makes the text longer than the limit is refused whole (the field takes no more); a
+                        // paste was cut at the limit before, and its end was lost unseen.
+                        if (length > TOSHIAKI_POST_COMMENT_MAX_CHARS && length > originalText.length) revertAllChanges()
                     }
                 },
                 label = { Text("コメント", modifier = Modifier.offset(x = (-12).dp)) },
@@ -241,7 +241,7 @@ internal fun ToshiakiPostBody(
             }
             if (postingCapabilities.nameAllowed) com.valoser.futacha.shared.ui.board.ImeTextField(
                 name,
-                { editedDraftFields.add(ToshiakiPostDraftField.NAME); name = it.takeWithoutSplittingSurrogatePair(TOSHIAKI_POST_NAME_MAX_CHARS) },
+                { editedDraftFields.add(ToshiakiPostDraftField.NAME); name = visibleFieldEdit(name, it, TOSHIAKI_POST_NAME_MAX_CHARS) },
                 label = { Text("おなまえ", modifier = Modifier.offset(x = (-12).dp)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("compat-post-name-field"),
@@ -250,7 +250,7 @@ internal fun ToshiakiPostBody(
             Spacer(Modifier.height(10.dp))
             com.valoser.futacha.shared.ui.board.ImeTextField(
                 email,
-                { editedDraftFields.add(ToshiakiPostDraftField.EMAIL); email = it.takeWithoutSplittingSurrogatePair(TOSHIAKI_POST_EMAIL_MAX_CHARS) },
+                { editedDraftFields.add(ToshiakiPostDraftField.EMAIL); email = visibleFieldEdit(email, it, TOSHIAKI_POST_EMAIL_MAX_CHARS) },
                 label = { Text("メール", modifier = Modifier.offset(x = (-12).dp)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -285,7 +285,7 @@ internal fun ToshiakiPostBody(
             }
             if (postingCapabilities.subjectAllowed) com.valoser.futacha.shared.ui.board.ImeTextField(
                 subject,
-                { editedDraftFields.add(ToshiakiPostDraftField.SUBJECT); subject = it.takeWithoutSplittingSurrogatePair(TOSHIAKI_POST_SUBJECT_MAX_CHARS) },
+                { editedDraftFields.add(ToshiakiPostDraftField.SUBJECT); subject = visibleFieldEdit(subject, it, TOSHIAKI_POST_SUBJECT_MAX_CHARS) },
                 label = { Text("題名", modifier = Modifier.offset(x = (-12).dp)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),

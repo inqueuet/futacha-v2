@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
+import com.valoser.futacha.shared.ui.image.failureOf
 import com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
@@ -30,6 +32,7 @@ import coil3.request.crossfade
 import com.valoser.futacha.shared.ui.image.FutabaExtensionFallbackPolicy
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.VideoThumbnailRequestPriority
+import com.valoser.futacha.shared.ui.image.drawnCropped
 import com.valoser.futacha.shared.ui.image.futabaExtensionFallbackPolicy
 import com.valoser.futacha.shared.ui.image.videoThumbnailRequestPriority
 
@@ -37,6 +40,7 @@ import com.valoser.futacha.shared.ui.image.videoThumbnailRequestPriority
 internal fun CatalogPreviewImage(
     thumbnailUrl: String?,
     fullImageUrl: String?,
+    /** The side of the box in pixels: at least the box as it is laid out, or the picture is stretched and blurred. */
     targetSizePx: Int,
     contentDescription: String,
     modifier: Modifier = Modifier,
@@ -52,7 +56,7 @@ internal fun CatalogPreviewImage(
     val imageLoader = if (features == null) LocalFutachaImageLoader.current
         else com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
     val lowQuality = features?.value("catalog", "catalogEco") == "ON" ||
-        (features?.value("catalog", "catalogMobileEco") == "ON" && !com.valoser.futacha.shared.util.isCompatWifiConnected(platformContext))
+        (features?.value("catalog", "catalogMobileEco") == "ON" && !rememberUnmeteredNetwork())
     val crop = contentScale?.let { it == ContentScale.Crop }
         ?: features?.value("catalog", "catalogThumbCrop")?.let { it == "ON" } ?: true
     // Eco OFF means normal thumbnails, not original-resolution downloads.
@@ -62,11 +66,11 @@ internal fun CatalogPreviewImage(
     }
     var candidateIndex by remember(candidates) { mutableIntStateOf(0) }
     val activeUrl = candidates.getOrNull(candidateIndex)
-    val imageRequest = remember(activeUrl, targetSizePx) {
+    val imageRequest = remember(activeUrl, targetSizePx, crop) {
         ImageRequest.Builder(platformContext)
             .data(activeUrl)
             .crossfade(false)
-            .size(targetSizePx, targetSizePx)
+            .size(targetSizePx, targetSizePx).drawnCropped(crop)
             // Futaba thumbnails are at most 250px: never enlarge them while decoding.
             .precision(coil3.size.Precision.INEXACT)
             .memoryCachePolicy(CachePolicy.ENABLED)
@@ -90,8 +94,10 @@ internal fun CatalogPreviewImage(
     )
     val imageState by imagePainter.state.collectAsStateWithLifecycle()
 
-    val failure = (imageState as? AsyncImagePainter.State.Error)?.result?.throwable
-    val canAdvance = imageState is AsyncImagePainter.State.Error &&
+    // Only the error of the candidate shown: the one before stays in the state for a moment after a step, and read
+    // again it skipped /thumb/ for the full-size original (see failureOf).
+    val failure = imageState.failureOf(imageRequest)
+    val canAdvance = failure != null &&
         shouldAdvanceCatalogPreviewCandidate(candidateIndex, candidates, fullImageUrl, failure, allowThumbnailFallbackOnError)
     LaunchedEffect(imageState, activeUrl, candidateIndex, candidates.size) {
         if (activeUrl.isNullOrBlank()) return@LaunchedEffect
@@ -101,7 +107,7 @@ internal fun CatalogPreviewImage(
     }
 
     val shouldShowFallback = activeUrl.isNullOrBlank() ||
-        (imageState is AsyncImagePainter.State.Error && !canAdvance)
+        (failure != null && !canAdvance)
 
     val highQualityMode = com.valoser.futacha.shared.ui.image.LocalHighQualityThumbnailMode.current
     // The catalog tag's width/height describe the 50px /cat/ image, so use the
@@ -119,7 +125,6 @@ internal fun CatalogPreviewImage(
             boxWidthPx = targetSizePx,
             boxHeightPx = targetSizePx,
             originalSizeBytes = null,
-            isUnmeteredConnection = false,
             // Motion is acceptable in the catalog.
             allowAnimation = true,
             crop = crop

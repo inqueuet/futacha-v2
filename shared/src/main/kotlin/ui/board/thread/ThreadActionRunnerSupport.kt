@@ -42,6 +42,7 @@ internal sealed interface ThreadActionRunResult<out T> {
     data class Failure(val error: Throwable) : ThreadActionRunResult<Nothing>
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun <T> performThreadAction(
     block: suspend () -> T
 ): ThreadActionRunResult<T> {
@@ -200,7 +201,7 @@ internal fun buildThreadDeleteByUserActionConfig(
 }
 
 internal data class ThreadDeleteByUserActionCallbacks(
-    val deleteByUser: suspend (ThreadDeleteByUserActionConfig) -> Unit
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val deleteByUser: suspend (ThreadDeleteByUserActionConfig) -> Unit
 )
 
 internal fun buildThreadDeleteByUserActionCallbacks(
@@ -219,6 +220,7 @@ internal fun buildThreadDeleteByUserActionCallbacks(
     )
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun performThreadDeleteByUserAction(
     config: ThreadDeleteByUserActionConfig,
     callbacks: ThreadDeleteByUserActionCallbacks
@@ -262,7 +264,7 @@ internal fun buildThreadReplyActionConfig(
 }
 
 internal data class ThreadReplyActionCallbacks(
-    val replyToThread: suspend (ThreadReplyActionConfig) -> String?
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val replyToThread: suspend (ThreadReplyActionConfig) -> String?
 )
 
 internal fun buildThreadReplyActionCallbacks(
@@ -285,6 +287,7 @@ internal fun buildThreadReplyActionCallbacks(
     )
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun performThreadReplyAction(
     config: ThreadReplyActionConfig,
     callbacks: ThreadReplyActionCallbacks

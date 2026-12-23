@@ -7,6 +7,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.valoser.futacha.shared.model.SavePhase
 import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -71,6 +72,8 @@ fun SaveProgressDialog(
                 SaveProgressDismissAction.None -> Unit
             }
         },
+        // While it saves, only the button and Back stop it: a stray touch beside the window did.
+        properties = DialogProperties(dismissOnClickOutside = isCompleted),
         title = {
             Text(text = saveProgressPhaseTitle(progress.phase))
         },

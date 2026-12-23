@@ -103,11 +103,153 @@ class OutsideDocumentsTest {
         assertEquals("image/jpeg", runBlocking { outsideType(context.contentResolver, Uri.parse("content://${StuckProvider.AUTHORITY}/a.jpg")) })
     }
 
+    /**
+     * How long a call waits, on the clock: an app that gives nothing ends it at the silent limit (at every stage of a
+     * call), one that keeps giving is waited for past it, and never past the total. A read of an MHT file or a saved
+     * page waited for ever, and nothing on the screen said so.
+     */
+    @Test fun aSilentAppEndsTheCallAndOneThatKeepsGivingDoesNot() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        Robolectric.setupContentProvider(StuckProvider::class.java, StuckProvider.AUTHORITY)
+        val uri = Uri.parse("content://${StuckProvider.AUTHORITY}/a.jpg")
+        fun timed(wait: OutsideWait, work: suspend OutsideCall.() -> Any?): Pair<Result<Any?>, Long> {
+            val began = System.nanoTime()
+            // The outer limit only keeps the test from hanging when the inner one is missing.
+            val result = runBlocking { withTimeoutOrNull(5_000) { outsideCall(wait, work = work) } } ?: Result.failure(AssertionError("no limit"))
+            return result to (System.nanoTime() - began) / 1_000_000
+        }
+        val silent = OutsideWait.Within(silentMillis = 300, totalMillis = 60_000)
+        for (stage in listOf("query", "open", "read")) {
+            StuckProvider.stuckAt = stage
+            StuckProvider.release = CountDownLatch(1)
+            try {
+                val (result, took) = timed(silent) {
+                    runInterruptible {
+                        query(context.contentResolver, uri, null) { it.count }
+                        read(context.contentResolver, uri) { it.readBytes() }
+                    }
+                }
+                assertIs<OutsideAppSilentException>(result.exceptionOrNull(), "stuck at the $stage")
+                assertTrue(took in 250..2_000, "stuck at the $stage: ended after $took ms")
+            } finally {
+                StuckProvider.release.countDown()
+            }
+        }
+        awaitNothingInFlight()
+        StuckProvider.stuckAt = "nowhere"
+        // Ten answers 100 ms apart: longer than the silent limit in all, and never silent for that long.
+        val (slow, _) = timed(silent) { repeat(10) { Thread.sleep(100); answered() }; "whole" }
+        assertEquals("whole", slow.getOrThrow())
+        val (endless, took) = timed(OutsideWait.Within(silentMillis = 300, totalMillis = 600)) { runInterruptible { while (true) { Thread.sleep(50); answered() } } }
+        assertIs<OutsideAppSilentException>(endless.exceptionOrNull())
+        assertTrue(took in 550..2_500, "ended after $took ms")
+        awaitNothingInFlight()
+    }
+
+    /** A document of [bytes], in pieces of at most [piece]; from [stuckAt] on it waits for [release], deaf to interrupts and closes. */
+    private class Document(val bytes: ByteArray, val piece: Int = Int.MAX_VALUE, val stuckAt: Int = Int.MAX_VALUE, val release: CountDownLatch = CountDownLatch(0)) : java.io.InputStream() {
+        private var at = 0
+        val closes = CopyOnWriteArrayList<String>()
+        override fun read(): Int = error("one byte a time")
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (at >= stuckAt) awaitIgnoringInterrupts(release)
+            if (at == bytes.size) return -1
+            val count = minOf(len, piece, bytes.size - at)
+            bytes.copyInto(b, off, at, at + count); at += count
+            return count
+        }
+        override fun close() { closes += currentThreadName() }
+    }
+
+    private suspend fun FileReadSource.all(buffer: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val into = ByteArray(buffer + 3)
+        while (true) {
+            val count = read(into, 3, buffer)
+            if (count < 0) return out.toByteArray()
+            out.write(into, 3, count)
+        }
+    }
+
+    /** Every byte once and in order, whatever the sizes of the pieces on either end; the stream is closed once, off the caller's thread. */
+    @Test fun aDocumentTakenInPiecesIsWhole() {
+        val caller = Executors.newSingleThreadExecutor { Thread(it, "caller-thread") }
+        try {
+            for (size in listOf(0, 1, 65_535, 65_536, 65_537, 300_000)) for (piece in listOf(1_000, Int.MAX_VALUE)) for (buffer in listOf(777, 65_536, 200_000)) {
+                val document = Document(ByteArray(size) { (it % 251).toByte() }, piece)
+                val read = runBlocking(caller.asCoroutineDispatcher()) { outsideRead({ document }) { it.all(buffer) } }.getOrThrow()
+                assertTrue(document.bytes.contentEquals(read), "$size bytes in pieces of $piece into $buffer: ${read.size}")
+                awaitNothingInFlight()
+                assertEquals(1, document.closes.size)
+                assertTrue(document.closes.none { it.startsWith("caller-thread") }, "closed on ${document.closes}")
+            }
+        } finally {
+            caller.shutdownNow()
+        }
+    }
+
+    @Test fun aDocumentThatCannotBeOpenedOrReadFailsAsItIs() = runBlocking<Unit> {
+        assertIs<java.io.FileNotFoundException>(outsideRead({ null }) { it.all(100) }.exceptionOrNull())
+        assertEquals("denied", assertIs<SecurityException>(outsideRead({ throw SecurityException("denied") }) { it.all(100) }.exceptionOrNull()).message)
+        val broken = object : java.io.InputStream() {
+            var reads = 0
+            override fun read(): Int = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int = if (reads++ == 0) 10 else throw java.io.IOException("gone")
+        }
+        assertEquals("gone", outsideRead({ broken }) { it.all(100) }.exceptionOrNull()?.message)
+        // What the taking itself fails with, or answers without reading to the end.
+        val unread = Document(ByteArray(10))
+        assertEquals("full", outsideRead<Unit>({ unread }) { throw java.io.IOException("full") }.exceptionOrNull()?.message)
+        assertEquals("early", outsideRead({ unread }) { "early" }.getOrThrow())
+        awaitNothingInFlight()
+    }
+
+    /**
+     * An app that never answers (its open, or a read part way), and hears neither the interrupt nor the close: a cancel
+     * ends the taking at once with its clean-up, the next document is taken meanwhile, and what the stuck app gives in the
+     * end goes nowhere. An import that read the stream itself waited for it, and nothing else could be picked.
+     */
+    @Test fun aCancelledTakingDoesNotWaitForAStuckApp() = runBlocking<Unit> {
+        for (stage in listOf("open", "read")) {
+            awaitNothingInFlight()
+            val release = CountDownLatch(1)
+            val document = Document(ByteArray(100_000) { 1 }, piece = 10_000, stuckAt = if (stage == "read") 20_000 else Int.MAX_VALUE, release = release)
+            val taken = java.util.concurrent.atomic.AtomicInteger()
+            val cleaned = CountDownLatch(1)
+            val job = launch(AppDispatchers.io) {
+                val _ = outsideRead({ if (stage == "open") awaitIgnoringInterrupts(release); document }) { source ->
+                    try {
+                        val buffer = ByteArray(10_000)
+                        while (true) { val count = source.read(buffer); if (count < 0) break; val _ = taken.addAndGet(count) }
+                    } finally {
+                        cleaned.countDown()
+                    }
+                }
+            }
+            val until = System.nanoTime() + 5_000_000_000
+            while (taken.get() < (if (stage == "read") 20_000 else 0) && System.nanoTime() < until) delay(5)
+            delay(50)
+            job.cancel()
+            val ended = withTimeoutOrNull(500) { job.join() } != null
+            // Let go before the check: a cancel that waits would hold the test for ever.
+            if (!ended) release.countDown()
+            assertTrue(ended, "stuck at the $stage: the cancel waited")
+            assertTrue(cleaned.await(0, TimeUnit.SECONDS), "the taking cleaned up")
+            assertEquals(1, outsideCallsInFlight(), "the stuck worker holds its place")
+            val next = Document(ByteArray(50) { 2 })
+            assertEquals(50, outsideRead({ next }) { it.all(100) }.getOrThrow().size)
+            val before = taken.get()
+            release.countDown()
+            awaitNothingInFlight()
+            assertEquals(before, taken.get(), "a late piece went nowhere")
+        }
+    }
+
     @Test fun aLateAnswerIsReleasedNotLost() = runBlocking {
         val answer = CountDownLatch(1)
         val released = CopyOnWriteArrayList<String>()
         val got = withTimeoutOrNull(100) {
-            outsideCall(release = { released += it }) {
+            outsideCall(OutsideWait.UntilCancelled, release = { released += it }) {
                 // Not interruptible: the other app answers when it answers.
                 while (!answer.await(10, TimeUnit.MILLISECONDS)) Thread.onSpinWait()
                 "late"
@@ -124,7 +266,7 @@ class OutsideDocumentsTest {
         val closed = CountDownLatch(1)
         val ended = CountDownLatch(1)
         val got = withTimeoutOrNull(100) {
-            outsideCall {
+            outsideCall(OutsideWait.UntilCancelled) {
                 try {
                     signal.setOnCancelListener { signalled.countDown() }
                     closeOnCancel(Closeable { closed.countDown() })
@@ -143,7 +285,7 @@ class OutsideDocumentsTest {
     @Test fun nothingRunsOnTheCallersThread() {
         val caller = Executors.newSingleThreadExecutor { Thread(it, "caller-thread") }
         try {
-            val worker = runBlocking(caller.asCoroutineDispatcher()) { outsideCall { currentThreadName() } }.getOrThrow()
+            val worker = runBlocking(caller.asCoroutineDispatcher()) { outsideCall(OutsideWait.UntilCancelled) { currentThreadName() } }.getOrThrow()
             // Thread names carry the coroutine's name in debug runs ("caller-thread @coroutine#1").
             assertTrue(!worker.startsWith("caller-thread"), "the work ran on $worker")
             val waited = runBlocking(caller.asCoroutineDispatcher()) { outsideWork { currentThreadName() } }.getOrThrow()
@@ -156,7 +298,7 @@ class OutsideDocumentsTest {
 
     @Test fun aFailureComesThroughAsItIs() = runBlocking<Unit> {
         // As a failed Result, never thrown: each caller says what it means there.
-        val failure = assertIs<java.io.IOException>(outsideCall<Unit> { throw java.io.IOException("provider failed") }.exceptionOrNull())
+        val failure = assertIs<java.io.IOException>(outsideCall<Unit>(OutsideWait.UntilCancelled) { throw java.io.IOException("provider failed") }.exceptionOrNull())
         assertEquals("provider failed", failure.message)
         assertIs<java.io.IOException>(outsideWork<Unit> { throw java.io.IOException("provider failed") }.exceptionOrNull())
     }
@@ -217,7 +359,7 @@ class OutsideDocumentsTest {
                     }
                 }
                 val job = kotlinx.coroutines.CoroutineScope(callerDispatcher).launch {
-                    val _ = runCatching { if (form == "call") outsideCall(work = work) else outsideWork(work) }
+                    val _ = runCatching { if (form == "call") outsideCall(OutsideWait.UntilCancelled, work = work) else outsideWork(work) }
                 }
                 if (end == "cancel") {
                     Thread.sleep(100)
@@ -250,11 +392,11 @@ class OutsideDocumentsTest {
         awaitNothingInFlight()
         val answer = CountDownLatch(1)
         repeat(MAX_OUTSIDE_CALLS_IN_FLIGHT) {
-            assertNull(withTimeoutOrNull(20) { outsideCall { awaitIgnoringInterrupts(answer) } })
+            assertNull(withTimeoutOrNull(20) { outsideCall(OutsideWait.UntilCancelled) { awaitIgnoringInterrupts(answer) } })
         }
         assertEquals(MAX_OUTSIDE_CALLS_IN_FLIGHT, outsideCallsInFlight())
         val started = System.nanoTime()
-        assertIs<OutsideAppNotAnsweringException>(outsideCall { "never runs" }.exceptionOrNull())
+        assertIs<OutsideAppNotAnsweringException>(outsideCall(OutsideWait.UntilCancelled) { "never runs" }.exceptionOrNull())
         assertIs<OutsideAppNotAnsweringException>(outsideWork { "never runs" }.exceptionOrNull())
         // Through a picker: the refusal is "could not read" (null), which every picker tells; it used to be thrown
         // past the picker and crashed the app.
@@ -262,7 +404,7 @@ class OutsideDocumentsTest {
         assertTrue((System.nanoTime() - started) / 1_000_000 < 100, "refused at once")
         answer.countDown()
         awaitNothingInFlight()
-        assertEquals("answered", outsideCall { "answered" }.getOrThrow())
+        assertEquals("answered", outsideCall(OutsideWait.UntilCancelled) { "answered" }.getOrThrow())
     }
 
     /**
@@ -310,7 +452,7 @@ class OutsideDocumentsTest {
                         // Cancelled before the call: the worker is cancelled before any thread takes it.
                         coroutineContext[kotlinx.coroutines.Job]!!.cancel()
                     }
-                    val _ = outsideCall { if (i % 2 == 0) "answer" else { Thread.yield(); "late" } }
+                    val _ = outsideCall(OutsideWait.UntilCancelled) { if (i % 2 == 0) "answer" else { Thread.yield(); "late" } }
                 }
             }
             // Cancel each at a different moment around its answer.
@@ -323,9 +465,9 @@ class OutsideDocumentsTest {
         awaitNothingInFlight()
         val answer = CountDownLatch(1)
         repeat(MAX_OUTSIDE_CALLS_IN_FLIGHT) {
-            assertNull(withTimeoutOrNull(20) { outsideCall { awaitIgnoringInterrupts(answer) } })
+            assertNull(withTimeoutOrNull(20) { outsideCall(OutsideWait.UntilCancelled) { awaitIgnoringInterrupts(answer) } })
         }
-        assertIs<OutsideAppNotAnsweringException>(outsideCall { "17th" }.exceptionOrNull(), "the cap still holds")
+        assertIs<OutsideAppNotAnsweringException>(outsideCall(OutsideWait.UntilCancelled) { "17th" }.exceptionOrNull(), "the cap still holds")
         answer.countDown()
         awaitNothingInFlight()
     }
@@ -368,17 +510,18 @@ class StuckProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (stuckAt == "open") awaitIgnoringInterrupts(release)
-        val (readEnd, writeEnd) = ParcelFileDescriptor.createPipe()
         if (stuckAt != "read") {
+            val (readEnd, writeEnd) = ParcelFileDescriptor.createPipe()
             ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { it.write(byteArrayOf(-1, -40, -1, -32)) }
-        } else {
-            // Nothing is written until the test lets go: the read waits on the pipe.
-            Thread {
-                awaitIgnoringInterrupts(release)
-                runCatching { writeEnd.close() }
-            }.start()
+            return readEnd
         }
-        return readEnd
+        // Nothing is written until the test lets go: the read waits. A pipe of the system, as the test runtime's createPipe
+        // is a file, whose read ends at once.
+        val pipe = java.io.File(java.nio.file.Files.createTempDirectory("stuck").toFile(), "pipe")
+        check(ProcessBuilder("mkfifo", pipe.path).start().waitFor() == 0)
+        val letGo = release
+        Thread { java.io.FileOutputStream(pipe).use { awaitIgnoringInterrupts(letGo) } }.start()
+        return ParcelFileDescriptor.open(pipe, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
     override fun getType(uri: Uri): String {

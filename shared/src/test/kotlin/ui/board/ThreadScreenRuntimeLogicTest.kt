@@ -20,6 +20,7 @@ import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.repository.SavedThreadRepository
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.DEFAULT_MANUAL_SAVE_ROOT
 import com.valoser.futacha.shared.service.SavedMediaFile
@@ -115,8 +116,11 @@ import com.valoser.futacha.shared.ui.board.thread.ARCHIVE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.OFFLINE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.THREAD_MANUAL_SAVE_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.THREAD_REMOTE_LOAD_TIMEOUT_MS
+import org.junit.Rule
 
 class ThreadScreenRuntimeLogicTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun threadMessageRuntimeHelpers_showOptionalMessageAndApplySaveErrorState() = runBlocking {
         val shownMessages = mutableListOf<String>()
@@ -456,7 +460,8 @@ class ThreadScreenRuntimeLogicTest {
                     entries = entries,
                     indexByKey = buildMediaPreviewIndexByKey(entries)
                 )
-            }
+            },
+            tell = { never("nothing failed: $it") },
         )
 
         bindings.normalizePreviewState()

@@ -1,7 +1,8 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
@@ -107,8 +108,7 @@ class FutachaArchiveReportInstrumentedTest {
 
     @Test fun nothingIsNotedUntilTheSharedSwitchIsEnabled() {
         openThread()
-        Thread.sleep(2_000)
-        rule.waitForIdle()
+        rule.letTimePass(2_000)
         assertEquals(0, runBlocking { store.archiveReportOutboxStats() }.total)
         assertTrue(enqueued.isEmpty())
     }

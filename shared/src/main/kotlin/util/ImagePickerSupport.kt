@@ -40,7 +40,7 @@ internal fun buildPickedImageData(
         return null
     }
     val resolvedFileName = fileName?.trim().orEmpty().ifBlank { fallbackFileName }
-    return ImageData(bytes, resolvedFileName)
+    return ImageData(bytes, resolvedFileName, isHandwriting = false)
 }
 
 internal fun normalizePickedImageData(

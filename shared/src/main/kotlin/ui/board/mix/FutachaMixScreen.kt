@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.mix
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.foundation.layout.*
@@ -112,11 +114,13 @@ internal fun FutachaMixScreen(
 ) {
     var editing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val definition = mix.definition
     val confirmMixMembers = rememberMixR18Confirmation(store)
     var creating by remember(definition.id) { mutableStateOf(false) }
     val order = definition.order
-    var message by remember(definition.id) { mutableStateOf<String?>(null) }
+    val messages = com.valoser.futacha.shared.ui.rememberScreenMessage(definition.id)
+    var message by messages.state
     var orderMenu by remember(definition.id) { mutableStateOf(false) }
     val globalWatchWords by (stateStore?.observedWatchWords?.collectPreferenceAsState(initial = emptyList()) ?: remember { mutableStateOf(emptyList<String>()) })
     val boardWatchWordMap by (stateStore?.observedBoardWatchWords?.collectPreferenceAsState(initial = null) ?: remember { mutableStateOf<Map<String, List<String>>?>(null) })
@@ -153,7 +157,7 @@ internal fun FutachaMixScreen(
             }, fetch = fetcher::fetch, cacheNamespace = modePolicy.name,
             isEnabled = { com.valoser.futacha.shared.site.MixAvailability.enabled })
     }
-    val sessionState by session.state.collectAsState()
+    val sessionState by session.state.collectAsStateWithLifecycle()
     val result = sessionState.result
     val running = sessionState.running
     LaunchedEffect(session, definition, registeredBoards) { session.show(definition, registeredBoards) }
@@ -169,16 +173,16 @@ internal fun FutachaMixScreen(
                 onDismissRequest = { rowMenu = null },
                 title = { Text(entry.item.title?.cutText(40).orEmpty().ifBlank { "スレッド" }, maxLines = 1) },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         TextButton(onClick = { rowMenu = null; clipboard.setText(threadUrl) }) { Text("URLをコピー") }
                         TextButton(onClick = { rowMenu = null; openUrl(threadUrl) }) { Text("ブラウザで開く") }
                         TextButton(onClick = {
                             rowMenu = null
-                            scope.launch { runSuspendCatchingPreservingCancellation { addFutachaCatalogTab(store, entry.board, boardKey, entry.item, entry.replyCountOrNull) }.onFailure { message = it.message } }
+                            lastingWork.launch { runSuspendCatchingPreservingCancellation { addFutachaCatalogTab(store, entry.board, boardKey, entry.item, entry.replyCountOrNull) }.onFailure { messages.tell(it.message ?: "操作できませんでした") } }
                         }) { Text("タブに追加") }
                         TextButton(onClick = {
                             rowMenu = null
-                            scope.launch { runSuspendCatchingPreservingCancellation { registerFutachaCatalogNgThread(store, boardKey, entry.item) }.onFailure { message = it.message } }
+                            lastingWork.launch { runSuspendCatchingPreservingCancellation { registerFutachaCatalogNgThread(store, boardKey, entry.item) }.onFailure { messages.tell(it.message ?: "操作できませんでした") } }
                         }) { Text("スレッドをNGに登録") }
                     }
                 },
@@ -309,36 +313,28 @@ internal fun FutachaMixScreen(
             val phashThreshold = mixImageNgThreshold(compatPrefs, modePolicy)
             val phashRules = remember(allRules, ngEnabled) { if (!ngEnabled) emptyList() else allRules.filter { it.kind == com.valoser.futacha.shared.classic.ClassicNgKind.CATALOG_IMAGE_PHASH } }
             val cachedImageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
-            // At most 256 new fetches for the whole MIX (known hashes apply to every row), three at a time, 15 s (the same bounds as one board's catalog).
+            // Known hashes apply to every row; the others are fetched three at a time (the same bounds as one board's catalog).
+            // By picture address, for as long as this MIX shows: the work below starts again at every batch of titles, and
+            // what it had found was gone then (a picture hidden by its NG came back until it was fetched again).
+            val hashesFound = remember(definition.id) { HashMap<String, String>() }
             val phashes by produceState(emptyMap<String, String>(), ruleFiltered, phashRules, httpClient, definition.members) {
                 val client = httpClient
                 if (phashRules.isEmpty() || client == null) { value = emptyMap(); return@produceState }
                 val candidates = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                    // Every eligible picture, round-robin by board; the 256 fetches are only for the unknown ones.
+                    // Every eligible picture, round-robin by board.
                     planMixImageNgCandidates(ruleFiltered, phashRules, definition.members)
                 }
-                val lookups = com.valoser.futacha.shared.ui.toshiaki.lookUpImagePhashes(
-                    candidates, com.valoser.futacha.shared.ui.toshiaki.storedImagePhashReader(store, "FutachaMix")
-                )
-                val cached = lookups.known
-                value = cached
-                val missing = lookups.toFetch
-                if (missing.isEmpty()) return@produceState
                 val byKey = ruleFiltered.associateBy { it.key.asString() }
-                val computed = com.valoser.futacha.shared.ui.toshiaki.collectCompatImagePhashes(
-                    client, missing, cachedImageLoader = cachedImageLoader,
-                    fallbackImageUrl = { id -> byKey[id]?.item?.thumbnailUrl },
-                    resolveMissingUrl = { id -> resolveMixMissingImageUrl(byKey[id], repository::fetchOpImageUrl) },
-                    onPartial = { partial -> value = cached + partial }
-                )
-                value = cached + computed
-                // A cache: hashes not saved are computed again next time.
-                val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
-                    val toSave = missing.mapNotNull { (id, url) ->
-                        computed[id]?.let { com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey(url) to it }
-                    }.toMap()
-                    if (toSave.isNotEmpty()) store.saveImagePhashes(toSave)
-                }
+                com.valoser.futacha.shared.ui.toshiaki.findImagePhashes(client, store, "FutachaMix", candidates,
+                    fetch = com.valoser.futacha.shared.ui.toshiaki.ImagePhashFetch(
+                        cachedImageLoader = cachedImageLoader,
+                        fallbackImageUrl = { id -> byKey[id]?.item?.thumbnailUrl },
+                        resolveMissingUrl = { id -> resolveMixMissingImageUrl(byKey[id], repository::fetchOpImageUrl) },
+                    ),
+                    memory = hashesFound::get,
+                    // Called on this producer's own thread, one at a time.
+                    onComputed = { url, hash, _, _ -> hashesFound[url] = hash },
+                ) { value = it.hashes }
             }
             val entriesFor = remember { MixProducedFor() }
             val entries by produceState<List<MixEntry>>(emptyList(), definition.id, ruleFiltered, phashRules, phashes, phashThreshold) {
@@ -428,15 +424,16 @@ internal fun mixEntriesWithoutPhashNg(
     ensureActive: () -> Unit = {}
 ): List<com.valoser.futacha.shared.mix.MixEntry> {
     if (phashes.isEmpty() || phashRules.isEmpty()) return entries
+    // The rules of each board, compared once per picture however often the rows are made again.
+    val similarByBoard = HashMap<String, com.valoser.futacha.shared.classic.SimilarPictures>()
     return entries.filterNot { e ->
         ensureActive()
         val hash = phashes[e.key.asString()] ?: return@filterNot false
         val canonical = com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(e.board.url) ?: e.board.url
         val boardKey = com.valoser.futacha.shared.site.compatBoardKey(canonical)
-        phashRules.any {
-            (it.scopeKey == boardKey || it.scopeKey == "*") &&
-                com.valoser.futacha.shared.classic.ClassicImagePhash.isSimilar(hash, it.normalizedValue, threshold)
-        }
+        similarByBoard.getOrPut(boardKey) {
+            com.valoser.futacha.shared.classic.SimilarPictures.ofRules(phashRules.filter { it.scopeKey == boardKey || it.scopeKey == "*" }, threshold)
+        }.matches(hash)
     }
 }
 

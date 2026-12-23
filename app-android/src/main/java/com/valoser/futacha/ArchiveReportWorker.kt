@@ -62,7 +62,11 @@ class ArchiveReportWorker @dagger.assisted.AssistedInject constructor(
     }
 
     private suspend fun doWorkWhenDatabaseOpen(): Result {
-        val store = runCatching { compatibilityStoreProvider.get() }.getOrNull() ?: return Result.failure()
+        // Never a failure: a run appended behind this one would fail with it and be dropped (archiveReportRetryOrGiveUp).
+        val store = runSuspendCatchingPreservingCancellation { compatibilityStoreProvider.get() }.getOrElse {
+            Logger.w(TAG, "The store could not be opened: ${it::class.simpleName}")
+            return archiveReportRetryOrGiveUp(runAttemptCount)
+        }
         // The switch's ticket for this run: read again right before each send, so a run the switch was turned off
         // during sends nothing more (a cancel of this work that WorkManager refused or never confirmed changes nothing).
         val ticket = runSuspendCatchingPreservingCancellation { store.archiveReportTicket() }.getOrElse {

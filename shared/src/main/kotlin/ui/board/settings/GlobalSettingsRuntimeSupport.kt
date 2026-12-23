@@ -49,8 +49,8 @@ internal data class GlobalSettingsMutableStateBundle(
     val autoSavedCount: MutableState<Int?>,
     val autoSavedSize: MutableState<Long?>,
     val manualSaveInput: MutableState<String>,
-    val localThreadMenuEntries: MutableState<List<ThreadMenuEntryConfig>>,
-    val localCatalogNavEntries: MutableState<List<CatalogNavEntryConfig>>
+    val threadMenuEntries: com.valoser.futacha.shared.ui.board.EditsOverStored<List<ThreadMenuEntryConfig>>,
+    val catalogNavEntries: com.valoser.futacha.shared.ui.board.EditsOverStored<List<CatalogNavEntryConfig>>
 )
 
 @Composable
@@ -66,13 +66,20 @@ internal fun rememberGlobalSettingsMutableStateBundle(
         manualSaveInput = rememberSaveable(manualSaveDirectory, stateSaver = BoundedSavedText) {
             mutableStateOf(manualSaveDirectory)
         },
-        localThreadMenuEntries = remember(threadMenuEntries) {
-            mutableStateOf(resolveThreadMenuConfigState(threadMenuEntries).allEntries)
-        },
-        localCatalogNavEntries = remember(catalogNavEntries) {
-            mutableStateOf(resolveCatalogMenuConfigState(catalogNavEntries).allEntries)
-        }
+        threadMenuEntries = rememberEditsOverStored(resolveThreadMenuConfigState(threadMenuEntries).allEntries),
+        catalogNavEntries = rememberEditsOverStored(resolveCatalogMenuConfigState(catalogNavEntries).allEntries)
     )
+}
+
+/**
+ * Steps asked on a list the store echoes back. Before, the list shown was made again from each stored value, and a step
+ * made after an earlier step's echo dropped the step between.
+ */
+@Composable
+private fun <T : Any> rememberEditsOverStored(stored: T): com.valoser.futacha.shared.ui.board.EditsOverStored<T> {
+    val edits = remember { com.valoser.futacha.shared.ui.board.EditsOverStored(stored) }
+    LaunchedEffect(stored) { edits.storedNow(stored) }
+    return edits
 }
 
 internal data class GlobalSettingsRuntimeBundle(
@@ -123,7 +130,8 @@ internal fun rememberGlobalSettingsScreenRuntime(
     historyEntries: List<ThreadHistoryEntry>,
     fileSystem: FileSystem?,
     autoSavedThreadRepository: SavedThreadRepository?,
-    openFileManagerPickerRequest: Int = 0
+    openFileManagerPickerRequest: Int = 0,
+    onFileManagerPickerRequestTaken: () -> Unit = {}
 ): GlobalSettingsScreenRuntime {
     val urlLauncher = rememberUrlLauncher()
     val runtimeBundle = rememberGlobalSettingsRuntimeBundle()
@@ -143,12 +151,12 @@ internal fun rememberGlobalSettingsScreenRuntime(
     var autoSavedCount by mutableStateBundle.autoSavedCount
     var autoSavedSize by mutableStateBundle.autoSavedSize
     var manualSaveInput by mutableStateBundle.manualSaveInput
-    var localThreadMenuEntries by mutableStateBundle.localThreadMenuEntries
-    var localCatalogNavEntries by mutableStateBundle.localCatalogNavEntries
 
     LaunchedEffect(openFileManagerPickerRequest) {
         if (openFileManagerPickerRequest > 0) {
             isFileManagerPickerVisible = true
+            // Used up: composed again after the app lock, the same request opened the picker once more.
+            onFileManagerPickerRequestTaken()
         }
     }
 
@@ -173,7 +181,7 @@ internal fun rememberGlobalSettingsScreenRuntime(
             shouldShowHistoryDiagnostics = true
             historyJsonSize = null
             val encoded = encodeAppStateHistory(historyEntries, globalSettingsHistoryJson)
-            historyJsonSize = historyJsonByteSize(encoded)
+            historyJsonSize = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { historyJsonByteSize(encoded) }
         }
     }
     LaunchedEffect(effectiveAutoSavedRepository) {
@@ -196,6 +204,7 @@ internal fun rememberGlobalSettingsScreenRuntime(
         showHistoryDiagnostics = shouldShowHistoryDiagnostics
     )
     val cleanupState = remember { GlobalSettingsCleanupState() }
+    val notices = com.valoser.futacha.shared.ui.board.rememberFutachaNotices(snackbarHostState)
     val callbackBundle = buildGlobalSettingsCallbackBundle(
         inputs = GlobalSettingsCallbackBundleInputs(
             currentManualSaveInput = { manualSaveInput },
@@ -204,17 +213,15 @@ internal fun rememberGlobalSettingsScreenRuntime(
             onManualSaveDirectoryChanged = preferencesCallbacks.onManualSaveDirectoryChanged,
             onSaveDirectorySelectionChanged = preferencesCallbacks.onSaveDirectorySelectionChanged,
             onFileManagerSelected = preferencesCallbacks.onFileManagerSelected,
-            currentCatalogEntries = { localCatalogNavEntries },
-            setLocalCatalogEntries = { localCatalogNavEntries = it },
-            onCatalogNavEntriesChanged = preferencesCallbacks.onCatalogNavEntriesChanged,
-            currentThreadEntries = { localThreadMenuEntries },
-            setLocalThreadEntries = { localThreadMenuEntries = it },
-            onThreadMenuEntriesChanged = preferencesCallbacks.onThreadMenuEntriesChanged,
+            catalogEntries = mutableStateBundle.catalogNavEntries,
+            writeCatalogEntries = preferencesCallbacks.onCatalogNavEntriesChanged,
+            threadEntries = mutableStateBundle.threadMenuEntries,
+            writeThreadEntries = preferencesCallbacks.onThreadMenuEntriesChanged,
             onOpenCookieManager = onOpenCookieManager,
             urlLauncher = urlLauncher,
             onBack = onBack,
             coroutineScope = coroutineScope,
-            showSnackbar = snackbarHostState::showSnackbar,
+            showSnackbar = notices,
             clearImageCache = {
                 clearFutachaImageCaches(imageLoader)
             },
@@ -232,9 +239,9 @@ internal fun rememberGlobalSettingsScreenRuntime(
             preferencesState = preferencesState,
             preferencesCallbacks = preferencesCallbacks,
             derivedState = derivedState,
-            localCatalogNavEntries = localCatalogNavEntries,
+            localCatalogNavEntries = mutableStateBundle.catalogNavEntries.shown,
             catalogMenuCallbacks = callbackBundle.catalogMenuCallbacks,
-            localThreadMenuEntries = localThreadMenuEntries,
+            localThreadMenuEntries = mutableStateBundle.threadMenuEntries.shown,
             threadMenuCallbacks = callbackBundle.threadMenuCallbacks,
             availableSaveDirectorySelections = runtimeBundle.availableSaveDirectorySelections,
             effectiveSaveDirectorySelection = effectiveSaveDirectorySelection,

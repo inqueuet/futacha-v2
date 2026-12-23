@@ -60,9 +60,6 @@ import com.valoser.futacha.shared.classic.ClassicCatalogRuleIndex
 import com.valoser.futacha.shared.classic.ClassicImagePhash
 import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.classic.ClassicStore
-import com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey
-import com.valoser.futacha.shared.classic.isValidCompatImagePhash
-import com.valoser.futacha.shared.ui.toshiaki.collectCompatImagePhashes
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,12 +89,11 @@ import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.board.CatalogPreviewImage
-import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import com.valoser.futacha.shared.util.cutText
 
 /** What the catalog screen currently holds. Items survive a failed refresh. */
 internal data class FutaberCatalogLoad(
@@ -267,53 +263,8 @@ internal fun FutaberCatalogScreen(
             view.load = view.load.copy(isLoading = false, errorMessage = futaberFriendlyLoadError(error, "カタログ"))
         }
     }
-    // The threads whose picture looks like a registered NG image (the hash rules of the other modes), found by hashing the
-    // pictures: the ones already known first, then the rest as they arrive. Threads vanish from the list as hashes come in.
-    val cachedImageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
-    val phashHiddenIds by produceState(emptySet<String>(), load.items, phashRules, phashThreshold, archiveHttpClient, phashStore) {
-        val client = archiveHttpClient
-        if (phashRules.isEmpty() || client == null) {
-            value = emptySet()
-            return@produceState
-        }
-        val candidates = futaberCatalogPhashCandidates(load.items)
-        // Known hashes for every picture; the 256 fetches are only for the unknown ones.
-        val lookups = com.valoser.futacha.shared.ui.toshiaki.lookUpImagePhashes(
-            candidates, com.valoser.futacha.shared.ui.toshiaki.storedImagePhashReader(phashStore, "FutaberCatalog")
-        )
-        val known = lookups.known
-        value = futaberPhashHiddenIds(known, phashRules, phashThreshold)
-        val missing = lookups.toFetch
-        if (missing.isEmpty()) return@produceState
-        val computed = linkedMapOf<String, String>()
-        try {
-            collectCompatImagePhashes(
-                client, missing,
-                continueAfterBudget = true,
-                cachedImageLoader = cachedImageLoader,
-                fallbackImageUrl = { id -> load.items.firstOrNull { it.id == id }?.thumbnailUrl },
-                resolveMissingUrl = { id -> com.valoser.futacha.shared.ui.toshiaki.resolveCompatCatalogPhashUrl(load.items.firstOrNull { it.id == id }?.thumbnailUrl) {
-                    repository.fetchOpImageUrl(board.url, id)
-                } },
-                onComputed = { id, hash -> computed[id] = hash },
-                onPartial = { value = futaberPhashHiddenIds(known + computed, phashRules, phashThreshold) }
-            )
-            value = futaberPhashHiddenIds(known + computed, phashRules, phashThreshold)
-        } finally {
-            // Hashes found before a reload or a close are kept for next time.
-            val urlById = missing.toMap()
-            val toSave = computed.mapNotNull { (id, hash) -> urlById[id]?.let { classicImagePhashCachePreferenceKey(it) to hash } }.toMap()
-            if (phashStore != null && toSave.isNotEmpty()) {
-                withContext(NonCancellable) {
-                    try {
-                        phashStore.saveImagePhashes(toSave)
-                    } catch (error: Throwable) {
-                        Logger.e("FutaberCatalog", "Failed to save image hashes", error)
-                    }
-                }
-            }
-        }
-    }
+    val phashHiddenIds by rememberCatalogPhashHiddenIds(load.items,
+        CatalogPictureNgSource(board.url, phashRules, phashThreshold, archiveHttpClient, phashStore), repository, "FutaberCatalog")
     // The NG rules are applied when the list or the rules change, not at every key of the search; the search then only
     // compares the typed word (a moment after the last key) with the titles, folded once.
     val ngInput = listOf(board.id, load.items, catalogNgWords, catalogNgIndex, phashHiddenIds, catalogSharedNg)
@@ -334,8 +285,10 @@ internal fun FutaberCatalogScreen(
     val projectedNow = remember(ngVisibleItems, projection, needsMatching) {
         if (needsMatching) null else futaberProjectCatalog(ngVisibleItems, projection)
     }
+    // By identity, as its use below: an equal list fetched again was never matched, and the badges stayed away.
+    val listKey = com.valoser.futacha.shared.ui.SameInstance(ngVisibleItems)
     val projectedLater by produceState<Triple<List<CatalogItem>, FutaberCatalogProjection?, FutaberProjectedCatalog>?>(
-        null, ngVisibleItems, projection, needsMatching
+        null, listKey, projection, needsMatching
     ) {
         if (!needsMatching) return@produceState
         value = Triple(ngVisibleItems, projection, withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { futaberProjectCatalog(ngVisibleItems, projection) })
@@ -343,7 +296,7 @@ internal fun FutaberCatalogScreen(
     // While a new list (a step of the loading, an image NG result) is matched, the last result stays in its order with the
     // threads no longer listed taken out (re-audit M12: the list went back to its own order, badges gone and hidden threads
     // shown, then jumped back once matched). A list with other settings starts from its own order as before.
-    val carried = remember(ngVisibleItems, projectedLater, projection) {
+    val carried = remember(listKey, projectedLater, projection) {
         projectedLater?.takeIf { it.first !== ngVisibleItems && it.second == projection }?.let { futaberCarryProjection(it.third, ngVisibleItems) }
     }
     val projected = projectedNow
@@ -515,7 +468,7 @@ private fun FutaberCatalogRefreshSheets(
         FutaberActionSheet(
             title = "消えたスレ（新しい順）",
             actions = droppedItems.take(FUTABER_DROPPED_SHEET_MAX).map { item ->
-                FutaberPostAction("dropped-${item.id}", futaberSafeTake(futaberCatalogTitle(item), 30)) {
+                FutaberPostAction("dropped-${item.id}", futaberCatalogTitle(item).cutText(30)) {
                     setDroppedSheet(false)
                     onOpenThread(item)
                 }

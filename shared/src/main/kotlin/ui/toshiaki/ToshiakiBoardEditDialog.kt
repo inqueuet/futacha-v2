@@ -399,7 +399,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -488,7 +488,9 @@ internal fun validateCompatBoardInput(
 ): ToshiakiBoardInputValidation {
     val normalizedName = rawName.replace(" ", "").replace("　", "")
     val normalizedUrl = rawUrl.replace(" ", "")
-    val canonical = canonicalizeBoardUrl(normalizedUrl)
+    // A board that is only renamed keeps its address as it is (an あいもげ board's is not a Futaba one, and could never
+    // be renamed): the address is judged only where it can be typed.
+    val canonical = canonicalizeBoardUrl(normalizedUrl) ?: normalizedUrl.takeIf { !checkDuplicate && it.isNotEmpty() }
     val errors = buildList {
         if (normalizedName.isEmpty()) add("表示名を入力して下さい")
         if (normalizedUrl.isEmpty()) add("アドレスを入力して下さい")
@@ -556,7 +558,7 @@ internal fun ToshiakiBoardEditDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = { Text(title) },
         text = {
-                    Column(modifier = Modifier.padding(start = 16.dp)) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp)) {
                 TextField(
                     value = name,
                     onValueChange = { name = fieldEdit(name, it, TOSHIAKI_BOARD_NAME_MAX_CHARS) },

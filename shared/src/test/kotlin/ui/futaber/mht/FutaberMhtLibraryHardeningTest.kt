@@ -116,7 +116,7 @@ class FutaberMhtLibraryHardeningTest {
             FutaberMhtWriter.part(boundary, "image/jpeg", "http://evil.example/x.jpg", full) +
             FutaberMhtWriter.end(boundary)
         val library = FutaberMhtLibrary(MhtTestFileSystem())
-        val entry = library.import(bytes, "x.mht", 1L).getOrThrow()
+        val entry = library.import(bytes, "x.mht", 1L).getOrThrow().entry
         val opened = library.open(entry).getOrThrow()
 
         assertTrue(opened.thread.pictures.isEmpty())
@@ -140,7 +140,7 @@ class FutaberMhtLibraryHardeningTest {
             FutaberMhtWriter.part(boundary, "image/jpeg", "https://may.2chan.net/27/src/1.jpg", big) +
             FutaberMhtWriter.end(boundary)
         val library = FutaberMhtLibrary(MhtTestFileSystem())
-        return library to library.import(bytes, "big.mht", 1L).getOrThrow()
+        return library to library.import(bytes, "big.mht", 1L).getOrThrow().entry
     }
 
     private fun bigPictureFileBytes(): ByteArray {
@@ -202,7 +202,7 @@ class FutaberMhtLibraryHardeningTest {
             FutaberMhtWriter.part(boundary, "image/jpeg", "https://may.2chan.net/27/src/1.jpg", full) +
             FutaberMhtWriter.end(boundary)
         val library = FutaberMhtLibrary(MhtTestFileSystem())
-        val entry = library.import(bytes, "broken.mht", 1L).getOrThrow()
+        val entry = library.import(bytes, "broken.mht", 1L).getOrThrow().entry
         val opened = library.open(entry).getOrThrow()
         assertEquals("https://may.2chan.net/27/thumb/1s.jpg", opened.page.posts[0].thumbnailUrl)
         assertFalse(opened.page.posts[0].imageUrl!!.startsWith("http"))
@@ -244,20 +244,20 @@ class FutaberMhtLibraryHardeningTest {
             library.save(board, ref.copy(threadId = "30000$n"), page, fullImages = false, nowMillis = n.toLong()).getOrThrow().entry
         }
         entries.forEach { library.open(it).getOrThrow() }
-        val folders = fs.listFiles("private/futaber_mht_cache").filter { !it.startsWith(".") }
-        assertEquals(6, folders.size)
-        assertTrue(entries.last().fileName.removeSuffix(".mht") in folders)
-        assertFalse(entries.first().fileName.removeSuffix(".mht") in folders)
+        suspend fun hasFolder(entry: FutaberMhtEntry) = fs.listFiles("private/futaber_mht_cache").any { it.startsWith(entry.fileName.removeSuffix(".mht") + "-v2-") }
+        assertEquals(6, fs.listFiles("private/futaber_mht_cache").count { !it.startsWith(".") })
+        assertTrue(hasFolder(entries.last()))
+        assertFalse(hasFolder(entries.first()))
         // Nothing is written to the data folder's own cache any more.
         assertFalse(fs.exists("futaber_mht_cache"))
 
         library.delete(entries.last()).getOrThrow()
-        assertFalse(entries.last().fileName.removeSuffix(".mht") in fs.listFiles("private/futaber_mht_cache"))
+        assertFalse(hasFolder(entries.last()))
 
         // A file that no longer exists leaves nothing behind at the next open.
         fs.delete(entries[6].relativePath)
         library.open(entries[5]).getOrThrow()
-        assertFalse(entries[6].fileName.removeSuffix(".mht") in fs.listFiles("private/futaber_mht_cache"))
+        assertFalse(hasFolder(entries[6]))
     }
 
     @Test
@@ -285,14 +285,32 @@ class FutaberMhtLibraryHardeningTest {
         library.delete(entry).getOrThrow()
         assertContentEquals(thumb, fs.readBytes(path).getOrThrow())
         // The viewer's own cache is a different folder.
-        assertFalse(fs.exists("private/futaber_mht_cache/${entry.fileName.removeSuffix(".mht")}"))
+        assertTrue(fs.listFiles("private/futaber_mht_cache").none { !it.startsWith(".") })
+    }
+
+    /** The tab keeps its pictures after its file is deleted, and the next file of that name wrote over them. */
+    @Test
+    fun anotherFileOfTheSameNameLeavesThePicturesOfTheTab() = runBlocking {
+        val fs = MhtTestFileSystem()
+        val library = FutaberMhtLibrary(fs, client().http)
+        suspend fun openedPicture(of: com.valoser.futacha.shared.model.ThreadPage): Pair<FutaberMhtEntry, String> {
+            val entry = library.save(board, ref, of, fullImages = false, nowMillis = 1L).getOrThrow().entry
+            val opened = library.open(entry, keepForTab = true).getOrThrow()
+            return entry to opened.page.posts[0].thumbnailUrl!!.substringAfter("/virtual/")
+        }
+        val (first, firstPicture) = openedPicture(page)
+        library.delete(first).getOrThrow()
+        val (second, secondPicture) = openedPicture(page.copy(posts = page.posts.map { it.copy(messageHtml = it.messageHtml + "<br>x") }))
+        assertEquals(first.fileName, second.fileName)
+        assertTrue(firstPicture.substringBeforeLast('/') != secondPicture.substringBeforeLast('/'), firstPicture)
+        assertContentEquals(thumb, fs.readBytes(firstPicture).getOrThrow())
     }
 
     @Test
     fun aFileThatIsNoLongerThereIsRefusedWithAMessage(): Unit = runBlocking {
         val library = FutaberMhtLibrary(MhtTestFileSystem(), client().http)
         val missing = library.open(
-            FutaberMhtEntry("none.mht", "futaber_mht/none.mht", 0, "", "", null, null, "1", 0, 0, false, null)
+            FutaberMhtEntry("none.mht", "futaber_mht/none.mht", 0, "", "", null, null, "1", 0, 0, false, version = "", headerRead = true)
         )
         assertTrue(missing.exceptionOrNull() is FutaberMhtFormatException)
         assertNotNull(missing.exceptionOrNull()?.message)
@@ -331,10 +349,11 @@ class FutaberMhtLibraryHardeningTest {
                 if (refuseDeletes) Result.failure(java.io.IOException("refused")) else inner.deleteRecursively(path)
         }
         val library = FutaberMhtLibrary(fs)
-        val entry = library.import(bigPictureFileBytes(), "big.mht", 1L).getOrThrow()
+        val entry = library.import(bigPictureFileBytes(), "big.mht", 1L).getOrThrow().entry
         assertTrue(library.open(entry).isSuccess)
         // Another version of the file: the folder's mark no longer matches it.
-        inner.writeString("$FUTABER_MHT_CACHE_DIRECTORY/big/.extracted", "another version").getOrThrow()
+        val folder = inner.listFiles(FUTABER_MHT_CACHE_DIRECTORY).single { it.startsWith("big-") }
+        inner.writeString("$FUTABER_MHT_CACHE_DIRECTORY/$folder/.extracted", "another version").getOrThrow()
         refuseDeletes = true
         assertTrue(library.open(entry).isFailure, "the old folder is not used")
         refuseDeletes = false

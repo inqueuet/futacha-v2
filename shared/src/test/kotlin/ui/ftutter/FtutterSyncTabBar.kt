@@ -23,10 +23,16 @@ internal class FtutterSyncTabBar(
     var nowMillis: Long = 1_000L
 ) {
     val notices = mutableListOf<String>()
+    /** While true, no change of the old rows is stored (a full disk). */
+    var refusing = false
     private val queued = ArrayDeque<suspend () -> Unit>()
     private val writer = FtutterStoreTabWriter(
         store, { boards }, history,
-        editRow = { key, transform -> rows[key] = encodeFtutterList(transform(decodeFtutterList(rows[key]).orEmpty())) },
+        editRow = { key, transform ->
+            // As the real write: the change is computed, then storing it may fail.
+            val next = encodeFtutterList(transform(decodeFtutterList(rows[key]).orEmpty()))
+            if (refusing) FtutterStoredWrite.Failed else { rows[key] = next; FtutterStoredWrite.Written }
+        },
         notice = { notices += it },
         now = { nowMillis++ }
     )

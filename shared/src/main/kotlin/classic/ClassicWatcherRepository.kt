@@ -1,12 +1,18 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.model.ThreadPresence
+import com.valoser.futacha.shared.util.finishOnceAsked
+import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.OffMainOnly
+
 import com.valoser.futacha.shared.util.cutText
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import com.valoser.futacha.shared.util.inTurn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.encodeToString
@@ -31,7 +37,8 @@ internal const val CLASSIC_WATCH_RETENTION_MILLIS = 7L * 24 * 60 * 60 * 1000
 /** Joins the words one thread matched into [ClassicWatchResult.keyword]. */
 internal const val CLASSIC_WATCH_KEYWORD_SEPARATOR = " / "
 private val watcherJson = Json { ignoreUnknownKeys = true }
-private val watcherMutex = Mutex()
+/** The patrol results' read-change-writes, one at a time on a queue, never holding a lock over the store (LockIoArchitectureTest). */
+private val watcherTurns = com.valoser.futacha.shared.util.WorkQueue("patrol-results", maxRequests = 64)
 
 @Serializable
 data class ClassicWatchRule(val word: String, val boardKey: String? = null, val enabled: Boolean = true)
@@ -42,7 +49,10 @@ data class ClassicWatchResult(
     val keyword: String,
     val insertedAtEpochMillis: Long,
     val active: Boolean = true,
+    /** When the site last answered whether the thread is there (or a catalog showed it). */
     val checkedAtEpochMillis: Long = 0,
+    /** When it was last asked and did not answer: that is no check ([checkedAtEpochMillis] stays), only its turn taken. */
+    val triedAtEpochMillis: Long = 0,
     /**
      * The words it was found with as [watchWordKeys] gives them: complete, each word apart. Null in a row an older
      * version wrote, which kept them only as [keyword] (joined, and cut at 1,000 characters).
@@ -54,6 +64,11 @@ data class ClassicWatchResult(
      * [CLASSIC_WATCH_RETENTION_MILLIS] after the deletion, or sooner when a new result needs its slot.
      */
     val dismissedAtEpochMillis: Long? = null,
+    /**
+     * Found by a patrol that notifies, and not told yet: being listed and being told are two things. A post that did not
+     * happen (refused, no id, the process ended) is made by the next patrol that finds the thread again.
+     */
+    val owesNotice: Boolean = false,
     /** Opaque identity of a provider row, independent of its thread/keyword; never stored as an internal patrol result. */
     @Transient val externalEntryKey: String? = null
 )
@@ -214,6 +229,21 @@ private fun matchesWordNotDismissed(match: ClassicWatchMatch, dismissed: Classic
 }
 
 /**
+ * What a run that records patrol results has to do with their notices. "This run tells none" and "the person switched
+ * them off" were one `false`: a patrol by hand forgot the notice an earlier one still owed.
+ */
+enum class PatrolNotices {
+    /** Notifies: a new result owes a notice until [ClassicWatcherRepository.noticeGiven]. */
+    TELLS,
+
+    /** The person's switch is off: what was owed is forgotten. */
+    SWITCHED_OFF,
+
+    /** Tells none itself (a patrol by hand, a list opened): what is owed stays owed. */
+    NOT_THIS_RUN
+}
+
+/**
  * Fixed slots bound preference growth. Results never alias or delete browsing history.
  *
  * Deleting a result (one or all) keeps its row as a hidden, dated record instead of removing it (L97), so the next
@@ -226,9 +256,13 @@ class ClassicWatcherRepository(
     /** Where the results are kept: the patrol's (the default), or [WATCH_WORD_MATCH_RESULT_PREFIX] ([watchWordMatches]). */
     private val resultPrefix: String = RESULT_PREFIX,
     private val maxResults: Int = MAX_COMPAT_WATCH_RESULTS,
+    /** Where the rows are decoded, off the caller's thread; a test gives its own to keep its clock. */
+    private val backgroundDispatcher: kotlinx.coroutines.CoroutineDispatcher = AppDispatchers.parsing,
+    /** The device's time: a stored time after it was written before the clock was set back, and is no newer than now. */
+    private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     /** Replaces the rules with [rules] whatever was stored: for a restore and for tests. A person's edit is [editRules]. */
-    suspend fun saveRules(rules: List<ClassicWatchRule>) {
+    suspend fun saveRules(rules: List<ClassicWatchRule>): Unit = finishOnceAsked {
         store.savePreference(CLASSIC_WATCH_RULES_KEY, encodeValidCompatWatchRules(rules))
     }
 
@@ -237,7 +271,7 @@ class ClassicWatcherRepository(
      * in the write's transaction; a change in between reads again). Unreadable stored rules are refused with
      * [UNREADABLE_WATCH_RULES_NOTICE]: a change never replaces them with a list built from none.
      */
-    suspend fun editRules(change: suspend (List<ClassicWatchRule>) -> List<ClassicWatchRule>) {
+    suspend fun editRules(change: suspend (List<ClassicWatchRule>) -> List<ClassicWatchRule>): Unit = finishOnceAsked {
         repeat(WATCH_RULES_EDIT_TRIES) {
             val preferences = store.preferences.first()
             val rules = when (val stored = readStoredWatchRules(preferences)) {
@@ -246,7 +280,7 @@ class ClassicWatcherRepository(
             }
             val expected = listOf(CLASSIC_WATCH_RULES_KEY, CLASSIC_WATCH_WORDS_PREFERENCE_KEY).associateWith { preferences[it] }
             val encoded = encodeValidCompatWatchRules(change(rules))
-            if (store.savePreferencesIfUnchanged(expected, mapOf(CLASSIC_WATCH_RULES_KEY to encoded))) return
+            if (store.savePreferencesIfUnchanged(expected, mapOf(CLASSIC_WATCH_RULES_KEY to encoded))) return@finishOnceAsked
         }
         error("監視ワードが同時に変わったため、変更しませんでした。もう一度操作してください。")
     }
@@ -255,14 +289,24 @@ class ClassicWatcherRepository(
      * An edit by position in the rules the person saw ([shown]): made only while the stored rules are still those, so
      * a position never names another rule; unreadable stored rules are refused by [editRules].
      */
-    suspend fun editShown(shown: List<ClassicWatchRule>, change: (MutableList<ClassicWatchRule>) -> Unit) =
+    suspend fun editShown(shown: List<ClassicWatchRule>, change: (MutableList<ClassicWatchRule>) -> Unit) = finishOnceAsked {
         editRules { stored ->
             check(stored == shown) { "監視ワードが表示の後に変わりました。もう一度操作してください。" }
             stored.toMutableList().also(change)
         }
+    }
 
-    private suspend fun slots(): Map<String, ClassicWatchResult> = decodeSlots(store.preferences.first())
+    private suspend fun slots(): Map<String, ClassicWatchResult> = decodedSlots(store.preferences.first())
 
+    /** [decodeSlots] off the caller's thread: up to the result cap of rows decoded, and callers run on the main one. */
+    private suspend fun decodedSlots(preferences: Map<String, String>): Map<String, ClassicWatchResult> =
+        withContext(backgroundDispatcher) { decodeSlots(preferences) }
+
+    /** [unreadableSlots] off the caller's thread. */
+    private suspend fun unreadableSlotsOffMain(preferences: Map<String, String>): Set<String> =
+        withContext(backgroundDispatcher) { unreadableSlots(preferences) }
+
+    @OffMainOnly
     private fun decodeSlots(preferences: Map<String, String>): Map<String, ClassicWatchResult> = preferences
         .filterKeys { it.startsWith(resultPrefix) }
         .mapNotNull { (key, value) -> runCatching {
@@ -274,6 +318,7 @@ class ClassicWatcherRepository(
      * (it is not ours to replace by a guess), and a delete never answers "removed" while one of them may be the result
      * asked for.
      */
+    @OffMainOnly
     private fun unreadableSlots(preferences: Map<String, String>): Set<String> {
         val readable = decodeSlots(preferences).keys
         return preferences.filter { (key, value) -> key.startsWith(resultPrefix) && value.isNotBlank() && key !in readable }.keys
@@ -288,7 +333,7 @@ class ClassicWatcherRepository(
         val preferences = store.preferences.first()
         preferences.filter { (key, value) -> key.startsWith(resultPrefix) && value.isBlank() }
             .keys.forEach { removals[it] = null }
-        val all = decodeSlots(preferences)
+        val all = decodedSlots(preferences)
         val expired = all.filterValues { now - it.retainedSinceEpochMillis > CLASSIC_WATCH_RETENTION_MILLIS }
         expired.keys.forEach { removals[it] = null }
         return all - expired.keys
@@ -316,8 +361,10 @@ class ClassicWatcherRepository(
             }
         }
         .distinctUntilChanged()
+        // The rows are decoded, filtered and sorted off the collector's thread (a screen collects on the main one).
+        .flowOn(backgroundDispatcher)
 
-    suspend fun load(now: Long): List<ClassicWatchResult> = watcherMutex.withLock {
+    suspend fun load(now: Long): List<ClassicWatchResult> = watcherTurns.inTurn {
         val removals = mutableMapOf<String, String?>()
         val live = pruneInto(now, removals)
         if (removals.isNotEmpty()) store.savePreferences(removals)
@@ -326,23 +373,25 @@ class ClassicWatcherRepository(
     }
 
     /** Returns true for a newly detected URL, independently of whether it has been read. */
-    suspend fun record(match: ClassicWatchMatch): Boolean =
-        match.history.canonicalUrl in recordAll(listOf(match))
+    suspend fun record(match: ClassicWatchMatch): Boolean = finishOnceAsked { match.history.canonicalUrl in recordAll(listOf(match)) }
 
     /**
      * Records every match of one catalog with a single preference write, applying
      * the same rules as recording them one by one. Returns the newly detected URLs.
      */
-    suspend fun recordAll(matches: List<ClassicWatchMatch>): Set<String> = watcherMutex.withLock {
-        if (matches.isEmpty()) return@withLock emptySet()
+    suspend fun recordAll(matches: List<ClassicWatchMatch>, notices: PatrolNotices = PatrolNotices.NOT_THIS_RUN): Set<String> = finishOnceAsked {
+        watcherTurns.inTurn {
+        if (matches.isEmpty()) return@inTurn emptySet()
         val writes = mutableMapOf<String, String?>()
         val live = pruneInto(matches.minOf { it.history.contentUpdatedAtEpochMillis }, writes).toMutableMap()
-        val unreadable = unreadableSlots(store.preferences.first())
+        val unreadable = unreadableSlotsOffMain(store.preferences.first())
         val newUrls = linkedSetOf<String>()
+        val clockNow = clock()
         matches.forEach { match ->
             val now = match.history.contentUpdatedAtEpochMillis
             val previous = live.entries.firstOrNull { it.value.history.canonicalUrl == match.history.canonicalUrl }
-            if (previous != null && previous.value.history.contentUpdatedAtEpochMillis > now) return@forEach
+            // (A time still to come was stored before the clock was set back: it keeps nothing out.)
+            if (previous != null && previous.value.history.contentUpdatedAtEpochMillis.let { it > now && it <= maxOf(now, clockNow) }) return@forEach
             // A thread the person deleted stays out, unless it now matches a word it was not deleted with.
             if (previous?.value?.dismissedAtEpochMillis != null && !matchesWordNotDismissed(match, previous.value)) {
                 return@forEach
@@ -355,8 +404,13 @@ class ClassicWatcherRepository(
                 matchedWordKeys = watchWordKeys(match.words),
                 insertedAtEpochMillis = shown?.insertedAtEpochMillis ?: now,
                 // A gone-check newer than this catalog stays: a catalog read before it never makes the thread alive again.
-                active = previous?.value?.takeIf { it.checkedAtEpochMillis > now }?.active ?: true,
-                checkedAtEpochMillis = maxOf(now, previous?.value?.checkedAtEpochMillis ?: now)
+                active = previous?.value?.takeIf { it.checkedAtEpochMillis > now && it.checkedAtEpochMillis <= clockNow }?.active ?: true,
+                checkedAtEpochMillis = maxOf(now, previous?.value?.checkedAtEpochMillis?.takeIf { it <= clockNow } ?: now),
+                owesNotice = when (notices) {
+                    PatrolNotices.TELLS -> shown?.owesNotice ?: true
+                    PatrolNotices.SWITCHED_OFF -> false
+                    PatrolNotices.NOT_THIS_RUN -> shown?.owesNotice ?: false
+                }
             )
             val slot = previous?.key ?: slotFor(result, live, unreadable) ?: return@forEach
             live[slot] = result
@@ -367,6 +421,21 @@ class ClassicWatcherRepository(
         // New is what this write keeps shown: a result a later one of the same write took the slot of was never stored.
         val kept = live.values.filter { it.dismissedAtEpochMillis == null }.mapTo(HashSet()) { it.history.canonicalUrl }
         newUrls.filterTo(linkedSetOf()) { it in kept }
+    }
+    }
+
+    /** Which of [urls] are shown and not told yet ([ClassicWatchResult.owesNotice]). */
+    suspend fun owingNotice(urls: Set<String>): Set<String> =
+        slots().values.filter { it.owesNotice && it.dismissedAtEpochMillis == null && it.history.canonicalUrl in urls }
+            .mapTo(HashSet()) { it.history.canonicalUrl }
+
+    /** The notice of [urls] was given, or is not wanted: no later patrol gives it. */
+    suspend fun noticeGiven(urls: Set<String>): Unit = finishOnceAsked {
+        watcherTurns.inTurn {
+            val writes = slots().filterValues { it.owesNotice && it.history.canonicalUrl in urls }
+                .mapValues { (_, result) -> watcherJson.encodeToString(result.copy(owesNotice = false)) }
+            if (writes.isNotEmpty()) store.savePreferences(writes)
+        }
     }
 
     /**
@@ -395,21 +464,25 @@ class ClassicWatcherRepository(
      * "すべて削除" hid results the person had not seen).
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun deleteFound(found: FoundPatrolResult, now: Long): Boolean = watcherMutex.withLock {
+    suspend fun deleteFound(found: FoundPatrolResult, now: Long): Boolean = finishOnceAsked {
+        watcherTurns.inTurn {
         val preferences = store.preferences.first()
-        val rows = decodeSlots(preferences).filterValues { it.history.canonicalUrl == found.url }
+        val rows = decodedSlots(preferences).filterValues { it.history.canonicalUrl == found.url }
         val asked = rows.filterValues { it.insertedAtEpochMillis == found.foundAtMillis }
         dismiss(asked, now)
         // Not found among the readable rows while some row cannot be read: that one may be it, so it is not "removed".
-        if (asked.isEmpty() && unreadableSlots(preferences).isNotEmpty()) return@withLock false
+        if (asked.isEmpty() && unreadableSlotsOffMain(preferences).isNotEmpty()) return@inTurn false
         rows.values.none { it.dismissedAtEpochMillis == null && it.insertedAtEpochMillis != found.foundAtMillis }
+    }
     }
 
     /** "すべて削除" of a shown list: each result of [found] is hidden as [deleteFound] hides one, in one write. */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun deleteEachFound(found: Collection<FoundPatrolResult>, now: Long) = watcherMutex.withLock {
+    suspend fun deleteEachFound(found: Collection<FoundPatrolResult>, now: Long) = finishOnceAsked {
+        watcherTurns.inTurn {
         val asked = found.toSet()
         dismiss(slots().filterValues { FoundPatrolResult(it.history.canonicalUrl, it.insertedAtEpochMillis) in asked }, now)
+    }
     }
 
     private suspend fun dismiss(rows: Map<String, ClassicWatchResult>, now: Long) {
@@ -418,23 +491,30 @@ class ClassicWatcherRepository(
         if (writes.isNotEmpty()) store.savePreferences(writes)
     }
 
-    suspend fun markGone(checked: ClassicWatchResult) = markChecked(checked, true, checked.history.contentUpdatedAtEpochMillis)
+    suspend fun markGone(checked: ClassicWatchResult) = finishOnceAsked {
+        markChecked(checked, true, checked.history.contentUpdatedAtEpochMillis)
+    }
 
-    suspend fun markChecked(checked: ClassicWatchResult, gone: Boolean, now: Long) =
-        markCheckedAll(mapOf(checked to gone), now)
+    suspend fun markChecked(checked: ClassicWatchResult, gone: Boolean, now: Long) = finishOnceAsked { markCheckedAll(mapOf(checked to if (gone) ThreadPresence.GONE else ThreadPresence.ALIVE), now) }
 
     /**
      * Stores several probe outcomes in one write. Each applies only while the
      * stored result still equals the checked one, so deleted results are not
      * resurrected and a later catalog refresh is not overwritten.
      */
-    suspend fun markCheckedAll(outcomes: Map<ClassicWatchResult, Boolean>, now: Long) = watcherMutex.withLock {
-        if (outcomes.isEmpty()) return@withLock
+    suspend fun markCheckedAll(outcomes: Map<ClassicWatchResult, ThreadPresence>, now: Long) = finishOnceAsked {
+        watcherTurns.inTurn {
+        if (outcomes.isEmpty()) return@inTurn
         val writes = slots().entries.mapNotNull { (slot, current) ->
-            val gone = outcomes[current] ?: return@mapNotNull null
-            slot to watcherJson.encodeToString(current.copy(active = !gone, checkedAtEpochMillis = now))
+            val marked = when (outcomes[current] ?: return@mapNotNull null) {
+                ThreadPresence.GONE -> current.copy(active = false, checkedAtEpochMillis = now)
+                ThreadPresence.ALIVE -> current.copy(active = true, checkedAtEpochMillis = now)
+                ThreadPresence.UNKNOWN -> current.copy(triedAtEpochMillis = now)
+            }
+            slot to watcherJson.encodeToString(marked)
         }.toMap()
         if (writes.isNotEmpty()) store.savePreferences(writes)
+    }
     }
 }
 

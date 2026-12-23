@@ -16,36 +16,35 @@ import com.valoser.futacha.shared.ui.board.ALPHA_AI_POST_FILTER_ENABLED
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.SaveDirectorySelection
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 internal data class FutachaPreferenceMutationInputs(
-    val setUpdateCheckEnabled: suspend (Boolean) -> Unit = {},
-    val setBackgroundRefreshEnabled: suspend (Boolean) -> Unit,
-    val setWatchAlertEnabled: suspend (Boolean) -> Unit = {},
-    val setLightweightModeEnabled: suspend (Boolean) -> Unit,
-    val setThreadSummaryModeEnabled: suspend (Boolean) -> Unit = {},
-    val setAiPostFilterEnabled: suspend (Boolean) -> Unit = {},
-    val setAiCommandEnabled: suspend (Boolean) -> Unit = {},
-    val setAppLockPassword: suspend (String) -> Boolean = { true },
-    val clearAppLockPassword: suspend () -> Boolean = { true },
-    val setManualSaveDirectory: suspend (String) -> Unit,
-    val setAttachmentPickerPreference: suspend (AttachmentPickerPreference) -> Unit,
-    val setSaveDirectorySelection: suspend (SaveDirectorySelection) -> Unit,
-    val setThreadGalleryTapAction: suspend (ThreadGalleryTapAction) -> Unit = {},
-    val setThreadGalleryThumbnailMode: suspend (ThreadGalleryThumbnailMode) -> Unit = {},
-    val setThemeMode: suspend (ThemeMode) -> Unit = {},
-    val setThemePalette: suspend (ThemePalette) -> Unit = {},
-    val setAppIconVariant: suspend (AppIconVariant) -> Unit = {},
-    val setThreadDisplayMode: suspend (ThreadDisplayMode) -> Unit = {},
-    val setThreadBodyTextSize: suspend (ThreadBodyTextSize) -> Unit = {},
-    val setThreadPostImageSize: suspend (ThreadPostImageSize) -> Unit = {},
-    val setCompactThreadHeaderEnabled: suspend (Boolean) -> Unit = {},
-    val setCatalogFetchRows: suspend (Int) -> Unit = {},
-    val setManualSaveLocation: suspend (SaveLocation) -> Unit,
-    val setPreferredFileManager: suspend (String?, String?) -> Unit,
-    val setThreadMenuEntries: suspend (List<ThreadMenuEntryConfig>) -> Unit,
-    val setCatalogNavEntries: suspend (List<CatalogNavEntryConfig>) -> Unit
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setUpdateCheckEnabled: suspend (Boolean) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setBackgroundRefreshEnabled: suspend (Boolean) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setWatchAlertEnabled: suspend (Boolean) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setLightweightModeEnabled: suspend (Boolean) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThreadSummaryModeEnabled: suspend (Boolean) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setAiPostFilterEnabled: suspend (Boolean) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setAiCommandEnabled: suspend (Boolean) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setAppLockPassword: suspend (String) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val clearAppLockPassword: suspend () -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setManualSaveDirectory: suspend (String) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setAttachmentPickerPreference: suspend (AttachmentPickerPreference) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setSaveDirectorySelection: suspend (SaveDirectorySelection) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThreadGalleryTapAction: suspend (ThreadGalleryTapAction) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThreadGalleryThumbnailMode: suspend (ThreadGalleryThumbnailMode) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThemeMode: suspend (ThemeMode) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThemePalette: suspend (ThemePalette) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setAppIconVariant: suspend (AppIconVariant) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThreadDisplayMode: suspend (ThreadDisplayMode) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThreadBodyTextSize: suspend (ThreadBodyTextSize) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThreadPostImageSize: suspend (ThreadPostImageSize) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setCompactThreadHeaderEnabled: suspend (Boolean) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setCatalogFetchRows: suspend (Int) -> Boolean = { true },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setManualSaveLocation: suspend (SaveLocation) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setPreferredFileManager: suspend (String?, String?) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setThreadMenuEntries: suspend (List<ThreadMenuEntryConfig>) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val setCatalogNavEntries: suspend (List<CatalogNavEntryConfig>) -> Boolean
 )
 
 internal data class FutachaPreferenceMutationCallbacks(
@@ -73,57 +72,91 @@ internal data class FutachaPreferenceMutationCallbacks(
     val onCompactThreadHeaderChanged: (Boolean) -> Unit,
     val onCatalogFetchRowsChanged: (Int) -> Unit,
     val onManualSaveLocationChanged: (SaveLocation) -> Unit,
+    /** The same for the folder picked for a save, which waits for the answer. */
+    val onSaveFolderPicked: suspend (SaveLocation) -> Boolean,
     val onFileManagerSelected: (packageName: String, label: String) -> Unit,
     val onClearPreferredFileManager: () -> Unit,
-    val onThreadMenuEntriesChanged: (List<ThreadMenuEntryConfig>) -> Unit,
-    val onCatalogNavEntriesChanged: (List<CatalogNavEntryConfig>) -> Unit
+    val onThreadMenuEntriesChanged: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<ThreadMenuEntryConfig>,
+    val onCatalogNavEntriesChanged: com.valoser.futacha.shared.ui.board.MenuEntriesWrite<CatalogNavEntryConfig>
 )
 
-internal fun launchFutachaCallbackMutation(
-    coroutineScope: CoroutineScope,
-    start: CoroutineStart = CoroutineStart.DEFAULT,
-    block: suspend () -> Unit
+/**
+ * Runs a change of a setting on lasting work: leaving the screen or the mode does not stop it before it is stored. A
+ * change that was not stored (answered false, or failed) is told through [onNotSaved].
+ */
+internal fun launchFutachaSettingSave(
+    coroutineScope: com.valoser.futacha.shared.ui.LastingWork,
+    onNotSaved: () -> Unit,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen save: suspend () -> Boolean
 ) {
-    coroutineScope.launch(start = start) { block() }
+    val _ = coroutineScope.launch {
+        val saved = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { save() }
+            .onFailure { failure -> com.valoser.futacha.shared.util.Logger.e("FutachaAppMutation", "A setting was not stored", failure) }
+            .getOrDefault(false)
+        if (!saved) onNotSaved()
+    }
 }
 
+/**
+ * A menu list's write on lasting work, answered once: whether the store took it. A write that fails, throws or is
+ * cancelled (also before it started) answers "not taken", so the settings show the stored list again.
+ */
+internal fun <T> menuEntriesWrite(
+    work: com.valoser.futacha.shared.ui.LastingWork,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen store: suspend (List<T>) -> Boolean
+): com.valoser.futacha.shared.ui.board.MenuEntriesWrite<T> =
+    com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written ->
+        val told = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun tell(taken: Boolean) {
+            if (told.compareAndSet(false, true)) written(taken)
+        }
+        val _ = work.launchAlwaysCleaning(cleanUp = { tell(false) }) {
+            tell(
+                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { store(entries) }
+                    .onFailure { failure -> com.valoser.futacha.shared.util.Logger.w("FutachaAppMutation", "A menu list was not written: ${failure.message}") }
+                    .getOrDefault(false)
+            )
+        }
+    }
+
 internal fun buildFutachaPreferenceMutationCallbacks(
-    coroutineScope: CoroutineScope,
-    inputs: FutachaPreferenceMutationInputs
+    coroutineScope: com.valoser.futacha.shared.ui.LastingWork,
+    inputs: FutachaPreferenceMutationInputs,
+    onNotSaved: () -> Unit
 ): FutachaPreferenceMutationCallbacks {
     return FutachaPreferenceMutationCallbacks(
         onUpdateCheckChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setUpdateCheckEnabled(enabled)
             }
         },
         onBackgroundRefreshChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setBackgroundRefreshEnabled(enabled)
             }
         },
         onWatchAlertChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setWatchAlertEnabled(enabled)
             }
         },
         onLightweightModeChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setLightweightModeEnabled(enabled)
             }
         },
         onThreadSummaryModeChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThreadSummaryModeEnabled(enabled)
             }
         },
         onAiPostFilterChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setAiPostFilterEnabled(enabled && ALPHA_AI_POST_FILTER_ENABLED)
             }
         },
         onAiCommandChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setAiCommandEnabled(enabled && ALPHA_AI_COMMAND_ENABLED)
             }
         },
@@ -134,95 +167,96 @@ internal fun buildFutachaPreferenceMutationCallbacks(
             awaitFutachaBoardSave(coroutineScope) { inputs.clearAppLockPassword() }
         },
         onManualSaveDirectoryChanged = { directory ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setManualSaveDirectory(directory)
             }
         },
         onAttachmentPickerPreferenceChanged = { preference ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setAttachmentPickerPreference(preference)
             }
         },
         onSaveDirectorySelectionChanged = { selection ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setSaveDirectorySelection(selection)
             }
         },
         onThreadGalleryTapActionChanged = { action ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThreadGalleryTapAction(action)
             }
         },
         onThreadGalleryThumbnailModeChanged = { mode ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThreadGalleryThumbnailMode(mode)
             }
         },
         onThemeModeChanged = { mode ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThemeMode(mode)
             }
         },
         onThemePaletteChanged = { palette ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThemePalette(palette)
             }
         },
         onAppIconVariantChanged = { variant ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setAppIconVariant(variant)
             }
         },
         onThreadDisplayModeChanged = { mode ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThreadDisplayMode(mode)
             }
         },
         onThreadBodyTextSizeChanged = { size ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThreadBodyTextSize(size)
             }
         },
         onThreadPostImageSizeChanged = { size ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setThreadPostImageSize(size)
             }
         },
         onCompactThreadHeaderChanged = { enabled ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setCompactThreadHeaderEnabled(enabled)
             }
         },
         onCatalogFetchRowsChanged = { rows ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setCatalogFetchRows(rows)
             }
         },
         onManualSaveLocationChanged = { location ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setManualSaveLocation(location)
             }
         },
+        onSaveFolderPicked = { location ->
+            val saved = awaitFutachaBoardSave(coroutineScope) {
+                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { inputs.setManualSaveLocation(location) }
+                    .onFailure { failure -> com.valoser.futacha.shared.util.Logger.e("FutachaAppMutation", "The picked save folder was not stored", failure) }
+                    .getOrDefault(false)
+            }
+            if (!saved) onNotSaved()
+            saved
+        },
         onFileManagerSelected = { packageName, label ->
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setPreferredFileManager(packageName, label)
             }
         },
         onClearPreferredFileManager = {
-            launchFutachaCallbackMutation(coroutineScope) {
+            launchFutachaSettingSave(coroutineScope, onNotSaved) {
                 inputs.setPreferredFileManager(null, null)
             }
         },
-        onThreadMenuEntriesChanged = { entries ->
-            launchFutachaCallbackMutation(coroutineScope) {
-                inputs.setThreadMenuEntries(entries)
-            }
-        },
-        onCatalogNavEntriesChanged = { entries ->
-            launchFutachaCallbackMutation(coroutineScope) {
-                inputs.setCatalogNavEntries(entries)
-            }
-        }
+        onThreadMenuEntriesChanged = menuEntriesWrite(coroutineScope, inputs.setThreadMenuEntries),
+        onCatalogNavEntriesChanged = menuEntriesWrite(coroutineScope, inputs.setCatalogNavEntries)
     )
 }
 

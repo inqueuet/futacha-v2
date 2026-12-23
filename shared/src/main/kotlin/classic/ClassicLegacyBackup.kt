@@ -149,7 +149,8 @@ private fun parseLegacySettingBackup(root: JsonObject): ClassicLegacyBackupData 
             ?.replace("http://", "https://")
             ?.trim()
             .orEmpty()
-        val canonicalUrl = canonicalizeBoardUrl(originalUrl) ?: return@mapNotNull null
+        val canonicalUrl = canonicalizeBoardUrl(originalUrl)?.takeIf { it.length <= 500 }
+            ?: return@mapNotNull null.also { refused += "arrBoardList" }
         ClassicLegacyBoardRecord(
             name = name.ifBlank { canonicalUrl },
             canonicalUrl = canonicalUrl,
@@ -175,7 +176,7 @@ private fun parseLegacySettingBackup(root: JsonObject): ClassicLegacyBackupData 
                     } else rawKey
                 }?.takeIf { it in masterKeys }
                     ?: return@mapNotNull null
-                val state = values.stringAt(1)?.toIntOrNull() ?: return@mapNotNull null
+                val state = values.stringAt(1)?.toIntOrNull() ?: return@mapNotNull null.also { refused += arrayKey }
                 val active = state == 1
                 // 18-20 writes 2 for 「非表示」 on the thread toolbar.
                 val hidden = state == 2 && classicToolbarOffersHidden(surface)

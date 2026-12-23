@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.os.SystemClock
@@ -45,7 +44,7 @@ class Release137ScreenCheckInstrumentedTest {
 
     @Test fun thePostGapIsReallyNarrowerAndWider() {
         rule.setContent { MaterialTheme { androidx.compose.foundation.layout.Column(Modifier.testTag("row")) {
-            ToshiakiPostRow(ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "test"), fontSize = 14, thumbnailSize = 64)
+            ToshiakiPostRow(ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "test"), fontSize = 14, thumbnailSize = 64, privacyAlpha = 1f)
         } } }
         fun height(): Float { rule.waitForIdle(); return rule.onNodeWithTag("row").getBoundsInRoot().height.value }
         val standard = height()

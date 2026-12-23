@@ -26,15 +26,15 @@ class CompatRefreshUnfinishedNoticeTest {
 
     @Test
     fun everyToldResultSaysWhatTheTimeLeftUnchecked() {
-        notices(ClassicBackgroundRefreshResult(updatedTabs = 1, unfinished = 2)).forEach { notice ->
+        notices(ClassicBackgroundRefreshResult(emptyMap(), updatedTabs = 1, unfinished = 2)).forEach { notice ->
             assertTrue(notice.contains(unfinishedNote), notice)
         }
-        assertFalse(toshiakiWatchPatrolNotice(ClassicBackgroundRefreshResult(unfinished = 1)).contains("巡回完了"))
+        assertFalse(toshiakiWatchPatrolNotice(ClassicBackgroundRefreshResult(emptyMap(), unfinished = 1)).contains("巡回完了"))
     }
 
     @Test
     fun aRunThatFinishedTellsWhatItDidBefore() {
-        val finished = ClassicBackgroundRefreshResult(updatedTabs = 3, deadTabs = 1, failures = 2)
+        val finished = ClassicBackgroundRefreshResult(emptyMap(), updatedTabs = 3, deadTabs = 1, failures = 2)
         notices(finished).forEach { notice -> assertFalse(notice.contains(unfinishedNote), notice) }
         assertEquals("巡回完了：新着0件／失敗2件", toshiakiWatchPatrolNotice(finished))
         assertEquals("新たに保存 0件／失敗 2件", toshiakiWatchCheckNowNotice(finished))

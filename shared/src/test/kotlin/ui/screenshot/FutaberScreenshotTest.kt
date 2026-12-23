@@ -69,7 +69,7 @@ class FutaberScreenshotTest {
             )
         }
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val boards by appState.boards.collectAsState(emptyList())
             val prefs by store.preferences.collectAsState(emptyMap())
             val ngRules by store.ngRules.collectAsState(emptyList())
@@ -81,7 +81,7 @@ class FutaberScreenshotTest {
                     mediaServices = com.valoser.futacha.shared.ui.futaber.FutaberMediaServices(store, null, null, null), appVersion = "test"
                 )
             }
-        }
+        }}
         waitForTag("futaber-catalog-item")
     }
 

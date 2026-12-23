@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import com.valoser.futacha.shared.util.contentProviderAuthority
 import androidx.core.content.edit
@@ -21,9 +22,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,8 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
     internal var compatBackAnimationCallback: OnBackAnimationCallback? = null
         private set
     private lateinit var inAppUpdateController: AndroidInAppUpdateController
+    /** Made through a launcher alias in another app's task, this one brought the app's own task forward and finished. */
+    private var leftForTheOwnTask = false
 
     // ComponentActivity exposes this override through an androidx.core restricted
     // API marker even though overriding it is the supported Activity hook for
@@ -110,9 +113,10 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
      * ends), so the Application's startup work runs on the opened database as on any start.
      */
     private fun restartAfterDatabaseRetry() {
-        val launch = packageManager.getLaunchIntentForPackage(packageName)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        if (launch != null) startActivity(launch)
+        startActivity(
+            com.valoser.futacha.shared.util.appOpenIntent(this)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
         finishAffinity()
         android.os.Process.killProcess(android.os.Process.myPid())
     }
@@ -138,6 +142,22 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                 android.os.SystemClock.uptimeMillis() - splashStartedAt < SPLASH_MAX_HOLD_MILLIS
         }
         super.onCreate(savedInstanceState)
+        // An intent through a launcher alias is a plain launch, and none makes a MainActivity in another app's task.
+        when (aliasEntryOf(intent?.component?.className, MainActivity::class.java.name, isTaskRoot)) {
+            AliasEntry.OwnDoor -> Unit
+            AliasEntry.PlainLaunch -> intent?.let { setIntent(it.asPlainLaunch()) }
+            AliasEntry.ToOwnTask -> {
+                val _ = runCatching {
+                    startActivity(
+                        Intent(this, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    )
+                }.onFailure { error -> com.valoser.futacha.shared.util.Logger.w("MainActivity", "Bringing the app's own task forward failed: ${error.message}") }
+                leftForTheOwnTask = true
+                finish()
+                return
+            }
+        }
         // The results waited for when the process ended are waited for again (each code once, kept if still known).
         savedInstanceState?.getIntArray(KEY_AWAITED_RESULT_CODES)?.forEach { code ->
             val _ = com.valoser.futacha.shared.util.noteActivityResultAwaited(code)
@@ -145,7 +165,19 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
         // A share or link delivered to the task's root replaces the task's own intent; opened again from Recents
         // after the app was left, that old share or link would be handled again (L151). It is a plain start.
         val incoming = intent?.takeIf { it.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 }
+        // A share still waiting (for the unlock, for its app's answer) when the screen or the process went is read again.
         if (savedInstanceState == null) receiveSharedAttachment(incoming)
+        else androidx.core.os.BundleCompat.getParcelable(savedInstanceState, KEY_WAITING_SHARE, android.net.Uri::class.java)?.let(::receiveSharedAttachment)
+        lifecycleScope.launch {
+            // Told only while the app is on screen; one not shown yet waits for it.
+            repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                injectedAppStateStore.failureToTell.collect { message ->
+                    if (message == null) return@collect
+                    android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
+                    injectedAppStateStore.failureWasTold(message)
+                }
+            }
+        }
         val app = application as? FutachaApplication
         inAppUpdateController = AndroidInAppUpdateController.forActivity(
             activity = this,
@@ -167,7 +199,9 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
         if (savedInstanceState == null) lifecycleScope.launch {
             kotlinx.coroutines.delay(AI_FEATURE_PREFETCH_DELAY_MILLIS)
             val installer = com.valoser.futacha.shared.media.analysis.AiFeatureInstallers.current ?: return@launch
-            val settings = injectedAppStateStore.mediaFeatureSettings.first()
+            // Settings that cannot be read now fetch nothing early; the editor fetches it when it is opened.
+            val settings = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { injectedAppStateStore.mediaFeatureSettings.first() }
+                .onFailure { com.valoser.futacha.shared.util.Logger.e("MainActivity", "The editors' settings could not be read", it) }.getOrNull() ?: return@launch
             if (!settings.imageEditorEnabled && !settings.videoEditorEnabled) return@launch
             val models = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.valoser.futacha.shared.media.analysis.hasAnalysisModelFiles(applicationContext)
@@ -175,7 +209,9 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
             installer.prefetch(models)
         }
         lifecycleScope.launch {
-            val updateCheckEnabled = injectedAppStateStore.isUpdateCheckEnabled.first()
+            // Not read now: only an update that must be made is offered this time. The failure ended the app at its start.
+            val updateCheckEnabled = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { injectedAppStateStore.isUpdateCheckEnabled.first() }
+                .onFailure { com.valoser.futacha.shared.util.Logger.e("MainActivity", "The update setting could not be read", it) }.getOrDefault(false)
             inAppUpdateController.checkForNewUpdate(
                 allowOptionalUpdate = updateCheckEnabled
             )
@@ -219,7 +255,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
         setContent {
             // 12-S1 (design part 2, 1-4): when the app's data cannot be opened, the stop screen comes first, in place
             // of every mode's screens (nothing below is composed, so no mode reads a store).
-            val databaseStatus = remember { CompatDatabases.status(applicationContext) }.collectAsState().value
+            val databaseStatus = remember { CompatDatabases.status(applicationContext) }.collectAsStateWithLifecycle().value
             var databaseRetrying by remember { mutableStateOf(false) }
             // P12-20: a retry or restore that ended without opening (a passing failure, or still opening after the
             // wait) keeps the stop screen in this process; it left for the normal screens on a process that never
@@ -264,14 +300,14 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                 }
                 val runRestore: (com.valoser.futacha.shared.state.room.compat.CompatDatabaseRestore.Source) -> Unit = { source ->
                         databaseRetrying = true
-                        lifecycleScope.launch {
+                        // The mark goes however the restore ends (an opened database restarts the process first).
+                        lifecycleScope.launchAlwaysCleaning(cleanUp = { databaseRetrying = false }) {
                             val restored = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 runCatching { CompatDatabases.restore(applicationContext, source) }
                                     .onFailure { com.valoser.futacha.shared.util.Logger.e("MainActivity", "Restoring the backup failed", it) }
                                     .isSuccess
                             }
                             if (restored) retryOpening() else {
-                                databaseRetrying = false
                                 android.widget.Toast.makeText(this@MainActivity, "控えから戻せませんでした", android.widget.Toast.LENGTH_LONG).show()
                             }
                         }
@@ -301,7 +337,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                         // Gemini 12-07 r2 R2-M11: not while 控えから戻す reads the lock (a retry and a restore raced).
                         if (!restoreChecking && !databaseRetrying) {
                             databaseRetrying = true
-                            lifecycleScope.launch { retryOpening() }
+                            lifecycleScope.launchAlwaysCleaning(cleanUp = { databaseRetrying = false }) { retryOpening() }
                         }
                     },
                     restoreSource = restoreSource,
@@ -327,7 +363,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                 return@setContent
             }
             // 12-S1 (design part 2, 1-4): a move to Room that has run longer than 1 s stands in for the first screen.
-            val migrationProgress = remember { CompatDatabases.migrationProgress(applicationContext) }.collectAsState().value
+            val migrationProgress = remember { CompatDatabases.migrationProgress(applicationContext) }.collectAsStateWithLifecycle().value
             if (migrationProgress != null && databaseStatus is CompatDatabases.Status.Opening) {
                 var preparingShown by remember(migrationProgress.startedAtUptimeMillis) { mutableStateOf(false) }
                 androidx.compose.runtime.LaunchedEffect(migrationProgress.startedAtUptimeMillis) {
@@ -345,12 +381,12 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
             }
             val profileStore = remember(app) { app?.experienceProfileStore }
             val activeProfile = if (profileStore != null) {
-                profileStore.activeProfile.collectAsState().value
+                profileStore.activeProfile.collectAsStateWithLifecycle().value
             } else {
                 com.valoser.futacha.shared.mode.ExperienceProfile.FUTACHA
             }
             val profileGeneration = if (profileStore != null) {
-                profileStore.generation.collectAsState().value
+                profileStore.generation.collectAsStateWithLifecycle().value
             } else {
                 0L
             }
@@ -359,8 +395,8 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
             var profileSessionActive by remember { mutableStateOf(true) }
             var profileSwitchError by remember { mutableStateOf<String?>(null) }
             var profileSwitchFailureNotice by remember { mutableStateOf<String?>(null) }
-            val profileRecoveryComplete = app?.profileRecoveryComplete?.collectAsState()?.value ?: true
-            val profileRecoveryFailure = app?.profileRecoveryFailure?.collectAsState()?.value
+            val profileRecoveryComplete = app?.profileRecoveryComplete?.collectAsStateWithLifecycle()?.value ?: true
+            val profileRecoveryFailure = app?.profileRecoveryFailure?.collectAsStateWithLifecycle()?.value
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 // The last switch was saved but its screen could not be started: said once, now.
                 // Read off the main thread; cleared only once the message has been shown and closed.
@@ -385,8 +421,8 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
             var isFutachaAppUnlocked by remember { mutableStateOf(false) }
             val fileSystem = injectedFileSystem
             val stateStore = injectedAppStateStore
-            val networkServicesReady = networkServices.ready.collectAsState(initial = false).value
-            val networkServicesError = networkServices.error.collectAsState(initial = null).value
+            val networkServicesReady = networkServices.ready.collectAsStateWithLifecycle(initialValue = false).value
+            val networkServicesError = networkServices.error.collectAsStateWithLifecycle(initialValue = null).value
             val httpClient = remember(networkServicesReady) {
                 if (networkServicesReady) networkServices.screenHttp else null
             }
@@ -397,6 +433,8 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
             }
             val autoSavedThreadRepository = injectedAutoSavedThreadRepository
             androidx.compose.runtime.LaunchedEffect(stateStore) {
+                // The launcher icon follows the setting whatever shows, also when a restore changes it in the background.
+                @Suppress("CollectWhileStopped")
                 stateStore.appIconVariant.collect { variant ->
                     com.valoser.futacha.shared.util.applyAppIconVariant(this@MainActivity, variant)
                 }
@@ -405,6 +443,8 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                 val compatStore = app?.compatibilityStore ?: return@LaunchedEffect
                 if (activeProfile.usesAppStateData) return@LaunchedEffect
                 // The history is copied by the bridge below in every mode (plan B3); only the boards' first copy is here.
+                // The boards' first copy between the two stores: a change made meanwhile must not be missed.
+                @Suppress("CollectWhileStopped")
                 stateStore.observedBoards.collect { boards ->
                     try {
                         if (boards.isNotEmpty()) compatStore.bootstrapBoardsIfNeeded(boards)
@@ -477,7 +517,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                             // normally do this continuously, but a switch can
                             // race the first Flow emission on a cold start.
                             if (!target.usesAppStateData) {
-                                val boards = stateStore.boards.first()
+                                val boards = stateStore.readBoards()
                                 val history = stateStore.readHistory()
                                 application.compatibilityStore.bootstrapBoardsIfNeeded(boards)
                                 // The boards as one list, with the changes of the mode being left (D-B1).
@@ -488,7 +528,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                             } else if (!activeProfile.usesAppStateData) {
                                 reconcileSharedBoards(stateStore, application.compatibilityStore, SharedBoardSide.COMPAT)
                                 val compatHistory = application.compatibilityStore.history.first()
-                                val mergedBoards = stateStore.boards.first()
+                                val mergedBoards = stateStore.readBoards()
                                 stateStore.updateHistory { currentHistory ->
                                     mergeCompatibilityHistory(currentHistory, compatHistory, mergedBoards)
                                 }
@@ -517,7 +557,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                                                 "background refresh" to { left ->
                                                     HistoryRefreshWorker.cancelAndAwait(BackgroundWork.of(applicationContext), left)
                                                 },
-                                                "watch sync" to { left -> application.watchSyncManager.stopAndAwait(left) },
+                                                "watch sync" to { left -> application.awaitWatchSyncManagerOrNull()?.stopAndAwait(left) ?: true },
                                             ),
                                         )
                                         if (unfinished.isNotEmpty()) {
@@ -537,8 +577,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                                 // incoming platform deep links remain valid.
                                 // From here on the switch is saved: nothing below may report it as rolled back.
                                 // An alias lookup that fails is read as "may have changed" (the relaunch that waits).
-                                val aliasesAfter = runCatching { withContext(Dispatchers.IO) { aliasManager.enabledAliases() } }
-                                    .onFailure { if (it is CancellationException) throw it }
+                                val aliasesAfter = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { withContext(Dispatchers.IO) { aliasManager.enabledAliases() } }
                                     .getOrNull()
                                 val alive = !isFinishing && !isDestroyed
                                 // H-09: only a started Activity may start the new root itself.
@@ -624,7 +663,9 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                                     session.profile.usesAppStateData &&
                                     isExperienceProfileSessionCurrent(session, profileUiController)
                                 ) {
-                                    stateStore.setWatchAlertEnabled(enabled)
+                                    if (!stateStore.setWatchAlertEnabled(enabled)) {
+                                        watchAlertPermissionResultMessage = WATCH_ALERT_NOT_SAVED
+                                    }
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -771,7 +812,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                         com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
                             AlertDialog(
                                 onDismissRequest = { watchAlertPermissionResultMessage = null },
-                                title = { Text("通知は有効になっていません") },
+                                title = { Text(if (message == WATCH_ALERT_NOT_SAVED) "設定を保存できませんでした" else "通知は有効になっていません") },
                                 text = { Text(message) },
                                 confirmButton = {
                                     TextButton(
@@ -782,7 +823,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
                         }
                     }
                     // An older watch app talked to this phone (Phase 9, 9-1): a banner, not a notification.
-                    val outdatedWatchNode = OutdatedWatchNotice.observe().collectAsState().value
+                    val outdatedWatchNode = OutdatedWatchNotice.observe().collectAsStateWithLifecycle().value
                     if (outdatedWatchNode != null && isFutachaAppUnlocked) {
                         com.valoser.futacha.shared.ui.theme.FutachaActivityTheme(stateStore) {
                             OutdatedWatchBanner(onDismiss = { OutdatedWatchNotice.dismiss(applicationContext, outdatedWatchNode) })
@@ -1009,7 +1050,8 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
 
     override fun onDestroy() {
         // A result is still waited for by the Activity made again in its place; only a finished one never gets it.
-        if (isFinishing) com.valoser.futacha.shared.util.forgetActivityResultsAwaited()
+        // Not when this one only passed the app's own task forward: the waits are the MainActivity's there.
+        if (isFinishing && !leftForTheOwnTask) com.valoser.futacha.shared.util.forgetActivityResultsAwaited()
         if (::inAppUpdateController.isInitialized) {
             inAppUpdateController.unregister()
         }
@@ -1065,19 +1107,22 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
 
     private var incomingAttachmentJob: kotlinx.coroutines.Job? = null
 
-    @Suppress("DEPRECATION")
+    /** The file of the share [incomingAttachmentJob] has not finished with; saved with the screen. */
+    private var waitingShare: android.net.Uri? = null
+
     private fun receiveSharedAttachment(incoming: Intent?) {
-        if (incoming?.action != Intent.ACTION_SEND ||
-            !(incoming.type?.startsWith("image/") == true || incoming.type?.startsWith("video/") == true)) return
-        val uri = runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                incoming.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-            } else {
-                incoming.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? android.net.Uri
-            }
-        }.getOrNull() ?: return
-        if (uri.scheme != "content") return
+        when (val share = sharedAttachmentOf(incoming)) {
+            SharedAttachment.None -> Unit
+            // A share all the same: it takes the place of the earlier one, and says that it could not be read.
+            SharedAttachment.Unreadable -> receiveSharedAttachment(null as android.net.Uri?)
+            is SharedAttachment.File -> receiveSharedAttachment(share.uri)
+        }
+    }
+
+    /** [uri]: null for a share without a file that can be read. */
+    private fun receiveSharedAttachment(uri: android.net.Uri?) {
         incomingAttachmentJob?.cancel()
+        waitingShare = uri
         incomingAttachmentJob = lifecycleScope.launch {
             // This app reads its own providers' files, which other apps cannot: a share pointing at one is read only
             // when it is a picture or a video the app would share itself (saved media shared back to a post), never a
@@ -1087,22 +1132,28 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
             val message = com.valoser.futacha.shared.ui.board.IncomingSharedAttachment.receive(
                 untilShownUnlocked = { com.valoser.futacha.shared.ui.AppShownUnlocked.awaitShownUnlocked() },
                 allowed = {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    uri == null || kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.valoser.futacha.shared.ui.toshiaki.receivedShareReadable(this@MainActivity, uri)
                     }
                 },
                 read = {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (uri == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.valoser.futacha.shared.ui.picker.readImageDataFromUri(this@MainActivity, uri, 32_000_000L)
                     }
                 }
             )
+            if (waitingShare === uri) waitingShare = null
             android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
+    override fun onNewIntent(sent: Intent) {
+        super.onNewIntent(sent)
+        // Delivered to this MainActivity, which is in the app's own task: an intent through an alias is a plain launch.
+        val intent = when (aliasEntryOf(sent.component?.className, MainActivity::class.java.name, isTaskRoot = true)) {
+            AliasEntry.OwnDoor -> sent
+            AliasEntry.PlainLaunch, AliasEntry.ToOwnTask -> sent.asPlainLaunch()
+        }
         receiveSharedAttachment(intent)
         val ai = intent.futachaAiDeepLinkOrNull()
         val thread = intent.futabaThreadDeepLinkOrNull()
@@ -1117,6 +1168,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putIntArray(KEY_AWAITED_RESULT_CODES, com.valoser.futacha.shared.util.activityResultsAwaitedCodes())
+        outState.putParcelable(KEY_WAITING_SHARE, waitingShare)
         outState.putBoolean(KEY_HAS_PENDING_DEEP_LINK_SNAPSHOT, true)
         outState.putString(KEY_PENDING_AI_DEEP_LINK, pendingDeepLinks.ai)
         outState.putString(KEY_PENDING_THREAD_DEEP_LINK, pendingDeepLinks.thread)
@@ -1230,6 +1282,7 @@ class MainActivity : FragmentActivity(), com.valoser.futacha.shared.mode.ModeInp
         const val KEY_PENDING_THREAD_DEEP_LINK = "pending_thread_deep_link"
         const val KEY_PENDING_SHORTCUT = "pending_shortcut"
         const val KEY_AWAITED_RESULT_CODES = "awaited_result_codes"
+        const val KEY_WAITING_SHARE = "waiting_share"
         const val KEY_PENDING_THREAD_READ_ALOUD_POST_ID = "pending_thread_read_aloud_post_id"
     }
 }
@@ -1268,3 +1321,6 @@ internal const val DATABASE_RETRY_WAIT_MILLIS = 120_000L
 
 /** This process, as saved with a failed retry: a saved failure counts only in the process it happened in. */
 internal val DATABASE_RETRY_PROCESS_TOKEN: String = java.util.UUID.randomUUID().toString()
+
+/** The change of the watch-word alert was not stored: the switch shows the old value again. */
+private const val WATCH_ALERT_NOT_SAVED = "監視ワード自動アラートの設定を変更できませんでした。もう一度お試しください。"

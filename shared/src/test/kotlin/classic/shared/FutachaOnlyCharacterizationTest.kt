@@ -173,7 +173,7 @@ class FutachaOnlyCharacterizationTest {
         recordFutachaVisitedThreadNow(state, state.history.first(), "100", may, context, currentTimeMillis = 1_000)
         writeFutachaThreadTab(compat, pageWrite(may, "100", posts = 2, now = 10))
         state.addSelfPostIdentifier("100", "101", boardId = may.id)
-        dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single())
+        val _ = dismissHistoryEntry(state, autoSavedThreadRepository = null, compatibilityStore = compat, entry = state.history.first().single()) // reason: the stores are checked
         assertTrue(state.history.first().isEmpty())
         assertTrue(state.selfPostIdentifiersByThread.first().isEmpty(), "the own post numbers go with the row")
         assertEquals(listOf("100"), compat.tabs.first().map { it.threadNo }, "the tab stays")

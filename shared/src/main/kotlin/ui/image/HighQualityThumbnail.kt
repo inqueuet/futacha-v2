@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.State
@@ -16,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +26,6 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
-import coil3.compose.rememberAsyncImagePainter
 import coil3.compose.asPainter
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
@@ -38,6 +37,7 @@ import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.media.source.OriginalMediaNotCached
 import com.valoser.futacha.shared.media.source.isSharedOriginalImageUrl
 import com.valoser.futacha.shared.classic.classicPreferenceValue
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -99,7 +99,7 @@ internal fun rememberThumbnailGifAnimation(store: ClassicStore?): Boolean {
             ?.distinctUntilChanged()
             ?: flowOf(true)
     }
-    return flow.collectAsState(true).value
+    return flow.collectAsStateWithLifecycle(true).value
 }
 
 /** Below this stretch the thumbnail already looks close to the original. */
@@ -122,9 +122,24 @@ internal const val HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES = 4L * 1024L * 1024L
 internal const val HIGH_QUALITY_THUMBNAIL_SETTLE_MILLIS = 200L
 internal const val HIGH_QUALITY_THUMBNAIL_RETRY_DELAY_MILLIS = 5_000L
 
-data class HighQualityThumbnailPlan(
+/**
+ * On which line the original may be downloaded. Decided from the setting and the file's stated size only; whether the
+ * line is unmetered is asked when the request is made ([rememberHighQualityThumbnailLoad]), never kept in a plan: a plan
+ * made on Wi-Fi and used after the change to a metered line downloaded the original there.
+ */
+internal enum class OriginalNetwork {
+    NEVER, UNMETERED, ALWAYS;
+
+    fun mayUse(unmeteredNow: Boolean): Boolean = when (this) {
+        NEVER -> false
+        UNMETERED -> unmeteredNow
+        ALWAYS -> true
+    }
+}
+
+internal data class HighQualityThumbnailPlan(
     val url: String,
-    val allowNetwork: Boolean,
+    val network: OriginalNetwork,
     val widthPx: Int,
     val heightPx: Int,
     val allowAnimation: Boolean
@@ -146,7 +161,6 @@ internal fun planHighQualityThumbnail(
     boxWidthPx: Int,
     boxHeightPx: Int,
     originalSizeBytes: Long?,
-    isUnmeteredConnection: Boolean,
     allowAnimation: Boolean = false,
     crop: Boolean = false
 ): HighQualityThumbnailPlan? {
@@ -166,16 +180,16 @@ internal fun planHighQualityThumbnail(
     val heightScale = boxHeightPx.toFloat() / height
     val scale = if (crop) max(widthScale, heightScale) else min(widthScale, heightScale)
     if (!scale.isFinite() || scale < HIGH_QUALITY_THUMBNAIL_MIN_UPSCALE) return null
-    val networkPermitted = when (mode) {
-        HighQualityThumbnailMode.ALWAYS -> true
-        HighQualityThumbnailMode.UNMETERED -> isUnmeteredConnection
-        else -> false
-    }
     val sizeAllowsNetwork = originalSizeBytes != null &&
         originalSizeBytes in 1..HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES
     return HighQualityThumbnailPlan(
         url = url,
-        allowNetwork = networkPermitted && sizeAllowsNetwork,
+        network = when {
+            !sizeAllowsNetwork -> OriginalNetwork.NEVER
+            mode == HighQualityThumbnailMode.ALWAYS -> OriginalNetwork.ALWAYS
+            mode == HighQualityThumbnailMode.UNMETERED -> OriginalNetwork.UNMETERED
+            else -> OriginalNetwork.NEVER
+        },
         widthPx = (width * scale).roundToInt().coerceAtLeast(1),
         heightPx = (height * scale).roundToInt().coerceAtLeast(1),
         allowAnimation = allowAnimation
@@ -184,18 +198,21 @@ internal fun planHighQualityThumbnail(
 
 internal fun buildHighQualityThumbnailRequest(
     platformContext: PlatformContext,
-    plan: HighQualityThumbnailPlan
+    plan: HighQualityThumbnailPlan,
+    /** What [OriginalNetwork.mayUse] answers now; false only reads a stored original. */
+    useNetwork: Boolean
 ): ImageRequest = ImageRequest.Builder(platformContext)
     .data(plan.url)
     .memoryCacheKey(highQualityThumbnailMemoryKey(plan))
-    .size(plan.widthPx, plan.heightPx)
+    // The plan is the whole picture's size, its short side already brought to a cropped box.
+    .size(plan.widthPx, plan.heightPx).scale(coil3.size.Scale.FIT)
     // Never enlarge a small original; a smaller decode is drawn to the slot.
     .precision(Precision.INEXACT)
     .crossfade(false)
     .memoryCachePolicy(CachePolicy.ENABLED)
     .diskCachePolicy(CachePolicy.ENABLED)
     // The original store honours this: false only reads an existing file.
-    .networkCachePolicy(if (plan.allowNetwork) CachePolicy.ENABLED else CachePolicy.DISABLED)
+    .networkCachePolicy(if (useNetwork) CachePolicy.ENABLED else CachePolicy.DISABLED)
     // The thumbnail remains the answer when the original is missing, so do
     // not spend requests on guessed extensions or archives.
     .futabaExtensionFallbackPolicy(
@@ -229,7 +246,7 @@ internal fun rememberHighQualityThumbnailMode(store: ClassicStore?): HighQuality
             ?.distinctUntilChanged()
             ?: flowOf(HighQualityThumbnailMode.DEFAULT)
     }
-    return mode.collectAsState(HighQualityThumbnailMode.DEFAULT).value
+    return mode.collectAsStateWithLifecycle(HighQualityThumbnailMode.DEFAULT).value
 }
 
 /**
@@ -304,9 +321,8 @@ private class HighQualityThumbnailLoad(val painter: Painter?, val checked: Boole
 
 /**
  * Requests the original once the slot has settled. While [networkWanted] is false
- * the request only reads stored originals; it is widened once, and only while no
- * original is shown, so a preview reloading later cannot cancel a download or
- * drop the original it already shows.
+ * the request only reads stored originals. It follows [networkWanted] and the line only while no original is shown, so
+ * neither can drop the original it already shows.
  */
 @Composable
 private fun rememberHighQualityThumbnailLoad(
@@ -321,6 +337,8 @@ private fun rememberHighQualityThumbnailLoad(
     // request was still reading the disk.
     var persistedCount by remember(plan, originals) { mutableIntStateOf(0) }
     LaunchedEffect(plan, originals) {
+        // An event stream: gated, it would miss an original saved while the app was in the background.
+        @Suppress("CollectWhileStopped")
         originals?.persistedUrls?.collect { if (it == plan.url) persistedCount += 1 }
     }
     // A fling composes and leaves slots within a few frames; probing each one for
@@ -331,27 +349,33 @@ private fun rememberHighQualityThumbnailLoad(
         settled = true
     }
     if (!settled) return HighQualityThumbnailLoad(null, checked = false)
-    var useNetwork by remember(plan) { mutableStateOf(networkWanted) }
+    // The line as it is now, also while a request waits for its turn or its retry.
+    val networkNow = networkWanted && plan.network.mayUse(rememberUnmeteredNetwork())
+    var useNetwork by remember(plan) { mutableStateOf(networkNow) }
     var attempt by remember(plan) { mutableIntStateOf(0) }
     var persistedCountAtAttempt by remember(plan, originals) { mutableIntStateOf(0) }
     var transientRetried by remember(plan) { mutableStateOf(false) }
     var checked by remember(plan) { mutableStateOf(false) }
     val request = remember(platformContext, plan, useNetwork) {
-        buildHighQualityThumbnailRequest(platformContext, if (useNetwork) plan else plan.copy(allowNetwork = false))
+        buildHighQualityThumbnailRequest(platformContext, plan, useNetwork)
     }
-    val painter = rememberAsyncImagePainter(model = request, imageLoader = imageLoader)
-    LaunchedEffect(painter, attempt) {
+    // One painter per request: Coil takes two requests that differ in the network alone for the same one and goes on with
+    // the first, so an original was not fetched once the line or the thumbnail allowed it, nor stopped when they did not.
+    val image = rememberViewerImagePainter(request, imageLoader)
+    val painter = image.painter as AsyncImagePainter
+    LaunchedEffect(attempt) {
         if (attempt > 0) painter.restart()
     }
-    LaunchedEffect(painter, networkWanted) {
-        // Read the live state: an original that has just loaded must stay.
-        if (networkWanted && !useNetwork && painter.state.value !is AsyncImagePainter.State.Success) {
-            useNetwork = true
-        }
+    LaunchedEffect(painter, networkNow) {
+        // Read the live state: an original that has just loaded must stay. Without it the request follows the line both
+        // ways: a download under way or waiting ends when the line becomes metered (the new request reads the store only).
+        if (networkNow != useNetwork && painter.state.value !is AsyncImagePainter.State.Success) useNetwork = networkNow
     }
-    val state by painter.state.collectAsState()
-    val failure = (state as? AsyncImagePainter.State.Error)?.result?.throwable
-    val failed = state is AsyncImagePainter.State.Error
+    val state = image.state
+    // Only the error of the request shown: a cache miss stays in the state for a moment after the switch to the network
+    // (see failureOf).
+    val failure = state.failureOf(request)
+    val failed = failure != null
     val finished = failed || state is AsyncImagePainter.State.Success
     LaunchedEffect(finished) {
         if (finished) checked = true

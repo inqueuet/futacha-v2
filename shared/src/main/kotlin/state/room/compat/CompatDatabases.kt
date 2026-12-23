@@ -290,7 +290,7 @@ object CompatDatabases {
                     if (!directory.deleteRecursively() && directory.exists()) Logger.w(TAG, "Could not delete ${directory.name}/")
                 }
             }
-            val lease = runCatching { acquire(app, DEFAULT_NAME, forceHelper = false) }.getOrElse {
+            val lease = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { acquire(app, DEFAULT_NAME, forceHelper = false) }.getOrElse {
                 Logger.w(TAG, "pre-room erase skipped: ${it::class.simpleName}")
                 return@withContext
             }

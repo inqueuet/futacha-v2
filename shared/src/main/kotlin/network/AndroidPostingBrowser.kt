@@ -10,7 +10,9 @@ import kotlinx.serialization.json.*
 import com.valoser.futacha.shared.web.FutachaWebViews
 import java.io.ByteArrayInputStream
 
-internal class AndroidPostingBrowser(private val context: Context) : PostingBrowser {
+internal class AndroidPostingBrowser(context: Context) : PostingBrowser {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     private val mutex = Mutex()
     override suspend fun userAgent(): String = withContext(Dispatchers.Main) { WebSettings.getDefaultUserAgent(context) }
 

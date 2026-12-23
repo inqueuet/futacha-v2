@@ -1,12 +1,16 @@
 package com.valoser.futacha.shared.audio.voicevox
 
 import com.valoser.futacha.shared.audio.*
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import okio.*
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 class VoicevoxContractsTest {
+    @get:Rule val never = NeverCalled()
+
     @Test fun previousPreferencesKeepTheirSystemVoiceAndHeight() {
         val old = mapOf(SPEECH_VOICE_KEY to "ja-original", SPEECH_RATE_KEY to "1.5", SPEECH_PITCH_KEY to "0.7")
         val settings = speechSettingsFromPreferences(old)
@@ -57,12 +61,12 @@ class VoicevoxContractsTest {
     }
     @Test fun noDownloadOrNativeWorkOccursWhileCheckingMissingAssets() = runBlocking {
         val root = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("voice-empty-${Random.nextLong()}")
-        val store = VoiceAssetStore({ root }, { error("must not check storage") }, downloader = { error("no HTTP") })
+        val store = VoiceAssetStore({ root }, { never("must not check storage") }, downloader = { never("no HTTP") })
         try {
             store.refresh()
             assertEquals(VoiceAssetStage.MISSING, store.state.value.stage)
             assertFalse(FileSystem.SYSTEM.exists(root))
-            assertFails { store.withVerifiedPack { error("must not call native") } }
+            assertFails { store.withVerifiedPack { never("must not call native") } }
             store.delete()
             assertEquals(VoiceAssetStage.MISSING, store.state.value.stage)
         } finally { FileSystem.SYSTEM.deleteRecursively(root, false) }

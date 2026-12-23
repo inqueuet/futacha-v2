@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpBodySpec
@@ -66,6 +67,8 @@ internal suspend fun <T> submitHttpBoardApiBinaryForm(
         // Explicit HTTP/server refusals keep their own message. A failure to
         // read the body is classified as unconfirmed by the response handler.
         if (responseReceived) throw e
+        // Refused before anything was sent: a plain failure (it was told as a result not known, to check the thread).
+        if (e is RequestNotSentException) throw e
         throw unconfirmedHttpBoardApiPostResult(request.kind, request.failureMessage, e)
     }
 }
@@ -82,7 +85,7 @@ internal fun resolveHttpBoardApiPostResponseOrThrow(
     // A followed 302/303 leading to an actual thread page is success. Its user-written
     // posts and form help may contain error words; never interpret those as a refusal.
     val redirectedId = redirectedRequestUrl?.let(::tryExtractHttpBoardApiThreadId)
-    val isThreadPage = Regex("""<div(?![A-Za-z0-9_])[^>]*class\p{IsWhite_Space}*=\p{IsWhite_Space}*(?:"thre"|'thre'|thre(?:\p{IsWhite_Space}|>))""", RegexOption.IGNORE_CASE).containsMatchIn(responseBody)
+    val isThreadPage = Regex("""<div(?![A-Za-z0-9_])[^>]*class[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(?:"thre"|'thre'|thre(?:[${REGEX_SPACE}]|>))""", RegexOption.IGNORE_CASE).containsMatchIn(responseBody)
     if (redirectedId != null && isThreadPage) {
         return if (mode == HttpBoardApiPostResponseMode.CREATE_THREAD) redirectedId else null
     }

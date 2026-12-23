@@ -1,7 +1,6 @@
 package com.valoser.futacha.shared.repo
 
 import com.valoser.futacha.shared.model.ThreadPresence
-import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogFetchSettings
 import com.valoser.futacha.shared.model.CatalogMode
@@ -25,6 +24,7 @@ import com.valoser.futacha.shared.util.shouldResolveCatalogItemTitleFromHead
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -128,15 +128,15 @@ interface BoardRepository {
      * (Futaba) or when the thread was not read here.
      */
     suspend fun getThreadDelta(board: String, threadId: String): ThreadPage? = null
-    suspend fun voteSaidane(board: String, threadId: String, postId: String)
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun voteSaidane(board: String, threadId: String, postId: String)
     /** See [com.valoser.futacha.shared.network.BoardApi.voteSaidaneResponse]. */
-    suspend fun voteSaidaneResponse(board: String, threadId: String, postId: String): String {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun voteSaidaneResponse(board: String, threadId: String, postId: String): String {
         voteSaidane(board, threadId, postId)
         return ""
     }
-    suspend fun requestDeletion(board: String, threadId: String, postId: String, reasonCode: String)
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun requestDeletion(board: String, threadId: String, postId: String, reasonCode: String)
     @com.valoser.futacha.shared.util.OutcomeOfARequest
-    suspend fun deleteByUser(
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun deleteByUser(
         board: String,
         threadId: String,
         postId: String,
@@ -147,12 +147,12 @@ interface BoardRepository {
      * Same del request as [requestDeletion], returning the server's answer as it came. The other modes keep
      * [requestDeletion]; ふたったー風 shows the answer like the original does (M87).
      */
-    suspend fun requestDeletionResponse(board: String, threadId: String, postId: String, reasonCode: String): String {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun requestDeletionResponse(board: String, threadId: String, postId: String, reasonCode: String): String {
         requestDeletion(board, threadId, postId, reasonCode)
         return ""
     }
     /** Same deletion as [deleteByUser], returning the server's answer as it came (M87). */
-    suspend fun deleteByUserResponse(
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun deleteByUserResponse(
         board: String,
         threadId: String,
         postId: String,
@@ -162,7 +162,7 @@ interface BoardRepository {
         deleteByUser(board, threadId, postId, password, imageOnly)
         return ""
     }
-    suspend fun replyToThread(
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun replyToThread(
         board: String,
         threadId: String,
         name: String,
@@ -174,7 +174,7 @@ interface BoardRepository {
         textOnly: Boolean
     ): String?
 
-    suspend fun createThread(
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun createThread(
         board: String,
         name: String,
         email: String,
@@ -226,7 +226,6 @@ class DefaultBoardRepository(
     private val boardInitializationMutexes = mutableMapOf<String, DefaultBoardRepositoryBoardInitLock>()
     private val cookieSetupFailures = mutableMapOf<String, DefaultBoardRepositoryCookieSetupFailure>()
     private val authRefreshLimiter = DefaultBoardRepositoryAuthRefreshLimiter()
-    private val catalogLayoutLocks = KeyedMutex<String>()
 
     private val opImageCacheMutex = Mutex()
     private val opImageCache = createDefaultBoardRepositoryOpImageCache(opImageCacheMaxEntries)
@@ -408,14 +407,12 @@ class DefaultBoardRepository(
     }
 
     private suspend fun loadCatalogPage(board: String, mode: CatalogMode, settings: CatalogFetchSettings?): CatalogPageContent {
-        // Setup (which rewrites the board's cxyl layout cookie) and the GET run
-        // under one per-board lock: otherwise a concurrent request with other
-        // settings can switch the cookie between them and this GET returns the
-        // other caller's layout.
-        // Only the cookie setup and the GET need the lock: parsing a large
-        // catalog under it made every other request for the board wait.
-        val html = catalogLayoutLocks.withLock(board) {
-            withRetryOnAuthFailure(board, settingsOverride = settings, layoutSensitive = true) {
+        // The GET carries its own layout (cxyl) for its board only, so it reads the layout its own setup chose whatever
+        // another load of the board, with another layout, writes into the jar meanwhile. No lock is held over the
+        // network: a slow catalog no longer holds up every other catalog of the board (other modes, MIX, watch alerts).
+        val layout = (settings ?: catalogFetchSettingsProvider()).normalized()
+        val html = withRetryOnAuthFailure(board, settingsOverride = layout, layoutSensitive = true) {
+            withDefaultBoardRepositoryCatalogLayout(board, layout) {
                 withContext(AppDispatchers.io) {
                     api.fetchCatalog(board, mode)
                 }
@@ -447,6 +444,8 @@ class DefaultBoardRepository(
                 resolveOpImageUrl(board, threadId)
             }
         }
+        // An unfinished lookup is kept for the short miss time too, as a back-off (as before): a failing thread head is
+        // not asked again on every scroll. A stale cookie is not one of these: the auth retry above set it up again.
         saveOpImageUrlToCache(key, fetchResult.url)
         return fetchResult.url
     }
@@ -669,18 +668,26 @@ class DefaultBoardRepository(
                 closeCompletion.await()
                 return@launch
             }
-            try {
-                (api as? AutoCloseable)?.close()
-            } catch (e: Exception) {
-                Logger.e("DefaultBoardRepository", "Error closing API asynchronously: ${e.message}", e)
-            } finally {
-                opImageCacheMutex.withLock {
-                    opImageCache.clear()
+            // Marked closed: the close runs to its end, whatever cancels the caller, and a later close waiting for it
+            // is always let go (before, a cancel at the caches' locks skipped the completion and every later close
+            // waited for ever).
+            withContext(NonCancellable) {
+                try {
+                    (api as? AutoCloseable)?.close()
+                } catch (e: Exception) {
+                    Logger.e("DefaultBoardRepository", "Error closing API asynchronously: ${e.message}", e)
+                } finally {
+                    try {
+                        opImageCacheMutex.withLock {
+                            opImageCache.clear()
+                        }
+                        catalogTitleCacheMutex.withLock {
+                            catalogTitleCache.clear()
+                        }
+                    } finally {
+                        closeCompletion.complete(Unit)
+                    }
                 }
-                catalogTitleCacheMutex.withLock {
-                    catalogTitleCache.clear()
-                }
-                closeCompletion.complete(Unit)
             }
         }
     }
@@ -754,8 +761,6 @@ class DefaultBoardRepository(
     ): String? {
         val baseUrl = BoardUrlResolver.resolveBoardBaseUrl(board)
         return resolveDefaultBoardRepositoryOpImageUrl(
-            threadId = threadId,
-            logTag = TAG,
             fetchThreadHead = {
                 withContext(AppDispatchers.io) {
                     api.fetchThreadHead(board, threadId, OP_IMAGE_LINE_LIMIT)
@@ -775,8 +780,6 @@ class DefaultBoardRepository(
         allowFallbackHeadScan: Boolean
     ): String? {
         return resolveDefaultBoardRepositoryCatalogThreadTitle(
-            threadId = threadId,
-            logTag = TAG,
             allowFallbackHeadScan = allowFallbackHeadScan,
             fetchInitialThreadHead = {
                 withContext(AppDispatchers.io) {

@@ -5,7 +5,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * A stored format with a version (a `@Serializable` class with `val version: Int`) is decoded only through
+ * A stored format with a version (a `@Serializable` class with a `...version: Int`, whatever it is called: the history
+ * archive has `archiveVersion`, the settings backup `schemaVersion`) is decoded only through
  * `decodeStored` (util/StoredJson.kt), which refuses a key given twice in one object: the JSON reader keeps the last
  * copy, so `{"version":2,"version":1}` read as version 1 and was then written over as if it were this build's.
  *
@@ -16,7 +17,7 @@ class StoredJsonArchitectureTest {
     @Test fun aVersionedStoredFormatIsDecodedOnlyThroughTheStrictDecoder() {
         val formats = versionedFormats()
         val breaking = ProductionCode.files.flatMap { file ->
-            breaches(file.text, formats).map { "${file.nameWithExtension}: $it" }
+            breaches(file.text, formats - MESSAGES).map { "${file.nameWithExtension}: $it" }
         }
         assertEquals("a versioned stored format decoded without decodeStored", emptyList<String>(), breaking)
     }
@@ -25,7 +26,8 @@ class StoredJsonArchitectureTest {
     @Test fun everyVersionedFormatIsReadThroughTheStrictDecoder() {
         val all = ProductionCode.files.joinToString("\n") { it.text }
         val unread = versionedFormats().filter { name ->
-            name !in OWN_CHECK && !Regex("""decodeStored(<$name>|\($name\.serializer\(\))""").containsMatchIn(all) &&
+            name !in OWN_CHECK && !Regex("""decodeStored(<$name>|\(\s*$name\.serializer\(\))""").containsMatchIn(all) &&
+                name !in NEVER_DECODED && name !in MESSAGES &&
                 ProductionCode.files.none { it.text.contains("class $name") && it.text.contains("decodeStored(serializer()") }
         }
         assertEquals(emptyList<String>(), unread)
@@ -38,7 +40,8 @@ class StoredJsonArchitectureTest {
     /** The test finds the versioned formats there are now (a broken search would check nothing). */
     @Test fun theSearchFindsTheVersionedFormats() {
         val found = versionedFormats()
-        for (name in listOf("MixFile", "StoredCookieFile", "PersistedHistoryTombstones", "SavedThreadMetadata", "MediaFeatureSettings")) {
+        for (name in listOf("MixFile", "StoredCookieFile", "PersistedHistoryTombstones", "SavedThreadMetadata", "MediaFeatureSettings",
+            "HistoryArchiveManifest", "ClassicSettingsBackup")) {
             assertTrue("$name in $found", name in found)
         }
     }
@@ -51,6 +54,7 @@ class StoredJsonArchitectureTest {
             class PreservedImageMetadata(@Required val version: Int = 1) { fun read() = codec.decodeFromString(serializer(), text) }
         """
         assertEquals(3, breaches(earlier, formats).size)
+        assertEquals(1, breaches("json.decodeFromString(\n    MixFile.serializer(),\n    raw\n)", formats).size)
         val now = """
             mixJson.decodeStored(MixFile.serializer(), raw)
             json.decodeStored<SavedThreadMetadata>(jsonString)
@@ -70,8 +74,10 @@ class StoredJsonArchitectureTest {
 
     private fun breaches(code: String, formats: Set<String>): List<String> {
         val lines = code.lines().map { it.substringBefore("//") }
-        val named = lines.filter { line ->
-            formats.any { name -> Regex("""decodeFromString(<$name>|\($name\.serializer\(\))""").containsMatchIn(line) }
+        // Over the whole text: the call may be cut over several lines.
+        val text = lines.joinToString("\n")
+        val named = formats.flatMap { name ->
+            Regex("""decodeFromString(<$name>|\(\s*$name\.serializer\(\))""").findAll(text).map { it.value.replace(Regex("""\s+"""), " ") }
         }
         // A format's own companion decoding itself with serializer().
         val own = if (formats.any { code.contains("class $it") }) lines.filter { it.contains("decodeFromString(serializer()") } else emptyList()
@@ -83,7 +89,13 @@ class StoredJsonArchitectureTest {
         /** The class right after `@Serializable` (its own annotations and modifiers between). */
         val SERIALIZABLE_CLASS = Regex("""^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|internal|public)\s+)?(?:data\s+)?class\s+(\w+)""")
         val NEXT_TOP_LEVEL = Regex("""\n(?:(?:private|internal|public)\s+)?(?:data\s+|enum\s+|sealed\s+|abstract\s+|open\s+)?(?:class|object|fun|val|interface|const)\s""")
-        val VERSION = Regex("""\bval\s+version\s*:\s*Int\b""")
+        val VERSION = Regex("""\bval\s+\w*[vV]ersion\s*:\s*Int\b""")
+
+        /** Written and never read back by this app. */
+        val NEVER_DECODED = setOf("ArchiveReportRequest")
+
+        /** Messages between the phone and the watch: read once as they come, never stored and never written over. */
+        val MESSAGES = setOf("WatchCommand", "WatchPhoneStatus")
 
         val OWN_CHECK = mapOf(
             // Read field by field (a wrong field falls back alone), so it parses to a tree and checks the keys itself.

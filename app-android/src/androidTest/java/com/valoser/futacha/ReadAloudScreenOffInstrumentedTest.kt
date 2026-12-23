@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.os.PowerManager
@@ -49,7 +48,7 @@ class ReadAloudScreenOffInstrumentedTest {
                 LazyColumn(state = list) { items(500) { Text("row $it", Modifier.fillMaxWidth()) } }
             } }
             SystemClock.sleep(1_000)
-            scenario.onActivity { reader!!.start(posts, 0, scrollToRow = { scroll!!(it * 40) }) }
+            scenario.onActivity { reader!!.start(posts, 0, shownNow = { id -> posts.firstOrNull { it.id == id } }, scrollToPost = { scroll!!((it.toInt() - 1) * 40) }) }
             val on = SystemClock.uptimeMillis() + 10_000
             while (spoken.get() < 2 && SystemClock.uptimeMillis() < on) SystemClock.sleep(20)
             assertTrue("screen on spoken=${spoken.get()} message=${reader!!.message}", spoken.get() >= 2)

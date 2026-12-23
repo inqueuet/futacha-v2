@@ -30,7 +30,8 @@ internal fun buildCatalogItemLazyKeys(
     val urlFallbackCounts = urlFallbackKeys.groupingBy { it }.eachCount()
     val occurrenceByFallback = mutableMapOf<String, Int>()
 
-    return items.indices.map { index ->
+    // The shared part makes the result unique: an occurrence key could equal another row's own key.
+    return com.valoser.futacha.shared.util.uniqueLazyTextKeys(items.indices.map { index ->
         val baseKey = baseKeys[index]
         if (baseCounts.getValue(baseKey) == 1) {
             baseKey
@@ -44,5 +45,5 @@ internal fun buildCatalogItemLazyKeys(
                 "$urlFallbackKey:occurrence:$occurrence"
             }
         }
-    }
+    }) { it }
 }

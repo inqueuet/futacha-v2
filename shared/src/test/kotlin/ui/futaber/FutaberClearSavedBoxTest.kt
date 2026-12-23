@@ -1,12 +1,16 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.ui.futaber.mht.futaberClearSavedBox
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.junit.Rule
 
 /** Audit B2: 「すべて削除」 of the saved box deletes one after another and counts what failed. */
 class FutaberClearSavedBoxTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun everythingIsDeletedInTurnNeverTwoAtOnce() = runTest {
         val order = mutableListOf<String>()
@@ -42,6 +46,6 @@ class FutaberClearSavedBoxTest {
 
     @Test
     fun anEmptyBoxDeletesNothing() = runTest {
-        assertEquals(0, futaberClearSavedBox<String, String>(emptyList(), emptyList(), { error("no") }, { error("no") }))
+        assertEquals(0, futaberClearSavedBox<String, String>(emptyList(), emptyList(), { never("no") }, { never("no") }))
     }
 }

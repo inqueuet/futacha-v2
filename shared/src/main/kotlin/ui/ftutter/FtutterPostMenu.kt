@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.ChoiceKind
+import com.valoser.futacha.shared.ui.choice
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -111,12 +114,12 @@ internal fun FtutterPostMenuDialog(
         containerColor = colors.popUp,
         modifier = Modifier.testTag("ftutter-post-menu-dialog"),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 SelectionContainer(Modifier.heightIn(max = maxPreviewHeightDp.dp).verticalScroll(rememberScrollState())) { header() }
                 HorizontalDivider(color = colors.outline, modifier = Modifier.padding(vertical = 8.dp))
                 val shown = entries.filter { it.enabled }.map { it.tool }
                 LazyVerticalGrid(GridCells.Fixed(3), modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(shown, key = { it.stored }) { item ->
+                    uniqueItems(shown, key = { it.stored }) { item ->
                         val off = item in disabled
                         Column(
                             Modifier.aspectRatio(1.6f).alpha(if (off) 0.38f else 1f).clickable(enabled = !off) { onItem(item) }.testTag("ftutter-post-menu-${item.stored}"),
@@ -208,7 +211,9 @@ internal fun FtutterChooseQuoteDialog(candidates: List<String>, onDismiss: () ->
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 candidates.forEachIndexed { index, text ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { chosen = if (index in chosen) chosen - index else chosen + index },
+                        Modifier.fillMaxWidth().choice(selected = index in chosen, enabled = true, kind = ChoiceKind.ON_OFF) {
+                            chosen = if (index in chosen) chosen - index else chosen + index
+                        },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(checked = index in chosen, onCheckedChange = null, modifier = Modifier.testTag("ftutter-choose-quote-$index"))
@@ -236,7 +241,7 @@ internal fun FtutterCopyDialog(values: List<Pair<String, String>>, onDismiss: ()
         containerColor = colors.popUp,
         modifier = Modifier.testTag("ftutter-copy-dialog"),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 values.forEach { (label, value) ->
                     Text(
                         label, color = colors.text, fontSize = 16.sp,

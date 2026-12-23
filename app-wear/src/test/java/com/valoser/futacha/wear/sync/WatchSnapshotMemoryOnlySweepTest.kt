@@ -7,6 +7,7 @@ import com.valoser.futacha.shared.testing.SplitPreferences.Outcome
 import com.valoser.futacha.shared.watch.WatchBoard
 import com.valoser.futacha.shared.watch.WatchReadAloudPlaybackState
 import com.valoser.futacha.shared.watch.WatchReadAloudStatus
+import com.valoser.futacha.shared.watch.WatchReadAloudStatusUpdate
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import com.valoser.futacha.shared.watch.WatchThreadSummary
 import kotlinx.coroutines.runBlocking
@@ -23,7 +24,7 @@ import org.robolectric.annotation.Config
 /**
  * A commit that fails the way Android's do: the memory takes the new values, the disk keeps the earlier ones, and the
  * answer is false (or the write lands and its answer is lost). Every commit of every way to save (a whole snapshot, a
- * read-aloud-only change, marking a thread read) is made to fail so, alone and then with every commit of the phone's
+ * read-aloud-only change, a read-aloud update, marking a thread read) is made to fail so, alone and then with every commit of the phone's
  * resend failing too, with the store showing a snapshot and on a cold start showing nothing yet. What the watch promises:
  *
  * - it acknowledges (saved or already current) only what a new process reads afterwards;
@@ -57,18 +58,27 @@ class WatchSnapshotMemoryOnlySweepTest {
         watchMatchTotal = 0,
     )
 
-    private enum class Entry { WholeSnapshot, SameTime, ReadAloudOnly, MarkRead }
+    // The lock's word (hideTitlesUpTo) is in WatchTitlesHiddenAcrossRestartTest: its promise is another one.
+    private enum class Entry { WholeSnapshot, SameTime, ReadAloudOnly, MarkRead, ReadAloudUpdate }
 
-    /** What the phone sends for [entry] (null: marking read, which the watch does by itself and never acknowledges). */
+    /**
+     * What the phone sends for [entry] (null: marking read, which the watch does by itself and never acknowledges, and
+     * the read-aloud update, which is no snapshot).
+     */
     private fun sent(entry: Entry): WatchSnapshot? = when (entry) {
         Entry.WholeSnapshot -> snapshot(g + 1_000L, title = "次", reading = status(2))
         Entry.SameTime -> snapshot(g, title = "同じ時刻の次", reading = status(3))
         Entry.ReadAloudOnly -> snapshot(g, reading = status(4))
-        Entry.MarkRead -> null
+        Entry.MarkRead, Entry.ReadAloudUpdate -> null
     }
 
     /** True when the watch acknowledges (saved or already current), as the listener does. */
     private suspend fun run(entry: Entry): Boolean {
+        if (entry == Entry.ReadAloudUpdate) {
+            return WatchSnapshotStore.applyReadAloudStatusUpdate(
+                context, WatchReadAloudStatusUpdate(status(5), g + 5, sessionId = 7L, sequence = 1L, sessionOrder = 1L)
+            )
+        }
         val snapshot = sent(entry) ?: run {
             WatchSnapshotStore.markThreadRead(context, "https://may.2chan.net/b/", "123", Int.MAX_VALUE)
             return false
@@ -146,7 +156,12 @@ class WatchSnapshotMemoryOnlySweepTest {
                 val onDisk = readFromDisks()
                 assertTrue("$where: the disk holds what was there or the new: $onDisk", onDisk == before || onDisk == after)
                 if (said) assertEquals("$where: acknowledged, so a new process reads it", after, onDisk)
-                if (!said && entry != Entry.MarkRead) assertEquals("$where: shown unchanged by a save not acknowledged", before, shown)
+                // On a cold start a read-aloud update whose order was not written leaves nothing shown, as it found it:
+                // the app and the tile load what is stored themselves.
+                val nothingShownYet = cold && entry == Entry.ReadAloudUpdate && shown == null
+                if (!said && entry != Entry.MarkRead && !nothingShownYet) {
+                    assertEquals("$where: shown unchanged by a save not acknowledged", before, shown)
+                }
                 if (shown == after) assertEquals("$where: shown, so a new process reads it", after, onDisk)
                 if (entry == Entry.MarkRead) continue
                 // The phone sends it again (no ACK came).
@@ -155,7 +170,9 @@ class WatchSnapshotMemoryOnlySweepTest {
                 if (resendFails) {
                     if (!said) assertEquals("$where: every commit failing is never acknowledged", false, saidAgain)
                 } else {
-                    assertTrue("$where: the resend is acknowledged once a commit works", saidAgain)
+                    // An update already shown is not saved again and says so; what counts is the disk.
+                    if (entry != Entry.ReadAloudUpdate) assertTrue("$where: the resend is acknowledged once a commit works", saidAgain)
+                    assertEquals("$where: a new process reads what was sent again", after, readFromDisks())
                 }
                 if (saidAgain) assertEquals("$where: a new process reads what was acknowledged", after, readFromDisks())
             }

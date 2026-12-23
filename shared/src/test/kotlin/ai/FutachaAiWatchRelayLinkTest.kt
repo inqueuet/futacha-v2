@@ -18,7 +18,7 @@ class FutachaAiWatchRelayLinkTest {
                 FUTACHA_AI_WATCH_RELAY_PARAMETER to FUTACHA_AI_WATCH_RELAY_WEAR_OS
             )
         )
-        val link = parseFutachaAiDeepLink(raw, source = "platform")!!
+        val link = parseFutachaAiDeepLink(raw!!, source = "platform")!!
         assertTrue(link.isWatchRelayLink())
         assertEquals("wear-1-1", link.parameters["commandId"])
         // The marker grants nothing by itself: the link stays a link.
@@ -35,7 +35,7 @@ class FutachaAiWatchRelayLinkTest {
             buildFutachaAiDeepLink(
                 FutachaAiAction.OpenThread,
                 mapOf("boardId" to "b", "threadId" to "1", FUTACHA_AI_WATCH_RELAY_PARAMETER to FUTACHA_AI_WATCH_RELAY_WEAR_OS)
-            ),
+            )!!,
             source = "platform"
         )!!
         val notice = link.watchRelayLinkNoticeOutsideFutacha()!!

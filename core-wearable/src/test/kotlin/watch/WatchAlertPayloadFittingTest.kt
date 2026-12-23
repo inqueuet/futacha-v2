@@ -7,6 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.cutTextMarked
 
 // 11-9: audit 08 (an alert over 8 KiB was dropped whole), 73 (the total) and 23 (fields no watch shows), and the
 // old/new phone x watch combinations.
@@ -38,7 +39,7 @@ class WatchAlertPayloadFittingTest {
     }
 
     @Test fun aCutNeverSplitsASurrogatePair() {
-        val cut = ("a".repeat(WATCH_ALERT_FITTED_TITLE_CHARS - 2) + "😀😀").cutForWatch(WATCH_ALERT_FITTED_TITLE_CHARS)
+        val cut = ("a".repeat(WATCH_ALERT_FITTED_TITLE_CHARS - 2) + "😀😀").cutTextMarked(WATCH_ALERT_FITTED_TITLE_CHARS)
         assertTrue(cut.none { it.isSurrogate() } || cut.count { it.isHighSurrogate() } == cut.count { it.isLowSurrogate() })
         assertTrue(cut.endsWith("…"))
     }

@@ -115,6 +115,22 @@ internal fun CatalogFetchSettings.toDefaultBoardRepositoryCxylCookieValue(): Str
  * cxyl cookie.  Replace every matching cxyl cookie after catset so the next
  * catalog GET uses the exact layout requested by the caller.
  */
+/**
+ * Runs [block] with its requests carrying the board's catalog layout cookie for [settings], for the board's host and
+ * path only ([com.valoser.futacha.shared.network.RequestCookie]). A board whose address cannot be read gets none (the
+ * jar's, as before).
+ */
+internal suspend fun <T> withDefaultBoardRepositoryCatalogLayout(board: String, settings: CatalogFetchSettings, block: suspend () -> T): T {
+    val boardUrl = runCatching { Url(BoardUrlResolver.resolveBoardBaseUrl(board)) }.getOrNull() ?: return block()
+    val cookie = com.valoser.futacha.shared.network.RequestCookie(
+        name = DEFAULT_BOARD_REPOSITORY_CATALOG_SETTINGS_COOKIE_NAME,
+        value = settings.normalized().toDefaultBoardRepositoryCxylCookieValue(),
+        host = boardUrl.host,
+        path = boardUrl.encodedPath.trimEnd('/').ifBlank { "/" },
+    )
+    return com.valoser.futacha.shared.network.withRequestCookie(cookie, block)
+}
+
 internal suspend fun persistDefaultBoardRepositoryCatalogSettingsCookie(
     cookieRepository: CookieRepository?,
     board: String,
@@ -159,12 +175,17 @@ internal suspend fun resolveDefaultBoardRepositoryCookieInitializationState(
     requireSetup: Boolean = false
 ): Boolean {
     var shouldInitialize = false
+    // The cookies are read outside the lock every board's first use waits on: their storage reads its file and may write
+    // it (an expired cookie purged). A board set up meanwhile is found under the lock and left as it is; one whose
+    // cookies went meanwhile is set up again, the safe side.
+    val unset = !requireSetup && boardInitMutex.withLock { board !in initializedBoards }
+    val hasCookies = unset && hasDefaultBoardRepositoryCookies(cookieRepository, board)
     boardInitMutex.withLock {
         if (requireSetup) {
             initializedBoards.remove(board)
             shouldInitialize = true
         } else if (!initializedBoards.contains(board)) {
-            if (hasDefaultBoardRepositoryCookies(cookieRepository, board)) {
+            if (hasCookies) {
                 initializedBoards.add(board)
             } else {
                 shouldInitialize = true
@@ -316,24 +337,16 @@ internal suspend fun beginDefaultBoardRepositoryClose(
 }
 
 internal suspend fun resolveDefaultBoardRepositoryCatalogThreadTitle(
-    threadId: String,
-    logTag: String,
     allowFallbackHeadScan: Boolean,
     fetchInitialThreadHead: suspend () -> String,
     fetchFallbackThreadHead: suspend () -> String,
     extractTitle: suspend (String) -> String?
 ): String? {
-    return try {
-        // With the fallback allowed, read the larger head once: a miss in the
-        // small head used to refetch the same lines from the start.
-        val snippet = if (allowFallbackHeadScan) fetchFallbackThreadHead() else fetchInitialThreadHead()
-        extractTitle(snippet)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Throwable) {
-        Logger.w(logTag, "Failed to resolve catalog title for thread $threadId: ${e.message}")
-        null
-    }
+    // A failed read goes on: the auth retry around the lookup must see it, and the permit helper answers it as unfinished.
+    // With the fallback allowed, read the larger head once: a miss in the
+    // small head used to refetch the same lines from the start.
+    val snippet = if (allowFallbackHeadScan) fetchFallbackThreadHead() else fetchInitialThreadHead()
+    return extractTitle(snippet)
 }
 
 internal fun shouldClearDefaultBoardRepositoryOpImageCacheEntry(

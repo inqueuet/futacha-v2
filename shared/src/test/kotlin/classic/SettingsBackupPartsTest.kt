@@ -44,7 +44,7 @@ class SettingsBackupPartsTest {
     @Test fun aLargeWatchAndNgFileNeverStopsTheSettingsFileOrDropsItsMarks() {
         val all = backup(ngRules = manyNg(MAX_COMPAT_SETTINGS_BACKUP_BYTES + 1))
         assertFailsWith<IllegalArgumentException>("the whole store is over the limit") { encodeCompatSettingsBackup(all.withoutMarksForTest()) }
-        val settings = decodeCompatSettingsBackup(encodeSettingsBackupPart(all, SettingsBackupPart.SETTINGS))
+        val settings = decodeCompatSettingsBackup(encodeSettingsBackupPart(all, SettingsBackupPart.SETTINGS).payload)
         assertEquals(marks, settings.tabViews, "the marks stay")
         assertEquals(listOf(tab.key), settings.tabs.map { it.key })
         assertTrue(settings.ngRules.isEmpty())
@@ -53,19 +53,56 @@ class SettingsBackupPartsTest {
     @Test fun largeSettingsNeverStopTheWatchAndNgFile() {
         val all = backup(preferences = manySettings(MAX_COMPAT_SETTINGS_BACKUP_BYTES + 1), ngRules = manyNg(60_000).take(2))
         assertFailsWith<IllegalArgumentException> { encodeSettingsBackupPart(all, SettingsBackupPart.SETTINGS) }
-        val watch = decodeCompatWatchNgBackup(encodeSettingsBackupPart(all, SettingsBackupPart.WATCH_AND_NG))
+        val watch = decodeCompatWatchNgBackup(encodeSettingsBackupPart(all, SettingsBackupPart.WATCH_AND_NG).payload)
         assertEquals(listOf("猫"), watchRulesToShow(watch.preferences).map { it.word })
         assertEquals(2, watch.ngRules.size)
     }
 
-    /** At, just below and just above the limit, each part is judged by its own size alone. */
-    @Test fun eachPartIsJudgedByItsOwnSize() {
-        for (extra in listOf(-1, 0, 1)) {
-            val all = backup(ngRules = manyNg(MAX_COMPAT_SETTINGS_BACKUP_BYTES + extra))
-            val settings = encodeSettingsBackupPart(all, SettingsBackupPart.SETTINGS)
-            assertEquals(encodeCompatSettingsBackup(all.settingsOnly()), settings, "extra $extra")
+    /**
+     * One byte below the limit and exactly at it, each part is made and its own restore reads all of it back; one byte
+     * above, it is refused while it is made (a file its own restore refuses would be found out only when it is needed).
+     */
+    @Test fun eachPartIsMadeUpToTheLimitItsOwnRestoreReads() {
+        for (part in SettingsBackupPart.entries) {
+            for (extra in listOf(-1, 0)) {
+                val all = filledTo(part, MAX_COMPAT_SETTINGS_BACKUP_BYTES + extra)
+                val payload = encodeSettingsBackupPart(all, part).payload
+                assertEquals(MAX_COMPAT_SETTINGS_BACKUP_BYTES + extra, payload.encodeToByteArray().size, "$part $extra: the size this tries")
+                when (part) {
+                    SettingsBackupPart.SETTINGS -> assertEquals(fillers(all.preferences), fillers(decodeCompatSettingsBackup(payload).preferences))
+                    SettingsBackupPart.WATCH_AND_NG -> assertEquals(all.ngRules, decodeCompatWatchNgBackup(payload).ngRules)
+                }
+            }
+            assertFailsWith<ClassicBackupNotMadeException>("$part one byte above") {
+                encodeSettingsBackupPart(filledTo(part, MAX_COMPAT_SETTINGS_BACKUP_BYTES + 1), part)
+            }
         }
+    }
+
+    private fun fillers(preferences: Map<String, String>) = preferences.filterKeys { it.startsWith(FILLER) }
+
+    /** A store whose file of [part] is [bytes] long: whole blocks, and a last one of the length still missing. */
+    private fun filledTo(part: SettingsBackupPart, bytes: Int): ClassicSettingsBackup {
+        fun filled(blocks: Int, last: Int): ClassicSettingsBackup {
+            val values = List(blocks) { "a".repeat(FILLER_BLOCK) } + "a".repeat(last)
+            // Without marks: the settings file leaves those out first when it is too large.
+            return when (part) {
+                SettingsBackupPart.SETTINGS ->
+                    backup(preferences = values.withIndex().associate { (i, value) -> "$FILLER${1_000 + i}" to value })
+                SettingsBackupPart.WATCH_AND_NG ->
+                    backup(ngRules = values.mapIndexed { i, value -> ClassicNgRule("ng-${1_000 + i}", ClassicNgKind.CATALOG_WORD, board.key, value, 1L) })
+            }.withoutMarksForTest()
+        }
+        fun size(blocks: Int) = encodeSettingsBackupPart(filled(blocks, last = 1), part).payload.encodeToByteArray().size
+        val empty = size(0)
+        val block = size(1) - empty
+        return filled(blocks = (bytes - empty) / block, last = 1 + (bytes - empty) % block)
     }
 
     private fun ClassicSettingsBackup.withoutMarksForTest() = copy(tabViews = emptyList())
 }
+
+private const val FILLER = "compat.catalog.filler"
+
+/** Below the longest value either file takes, with room for the last block's remainder. */
+private const val FILLER_BLOCK = 9_000

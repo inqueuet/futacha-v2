@@ -34,7 +34,7 @@ class FutachaBoardSaveFailureTest {
         val messages = mutableListOf<String>()
         var navigation = FutachaNavigationState(selectedBoardId = "a")
         val app = buildFutachaBoardScreenCallbacks(
-            coroutineScope = scope,
+            coroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope),
             inputs = FutachaBoardScreenCallbackInputs(
                 currentNavigationState = { navigation },
                 setNavigationState = { navigation = it },
@@ -42,6 +42,7 @@ class FutachaBoardSaveFailureTest {
             )
         )
         val screen: BoardManagementInteractionBindingsBundle = buildBoardManagementInteractionBindingsBundle(
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope),
             historyInputs = BoardManagementHistoryInteractionInputs(
                 coroutineScope = scope, closeDrawer = {}, openDrawer = {}, onExternalMenuAction = {},
                 onHistoryEntrySelected = {}, onHistoryRefresh = {}, onHistoryCleared = {}, showSnackbar = { messages += it }

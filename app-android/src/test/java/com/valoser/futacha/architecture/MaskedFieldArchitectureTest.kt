@@ -18,7 +18,7 @@ class MaskedFieldArchitectureTest {
 
     private val maskingFiles by lazy {
         ProductionCode.files.filter { masking.containsMatchIn(it.text) }
-            .associate { it.nameWithExtension to blankCommentsAndStrings(it.text) }
+            .byName { blankCommentsAndStrings(it) }
     }
 
     @Test fun noMaskedFieldTakesItsEditsSilently() {

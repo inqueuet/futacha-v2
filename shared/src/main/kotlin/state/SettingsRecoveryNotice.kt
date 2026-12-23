@@ -1,6 +1,11 @@
 package com.valoser.futacha.shared.state
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -17,6 +22,13 @@ object SettingsRecoveryNotices {
     private class Pending(val key: String, val notice: Notice, val onAcknowledged: () -> Unit)
 
     private val numbers = java.util.concurrent.atomic.AtomicLong()
+
+    /**
+     * Where an acknowledgement runs: it deletes the notice's file, and the dialog's OK calls [acknowledge] on the main
+     * thread. One at a time, in the order of the OKs; the tests run them in place.
+     */
+    @Volatile internal var acknowledgementDispatcher: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val acknowledgements = CoroutineScope(SupervisorJob())
 
     // Notices from different sources (settings file, toshiaki saved data) are
     // queued instead of replacing each other; one source keeps one notice.
@@ -51,8 +63,11 @@ object SettingsRecoveryNotices {
             val current = pendingState.value
             current.firstOrNull()?.takeIf { it.notice == shown }?.also { publish(current.drop(1)) }
         }
-        // Run outside the lock: it writes the acknowledgement to disk.
-        acknowledged?.let { val _ = runCatching(it.onAcknowledged) }
+        // Run outside the lock and off the caller's thread (the main one): it writes the acknowledgement to disk. The
+        // shown list changed already; a failure leaves the file, and the notice is shown again at the next start.
+        acknowledged?.let { pending ->
+            val _ = acknowledgements.launch(acknowledgementDispatcher) { val _ = runCatching(pending.onAcknowledged) }
+        }
     }
 
     /**

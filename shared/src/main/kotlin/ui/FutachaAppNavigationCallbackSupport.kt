@@ -7,7 +7,8 @@ import com.valoser.futacha.shared.ui.board.resolveRegisteredThreadNavigation
 
 internal data class FutachaNavigationCallbacks(
     val onHistoryEntrySelected: (ThreadHistoryEntry) -> Unit,
-    val onSavedThreadSelected: (SavedThread) -> Unit,
+    /** The save, and the board address it holds. */
+    val onSavedThreadSelected: (SavedThread, String) -> Unit,
     val onCatalogThreadSelected: (
         threadId: String,
         title: String?,
@@ -39,8 +40,8 @@ internal fun buildFutachaNavigationCallbacks(
                 onUnregisteredBoard(FutachaUnregisteredBoardRequest(entry.boardName, entry))
             }
         },
-        onSavedThreadSelected = { thread ->
-            val selection = resolveSavedThreadSelection(thread, currentBoards())
+        onSavedThreadSelected = { thread, boardUrl ->
+            val selection = resolveSavedThreadSelection(thread, boardUrl, currentBoards())
             if (selection != null) {
                 setNavigationState(
                     selectSavedThread(currentNavigationState(), selection)

@@ -8,7 +8,7 @@ import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_COMMON_NG_APPLY_STORAGE_K
 import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.futaber.futaberApplyCatalogRules
-import com.valoser.futacha.shared.ui.futaber.futaberPhashHiddenIds
+import com.valoser.futacha.shared.classic.SimilarPictures
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -64,7 +64,7 @@ class MixCommonNgProjectionTest {
         val rule = ClassicNgRule("image", ClassicNgKind.CATALOG_IMAGE_PHASH, compatBoardKey(url), "0000000000000000", 0L)
         val key = classicPreferenceStorageKey("thread", "threadImageNgPhashThreshold")
         for ((threshold, hash) in listOf(0 to "000000000000000f", 16 to "0000000000000fff")) {
-            val hidden = futaberPhashHiddenIds(mapOf("1" to hash), listOf(rule), threshold).isNotEmpty()
+            val hidden = SimilarPictures.ofRules(listOf(rule), threshold).matches(hash)
             val resolved = mixImageNgThreshold(mapOf(key to "$threshold"), MixModePolicy.FUTABER)
             assertEquals(hidden, mixEntriesWithoutPhashNg(listOf(row), listOf(rule), mapOf(row.key.asString() to hash), resolved).isEmpty())
         }

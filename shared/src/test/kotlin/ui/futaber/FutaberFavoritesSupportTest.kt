@@ -17,6 +17,13 @@ class FutaberFavoritesSupportTest {
         futaberFavoriteFor(board, FutaberThreadRef(board.id, thread, title, "https://t/$thread.jpg", 5), now)
 
     @Test
+    fun aThumbnailUrlPastTheLimitIsNotKeptRatherThanCut() {
+        val long = "https://t/" + "x".repeat(300) + ".jpg"
+        assertEquals("", futaberFavoriteFor(board, FutaberThreadRef(board.id, "1", "t", long, 5), 1L).thumbnailUrl)
+        assertEquals("https://t/1.jpg", favorite("1").thumbnailUrl)
+    }
+
+    @Test
     fun aFavouriteSurvivesTheStoredFormWithEveryField() {
         val list = listOf(favorite("1", now = 10), favorite("2", now = 20, board = other))
         val decoded = decodeFutaberFavorites(encodeFutaberFavorites(list))
@@ -60,19 +67,25 @@ class FutaberFavoritesSupportTest {
     }
 
     @Test
-    fun theListIsCappedAndTheStoredTextStaysUnderTheLimit() {
-        var list = emptyList<FutaberFavorite>()
-        repeat(FUTABER_MAX_FAVORITES + 10) { list = futaberToggleFavorite(list, favorite("$it", now = it.toLong())) }
-        assertEquals(FUTABER_MAX_FAVORITES, list.size)
-        // The newest is kept and the oldest dropped.
-        assertEquals("${FUTABER_MAX_FAVORITES + 9}", list.first().threadId)
-        // Worst case: every field at its limit.
-        val heavy = (0 until FUTABER_MAX_FAVORITES).map {
-            futaberFavoriteFor(board.copy(name = "板".repeat(100)), FutaberThreadRef("b1", "$it", "題".repeat(100), "u".repeat(500), 1), it.toLong())
+    fun aFavouriteThatDoesNotFitIsRefusedAndNoOlderOneGoes() {
+        // Past the count, and (every field at its limit) past the stored size.
+        val heavyBoard = board.copy(name = "板".repeat(100))
+        val kinds = listOf<(Int) -> FutaberFavorite>(
+            { favorite("$it", now = it.toLong()) },
+            { futaberFavoriteFor(heavyBoard, FutaberThreadRef("b1", "$it", "題".repeat(100), "u".repeat(200), 1), it.toLong()) },
+        )
+        for (make in kinds) {
+            var list = emptyList<FutaberFavorite>()
+            var refused = false
+            for (index in 0..FUTABER_MAX_FAVORITES) {
+                val next = futaberToggleFavorite(list, make(index))
+                val text = try { encodeFutaberFavorites(next) } catch (_: FutaberFavoritesFullException) { refused = true; break }
+                assertTrue(text.length <= 18_000)
+                assertEquals(next, decodeFutaberFavorites(text))
+                list = next
+            }
+            assertTrue(refused, "never full")
         }
-        val text = encodeFutaberFavorites(heavy)
-        assertTrue(text.length <= 18_000, "stored text ${text.length} chars")
-        assertTrue(decodeFutaberFavorites(text).isNotEmpty())
     }
 
     @Test
@@ -80,9 +93,8 @@ class FutaberFavoritesSupportTest {
         val list = listOf(favorite("1"), favorite("2", board = other))
         assertEquals(listOf("2"), futaberPruneFavorites(list, listOf(other)).map { it.threadId })
         assertEquals(list, futaberPruneFavorites(list, listOf(board, other)))
-        // L113: an empty list (not read yet, or unreadable) is not every board removed; a deleted board drops its own.
+        // An empty list (not read yet, or unreadable) is not every board removed.
         assertEquals(list, futaberPruneFavorites(list, emptyList()))
-        assertEquals(listOf("2"), futaberFavoritesWithoutBoard(list, board.id).map { it.threadId })
         // The row follows the history count when the thread was read since, and keeps its own otherwise.
         val history = listOf(
             ThreadHistoryEntry(

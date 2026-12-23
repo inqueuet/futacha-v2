@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -190,7 +191,7 @@ fun CookieManagementScreen(
                                 )
                             }
                         }
-                        items(section.cookies, key = { "${it.domain}-${it.path}-${it.name}" }) { cookie ->
+                        uniqueItems(section.cookies, key = { "${it.domain}-${it.path}-${it.name}" }) { cookie ->
                             CookieRow(
                                 cookie = cookie,
                                 onDelete = {

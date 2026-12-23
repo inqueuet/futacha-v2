@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.classic.close
 
 import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.*
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.JvmFileSystem
 import com.valoser.futacha.shared.ui.futaber.*
 import java.nio.file.Files
@@ -13,9 +14,12 @@ import kotlinx.coroutines.flow.first
 import kotlin.test.*
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.site.compatTabKey
+import org.junit.Rule
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 class ThreadFeedbackReportNgTest {
+    @get:Rule val never = NeverCalled()
+
     private val board = BoardSummary("may", "虹裏", "二次元", "https://may.2chan.net/b/", "")
     private val url = "https://may.2chan.net/b/res/123.htm"
     private fun post(id: String) = Post(id = id, author = null, subject = null, timestamp = "", messageHtml = "本文", imageUrl = null, thumbnailUrl = null)
@@ -69,10 +73,36 @@ class ThreadFeedbackReportNgTest {
     /** Owner 2026-12-09: ふたちゃ shows only a full success as a snackbar; any failed part keeps the dialog. */
     @Test fun onlyAFullSuccessCountsAsSucceeded() = runBlocking {
         assertTrue(sendReportAndOptionalNgOutcome(true, {}, {}).succeeded)
-        assertTrue(sendReportAndOptionalNgOutcome(false, {}, { error("not asked") }).succeeded)
+        assertTrue(sendReportAndOptionalNgOutcome(false, {}, { never("not asked") }).succeeded)
         assertFalse(sendReportAndOptionalNgOutcome(true, { error("回線エラー") }, {}).succeeded)
         assertFalse(sendReportAndOptionalNgOutcome(true, {}, { error("保存エラー") }).succeeded)
         assertEquals(sendReportAndOptionalNg(true, {}, {}), sendReportAndOptionalNgOutcome(true, {}, {}).text)
+    }
+
+    /** An answer that did not come is neither "sent" nor "could not be sent": the person would send it again. */
+    @Test fun aReportWhoseResultIsNotKnownIsToldSo() = runBlocking {
+        val outcome = sendReportAndOptionalNgOutcome(true, { throw com.valoser.futacha.shared.network.ActionResultUnknownException("時間切れ") }, {})
+        assertFalse(outcome.succeeded)
+        assertTrue(outcome.text.contains("結果を確認できませんでした"), outcome.text)
+        assertFalse(outcome.text.contains("送信できません"), outcome.text)
+        assertTrue(outcome.text.contains("NGに登録しました"), outcome.text)
+    }
+
+    @Test fun theNgOfAReportedAimogePostIsKept() = runBlocking {
+        val dir = Files.createTempDirectory("feedback-ng-aimoge").toFile()
+        val store = androidCompatibilityStore(JvmFileSystem(dir))
+        val before = com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled
+        com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true
+        try {
+            store.initialize()
+            val aimoge = BoardSummary("aimoge", "あいもげ", "", "https://nijiurachan.net/b/aimoge/", "")
+            val thread = "0193b2c4-1a2b-7c3d-8e4f-5a6b7c8d9e0f"
+            registerReportedThreadPostNg(store, aimoge, thread, "456")
+            assertEquals(listOf("https://nijiurachan.net/b/aimoge/thread/$thread" to "456"), store.ngRules.first().map { it.scopeKey to it.normalizedValue })
+        } finally {
+            com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = before
+            store.close(); dir.deleteRecursively()
+        }
     }
 
     @Test fun cancellationDoesNotRegisterNg() = runBlocking {

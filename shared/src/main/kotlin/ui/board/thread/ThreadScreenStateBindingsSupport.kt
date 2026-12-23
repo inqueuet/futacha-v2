@@ -202,7 +202,6 @@ internal fun buildThreadReadAloudRuntimeBindings(
 }
 
 internal data class ThreadScreenJobBindings(
-    val cancelAll: () -> Unit,
     val resetForThreadChange: () -> Unit
 )
 
@@ -220,23 +219,15 @@ internal fun buildThreadScreenJobBindings(
     onStopReadAloud: () -> Unit,
     onDismissReadAloudOverlay: () -> Unit
 ): ThreadScreenJobBindings {
-    val cancelAll: () -> Unit = {
-        currentAutoSaveJob()?.cancel()
-        currentManualSaveJob()?.cancel()
-        currentSingleMediaSaveJob()?.cancel()
-        currentRefreshThreadJob()?.cancel()
-    }
     return ThreadScreenJobBindings(
-        cancelAll = cancelAll,
         resetForThreadChange = {
             onStopReadAloud()
             onDismissReadAloudOverlay()
             // A user initiated page save is application-scoped and protected by
             // the platform background mechanism. Switching threads must not
             // abort it; cancellation remains available from the progress UI or
-            // Android notification.
+            // Android notification. Neither does it stop the save of one picture or video (it ended without a word).
             currentAutoSaveJob()?.cancel()
-            currentSingleMediaSaveJob()?.cancel()
             currentRefreshThreadJob()?.cancel()
             setAutoSaveJob(null)
             setManualSaveJob(null)

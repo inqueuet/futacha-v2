@@ -17,6 +17,7 @@ import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import com.valoser.futacha.shared.ui.ftutter.FtutterNgMatcher
 import com.valoser.futacha.shared.ui.ftutter.FtutterNgType
 import com.valoser.futacha.shared.ui.ftutter.parseFtutterNgList
+import com.valoser.futacha.shared.util.cutText
 
 // The limits of the lists the store keeps (ふたちゃ edits the same lists): a lower limit here refused an addition to a
 // list that ふたちゃ had already filled beyond it.
@@ -230,7 +231,7 @@ internal fun futaberNgQuick(earlier: FutaberNgSnapshot?, posts: List<Post>, prep
 
 /** The typed word added to [list]: trimmed, case-folded duplicates refused, size and count bounded. */
 internal fun futaberAddNgEntry(list: List<String>, input: String): List<String> {
-    val value = input.trim().futaberTakeChars(FUTABER_NG_MAX_LENGTH)
+    val value = input.trim().cutText(FUTABER_NG_MAX_LENGTH)
     if (value.isEmpty() || list.size >= FUTABER_NG_MAX_ENTRIES) return list
     if (list.any { it.trim().equals(value, ignoreCase = true) }) return list
     return list + value

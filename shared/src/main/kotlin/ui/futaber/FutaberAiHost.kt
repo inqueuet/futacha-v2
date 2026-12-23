@@ -41,8 +41,10 @@ import com.valoser.futacha.shared.ui.toshiaki.ToshiakiAiScreenCommandSlot
 import com.valoser.futacha.shared.ui.isAiCommandForThread
 import com.valoser.futacha.shared.ui.readPersistedAiCommandEnabled
 import com.valoser.futacha.shared.ui.resolveAiCommandHoldDecision
+import com.valoser.futacha.shared.ui.withAddressesFor
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -123,6 +125,20 @@ internal class FutaberAiScreens {
 @Composable
 internal fun rememberFutaberAiScreens(): FutaberAiScreens = remember { FutaberAiScreens() }
 
+/** Waits for [move]'s one answer: what a command does after a move comes only once the move is done (or not). */
+internal suspend fun futaberAwaitMove(move: (answer: (FutaberMove) -> Unit) -> Unit): FutaberMove {
+    val answer = CompletableDeferred<FutaberMove>()
+    move { val _ = answer.complete(it) }
+    return answer.await()
+}
+
+/** The message a command tells after its move answered [move]: its own only when it moved; null when the why was told. */
+internal fun futaberAiMessageAfterMove(move: FutaberMove, planned: String?): String? = when (move) {
+    FutaberMove.Moved -> planned
+    FutaberMove.WriteScreenKept, FutaberMove.Refused -> null
+    FutaberMove.Overtaken -> FUTABER_AI_MOVE_OVERTAKEN_NOTICE
+}
+
 /**
  * What the screen offers the commands; each member is a call the mode's own buttons already make (so a command does
  * what the person could do by hand, the way it is done there).
@@ -131,21 +147,22 @@ internal class FutaberAiAppActions(
     val setDrawerOpen: (Boolean) -> Unit,
     /** Closes the settings and the history panel, so the screen a command opens is the one on top. */
     val closeOverlays: () -> Unit,
-    val openBoard: (BoardSummary) -> Unit,
+    /** Answers once the catalog is open, or why it is not (the write screen over it stayed): see [FutaberMove]. */
+    val openBoard: (BoardSummary, answer: (FutaberMove) -> Unit) -> Unit,
     val refreshCatalog: () -> Unit,
     val openManage: () -> Unit,
-    val refreshHistory: (suspend () -> Unit)?,
-    val openThread: (BoardSummary, FutaberThreadRef) -> Unit,
+    val refreshHistory: (suspend () -> FutaberHistoryRefresh)?,
+    val openThread: (BoardSummary, FutaberThreadRef, answer: (FutaberMove) -> Unit) -> Unit,
     val addBoardAndOpen: (FutaberBoardAddRequest) -> Unit,
     val openSettings: () -> Unit,
     val openCookies: (() -> Unit)?,
     val openUrl: (String) -> Unit,
     /** Deletes the row and returns once it is gone (throws if it could not be), so "削除しました" follows only success (audit L18). */
-    val deleteHistory: suspend (ThreadHistoryEntry) -> Unit,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val deleteHistory: suspend (ThreadHistoryEntry) -> com.valoser.futacha.shared.ui.HistoryDeletion,
     val clearHistory: () -> Unit,
     /** True when the change is saved; a command whose change was not saved says so instead of 「しました」. */
     val editBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Boolean,
-    val openDraft: (target: FutaberPostTarget, subject: String, comment: String) -> Unit,
+    val openDraft: (target: FutaberPostTarget, subject: String, comment: String, answer: (FutaberMove) -> Unit) -> Unit,
     /** True while a post to another target is being sent: the draft is not opened then (re-audit M13). */
     val draftRefused: (FutaberPostTarget) -> Boolean = { false },
     val savedRepository: SavedThreadRepository?,
@@ -172,6 +189,8 @@ internal fun FutaberAiCommandHost(
     actions: FutaberAiAppActions,
     notify: (String) -> Unit
 ) {
+    // A history delete the command asks for runs on lasting work: leaving the screen never stops it half way.
+    val aiLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val scope = rememberCoroutineScope()
     val latestContext by rememberUpdatedState(context)
     val latestActions by rememberUpdatedState(actions)
@@ -194,27 +213,39 @@ internal fun FutaberAiCommandHost(
         fun isCurrent(board: BoardSummary, ref: FutaberThreadRef) =
             ctx.currentBoard?.id == board.id && ctx.currentThread?.threadId == ref.threadId
         var message = plan.message
+        // A move waits for its answer: what follows it (a forwarded command, a refresh, the done message) comes only
+        // once it is done. Before, the done message and the forwarded command went at once, while the write screen was
+        // still saving its draft (and stayed open when the save failed).
+        suspend fun moved(move: (answer: (FutaberMove) -> Unit) -> Unit): Boolean {
+            val answer = futaberAwaitMove(move)
+            if (answer != FutaberMove.Moved) message = futaberAiMessageAfterMove(answer, message)
+            return answer == FutaberMove.Moved
+        }
+        fun onCatalogOf(board: BoardSummary) = ctx.currentBoard?.id == board.id && ctx.currentThread == null
         when (val effect = plan.effect) {
             FutaberAiEffect.OpenDrawer -> { a.closeOverlays(); a.setDrawerOpen(true) }
-            is FutaberAiEffect.OpenBoard -> { a.closeOverlays(); a.setDrawerOpen(false); a.openBoard(effect.board) }
+            is FutaberAiEffect.OpenBoard -> {
+                a.closeOverlays(); a.setDrawerOpen(false)
+                // The answer sets the message.
+                val _ = moved { a.openBoard(effect.board, it) }
+            }
             is FutaberAiEffect.RefreshCatalog -> {
                 a.closeOverlays(); a.setDrawerOpen(false)
-                a.openBoard(effect.board)
-                a.refreshCatalog()
+                if (moved { a.openBoard(effect.board, it) }) a.refreshCatalog()
             }
             is FutaberAiEffect.CatalogCommand -> {
                 a.closeOverlays(); a.setDrawerOpen(false)
-                if (ctx.currentBoard?.id != effect.board.id || ctx.currentThread != null) a.openBoard(effect.board)
-                screens.catalog.forward(effect.command)
+                if (onCatalogOf(effect.board) || moved { a.openBoard(effect.board, it) }) screens.catalog.forward(effect.command)
             }
             FutaberAiEffect.OpenManage -> { a.setDrawerOpen(false); a.closeOverlays(); a.openManage() }
             is FutaberAiEffect.OpenManageAt -> { a.setDrawerOpen(false); a.closeOverlays(); a.openManageAt(effect.category) }
             FutaberAiEffect.OpenNgSettings -> { a.setDrawerOpen(false); a.closeOverlays(); a.openNgSettings() }
             is FutaberAiEffect.SetCatalogMode -> {
                 a.closeOverlays(); a.setDrawerOpen(false)
-                if (ctx.currentBoard?.id != effect.board.id || ctx.currentThread != null) a.openBoard(effect.board)
-                message = if (a.setCatalogMode(effect.board, effect.mode)) "${effect.board.name} のカタログモードを ${effect.mode.label} にしました"
-                else "このカタログモードは使えません: ${effect.mode.label}"
+                if (onCatalogOf(effect.board) || moved { a.openBoard(effect.board, it) }) {
+                    message = if (a.setCatalogMode(effect.board, effect.mode)) "${effect.board.name} のカタログモードを ${effect.mode.label} にしました"
+                    else "このカタログモードは使えません: ${effect.mode.label}"
+                }
             }
             FutaberAiEffect.RefreshHistory -> {
                 val refresh = a.refreshHistory
@@ -225,8 +256,7 @@ internal fun FutaberAiCommandHost(
                     refreshingHistory = true
                     scope.launch {
                         try {
-                            refresh()
-                            latestNotify("履歴を更新しました")
+                            latestNotify(refresh().message)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Throwable) {
@@ -240,60 +270,66 @@ internal fun FutaberAiCommandHost(
             }
             is FutaberAiEffect.OpenThread -> {
                 a.closeOverlays(); a.setDrawerOpen(false)
-                if (!isCurrent(effect.board, effect.ref)) a.openThread(effect.board, effect.ref)
+                if (!isCurrent(effect.board, effect.ref)) { val _ = moved { a.openThread(effect.board, effect.ref, it) } }
             }
             is FutaberAiEffect.AddBoardAndOpen -> { a.closeOverlays(); a.setDrawerOpen(false); a.addBoardAndOpen(effect.request) }
             is FutaberAiEffect.ThreadCommand -> {
                 a.closeOverlays(); a.setDrawerOpen(false)
-                if (!isCurrent(effect.board, effect.ref)) a.openThread(effect.board, effect.ref)
-                // In the same step as the opening, so the screen of the new thread is the one that sees it.
-                screens.thread.forward(effect.command)
+                // Once the thread is open, so the screen of the new thread is the one that sees it.
+                if (isCurrent(effect.board, effect.ref) || moved { a.openThread(effect.board, effect.ref, it) }) {
+                    screens.thread.forward(effect.command)
+                }
             }
             FutaberAiEffect.OpenSettings -> { a.setDrawerOpen(false); a.openSettings() }
             FutaberAiEffect.OpenCookies -> a.openCookies?.invoke() ?: run { message = "Cookie管理を利用できません" }
             is FutaberAiEffect.OpenUrl -> a.openUrl(effect.url)
             is FutaberAiEffect.SetFlag -> {
-                when (effect.flag) {
+                val saved = when (effect.flag) {
                     FutaberAiFlag.Privacy -> stateStore.setPrivacyFilterEnabled(effect.enabled)
                     FutaberAiFlag.BackgroundRefresh -> stateStore.setBackgroundRefreshEnabled(effect.enabled)
                     FutaberAiFlag.ThreadSummary -> stateStore.setThreadSummaryModeEnabled(effect.enabled)
                     FutaberAiFlag.AiPostFilter -> stateStore.setAiPostFilterEnabled(effect.enabled)
                 }
-                message = "${effect.flag.label}を${if (effect.enabled) "ON" else "OFF"}にしました"
+                message = if (saved) "${effect.flag.label}を${if (effect.enabled) "ON" else "OFF"}にしました"
+                else com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE
             }
+            // A write refused or failed is told instead of the command's done message.
             is FutaberAiEffect.AddNgWord -> stateStore.updateNgWords { it.futaberAppendDistinct(effect.word) }
+                .let { saved -> if (saved != com.valoser.futacha.shared.state.WordListEdit.SAVED) message = saved.message("") }
             is FutaberAiEffect.AddNgHeader -> stateStore.updateNgHeaders { it.futaberAppendDistinct(effect.header) }
+                .let { saved -> if (saved != com.valoser.futacha.shared.state.WordListEdit.SAVED) message = saved.message("") }
             is FutaberAiEffect.AddWatchWord -> {
-                stateStore.updateWatchWords { it.futaberAppendDistinct(effect.word) }
+                val global = stateStore.updateWatchWords { it.futaberAppendDistinct(effect.word) }
                 // A board with its own watch words gets it too, as ふたちゃ's command does.
-                effect.board?.let(::boardSettingKeys)?.let { keys ->
+                val own = effect.board?.let(::boardSettingKeys)?.let { keys ->
                     stateStore.updateOwnBoardWatchWords(keys) { it.futaberAppendDistinct(effect.word) }
-                }
+                } ?: com.valoser.futacha.shared.state.WordListEdit.SAVED
+                listOf(global, own).firstOrNull { it != com.valoser.futacha.shared.state.WordListEdit.SAVED }?.let { failed -> message = failed.message("") }
             }
-            is FutaberAiEffect.DeleteHistory -> a.deleteHistory(effect.entry)
+            // A write refused, or saved copies left, is told instead of the command's done message.
+            is FutaberAiEffect.DeleteHistory -> when (aiLastingWork.async { a.deleteHistory(effect.entry) }.await()) {
+                com.valoser.futacha.shared.ui.HistoryDeletion.Done -> Unit
+                com.valoser.futacha.shared.ui.HistoryDeletion.NotWritten ->
+                    message = com.valoser.futacha.shared.ui.HISTORY_DELETION_NOT_WRITTEN_MESSAGE
+                is com.valoser.futacha.shared.ui.HistoryDeletion.SavedCopiesLeft -> message = FUTABER_AUTO_SAVE_DELETE_FAILED_NOTICE
+            }
             FutaberAiEffect.ClearHistory -> a.clearHistory()
+            // The one saved thread the plan found and the confirmation showed (AiDeleteTarget).
             is FutaberAiEffect.DeleteSaved -> {
                 val repository = a.savedRepository
                 if (repository == null) message = "保存済みスレの保存先を利用できません"
                 else {
-                    val matches = repository.getAllThreads().filter { saved ->
-                        saved.threadId == effect.threadId && (effect.boardKeys == null || effect.boardKeys.any { saved.boardId.equals(it, ignoreCase = true) })
-                    }
-                    message = when (matches.size) {
-                        0 -> "削除する保存済みスレを特定できませんでした"
-                        1 -> repository.deleteThread(matches.single().threadId, matches.single().boardId).fold(
-                            onSuccess = { "保存済みスレ ${effect.threadId} を削除しました" },
-                            onFailure = { "保存済みスレを削除できませんでした: ${it.message.orEmpty()}" }
-                        )
-                        else -> "同じ条件の保存済みスレが複数あります。板も指定してください"
-                    }
+                    message = aiLastingWork.async { repository.deleteThread(effect.thread.threadId, effect.thread.boardId) }.await().fold(
+                        onSuccess = { "保存済みスレ ${effect.thread.threadId} を削除しました" },
+                        onFailure = { "保存済みスレを削除できませんでした: ${it.message.orEmpty()}" }
+                    )
                     a.onSavedChanged()
                 }
             }
             FutaberAiEffect.ClearSaved -> {
                 val repository = a.savedRepository
                 message = if (repository == null) "保存済みスレの保存先を利用できません"
-                else repository.deleteAllThreads().fold(
+                else aiLastingWork.async { repository.deleteAllThreads() }.await().fold(
                     onSuccess = { "保存済みスレを全削除しました" },
                     onFailure = { "保存済みスレを全削除できませんでした: ${it.message.orEmpty()}" }
                 )
@@ -307,38 +343,45 @@ internal fun FutaberAiCommandHost(
                 message = FUTABER_POST_IN_FLIGHT_NOTICE
             } else {
                 a.closeOverlays(); a.setDrawerOpen(false)
-                effect.ref?.let { ref -> if (!isCurrent(effect.board, ref)) a.openThread(effect.board, ref) }
-                a.openDraft(effect.target, effect.subject, effect.comment)
+                // The thread first, then the draft over it: each waits for the one before.
+                val ref = effect.ref
+                if (ref == null || isCurrent(effect.board, ref) || moved { a.openThread(effect.board, ref, it) }) {
+                    val _ = moved { a.openDraft(effect.target, effect.subject, effect.comment, it) }
+                }
             }
         }
         message?.let(latestNotify)
     }
 
-    suspend fun runCommand(command: FutachaAiCommand, confirmed: Boolean) {
-        val enabled = readPersistedAiCommandEnabled(stateStore, fallback = false)
-        when (val plan = futaberAiPlan(command, latestContext, enabled, confirmed)) {
-            is FutaberAiPlan.Fail -> latestNotify(plan.message)
-            is FutaberAiPlan.Confirm -> {
-                // A confirmation already on screen is kept (the other modes do the same): a later one would change the
-                // question under the person's finger.
-                if (confirmation == null) confirmation = plan
-                else latestNotify("確認待ちのAI操作があるため「${command.action.label}」は実行しませんでした")
-            }
-            is FutaberAiPlan.Run -> try {
-                carryOut(plan)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                Logger.e(FUTABER_AI_TAG, "AI command failed: ${command.action.id}", error)
-                latestNotify(error.message?.takeIf { it.isNotBlank() }?.let { "AI操作に失敗しました: $it" } ?: "AI操作に失敗しました")
+    // The plan, the saved threads it reads and the run go through the one part that tells every failure: a read that
+    // failed here (the index lock timing out) closed the app from the scope that delivered the command.
+    suspend fun runCommand(command: FutachaAiCommand, confirmedBy: FutaberAiPlan.Confirm?): Unit =
+        com.valoser.futacha.shared.ui.runAiCommandTold<Unit>(FUTABER_AI_TAG, command, failed = { message -> latestNotify(message) }) {
+            val enabled = readPersistedAiCommandEnabled(stateStore, fallback = false)
+            // A saved-thread delete is planned on the saved threads read now, so its target is decided before the question.
+            val context = if (command.action == FutachaAiAction.DeleteSavedThread) {
+                latestContext.copy(savedThreads = latestActions.savedRepository?.withAddressesFor(command, futaberAiShownThread(latestContext)))
+            } else latestContext
+            when (val plan = futaberAiPlan(command, context, enabled, confirmedBy)) {
+                is FutaberAiPlan.Fail -> latestNotify(plan.message)
+                is FutaberAiPlan.Confirm -> {
+                    // A confirmation already on screen is kept (the other modes do the same): a later one would change the
+                    // question under the person's finger.
+                    if (confirmation == null) confirmation = plan
+                    else latestNotify("確認待ちのAI操作があるため「${command.action.label}」は実行しませんでした")
+                }
+                is FutaberAiPlan.Run -> carryOut(plan)
             }
         }
-    }
 
+    // The inbox keeps the runner until it changes: each command runs through the newest composition's step.
+    val latestRunCommand by rememberUpdatedState<suspend (FutachaAiCommand, FutaberAiPlan.Confirm?) -> Unit> { command, confirmedBy ->
+        runCommand(command, confirmedBy)
+    }
     if (inbox != null) {
         LaunchedEffect(inbox) {
             val runner: suspend (FutachaAiCommand) -> Unit = { command ->
-                if (!futaberIsDuplicateAiCommand(handledIds, command)) runCommand(command, confirmed = false)
+                if (!futaberIsDuplicateAiCommand(handledIds, command)) latestRunCommand(command, null)
             }
             inbox.runner = runner
             try {
@@ -387,7 +430,7 @@ internal fun FutaberAiCommandHost(
                         onClick = {
                             if (!appLock.isUnlocked) return@TextButton
                             confirmation = null
-                            scope.launch { runCommand(request.command, confirmed = true) }
+                            scope.launch { runCommand(request.command, confirmedBy = request) }
                         },
                         modifier = Modifier.testTag("futaber-ai-confirm")
                     ) { Text(request.confirmLabel, color = colors.link) }

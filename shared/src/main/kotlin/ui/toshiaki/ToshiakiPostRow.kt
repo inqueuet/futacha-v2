@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.ui.image.failureOf
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import androidx.compose.foundation.layout.widthIn
@@ -422,7 +424,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -483,11 +485,11 @@ import kotlin.time.Instant
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
-import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.classic.isCompatApuSmallMediaUrl
+import com.valoser.futacha.shared.util.cutText
 
-private val toshiakiHeaderIdentityTokenRegex = Regex("(?:ID|IP):[^\\p{IsWhite_Space}<]+", RegexOption.IGNORE_CASE)
-private val toshiakiAppWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
+private val toshiakiHeaderIdentityTokenRegex = Regex("(?:ID|IP):[^${REGEX_SPACE}<]+", RegexOption.IGNORE_CASE)
+private val toshiakiAppWhitespaceRegex = Regex("[${REGEX_SPACE}]+")
 
 internal fun toshiakiPostQuotesOwnPost(
     post: ClassicPostSnapshot,
@@ -542,7 +544,7 @@ internal fun toshiakiOwnReplyIncreases(
     return fetched.filter { it.postNo in counts }.map { own ->
         val excerpt = postBodyHtmlFor(own.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainTextCached().lineSequence()
             .map(String::trim).firstOrNull { it.isNotEmpty() && !it.startsWith(">") }
-            .orEmpty().let { if (it.length > 40) it.toshiakiTakeChars(40) + "…" else it } // A14: never half an emoji
+            .orEmpty().let { if (it.length > 40) it.cutText(40) + "…" else it } // A14: never half an emoji
         ToshiakiOwnReplyIncrease(own.postNo, counts.getValue(own.postNo), excerpt)
     }
 }
@@ -584,7 +586,7 @@ internal fun ToshiakiPostRow(
     upsThumbnailSize: Int = thumbnailSize,
     upsThumbnailMethod: String? = null,
     wifiConnected: Boolean = false,
-    privacyAlpha: Float = 1f,
+    privacyAlpha: Float,
     hideDefaultNameAndSubject: Boolean = false,
     boardDefaultText: ClassicBoardDefaultText = ClassicBoardDefaultText(),
     simpleQuoteCount: Boolean = false,
@@ -913,7 +915,7 @@ internal fun ToshiakiPostRow(
                 ImageRequest.Builder(platformContext)
                     .data(previewUrl)
                     .toshiakiImageFallbackPolicy()
-                    .size(thumbnailRequestSizePx, thumbnailRequestSizePx)
+                    .size(thumbnailRequestSizePx, thumbnailRequestSizePx).scale(coil3.size.Scale.FIT)
                     // Futaba thumbnails are at most 250px: enlarging them while
                     // decoding adds no detail and uses ~12x the memory cache.
                     .precision(Precision.INEXACT)
@@ -972,14 +974,16 @@ internal fun ToshiakiPostRow(
                             )
                         }
                     }
-                    is coil3.compose.AsyncImagePainter.State.Error -> {
+                    else -> {
                         delayedLoadingVisible = false
-                        Logger.w(
-                            "CompatThumbnail",
-                            "Failed post=${post.postNo} attempt=$completedPreviewRetries elapsedMs=${Clock.System.now().toEpochMilliseconds() - requestStartedAtEpochMillis} url=$previewUrl"
-                        )
+                        // Only the error of the request shown (see failureOf).
+                        if (painterState.failureOf(imageModel) != null) {
+                            Logger.w(
+                                "CompatThumbnail",
+                                "Failed post=${post.postNo} attempt=$completedPreviewRetries elapsedMs=${Clock.System.now().toEpochMilliseconds() - requestStartedAtEpochMillis} url=$previewUrl"
+                            )
+                        }
                     }
-                    else -> delayedLoadingVisible = false
                 }
             }
             val intrinsicSize = painter.intrinsicSize
@@ -1011,10 +1015,7 @@ internal fun ToshiakiPostRow(
                     thumbnailHeightPx = post.thumbnailHeight ?: intrinsicSize.height.takeIf { it.isFinite() }?.toInt(),
                     boxWidthPx = (bounds.first * displayDensity).toInt(),
                     boxHeightPx = (bounds.second * displayDensity).toInt(),
-                    originalSizeBytes = post.imageFileSizeBytes,
-                    isUnmeteredConnection = highQualityMode ==
-                        com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode.UNMETERED &&
-                        isCompatWifiConnected(platformContext)
+                    originalSizeBytes = post.imageFileSizeBytes
                 )
             }
             val quality = rememberThreadHighQualityThumbnail(
@@ -1024,6 +1025,9 @@ internal fun ToshiakiPostRow(
             )
             val highQualityPainter = quality.painter
             val displayPainter = if (quality.fromCache) requireNotNull(highQualityPainter) else rememberThreadThumbnailPainter(painter, highQualityPainter)
+            // Only the error of the request shown: after a retry or the step to the original the one before stays in the
+            // state for a moment, and read again it counted a retry never made (see failureOf).
+            val shownFailure = painterState.failureOf(imageModel)
             LaunchedEffect(
                 quality,
                 painterState,
@@ -1032,7 +1036,7 @@ internal fun ToshiakiPostRow(
                 originalMediaUrl,
                 completedPreviewRetries
             ) {
-                if (!quality.checkingCache && highQualityPainter == null && painterState is coil3.compose.AsyncImagePainter.State.Error) {
+                if (!quality.checkingCache && highQualityPainter == null && shownFailure != null) {
                     val hasOriginalFallback =
                         !useOriginalAfterPreviewFailure &&
                             requestedPreviewUrl != null &&
@@ -1044,7 +1048,7 @@ internal fun ToshiakiPostRow(
                         } else resolveCompatThumbnailFailureAction(
                             completedRetries = completedPreviewRetries,
                             hasOriginalFallback = hasOriginalFallback,
-                            failure = (painterState as? coil3.compose.AsyncImagePainter.State.Error)?.result?.throwable
+                            failure = shownFailure
                         )
                     ) {
                         ToshiakiThumbnailFailureAction.RETRY_CURRENT -> {
@@ -1067,13 +1071,13 @@ internal fun ToshiakiPostRow(
                     originalMediaUrl != null &&
                     requestedPreviewUrl != originalMediaUrl
             val terminalImageError =
-                !quality.checkingCache && highQualityPainter == null && painterState is coil3.compose.AsyncImagePainter.State.Error &&
+                !quality.checkingCache && highQualityPainter == null && shownFailure != null &&
                     (
                         usesDirectApuSource ||
                             resolveCompatThumbnailFailureAction(
                                 completedRetries = completedPreviewRetries,
                                 hasOriginalFallback = hasOriginalFallback,
-                            failure = (painterState as? coil3.compose.AsyncImagePainter.State.Error)?.result?.throwable
+                            failure = shownFailure
                             ) == ToshiakiThumbnailFailureAction.SHOW_TERMINAL_ERROR
                         )
             Box(
@@ -1200,7 +1204,7 @@ internal fun ToshiakiInlineApuSmallPreviews(
                 model = ImageRequest.Builder(platformContext)
                     .data(previewUrl)
                     .toshiakiImageFallbackPolicy()
-                    .size(thumbnailRequestSizePx, thumbnailRequestSizePx)
+                    .size(thumbnailRequestSizePx, thumbnailRequestSizePx).scale(coil3.size.Scale.FIT)
                     .precision(Precision.INEXACT)
                     .build(),
                 imageLoader = imageLoader

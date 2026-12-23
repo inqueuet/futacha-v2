@@ -8,7 +8,7 @@ class MosaicDragUpdateTest {
     private val start = MosaicDocument(listOf(MosaicRegion("1", endUs = 1_000, keyframes = listOf(MosaicKeyframe(0, MosaicBounds(.5f, .5f, .8f, .8f))))))
     private fun MosaicDocument.mask() = regions.single().maskAt(0)!!
     private fun MosaicDocument.paint(fromX: Float, toX: Float) =
-        paintRegionMask("1", 0, 100, 100, fromX, .5f, toX, .5f, .02f, erase = false)
+        paintRegionMask("1", 0, 100, 100, fromX, .5f, toX, .5f, .02f, erase = false).document
 
     @Test fun consecutiveBrushStepsKeepEverySegment() {
         var latest = start
@@ -30,11 +30,11 @@ class MosaicDragUpdateTest {
     }
 
     @Test fun inactiveOrMissingRegionsAreUnchanged() {
-        assertSame(start, start.paintRegionMask("1", 2_000, 100, 100, .2f, .5f, .4f, .5f, .02f, false))
-        assertSame(start, start.paintRegionMask("2", 0, 100, 100, .2f, .5f, .4f, .5f, .02f, false))
+        assertSame(start, start.paintRegionMask("1", 2_000, 100, 100, .2f, .5f, .4f, .5f, .02f, false).document)
+        assertSame(start, start.paintRegionMask("2", 0, 100, 100, .2f, .5f, .4f, .5f, .02f, false).document)
         assertSame(start, start.moveRegionBounds("1", 2_000, .1f, .1f))
         // Erasing an unmasked region starts from the full box, like the editor's erase tool.
-        assertFalse(start.paintRegionMask("1", 0, 100, 100, .5f, .5f, .5f, .5f, .05f, true).mask().contains(.5f, .5f))
+        assertFalse(start.paintRegionMask("1", 0, 100, 100, .5f, .5f, .5f, .5f, .05f, true).document.mask().contains(.5f, .5f))
     }
     /** B4-1: box drags and slider copies must keep the empty-contour flags instead of re-testing every mask. */
     @Test fun regionEditsKeepEmptyMaskFlags() {

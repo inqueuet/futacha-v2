@@ -20,7 +20,7 @@ import java.io.File
  * It needs no screen, so a separate process (the debug kill-test service) can run it.
  */
 class MigrationRehearsal(
-    private val context: Context,
+    context: Context,
     private val source: File,
     private val target: File,
     private val numberFile: MigrationNumberFile,
@@ -29,6 +29,8 @@ class MigrationRehearsal(
     private val importVersion: Int = 1,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     /** Where a kill test may stop the run. Each is reached after the step's work and before the next step's. */
     enum class Point { NUMBER_IN_DATABASE, NUMBER_IN_FILE, COPY_WRITTEN, COPY_RENAMED, INSIDE_IMPORT, IMPORTED, MAIN_FILE_ASIDE }
 

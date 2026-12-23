@@ -1,12 +1,16 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.repository.InMemoryFileSystem
+import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -144,10 +148,25 @@ class FutaberCatalogFineTuneTest {
     }
 
     @Test fun theLinkIsMadeOnlyWithTheExtensionAndEverythingItNeeds() {
-        val store = AppStateStore(com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage())
-        assertNull(futaberAutoSaveLink(false, null, null, store, emptyList(), may, "1"))
-        // On, but the host gave no repository / services.
-        assertNull(futaberAutoSaveLink(true, null, null, store, emptyList(), may, "1"))
+        val state = AppStateStore(com.valoser.futacha.shared.state.BaseInMemoryPlatformStateStorage())
+        val unused = java.lang.reflect.Proxy.newProxyInstance(ClassicStore::class.java.classLoader, arrayOf(ClassicStore::class.java)) { _, method, _ ->
+            error("the store is not asked: ${method.name}")
+        } as ClassicStore
+        val files = InMemoryFileSystem()
+        val repository = SavedThreadRepository(files)
+        FakeHttp(HttpStack.OkHttp) { respondError(404) }.use { client ->
+            val services = FutaberMediaServices(unused, client.http, files, null)
+            fun link(enabled: Boolean, saved: SavedThreadRepository? = repository, media: FutaberMediaServices? = services) =
+                futaberAutoSaveLink(enabled, saved, media, state, emptyList(), may, "1")
+            // The switch alone decides: everything the link needs is there in both.
+            assertNotNull(link(enabled = true))
+            assertNull(link(enabled = false))
+            // On, but the host gave one of the things it needs too few.
+            assertNull(link(enabled = true, saved = null))
+            assertNull(link(enabled = true, media = null))
+            assertNull(link(enabled = true, media = FutaberMediaServices(unused, null, files, null)))
+            assertNull(link(enabled = true, media = FutaberMediaServices(unused, client.http, null, null)))
+        }
     }
 
     private fun entry(threadId: String, boardId: String, hasAutoSave: Boolean = false, boardUrl: String = "") = ThreadHistoryEntry(

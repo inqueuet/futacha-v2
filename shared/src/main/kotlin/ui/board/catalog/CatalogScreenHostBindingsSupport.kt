@@ -64,6 +64,8 @@ internal data class CatalogScreenScaffoldBindings(
 )
 
 internal data class CatalogScreenOverlayHostBindings(
+    /** The screen's messages, shown inside the sheets too: a sheet covers the screen's own. */
+    val snackbarHostState: SnackbarHostState,
     val overlayState: CatalogOverlayState,
     val overlayBindings: CatalogScreenOverlayBindingsBundle,
     val createThreadDraft: CreateThreadDraft,
@@ -195,6 +197,7 @@ internal fun buildCatalogScreenHostBindings(
         resolveCatalogHeadMetadata = inputs.resolveCatalogHeadMetadata
     )
     val overlayHostBindings = CatalogScreenOverlayHostBindings(
+        snackbarHostState = inputs.snackbarHostState,
         overlayState = inputs.overlayState,
         overlayBindings = inputs.overlayBindings,
         createThreadDraft = inputs.createThreadDraft,

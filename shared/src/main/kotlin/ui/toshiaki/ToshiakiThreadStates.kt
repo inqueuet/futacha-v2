@@ -68,6 +68,8 @@ internal class ToshiakiThreadOpeningState {
     var visiblePosts by visiblePostsState
     val treeDepthByPostNoState = mutableStateOf<Map<String, Int>>(emptyMap())
     var treeDepthByPostNo by treeDepthByPostNoState
+    /** What hides posts of the thread, and what is known about its pictures: the reading voice and the AI go by it. */
+    val hiding = ToshiakiThreadHiding()
     val speechSnapshotState = mutableStateOf(ToshiakiReadAloudVisibleSnapshot())
     var speechSnapshot by speechSnapshotState
     val undoRefreshSnapshotState = mutableStateOf<ClassicThreadSnapshot?>(null)
@@ -134,10 +136,8 @@ internal class ToshiakiThreadPagerState {
     var pagerWidthPx by pagerWidthPxState
 }
 
-/** The posts the image viewer can show, the picture hashes NG uses, and the scroll restore of the thread shown. A new one for each thread, like the `remember(tab.key)` states it replaced. */
+/** The posts the image viewer can show, and the scroll restore of the thread shown. A new one for each thread, like the `remember(tab.key)` states it replaced. */
 internal class ToshiakiThreadViewerPostsState {
-    val imagePhashesState = mutableStateOf<Map<String, String>>(emptyMap())
-    var imagePhashes by imagePhashesState
     val viewerMediaPostsState = mutableStateOf<List<ClassicPostSnapshot>>(emptyList())
     var viewerMediaPosts by viewerMediaPostsState
     val scrollRestoreCompletedState = mutableStateOf(false)

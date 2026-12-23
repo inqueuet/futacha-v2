@@ -106,6 +106,10 @@ internal fun ClassicSql.trimNgRules() {
     Logger.i("AndroidCompatibilityStore", "Removed $removed NG rule(s) past the $MAX_COMPAT_NG_RULES read")
 }
 
+/** How many rules [readNgRules] could read, past its limit too. */
+internal fun ClassicSql.readableNgRuleCount(): Int =
+    queryNumEntries("compat_ng_rule", NG_RULE_READ_SELECTION, NG_RULE_READ_ARGS).toInt()
+
 internal fun ClassicSql.countStoredNgRules(ruleIds: List<String>): Int = ruleIds.count { id ->
     longForQuery("SELECT EXISTS(SELECT 1 FROM compat_ng_rule WHERE rule_id=? LIMIT 1)", arrayOf(id)) != 0L
 }

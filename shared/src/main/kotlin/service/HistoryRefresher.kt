@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.network.BoardsOfRows
+import com.valoser.futacha.shared.util.cleanUpBestEffort
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -20,7 +23,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.NonCancellable
@@ -143,6 +145,18 @@ class HistoryRefresher(
         val stage: String = ERROR_STAGE_THREAD_REFRESH
     )
 
+    /**
+     * How a run that ended normally went: of the [totalThreads] it was to ask, [failedThreads] could not be read and
+     * [notReached] got no answer (the time ran out before them, or あいもげ did not answer for them). The rows a run's
+     * thread limit leaves to the next run are not in it.
+     */
+    data class RefreshResult(val totalThreads: Int, val failedThreads: Int, val notReached: Int)
+
+    /**
+     * Refreshes the history rows. Fails when no thread could be read; a run that read only some ends normally, and its
+     * [RefreshResult] says how many are left as they were (it used to be found only in [lastRefreshError], and a run
+     * with failures was told as if every thread had been refreshed).
+     */
     @OptIn(ExperimentalTime::class)
     suspend fun refresh(
         boardsSnapshot: List<BoardSummary>? = null,
@@ -167,7 +181,7 @@ class HistoryRefresher(
             commit()
             true
         }
-    ) = withContext(dispatcher) {
+    ): RefreshResult = withContext(dispatcher) {
         val processLocked = processRefreshMutex.tryLock()
         if (!processLocked) {
             throw RefreshAlreadyRunningException()
@@ -189,8 +203,9 @@ class HistoryRefresher(
             // never comes back (the deletion records its time after the row is gone).
             val historyKnownSince = Clock.System.now().toEpochMilliseconds()
             val boards = boardsSnapshot ?: withTimeoutOrNull(STATE_SNAPSHOT_READ_TIMEOUT_MILLIS) {
-                stateStore.boards.first()
+                stateStore.readBoards()
             } ?: throw IllegalStateException("Timed out while reading board snapshot")
+            val boardsOfRows = BoardsOfRows(boards)
             val readHistory: suspend () -> List<ThreadHistoryEntry> = {
                 withTimeoutOrNull(STATE_SNAPSHOT_READ_TIMEOUT_MILLIS) { stateStore.readHistory() }
                     ?: throw IllegalStateException("Timed out while reading history snapshot")
@@ -203,8 +218,7 @@ class HistoryRefresher(
                 autoSavesAsked -> historyRowsStillPresent(
                     requested = historySnapshot,
                     current = readHistory(),
-                    boardById = boards.associateBy { it.id },
-                    boardByBaseUrl = boards.mapNotNull { board -> normalizeBoardKey(board.url)?.let { it to board } }.toMap(),
+                    boards = boardsOfRows,
                 )
                 else -> historySnapshot
             }
@@ -215,30 +229,24 @@ class HistoryRefresher(
             val runThreadFetchTimeoutMillis = threadFetchTimeoutMillisOverride
                 ?.coerceAtLeast(1_000L)
                 ?: effectiveThreadFetchTimeoutMillis
-            if (storedHistory.isEmpty()) return@withContext
-            val boardById = boards.associateBy { it.id }
+            if (storedHistory.isEmpty()) return@withContext RefreshResult(0, 0, 0)
             // Rows an earlier archive refresh pointed at the archive's board go back on their own
             // (L90), in the store and in this run's copy, whose updates would write it back.
-            val fullHistory = storedHistory.map { repairArchiveRewrittenHistoryBoard(it, boardById) }
+            val fullHistory = storedHistory.map { repairArchiveRewrittenHistoryBoard(it, boardsOfRows) }
             if (fullHistory != storedHistory) {
                 runSuspendCatchingPreservingCancellation {
                     historyCommitGate {
                         stateStore.updateHistory { rows ->
-                            rows.map { repairArchiveRewrittenHistoryBoard(it, boardById) }
+                            rows.map { repairArchiveRewrittenHistoryBoard(it, boardsOfRows) }
                         }
                     }
                 }.onFailure { error ->
                     Logger.w(HISTORY_REFRESH_TAG, "Could not repair archive board addresses: ${error.message}")
                 }
             }
-            val boardByBaseUrl = boards
-                .mapNotNull { board ->
-                    normalizeBoardKey(board.url)?.let { key -> key to board }
-                }
-                .toMap()
             val activeHistoryKeys = fullHistory
                 .mapTo(mutableSetOf()) { entry ->
-                    buildHistoryRefreshKey(entry, boardById, boardByBaseUrl)
+                    buildHistoryRefreshKey(entry, boardsOfRows)
                 }
             skipThreadIds.update { existing ->
                 existing.filter { (key, skippedAtMillis) ->
@@ -255,12 +263,11 @@ class HistoryRefresher(
             val history = selectHistoryWindow(
                 history = futabaHistory,
                 maxThreadsPerRun = maxThreadsPerRun,
-                boardById = boardById,
-                boardByBaseUrl = boardByBaseUrl,
+                boards = boardsOfRows,
                 nowMillis = refreshStartedAt
             )
             totalThreadsInRun = history.size
-            if (history.isEmpty() && aimogeTargets.isEmpty()) return@withContext
+            if (history.isEmpty() && aimogeTargets.isEmpty()) return@withContext RefreshResult(0, 0, 0)
 
             val effectiveMaxConcurrency = maxConcurrency.coerceAtLeast(1)
             val semaphore = Semaphore(effectiveMaxConcurrency)
@@ -373,7 +380,7 @@ class HistoryRefresher(
                 onDeferredForBudget = { entry -> deferredMutex.withLock { deferredForBudget += entry } }
             )
 
-            supervisorScope {
+            val aimogeNotReached = supervisorScope {
                 // Started with the stage, outside the Futaba semaphore: the first あいもげ summary goes out however
                 // many Futaba rows there are.
                 val aimogeJob = if (aimogeTargets.isEmpty()) null else async {
@@ -393,8 +400,7 @@ class HistoryRefresher(
                         async {
                             runProcessor.processEntry(
                                 entry = entry,
-                                boardById = boardById,
-                                boardByBaseUrl = boardByBaseUrl
+                                boards = boardsOfRows
                             )
                             deferredMutex.withLock { finishedIdentities += historyEntryIdentity(entry) }
                         }
@@ -417,7 +423,7 @@ class HistoryRefresher(
                     batchStart = batchEndExclusive
                     yield()
                 }
-                aimogeJob?.await()
+                aimogeJob?.await() ?: 0
             }
 
             val deferred = deferredMutex.withLock { deferredForBudget.toList() }
@@ -471,7 +477,7 @@ class HistoryRefresher(
             // FIX: エラー情報をより詳細に記録
             val errorsSnapshot = errors.snapshot()
             if (errorsSnapshot.isNotEmpty()) {
-                val errorRate = (errorsSnapshot.size.toFloat() / history.size * 100).toInt()
+                val errorRate = com.valoser.futacha.shared.util.wholePercent(errorsSnapshot.size.toDouble() / history.size)
                 val refreshError = buildHistoryRefreshError(
                     totalThreads = history.size,
                     details = errorsSnapshot
@@ -507,23 +513,30 @@ class HistoryRefresher(
                     "History refresh failed for all ${statsSnapshot.attemptedCount} attempted threads"
                 )
             }
-        } catch (e: CancellationException) {
-            withContext(NonCancellable) { rewindCursorOnAbort?.invoke() }
-            bestEffortHistoryRefreshFlushOnAbort(
-                flush = flushOnExit,
-                reason = "cancelled",
-                abortFlushTimeoutMillis = ABORT_FLUSH_TIMEOUT_MILLIS,
-                tag = HISTORY_REFRESH_TAG
+            RefreshResult(
+                totalThreads = history.size + aimogeTargets.size,
+                failedThreads = errorsSnapshot.size,
+                notReached = deferred.size + aimogeNotReached
             )
+        } catch (e: CancellationException) {
+            cleanUpAfter(e) {
+                rewindCursorOnAbort?.invoke()
+                bestEffortHistoryRefreshFlushOnAbort(
+                    flush = flushOnExit,
+                    reason = "cancelled",
+                    abortFlushTimeoutMillis = ABORT_FLUSH_TIMEOUT_MILLIS,
+                    tag = HISTORY_REFRESH_TAG
+                )
+            }
             throw e
         } catch (error: Throwable) {
-            withContext(NonCancellable) { rewindCursorOnAbort?.invoke() }
-            bestEffortHistoryRefreshFlushOnAbort(
+            cleanUpAfter(error) { rewindCursorOnAbort?.invoke() }
+            cleanUpAfter(error) { bestEffortHistoryRefreshFlushOnAbort(
                 flush = flushOnExit,
                 reason = "failed: ${error.message.orEmpty()}",
                 abortFlushTimeoutMillis = ABORT_FLUSH_TIMEOUT_MILLIS,
                 tag = HISTORY_REFRESH_TAG
-            )
+            ) }
             if (!publishedDetailedError) {
                 _lastRefreshError.update {
                     buildHistoryRefreshError(
@@ -541,7 +554,7 @@ class HistoryRefresher(
             Logger.e(HISTORY_REFRESH_TAG, "History refresh aborted by fatal error", error)
             throw error
         } finally {
-            persistHistoryRefreshCursorIfChanged()
+            cleanUpBestEffort("the refresh cursor") { persistHistoryRefreshCursorIfChanged() }
             autoSaveParentJob?.let { job ->
                 job.cancel()
                 // Also cover refresh cancellation/fatal-error paths that exit
@@ -566,7 +579,8 @@ class HistoryRefresher(
 
     /**
      * The あいもげ rows of this run: `summary` per board ([SiteRefreshRouter]), starting at the saved あいもげ cursor.
-     * Each batch's changes are written as it arrives; the cursor is written after them. Failures never fail the run.
+     * Each batch's changes are written as it arrives; the cursor is written after them. Failures never fail the run:
+     * the answer is how many of [targets] no request answered for.
      */
     private suspend fun refreshAimogeRows(
         targets: List<Pair<ThreadHistoryEntry, SiteRefreshTarget>>,
@@ -574,7 +588,7 @@ class HistoryRefresher(
         requestTimeoutMillis: Long,
         fetchStartDeadline: Long?,
         historyCommitGate: suspend (commit: suspend () -> Unit) -> Boolean
-    ) {
+    ): Int {
         try {
             SiteRefreshPause.load(fileSystem)
             val cursor = AimogeRefreshCursor.read(fileSystem, aimogeCursorPath)
@@ -591,10 +605,12 @@ class HistoryRefresher(
             // Written only after the generation took the changes (a switched profile keeps the old cursor).
             if (committed) AimogeRefreshCursor.write(fileSystem, aimogeCursorPath, outcome.notVisited.firstOrNull()?.threadId)
             SiteRefreshPause.persist(fileSystem)
+            return outcome.unanswered
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Logger.w(HISTORY_REFRESH_TAG, "あいもげ history refresh failed: ${e::class.simpleName}")
+            return targets.size
         }
     }
 
@@ -618,8 +634,7 @@ class HistoryRefresher(
     private fun selectHistoryWindow(
         history: List<ThreadHistoryEntry>,
         maxThreadsPerRun: Int?,
-        boardById: Map<String, BoardSummary>,
-        boardByBaseUrl: Map<String, BoardSummary>,
+        boards: BoardsOfRows,
         nowMillis: Long
     ): List<ThreadHistoryEntry> {
         val selection = selectHistoryRefreshWindow(
@@ -631,7 +646,7 @@ class HistoryRefresher(
             if (entry.isAutoRefreshDisabled || com.valoser.futacha.shared.model.isSavedThreadPlaceholderUrl(entry.boardUrl)) {
                 false
             } else {
-                val key = buildHistoryRefreshKey(entry, boardById, boardByBaseUrl)
+                val key = buildHistoryRefreshKey(entry, boards)
                 !isThreadSkipped(key, nowMillis)
             }
         }
@@ -656,7 +671,6 @@ class HistoryRefresher(
 
     private suspend fun loadHistoryRefreshCursorIfNeeded(fullHistory: List<ThreadHistoryEntry>) {
         if (!historyRefreshCursorLoaded) {
-            historyRefreshCursorLoaded = true
             val fs = fileSystem
             if (fs != null) {
                 persistedHistoryRefreshCursor = runSuspendCatchingPreservingCancellation {
@@ -675,6 +689,8 @@ class HistoryRefresher(
                     historyRefreshCursor = byIdentity ?: saved.index.coerceAtLeast(0)
                 }
             }
+            // Only once read: a run stopped before or during the read has no cursor of its own to keep.
+            historyRefreshCursorLoaded = true
         }
         historyRefreshCursorBeforeRun = if (fullHistory.isEmpty()) 0 else {
             ((historyRefreshCursor % fullHistory.size) + fullHistory.size) % fullHistory.size
@@ -686,6 +702,8 @@ class HistoryRefresher(
 
     private suspend fun persistHistoryRefreshCursorIfChanged() {
         val fs = fileSystem ?: return
+        // Never read: what is stored is not known, and 0 would be written over it.
+        if (!historyRefreshCursorLoaded) return
         val history = lastRunHistory
         val identity = history.getOrNull(
             if (history.isEmpty()) 0 else ((historyRefreshCursor % history.size) + history.size) % history.size
@@ -706,18 +724,14 @@ class HistoryRefresher(
         }
     }
 
-    private fun normalizeBoardKey(url: String?): String? {
-        return normalizeHistoryBoardKey(url)
-    }
 }
 
 /** The rows of [requested] that [current] still holds (same board and thread), in the order asked. */
 internal fun historyRowsStillPresent(
     requested: List<ThreadHistoryEntry>,
     current: List<ThreadHistoryEntry>,
-    boardById: Map<String, BoardSummary>,
-    boardByBaseUrl: Map<String, BoardSummary>,
+    boards: BoardsOfRows,
 ): List<ThreadHistoryEntry> {
-    val present = current.mapTo(HashSet()) { buildHistoryRefreshKey(it, boardById, boardByBaseUrl) }
-    return requested.filter { buildHistoryRefreshKey(it, boardById, boardByBaseUrl) in present }
+    val present = current.mapTo(HashSet()) { buildHistoryRefreshKey(it, boards) }
+    return requested.filter { buildHistoryRefreshKey(it, boards) in present }
 }

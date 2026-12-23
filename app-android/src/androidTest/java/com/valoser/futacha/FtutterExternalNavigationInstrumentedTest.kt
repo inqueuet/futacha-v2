@@ -1,6 +1,7 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.classic.ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
@@ -33,6 +34,9 @@ class FtutterExternalNavigationInstrumentedTest {
     private val existingUrl = "${a.url}res/99.htm"
     private val stateStore = AppStateStore(BaseInMemoryPlatformStateStorage())
     private var boards by mutableStateOf(listOf(a, b))
+    /** The store the viewed thread is noted in; none in the tests of the navigation alone. */
+    private var noteStore: com.valoser.futacha.shared.classic.ClassicStore? = null
+    private val noted = CopyOnWriteArrayList<Int>()
     private var threadLink by mutableStateOf<String?>(null)
     private var boardLink by mutableStateOf<String?>(null)
     private var preferences by mutableStateOf(mapOf(FtutterKeys.DELETE_KEY to "auditm62", FtutterKeys.TABS to encodeFtutterList(listOf(existingUrl))))
@@ -89,16 +93,17 @@ class FtutterExternalNavigationInstrumentedTest {
                         onBoardDeepLinkConsumed = { value -> consumedBoards += value; if (boardLink == value) boardLink = null },
                         onWatchAlertSettingChangeRequested = null,
                         onExternalNoticeShown = {},
-                        onArchiveReportEnqueued = null,
+                        onArchiveReportEnqueued = { noted += it },
                         onArchiveReportEnabledChanged = {},
                         onRefreshHistory = {},
-                        savePreference = { key, value -> preferences = preferences + (key to value) },
-                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value) } },
+                        savePreference = { key, value, onAnswer -> preferences = preferences + (key to value); onAnswer(com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written) },
+                        editPreference = { key, edit, onAnswer -> onAnswer(edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged) },
+                        editPreferenceNow = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged },
                     ),
                     parts = FtutterAppParts(
                         repository = repository,
                         stateStore = stateStore,
-                        mediaServices = null,
+                        mediaServices = noteStore?.let { com.valoser.futacha.shared.ui.futaber.FutaberMediaServices(it, null, com.valoser.futacha.shared.util.createFileSystem(rule.activity), null) },
                         autoSavedThreadRepository = null,
                         aiInbox = null,
                         mediaHost = { content -> content() },
@@ -184,6 +189,30 @@ class FtutterExternalNavigationInstrumentedTest {
             assertExistingDataKept()
         } finally {
             com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = false
+        }
+    }
+    /** 閲覧スレ通知: the same steps note the opened thread once with the shared switch on, and nothing with it off. */
+    @Test fun theOpenedThreadIsNotedForTheArchiveOnlyWithTheSharedSwitchOn() {
+        val database = "ftutter_viewed_thread_note.db"
+        rule.activity.deleteDatabase(database)
+        val store = com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore(rule.activity, databaseName = database)
+        try {
+            runBlocking { store.initialize(); store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "OFF") }
+            noteStore = store
+            open("${a.url}res/101.htm"); awaitBody("101")
+            rule.letTimePass(2_000)
+            assertEquals(0, runBlocking { store.archiveReportOutboxStats() }.total)
+            assertTrue(noted.isEmpty())
+            runBlocking { store.savePreference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY, "ON") }
+            rule.runOnUiThread { threadLink = "${b.url}res/202.htm" }; awaitBody("202")
+            rule.letTimePass(2_000)
+            assertEquals(1, runBlocking { store.archiveReportOutboxStats() }.pendingOrRetry)
+            assertEquals(1, noted.size)
+        } finally {
+            rule.runOnUiThread { rule.activity.setContent {} }
+            rule.waitForIdle()
+            runBlocking { store.closeForTest() }
+            rule.activity.deleteDatabase(database)
         }
     }
     @Test fun aLoadedEmptyBoardListReportsTheUnregisteredBoardInsteadOfDiscardingOrWaiting() {

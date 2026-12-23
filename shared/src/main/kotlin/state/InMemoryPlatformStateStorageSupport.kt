@@ -101,6 +101,16 @@ internal open class BaseInMemoryPlatformStateStorage : PlatformStateStorage {
 
     override suspend fun updateBoardsJson(value: String) { boardsState.value = value }
     override suspend fun clearBoardsJson() { boardsState.value = null }
+    val unreadableBoardsKept = mutableListOf<String>()
+    override suspend fun replaceUnreadableBoardsJson(unreadable: String, replacement: String): Boolean = seedMutex.withLock {
+        if (boardsState.value != unreadable) return@withLock false
+        if (unreadable !in unreadableBoardsKept) {
+            if (unreadableBoardsKept.size >= unreadableBoardsAsideKeys("").size) return@withLock false
+            unreadableBoardsKept += unreadable
+        }
+        boardsState.value = replacement
+        true
+    }
     override suspend fun updateHistoryJson(value: String) { historyState.value = value }
     override suspend fun updatePrivacyFilterEnabled(enabled: Boolean) { privacyFilterState.value = enabled }
     override suspend fun updateBackgroundRefreshEnabled(enabled: Boolean) { backgroundRefreshState.value = enabled }

@@ -1,8 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
-import android.view.View
-import android.view.inspector.WindowInspector
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -14,9 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.filters.SdkSuppress
-import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -55,14 +51,12 @@ class ThreadFormCaretAboveImeInstrumentedTest {
         }
         val field = rule.onNode(hasSetTextAction() and hasText("コメント", substring = true))
         field.performClick()
-        rule.waitUntil(10_000) { imeTopOnScreen() != null }
-        Thread.sleep(800) // the keyboard's animation and any pan of the window
-        rule.waitForIdle()
+        rule.awaitRisenKeyboard()
+        rule.letTimePass(500) // any pan of the window
         for (i in 1..8) {
             if (i > 1) field.performTextInput("\n")
             field.performTextInput("行$i のテキスト")
-            Thread.sleep(300)
-            rule.waitForIdle()
+            rule.letTimePass(300)
             val node = field.fetchSemanticsNode()
             val layout = mutableListOf<TextLayoutResult>()
             node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
@@ -71,7 +65,7 @@ class ThreadFormCaretAboveImeInstrumentedTest {
             val fieldBottom = fieldTop + node.size.height
             // The text layout is in the inner text's coordinates; the caret is on the last line, inside the field.
             val caretBottom = node.positionOnScreen.y + l.getLineBottom(l.lineCount - 1)
-            val imeTop = imeTopOnScreen() ?: error("line $i: the keyboard went away")
+            val imeTop = keyboardTopOnScreen() ?: error("line $i: the keyboard went away")
             assertTrue("line $i: field top $fieldTop is off the top of the screen", fieldTop >= 0f)
             assertTrue("line $i: field bottom $fieldBottom under the keyboard top $imeTop", fieldBottom <= imeTop)
             // Up to the field's 5 lines the caret's line is laid out inside the field; past them the field scrolls
@@ -82,22 +76,4 @@ class ThreadFormCaretAboveImeInstrumentedTest {
             }
         }
     }
-
-    /** The keyboard's top in screen pixels, from the dialog's window (the one that has the keyboard), or null. */
-    private fun imeTopOnScreen(): Float? {
-        var top: Float? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            for (view in WindowInspector.getGlobalWindowViews().reversed()) {
-                val insets = view.rootWindowInsets?.let { WindowInsetsCompat.toWindowInsetsCompat(it, view) } ?: continue
-                if (!insets.isVisible(WindowInsetsCompat.Type.ime())) continue
-                val bottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-                if (bottom <= 0) continue
-                top = (screenY(view) + view.height - bottom).toFloat()
-                break
-            }
-        }
-        return top
-    }
-
-    private fun screenY(view: View): Int = IntArray(2).also { view.getLocationOnScreen(it) }[1]
 }

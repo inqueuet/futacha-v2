@@ -15,7 +15,9 @@ import java.io.FileOutputStream
 import java.io.InputStream
 
 /** Another app's document by its content address; every stream is closed when the call is cancelled. */
-internal class AndroidChosenDocument(private val call: OutsideCall, private val context: Context, private val uri: Uri) : ChosenDocument {
+internal class AndroidChosenDocument(private val call: OutsideCall, context: Context, private val uri: Uri) : ChosenDocument {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     override fun openRead(): InputStream = call.open(context.contentResolver, uri) ?: error("the document gives no bytes")
 
     override fun openWrite(): ChosenDocumentOutput {
@@ -37,7 +39,9 @@ internal class AndroidChosenDocument(private val call: OutsideCall, private val 
  * The copies, in the app's own files (no other app reads them; the cache could be cleared under a write). A rescued
  * copy goes to Downloads (Android 10 and later, no permission needed), or to the app's own Download folder before that.
  */
-internal class FileChosenDocumentKeep(private val context: Context, private val directory: File) : ChosenDocumentKeep {
+internal class FileChosenDocumentKeep(context: Context, private val directory: File) : ChosenDocumentKeep {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     override fun keep(id: String, part: String, from: InputStream): Long {
         directory.mkdirs()
         val file = File(directory, "$id.$part.keep")
@@ -56,6 +60,9 @@ internal class FileChosenDocumentKeep(private val context: Context, private val 
     }
 
     override fun openKept(id: String, part: String): InputStream = File(directory, "$id.$part.keep").inputStream()
+
+    override fun holds(id: String, part: String): Boolean =
+        "$id.$part.keep" in (directory.list() ?: throw java.io.IOException("the kept copies cannot be listed"))
 
     override fun record(id: String, documentKey: String, displayName: String, addedGrant: Int) {
         // The address is one line; the name is the rest, whatever it holds.
@@ -188,16 +195,41 @@ internal fun chosenDocumentKeep(context: Context) = FileChosenDocumentKeep(conte
 private const val WRITE_GRANT = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
 /**
- * Writes the file at [sourcePath] to the document [uri] the person chose, as [ChosenDocument] describes, on a worker of
- * its own (a cancel closes what is open and does not wait for the other app). Holds the document's grant over a restart
+ * A file this app saved, as [FileSystem.resolveSavedFile] names it: a path of its own folders, or the address of a
+ * document in a folder the person chose. An address read as a path is no file at all, so an export of a picture saved
+ * to a chosen folder always failed; only [of] tells the two apart, and [open] opens each its own way.
+ */
+internal sealed interface SavedFileSource {
+    fun open(call: OutsideCall, context: Context): InputStream
+
+    class LocalFile(private val file: File) : SavedFileSource {
+        override fun open(call: OutsideCall, context: Context): InputStream = file.inputStream()
+    }
+
+    class Document(private val uri: Uri) : SavedFileSource {
+        override fun open(call: OutsideCall, context: Context): InputStream =
+            call.open(context.applicationContext.contentResolver, uri) ?: error("the saved file gives no bytes")
+    }
+
+    companion object {
+        fun of(resolved: String): SavedFileSource =
+            if (resolved.startsWith("content://")) Document(Uri.parse(resolved)) else LocalFile(File(resolved))
+    }
+}
+
+/**
+ * Writes the saved file [source] to the document [uri] the person chose, as [ChosenDocument] describes, in the
+ * caller's own coroutine: a cancel stops what is open, and the caller waits until the earlier content is looked after.
+ * Called on work that outlives the screen (Lint checks it): a screen closing must not cut the write short. Holds the document's grant over a restart
  * while a record names it, so the next start can still read it.
  */
-suspend fun writeChosenDocument(context: Context, uri: Uri, sourcePath: String): Result<Unit> {
+@OutlivesTheScreen
+internal suspend fun writeChosenDocument(context: Context, uri: Uri, source: SavedFileSource): Result<Unit> {
     val write: suspend (addedGrant: Int) -> Result<Unit> = { addedGrant ->
         outsideWork {
             val document = AndroidChosenDocument(this, context, uri)
-            replaceChosenDocument(document, uri.toString(), document.displayName(), chosenDocumentKeep(context),
-                source = { File(sourcePath).inputStream() }, addedGrant = addedGrant)
+            replaceChosenDocument(document, reopen = { AndroidChosenDocument(OutsideCall {}, context, uri) }, uri.toString(), document.displayName(), chosenDocumentKeep(context),
+                source = { source.open(this, context) }, addedGrant = addedGrant)
         }
     }
     val hold = appGrants.withGrant(AndroidGrantSystem(context.contentResolver), uri.toString(), WRITE_GRANT) { hand ->

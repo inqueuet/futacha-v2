@@ -46,6 +46,9 @@ import java.util.concurrent.ConcurrentHashMap
  *   content rescued, the document never written.
  * - **Whole**: a document that could not be emptied first ("w" instead of "wt") could not be shrunk back either; it is
  *   written only when it was empty.
+ * - **Read back before the earlier content goes**: a provider may answer that a write and its close worked and keep a
+ *   part of it, or nothing. The document is read again (a few times, for one that shows a write a little later) and must
+ *   hold exactly the new content; until then the earlier content is kept, and else it is a failure as any other.
  * - **Told only when true**: removing the record is part of the write; a write whose record stays is told as failed.
  * - **Memory**: 64 KiB buffers; the copies are on disk, never in memory.
  * - **Thread**: blocking; the caller runs it off the main thread (the Android form runs inside [outsideWork]).
@@ -76,6 +79,9 @@ interface ChosenDocumentKeep {
     fun keep(id: String, part: String, from: InputStream): Long
 
     fun openKept(id: String, part: String): InputStream
+
+    /** Whether that copy is there; throws when it cannot be told (never "no" for a directory that did not answer). */
+    fun holds(id: String, part: String): Boolean
 
     /**
      * Names the document whose copies [id] holds, and the grant bits this write added ([addedGrant], given back after a
@@ -123,6 +129,9 @@ class ChosenRecordTooLongException(bytes: Int, max: Int) :
 /** The document changed (another app) after its earlier content was kept: it was not written. */
 class ChosenDocumentChangedException : java.io.IOException("ファイルが他のアプリで変更されたため、上書きしませんでした。")
 
+/** Every byte was given to the document and its app reported no failure, yet the document does not hold them all. */
+class ChosenDocumentNotKeptException : java.io.IOException("the document does not hold all that was written to it")
+
 /** The steps, in order, for the tests' hooks. */
 enum class ChosenDocumentStep { SOURCE_OPENED, KEPT, RECORDED, OPENED, WRITTEN, CLOSED, DONE }
 
@@ -148,6 +157,11 @@ class ChosenDocumentBusyException : java.io.IOException("同じファイルへ�
  */
 suspend fun replaceChosenDocument(
     document: ChosenDocument,
+    /**
+     * The same document through an opening of its own, for the look after a failure: a cancel has stopped [document] for
+     * good by then, and a look through it found "cannot be read" and rescued nothing.
+     */
+    reopen: () -> ChosenDocument,
     documentKey: String,
     displayName: String,
     keep: ChosenDocumentKeep,
@@ -207,14 +221,20 @@ suspend fun replaceChosenDocument(
                 writing -= id
             }
             step(ChosenDocumentStep.RECORDED)
-            writeRecorded(document, keep, ChosenDocumentRecord(id, documentKey, displayName, ageMillis = 0, addedGrant), step)
+            writeRecorded(document, reopen, keep, ChosenDocumentRecord(id, documentKey, displayName, ageMillis = 0, addedGrant), step)
         } finally {
             claimed.remove(documentKey)
         }
     }
 }
 
-private suspend fun writeRecorded(document: ChosenDocument, keep: ChosenDocumentKeep, record: ChosenDocumentRecord, step: (ChosenDocumentStep) -> Unit) {
+private suspend fun writeRecorded(
+    document: ChosenDocument,
+    reopen: () -> ChosenDocument,
+    keep: ChosenDocumentKeep,
+    record: ChosenDocumentRecord,
+    step: (ChosenDocumentStep) -> Unit
+) {
     val id = record.id
     try {
         // Another app's edit since the earlier content was kept: never written over (settled below as any failure).
@@ -239,15 +259,25 @@ private suspend fun writeRecorded(document: ChosenDocument, keep: ChosenDocument
             step(ChosenDocumentStep.WRITTEN)
         }
         step(ChosenDocumentStep.CLOSED)
+        if (!holdsTheNewContent(document, keep, id)) throw ChosenDocumentNotKeptException()
         // Part of the write: a record left behind would have the next start look at this document again.
         keep.drop(id)
     } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
         if (failure is Error && failure !is OutOfMemoryError) throw failure
         // The same rule as after a restart: never written again; rescued unless it is still there whole.
-        withContext(NonCancellable) { val _ = settle(document, keep, record) }
+        withContext(NonCancellable) { val _ = settle(runCatching(reopen).getOrNull(), keep, record) }
         throw failure
     }
     step(ChosenDocumentStep.DONE)
+}
+
+/** Whether [document] reads back as the whole new content of [id], asked again a little later when it does not yet. */
+private suspend fun holdsTheNewContent(document: ChosenDocument, keep: ChosenDocumentKeep, id: String): Boolean {
+    for (wait in READ_BACK_WAITS_MILLIS) {
+        if (wait > 0) kotlinx.coroutines.delay(wait)
+        if (matchKept(document, keep, id, NEW).whole) return true
+    }
+    return false
 }
 
 /** Whether [doc] holds exactly the first bytes of [part]; and whether exactly all of it (its length too). */
@@ -311,8 +341,8 @@ private fun settle(document: ChosenDocument?, keep: ChosenDocumentKeep, record: 
 private fun settleNotOurForm(keep: ChosenDocumentKeep, id: String) {
     if (!writing.add(id)) return
     try {
-        val earlier = runCatching { keep.openKept(id, EARLIER).use { it.read() >= 0 } }.getOrDefault(false)
-        if (earlier) keep.rescue(id)
+        // An open or a read that fails is not "no earlier content": it throws, and the copy waits for the next start.
+        if (keep.holds(id, EARLIER) && keep.openKept(id, EARLIER).use { it.read() >= 0 }) keep.rescue(id)
         keep.drop(id)
     } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
         Logger.w(CHOSEN_DOCUMENT_TAG, "A record not of this form could not be settled yet: ${failure.message}")

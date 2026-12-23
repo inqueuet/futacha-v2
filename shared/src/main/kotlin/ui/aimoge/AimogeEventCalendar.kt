@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.aimoge
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,9 +33,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
-import coil3.request.ImageRequest
 import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
 import com.valoser.futacha.shared.site.siteThreadUrlOf
@@ -43,7 +44,7 @@ import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.rememberUrlLauncher
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
-import com.valoser.futacha.shared.network.url.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.url.encodeURLParameter
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
@@ -103,10 +104,10 @@ data class AimogeCalendarRow(
     val threadUrl: String?
 ) {
     /** The calendar file of this held time (opened by the browser or the OS calendar; no headers needed). */
-    val icsUrl: String get() = "$AIMOGE_API_BASE/events/$eventId/ics?at=${startsAtRaw.encodeURLQueryComponent()}"
+    val icsUrl: String get() = "$AIMOGE_API_BASE/events/$eventId/ics?at=${startsAtRaw.encodeURLParameter()}"
 
     /** The event's page on the Web. */
-    val webUrl: String get() = "https://nijiurachan.net/b/$slug/events/$eventId?at=${startsAtRaw.encodeURLQueryComponent()}"
+    val webUrl: String get() = "https://nijiurachan.net/b/$slug/events/$eventId?at=${startsAtRaw.encodeURLParameter()}"
 }
 
 private val aimogeEventsJson = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true; explicitNulls = false }
@@ -232,7 +233,7 @@ fun AimogeEventCalendarDialog(
                     current == null && error == null -> Row(
                         Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center
                     ) { CircularProgressIndicator() }
-                    current == null -> Column {
+                    current == null -> Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text(error.orEmpty())
                         TextButton(onClick = { reload++ }) { Text("再読み込み") }
                     }
@@ -283,14 +284,13 @@ fun AimogeEventCalendarDialog(
 @Composable
 private fun AimogeCalendarList(rows: List<AimogeCalendarRow>, onSelect: (AimogeCalendarRow) -> Unit) {
     val imageLoader = LocalFutachaImageLoader.current
-    val context = LocalPlatformContext.current
     val grouped = remember(rows) { rows.groupBy { it.startsAt.localLabel().first } }
     LazyColumn(Modifier.heightIn(max = 480.dp).testTag("aimoge-event-list")) {
         grouped.forEach { (date, dayRows) ->
             item(key = "d-$date") {
                 Text(date, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
             }
-            items(dayRows, key = { "${it.eventId}-${it.startsAtRaw}" }) { row ->
+            uniqueItems(dayRows, key = { "${it.eventId}-${it.startsAtRaw}" }) { row ->
                 Row(
                     Modifier.fillMaxWidth().clickable { onSelect(row) }.padding(vertical = 6.dp)
                         .testTag("aimoge-event-row-${row.eventId}"),
@@ -299,7 +299,7 @@ private fun AimogeCalendarList(rows: List<AimogeCalendarRow>, onSelect: (AimogeC
                     row.thumbnailUrl?.let { url ->
                         Image(
                             painter = rememberAsyncImagePainter(
-                                model = ImageRequest.Builder(context).data(url).build(), imageLoader = imageLoader
+                                model = com.valoser.futacha.shared.ui.image.rememberImageRequestWithin(url, 44.dp, crop = true), imageLoader = imageLoader
                             ),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,

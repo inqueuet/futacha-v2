@@ -14,6 +14,7 @@ class SourceSetScopeArchitectureTest {
     private val notRead = mapOf(
         "shared/src/test" to "tests",
         "shared/src/httpTestFixtures" to "test fixtures (a fake server)",
+        "shared/src/composeTestFixtures" to "test fixtures (time and failures for Compose tests)",
         "shared/src/inferenceTestFixtures" to "test fixtures",
         "shared/src/videoTestFixtures" to "test fixtures",
         "app-android/src/test" to "tests",

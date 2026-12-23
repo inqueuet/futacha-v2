@@ -3,6 +3,8 @@ package com.valoser.futacha.shared.ui.futaber
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.valoser.futacha.shared.ai.FutachaAiAction
+import com.valoser.futacha.shared.ui.AddressedSaves
+import com.valoser.futacha.shared.ui.AiDeletePick
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
@@ -30,7 +32,7 @@ class FutaberAiToolsTest {
     private val boards = listOf(may, img, tutorial)
     private fun history(threadId: String, boardId: String, title: String = "スレ$threadId") = ThreadHistoryEntry(
         threadId = threadId, boardId = boardId, title = title, titleImageUrl = "", boardName = boardId,
-        boardUrl = "https://may.2chan.net/b/res/$threadId.htm", lastVisitedEpochMillis = 1, replyCount = 10
+        boardUrl = "https://${if (boardId == img.id) "img" else "may"}.2chan.net/b/res/$threadId.htm", lastVisitedEpochMillis = 1, replyCount = 10
     )
     private fun context(
         board: BoardSummary? = may,
@@ -218,10 +220,10 @@ class FutaberAiToolsTest {
         val save = assertIs<FutaberAiPlan.Confirm>(futaberAiPlan(command(FutachaAiAction.SaveCurrentThread), context(thread = current), true))
         assertTrue(save.message.startsWith("「現在のスレを保存」を実行します。"))
         assertTrue(save.message.contains("「123」"))
-        val confirmed = assertIs<FutaberAiPlan.Run>(futaberAiPlan(save.command, context(thread = current), true, confirmed = true))
+        val confirmed = assertIs<FutaberAiPlan.Run>(futaberAiPlan(save.command, context(thread = current), true, confirmedBy = save))
         assertEquals(FutachaAiAction.SaveCurrentThread, assertIs<FutaberAiEffect.ThreadCommand>(confirmed.effect).command.action)
         // "指定スレを保存" becomes the screen's save once that thread is open.
-        val named = futaberAiPlan(command(FutachaAiAction.SaveThread, "thread" to "777", "board" to "img"), context(), true, confirmed = true)
+        val named = futaberAiPlanConfirmed(command(FutachaAiAction.SaveThread, "thread" to "777", "board" to "img"), context())
         val namedSave = assertIs<FutaberAiEffect.ThreadCommand>(assertIs<FutaberAiPlan.Run>(named).effect)
         assertEquals(FutachaAiAction.SaveCurrentThread, namedSave.command.action)
         assertEquals("777", namedSave.ref.threadId)
@@ -232,7 +234,7 @@ class FutaberAiToolsTest {
         assertTrue(add.message.contains("「dat」") && add.message.contains("dat.2chan.net"))
         assertIs<FutaberAiPlan.Fail>(futaberAiPlan(command(FutachaAiAction.AddBoard, "url" to "https://may.2chan.net/b/futaba.php"), context(), true))
         assertIs<FutaberAiPlan.Confirm>(futaberAiPlan(command(FutachaAiAction.ClearHistory), context(), true))
-        val draft = assertIs<FutaberAiPlan.Run>(futaberAiPlan(command(FutachaAiAction.DraftThread, "subject" to "題", "comment" to "本文"), context(), true, confirmed = true))
+        val draft = assertIs<FutaberAiPlan.Run>(futaberAiPlanConfirmed(command(FutachaAiAction.DraftThread, "subject" to "題", "comment" to "本文"), context()))
         val draftEffect = assertIs<FutaberAiEffect.Draft>(draft.effect)
         assertEquals(FutaberPostTarget.CreateThread(may.id), draftEffect.target)
         assertEquals("題" to "本文", draftEffect.subject to draftEffect.comment)
@@ -243,12 +245,43 @@ class FutaberAiToolsTest {
     @Test
     fun theHistoryRowToDeleteMustBeTheOnlyOne() {
         val rows = listOf(history("1", may.id), history("1", img.id), history("2", may.id))
-        assertEquals(FutaberAiHistoryMatch.Ambiguous, futaberAiHistoryEntry(command(FutachaAiAction.DeleteHistoryEntry, "thread" to "1"), context(history = rows)))
+        assertIs<AiDeletePick.Refused>(futaberAiHistoryToDelete(command(FutachaAiAction.DeleteHistoryEntry, "thread" to "1"), context(history = rows)))
         assertEquals(
-            FutaberAiHistoryMatch.Found(rows[1]),
-            futaberAiHistoryEntry(command(FutachaAiAction.DeleteHistoryEntry, "thread" to "1", "board" to "img"), context(history = rows))
+            rows[1],
+            assertIs<AiDeletePick.Found<*>>(
+                futaberAiHistoryToDelete(command(FutachaAiAction.DeleteHistoryEntry, "thread" to "1", "board" to "img"), context(history = rows))
+            ).row
         )
-        assertEquals(FutaberAiHistoryMatch.Missing, futaberAiHistoryEntry(command(FutachaAiAction.DeleteHistoryEntry, "thread" to "9"), context(history = rows)))
+        assertIs<AiDeletePick.Refused>(futaberAiHistoryToDelete(command(FutachaAiAction.DeleteHistoryEntry, "thread" to "9"), context(history = rows)))
+    }
+
+    @Test
+    fun aSavedThreadDeleteTakesTheBoardOfItsUrlAndEveryThreadKey() {
+        fun saved(threadId: String, board: BoardSummary) = com.valoser.futacha.shared.model.SavedThread(
+            threadId = threadId, boardId = board.id, boardName = board.name, title = "スレ$threadId", thumbnailPath = null,
+            savedAt = 1, postCount = 1, imageCount = 0, videoCount = 0, totalSize = 1,
+            status = com.valoser.futacha.shared.model.SaveStatus.COMPLETED
+        )
+        val current = FutaberThreadRef(may.id, "11", "今のスレ", "", 5)
+        val onlyA = context(thread = current).copy(savedThreads = AddressedSaves(listOf(saved("11", may)), emptyMap()))
+        // A URL on board img names img's thread 11: board may's 11 is never deleted in its place.
+        val other = futaberAiPlan(command(FutachaAiAction.DeleteSavedThread, "url" to "https://img.2chan.net/b/res/11.htm"), onlyA, true)
+        assertIs<FutaberAiPlan.Fail>(other)
+        // "no" and "res" name the thread as the other keys do: the thread on screen is not taken in their place.
+        val both = context(thread = current).copy(savedThreads = AddressedSaves(listOf(saved("11", may), saved("22", may)), emptyMap()))
+        for (key in listOf("no", "res")) {
+            val asked = assertIs<FutaberAiPlan.Confirm>(futaberAiPlan(command(FutachaAiAction.DeleteSavedThread, key to "22"), both, true))
+            assertTrue(asked.message.contains("「22」"), asked.message)
+            val run = assertIs<FutaberAiPlan.Run>(futaberAiPlan(asked.command, both, true, confirmedBy = asked))
+            assertEquals("22", assertIs<FutaberAiEffect.DeleteSaved>(run.effect).thread.threadId)
+            // The screen moved to the other saved thread before OK: a command that named 22 still deletes 22 only.
+            val moved = context(thread = FutaberThreadRef(may.id, "22", "", "", 1)).copy(savedThreads = both.savedThreads)
+            assertEquals("22", assertIs<FutaberAiEffect.DeleteSaved>(assertIs<FutaberAiPlan.Run>(futaberAiPlan(asked.command, moved, true, confirmedBy = asked)).effect).thread.threadId)
+        }
+        // Nothing named: the thread on screen, and OK after the screen moved on deletes nothing.
+        val shown = assertIs<FutaberAiPlan.Confirm>(futaberAiPlan(command(FutachaAiAction.DeleteSavedThread), both, true))
+        val moved = context(thread = FutaberThreadRef(may.id, "22", "", "", 1)).copy(savedThreads = both.savedThreads)
+        assertIs<FutaberAiPlan.Fail>(futaberAiPlan(shown.command, moved, true, confirmedBy = shown))
     }
 
     @Test
@@ -324,3 +357,10 @@ class FutaberAiToolsTest {
         assertEquals(listOf("taken"), dropped)
     }
 }
+
+/** The plan after the person said OK to its confirmation (at once for a command that asks nothing). */
+internal fun futaberAiPlanConfirmed(command: FutachaAiCommand, context: FutaberAiContext): FutaberAiPlan =
+    when (val asked = futaberAiPlan(command, context, true)) {
+        is FutaberAiPlan.Confirm -> futaberAiPlan(command, context, true, confirmedBy = asked)
+        else -> asked
+    }

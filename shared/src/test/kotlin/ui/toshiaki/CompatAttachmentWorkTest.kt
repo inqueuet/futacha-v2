@@ -13,22 +13,28 @@ import com.valoser.futacha.shared.util.scrubVideoLocationText
 // of a picture still losing its place); a picture chosen first but ready last replaced the later one; a failure while
 // a picture lost its place crashed the app (a bare launch).
 class CompatAttachmentWorkTest {
-    @Test fun theFormWaitsUntilTheLastPieceOfWorkEnds() {
-        val work = ToshiakiAttachmentWork()
-        work.begin() // compression
-        work.begin() // its save
-        work.end()
+    @Test fun theFormWaitsUntilTheLastPieceOfWorkEnds() = kotlinx.coroutines.runBlocking {
+        val work = ToshiakiAttachmentWork(com.valoser.futacha.shared.ui.picker.PostFormWork("toshiaki:wait"))
+        val compression = kotlinx.coroutines.Job()
+        val save = kotlinx.coroutines.Job()
+        val _ = work.follow(compression)
+        val _ = work.follow(save)
+        save.complete()
         assertTrue(work.busy, "the compression still runs")
-        work.end()
+        compression.cancel()
+        compression.join()
         assertFalse(work.busy)
-        work.end()
-        assertFalse(work.busy, "an extra end never goes below nothing")
-        work.begin()
-        assertTrue(work.busy)
+        val pick = work.newPick()
+        val running = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val read = work.form.start(this, pick) { running.await() }!!
+        assertTrue(work.busy, "the pick's own read counts too")
+        running.complete(Unit)
+        read.join()
+        assertFalse(work.busy)
     }
 
     @Test fun aLaterChoiceWinsOverAnEarlierOneReadyLate() {
-        val work = ToshiakiAttachmentWork()
+        val work = ToshiakiAttachmentWork(com.valoser.futacha.shared.ui.picker.PostFormWork("toshiaki:later"))
         val first = work.newPick()
         val second = work.newPick()
         assertFalse(work.isLatest(first))
@@ -46,23 +52,26 @@ class CompatAttachmentWorkTest {
         assertFalse(screen.contains("savingAttachment"), "one counter, no switch")
         assertFalse(screen.contains("handedOff"), "no step ends the wait of another")
         val accept = body("    fun acceptAttachment(picked: ImageData) {")
-        assertTrue(accept.contains("val pick = attachmentWork.newPick()"))
-        assertTrue(accept.contains("if (attachmentWork.isLatest(pick)) acceptLocatedAttachment(selected, pick)"))
+        assertTrue(accept.contains("val pick = attachmentWork.newPick()"), "asked as the picture is handed over")
+        assertTrue(accept.contains("formWork.start(scope, pick)"), "counted while it runs")
+        val take = body("    suspend fun takeAttachment(picked: ImageData, pick: ToshiakiPick): Boolean {")
+        assertTrue(take.contains("if (!attachmentWork.isLatest(pick)) return false"))
         val persist = body("    fun persistAcceptedAttachment(")
-        assertTrue(persist.indexOf("if (!attachmentWork.isLatest(pick)) return") in 0 until persist.indexOf("persistCompatPostAttachment("))
-        val stale = persist.indexOf("if (!attachmentWork.isLatest(pick)) {")
+        assertTrue(persist.indexOf("if (!attachmentWork.isLatest(pick))") in 0 until persist.indexOf("persistCompatPostAttachment("))
+        val stale = persist.indexOf("if (!attachmentWork.isLatest(pick)) {", persist.indexOf(".onSuccess { persistedLocator ->"))
         assertTrue(stale > persist.indexOf(".onSuccess { persistedLocator ->"), "checked again once written")
         assertTrue(stale < persist.indexOf("attachmentLocator = persistedLocator"))
         assertTrue(persist.substring(stale).contains("deleteCompatPostAttachment(localFileSystem, persistedLocator"), "its file goes")
+        assertTrue(persist.contains("attachmentWork.follow(save)"), "the save is counted")
     }
 
     @Test fun aFailureWhileAPictureLosesItsPlaceIsToldNotACrash() {
-        val accept = body("    fun acceptAttachment(picked: ImageData) {")
-        assertTrue(accept.contains("launchScreenAction {"))
-        assertFalse(accept.contains("scope.launch"))
-        // The あぷ小 pick runs inside the pick's own read (picking again cancels it), so it catches its own failure and
+        val take = body("    suspend fun takeAttachment(picked: ImageData, pick: ToshiakiPick): Boolean {")
+        assertTrue(take.contains("runSuspendCatchingPreservingCancellation {"))
+        assertFalse(take.contains("scope.launch"))
+        // The あぷ小 pick runs inside the pick's own change (picking again cancels it), so it catches its own failure and
         // tells it; it starts no coroutine of its own.
-        val ups = body("    suspend fun acceptUpsAttachment(picked: ImageData) {")
+        val ups = body("    suspend fun acceptUpsAttachment(picked: ImageData, pick: ToshiakiPick) {")
         assertTrue(ups.contains("runSuspendCatchingPreservingCancellation {"))
         assertTrue(ups.contains(".onFailure { failure -> message = failure.toCompatUserMessage("))
         assertFalse(ups.contains("scope.launch"))

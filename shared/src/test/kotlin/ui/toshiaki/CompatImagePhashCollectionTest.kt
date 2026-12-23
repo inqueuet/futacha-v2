@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.toshiaki
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.testing.NeverCalled
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
@@ -15,10 +16,13 @@ import kotlinx.coroutines.withTimeout
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.junit.Rule
 
 @org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class CompatImagePhashCollectionTest {
+    @get:Rule val never = NeverCalled()
+
     private val png: ByteArray = ByteArrayOutputStream().also { out ->
         val image = BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB)
         for (x in 0 until 32) for (y in 0 until 32) image.setRGB(x, y, if ((x / 4 + y / 4) % 2 == 0) 0xFFFFFF else 0x000000)
@@ -35,6 +39,44 @@ class CompatImagePhashCollectionTest {
         val run = Random.nextLong().toULong().toString(16)
         return (1..count).map { "$it" to "https://img.test/$run/$it.png" }
     }
+
+    /**
+     * A video is never downloaded for a bitmap hash: its thumbnail stands for it, and with none nothing is fetched. Before,
+     * the threads and the gallery sent the video's own address, which was downloaded, failed to decode, and was asked for
+     * again on every open.
+     */
+    @Test fun aVideosHashIsItsThumbnailsAndAVideoIsNeverDownloaded() = runBlocking {
+        val run = Random.nextLong().toULong().toString(16)
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val http = FakeHttp(HttpStack.OkHttp) { request ->
+            asked += request.url
+            respond(png, 200, mapOf("Content-Type" to "image/png"))
+        }
+        try {
+            val video = "https://img.test/$run/src/1.webm"
+            val thumbnail = "https://img.test/$run/thumb/1s.jpg"
+            val none = fetchCompatImagePhash(http.http, video)
+            assertTrue(none.exceptionOrNull() is NoImageHashOfAVideo, "a video with no thumbnail: ${none.exceptionOrNull()}")
+            assertEquals(emptyList<String>(), asked.toList())
+            assertTrue(fetchCompatImagePhash(http.http, video, fallbackImageUrl = thumbnail).isSuccess)
+            assertEquals(listOf(thumbnail), asked.toList())
+        } finally { http.close() }
+        // The one rule for which address stands for a post's media.
+        assertEquals("https://x/src/1.png", toshiakiPhashImageUrl("https://x/src/1.png", "https://x/thumb/1s.jpg"))
+        assertEquals("https://x/thumb/1s.jpg", toshiakiPhashImageUrl("https://x/src/1.mp4", "https://x/thumb/1s.jpg"))
+        assertEquals(null, toshiakiPhashImageUrl("https://x/src/1.mp4", null))
+        assertEquals(null, toshiakiPhashImageUrl("https://x/src/1.mp4", "https://x/src/1.webm"))
+        assertEquals("https://x/thumb/1s.jpg", toshiakiPhashImageUrl(null, "https://x/thumb/1s.jpg"))
+        // A thread's video post is hashed by its thumbnail, still keyed by its own media address or number.
+        val videoPost = ClassicPostSnapshot(position = 1, postNo = "7", timestamp = "t", messageHtml = "",
+            imageUrl = "https://img.test/b/src/7.mp4", thumbnailUrl = "https://img.test/b/thumb/7s.jpg")
+        assertEquals(mapOf("https://img.test/b/thumb/7s.jpg" to listOf("https://img.test/b/src/7.mp4")),
+            toshiakiImagePhashIdsByUrl(listOf(videoPost), keyByMediaUrl = true))
+        assertEquals(mapOf("https://img.test/b/thumb/7s.jpg" to listOf("7")),
+            toshiakiImagePhashIdsByUrl(listOf(videoPost), keyByMediaUrl = false))
+    }
+
+    private val anyRule = ClassicNgRule("any", ClassicNgKind.THREAD_IMAGE_PHASH, "*", "0123456789abcdef", 0L)
 
     @Test fun cancellingThreadHashingPersistsCompletedResultsBelowTheUiBatchSize() = runBlocking {
         val secondEntered = CompletableDeferred<Unit>()
@@ -56,7 +98,7 @@ class CompatImagePhashCollectionTest {
             val posts = urls.mapIndexed { index, (id, url) -> ClassicPostSnapshot(index, id, timestamp = "", messageHtml = "", imageUrl = url) }
             // Sequential on purpose: with several slots the hang of the second image could be
             // entered before the first one is decoded (the concurrent case is covered below).
-            val job = launch { collectCompatThreadImagePhashes(http.http, store, posts, concurrency = 1) {} }
+            val job = launch { judgeCompatPictures(http.http, store, posts, listOf(anyRule), 0, fetch = ImagePhashFetch(concurrency = 1)) {} }
             withTimeout(10_000) { secondEntered.await() }
             job.cancelAndJoin()
             assertTrue(saved.containsKey(classicImagePhashCachePreferenceKey(urls[0].second)))
@@ -223,20 +265,32 @@ class CompatImagePhashCollectionTest {
             val posts = urls.mapIndexed { index, (id, url) ->
                 ClassicPostSnapshot(index, id, timestamp = "", messageHtml = "", imageUrl = url)
             } + ClassicPostSnapshot(3, "4", timestamp = "", messageHtml = "", imageUrl = urls[0].second)
-            val phash = fetchCompatImagePhash(http.http, urls[0].second).getOrThrow()
+            // From another address of the same picture: a hash already in memory is neither fetched nor saved again.
+            val phash = fetchCompatImagePhash(http.http, candidates(1).single().second).getOrThrow()
             val rule = ClassicNgRule(id = "r", kind = ClassicNgKind.THREAD_IMAGE_PHASH, scopeKey = "",
                 normalizedValue = phash, createdAtEpochMillis = 0L)
             val saved = linkedMapOf<String, String>()
-            val hidden = toshiakiImagePhashHiddenPostNos(http.http, posts, listOf(rule), 0, recordingStore(saved))
+            var hidden = emptySet<String>()
+            judgeCompatPictures(http.http, recordingStore(saved), posts, listOf(rule), 0) { hidden = it.hidden }
             assertEquals(setOf("1", "2", "3", "4"), hidden)
             assertEquals(urls.map { classicImagePhashCachePreferenceKey(it.second) }.toSet(), saved.keys)
 
-            // A second pass is served from the persisted hashes: no request reaches the network.
-            val offline = FakeHttp(HttpStack.OkHttp) { error("must not fetch") }
-            val stored = saved.toMap()
+            // A pass after a restart is served from the persisted hashes: no request reaches the network. The addresses are
+            // new ones, as the hashes of the ones above are still in this process's memory.
+            val offline = FakeHttp(HttpStack.OkHttp) { never("must not fetch") }
+            val laterUrls = candidates(3)
+            val stored = laterUrls.associate { (_, url) -> classicImagePhashCachePreferenceKey(url) to phash }
+            val laterPosts = laterUrls.mapIndexed { index, (id, url) ->
+                ClassicPostSnapshot(index, id, timestamp = "", messageHtml = "", imageUrl = url)
+            } + ClassicPostSnapshot(3, "4", timestamp = "", messageHtml = "", imageUrl = laterUrls[0].second)
             val saved2 = linkedMapOf<String, String>()
-            val again = toshiakiImagePhashHiddenPostNos(offline.http, posts, listOf(rule), 0, recordingStore(saved2, stored))
+            var again = emptySet<String>()
+            judgeCompatPictures(offline.http, recordingStore(saved2, stored), laterPosts, listOf(rule), 0) { again = it.hidden }
             assertEquals(setOf("1", "2", "3", "4"), again)
+            // By media address, as the viewer and the gallery ask.
+            var addresses = emptySet<String>()
+            judgeCompatPictures(offline.http, recordingStore(saved2, stored), laterPosts, listOf(rule), 0, keyByMediaUrl = true) { addresses = it.hidden }
+            assertEquals(laterUrls.map { it.second }.toSet(), addresses)
             assertTrue(saved2.isEmpty())
             offline.close()
         } finally { http.close() }

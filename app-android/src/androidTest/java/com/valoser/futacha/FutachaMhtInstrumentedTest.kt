@@ -1,7 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -24,7 +23,6 @@ import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
 import com.valoser.futacha.shared.ui.board.thread.FutachaMhtViewer
 import com.valoser.futacha.shared.ui.board.FutachaPageSaveDialog
-import com.valoser.futacha.shared.ui.board.FutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.FutachaStaticThreadRepository
 import com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.ProvideFutachaSharedFeatures
@@ -95,7 +93,7 @@ class FutachaMhtInstrumentedTest {
         rule.waitUntil(15_000) { rule.onAllNodesWithText("MHTから読んだ本文です").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("MHTから読んだ本文です").assertIsDisplayed()
         // Give the screen's effects time to run: an ordinary thread would register itself here.
-        Thread.sleep(3_000)
+        rule.letTimePass(3_000)
         assertTrue("A read-only copy must not register a tab", runBlocking { storage.tabs.first() }.isEmpty())
         val tabKey = compatTabKey("https://may.2chan.net/b/res/555.htm")
         assertNull("A read-only copy must not write a shared snapshot", runBlocking { storage.loadThreadSnapshot(tabKey) })
@@ -150,7 +148,7 @@ class FutachaMhtInstrumentedTest {
         // The last entry of a long sheet: brought into view before it is pressed.
         rule.onNodeWithText("スレッドを閉じる").performScrollTo().performClick()
         rule.waitUntil(10_000) { closed }
-        Thread.sleep(1_000)
+        rule.letTimePass(1_000)
         assertEquals(listOf(compatTabKey(threadUrl)), runBlocking { storage.tabs.first() }.map { it.key })
     }
 

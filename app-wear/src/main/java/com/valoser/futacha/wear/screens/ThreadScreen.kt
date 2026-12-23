@@ -16,6 +16,7 @@ import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import com.valoser.futacha.shared.watch.WatchReadAloudPlaybackState
 import com.valoser.futacha.shared.watch.WatchThreadSummary
+import com.valoser.futacha.shared.watch.whatIsReadHidden
 
 @Composable
 internal fun ThreadDetailView(
@@ -29,7 +30,9 @@ internal fun ThreadDetailView(
     onPauseReadAloudOnPhone: (WatchThreadSummary) -> Unit,
     onStopReadAloudOnPhone: (WatchThreadSummary) -> Unit,
     onNextReadAloudOnPhone: (WatchThreadSummary) -> Unit,
-    onPreviousReadAloudOnPhone: (WatchThreadSummary) -> Unit
+    onPreviousReadAloudOnPhone: (WatchThreadSummary) -> Unit,
+    /** Marks the replies read; offered only while what is read is hidden (opening the thread then marks nothing). */
+    onMarkRead: (WatchThreadSummary) -> Unit,
 ) {
     val readAloudStatus = thread.freshReadAloudStatus(nowMillis)
     val isSpeaking = readAloudStatus?.state == WatchReadAloudPlaybackState.Speaking
@@ -69,6 +72,7 @@ internal fun ThreadDetailView(
                 ReadAloudIconButton(R.drawable.ic_skip_next, "次へ") { onNextReadAloudOnPhone(thread) }
             }
         }
+        if (thread.whatIsReadHidden) item { ActionButton(label = "既読にする", onClick = { onMarkRead(thread) }) }
         item { ActionButton(label = "スマホで開く", onClick = { onOpenThreadOnPhone(thread) }) }
         item { ActionButton(label = "同期を要求", onClick = onRequestSync) }
         item { SectionTitle("プレビュー") }

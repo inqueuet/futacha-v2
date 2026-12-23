@@ -1,6 +1,10 @@
 package com.valoser.futacha.shared.media
 
 import com.valoser.futacha.shared.util.LatestChanges
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -31,6 +35,28 @@ class SavedPickPurposeTest {
         val saved = ended.encode(assertNotNull(ended.permit(MediaFeature.VIDEO_EDITOR)))
         assertNull(now.decode(saved))
         listOf(null, "", "x", "a:b", "${saved}:1", saved.replace("VIDEO_EDITOR", "NOPE")).forEach { assertNull(now.decode(it), it) }
+    }
+
+    /** A video or a photo picked behind an ended process is taken once the settings are read; "not read yet" is not "off". */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun whatWasPickedBehindAnEndedProcessWaitsForTheSettingsAndIsTaken() = runTest {
+        val ended = MediaFeatureGate().apply { update(on) }
+        val saved = ended.encode(assertNotNull(ended.permit(MediaFeature.VIDEO_EDITOR)))
+        val now = MediaFeatureGate()
+        val taken = async { now.permitForPicked(saved, MediaFeature.VIDEO_EDITOR) }
+        runCurrent()
+        assertEquals(false, taken.isCompleted)
+        now.update(on)
+        assertEquals(true, now.isCurrent(assertNotNull(taken.await())))
+        // Off by the person's choice: nothing is taken, and the caller is told so (null).
+        val off = MediaFeatureGate().apply { update(MediaFeatureSettings.Disabled) }
+        assertNull(off.permitForPicked(saved, MediaFeature.VIDEO_EDITOR))
+        // Turned off and on in this same process: the earlier pick stays refused.
+        val stale = now.encode(assertNotNull(now.permit(MediaFeature.VIDEO_EDITOR)))
+        now.update(MediaFeatureSettings.Disabled)
+        now.update(on)
+        assertNull(now.permitForPicked(stale, MediaFeature.VIDEO_EDITOR))
+        assertNull(now.permitForPicked(null, MediaFeature.VIDEO_EDITOR))
     }
 
     @Test fun aChangeNumberComesBackOnlyToItsHolder() {

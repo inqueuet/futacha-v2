@@ -39,7 +39,7 @@ class HtmlReadersArchitectureTest {
         assertEquals(1, decoder.findAll("""private val hex = Regex("&#x([0-9a-fA-F]+);")""").count())
         assertEquals(1, decoder.findAll(""".replace("&#12288;", " ")""").count())
         assertEquals(0, decoder.findAll("""HtmlEntityDecoder.decode(value)""").count())
-        assertEquals(1, breakReader.findAll("""Regex("<BR\\p{IsWhite_Space}*/?>")""").count())
+        assertEquals(1, breakReader.findAll("""Regex("<BR[${'$'}{REGEX_SPACE}]*/?>")""").count())
         assertEquals(0, breakReader.findAll("""htmlTagName(inside)""").count())
     }
 }

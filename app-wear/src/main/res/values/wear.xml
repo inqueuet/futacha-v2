@@ -7,5 +7,7 @@
          verifyReleaseKeptResources). -->
     <string-array name="android_wear_capabilities" translatable="false">
         <item>futacha_watch_v2</item>
+        <!-- Reads the ordered form of the lock word (core-wearable WATCH_LOCK_ORDER_CAPABILITY). -->
+        <item>futacha_watch_lock_order</item>
     </string-array>
 </resources>

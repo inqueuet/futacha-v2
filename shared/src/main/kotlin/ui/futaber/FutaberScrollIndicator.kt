@@ -3,6 +3,8 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -113,13 +115,14 @@ private fun rememberFutaberScrollIndicator(
 ): Modifier {
     val colors = LocalFutaberColors.current
     val alpha = remember(key) { Animatable(0f) }
+    val latestIsScrolling by rememberUpdatedState(isScrolling)
     if (flash != null) LaunchedEffect(key) {
         snapshotFlow(flash).first { it }
         // Not while the person is already scrolling it (the bar then follows the scroll).
-        if (!isScrolling()) {
+        if (!latestIsScrolling()) {
             alpha.animateTo(1f, tween(FUTABER_SCROLL_INDICATOR_IN_MILLIS))
             delay(FUTABER_SCROLL_INDICATOR_FLASH_MILLIS)
-            if (!isScrolling()) alpha.animateTo(0f, tween(FUTABER_SCROLL_INDICATOR_OUT_MILLIS))
+            if (!latestIsScrolling()) alpha.animateTo(0f, tween(FUTABER_SCROLL_INDICATOR_OUT_MILLIS))
         }
     }
     LaunchedEffect(key) {
@@ -134,12 +137,14 @@ private fun rememberFutaberScrollIndicator(
     }
     // Not text: a dark bar on the light themes, a light one on the dark themes, as iOS draws it.
     val barInk = ink ?: if (colors.isDark) Color.White else Color.Black
+    // The drawing is kept until the list or the ink changes: it places the bar with the newest composition's step.
+    val latestThumb by rememberUpdatedState(thumb)
     return remember(key, barInk) {
         Modifier.drawWithContent {
             drawContent()
             val shown = alpha.value
             if (shown <= 0f) return@drawWithContent
-            val placed = thumb(size.height) ?: return@drawWithContent
+            val placed = latestThumb(size.height) ?: return@drawWithContent
             val width = FUTABER_SCROLL_THUMB_WIDTH_DP.dp.toPx()
             val inset = FUTABER_SCROLL_THUMB_INSET_DP.dp.toPx()
             drawRoundRect(

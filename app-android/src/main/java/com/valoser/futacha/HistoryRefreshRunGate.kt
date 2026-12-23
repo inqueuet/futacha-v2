@@ -11,63 +11,71 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
+/** How a run that asked for the gate ended. A wait that gave up is no covered run: nobody did its work. */
+internal sealed interface GateAnswer<out R> {
+    data class Ran<R>(val value: R) : GateAnswer<R>
+    data object CoveredByAnother : GateAnswer<Nothing>
+    data object GaveUp : GateAnswer<Nothing>
+}
+
 /**
- * Serializes the periodic and one-time HistoryRefreshWorker runs of this process (G-8).
+ * Serializes the periodic and one-time HistoryRefreshWorker runs of this process.
  *
- * They are separate unique works, so WorkManager starts them side by side; the
- * shared-feature patrol and the compatibility refresh have no lock of their own
- * and ran twice. A run that waited while another run of the same [K] (profile
- * and generation) finished successfully is skipped, because that run already
- * did its work. A run that cannot get the gate within the wait limit is skipped
- * too, so the wait plus a full run stays within WorkManager's execution window.
+ * They are separate unique works, so WorkManager starts them side by side; the shared-feature patrol and the
+ * compatibility refresh have no lock of their own and ran twice. A run that waited while another did all of the same
+ * work [K] (its profile, generation and the features it read as turned on) is covered. Only a run that says so
+ * ([runExclusive]'s doneWork) covers another: one that timed out, missed a part or could not read its settings does not,
+ * whatever it answers WorkManager.
  */
 internal class BackgroundRunGate<K : Any> {
     private val mutex = Mutex()
     private val finishedRuns = AtomicLong(0L)
 
-    /** Key and run number of the last successful run; accessed under [mutex]. */
-    private var lastSuccess: Pair<K, Long>? = null
+    /** The work and run number of the last run that did all of its work; accessed under [mutex]. */
+    private var lastDone: Pair<K, Long>? = null
 
+    /**
+     * [wanted]: this run's work, read only after waiting for a run that did all of its own (null: not known, so this one
+     * runs). [doneWork]: the work a result has done in full, null when any of it was left.
+     */
     suspend fun <R> runExclusive(
-        key: K,
         maxWaitMillis: Long,
-        isSuccess: (R) -> Boolean,
-        onSkipped: () -> R,
+        wanted: suspend () -> K?,
+        doneWork: (R) -> K?,
         block: suspend () -> R
-    ): R {
+    ): GateAnswer<R> {
         val finishedBeforeWaiting = finishedRuns.get()
         val waited = mutex.withLockWithin(maxWaitMillis) {
-            val last = lastSuccess
-            if (last != null && last.first == key && last.second > finishedBeforeWaiting) {
-                return onSkipped()
+            val last = lastDone
+            if (last != null && last.second > finishedBeforeWaiting && last.first == wanted()) {
+                return GateAnswer.CoveredByAnother
             }
-            var succeeded = false
+            var done: K? = null
             try {
                 val result = block()
-                succeeded = isSuccess(result)
-                return result
+                done = doneWork(result)
+                return GateAnswer.Ran(result)
             } finally {
                 val run = finishedRuns.incrementAndGet()
-                if (succeeded) lastSuccess = key to run
+                done?.let { lastDone = it to run }
             }
         }
         return when (waited) {
             is Waited.Ran -> waited.value
-            Waited.GaveUp -> onSkipped()
+            Waited.GaveUp -> GateAnswer.GaveUp
         }
     }
 }
 
-/**
- * Records that a run left out a step because another refresh held it (H4-4).
- *
- * Such a run still finishes successfully, but it must not count as covering a
- * run that waited on [BackgroundRunGate]: the skipped step was done by nobody.
- */
+/** Records that a run left out or missed a part of its work, so it does not count as covering a run that waited. */
 internal class BackgroundRunCoverage {
     @Volatile
     var isComplete: Boolean = true
         private set
+
+    fun missed() {
+        isComplete = false
+    }
 
     /** Runs [step]; when it is busy elsewhere ([isBusy]), skips only this step. */
     suspend fun <T> runSkippingIfBusy(isBusy: (Exception) -> Boolean, step: suspend () -> T): T? = try {
@@ -76,7 +84,7 @@ internal class BackgroundRunCoverage {
         throw cancelled
     } catch (error: Exception) {
         if (!isBusy(error)) throw error
-        isComplete = false
+        missed()
         null
     }
 }

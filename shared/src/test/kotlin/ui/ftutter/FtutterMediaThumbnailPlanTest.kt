@@ -4,12 +4,12 @@ import androidx.compose.ui.unit.IntSize
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.image.HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
+import com.valoser.futacha.shared.ui.image.OriginalNetwork
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 class FtutterMediaThumbnailPlanTest {
     private val post = ClassicPostSnapshot(0, "1", timestamp = "", messageHtml = "",
@@ -17,13 +17,13 @@ class FtutterMediaThumbnailPlanTest {
         thumbnailWidth = 250, thumbnailHeight = 250, imageFileSizeBytes = 1024)
 
     private fun plan(source: ClassicPostSnapshot = post, mode: HighQualityThumbnailMode = HighQualityThumbnailMode.UNMETERED,
-        box: IntSize = IntSize(600, 600), wifi: Boolean = true) =
-        ftutterMediaThumbnailPlan(source, mode, box, decodedThumbnailWidth = 250, decodedThumbnailHeight = 250, unmetered = wifi)
+        box: IntSize = IntSize(600, 600)) =
+        ftutterMediaThumbnailPlan(source, mode, box, decodedThumbnailWidth = 250, decodedThumbnailHeight = 250)
 
     @Test fun enabledUpgradeUsesTheActualSlotAndAdvertisedSourceMetadata() {
         val plan = assertNotNull(plan())
         assertEquals("https://may.2chan.net/b/src/fixture.png", plan.url)
-        assertTrue(plan.allowNetwork)
+        assertEquals(OriginalNetwork.UNMETERED, plan.network)
         assertEquals(600, plan.widthPx)
         assertEquals(600, plan.heightPx)
         assertFalse(plan.allowAnimation)
@@ -33,16 +33,16 @@ class FtutterMediaThumbnailPlanTest {
 
     @Test fun sharedConnectionPolicyControlsUpgradesAndOffMeansNoOriginal() {
         assertNull(plan(mode = HighQualityThumbnailMode.OFF))
-        assertFalse(assertNotNull(plan(mode = HighQualityThumbnailMode.CACHED)).allowNetwork)
-        assertFalse(assertNotNull(plan(wifi = false)).allowNetwork)
-        assertTrue(assertNotNull(plan(mode = HighQualityThumbnailMode.ALWAYS, wifi = false)).allowNetwork)
+        assertEquals(OriginalNetwork.NEVER, assertNotNull(plan(mode = HighQualityThumbnailMode.CACHED)).network)
+        assertEquals(OriginalNetwork.UNMETERED, assertNotNull(plan()).network)
+        assertEquals(OriginalNetwork.ALWAYS, assertNotNull(plan(mode = HighQualityThumbnailMode.ALWAYS)).network)
     }
 
     @Test fun missingOrLargeAdvertisedFilesAreCacheOnlyEvenOnUnmeteredConnections() {
         listOf(null, 0L, HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES + 1).forEach { size ->
-            assertFalse(assertNotNull(plan(source = post.copy(imageFileSizeBytes = size))).allowNetwork)
+            assertEquals(OriginalNetwork.NEVER, assertNotNull(plan(source = post.copy(imageFileSizeBytes = size))).network)
         }
-        assertTrue(assertNotNull(plan(source = post.copy(imageFileSizeBytes = HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES))).allowNetwork)
+        assertEquals(OriginalNetwork.UNMETERED, assertNotNull(plan(source = post.copy(imageFileSizeBytes = HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES))).network)
     }
 
     @Test fun missingDimensionsUseDecodedThumbnailButVideosAndAlreadyOriginalSourcesDoNotUpgrade() {

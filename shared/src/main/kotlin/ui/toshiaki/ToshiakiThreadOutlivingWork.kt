@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
  * screen is there ([screenShown]), otherwise as a workspace notice.
  */
 internal class ToshiakiThreadOutlivingWork(
-    private val workScope: CoroutineScope,
+    private val workScope: com.valoser.futacha.shared.ui.LastingWork,
     private val showOnScreen: (String) -> Unit,
     private val showNotice: (String) -> Unit
 ) {
@@ -28,13 +28,13 @@ internal class ToshiakiThreadOutlivingWork(
     }
 
     /** A request: runs in [workScope], so leaving the screen does not cancel it. */
-    fun launch(block: suspend () -> Unit): Job = workScope.launch { block() }
+    fun launch(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Job = workScope.launch { block() }
 
     /**
      * A store write (with the request before it, if any): runs in [workScope] and is not cancelled part way, so what was
      * sent is also written. A failure is logged and reported with [userMessage].
      */
-    fun launchStore(operation: String, userMessage: String, block: suspend () -> Unit): Job = workScope.launch {
+    fun launchStore(operation: String, userMessage: String, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Job = workScope.launch {
         runSuspendCatchingPreservingCancellation { withContext(NonCancellable) { block() } }
             .onFailure { failure ->
                 Logger.e("CompatibilityThread", "$operation failed", failure)

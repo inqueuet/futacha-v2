@@ -11,7 +11,9 @@ internal const val TOSHIAKI_READ_ALOUD_MAX_BATCH_CHARS = 3_000
 /** Full order preserves the cursor; displayed copies preserve NG and deletion redaction. */
 internal class ToshiakiReadAloudVisibleSnapshot(
     val posts: List<ClassicPostSnapshot> = emptyList(),
-    val visibleByNo: Map<String, ClassicPostSnapshot> = emptyMap()
+    val visibleByNo: Map<String, ClassicPostSnapshot> = emptyMap(),
+    /** What it was worked out from: read aloud only while the screen still holds the same ([ToshiakiThreadHiding.speechNow]). */
+    val madeFrom: ToshiakiThreadFilterInput? = null
 )
 
 internal data class ToshiakiReadAloudBatch(

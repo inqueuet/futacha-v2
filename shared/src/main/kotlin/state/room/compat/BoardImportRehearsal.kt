@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.state.room.compat
 
+import com.valoser.futacha.shared.util.finallyCleaning
 import com.valoser.futacha.shared.util.replaceStoredFileOrThrow
 import com.valoser.futacha.shared.util.readTextWithin
 import android.content.Context
@@ -11,7 +12,9 @@ import java.io.File
  * database, for the kill tests (MigrationKillInstrumentedTest, the debug `:migration_kill_test` process). Touches no
  * user data: `boards_json` is a file there, and the database is named after the directory.
  */
-class BoardImportRehearsal(private val context: Context, private val directory: File) {
+class BoardImportRehearsal(context: Context, private val directory: File) {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     enum class Point { INSIDE_IMPORT, IMPORTED, COPIED, MOVED_ASIDE }
 
     /** What a finished import left. [copies]: the kept values under pre-room, as written. */
@@ -40,7 +43,7 @@ class BoardImportRehearsal(private val context: Context, private val directory: 
     /** Runs the import; [checkpoint] is called at each point (the kill process kills itself there). */
     suspend fun run(checkpoint: (Point) -> Unit = {}): State {
         val store = com.valoser.futacha.shared.state.room.StoreFactory.compatibilityStore(context, null, databaseName)
-        try {
+        finallyCleaning({ store.closeForTest() }) {
             val outcome = AppBoardsImporter(store, source) { checkpoint(Point.valueOf(it.name)) }.run()
             return State(
                 onTable = outcome.onTable,
@@ -48,8 +51,6 @@ class BoardImportRehearsal(private val context: Context, private val directory: 
                 boardsJson = value.takeIf(File::exists)?.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L),
                 copies = preRoom.walkTopDown().filter { it.isFile }.map { it.readTextWithin(com.valoser.futacha.shared.state.APP_STATE_BOARDS_JSON_MAX_CHARS * 4L) }.toList(),
             )
-        } finally {
-            store.closeForTest()
         }
     }
 

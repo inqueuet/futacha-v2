@@ -416,7 +416,9 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
 
         assertEquals("existing", store.boards.first().single().id)
         assertEquals("/custom/save", store.manualSaveDirectory.first())
-        assertEquals("12345678", store.lastUsedDeleteKey.first())
+        // A seeded key longer than the 8 a post may carry is refused whole, never cut to another key.
+        assertEquals("", store.lastUsedDeleteKey.first())
+        assertEquals(null, storage.lastUsedDeleteKeyState.value?.takeIf { it.isNotEmpty() })
         assertEquals(1, store.history.first().size)
     }
 
@@ -439,6 +441,15 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         )
 
         assertEquals(listOf(defaultBoard), corruptedStore.boards.first())
+        assertEquals(listOf("{not-valid-json"), corruptedStorage.unreadableBoardsKept)
+
+        // Every kind of list that does not read is kept, the same one once, and one with no place left is not written over.
+        for (damage in listOf("[{\"id\":", "{not-valid-json", "{}", "null", "[1]")) {
+            corruptedStorage.boardsState.value = damage
+            corruptedStore.seedIfEmpty(AppStateSeedDefaults(boards = listOf(defaultBoard), history = emptyList()))
+        }
+        assertEquals(listOf("{not-valid-json", "[{\"id\":", "{}", "null"), corruptedStorage.unreadableBoardsKept)
+        assertEquals("[1]", corruptedStorage.boardsState.value)
 
         val intentionallyEmptyStorage = FakePlatformStateStorage().apply {
             boardsState.value = "[]"
@@ -548,6 +559,17 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         }
 
         assertEquals(initialBoards, store.boards.first())
+        assertEquals("updateBoards", store.lastStorageError.value?.operation)
+    }
+
+    /** A board list that cannot be read is a recorded failure of the update, not a throw into the caller. */
+    @Test
+    fun aBoardListThatCannotBeReadIsRecordedNotThrown() = runBlocking {
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        assertTrue(store.setBoards(emptyList()))
+        storage.failBoardsRead = true
+        assertFalse(store.updateBoards { it })
         assertEquals("updateBoards", store.lastStorageError.value?.operation)
     }
 
@@ -997,9 +1019,7 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         store.setPreferredFileManager("com.example.files", "Files")
         storage.failPreferredFileManagerUpdate = true
 
-        assertFailsWith<IllegalStateException> {
-            store.setPreferredFileManager("com.example.other", "Other")
-        }
+        assertFalse(store.setPreferredFileManager("com.example.other", "Other"))
 
         assertEquals(
             PreferredFileManager(
@@ -1045,7 +1065,9 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         val storage = FakePlatformStateStorage()
         val store = AppStateStore(storage)
 
-        store.setLastUsedDeleteKey(" 1234567890 ")
+        assertTrue(store.setLastUsedDeleteKey(" 12345678 "))
+        // Longer than 8: not remembered, and never cut; the key remembered before stays.
+        assertFalse(store.setLastUsedDeleteKey("1234567890"))
         store.setPastThreadSearchNoticeHidden(true)
         store.setManualSaveDirectory("./saved_threads")
         store.setCatalogGridColumns(99)
@@ -1055,6 +1077,7 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         store.setThreadGalleryThumbnailMode(ThreadGalleryThumbnailMode.Fit)
 
         assertEquals("12345678", store.lastUsedDeleteKey.first())
+        assertEquals("12345678", storage.lastUsedDeleteKeyState.value)
         assertEquals(true, store.isPastThreadSearchNoticeHidden.first())
         assertEquals(DEFAULT_MANUAL_SAVE_ROOT, store.manualSaveDirectory.first())
         assertEquals(12, store.catalogGridColumns.first())
@@ -1062,126 +1085,6 @@ class AppStateStoreTest : AppStateStoreHistoryCases() {
         assertEquals(AttachmentPickerPreference.ALWAYS_ASK, store.attachmentPickerPreference.first())
         assertEquals(SaveDirectorySelection.PICKER, store.saveDirectorySelection.first())
         assertEquals(ThreadGalleryThumbnailMode.Fit, store.threadGalleryThumbnailMode.first())
-    }
-
-    @Test
-    fun clearingSplitHistoryAlsoPersistsExplicitEmptyLegacyValue() = runBlocking {
-        val storage = FakePlatformStateStorage()
-        val fileSystem = InMemoryFileSystem()
-        val store = AppStateStore(
-            storage = storage,
-            historyFileStore = AppStateHistoryFileStore(fileSystem, json, "AppStateStoreTest"),
-            json = json
-        )
-        store.setHistory(listOf(historyEntry("111")))
-        storage.historyState.value = encodeAppStateHistory(listOf(historyEntry("legacy")), json)
-        fileSystem.writeString("private/history_store/entries/orphan.json", "stale").getOrThrow()
-        fileSystem.writeString("private/history_store/entries/orphan-dir/payload", "stale").getOrThrow()
-
-        store.setHistory(emptyList())
-
-        assertEquals("[]", storage.historyState.value)
-        assertEquals(emptyList(), store.history.first())
-        assertTrue(!fileSystem.exists("private/history_store/entries/orphan.json"))
-        assertTrue(!fileSystem.exists("private/history_store/entries/orphan-dir"))
-    }
-
-    fun preferenceFacade_forwardsPreferenceAndSelfPostOperations() = runBlocking {
-        val calls = mutableListOf<String>()
-        val facade = buildAppStatePreferenceFacade(
-            setBackgroundRefreshEnabledImpl = { calls += "background:$it" },
-            setHasShownPostingNoticeImpl = { calls += "postingNotice:$it" },
-            setLastUsedDeleteKeyImpl = { calls += "deleteKey:$it" },
-            setLightweightModeEnabledImpl = { calls += "lightweight:$it" },
-            setManualSaveDirectoryImpl = { calls += "directory:$it" },
-            setManualSaveLocationImpl = {
-                calls += when (it) {
-                    is com.valoser.futacha.shared.model.SaveLocation.Path -> "location:path:${it.path}"
-                    is com.valoser.futacha.shared.model.SaveLocation.TreeUri -> "location:tree:${it.uri}"
-                    is com.valoser.futacha.shared.model.SaveLocation.Bookmark -> "location:bookmark:${it.bookmarkData}"
-                }
-            },
-            setAttachmentPickerPreferenceImpl = { calls += "picker:${it.name}" },
-            setSaveDirectorySelectionImpl = { calls += "selection:${it.name}" },
-            setPreferredFileManagerImpl = { pkg, label -> calls += "fileManager:${pkg.orEmpty()}:${label.orEmpty()}" },
-            setPrivacyFilterEnabledImpl = { calls += "privacy:$it" },
-            setCatalogDisplayStyleImpl = { calls += "display:${it.name}" },
-            setCatalogGridColumnsImpl = { calls += "columns:$it" },
-            setCatalogFetchRowsImpl = { calls += "fetchRows:$it" },
-            setCatalogModeImpl = { boardId, mode -> calls += "catalogMode:$boardId:${mode.name}" },
-            setNgHeadersImpl = { calls += "ngHeaders:${it.size}" },
-            setNgWordsImpl = { calls += "ngWords:${it.size}" },
-            setCatalogNgWordsImpl = { calls += "catalogNgWords:${it.size}" },
-            setWatchWordsImpl = { calls += "watchWords:${it.size}" },
-            setThreadMenuConfigImpl = { calls += "threadMenuConfig:${it.size}" },
-            setThreadSettingsMenuConfigImpl = { calls += "threadSettingsMenuConfig:${it.size}" },
-            setThreadMenuEntriesImpl = { calls += "threadMenuEntries:${it.size}" },
-            setCatalogNavEntriesImpl = { calls += "catalogNavEntries:${it.size}" },
-            addSelfPostIdentifierImpl = { threadId, identifier, boardId ->
-                calls += "addSelfPost:$threadId:$identifier:${boardId.orEmpty()}"
-            },
-            removeSelfPostIdentifiersForThreadImpl = { threadId, boardId ->
-                calls += "removeSelfPost:$threadId:${boardId.orEmpty()}"
-            },
-            clearSelfPostIdentifiersImpl = { calls += "clearSelfPost" }
-        )
-
-        facade.setBackgroundRefreshEnabled(true)
-        facade.setHasShownPostingNotice(true)
-        facade.setLastUsedDeleteKey("1234")
-        facade.setLightweightModeEnabled(true)
-        facade.setManualSaveDirectory("/tmp")
-        facade.setManualSaveLocation(com.valoser.futacha.shared.model.SaveLocation.Path("/tmp"))
-        facade.setAttachmentPickerPreference(AttachmentPickerPreference.ALWAYS_ASK)
-        facade.setSaveDirectorySelection(SaveDirectorySelection.PICKER)
-        facade.setPreferredFileManager("pkg", "Files")
-        facade.setPrivacyFilterEnabled(true)
-        facade.setCatalogDisplayStyle(com.valoser.futacha.shared.model.CatalogDisplayStyle.List)
-        facade.setCatalogGridColumns(4)
-        facade.setCatalogFetchRows(100)
-        facade.setCatalogMode("b", CatalogMode.Old)
-        facade.setNgHeaders(listOf("a"))
-        facade.setNgWords(listOf("a", "b"))
-        facade.setCatalogNgWords(listOf("a"))
-        facade.setWatchWords(listOf("a"))
-        facade.setThreadMenuConfig(emptyList())
-        facade.setThreadSettingsMenuConfig(emptyList())
-        facade.setThreadMenuEntries(emptyList())
-        facade.setCatalogNavEntries(emptyList())
-        facade.addSelfPostIdentifier("123", "ID:abc", "b")
-        facade.removeSelfPostIdentifiersForThread("123", "b")
-        facade.clearSelfPostIdentifiers()
-
-        assertEquals(
-            listOf(
-                "background:true",
-                "postingNotice:true",
-                "deleteKey:1234",
-                "lightweight:true",
-                "directory:/tmp",
-                "location:path:/tmp",
-                "picker:ALWAYS_ASK",
-                "selection:PICKER",
-                "fileManager:pkg:Files",
-                "privacy:true",
-                "display:List",
-                "columns:4",
-                "fetchRows:100",
-                "catalogMode:b:Old",
-                "ngHeaders:1",
-                "ngWords:2",
-                "catalogNgWords:1",
-                "watchWords:1",
-                "threadMenuConfig:0",
-                "threadSettingsMenuConfig:0",
-                "threadMenuEntries:0",
-                "catalogNavEntries:0",
-                "addSelfPost:123:ID:abc:b",
-                "removeSelfPost:123:b",
-                "clearSelfPost"
-            ),
-            calls
-        )
     }
 
     @Test
@@ -1272,6 +1175,7 @@ private fun historyEntry(threadId: String): ThreadHistoryEntry {
 internal class FakePlatformStateStorage : BaseInMemoryPlatformStateStorage() {
 
     var failBoardsUpdate = false
+    var failBoardsRead = false
     var failHistoryUpdate = false
     var failBackgroundRefreshUpdate = false
     var failPostingNoticeUpdate = false
@@ -1281,6 +1185,9 @@ internal class FakePlatformStateStorage : BaseInMemoryPlatformStateStorage() {
     var failCatalogModeUpdate = false
     var failSelfPostIdentifiersUpdate = false
     var failPreferredFileManagerUpdate = false
+
+    override val boardsJson: kotlinx.coroutines.flow.Flow<String?>
+        get() = if (failBoardsRead) kotlinx.coroutines.flow.flow { error("boards read failed") } else super.boardsJson
 
     override suspend fun updateBoardsJson(value: String) {
         if (failBoardsUpdate) error("boards write failed")

@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
@@ -39,6 +37,9 @@ class FtutterPostDismissInstrumentedTest {
         IncomingSharedAttachment.pending.value?.let(IncomingSharedAttachment::consume)
     }
 
+    /** What the draft saves on close answer (the stored drafts may be full). */
+    private var closeSave = com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved
+
     private fun show(image: ImageData? = null, maxBytes: Long = 1_000_000) {
         image?.let(IncomingSharedAttachment::offer)
         rule.setContent { CompositionLocalProvider(LocalFutachaImageLoader provides testImageLoader) {
@@ -49,10 +50,11 @@ class FtutterPostDismissInstrumentedTest {
                     initial, null, "TEST1234", false, BoardPostingCapabilities(maxBytes, setOf("png")),
                     AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null,
                     onDeleteKeyChange = {},
-                    onSaveDraft = { draft, announce -> if (announce) closeDrafts.add(draft) },
+                    onSaveDraft = { draft, announce -> if (announce) { closeDrafts.add(draft); closeSave } else com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
                     onSend = { submitted = it; Result.success("456") },
                     onSent = { visible = false },
-                    onDismiss = { dismisses++; visible = false })
+                    onDismiss = { dismisses++; visible = false },
+                )
             }
         } }
         // 窓が出きってから操作する（出る前の戻るは、Espressoが窓のフォーカスを待って時々時間切れになった）。
@@ -79,6 +81,32 @@ class FtutterPostDismissInstrumentedTest {
             }
         }
         rule.waitUntil(10_000) { done() }
+    }
+
+    /**
+     * A draft the stored drafts refuse (or fail to write) does not close the sheet as if the text were kept: the person
+     * is asked, goes back to the text, and only an explicit choice drops it.
+     */
+    @Test fun aRefusedDraftKeepsTheSheetOpenUntilThePersonDropsIt() =
+        closingKeepsTheSheetOpenWhenTheDraftIsNotKept(com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Refused)
+
+    @Test fun aDraftThatFailedToBeWrittenKeepsTheSheetOpenToo() =
+        closingKeepsTheSheetOpenWhenTheDraftIsNotKept(com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Failed)
+
+    private fun closingKeepsTheSheetOpenWhenTheDraftIsNotKept(answer: com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave) {
+        closeSave = answer
+        show()
+        realBack { rule.onAllNodesWithText("下書きを保存できませんでした").fetchSemanticsNodes().isNotEmpty() }
+        rule.runOnIdle { assertEquals(0, dismisses) }
+        rule.onNodeWithText("書き込みに戻る").performClick()
+        rule.onNodeWithTag("ftutter-post-comment").performScrollTo().assertTextContains(initial.comment)
+        realBack { rule.onAllNodesWithText("下書きを保存できませんでした").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("ftutter-post-close-unsaved").performClick()
+        rule.onNodeWithTag("ftutter-post-dialog").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(1, dismisses)
+            assertEquals("asked to keep it each time", listOf(initial, initial), closeDrafts)
+        }
     }
 
     @Test fun backWithImageAsksBeforeDiscardAndCancelKeepsTheActualAttachment() {

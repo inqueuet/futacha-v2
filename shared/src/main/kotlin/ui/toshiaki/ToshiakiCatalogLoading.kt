@@ -39,7 +39,6 @@ internal suspend fun refreshToshiakiCatalog(
     board: ClassicBoard,
     catalogLoad: ToshiakiCatalogLoadState,
     catalogDroppedTrackingEnabled: Boolean,
-    catalogExtraModeRef: StateRef<ToshiakiCatalogExtraMode?>,
     catalogLimit: Int,
     catalogRules: List<ClassicNgRule>,
     createdThreadToken: Long,
@@ -47,7 +46,7 @@ internal suspend fun refreshToshiakiCatalog(
     effectiveRepository: BoardRepository?,
     latestCatalogBoardKeyRef: StateRef<String>,
     latestViewedHistoryRef: StateRef<List<ClassicHistoryEntry>>,
-    launchCatalogStoreSafelyFn: (String, String, suspend () -> Unit) -> Unit,
+    catalogStoreWork: ToshiakiStoreWork,
     localHistory: List<ClassicHistoryEntry>,
     onFreshSnapshotCommitted: (String, Long) -> Unit,
     preferences: Map<String, String>,
@@ -63,7 +62,9 @@ internal suspend fun refreshToshiakiCatalog(
     refreshFn: suspend (ClassicCatalogSort, Boolean) -> Unit,
 ) {
     var catalogContentReady by catalogLoad.catalogContentReadyState
-    var catalogExtraMode by catalogExtraModeRef
+    // The extra order as asked for now, from the load state: one handed in by the screen that began a load was that
+    // screen's own, and the reload promised for a newer choice was fetched in the older order.
+    val catalogExtraMode = catalogLoad.extraModeAskedForNow()
     var error by catalogLoad.errorState
     val latestCatalogBoardKey by latestCatalogBoardKeyRef
     var loading by catalogLoad.loadingState
@@ -125,7 +126,7 @@ internal suspend fun refreshToshiakiCatalog(
                     createdThreadToken = createdThreadToken, catalogDialogs = catalogDialogs,
                     activeRepository = activeRepository, fetchedExtraMode = fetchedExtraMode,
                     latestViewedHistoryRef = latestViewedHistoryRef,
-                    launchCatalogStoreSafelyFn = launchCatalogStoreSafelyFn, localHistory = localHistory,
+                    catalogStoreWork = catalogStoreWork, localHistory = localHistory,
                     onFreshSnapshotCommitted = onFreshSnapshotCommitted, preferences = preferences,
                     queuedRefresh = queuedRefresh, store = store, viewedFirstEnabled = viewedFirstEnabled,
                     viewedFirstIdRef = viewedFirstIdRef, viewedFirstTagRef = viewedFirstTagRef,
@@ -171,7 +172,7 @@ private suspend fun applyToshiakiCatalogRefresh(
     activeRepository: BoardRepository,
     fetchedExtraMode: ToshiakiCatalogExtraMode?,
     latestViewedHistoryRef: StateRef<List<ClassicHistoryEntry>>,
-    launchCatalogStoreSafelyFn: (String, String, suspend () -> Unit) -> Unit,
+    catalogStoreWork: ToshiakiStoreWork,
     localHistory: List<ClassicHistoryEntry>,
     onFreshSnapshotCommitted: (String, Long) -> Unit,
     preferences: Map<String, String>,
@@ -188,7 +189,7 @@ private suspend fun applyToshiakiCatalogRefresh(
     var droppedCatalogItems by catalogDialogs.droppedCatalogItemsState
     var droppedCatalogItemsLoaded by catalogDialogs.droppedCatalogItemsLoadedState
     var error by catalogLoad.errorState
-    var items by catalogLoad.itemsState
+    val items by catalogLoad.itemsState
     var itemsExtraMode by catalogLoad.itemsExtraModeState
     var lastSnapshotRevision by catalogLoad.lastSnapshotRevisionState
     var lastUpdatedAtEpochMillis by catalogLoad.lastUpdatedAtEpochMillisState
@@ -197,7 +198,6 @@ private suspend fun applyToshiakiCatalogRefresh(
     var suppressedDroppedThreadIds by catalogDialogs.suppressedDroppedThreadIdsState
     var viewedFirstId by viewedFirstIdRef
     var viewedFirstTag by viewedFirstTagRef
-    fun launchCatalogStoreSafely(operation: String, userMessage: String = " ", block: suspend () -> Unit): Unit = launchCatalogStoreSafelyFn(operation, userMessage, block)
             val loadedItems = rawItems.map { item ->
                 if (isCompatFixtureBoard(board)) {
                     item.copy(threadUrl = toshiakiFixtureThreadUrl(board, item))
@@ -222,12 +222,12 @@ private suspend fun applyToshiakiCatalogRefresh(
                     previous = replyDeltaBaseline
                 )
             }
-            // Another order chosen meanwhile is what the screen shows now: this result is stored, not shown
-            // over it (re-audit L11: the old order replaced the new one, then the new one was read again).
-            fun shownNow() = queuedRefresh[0].let { it == null || it == (sort to fetchedExtraMode) }
-            if (shownNow()) {
+            // Another order chosen meanwhile is what the screen shows now: this result is stored, not shown over it
+            // (re-audit L11: the old order replaced the new one). Decided by the order asked for now, also when that
+            // order was shown from its cache with no load queued.
+            val order = ToshiakiCatalogOrder(sort, fetchedExtraMode)
+            catalogLoad.showIfAsked(order, loadedItems) {
                 catalogReplyDeltas = nextReplyDeltas
-                items = loadedItems
                 if (manual && viewedFirstEnabled) {
                     viewedFirstId = latestViewedHistory.filter { it.boardKey == board.key }
                         .maxByOrNull { it.lastVisitedEpochMillis }?.threadNo
@@ -255,14 +255,14 @@ private suspend fun applyToshiakiCatalogRefresh(
             // One write for the whole catalog, decoded off the main thread:
             // recording one by one re-read all 500 result slots per match.
             if (watchMatches.isNotEmpty()) {
-                launchCatalogStoreSafely("watch history persistence", "監視履歴の保存に失敗しました") {
+                catalogStoreWork.launchTold("watch history persistence", "監視履歴の保存に失敗しました") {
                     withContext(AppDispatchers.io) { ClassicWatcherRepository(store).recordAll(watchMatches) }
                 }
             }
             // A list of "そ順"/"監視" is shown only: it neither replaces the
             // board's snapshot of its own order nor drives the dropped
             // threads (which would mark every unmatched thread as gone).
-            if (commitCompatCatalogRefresh(
+            val commit = commitCompatCatalogRefresh(
                     store = store,
                     snapshot = ClassicCatalogSnapshot(
                         boardKey = board.key,
@@ -279,12 +279,11 @@ private suspend fun applyToshiakiCatalogRefresh(
                     probeTimeoutMillis = TOSHIAKI_DROPPED_PROBE_TOTAL_TIMEOUT_MILLIS,
                     probe = { activeRepository.probeThread(it.threadUrl) }
                 )
-            ) {
+            if (commit == CatalogRefreshCommit.SAVED) {
                 lastSnapshotRevision = revision
                 onFreshSnapshotCommitted(board.key, revision)
-                if (shownNow()) store.loadCatalogSnapshot(board.key, sort)?.let { committed ->
-                    items = committed.items
-                    catalogItemStates = committed.itemStates
+                store.loadCatalogSnapshot(board.key, sort)?.let { committed ->
+                    catalogLoad.showIfAsked(order, committed.items) { catalogItemStates = committed.itemStates }
                 }
             }
             if (catalogDroppedTrackingEnabled && fetchedExtraMode == null) {
@@ -303,8 +302,13 @@ private suspend fun applyToshiakiCatalogRefresh(
             // Keep the request size alongside the snapshot. A cached
             // catalog from an older setting must not be presented as if
             // it satisfied the newly selected size (#17). An extra order
-            // saved no snapshot, so it records no size either.
-            if (fetchedExtraMode == null) launchCatalogStoreSafely("catalog fetch count persistence") {
+            // saved no snapshot, so it records no size either; nor does one that could not be written (the smaller list
+            // stood, and the next open took it for the size chosen).
+            val countHolds = when (commit) {
+                CatalogRefreshCommit.SAVED, CatalogRefreshCommit.STALE -> true
+                CatalogRefreshCommit.FAILED, CatalogRefreshCommit.NOT_THE_BOARDS -> false
+            }
+            if (countHolds) catalogStoreWork.launchTold("catalog fetch count persistence") {
                 store.savePreference(
                     toshiakiCatalogLastFetchCountKey(board.key, sort),
                     catalogLimit.toString()

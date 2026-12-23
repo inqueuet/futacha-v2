@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.neighborOf
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
 import com.valoser.futacha.shared.ui.image.InlinePrompt
@@ -401,7 +402,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -463,6 +464,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.math.PI
 import kotlin.math.cos
+import com.valoser.futacha.shared.util.takeCharacters
 import kotlin.math.roundToInt
 
 @Composable
@@ -667,14 +669,13 @@ internal fun ToshiakiSearchBarFrame(content: @Composable () -> Unit) {
 @Composable
 internal fun ToshiakiTitleStrip(tabs: List<ClassicTab>, current: ClassicTab) {
     val palette = LocalCompatibilityPalette.current
-    val index = tabs.indexOfFirst { it.key == current.key }
     Row(
         modifier = Modifier.fillMaxWidth().height(22.dp).background(palette.background),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            toshiakiTakeCharacters(tabs.getOrNull(index - 1)?.title, 4),
+            takeCharacters(tabs.neighborOf(-1) { it.key == current.key }?.title, 4),
             modifier = Modifier.weight(1f),
             fontSize = 12.sp,
             maxLines = 1,
@@ -683,7 +684,7 @@ internal fun ToshiakiTitleStrip(tabs: List<ClassicTab>, current: ClassicTab) {
             color = palette.text
         )
         Text(
-            toshiakiTakeCharacters(current.title, 4),
+            takeCharacters(current.title, 4),
             modifier = Modifier.weight(1f),
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
@@ -693,7 +694,7 @@ internal fun ToshiakiTitleStrip(tabs: List<ClassicTab>, current: ClassicTab) {
             color = palette.text
         )
         Text(
-            toshiakiTakeCharacters(tabs.getOrNull(index + 1)?.title, 4),
+            takeCharacters(tabs.neighborOf(1) { it.key == current.key }?.title, 4),
             modifier = Modifier.weight(1f),
             fontSize = 12.sp,
             maxLines = 1,

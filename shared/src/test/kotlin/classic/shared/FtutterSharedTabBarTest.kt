@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic.shared
 
+import kotlinx.coroutines.runBlocking
+import kotlin.test.assertFailsWith
 import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 
 import com.valoser.futacha.shared.classic.androidCompatibilityStore
@@ -16,6 +18,12 @@ import com.valoser.futacha.shared.classic.ftutter.FTUTTER_TABS_CONSUMED_KEY
 import com.valoser.futacha.shared.classic.ftutter.FTUTTER_TAB_PROFILE
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 import com.valoser.futacha.shared.ui.ftutter.FtutterSyncTabBar
+import com.valoser.futacha.shared.ui.ftutter.FtutterImportParts
+import com.valoser.futacha.shared.ui.ftutter.FtutterImportedTabs
+import com.valoser.futacha.shared.ui.ftutter.FtutterImportedTabsResult
+import com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite
+import com.valoser.futacha.shared.ui.ftutter.FtutterTabRestore
+import com.valoser.futacha.shared.ui.ftutter.ftutterImportNotice
 import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
 import com.valoser.futacha.shared.classic.ftutter.ftutterConsumedTabs
@@ -115,16 +123,51 @@ class FtutterSharedTabBarTest {
 
     @Test fun aBackupsTabsGoToTheSharedTabsAndTheRestToTheRows() = SingleMode.withStores { compat, state ->
         val rows = mutableMapOf<String, String>()
-        val unstarred = ftutterImportTabs(
-            compat, state.boards.first(), emptyList(),
-            mapOf(FtutterKeys.TABS to encodeFtutterList(listOf(url("1"), outside)), FtutterKeys.PROTECTED to encodeFtutterList(listOf(url("1"), outside))),
-            nowEpochMillis = 5
-        ) { key, transform -> rows[key] = encodeFtutterList(transform(decodeFtutterList(rows[key]).orEmpty())) }
-        assertEquals(0, unstarred)
+        rows[FtutterKeys.OPENING] = ""
+        val imported = FtutterImportedTabs(listOf(url("1"), outside), setOf(url("1"), outside), opening = outside)
+        val result = ftutterImportTabs(compat, state.boards.first(), emptyList(), imported, historyLimit = null, nowEpochMillis = 5) { key, edit ->
+            edit(rows[key])?.let { rows[key] = it.value; FtutterStoredWrite.Written } ?: FtutterStoredWrite.Unchanged
+        }
+        assertEquals(FtutterImportedTabsResult(0, 0, 0, openingNotSaved = false), result)
+        assertEquals(outside, rows[FtutterKeys.OPENING], "none was open: the file's open tab is taken")
         assertTrue(compat.tabs.first().single().favorite)
         assertEquals(listOf(outside), decodeFtutterList(rows[FtutterKeys.TABS]))
         assertEquals(listOf(outside), decodeFtutterList(rows[FtutterKeys.PROTECTED]))
         assertNull(compat.loadSharedData()[FTUTTER_TABS_CONSUMED_KEY], "an import is not the migration's record")
+    }
+
+    /** Each row an import writes, refused or failed: what was not written is told, and the open tab stays the person's. */
+    @Test fun everyTabRowAnImportCouldNotWriteIsTold() = SingleMode.withStores { compat, state ->
+        val imported = FtutterImportedTabs(listOf(outside), setOf(outside), opening = outside)
+        val expected = mapOf(
+            FtutterKeys.TABS to FtutterImportedTabsResult(0, 1, 0, openingNotSaved = false),
+            FtutterKeys.PROTECTED to FtutterImportedTabsResult(0, 0, 1, openingNotSaved = false),
+            FtutterKeys.OPENING to FtutterImportedTabsResult(0, 0, 0, openingNotSaved = true),
+        )
+        for ((failing, result) in expected) for (answer in listOf(FtutterStoredWrite.Refused, FtutterStoredWrite.Failed)) {
+            val told = ftutterImportTabs(compat, state.boards.first(), emptyList(), imported, historyLimit = null, nowEpochMillis = 5) { key, edit ->
+                if (key == failing) answer else if (edit(null) == null) FtutterStoredWrite.Unchanged else FtutterStoredWrite.Written
+            }
+            assertEquals(result, told, "$failing: $answer")
+            assertTrue(ftutterImportNotice(emptyList(), 0, tabs = told).startsWith("一部を"))
+        }
+        val open = mutableMapOf(FtutterKeys.OPENING to url("9"))
+        val told = ftutterImportTabs(compat, state.boards.first(), emptyList(), imported, historyLimit = null, nowEpochMillis = 5) { key, edit ->
+            edit(open[key])?.let { open[key] = it.value; FtutterStoredWrite.Written } ?: FtutterStoredWrite.Unchanged
+        }
+        assertNull(told.notice)
+        assertEquals(url("9"), open[FtutterKeys.OPENING])
+    }
+
+    @Test fun aPartOfAnImportThatFailsIsNamedAndTheNextOnesStillRun() = runBlocking<Unit> {
+        val parts = FtutterImportParts()
+        var ran = false
+        parts.run("履歴") { error("disk") }
+        parts.run("タブ") { ran = true }
+        assertTrue(ran)
+        assertEquals(listOf("履歴"), parts.failed)
+        assertTrue(ftutterImportNotice(emptyList(), 0, failedParts = parts.failed).let { it.startsWith("一部を") && it.contains("履歴") })
+        assertFailsWith<kotlinx.coroutines.CancellationException> { parts.run("タブ") { throw kotlinx.coroutines.CancellationException("end") } }
     }
 
     @Test fun aClosedThreadWithNoSharedPlaceComesBackAtItsPlaceInThisSession() = SingleMode.withStores { compat, _ ->
@@ -138,13 +181,39 @@ class FtutterSharedTabBarTest {
         bar.settle()
         assertEquals(1, bar.state.legacyClosedCount)
         val back = mutableListOf<String?>()
-        bar.state.restore { back += it?.url }
+        bar.state.restore { back += (it as? FtutterTabRestore.Back)?.url }
         bar.settle()
-        bar.state.restore { back += it?.url }
+        bar.state.restore { back += (it as? FtutterTabRestore.Back)?.url }
         bar.settle()
         assertEquals(listOf<String?>(outside, url("1")), back, "the newest close first")
         assertEquals(listOf(url("1"), outside, other), bar.state.urls)
         assertEquals(0, bar.state.legacyClosedCount)
+    }
+
+    /** A write the store does not take leaves both sides as they were: the closed tab can still be brought back, the open one is not "closed". */
+    @Test fun aRowThatIsNotSavedChangesNeitherTheTabNorWhatCanBeBroughtBack() = SingleMode.withStores { compat, _ ->
+        val bar = FtutterSyncTabBar(compat, SingleMode.boards, rows = mutableMapOf(
+            FtutterKeys.TABS to encodeFtutterList(listOf(outside)), FtutterKeys.PROTECTED to encodeFtutterList(listOf(outside)))).start()
+        bar.refusing = true
+        bar.state.close(listOf(outside))
+        bar.settle()
+        assertEquals(listOf(outside), bar.state.urls)
+        assertEquals(setOf(outside), bar.state.protected, "the protection stays with the open tab")
+        assertEquals(0, bar.state.legacyClosedCount)
+
+        bar.refusing = false
+        bar.state.close(listOf(outside))
+        bar.settle()
+        assertEquals(1, bar.state.legacyClosedCount)
+
+        val answers = mutableListOf<FtutterTabRestore>()
+        for (refusing in listOf(true, true, false, false)) {
+            bar.refusing = refusing
+            bar.state.restore { answers += it }
+            bar.settle()
+        }
+        assertEquals(listOf(FtutterTabRestore.NotSaved, FtutterTabRestore.NotSaved, FtutterTabRestore.Back(outside, null), FtutterTabRestore.Nothing), answers)
+        assertEquals(listOf(outside), bar.state.urls)
     }
 
     /** The B4 test's continuation: 195 tabs taken in from ふたったー風, then ふたちゃ opens ten. */

@@ -101,7 +101,7 @@ class FtutterImportedBehaviorTest {
         val fs = InMemoryFileSystem()
         val storage = PersistentCookieStorage(fs)
         val repository = CookieRepository(storage, com.valoser.futacha.shared.repository.NoWebViewCookies)
-        assertEquals(2, ftutterImportCookies(repository, "ptmt=migration-check; session=local-check"))
+        assertEquals(2, ftutterImportCookies(repository, com.valoser.futacha.shared.repository.parseWebViewCookieHeader("ptmt=migration-check; session=local-check")).saved)
         assertEquals(setOf("ptmt", "session"), repository.getCookiesFor("https://img.2chan.net/b/").map { it.name }.toSet())
         assertTrue(repository.getCookiesFor("https://example.com/").isEmpty())
         storage.close()

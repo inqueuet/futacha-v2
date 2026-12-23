@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import android.graphics.BitmapFactory
@@ -33,7 +32,7 @@ class CompatDrawingResizeInstrumentedTest {
     private fun open() {
         rule.setContent { MaterialTheme {
             Box(Modifier.width(width.dp).fillMaxHeight()) {
-                ToshiakiPostDrawingScreen(onSaved = { saved.set(it) }, onBack = {}, forceLandscape = false)
+                ToshiakiPostDrawingScreen(onSaved = { saved.set(it); com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, onBack = {}, forceLandscape = false)
             }
         } }
         rule.waitForIdle()

@@ -185,6 +185,7 @@ fun ThreadScreen(
 private fun ThreadScreenContent(
     args: ThreadScreenContentArgs
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val preparedSetup = rememberThreadScreenPreparedSetupBundle(args)
     val setupHandles = rememberThreadScreenPreparedSetupHandles(preparedSetup)
     val contextHandles = setupHandles.contextHandles
@@ -235,11 +236,14 @@ private fun ThreadScreenContent(
     val uiState = runtimeStateRefs.uiState
     val runtimeHandles = setupHandles.runtimeHandles
     val snackbarHostState = runtimeHandles.snackbarHostState
+    val notices = com.valoser.futacha.shared.ui.board.rememberFutachaNotices(snackbarHostState)
     val coroutineScope = runtimeHandles.coroutineScope
     val externalUrlLauncher = runtimeHandles.externalUrlLauncher
     // Leaving this thread while a reply is posting cancels the request (see runUnlessPosting).
     // The reply send in flight: what it took from the form (kept apart from edits made since, for the draft store).
     var replyAttempt by remember { mutableStateOf<com.valoser.futacha.shared.ui.board.FutachaSendAttempt?>(null) }
+    // Where a reply send is recorded while it goes (filled by the reply form's draft persistence).
+    val replySendRecord = remember { com.valoser.futacha.shared.ui.board.FutachaSendRecord() }
     val isReplySending = replyAttempt != null
     com.valoser.futacha.shared.ui.ReportPostingInFlight(isReplySending)
     val notifyReplySending: () -> Unit = {
@@ -278,7 +282,7 @@ private fun ThreadScreenContent(
     var isShowingOfflineCopy by saveJobStateRefs.isShowingOfflineCopy
     // "更新前に戻す" shows an older accepted page. Auto-saving it would replace the
     // newer saved copy and prune its media, so it is skipped until the next load.
-    var isShowingRestoredSnapshot by remember(threadId) { mutableStateOf(false) }
+    val isShowingRestoredSnapshot = (uiState.value as? ThreadUiState.Success)?.isRestoredSnapshot == true
     val drawerState = runtimeHandles.drawerState
     val isDrawerOpen by runtimeHandles.isDrawerOpen
     var actionInProgress by interactionStateRefs.actionInProgress
@@ -297,17 +301,17 @@ private fun ThreadScreenContent(
     val selfPostIdentifierSet = persistentBindings.selfPostIdentifierSet
     val isSelfPost = persistentBindings.isSelfPost
     var modalOverlayState by interactionStateRefs.modalOverlayState
-    val saveResultMessageState = remember(threadId, board.id) { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    val saveResultMessageState = remember(threadId, board.id) { com.valoser.futacha.shared.ui.toshiaki.ToshiakiResultMessageState() }
+    // Setting any new text drops the saved file of the message before it: a later failure said 「保存しました」 with it.
     var saveResultMessage by saveResultMessageState
-    var savedFileToShare by remember(threadId, board.id) {
-        mutableStateOf<Pair<com.valoser.futacha.shared.service.SavedMediaFile, SaveLocation>?>(null)
-    }
     val shareSavedFile = com.valoser.futacha.shared.ui.toshiaki.rememberCompatShareLauncher()
     val withSaveDestination = rememberManualSaveDestinationLauncher(
         location = preferencesState.manualSaveLocation,
         onSelected = {
-            preferencesCallbacks.onManualSaveDirectoryChanged(it.toRawString())
-            preferencesCallbacks.onSaveDirectorySelectionChanged(com.valoser.futacha.shared.util.SaveDirectorySelection.PICKER)
+            if (preferencesCallbacks.onSaveFolderPicked(it)) {
+                preferencesCallbacks.onSaveDirectorySelectionChanged(com.valoser.futacha.shared.util.SaveDirectorySelection.PICKER)
+                com.valoser.futacha.shared.ui.board.SaveFolderRecord.RECORDED
+            } else com.valoser.futacha.shared.ui.board.SaveFolderRecord.NOT_RECORDED
         },
         preferredFileManagerPackage = preferencesState.preferredFileManagerPackage
     )
@@ -324,6 +328,18 @@ private fun ThreadScreenContent(
     var replyPassword by formStateRefs.replyPassword
     var replyImageData by formStateRefs.replyImageData
     var replyPendingInput by formStateRefs.replyPendingInput
+    // The reply's attachment comes back with its text after the process ends or the screen returns (KeptAttachment).
+    var replyImageComingBack by remember(board.id, threadId) { mutableStateOf(false) }
+    com.valoser.futacha.shared.ui.board.KeptAttachment(
+        fileSystem = fileSystem,
+        screenKey = "thread:${board.id}/$threadId",
+        formKey = com.valoser.futacha.shared.ui.board.thread.futachaPostFormKey(isReply = true, effectiveBoardUrl),
+        attachment = replyImageData,
+        onRestored = { replyImageData = it },
+        onComingBack = { replyImageComingBack = it },
+        onNotRead = { coroutineScope.launch { notices(com.valoser.futacha.shared.ui.board.KEPT_ATTACHMENT_NOT_READ_NOTICE) } },
+        onNotKept = { coroutineScope.launch { notices(com.valoser.futacha.shared.ui.board.KEPT_ATTACHMENT_NOT_KEPT_NOTICE) } },
+    )
     val readAloudStateBindings = buildThreadScreenReadAloudStateBindings(
         ThreadScreenReadAloudStateInputs(
             currentJob = { readAloudJob },
@@ -357,7 +373,7 @@ private fun ThreadScreenContent(
         ),
         messageNgInputs = ThreadScreenMessageNgInputs(
             coroutineScope = coroutineScope,
-            showSnackbar = snackbarHostState::showSnackbar,
+            showSnackbar = notices,
             screenPreferencesCallbacks = preferencesCallbacks,
             stateStore = stateStore,
             onFallbackHeadersChanged = persistentBindings.onFallbackHeadersChanged,
@@ -437,7 +453,8 @@ private fun ThreadScreenContent(
         currentIsHistoryRefreshing = { isHistoryRefreshing },
         setIsHistoryRefreshing = { isHistoryRefreshing = it }
     )
-    var displayedPostsLayout by remember(threadId) { mutableStateOf(ThreadDisplayedPostsLayout()) }
+    val threadHiding = remember(board.id, threadId) { FutachaThreadHiding() }
+    var displayedPostsLayout by remember(threadId) { mutableStateOf(ThreadDisplayedPostsLayout(reported = false)) }
     var readAloudForeground by remember { mutableStateOf(true) }
     var readAloudScrollJob by remember { mutableStateOf<Job?>(null) }
     com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect { foreground ->
@@ -505,7 +522,6 @@ private fun ThreadScreenContent(
                 if (nextState is ThreadUiState.Success) {
                     newPostTracker.onPostsLoaded(nextState.page.posts, complete = !nextState.page.isTruncated)
                 }
-                isShowingRestoredSnapshot = false
                 uiState.value = nextState
             },
             setResolvedThreadUrlOverride = { resolvedThreadUrlOverride = it },
@@ -529,7 +545,6 @@ private fun ThreadScreenContent(
         )
     )
     val saveError: (ThreadManualSaveErrorState) -> Unit = { failure ->
-        savedFileToShare = null
         saveResultMessage = failure.message
         if (failure.shouldOpenDirectoryPicker) {
             saveLocationGuideTarget = ThreadSaveLocationGuideTarget.DirectoryPicker
@@ -537,18 +552,20 @@ private fun ThreadScreenContent(
     }
     val asyncRuntimeBindingsBundle = originalAsyncRuntimeBindings.copy(
         manualSaveCallbacks = originalAsyncRuntimeBindings.manualSaveCallbacks.copy(
-            showMessage = { savedFileToShare = null; saveResultMessage = it }, applySaveErrorState = saveError
+            showMessage = { saveResultMessage = it }, applySaveErrorState = saveError
         ),
         singleMediaSaveCallbacks = originalAsyncRuntimeBindings.singleMediaSaveCallbacks.copy(
             showMessage = { saveResultMessage = it },
             showOptionalMessage = { if (it != null) saveResultMessage = it },
             applySaveErrorState = saveError,
-            onSaved = { saved, location -> savedFileToShare = saved to location }
+            onSaved = { saved, location ->
+                saveResultMessageState.attach(com.valoser.futacha.shared.ui.toshiaki.ToshiakiSaveResultAction.Share(saved, location))
+            }
         )
     )
     val asyncBindingsBundle = rememberThreadScreenAsyncBindingsBundle(
         coroutineScope = coroutineScope,
-        manualSaveCoroutineScope = args.longRunningScope ?: coroutineScope,
+        manualSaveCoroutineScope = args.longRunningScope ?: compositionLastingWork,
         activeRepository = activeRepository,
         history = history,
         threadId = threadId,
@@ -576,7 +593,6 @@ private fun ThreadScreenContent(
     val singleMediaSaveBindings = asyncHandles.singleMediaSaveBindings.copy(
         savePreviewMedia = { entry ->
             if (!isManualSaveInProgress && !isSingleMediaSaveInProgress) {
-                savedFileToShare = null
                 choosePhotoSaveDestination(entry.url) {
                     withSaveDestination { location ->
                         if (location == null) asyncHandles.singleMediaSaveBindings.savePreviewMedia(entry)
@@ -603,7 +619,6 @@ private fun ThreadScreenContent(
     val startManualRefresh = loadBindings.startManualRefresh
     val handleThreadSaveRequest: () -> Unit = {
         if (!isManualSaveInProgress && !isSingleMediaSaveInProgress) {
-            savedFileToShare = null
             withSaveDestination { location ->
                 if (location == null) manualSaveBindings.handleThreadSaveRequest()
                 else manualSaveBindings.saveToLocation(location)
@@ -618,10 +633,8 @@ private fun ThreadScreenContent(
         onCloseTextSpeaker = textSpeaker::close,
         onResetJobsForThreadChange = { jobBindings.resetForThreadChange() },
         onCancelAllJobs = {
-            // Manual page saves intentionally outlive this composition. The
-            // foreground notification / save dialog owns cancellation.
+            // A save the person asked for (the page, one picture or video) outlives this composition: it is lasting work.
             autoSaveJob?.cancel()
-            singleMediaSaveJob?.cancel()
             refreshThreadJob?.cancel()
         },
         isDrawerOpen = { isDrawerOpen },
@@ -632,9 +645,11 @@ private fun ThreadScreenContent(
         onRefreshThread = loadBindings.refreshThread
     )
     val pauseReadAloud = runtimeLifecycleBindings.pauseReadAloud
+    // The dispose steps run with the newest bindings, not those of the composition the effect started in.
+    val latestLifecycleBindings by rememberUpdatedState(runtimeLifecycleBindings)
     DisposableEffect(textSpeaker) {
         onDispose {
-            runtimeLifecycleBindings.onTextSpeakerDispose()
+            latestLifecycleBindings.onTextSpeakerDispose()
         }
     }
     LaunchedEffect(threadId) {
@@ -642,7 +657,7 @@ private fun ThreadScreenContent(
     }
     DisposableEffect(Unit) {
         onDispose {
-            runtimeLifecycleBindings.onScreenDispose()
+            latestLifecycleBindings.onScreenDispose()
         }
     }
     BackHandler {
@@ -652,9 +667,13 @@ private fun ThreadScreenContent(
     val appUnlocked = com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
     LaunchedEffect(appUnlocked) { if (!appUnlocked) stopReadAloud() }
     val speechAppLock = com.valoser.futacha.shared.ui.LocalFutachaAppLockHolder.current
+    // A lock stops the speaker of the newest composition (a replaced speaker read on under the lock).
+    val latestStopReadAloud by rememberUpdatedState(stopReadAloud)
     LaunchedEffect(speechAppLock) {
         // App-lock changes must stop speech even while UI recomposition is paused.
-        speechAppLock?.sessionUnlocked?.collect { unlocked -> if (!unlocked) stopReadAloud() }
+        // The app lock stops a reading in the background too (the screen's frames are paused there).
+        @Suppress("CollectWhileStopped")
+        speechAppLock?.sessionUnlocked?.collect { unlocked -> if (!unlocked) latestStopReadAloud() }
     }
     val refreshThread = loadBindings.refreshThread
 
@@ -698,7 +717,7 @@ private fun ThreadScreenContent(
         isOfflineCopy = isShowingOfflineCopy,
         isSearchActive,
         debouncedThreadSearchQuery,
-        searchPosts = displayedPostsLayout.posts.takeIf { it.isNotEmpty() },
+        searchPosts = displayedPostsLayout.takeIf { it.reported }?.posts,
         postTextCache = postTextCache,
         displayedPostsLayout = displayedPostsLayout
     )
@@ -723,7 +742,7 @@ private fun ThreadScreenContent(
     ThreadViewedObservationEffect(feedbackFeatures?.appStateStore, board.id, threadId, feedbackPage,
         live = currentState is ThreadUiState.Success && !currentState.isArchived &&
             !currentState.confirmedGone && !isShowingOfflineCopy && !isShowingRestoredSnapshot && !LocalFutachaStaticThreadView.current)
-    ThreadStatusObservationEffect(feedbackFeatures?.appStateStore, board.id, threadId, feedbackPage,
+    ThreadStatusObservationEffect(feedbackFeatures?.appStateStore, board.id, board.url, threadId, feedbackPage,
         live = currentState is ThreadUiState.Success && !currentState.isArchived && !currentState.confirmedGone && !isShowingOfflineCopy &&
             !isShowingRestoredSnapshot && !LocalFutachaStaticThreadView.current,
         gone = !LocalFutachaStaticThreadView.current && !isShowingRestoredSnapshot &&
@@ -834,7 +853,7 @@ private fun ThreadScreenContent(
     val resolvedThreadTitle = derivedUiState.resolvedThreadTitle
     val statusLabel = derivedUiState.statusLabel
     val readAloudSegments = derivedRuntimeState.readAloudSegments
-    val readAloudDependencies = threadScreenReadAloudDependencies(readAloudSegments)
+    val readAloudDependencies = threadScreenReadAloudDependencies(readAloudSegments, threadHiding::mayBeRead)
     ThreadReadAloudWatchEffects(board.id, effectiveBoardUrl, threadId, readAloudSegments,
         currentStatus = { readAloudStatus }, currentIndex = { currentReadAloudIndex },
         setIndex = { currentReadAloudIndex = it })
@@ -966,10 +985,11 @@ private fun ThreadScreenContent(
     )
     val interactionUiBindings = buildThreadScreenInteractionUiWiring(
         ThreadScreenInteractionUiWiringInputs(
+            lastingWork = args.longRunningScope ?: compositionLastingWork,
             coroutineScope = coroutineScope,
             lazyListState = lazyListState,
             drawerState = drawerState,
-            snackbarHostState = snackbarHostState,
+            notices = notices,
             overlayStateBindings = overlayStateBindings,
             mediaPreviewState = { mediaPreviewState },
             setMediaPreviewState = setMediaPreviewState,
@@ -1026,7 +1046,7 @@ private fun ThreadScreenContent(
             onTogglePrivacy = {
                 val enabled = !isPrivacyFilterEnabled
                 coroutineScope.launch {
-                    stateStore?.setPrivacyFilterEnabled(enabled)
+                    if (stateStore?.setPrivacyFilterEnabled(enabled) == false) showMessage(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)
                 }
             },
             setSearchQuery = { searchQueryState.value = it },
@@ -1242,18 +1262,13 @@ private fun ThreadScreenContent(
             currentPostOverlayState = { postOverlayState },
             setPostOverlayState = { postOverlayState = it },
             isSelfPost = isSelfPost,
-            replyDialogBinding = replyDialogBinding,
             effectiveBoardUrl = effectiveBoardUrl,
             threadId = threadId,
-            boardId = board.id,
-            stateStore = stateStore,
-            coroutineScope = coroutineScope,
             updateLastUsedDeleteKey = updateLastUsedDeleteKey,
             showMessage = showMessage,
             refreshThread = refreshThread,
             actionBindings = actionBindings,
             threadDeleteByUserActionCallbacks = threadDeleteByUserActionCallbacks,
-            threadReplyActionCallbacks = threadReplyActionCallbacks
         )
     )
     val hostBindingsBundle = buildThreadScreenHostBindingsBundle(
@@ -1288,6 +1303,7 @@ private fun ThreadScreenContent(
             lazyListState = lazyListState,
             searchScrollRequest = postScrollRequest,
             onDisplayedPostsChanged = { layout -> displayedPostsLayout = layout },
+            hiding = threadHiding,
             newPostIds = newPostTracker.newPostIds,
             saidaneOverrides = saidaneOverrides,
             selfPostIdentifierSet = selfPostIdentifierSet,
@@ -1382,13 +1398,16 @@ private fun ThreadScreenContent(
             readAloudIndicatorSegment = readAloudIndicatorSegment,
             isDrawerOpen = { isDrawerOpen },
             onReplySubmit = {
-                handleThreadScreenReplySubmit(
+                // A picture on its way back is not left out of a send pressed meanwhile.
+                if (replyImageComingBack) coroutineScope.launch { notices(com.valoser.futacha.shared.ui.picker.POST_FORM_STILL_WORKING) }
+                else handleThreadScreenReplySubmit(
                     ThreadScreenReplySubmitDependencies(
                         replyDialogBinding = replyDialogBinding,
                         effectiveBoardUrl = effectiveBoardUrl,
                         threadId = threadId,
                         boardId = board.id,
                         coroutineScope = coroutineScope,
+                        lastingWork = args.longRunningScope ?: compositionLastingWork,
                         stateStore = stateStore,
                         updateLastUsedDeleteKey = updateLastUsedDeleteKey,
                         actionBindings = actionBindings,
@@ -1401,7 +1420,8 @@ private fun ThreadScreenContent(
                             }
                         },
                         showMessage = showMessage,
-                        onSendingChanged = { replyAttempt = it }
+                        onSendingChanged = { replyAttempt = it },
+                        sendRecord = replySendRecord,
                     )
                 )
             }
@@ -1413,8 +1433,7 @@ private fun ThreadScreenContent(
         loadGeneration = threadLoadGeneration,
         listState = lazyListState, repository = activeRepository,
         onRestore = {
-            isShowingRestoredSnapshot = true
-            uiState.value = it
+            uiState.value = it.copy(isRestoredSnapshot = true)
         }, onRefresh = refreshThread,
         onOpenThread = onHistoryEntrySelected, onShowPost = { post ->
             postOverlayState = dismissThreadPostActionOverlay(postOverlayState)
@@ -1427,7 +1446,8 @@ private fun ThreadScreenContent(
         isActionInProgress = { actionInProgress },
         setActionInProgress = { actionInProgress = it },
         replyDraft = replyDialogBinding,
-        replySending = { replyAttempt }
+        replySending = { replyAttempt },
+        replySendRecord = replySendRecord,
     ) {
     CompositionLocalProvider(LocalFutabaThreadColors provides futabaThreadColors, LocalJumpHighlightedPostId provides jumpHighlightedPostId) {
         MaterialTheme(
@@ -1457,13 +1477,15 @@ private fun ThreadScreenContent(
                 }
             )
             saveResultMessage?.let { result ->
+                val savedFile = saveResultMessageState.action as? com.valoser.futacha.shared.ui.toshiaki.ToshiakiSaveResultAction.Share
                 SaveResultDialog(
                     message = result,
                     show = saveResultMessageState.shows,
-                    transientSuccess = savedFileToShare != null,
+                    transientSuccess = savedFile != null,
                     onDismiss = { saveResultMessage = null },
-                    onShare = savedFileToShare?.let { (saved, location) ->
-                        {
+                    onShare = savedFile?.let { (saved, savedLocation) ->
+                        val location = savedLocation ?: SaveLocation.Path(com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY)
+                        val share: () -> Unit = {
                             coroutineScope.launch {
                                 try {
                                     val path = fileSystem?.resolveSavedFile(location, saved.relativePath)?.getOrThrow()
@@ -1476,6 +1498,7 @@ private fun ThreadScreenContent(
                                 }
                             }
                         }
+                        share
                     }
                 )
             }

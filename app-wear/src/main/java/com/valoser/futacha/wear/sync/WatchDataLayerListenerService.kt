@@ -13,7 +13,7 @@ import com.valoser.futacha.shared.watch.WATCH_ALERT_KEY
 import com.valoser.futacha.shared.watch.WATCH_ALERT_PATH
 import com.valoser.futacha.shared.watch.WATCH_ALERT_ID_MAX_BYTES
 import com.valoser.futacha.shared.watch.WATCH_ALERT_SHOWN_PATH
-import com.valoser.futacha.shared.watch.WATCH_TITLES_HIDDEN_MAX_BYTES
+import com.valoser.futacha.shared.watch.decodeWatchTitlesHiddenPayload
 import com.valoser.futacha.shared.watch.WATCH_TITLES_HIDDEN_PATH
 import com.valoser.futacha.shared.watch.WATCH_PHONE_STATUS_PATH
 import com.valoser.futacha.shared.watch.WATCH_PROTOCOL_VERSION_KEY
@@ -29,6 +29,8 @@ import com.valoser.futacha.shared.watch.WatchPhoneStatus
 import com.valoser.futacha.wear.live.WatchAlertNotifier
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
@@ -79,10 +81,14 @@ class WatchDataLayerListenerService : WearableListenerService() {
                 decodeAndApplyPhoneStatus(messageEvent.data.decodeToString())
             }
             WATCH_TITLES_HIDDEN_PATH -> {
-                if (messageEvent.data.isEmpty() || messageEvent.data.size > WATCH_TITLES_HIDDEN_MAX_BYTES) return
-                val phoneMillis = messageEvent.data.decodeToString().toLongOrNull() ?: return
-                WatchAlertNotifier.hideShownTitles(applicationContext, phoneMillis)
-                WatchSnapshotStore.hideTitlesUpTo(applicationContext, phoneMillis)
+                // Either form: the decimal one (an older phone, or one that does not know this watch reads the ordered one).
+                val word = decodeWatchTitlesHiddenPayload(messageEvent.data) ?: return
+                // Waited for on this binder thread, as the snapshot is: the process may be frozen or ended once this
+                // returns, with the titles still shown.
+                waitFor(
+                    WatchAlertNotifier.hideShownTitles(applicationContext, word.phoneMillis),
+                    WatchSnapshotStore.hideTitlesUpTo(applicationContext, word),
+                )
             }
             WATCH_ALERT_PATH -> {
                 if (messageEvent.data.isEmpty() || messageEvent.data.size > WATCH_ALERT_PAYLOAD_MAX_BYTES) return
@@ -160,18 +166,35 @@ class WatchDataLayerListenerService : WearableListenerService() {
         }.onSuccess { alert ->
             // The phone keeps its own alert off this watch only once this one says it shows its own.
             val appContext = applicationContext
-            val replyShown = alert.alertId?.takeIf { it.encodeToByteArray().size <= WATCH_ALERT_ID_MAX_BYTES }
+            val replyShown: (suspend () -> Unit)? = alert.alertId?.takeIf { it.encodeToByteArray().size <= WATCH_ALERT_ID_MAX_BYTES }
                 ?.let { id -> { tellThePhoneItShows(appContext, phoneNodeId, id) } }
-            WatchAlertNotifier.notify(applicationContext, alert, replyShown)
+            // Waited for (the post, the look for it shown and the reply), as the snapshot is.
+            waitFor(WatchAlertNotifier.notify(applicationContext, alert, replyShown))
         }.onFailure {
             WearLog.failure(TAG, "Decoding a watch alert", it)
         }
     }
 
-    /** A failed reply leaves the phone to bridge its own alert (the watch may then show two). */
-    private fun tellThePhoneItShows(appContext: android.content.Context, phoneNodeId: String, alertId: String) {
-        val _ = Wearable.getMessageClient(appContext).sendMessage(phoneNodeId, WATCH_ALERT_SHOWN_PATH, alertId.encodeToByteArray())
-            .addOnFailureListener { WearLog.failure(TAG, "Telling the phone the alert shows", it) }
+    /**
+     * A failed reply leaves the phone to bridge its own alert (the watch may then show two). Waits until Play services
+     * took it, no longer than [SNAPSHOT_ACK_WAIT_MILLIS]: the send was handed off and the service could return (and the
+     * process end) before Play had it.
+     */
+    private suspend fun tellThePhoneItShows(appContext: android.content.Context, phoneNodeId: String, alertId: String) {
+        val handed = handOverAck(
+            SNAPSHOT_ACK_WAIT_MILLIS,
+            put = { Wearable.getMessageClient(appContext).sendMessage(phoneNodeId, WATCH_ALERT_SHOWN_PATH, alertId.encodeToByteArray()) },
+            failed = { WearLog.failure(TAG, "Telling the phone the alert shows", it) },
+        )
+        if (handed == AckHandOver.Late) WearLog.w(TAG, "The alert-shown reply was not taken within $SNAPSHOT_ACK_WAIT_MILLIS ms")
+    }
+
+    /**
+     * Waits on this binder thread, no longer than [LISTENER_WORK_TIMEOUT_MILLIS], for [work] a callback started: the
+     * system may freeze or end the process once the callback returns. Work still running then goes on, unwaited.
+     */
+    private fun waitFor(vararg work: Job) {
+        runBlocking { withTimeoutOrNull(LISTENER_WORK_TIMEOUT_MILLIS) { work.toList().joinAll() } }
     }
 
     private fun sendSnapshotAck(ackId: String) {

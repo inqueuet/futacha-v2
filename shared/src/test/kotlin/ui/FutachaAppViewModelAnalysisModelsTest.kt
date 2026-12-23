@@ -71,7 +71,7 @@ class FutachaAppViewModelAnalysisModelsTest {
                     awaitCancellation()
                 }
             }, models = listOf(spec))
-        }
+        }, lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()))
     )
 
     private fun ViewModelStore.hold(viewModel: FutachaAppViewModel): FutachaAppViewModel =

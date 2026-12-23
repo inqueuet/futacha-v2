@@ -15,11 +15,20 @@ internal sealed interface ThreadUiState {
     data object Loading : ThreadUiState
     data class Error(val message: String = "スレッドを読み込めませんでした", val confirmedGone: Boolean = false) : ThreadUiState
     data class Success(
+        /**
+         * Brought back by "更新前に戻す": an older page than the one stored. It is never written over the stored copies, and
+         * it stays so whatever else changes of this state (a refresh answered 404 marked the same page fallen, and the
+         * older page then replaced the newer saved posts). No default: each page says which it is.
+         */
+        val isRestoredSnapshot: Boolean,
         val page: ThreadPage,
         val embeddedHtml: List<EmbeddedHtmlContent> = emptyList(),
         val isArchived: Boolean = false,
         val confirmedGone: Boolean = false
-    ) : ThreadUiState
+    ) : ThreadUiState {
+        /** The page as it may be written over the stored copies, or null for one brought back (see [isRestoredSnapshot]). */
+        fun pageToStore(): ThreadPage? = page.takeUnless { isRestoredSnapshot }
+    }
 }
 
 internal fun buildThreadInitialLoadErrorMessage(error: Throwable, statusCode: Int?): String {
@@ -65,6 +74,7 @@ internal fun buildThreadLoadSuccessState(
 ): ThreadLoadSuccessState {
     return ThreadLoadSuccessState(
         uiState = ThreadUiState.Success(
+            isRestoredSnapshot = false,
             page = page,
             embeddedHtml = embeddedHtml
         ),
@@ -232,8 +242,12 @@ internal sealed interface ArchiveFallbackOutcome {
         val threadUrl: String?,
         val embeddedHtml: List<EmbeddedHtmlContent> = emptyList()
     ) : ArchiveFallbackOutcome
+    /** Every archive asked answered, and none has the thread. */
     data object NotFound : ArchiveFallbackOutcome
+    /** There was no archive to ask, or none was asked. */
     data object NoMatch : ArchiveFallbackOutcome
+    /** Some archive did not answer (no connection, a timeout, a server error): whether it has the thread is not known. */
+    data object Unreached : ArchiveFallbackOutcome
 }
 
 internal data class ThreadLoadFallbackState(
@@ -316,7 +330,7 @@ internal fun resolveThreadLoadPostArchiveDecision(
                 ThreadLoadPostArchiveDecision.Fail(primaryError)
             }
         }
-        ArchiveFallbackOutcome.NoMatch -> {
+        ArchiveFallbackOutcome.NoMatch, ArchiveFallbackOutcome.Unreached -> {
             if (fallbackState.shouldTryOfflineFallback) {
                 ThreadLoadPostArchiveDecision.TryOffline
             } else {
@@ -463,18 +477,28 @@ internal fun reconcileArchiveLoadWithVisiblePage(
     visibleIsLocalCopy: Boolean
 ): ThreadLoadExecutionResult {
     if (!result.fromArchive || result.usedOffline) return result
-    val visible = visiblePage
-        ?.takeIf { it.threadId == expectedThreadId && it.posts.isNotEmpty() }
-        ?: return result
-    if (visibleIsLocalCopy) {
-        return result.copy(
-            page = com.valoser.futacha.shared.ui.toshiaki.mergeCompatThreadPages(visible, listOf(result.page)),
-            usedOffline = true
-        )
+    val shown = ArchivedThreadCopy(result.page, expectedThreadId).over(visiblePage, visibleIsLocalCopy)
+    if (shown === result.page) return result
+    return if (visibleIsLocalCopy) result.copy(page = shown, usedOffline = true) else result.copy(page = shown)
+}
+
+/**
+ * An archive's copy of a thread. The page itself is not to be had: only [over] gives one, so no screen can put a copy
+ * holding fewer posts in place of the fuller page it shows (a save after that lost the posts for good).
+ */
+internal class ArchivedThreadCopy(private val page: ThreadPage, private val threadId: String) {
+    /**
+     * The page to show in place of [visible]. The archive wins on a post both hold and [visible] fills its gaps; a local
+     * copy on screen ([visibleIsLocalCopy]) wins instead, since its media are the saved files.
+     */
+    fun over(visible: ThreadPage?, visibleIsLocalCopy: Boolean): ThreadPage {
+        if (visible == null || visible.threadId != threadId || visible.posts.isEmpty()) return page
+        if (visibleIsLocalCopy) return com.valoser.futacha.shared.ui.toshiaki.mergeCompatThreadPages(visible, listOf(page))
+        val archiveIds = page.posts.mapTo(HashSet()) { it.id }
+        if (visible.posts.all { it.id in archiveIds }) return page
+        return com.valoser.futacha.shared.ui.toshiaki.mergeCompatThreadPages(page, listOf(visible))
     }
-    val archiveIds = result.page.posts.mapTo(HashSet()) { it.id }
-    if (visible.posts.all { it.id in archiveIds }) return result
-    return result.copy(
-        page = com.valoser.futacha.shared.ui.toshiaki.mergeCompatThreadPages(result.page, listOf(visible))
-    )
+
+    /** The same copy with its page changed by [change]. */
+    fun with(change: (ThreadPage) -> ThreadPage) = ArchivedThreadCopy(change(page), threadId)
 }

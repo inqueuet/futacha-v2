@@ -1,10 +1,8 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
 import android.media.MediaMetadataRetriever
 import com.valoser.futacha.shared.ui.image.RemoteVideoRangeSource
 import com.valoser.futacha.testing.video.VideoEditFixtures
-import kotlinx.coroutines.Job
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -35,7 +33,7 @@ class RemoteVideoRangeSourceInstrumentedTest {
     @Test fun actualRetrieverDecodesTheFixtureThroughTheRangeSource() {
         val bytes = VideoEditFixtures.bytes("landscape")
         val ranges = mutableListOf<LongRange>()
-        RemoteVideoRangeSource("https://example.invalid/video.mp4", null, client(bytes, ranges)).use { source ->
+        RemoteVideoRangeSource("https://example.invalid/video.mp4", client(bytes, ranges)).use { source ->
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(source)
@@ -52,18 +50,18 @@ class RemoteVideoRangeSourceInstrumentedTest {
     @Test fun randomReadsCancelAndExpireWithoutOpeningAnotherConnection() {
         val bytes = ByteArray(1024 * 1024) { (it % 251).toByte() }
         val ranges = mutableListOf<LongRange>()
-        val job = Job()
         var now = 0L
-        RemoteVideoRangeSource("https://example.invalid/video.mp4", job, client(bytes, ranges), { now }).use { source ->
+        RemoteVideoRangeSource("https://example.invalid/video.mp4", client(bytes, ranges), { now }).use { source ->
             val out = ByteArray(20)
             assertEquals(20, source.readAt(700_000, out, 0, out.size))
             assertArrayEquals(bytes.copyOfRange(700_000, 700_020), out)
             assertEquals(1, ranges.size)
-            job.cancel()
+            // A cancelled fetch closes its source (AndroidRemoteVideoFrameFetcher): no read opens another connection.
+            source.close()
             assertThrows(IOException::class.java) { source.readAt(0, out, 0, 1) }
             assertEquals(1, ranges.size)
         }
-        RemoteVideoRangeSource("https://example.invalid/video.mp4", null, client(bytes, ranges), { now }).use { source ->
+        RemoteVideoRangeSource("https://example.invalid/video.mp4", client(bytes, ranges), { now }).use { source ->
             now = 20_001
             assertThrows(IOException::class.java) { source.readAt(0, ByteArray(1), 0, 1) }
             assertEquals(1, ranges.size)
@@ -73,7 +71,7 @@ class RemoteVideoRangeSourceInstrumentedTest {
     @Test fun totalTransferredBytesStayBoundedAcrossRandomReads() {
         val bytes = ByteArray(17 * 1024 * 1024)
         val ranges = mutableListOf<LongRange>()
-        RemoteVideoRangeSource("https://example.invalid/video.mp4", null, client(bytes, ranges)).use { source ->
+        RemoteVideoRangeSource("https://example.invalid/video.mp4", client(bytes, ranges)).use { source ->
             val out = ByteArray(1)
             repeat(64) { assertEquals(1, source.readAt(it * 262_144L, out, 0, 1)) }
             assertThrows(IOException::class.java) { source.readAt(64 * 262_144L, out, 0, 1) }

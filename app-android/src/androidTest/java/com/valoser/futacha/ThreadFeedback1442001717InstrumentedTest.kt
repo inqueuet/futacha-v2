@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
@@ -73,22 +72,8 @@ class ThreadFeedback1442001717InstrumentedTest {
      * just opened, then for the button to keep its place for 300 ms.
      */
     private fun waitForTheSendButtonToSettle(keyboardFirst: Boolean) {
-        if (keyboardFirst) rule.waitUntil(10_000) {
-            var shown = false
-            rule.runOnUiThread {
-                shown = androidx.core.view.ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
-                    ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
-            }
-            shown
-        }
-        var last: androidx.compose.ui.geometry.Rect? = null
-        var since = 0L
-        rule.waitUntil(10_000) {
-            val bounds = rule.onNodeWithContentDescription("送信する").fetchSemanticsNode().boundsInWindow
-            val now = android.os.SystemClock.uptimeMillis()
-            if (bounds != last) { last = bounds; since = now }
-            now - since >= 300
-        }
+        if (keyboardFirst) rule.awaitKeyboard()
+        rule.awaitStillness { rule.onNodeWithContentDescription("送信する") }
     }
 
     private fun capture(name: String) {
@@ -143,7 +128,8 @@ class ThreadFeedback1442001717InstrumentedTest {
         for ((hiddenHash, expectedUrl) in listOf(firstHash to second, secondHash to first)) {
             val ng = ClassicNgRule("hash", ClassicNgKind.THREAD_IMAGE_PHASH, tab.key, hiddenHash, 0)
             val updates = mutableListOf<List<String?>>()
-            collectCompatViewerMediaPosts(client?.http, store, listOf(post), emptySet(), listOf(ng), 0, null) {
+            collectToshiakiShownMedia(client?.http, store, listOf(post),
+                ToshiakiMediaRules(tab, listOf(ng), emptyList(), lookAlikeThreshold = 0, hideNgPosts = true, chain = false, upsThumbnailMethod = null)) {
                 updates += it.map { media -> media.imageUrl }
             }
             assertEquals(listOf(listOf(expectedUrl)), updates)
@@ -159,7 +145,7 @@ class ThreadFeedback1442001717InstrumentedTest {
                 ToshiakiViewerScreen(tab, 0, initialPostNo = tab.threadNo, directMediaUrl = directUrl,
                     store = store, preferences = emptyMap(), ngRules = listOf(ng), httpClient = null,
                     fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
-                    onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
+                    onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {}, onSaveNotice = {})
             }
         } }
         rule.waitUntil(10_000) { rule.onNodeWithText("表示できる画像がありません").isDisplayed() }
@@ -179,7 +165,7 @@ class ThreadFeedback1442001717InstrumentedTest {
                 ToshiakiViewerScreen(tab, 1, initialPostNo = "124", returnPosition = position,
                     preparedSnapshot = snapshot, store = store, preferences = mapOf(TOSHIAKI_HIDE_NG_MEDIA_KEY to "ON"),
                     ngRules = rules, httpClient = null, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {},
-                    onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
+                    onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {}, onSaveNotice = {})
             }
         } }
         rule.waitUntil(10_000) { position.mediaIdentity == "124" && position.index == 1 }
@@ -468,8 +454,8 @@ class ThreadFeedback1442001717InstrumentedTest {
             Column {
                 Button(onClick = { visible.value = false }) { Text("検証用にビューアを閉じる") }
                 if (visible.value) ToshiakiViewerScreen(tab, 0, preparedSnapshot = snapshot, store = store, preferences = prefs,
-                    ngRules = emptyList(), httpClient = client?.http, fileSystem = AndroidFileSystem(rule.activity), saveCoroutineScope = saveScope,
-                    onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = { visible.value = false })
+                    ngRules = emptyList(), httpClient = client?.http, fileSystem = AndroidFileSystem(rule.activity), saveCoroutineScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(saveScope),
+                    onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = { visible.value = false }, onSaveNotice = {})
             }
         } } }
         rule.onNodeWithContentDescription("保存する").performClick()

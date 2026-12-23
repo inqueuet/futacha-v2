@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.OffMainOnly
+
 import android.content.Context
 import android.net.Uri
 import androidx.media3.common.util.UnstableApi
@@ -34,23 +36,56 @@ object AndroidVideoPlaybackCache {
     @Volatile
     private var initializationFailed = false
 
+    @OffMainOnly
     fun initialize(context: Context) {
         getOrCreate(context.applicationContext)
     }
 
+    /**
+     * The player's data sources. Made on the caller's thread (a screen's effect, the main one) without touching the
+     * disk: the cache (a database and a scan of its folder) is opened when the player makes its first data source, on
+     * its own playback thread. Before, the screen opened it while composing the first video.
+     */
     fun createDataSourceFactory(context: Context): DataSource.Factory {
         val appContext = context.applicationContext
         val upstream = DefaultDataSource.Factory(appContext)
-        val activeCache = getOrCreate(appContext) ?: return upstream
-        val cached = CacheDataSource.Factory()
-            .setCache(activeCache)
-            .setUpstreamDataSourceFactory(upstream)
-            // A damaged or externally cleared cache must never prevent playback.
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        return RemoteOnlyVideoDataSourceFactory(upstream, cached)
+        return RemoteOnlyVideoDataSourceFactory(upstream, OffMainCachedFactory(appContext, upstream))
     }
 
+    /** Opens the cache when the player asks for a data source, off the main thread; without one, plays directly. */
+    private class OffMainCachedFactory(context: Context, private val upstream: DataSource.Factory) : DataSource.Factory {
+        /** The application's context: a given Activity is never kept past it. */
+        private val context: Context = context.applicationContext
+        @OffMainOnly
+        override fun createDataSource(): DataSource {
+            val activeCache = getOrCreate(context) ?: return upstream.createDataSource()
+            return CacheDataSource.Factory()
+                .setCache(activeCache)
+                .setUpstreamDataSourceFactory(upstream)
+                // A damaged or externally cleared cache must never prevent playback.
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+        }
+    }
+
+    /**
+     * Removes the kept videos, with the pictures when the person clears the cache (they stayed, up to 96 MiB). A video
+     * playing now goes on: a missing piece is read from the network again. Nothing to do when the cache is not open (it
+     * is opened at the app's start) or could not be.
+     */
+    @OffMainOnly
+    fun clear() {
+        val open = cache ?: return
+        open.keys.toList().forEach { key ->
+            runCatching { open.removeResource(key) }.onFailure { Logger.w("AndroidVideoPlaybackCache", "A kept video was not removed: ${it::class.simpleName}") }
+        }
+    }
+
+    // The lock is held while the one cache is opened: SimpleCache locks its folder for one owner, so a second player
+    // starting at the same time waits for that one instead of failing. Only playback threads come here (it is marked).
+    @OffMainOnly
     private fun getOrCreate(context: Context): SimpleCache? {
+        check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { "the video cache is opened off the main thread" }
         cache?.let { return it }
         if (initializationFailed) return null
         return synchronized(lock) {

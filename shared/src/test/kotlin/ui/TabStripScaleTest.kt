@@ -80,7 +80,7 @@ class TabStripScaleTest {
     /** The part grows the screen's density by the factor and keeps or leaves out the system font size as each strip did. */
     @Test fun theCellGrowsTheDensityAndKeepsTheSystemFontSizeOnlyWhereItWasKept() {
         val seen = mutableListOf<androidx.compose.ui.unit.Density>()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(2f, fontScale = 1.5f)
             ) {
@@ -88,7 +88,7 @@ class TabStripScaleTest {
                     ScaledTabCell(step, systemFontScale) { seen += androidx.compose.ui.platform.LocalDensity.current }
                 }
             }
-        }
+        }}
         compose.waitForIdle()
         val expected = TabStripScale.ALL.flatMap { step -> listOf(2f * step.factor to 1f, 2f * step.factor to 1.5f) }
         assertEquals(expected, seen.take(expected.size).map { it.density to it.fontScale })
@@ -113,7 +113,7 @@ class TabStripScaleTest {
     @Test fun theFutachaAndToshiakiSelectorGrowsByEveryStep() {
         val tab = ClassicTab("k", "https://may.2chan.net/b/res/1.htm", "https://may.2chan.net/b/res/1.htm", "may/b", "img", "1", "題名",
             insertedAtEpochMillis = 0L, contentUpdatedAtEpochMillis = 0L)
-        compose.setContent { withImages { ToshiakiTabSelector(listOf(tab), "k", true, {}, {}, scale = scale.value) } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { withImages { ToshiakiTabSelector(listOf(tab), "k", true, {}, {}, scale = scale.value, privacyAlpha = 1f) } }}
         // The picture inside the cell (its title band) grows with it, not only the cell's frame.
         val standardBand = height("compat-tab-title-scrim-k")
         for (step in TabStripScale.ALL) {
@@ -130,11 +130,11 @@ class TabStripScaleTest {
         val entry = ThreadHistoryEntry("1", "b", "題名", "", "img", "https://may.2chan.net/b/", 0L, 10)
         val view = FtutterTabView("https://may.2chan.net/b/res/1.htm", entry, FtutterTabNumbers(9, 2), protected = false, isTab = true)
         val heightAndWidth = mutableStateOf(40 to 60)
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val base = parseFtutterTabSettings(mapOf(FtutterKeys.TAB_HEIGHT to "${heightAndWidth.value.first}",
                 FtutterKeys.TAB_WIDTH to "${heightAndWidth.value.second}"))
             withImages { FtutterTabStrip(listOf(view), view.url, base.copy(tabScale = scale.value), FtutterDesignSettings(), {}, {}) }
-        }
+        }}
         for ((h, w) in listOf(40 to 60, 100 to 150)) for (step in TabStripScale.ALL) {
             heightAndWidth.value = h to w
             scale.value = step
@@ -148,7 +148,7 @@ class TabStripScaleTest {
     /** futaber's strip: at least 44dp tall times the factor, and fewer tabs share the width. */
     @Test fun theFutaberStripGrowsByEveryStep() {
         val tabs = List(4) { FutaberTabView(FutaberTabKey("b", "$it"), "題名$it", "", 10) }
-        compose.setContent { withImages { FutaberTabStrip(tabs, tabs[0].key, {}, scale = scale.value) } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { withImages { FutaberTabStrip(tabs, tabs[0].key, {}, scale = scale.value) } }}
         val stripWidth = width("futaber-tab-strip")
         for (step in TabStripScale.ALL) {
             scale.value = step

@@ -40,7 +40,7 @@ class AppLockSetAnswerProvider : ContentProvider() {
          * answered: whoever asks protects then.
          */
         suspend fun lockSetOrUnknown(context: Context): Boolean =
-            com.valoser.futacha.shared.util.outsideCall {
+            com.valoser.futacha.shared.util.outsideCall(com.valoser.futacha.shared.util.OUTSIDE_QUESTION_WAIT) {
                 kotlinx.coroutines.runInterruptible {
                     context.contentResolver.call(Uri.parse("content://${authority(context)}"), METHOD, null, null)
                         ?.takeIf { it.containsKey(KEY_SET_OR_UNKNOWN) }

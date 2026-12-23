@@ -101,10 +101,10 @@ class FutaberMhtThreadHardeningTest {
         assertFailsWith<FutaberMhtFormatException> {
             FutaberMhtThreadReader.read(FutaberMhtReader.parse(file("324989", "https://may.2chan.net/27/res/111.htm")))
         }
-        assertTrue(FutaberMhtThreadReader.isThreadNumber("1"))
-        assertFalse(FutaberMhtThreadReader.isThreadNumber(""))
-        assertFalse(FutaberMhtThreadReader.isThreadNumber("12a"))
-        assertFalse(FutaberMhtThreadReader.isThreadNumber("1".repeat(21)))
+        assertTrue(FutaberMhtThreadReader.isThreadId("1"))
+        assertFalse(FutaberMhtThreadReader.isThreadId(""))
+        assertFalse(FutaberMhtThreadReader.isThreadId("12a"))
+        assertFalse(FutaberMhtThreadReader.isThreadId("1".repeat(21)))
     }
 
     @Test
@@ -129,6 +129,14 @@ class FutaberMhtThreadHardeningTest {
         val url = "https://may.2chan.net/27/res/324989.htm"
         val thread = FutaberMhtThreadReader.read(FutaberMhtReader.parse(file("324989", url)))
         assertEquals("may27", futaberBoardForMht(thread, listOf(registered)).id)
+        // Another board that has the file's id now is not its board: a reply would go there.
+        val named = FutaberMhtThread(
+            title = "t", boardName = "ねこ", boardKey = "given", boardUrl = "https://may.2chan.net/27/", threadId = "324989",
+            threadUrl = url, page = thread.page, pictures = emptyMap()
+        )
+        val taken = registered.copy(id = "given", url = "https://img.2chan.net/b/futaba.php")
+        assertEquals("may27", futaberBoardForMht(named, listOf(taken, registered)).id)
+        assertTrue(futaberMhtBoardIsStandIn(futaberBoardForMht(named, listOf(taken))))
         assertTrue(futaberMhtCanPost(registered))
 
         val standIn = futaberBoardForMht(thread, emptyList())

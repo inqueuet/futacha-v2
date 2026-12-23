@@ -72,13 +72,16 @@ class FutaberThreadSupportTest {
     }
 
     @Test
-    fun historyLookupMatchesBoardIdOrFallsBackToTheBoardUrl() {
-        val byId = ThreadHistoryEntry("123", "may-b", "a", "", "n", "https://x/", 1L, 0)
+    fun historyLookupMatchesTheBoardsAddressAndTheIdOnlyWhereTheRowHasNone() {
+        val byId = ThreadHistoryEntry("123", "may-b", "a", "", "n", "", 1L, 0)
+        // An id is given out again after its board is deleted: a row with another board's address is that board's.
+        val sameIdElsewhere = ThreadHistoryEntry("123", "may-b", "d", "", "n", "https://dec.2chan.net/b/", 1L, 0)
         val legacy = ThreadHistoryEntry("123", "", "b", "", "n", "https://may.2chan.net/b/", 1L, 0)
         val other = ThreadHistoryEntry("123", "img-b", "c", "", "n", "https://img.2chan.net/b/", 1L, 0)
         assertEquals(byId, findFutaberHistoryEntry(listOf(other, byId), board, "123"))
         assertEquals(legacy, findFutaberHistoryEntry(listOf(other, legacy), board, "123"))
         assertNull(findFutaberHistoryEntry(listOf(other), board, "123"))
+        assertNull(findFutaberHistoryEntry(listOf(sameIdElsewhere), board, "123"))
         assertNull(findFutaberHistoryEntry(listOf(byId), board, "999"))
     }
 

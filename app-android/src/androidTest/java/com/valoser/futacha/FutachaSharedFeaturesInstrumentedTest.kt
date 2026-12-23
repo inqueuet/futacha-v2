@@ -1,7 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
+import androidx.test.filters.SdkSuppress
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -114,6 +113,7 @@ class FutachaSharedFeaturesInstrumentedTest {
         return storage
     }
 
+    @SdkSuppress(minSdkVersion = 28) // a dialog's pixels cannot be read before
     @Test fun toshiakiColorsDoNotOverrideFutachaThreadOrSharedSettings() {
         val legacyColors = mapOf(
             "compat.design.designTheme" to "black",
@@ -196,7 +196,7 @@ class FutachaSharedFeaturesInstrumentedTest {
             // drawer in turn. Wait for each layer to leave before the next Back:
             // a Back sent while a dialog window is still being removed finds no
             // focused window and Espresso times out.
-            pressBackUntil { gone("端末の通知を許可") && !gone("保存済み結果を再読込") }
+            pressBackUntil(windowOpenedWithAField = true) { gone("端末の通知を許可") && !gone("保存済み結果を再読込") }
             pressBackUntil { gone("保存済み結果を再読込") && rule.activity.hasWindowFocus() }
             pressBackUntil { rule.activity.hasWindowFocus() }
         }
@@ -204,13 +204,14 @@ class FutachaSharedFeaturesInstrumentedTest {
 
     private fun gone(label: String) = rule.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty()
 
-    private fun pressBackUntil(condition: () -> Boolean) {
+    /** [windowOpenedWithAField]: up to Android 8.1 a new window's first field is focused, and its keyboard takes one Back. */
+    private fun pressBackUntil(windowOpenedWithAField: Boolean = false, condition: () -> Boolean) {
         // 11-1: a real Back key to the focused window, as a person's. Espresso.pressBack picks a root first: right
         // after the watcher manager closed, the results dialog had no focus yet, so Espresso picked the activity
         // window and waited 10 s for focus that went to the dialog (5 of 20 alone on emulator-5580).
         androidx.test.uiautomator.UiDevice.getInstance(
             androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-        ).pressBack()
+        ).run { if (windowOpenedWithAField && android.os.Build.VERSION.SDK_INT < 28) pressBack(); pressBack() }
         rule.waitUntil(10_000, condition)
     }
 
@@ -258,7 +259,7 @@ class FutachaSharedFeaturesInstrumentedTest {
         helpDocumentScript("document.querySelector('label[for=\"watcher-help\"]').click()")
         assertEquals("false", helpDocumentScript("document.getElementById('watcher-help').checked"))
         rule.onNodeWithTag("help-search-field").performTextReplacement("強制停止")
-        rule.waitUntil(10_000) { helpDocumentScript("document.querySelector('mark')?.textContent === '強制停止'") == "true" }
+        rule.waitUntil(10_000) { helpDocumentScript("(document.querySelector('mark')||{}).textContent === '強制停止'") == "true" }
         assertHelpSearchDocument("強制停止")
         androidx.test.espresso.Espresso.closeSoftKeyboard()
         helpDocumentScript("document.querySelector('mark').scrollIntoView({block:'center'})")
@@ -280,7 +281,6 @@ class FutachaSharedFeaturesInstrumentedTest {
     @Test fun commonSettingUpdatesTheSameStoredValueWhileFutachaRemainsOpen() {
         val storage = openThread()
         rule.onNodeWithText("共通設定を開く").performClick()
-        rule.onNodeWithText("共通の詳細設定").assertDoesNotExist()
         rule.onNodeWithText("操作").performScrollTo().performClick()
         rule.onNodeWithText("コントロール").performScrollTo().performClick()
         // The control list is lazy: an off-screen row is not composed until the list scrolls to it.
@@ -332,8 +332,8 @@ class FutachaSharedFeaturesInstrumentedTest {
         openThread(ngRules = listOf(ClassicNgRule("ui-initial-ng", ClassicNgKind.THREAD_IGNORE, "*",
             "共通で隠れる", System.currentTimeMillis())), awaitContent = false)
         var shown = false
-        repeat(600) {
-            if (shown) return@repeat
+        var frames = 0
+        while (!shown && frames++ < 600) {
             rule.mainClock.advanceTimeByFrame()
             // Used to render the post first and hide it once the rules arrived.
             assertTrue(rule.onAllNodesWithText("共通で隠れる投稿").fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty())

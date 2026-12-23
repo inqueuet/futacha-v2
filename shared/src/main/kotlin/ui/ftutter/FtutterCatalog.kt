@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.runtime.rememberUpdatedState
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
@@ -43,6 +48,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WebAsset
 import androidx.compose.material.icons.rounded.Block
@@ -233,9 +239,10 @@ internal class FtutterCatalogHolder {
     /**
      * Scrolls the grid that is shown ([sameHeight]: the even grid, else the staggered one) to [index]; the other only
      * gets a request. scrollToItem on the grid not shown waits for a first layout that never comes, so 上へ/下へ, TOP/
-     * BOTTOM and the return to the top after a pull from the bottom stopped there (audit2 S14-01).
+     * BOTTOM and the return to the top after a pull from the bottom stopped there (audit2 S14-01). A finger on the list
+     * keeps it where it is, and what comes after goes on.
      */
-    suspend fun scrollShownTo(sameHeight: Boolean, index: Int) {
+    suspend fun scrollShownTo(sameHeight: Boolean, index: Int) = com.valoser.futacha.shared.util.scrollUnlessHeld {
         if (sameHeight) {
             staggeredState.requestScrollToItem(index)
             gridState.scrollToItem(index)
@@ -254,6 +261,8 @@ internal class FtutterCatalogHolder {
     var matcherInputs: Pair<List<FtutterNgRule>, String>? = null
     var titleNg: FtutterCatalogTitleNg? = null
     var lastNgResult: Pair<String, FtutterCatalogNgResult>? = null
+    /** 画像NGで最後に消したスレ（板と並び → スレの番号）。開き直した時、消えていたスレが一度出てから消えないように使う。 */
+    var pictureHidden: Pair<String, Set<String>>? = null
     /** 履歴から作る、この板のスレの表（再監査M9：開き直すたびにメインで2万件から作っていた）。 */
     val historyIndexMemo = com.valoser.futacha.shared.ui.OffMainMemo<List<Any?>, Map<String, ThreadHistoryEntry>>()
     /**
@@ -288,6 +297,8 @@ internal enum class FtutterThumbAction(val label: String) {
     HIDE("スレッドを非表示"),
     PICKUP("ピックアップタイトルに追加"),
     NG_TITLE("NGタイトルに追加"),
+    /** 拡張「画像の長押しメニュー」がONの間の、カタログだけに出る。 */
+    NG_PICTURE("画像NGに登録"),
     DELETE_HISTORY("履歴から削除"),
     ADD_TAB("タブに追加")
 }
@@ -301,8 +312,8 @@ internal fun FtutterCatalogScreen(
     preferences: Map<String, String>,
     holder: FtutterCatalogHolder,
     savePreference: (String, String) -> Unit,
-    /** 保存されている値に変更を当てる（監査M2）。 */
-    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
+    /** 保存されている値に変更を当てる（監査M2）。書けたかどうかを答える：知らせは書けた後に出す。 */
+    editPreferenceAnswering: (String, com.valoser.futacha.shared.classic.StoredEdit, (FtutterStoredWrite) -> Unit) -> Unit,
     onBack: () -> Unit,
     onSwitchBoard: (BoardSummary) -> Unit,
     onOpenSettings: () -> Unit,
@@ -338,7 +349,9 @@ internal fun FtutterCatalogScreen(
     /** 拡張「過去ログ検索」がONの時の通信（OFFなら null で、ボタンを出さない）。 */
     archiveClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     openTabUrls: Set<String> = emptySet(),
-    serverSearchClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null
+    serverSearchClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
+    /** 拡張「画像の長押しメニュー」がONの時の、カタログの画像NG（OFFなら null）。 */
+    pictureNg: FtutterCatalogPictureNg? = null
 ) {
     var serverSearchOpen by remember(board.id) { mutableStateOf(false) }
     val canServerSearch = serverSearchClient != null && com.valoser.futacha.shared.network.serverPostSearchTitle(board.url) != null
@@ -385,6 +398,9 @@ internal fun FtutterCatalogScreen(
         }
     }
 
+    val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit = { key, transform -> editPreferenceAnswering(key, transform) {} }
+    val latestEditPreference by rememberUpdatedState(editPreference)
+    val latestOnNotice by rememberUpdatedState(onNotice)
     LaunchedEffect(key, holder.refreshTick, settings.maxThreadCount, ngRules, preferences[FtutterKeys.PICKUP_ORDER_MODES]) {
         val current = holder.load
         val tick = holder.refreshTick
@@ -403,7 +419,7 @@ internal fun FtutterCatalogScreen(
             }
             holder.load = FtutterCatalogLoad(key = key, tick = tick, items = items, fetchCount = settings.maxThreadCount, pickupInputs = pickupInputs,
                 viewedFirstId = if (holder.manualRefreshKey == key && preferences[com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.url)] == "ON")
-                    history.filter { it.boardId == board.id }.maxByOrNull { it.lastVisitedEpochMillis }?.threadId
+                    history.filter(com.valoser.futacha.shared.network.RowsOfBoard(board)::has).maxByOrNull { it.lastVisitedEpochMillis }?.threadId
                 else current?.takeIf { it.key == key }?.viewedFirstId)
             holder.manualRefreshKey = null
             if (refreshFromBottom) {
@@ -422,7 +438,7 @@ internal fun FtutterCatalogScreen(
                 val gone = com.valoser.futacha.shared.classic.ConfirmedGoneThreads.probe(
                     goneCandidates, FTUTTER_HIDDEN_PROBE_MAX, FTUTTER_HIDDEN_PROBE_TIMEOUT_MILLIS, key = { it }
                 ) { repository.probeThread(it) }
-                if (gone.keys.isNotEmpty()) editPreference(FtutterKeys.HIDDEN_THREADS) { stored -> ftutterPrunedHiddenValue(stored, gone) }
+                if (gone.keys.isNotEmpty()) latestEditPreference(FtutterKeys.HIDDEN_THREADS) { stored -> ftutterPrunedHiddenValue(stored, gone) }
             }
         } catch (cancelled: CancellationException) {
             holder.load = ftutterCatalogLoadAfterCancel(holder.load, started, retained)
@@ -434,7 +450,7 @@ internal fun FtutterCatalogScreen(
             // The inline error is only shown for an empty list. Notify refresh failures too,
             // just as the thread screen does, while keeping the catalog and scroll position.
             // may 1447424787：一覧が空の時は画面の真ん中に同じ文が出るので、知らせを重ねない。
-            if (ftutterCatalogFailureNeedsNotice(retained.items)) onNotice(message)
+            if (ftutterCatalogFailureNeedsNotice(retained.items)) latestOnNotice(message)
             holder.manualRefreshKey = null
             refreshFromBottom = false
         } finally {
@@ -472,18 +488,24 @@ internal fun FtutterCatalogScreen(
     val searchIndex = remember(items) { FtutterCatalogSearchIndex.of(items) }
     val hiddenSet = remember(hidden) { hidden.toSet() }
     val appliedQuery = com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery(query)
-    val computedNg = remember(searchIndex, appliedQuery, hiddenSet, matcher, order, pickupOrders, commonCatalogNgWords, needsTitleNg, titleNgNow) {
-        if (needsTitleNg && titleNgNow == null) null else ftutterApplyCommonCatalogNg(
+    val similarPictures by com.valoser.futacha.shared.ui.futaber.rememberCatalogPhashHiddenIds(items,
+        pictureNg?.source ?: com.valoser.futacha.shared.ui.futaber.CatalogPictureNgSource(board.url, emptyList(), 0, null, null),
+        repository, "FtutterCatalog", initial = holder.pictureHidden?.takeIf { it.first == key }?.second.orEmpty())
+    LaunchedEffect(similarPictures, key) { holder.pictureHidden = key to similarPictures }
+    val computedNg = remember(searchIndex, appliedQuery, hiddenSet, matcher, order, pickupOrders, commonCatalogNgWords, needsTitleNg, titleNgNow, pictureNg, similarPictures) {
+        if (needsTitleNg && titleNgNow == null) null else ftutterApplyPictureNg(ftutterApplyCommonCatalogNg(
             ftutterApplyCatalogNg(ftutterVisibleCatalog(searchIndex, appliedQuery, hiddenSet, Int.MAX_VALUE), matcher, order, pickupOrders, titleNgNow?.byTitle),
             commonCatalogNgWords,
             titleNgNow?.byTitle
-        )
+        ), pictureNg, similarPictures)
     }
     var lastNgResult by remember { mutableStateOf(holder.lastNgResult) }
     LaunchedEffect(computedNg) { computedNg?.let { result ->
         lastNgResult = key to result; holder.lastNgResult = key to result
         holder.ngReasons = result.ngRemoved.mapNotNull { item ->
-            titleNgNow?.byTitle?.get(item.title.orEmpty())?.reason?.let { item.threadUrl to it }
+            val reason = if (item.threadUrl in result.pictureRemoved) FTUTTER_PICTURE_NG_REASON
+                else titleNgNow?.byTitle?.get(item.title.orEmpty())?.reason
+            reason?.let { item.threadUrl to it }
         }.toMap()
     } }
     val ngResult = computedNg ?: lastNgResult?.takeIf { it.first == key }?.second
@@ -530,7 +552,7 @@ internal fun FtutterCatalogScreen(
             val kept = holder.keptScroll?.takeIf { it.first == key }
             when (ftutterKeptScrollStep(place.first == 0 && place.second == 0, kept != null, dragging, userGesture)) {
                 FtutterKeptScrollStep.RESTORE -> if (kept != null && count > kept.second) {
-                    if (settings.sameHeight) grid.scrollToItem(kept.second, kept.third) else staggered.scrollToItem(kept.second, kept.third)
+                    com.valoser.futacha.shared.util.scrollUnlessHeld { if (settings.sameHeight) grid.scrollToItem(kept.second, kept.third) else staggered.scrollToItem(kept.second, kept.third) }
                 }
                 FtutterKeptScrollStep.KEEP -> holder.keptScroll = Triple(key, place.first, place.second)
                 FtutterKeptScrollStep.FORGET -> holder.keptScroll = null
@@ -683,6 +705,7 @@ internal fun FtutterCatalogScreen(
     thumbMenu?.let { item ->
         FtutterThumbDialog(
             hasHistory = historyIndex[item.id] != null,
+            pictureNg = pictureNg?.canRegister(item),
             onDismiss = { thumbMenu = null },
             onAction = { action ->
                 thumbMenu = null
@@ -690,18 +713,20 @@ internal fun FtutterCatalogScreen(
                     FtutterThumbAction.HIDE -> {
                         // 保存値の上限に入らなければ、古い記録から消して知らせる（監査A9）。保存されている一覧に足す（監査M2）。
                         val url = ftutterCanonicalThreadUrl(item.threadUrl)
-                        editPreference(FtutterKeys.HIDDEN_THREADS) { stored ->
+                        var hidden: String? = null
+                        editPreferenceAnswering(FtutterKeys.HIDDEN_THREADS, { stored ->
                             val read = readFtutterHiddenThreads(stored)
                             val (next, dropped) = ftutterHiddenThreadsWith(read.items, url)
-                            onNotice(ftutterHiddenNotice(dropped))
+                            hidden = ftutterHiddenNotice(dropped)
                             com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(next))
-                        }
+                        }) { answer -> if (answer == FtutterStoredWrite.Written) hidden?.let(onNotice) }
                     }
                     // 原作：確認の後、タブを閉じて履歴から削除する。
                     FtutterThumbAction.DELETE_HISTORY -> if (historyIndex[item.id] != null) historyDeleteTarget = item
                     FtutterThumbAction.ADD_TAB -> { onAddTab(item); onNotice("タブに追加しました") }
                     FtutterThumbAction.DEL -> delTarget = item
                     FtutterThumbAction.PICKUP -> ngDraft = FtutterNgRule(item.title.orEmpty(), FtutterNgType.PICKUP.stored, ita = FtutterNgBoard(board.name, board.url))
+                    FtutterThumbAction.NG_PICTURE -> pictureNg?.onRegister?.invoke(item)
                     FtutterThumbAction.NG_TITLE -> ngDraft = FtutterNgRule(item.title.orEmpty(), FtutterNgType.TITLE.stored, ita = FtutterNgBoard(board.name, board.url))
                 }
             }
@@ -914,6 +939,7 @@ private fun FtutterCatalogMenu(
         DropdownMenuItem(
             text = { Text("プライバシー") },
             leadingIcon = { Checkbox(checked = privacy, onCheckedChange = null) },
+            modifier = Modifier.semantics { toggleableState = androidx.compose.ui.state.ToggleableState(privacy) },
             onClick = { open = false; onTogglePrivacy() }
         )
         DropdownMenuItem(
@@ -987,7 +1013,7 @@ private fun FtutterCatalogGrid(
                 modifier = Modifier.fillMaxSize().then(blur).ftutterPullRefresh(binding, settings.pullTop, settings.pullBottom, isRefreshing, onRefresh)
                     .testTag("ftutter-catalog-grid")
             ) {
-                items(items, key = { it.threadUrl }) { cell(it) }
+                uniqueItems(items, key = { it.threadUrl }) { cell(it) }
             }
             FtutterScrollbar(settings.scrollbar, holder.gridState)
         } else {
@@ -999,7 +1025,7 @@ private fun FtutterCatalogGrid(
                 modifier = Modifier.fillMaxSize().then(blur).ftutterPullRefresh(binding, settings.pullTop, settings.pullBottom, isRefreshing, onRefresh)
                     .testTag("ftutter-catalog-grid")
             ) {
-                items(items, key = { it.threadUrl }) { cell(it) }
+                uniqueItems(items, key = { it.threadUrl }) { cell(it) }
             }
             FtutterScrollbar(settings.scrollbar, holder.staggeredState)
         }
@@ -1192,13 +1218,23 @@ private fun FtutterCatalogZoom(item: CatalogItem, settings: FtutterCatalogSettin
 }
 
 @Composable
-internal fun FtutterThumbDialog(hasHistory: Boolean, onDismiss: () -> Unit, onAction: (FtutterThumbAction) -> Unit) {
+internal fun FtutterThumbDialog(
+    hasHistory: Boolean,
+    /** 「画像NGに登録」を押せるか。null は出さない。 */
+    pictureNg: Boolean?,
+    onDismiss: () -> Unit,
+    onAction: (FtutterThumbAction) -> Unit
+) {
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = onDismiss,
         text = {
-            Column(Modifier.testTag("ftutter-thumb-dialog")) {
-                FtutterThumbAction.entries.forEach { action ->
-                    val enabled = action != FtutterThumbAction.DELETE_HISTORY || hasHistory
+            Column(Modifier.verticalScroll(rememberScrollState()).testTag("ftutter-thumb-dialog")) {
+                FtutterThumbAction.entries.filter { it != FtutterThumbAction.NG_PICTURE || pictureNg != null }.forEach { action ->
+                    val enabled = when (action) {
+                        FtutterThumbAction.DELETE_HISTORY -> hasHistory
+                        FtutterThumbAction.NG_PICTURE -> pictureNg == true
+                        else -> true
+                    }
                     Row(
                         // L7：原作は1行が約56、字は17で、文字の色（灰色でない）。
                         Modifier.fillMaxWidth().clickable(enabled = enabled) { onAction(action) }.padding(vertical = 16.dp)
@@ -1211,6 +1247,7 @@ internal fun FtutterThumbDialog(hasHistory: Boolean, onDismiss: () -> Unit, onAc
                                 FtutterThumbAction.HIDE -> Icons.Rounded.VisibilityOff
                                 FtutterThumbAction.PICKUP -> Icons.Rounded.NotificationsActive
                                 FtutterThumbAction.NG_TITLE -> Icons.Rounded.Block
+                                FtutterThumbAction.NG_PICTURE -> Icons.Rounded.HideImage
                                 FtutterThumbAction.DELETE_HISTORY -> Icons.Rounded.Delete
                                 FtutterThumbAction.ADD_TAB -> Icons.Rounded.LibraryAdd
                             },
@@ -1288,7 +1325,7 @@ internal fun FtutterHiddenAndNgScreen(
                 HorizontalDivider(color = colors.outline)
             }
             if (hiddenOpen) {
-                items(hidden, key = { it }) { url ->
+                uniqueItems(hidden, key = { it }) { url ->
                     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp).testTag("ftutter-hidden-row"), verticalAlignment = Alignment.CenterVertically) {
                         Text(url, color = colors.text, fontSize = 13.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         TextButton(onClick = {

@@ -244,13 +244,12 @@ class FutachaAiCommandRouterTest {
         runBlocking {
             val harness = RouterHarness()
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.SaveThread,
                     parameters = mapOf("board" to "b", "thread" to "123")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -320,13 +319,12 @@ class FutachaAiCommandRouterTest {
         runBlocking {
             val harness = RouterHarness()
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.SaveThread,
                     parameters = mapOf("threadUrl" to "https://may.2chan.net/b/res/123.htm")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -424,10 +422,9 @@ class FutachaAiCommandRouterTest {
                 )
             )
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(FutachaAiAction.SaveCurrentThread),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(outcome)
@@ -763,13 +760,12 @@ class FutachaAiCommandRouterTest {
             val harness = RouterHarness(autoSavedThreadRepository = autoRepository)
             harness.stateStore.setHistory(harness.history)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.DeleteHistoryEntry,
                     parameters = mapOf("board" to "b", "thread" to "123")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -795,13 +791,12 @@ class FutachaAiCommandRouterTest {
             )
             harness.stateStore.setHistory(history)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.DeleteHistoryEntry,
                     parameters = mapOf("thread" to "999")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(outcome)
@@ -818,10 +813,9 @@ class FutachaAiCommandRouterTest {
             val harness = RouterHarness(autoSavedThreadRepository = autoRepository)
             harness.stateStore.setHistory(harness.history)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(FutachaAiAction.ClearHistory),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -836,29 +830,26 @@ class FutachaAiCommandRouterTest {
             val harness = RouterHarness()
             harness.stateStore.setBoards(harness.boards)
 
-            val invalid = executeFutachaAiCommand(
+            val invalid = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.AddBoard,
                     parameters = mapOf("name" to "invalid", "url" to "may.2chan.net/img")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
-            val duplicate = executeFutachaAiCommand(
+            val duplicate = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.AddBoard,
                     parameters = mapOf("name" to "dup", "url" to "https://may.2chan.net/b/")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
-            val valid = executeFutachaAiCommand(
+            val valid = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.AddBoard,
                     parameters = mapOf("name" to "新板", "url" to "https://may.2chan.net/img")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(invalid)
@@ -884,13 +875,12 @@ class FutachaAiCommandRouterTest {
                 )
             )
 
-            val duplicate = executeFutachaAiCommand(
+            val duplicate = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.AddBoard,
                     parameters = mapOf("name" to "dup", "url" to "https://may.2chan.net/img/")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(duplicate)
@@ -904,13 +894,12 @@ class FutachaAiCommandRouterTest {
             val harness = RouterHarness()
             harness.stateStore.setBoards(harness.boards)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.AddBoard,
                     parameters = mapOf("name" to "新板", "boardUrl" to "https://may.2chan.net/img/")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -924,13 +913,12 @@ class FutachaAiCommandRouterTest {
             val harness = RouterHarness()
             harness.stateStore.setBoards(harness.boards)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.AddBoard,
                     parameters = mapOf("label" to "新板", "link" to "https://may.2chan.net/img/")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -949,13 +937,12 @@ class FutachaAiCommandRouterTest {
             )
             harness.stateStore.setBoards(harness.boards)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.DeleteBoard,
                     parameters = mapOf("board" to "b")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -974,10 +961,9 @@ class FutachaAiCommandRouterTest {
             harness.stateStore.setBoards(harness.boards)
             storage.failBoardsUpdate = true
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(action = FutachaAiAction.DeleteBoard, parameters = mapOf("board" to "b")),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(outcome)
@@ -995,13 +981,12 @@ class FutachaAiCommandRouterTest {
             harness.stateStore.setBoards(harness.boards)
             storage.failBoardsUpdate = true
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.AddBoard,
                     parameters = mapOf("name" to "虹裏", "url" to "https://img.2chan.net/b/")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(outcome)
@@ -1015,13 +1000,12 @@ class FutachaAiCommandRouterTest {
             val harness = RouterHarness()
             harness.stateStore.setBoards(emptyList())
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.DeleteBoard,
                     parameters = mapOf("board" to "b")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(outcome)
@@ -1042,10 +1026,9 @@ class FutachaAiCommandRouterTest {
                 )
             )
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(FutachaAiAction.DeleteSavedThread),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -1060,13 +1043,12 @@ class FutachaAiCommandRouterTest {
             repository.addThreadToIndex(savedThread(threadId = "123", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(savedThreadRepository = repository)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.DeleteSavedThread,
                     parameters = mapOf("board" to "b", "postId" to "123")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -1082,13 +1064,12 @@ class FutachaAiCommandRouterTest {
             repository.addThreadToIndex(savedThread(threadId = "999", boardId = "img"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(savedThreadRepository = repository)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(
                     action = FutachaAiAction.DeleteSavedThread,
                     parameters = mapOf("thread" to "999")
                 ),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Failed>(outcome)
@@ -1104,10 +1085,9 @@ class FutachaAiCommandRouterTest {
             repository.addThreadToIndex(savedThread(threadId = "456", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
             val harness = RouterHarness(savedThreadRepository = repository)
 
-            val outcome = executeFutachaAiCommand(
+            val outcome = confirmAndExecuteFutachaAiCommand(
                 command = FutachaAiCommand(FutachaAiAction.ClearSavedThreads),
-                inputs = harness.inputs(),
-                confirmed = true
+                inputs = harness.inputs()
             )
 
             assertIs<FutachaAiCommandOutcome.Completed>(outcome)
@@ -1155,8 +1135,9 @@ class FutachaAiCommandRouterTest {
         val locked = harness.inputs().copy(isAppUnlocked = false)
         for (action in listOf(FutachaAiAction.ClearHistory, FutachaAiAction.OpenGallery,
             FutachaAiAction.StartThreadReadAloud, FutachaAiAction.DeleteBoard)) {
+            val command = FutachaAiCommand(action, source = "watchos")
             assertIs<FutachaAiCommandOutcome.Failed>(executeFutachaAiCommand(
-                FutachaAiCommand(action, source = "watchos"), locked, confirmed = true
+                command, locked, confirmedBy = com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest(command, "", "")
             ))
         }
         assertEquals(FutachaNavigationState(), harness.navigationState)
@@ -1239,7 +1220,16 @@ class FutachaAiCommandRouterTest {
 
     @Test
     fun openThreadUrlAcceptsOtherFutabaHostsAndRegisteredBoardHosts() = runBlocking<Unit> {
-        val futaba = RouterHarness()
+        // A thread of img's 二次元裏 is not filed under may's (another board) when img's is not in the list.
+        val notListed = RouterHarness()
+        assertEquals(
+            FutachaAiCommandOutcome.Failed(AI_THREAD_BOARD_NOT_REGISTERED_MESSAGE),
+            executeFutachaAiCommand(
+                FutachaAiCommand(FutachaAiAction.OpenThreadFromUrl, mapOf("url" to "https://IMG.2chan.net/b/res/123.htm"), source = "platform"),
+                notListed.inputs()
+            )
+        )
+        val futaba = RouterHarness(boards = listOf(board(), board(id = "img-b", url = "https://img.2chan.net/b/")))
         assertIs<FutachaAiCommandOutcome.Completed>(
             executeFutachaAiCommand(
                 FutachaAiCommand(
@@ -1251,6 +1241,7 @@ class FutachaAiCommandRouterTest {
             )
         )
         assertEquals("https://IMG.2chan.net/b/res/123.htm", futaba.navigationState.selectedThreadUrl)
+        assertEquals("img-b", futaba.navigationState.selectedBoardId)
 
         val custom = RouterHarness(boards = listOf(board(id = "x", url = "https://board.example/x/")))
         assertIs<FutachaAiCommandOutcome.Completed>(
@@ -1276,7 +1267,7 @@ class FutachaAiCommandRouterTest {
         assertTrue(harness.stateStore.isPrivacyFilterEnabled.first())
 
         assertIs<FutachaAiCommandOutcome.Completed>(
-            executeFutachaAiCommand(fromLink, harness.inputs(), confirmed = true)
+            confirmAndExecuteFutachaAiCommand(fromLink, harness.inputs())
         )
         assertFalse(harness.stateStore.isPrivacyFilterEnabled.first())
 
@@ -1293,6 +1284,97 @@ class FutachaAiCommandRouterTest {
                 harness.inputs()
             )
         )
+    }
+
+    // ---- a delete takes the thread the confirmation showed, never the one on screen in its place ----
+
+    @Test
+    fun aHistoryDeleteByUrlDeletesThatThreadAndNotTheOneOnScreen() {
+        runBlocking {
+            val history = listOf(
+                historyEntry(threadId = "11").copy(title = "old"),
+                historyEntry(threadId = "22").copy(title = "wanted")
+            )
+            val harness = RouterHarness(
+                history = history,
+                navigationState = FutachaNavigationState(selectedBoardId = "b", selectedThreadId = "11")
+            )
+            harness.stateStore.setHistory(history)
+            val command = FutachaAiCommand(
+                FutachaAiAction.DeleteHistoryEntry,
+                mapOf("threadUrl" to "https://may.2chan.net/b/res/22.htm")
+            )
+
+            val asked = assertIs<FutachaAiCommandOutcome.NeedsConfirmation>(executeFutachaAiCommand(command, harness.inputs()))
+            assertTrue(asked.request.message.contains("「22」") && asked.request.message.contains("「wanted」"), asked.request.message)
+            assertIs<FutachaAiCommandOutcome.Completed>(executeFutachaAiCommand(command, harness.inputs(), confirmedBy = asked.request))
+
+            assertEquals(listOf("11"), harness.stateStore.history.first().map { it.threadId })
+        }
+    }
+
+    @Test
+    fun aSavedThreadDeleteByUrlOrTitleDeletesThatThreadAndNotTheOneOnScreen() {
+        runBlocking {
+            for (parameters in listOf(
+                mapOf("threadUrl" to "https://may.2chan.net/b/res/22.htm"),
+                mapOf("title" to "title-22"),
+                mapOf("title" to "title-22", "thread" to "22", "board" to "二次元裏")
+            )) {
+                val repository = SavedThreadRepository(InMemoryFileSystem(), baseDirectory = "manual")
+                repository.addThreadToIndex(savedThread(threadId = "11", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+                repository.addThreadToIndex(savedThread(threadId = "22", boardId = "b"), startedAtMillis = Long.MAX_VALUE).getOrThrow()
+                val harness = RouterHarness(
+                    savedThreadRepository = repository,
+                    navigationState = FutachaNavigationState(selectedBoardId = "b", selectedThreadId = "11")
+                )
+                val command = FutachaAiCommand(FutachaAiAction.DeleteSavedThread, parameters)
+
+                val asked = assertIs<FutachaAiCommandOutcome.NeedsConfirmation>(executeFutachaAiCommand(command, harness.inputs()))
+                assertTrue(asked.request.message.contains("「22」"), "$parameters: ${asked.request.message}")
+                assertIs<FutachaAiCommandOutcome.Completed>(executeFutachaAiCommand(command, harness.inputs(), confirmedBy = asked.request))
+
+                assertEquals(listOf("11"), repository.getAllThreads().map { it.threadId }, "$parameters: the thread on screen stays")
+            }
+        }
+    }
+
+    @Test
+    fun aDeleteNamingAnUnknownBoardOrDisagreeingValuesIsRefusedBeforeTheQuestion() {
+        runBlocking {
+            val boards = listOf(board(id = "b"), board(id = "img", url = "https://may.2chan.net/img/"))
+            val history = listOf(historyEntry(threadId = "11", boardId = "img", boardUrl = "https://may.2chan.net/img/"))
+            val harness = RouterHarness(boards = boards, history = history)
+            harness.stateStore.setHistory(history)
+            for (parameters in listOf(
+                mapOf("board" to "存在しない板", "thread" to "11"),
+                mapOf("threadUrl" to "https://may.2chan.net/img/res/11.htm", "thread" to "12"),
+                mapOf("threadUrl" to "https://may.2chan.net/img/res/11.htm", "board" to "b")
+            )) {
+                val outcome = executeFutachaAiCommand(FutachaAiCommand(FutachaAiAction.DeleteHistoryEntry, parameters), harness.inputs())
+                assertIs<FutachaAiCommandOutcome.Failed>(outcome, "$parameters")
+            }
+            assertEquals(listOf("11"), harness.stateStore.history.first().map { it.threadId })
+        }
+    }
+
+    @Test
+    fun aConfirmedDeleteWhoseScreenMovedOnDeletesNothing() {
+        runBlocking {
+            val history = listOf(historyEntry(threadId = "11"), historyEntry(threadId = "22"))
+            val harness = RouterHarness(
+                history = history,
+                navigationState = FutachaNavigationState(selectedBoardId = "b", selectedThreadId = "11")
+            )
+            harness.stateStore.setHistory(history)
+            val command = FutachaAiCommand(FutachaAiAction.DeleteHistoryEntry)
+            val asked = assertIs<FutachaAiCommandOutcome.NeedsConfirmation>(executeFutachaAiCommand(command, harness.inputs()))
+            // The person opened 22 before saying OK to the question about 11.
+            harness.navigationState = FutachaNavigationState(selectedBoardId = "b", selectedThreadId = "22")
+
+            assertIs<FutachaAiCommandOutcome.Failed>(executeFutachaAiCommand(command, harness.inputs(), confirmedBy = asked.request))
+            assertEquals(listOf("11", "22"), harness.stateStore.history.first().map { it.threadId })
+        }
     }
 
     private class RouterHarness(
@@ -1330,7 +1412,7 @@ class FutachaAiCommandRouterTest {
                 boards = boards,
                 history = history,
                 navigationState = navigationState,
-                updateNavigationState = { navigationState = it },
+                updateNavigationState = { navigationState = it; FutachaAiMove.Made },
                 historyRefresher = null,
                 savedThreadRepository = savedThreadRepository,
                 autoSavedThreadRepository = autoSavedThreadRepository,
@@ -1387,4 +1469,17 @@ class FutachaAiCommandRouterTest {
             status = SaveStatus.COMPLETED
         )
     }
+}
+
+/**
+ * The command as the person runs it: asked first, then run with the confirmation they said OK to (a delete goes on only
+ * on the target that confirmation showed). A command that needs no confirmation runs at once.
+ */
+internal suspend fun confirmAndExecuteFutachaAiCommand(
+    command: FutachaAiCommand,
+    inputs: FutachaAiRouterInputs
+): FutachaAiCommandOutcome {
+    val asked = executeFutachaAiCommand(command, inputs)
+    val request = (asked as? FutachaAiCommandOutcome.NeedsConfirmation)?.request ?: return asked
+    return executeFutachaAiCommand(command, inputs, confirmedBy = request)
 }

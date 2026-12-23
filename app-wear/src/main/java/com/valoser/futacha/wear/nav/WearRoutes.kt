@@ -4,6 +4,8 @@ import android.net.Uri
 import com.valoser.futacha.shared.watch.WatchBoard
 import com.valoser.futacha.shared.watch.WatchSnapshot
 import com.valoser.futacha.shared.watch.WatchThreadSummary
+import com.valoser.futacha.wear.sync.newReplyKey
+import com.valoser.futacha.wear.sync.watchNewReplyKey
 
 /** The watch app's navigation routes (Phase 9, 9-2). Arguments are [Uri.encode]d: board URLs hold `/` and `?`. */
 internal object WearRoutes {
@@ -23,5 +25,9 @@ internal object WearRoutes {
 
 internal fun WatchSnapshot.findBoard(boardId: String?): WatchBoard? = boards.firstOrNull { it.id == boardId }
 
-internal fun WatchSnapshot.findThread(boardUrl: String?, threadId: String?): WatchThreadSummary? =
-    threads.firstOrNull { it.boardUrl == boardUrl && it.threadId == threadId }
+/** The thread a page was opened for, whichever form of its board's address the snapshot names it by now. */
+internal fun WatchSnapshot.findThread(boardUrl: String?, threadId: String?): WatchThreadSummary? {
+    if (boardUrl == null || threadId == null) return null
+    val key = watchNewReplyKey(boardUrl, threadId)
+    return threads.firstOrNull { it.newReplyKey() == key }
+}

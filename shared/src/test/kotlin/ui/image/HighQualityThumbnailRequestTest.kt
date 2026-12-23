@@ -35,9 +35,9 @@ import kotlin.test.assertTrue
 class HighQualityThumbnailRequestTest {
     private val originalUrl = "https://img.2chan.net/b/src/1790640387139.png"
 
-    private fun plan(allowNetwork: Boolean, animation: Boolean = false) = HighQualityThumbnailPlan(
+    private fun plan(animation: Boolean = false) = HighQualityThumbnailPlan(
         url = originalUrl,
-        allowNetwork = allowNetwork,
+        network = OriginalNetwork.ALWAYS,
         widthPx = 400,
         heightPx = 400,
         allowAnimation = animation
@@ -51,11 +51,11 @@ class HighQualityThumbnailRequestTest {
 
     @Test
     fun requestNeverEnlargesAndSkipsGuessedFallbacks() {
-        val cached = buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(allowNetwork = false))
+        val cached = buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(), useNetwork = false)
         assertEquals(CachePolicy.DISABLED, cached.networkCachePolicy)
         assertEquals(Precision.INEXACT, cached.precision)
         assertEquals(0, cached.futabaExtensionFallbackPolicy().maxAttempts)
-        val network = buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(allowNetwork = true))
+        val network = buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(), useNetwork = true)
         assertEquals(CachePolicy.ENABLED, network.networkCachePolicy)
     }
 
@@ -77,7 +77,7 @@ class HighQualityThumbnailRequestTest {
         }.build()
         try {
             // Nothing cached yet: the thumbnail stays and nothing is downloaded.
-            val miss = loader.execute(buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(allowNetwork = false)))
+            val miss = loader.execute(buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(), useNetwork = false))
             assertIs<ErrorResult>(miss)
             assertEquals(0, downloads.get())
 
@@ -89,7 +89,7 @@ class HighQualityThumbnailRequestTest {
             assertEquals(originalUrl, withTimeout(5000) { announced.await() })
 
             val hit = assertIs<SuccessResult>(
-                loader.execute(buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(allowNetwork = false)))
+                loader.execute(buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(), useNetwork = false))
             )
             assertEquals(1, downloads.get())
             assertTrue(hit.image.width in 1..400, "decoded ${hit.image.width}px for a 400px slot")
@@ -119,7 +119,7 @@ class HighQualityThumbnailRequestTest {
         }.build()
         try {
             val result = assertIs<SuccessResult>(
-                loader.execute(buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(allowNetwork = true)))
+                loader.execute(buildHighQualityThumbnailRequest(org.robolectric.RuntimeEnvironment.getApplication(), plan(), useNetwork = true))
             )
             // INEXACT keeps a 300px original at 300px for a 400px slot.
             assertEquals(300, result.image.width)

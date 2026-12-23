@@ -23,7 +23,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
-import com.valoser.futacha.shared.ui.board.catalog.CatalogHeadMetadataCacheKey
+import com.valoser.futacha.shared.ui.board.catalog.CatalogHeadAttempt
+import com.valoser.futacha.shared.ui.board.catalog.catalogHeadNow
+import com.valoser.futacha.shared.ui.board.catalog.isDue
 import com.valoser.futacha.shared.ui.board.catalog.buildCatalogFallbackDisplayTitle
 import com.valoser.futacha.shared.ui.board.catalog.buildCatalogHeadMetadataCacheKey
 
@@ -32,16 +34,17 @@ internal const val MIX_HEAD_BATCH_SIZE = 12
 internal const val MIX_HEAD_CONCURRENCY = 2
 
 /**
- * The rows of a MIX whose title is to be completed from the thread head: visible, not done for this cache key, and
+ * The rows of a MIX whose title is to be completed from the thread head: visible, not done for this cache key (nor failed a moment ago), and
  * wanted by the row's own board policy. At most [MIX_HEAD_BATCH_SIZE] over the whole MIX, not per board.
  */
 internal fun planMixHeadMetadata(
     entries: Map<String, MixEntry>,
     visibleKeys: List<String>,
-    doneKeys: Map<String, CatalogHeadMetadataCacheKey>,
+    attempts: Map<String, CatalogHeadAttempt>,
+    nowMillis: Long,
     policyOf: (String) -> CatalogTitleCompletionPolicy = ::resolveCatalogTitleCompletionPolicy
 ): List<MixEntry> = visibleKeys.asSequence().mapNotNull(entries::get).filter { e ->
-    doneKeys[e.key.asString()] != buildCatalogHeadMetadataCacheKey(e.board.url, e.item) &&
+    attempts[e.key.asString()].isDue(buildCatalogHeadMetadataCacheKey(e.board.url, e.item), nowMillis) &&
         shouldResolveCatalogThreadTitleFromHead(e.board.url, e.item.title, e.item.replyCount, policyOf(e.board.url))
 }.take(MIX_HEAD_BATCH_SIZE).toList()
 
@@ -54,8 +57,10 @@ internal fun planMixHeadMetadata(
 internal suspend fun completeMixHeadTitles(
     shown: androidx.compose.runtime.State<Boolean>,
     plan: () -> List<MixEntry>,
-    resolve: suspend (MixEntry) -> String,
-    keep: (List<Pair<MixEntry, String>>) -> Unit,
+    /** Null when the title could not be fetched. */
+    resolve: suspend (MixEntry) -> String?,
+    /** Keeps what came of each, also of those that failed: [plan] must not give them again at once. */
+    keep: (List<Pair<MixEntry, String?>>) -> Unit,
 ) {
     while (true) {
         shown.awaitShown()
@@ -88,14 +93,14 @@ internal fun rememberMixHeadMetadataTitles(
     visibleEntries: List<MixEntry> = entries
 ): Map<String, String> {
     val titles = remember(repository) { mutableStateMapOf<String, String>() }
-    val doneKeys = remember(repository) { mutableStateMapOf<String, CatalogHeadMetadataCacheKey>() }
+    val attempts = remember(repository) { mutableStateMapOf<String, CatalogHeadAttempt>() }
     val byKey = remember(entries) { entries.associateBy { it.key.asString() } }
     val active = remember(entries) { byKey.mapValues { (_, e) -> buildCatalogHeadMetadataCacheKey(e.board.url, e.item) } }
     val shown = com.valoser.futacha.shared.ui.rememberScreenShown()
     LaunchedEffect(active) {
         titles.keys.retainAll(active.keys)
-        doneKeys.keys.retainAll(active.keys)
-        doneKeys.filter { (k, v) -> active[k] != v }.keys.toList().forEach { titles.remove(it); doneKeys.remove(it) }
+        attempts.keys.retainAll(active.keys)
+        attempts.filter { (k, v) -> active[k] != v.key }.keys.toList().forEach { titles.remove(it); attempts.remove(it) }
     }
     LaunchedEffect(entries, visibleEntries, repository, displayStyle, gridState, listState, resolveHeadMetadata) {
         if (!resolveHeadMetadata) return@LaunchedEffect
@@ -108,22 +113,24 @@ internal fun rememberMixHeadMetadataTitles(
             if (scrolling) return@collectLatest
             completeMixHeadTitles(
                 shown = shown,
-                plan = { planMixHeadMetadata(byKey, visible, doneKeys) },
+                plan = { planMixHeadMetadata(byKey, visible, attempts, catalogHeadNow()) },
                 resolve = { e ->
                     val policy = resolveCatalogTitleCompletionPolicy(e.board.url)
-                    val fallback = buildCatalogFallbackDisplayTitle(e.item)
                     try {
                         withTimeoutOrNull(MIX_HEAD_TIMEOUT_MS) {
                             repository.resolveCatalogDisplayTitle(e.board.url, e.item, policy.allowFallbackHeadScan)
-                        }?.takeIf { it.isNotBlank() } ?: fallback
-                    } catch (error: CancellationException) { throw error } catch (_: Throwable) { fallback }
+                        }?.takeIf { it.isNotBlank() }
+                    } catch (error: CancellationException) { throw error } catch (_: Throwable) { null }
                 },
                 keep = { results ->
                     androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot {
                         results.forEach { (e, t) ->
                             val k = e.key.asString()
                             val ck = buildCatalogHeadMetadataCacheKey(e.board.url, e.item)
-                            if (active[k] == ck) { titles[k] = t; doneKeys[k] = ck }
+                            if (active[k] == ck) {
+                                titles[k] = t ?: buildCatalogFallbackDisplayTitle(e.item)
+                                attempts[k] = CatalogHeadAttempt.of(ck, found = t != null, nowMillis = catalogHeadNow())
+                            }
                         }
                     }
                 },

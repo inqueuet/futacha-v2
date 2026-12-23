@@ -2,6 +2,11 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.network.httpActionResultIsUnknown
+import com.valoser.futacha.shared.network.provesTheActionWasNotSent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.network.http.*
@@ -47,11 +52,53 @@ internal fun buildCompatFutapoUrl(threadUrl: String): String? {
     return "https://kako.futakuro.com/futa/$board/${match.groupValues[2]}/"
 }
 
-/** Registers a thread in つまんね。 and returns its board landing page. */
+/** The registrations under way, and the threads this process registered with the page it was told: by thread. */
+private val tsumanneUnderWay = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Result<String>?>>()
+private val tsumanneRegistered = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+private fun tsumanneKey(threadUrl: String): String = threadUrl.substringAfter("://").substringBefore('#').substringBefore('?').lowercase()
+
+/**
+ * Registers a thread in つまんね。 and returns its board landing page. A registration is not idempotent there, so a thread
+ * is registered by one call at a time, from whichever screen or mode: a second press waits for the first one's answer,
+ * and a thread this process registered is not sent again while the site's index does not list it yet. Once the sending
+ * began, leaving the screen does not cut it: its answer decides whether another press may send.
+ */
 internal suspend fun registerCompatTsumanne(
     client: FutachaHttp,
     threadUrl: String,
     title: String
+): Result<String> {
+    val key = tsumanneKey(threadUrl)
+    while (true) {
+        val mine = CompletableDeferred<Result<String>?>()
+        val other = tsumanneUnderWay.putIfAbsent(key, mine)
+        if (other != null) {
+            // Null: that one was given up before it sent anything, so this one takes its place.
+            other.await()?.let { return it }
+            continue
+        }
+        var answer: Result<String>? = null
+        try {
+            answer = tsumanneRegistered[key]?.let { Result.success(it) } ?: registerOnTsumanne(client, threadUrl, title, key)
+            return answer
+        } finally {
+            val _ = tsumanneUnderWay.remove(key, mine)
+            val _ = mine.complete(answer)
+        }
+    }
+}
+
+/** A registration that was sent, or may have been, whose answer is not known: never told as "could not register". */
+internal class TsumanneRegistrationUnknownException(cause: Throwable? = null) : com.valoser.futacha.shared.network.NetworkException(
+    "つまんね。への登録を送りましたが、結果を確認できませんでした。少し待ってから、つまんね。で登録されているか確認してください。", null, cause,
+)
+
+private suspend fun registerOnTsumanne(
+    client: FutachaHttp,
+    threadUrl: String,
+    title: String,
+    key: String
 ): Result<String> = runSuspendCatchingPreservingCancellation {
     val baseUrl = when {
         toshiakiMayBoardUrlRegex.containsMatchIn(threadUrl) ->
@@ -99,7 +146,8 @@ internal suspend fun registerCompatTsumanne(
         null -> error("つまんね。の応答を解釈できませんでした")
     }
 
-    val responseBody = client.execute(HttpRequestSpec(
+    withContext(NonCancellable) {
+    val responseBody = try { client.execute(HttpRequestSpec(
         HttpMethodName.POST,
         "${baseUrl}input.php",
         headers = listOf(HttpHeaders.Referrer to baseUrl),
@@ -109,15 +157,23 @@ internal suspend fun registerCompatTsumanne(
             "sbmt" to "追加",
         )),
     )) { response ->
-        check(response.isSuccess) { "スレ登録失敗（HTTP ${response.status}）" }
-        readBoundedHttpResponseText(
+        // A gateway's 5xx can come after the site took it: not known, like an answer that never came.
+        if (httpActionResultIsUnknown(response.status)) throw TsumanneRegistrationUnknownException()
+        if (!response.isSuccess) Result.failure(IllegalStateException("スレ登録失敗（HTTP ${response.status}）"))
+        else Result.success(readBoundedHttpResponseText(
             response, BodyStatuses.SuccessOnly,
             TOSHIAKI_EXTERNAL_ARCHIVE_RESPONSE_MAX_BYTES
-        )
-    }
+        ))
+    } } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // whatever ended it, the site may have it
+        // It never left: told as it is. Else the site may have it, and a second registration is a duplicate.
+        if (failure is TsumanneRegistrationUnknownException || provesTheActionWasNotSent(failure)) throw failure
+        throw TsumanneRegistrationUnknownException(failure)
+    }.getOrThrow()
     check(
         !responseBody.contains("<b>Warning</b>", ignoreCase = true) &&
             !responseBody.contains("Undefined array key", ignoreCase = true)
     ) { "つまんね。への登録に失敗しました" }
+    tsumanneRegistered[key] = baseUrl
+    }
     baseUrl
 }

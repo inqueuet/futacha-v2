@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha.testing.video
 
 import com.valoser.futacha.shared.media.analysis.AnalysisFrame
@@ -81,7 +80,7 @@ object VideoAnalysisContract {
         val gate = MediaFeatureGate().apply { update(enabled) }
         val original = fs.readBytes(path).getOrThrow()
         val source = fs.readByteStream(path) {
-            VideoEditSource.import(fs, root, "selected.mp4", it, gate, checkNotNull(gate.permit(MediaFeature.VIDEO_EDITOR)))
+            VideoEditSource.import(fs, root, "selected.mp4", it, gate, checkNotNull(gate.permit(MediaFeature.VIDEO_EDITOR)), null)
         }.getOrThrow()
         try {
             val info = source.useFile { inspectDeviceVideo(it) }

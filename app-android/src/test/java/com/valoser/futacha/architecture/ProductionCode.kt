@@ -22,3 +22,14 @@ object ProductionCode {
             otherSourceSets.flatMap { (module, set) -> Konsist.scopeFromProduction(moduleName = module, sourceSetName = set).files }
     }
 }
+
+/**
+ * What [of] finds in the code of each file name. Files of one name (13 pairs, as the phone's and the watch's
+ * `ThreadScreen.kt`) are read as one text: a map made file by file held only the last of them, and a rule read the
+ * watch's screen where it named the phone's.
+ */
+fun <T> List<KoFileDeclaration>.byName(of: (String) -> T): Map<String, T> =
+    groupBy { it.nameWithExtension }.mapValues { (_, same) -> of(same.joinToString("\n") { it.text }) }
+
+/** The counts of files, by name, those of one name added up. */
+fun List<Pair<String, Int>>.sumByName(): Map<String, Int> = groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }

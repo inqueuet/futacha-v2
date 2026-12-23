@@ -42,10 +42,10 @@ class TimedShowStateTest {
     @Test fun theSameTextShownAgainGetsItsFullTime() {
         compose.mainClock.autoAdvance = false
         val state = TimedShowState<String>()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             state.EndsAfter { 1_000 }
             BasicText(state.value.orEmpty())
-        }
+        }}
         show { state.value = "保存しました" }
         compose.mainClock.advanceTimeBy(800)
         show { state.value = "保存しました" }
@@ -60,10 +60,10 @@ class TimedShowStateTest {
         compose.mainClock.autoAdvance = false
         val state = TimedShowState<String>()
         var running by mutableStateOf(false)
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             state.EndsAfter(running = running) { 1_000 }
             BasicText(state.value.orEmpty())
-        }
+        }}
         show { state.value = "通知" }
         compose.mainClock.advanceTimeBy(2_000)
         compose.runOnIdle { assertEquals("通知", state.value) }

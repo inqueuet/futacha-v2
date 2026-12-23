@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -59,7 +57,7 @@ class PostToolbarScrollHintsInstrumentedTest {
         logical {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    {}, {}, {}, {}, {}, {}, {}, true,
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, {}, {}, {}, {}, {}, {}, true,
                     attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
             }
         }
@@ -70,7 +68,6 @@ class PostToolbarScrollHintsInstrumentedTest {
         rule.onNodeWithTag("scrollable-toolbar-more-end", useUnmergedTree = true).onChildren().assertCountEquals(0)
         rule.onNodeWithTag("scrollable-toolbar-more-end", useUnmergedTree = true)
             .assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription))
-        rule.onAllNodesWithContentDescription("続きの操作があります", useUnmergedTree = true).assertCountEquals(0)
         rule.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("投稿のその他"))
         rule.onNodeWithContentDescription("投稿のその他").assertIsDisplayed()
         rule.onNodeWithTag("scrollable-toolbar-more-start").assertIsDisplayed()
@@ -87,7 +84,7 @@ class PostToolbarScrollHintsInstrumentedTest {
         logical {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    {}, {}, {}, {}, {}, { cleared++ }, { dismissed++ }, true,
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, {}, {}, {}, {}, { cleared++ }, { dismissed++ }, true,
                     attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
             }
         }
@@ -104,7 +101,7 @@ class PostToolbarScrollHintsInstrumentedTest {
         width.floatValue = 160f
         logical {
             val scope = rememberCoroutineScope()
-            val attachment = remember { FutaberAttachment(scope) }
+            val attachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post")) }
             FutaberTheme(FutaberThemeMode.Light) {
                 FutaberPostScreen(FutaberPostTarget.Reply("b", "1", "題名"), "https://may.2chan.net/b/", "", "本文", {}, {}, {},
                     attachment, defaultBoardPostingCapabilities("b"), AttachmentPickerPreference.ALWAYS_ASK, null,

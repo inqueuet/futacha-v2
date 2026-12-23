@@ -67,7 +67,7 @@ class ImageZipSaveServiceJvmReaderTest {
             ),
             boardId = "b",
             threadId = "1",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
         client.close()
 

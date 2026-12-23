@@ -44,3 +44,7 @@ internal fun <T> Flow<T>.retryingStoredReads(
 
 /** 250 ms after the first failure, doubling to at most 4 s. */
 internal fun storedReadBackoffMillis(failing: Long): Long = (250L shl (failing - 1).coerceIn(0, 4).toInt()).coerceAtMost(4_000L)
+
+/** The wait before the history is read again: as the settings' at first, then 30 s (a store closed for this start stays so). */
+internal fun historyReadBackoffMillis(failing: Long): Long =
+    if (failing <= 10) storedReadBackoffMillis(failing) else 30_000L

@@ -49,7 +49,7 @@ class ContinueShortcutHistoryDeletionTest {
 
     private class Owner(val launcher: Launcher = Launcher()) {
         val retries = ArrayDeque<() -> Unit>()
-        val owner = ContinueShortcutOwner(launcher, later = { _, retry -> retries.addLast(retry) })
+        val owner = ContinueShortcutOwner(launcher, later = { _, retry -> retries.addLast(retry) }, titleHidden = { false })
         fun runRetries() { repeat(10) { (retries.removeFirstOrNull() ?: return)() } }
     }
 

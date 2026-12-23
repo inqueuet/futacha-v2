@@ -6,6 +6,12 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.clearFutachaImageCaches
 import androidx.compose.foundation.combinedClickable
@@ -50,7 +56,7 @@ import com.valoser.futacha.shared.util.fieldEdit
 @Composable
 internal fun ToshiakiSettingsPtmtDialogHost(
     cookieRepository: CookieRepository?,
-    launchSettingsSafelyFn: (androidx.compose.runtime.MutableState<Boolean>?, suspend () -> Unit) -> Unit,
+    saves: ToshiakiSettingsSaves,
     settingsDialogs: ToshiakiSettingsDialogState,
     settingsStorage: ToshiakiSettingsStorageState,
     path: String,
@@ -61,7 +67,7 @@ internal fun ToshiakiSettingsPtmtDialogHost(
     var ptmtMessage by settingsDialogs.ptmtMessageState
     var ptmtValue by settingsDialogs.ptmtValueState
     var transientNotice by settingsStorage.transientNoticeState
-    fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, block: suspend () -> Unit): Unit = launchSettingsSafelyFn(running, block)
+    fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = saves.launchSave(running, block)
     if (ptmtDialogOpen) {
         val repository = cookieRepository
         FutachaAppLockAwareWindow { AlertDialog(
@@ -69,7 +75,7 @@ internal fun ToshiakiSettingsPtmtDialogHost(
             onDismissRequest = { ptmtDialogOpen = false },
             title = { Text("ptmtクッキーの編集") },
             text = {
-                Column(
+                Column(Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TextField(
@@ -121,27 +127,14 @@ internal fun ToshiakiSettingsPtmtDialogHost(
                     modifier = Modifier.testTag("compat-ptmt-change"),
                     onClick = {
                         val error = validateCompatPtmtValue(ptmtValue, ptmtCheck)
+                        // The value checked is the value stored: text typed while the jar is read is not taken unchecked.
+                        val checkedValue = ptmtValue
                         if (error != null) {
                             ptmtMessage = error
                         } else {
                             launchSettingsSafely {
-                                val existing = repository?.listCookies()?.firstOrNull {
-                                    it.name == "ptmt" && it.domain.trimStart('.').endsWith("2chan.net")
-                                }
-                                val notice = toshiakiPtmtMutationNotice(existing?.value, ptmtValue)
-                                if (notice == "変更はありません") {
-                                    // No storage mutation is needed, but the reference still shows a toast.
-                                } else if (ptmtValue.isBlank()) {
-                                    if (existing != null) {
-                                        repository.deleteCookie(existing.domain, existing.path, existing.name)
-                                    }
-                                    ptmtConfigured = false
-                                } else {
-                                    repository?.let {
-                                        saveCompatPtmtCookie(it, ptmtValue, Clock.System.now().toEpochMilliseconds())
-                                    }
-                                    ptmtConfigured = true
-                                }
+                                val notice = changeCompatPtmt(repository, checkedValue, Clock.System.now().toEpochMilliseconds())
+                                ptmtConfigured = checkedValue.isNotBlank()
                                 transientNotice = notice
                                 ptmtDialogOpen = false
                             }
@@ -159,13 +152,11 @@ internal fun ToshiakiSettingsPtmtDialogHost(
                                 ptmtMessage = checkError
                             } else {
                                 launchSettingsSafely {
-                                    val existing = repository?.listCookies()?.firstOrNull {
-                                        it.name == "ptmt" && it.domain.trimStart('.').endsWith("2chan.net")
-                                    }
-                                    if (existing == null) {
+                                    val stored = ptmtCookies(repository)
+                                    if (stored.isEmpty()) {
                                         ptmtMessage = "既にありません"
                                     } else {
-                                        repository.deleteCookie(existing.domain, existing.path, existing.name)
+                                        stored.forEach { repository?.deleteCookie(it.domain, it.path, it.name) }
                                         ptmtConfigured = false
                                         ptmtDialogOpen = false
                                     }
@@ -188,8 +179,7 @@ internal fun ToshiakiSettingsEditDialogHost(
     settingsDialogs: ToshiakiSettingsDialogState,
     settingsStorage: ToshiakiSettingsStorageState,
     imageLoader: ImageLoader,
-    launchSettingsSafelyFn: (androidx.compose.runtime.MutableState<Boolean>?, suspend () -> Unit) -> Unit,
-    saveShownSettingFn: (Set<String>, ToshiakiShownSetting, androidx.compose.runtime.MutableState<Boolean>?, ((Throwable) -> Unit)?, suspend () -> Unit) -> Unit,
+    saves: ToshiakiSettingsSaves,
     path: String,
     removableCacheAvailable: Boolean,
     savedValuesRef: StateRef<Map<String, String>>,
@@ -202,15 +192,15 @@ internal fun ToshiakiSettingsEditDialogHost(
     var infoDialog by settingsDialogs.infoDialogState
     var savedValues by savedValuesRef
     var transientNotice by settingsStorage.transientNoticeState
-    fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, block: suspend () -> Unit): Unit = launchSettingsSafelyFn(running, block)
+    fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = saves.launchSave(running, block)
     /** Saves a setting the person changed; [shown] says how the screen shows it (see the settings screen). */
     fun saveShownSetting(
         keys: Set<String>,
         shown: ToshiakiShownSetting,
         running: androidx.compose.runtime.MutableState<Boolean>? = null,
         tellFailure: ((Throwable) -> Unit)? = null,
-        save: suspend () -> Unit,
-    ): Unit = saveShownSettingFn(keys, shown, running, tellFailure, save)
+        @com.valoser.futacha.shared.util.OutlivesTheScreen save: suspend () -> Unit,
+    ): Unit = saves.saveShown(keys, shown, running, tellFailure, save)
     editingEntry?.let { entry ->
         // The dialog occupies the same Compose slot for every preference.
         // Key its scroll state by the actual preference so opening a short
@@ -244,11 +234,12 @@ internal fun ToshiakiSettingsEditDialogHost(
                         .testTag("compat-setting-options")
                         .heightIn(min = 48.dp, max = 520.dp)
                 ) {
-                    items(options, key = { it }) { option ->
+                    uniqueItems(options, key = { it }) { option ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(if (cacheLocationEntry) 60.dp else 48.dp)
+                                .semantics { this.selected = option == selectedValue; role = androidx.compose.ui.semantics.Role.RadioButton }
                                 .combinedClickable(
                                     onClick = {
                                         if (option == "外部SDカード(利用不可)") {

@@ -19,7 +19,7 @@ class FtutterPreferenceWriterTest {
 
     /** 書き込みが全部終わるまで待つ。 */
     private fun SlowStore.writing(block: CoroutineScope.(FtutterPreferenceWriter) -> Unit) = runBlocking {
-        coroutineScope { block(FtutterPreferenceWriter(this, ::load, ::save) { _, e -> throw e }) }
+        coroutineScope { block(FtutterPreferenceWriter(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), ::load, ::save) { _, e -> throw e }) }
     }
 
     @Test
@@ -45,13 +45,39 @@ class FtutterPreferenceWriterTest {
         assertEquals("8", store.values[FtutterKeys.STATS_OPENED])
     }
 
+    /**
+     * Every write answers how it went: a failed store is Failed (and told through onFailure, which only logged before, so
+     * 「追加しました」 was shown for a change never stored), a null transform Unchanged, and a write Written.
+     */
+    @Test
+    fun everyWriteAnswersWhetherItWasWritten() = runBlocking<Unit> {
+        val failures = mutableListOf<String>()
+        val answers = mutableListOf<Pair<String, FtutterStoredWrite>>()
+        val values = mutableMapOf<String, String>()
+        coroutineScope {
+            val writer = FtutterPreferenceWriter(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), { values[it] }, { key, value ->
+                if (key == "broken") throw java.io.IOException("disk full") else values[key] = value
+            }) { key, _ -> failures += key }
+            writer.save("ok", "1") { answers += "save ok" to it }
+            writer.save("broken", "1") { answers += "save broken" to it }
+            writer.edit("ok", { answers += "edit ok" to it }) { com.valoser.futacha.shared.classic.StoredRewrite.replacing("2") }
+            writer.edit("ok", { answers += "edit nothing" to it }) { null }
+            writer.edit("broken", { answers += "edit broken" to it }) { com.valoser.futacha.shared.classic.StoredRewrite.replacing("2") }
+        }
+        assertEquals(listOf("save ok" to FtutterStoredWrite.Written, "save broken" to FtutterStoredWrite.Failed,
+            "edit ok" to FtutterStoredWrite.Written, "edit nothing" to FtutterStoredWrite.Unchanged,
+            "edit broken" to FtutterStoredWrite.Failed), answers)
+        assertEquals(listOf("broken", "broken"), failures)
+        assertEquals("2", values["ok"])
+    }
+
     /** 再監査M5：モードを切り替えて書き込み口のスコープが取り消されても、離れる時に頼んだ書き込みは最後まで行う。 */
     @Test
     fun aWriteAskedJustBeforeTheModeClosesStillLands() = runBlocking<Unit> {
         val store = SlowStore()
         store.values[FtutterKeys.STATS_OPENED] = "1"
         val host = kotlinx.coroutines.Job()
-        val writer = FtutterPreferenceWriter(CoroutineScope(host), store::load, store::save) { _, e -> throw e }
+        val writer = FtutterPreferenceWriter(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(host)), store::load, store::save) { _, e -> throw e }
         writer.save(FtutterKeys.READ_COUNTS, "read")
         writer.edit(FtutterKeys.STATS_OPENED) { com.valoser.futacha.shared.classic.StoredRewrite.replacing(ftutterIncrementedCount(it)) }
         host.cancel()
@@ -95,11 +121,11 @@ class FtutterPreferenceWriterTest {
         val store = SlowStore()
         val a = "https://may.2chan.net/b/res/1.htm"
         val b = "https://may.2chan.net/b/res/2.htm"
-        val writer = FtutterPreferenceWriter(CoroutineScope(coroutineContext), store::load, store::save) { _, e -> throw e }
+        val writer = FtutterPreferenceWriter(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(coroutineContext)), store::load, store::save) { _, e -> throw e }
         // A read count is being written when the import (planned before it) comes.
         writer.save(FtutterKeys.READ_COUNTS, encodeFtutterReadCounts(mapOf(b to 9)))
-        val planned = encodeFtutterReadCounts(mapOf(a to 3))
-        writer.editAllNow(mapOf(FtutterKeys.READ_COUNTS to { stored: String? -> com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(ftutterMergeImportedReadCounts(planned, stored, setOf(a)), "test") })) { values ->
+        val planned = mapOf(a to 3)
+        writer.editAllNow(mapOf(FtutterKeys.READ_COUNTS to { stored: String? -> com.valoser.futacha.shared.classic.StoredRewrite.fromDisposable(ftutterMergeImportedReadCounts(planned, stored, emptySet()), "test") })) { values ->
             values.forEach { (k, v) -> store.save(k, v) }
         }
         assertEquals(mapOf(a to 3, b to 9), parseFtutterReadCounts(store.values[FtutterKeys.READ_COUNTS]))
@@ -110,10 +136,18 @@ class FtutterPreferenceWriterTest {
     fun anImportedThreadReadFurtherKeepsTheLargerCount() {
         val a = "https://may.2chan.net/b/res/1.htm"
         val b = "https://may.2chan.net/b/res/2.htm"
-        val planned = encodeFtutterReadCounts(mapOf(a to 3, b to 8))
+        val planned = mapOf(a to 3, b to 8)
         val stored = encodeFtutterReadCounts(mapOf(a to 12, b to 5))
-        assertEquals(mapOf(a to 12, b to 8), parseFtutterReadCounts(ftutterMergeImportedReadCounts(planned, stored, setOf(a, b))))
+        assertEquals(mapOf(a to 12, b to 8), parseFtutterReadCounts(ftutterMergeImportedReadCounts(planned, stored, emptySet())))
         // Nothing stored: the plan's counts.
-        assertEquals(mapOf(a to 3, b to 8), parseFtutterReadCounts(ftutterMergeImportedReadCounts(planned, null, setOf(a, b))))
+        assertEquals(mapOf(a to 3, b to 8), parseFtutterReadCounts(ftutterMergeImportedReadCounts(planned, null, emptySet())))
+    }
+
+    /** The reading place was reset after the file was looked at: only a count of the file itself is written over that. */
+    @Test
+    fun aCountResetWhileTheImportWasConfirmedDoesNotComeBack() {
+        val a = "https://may.2chan.net/b/res/1.htm"
+        val b = "https://may.2chan.net/b/res/2.htm"
+        assertEquals(mapOf(b to 4), parseFtutterReadCounts(ftutterMergeImportedReadCounts(mapOf(b to 4), encodeFtutterReadCounts(emptyMap()), setOf(a, b))))
     }
 }

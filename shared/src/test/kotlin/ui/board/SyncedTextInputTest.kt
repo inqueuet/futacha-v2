@@ -29,10 +29,10 @@ class SyncedTextInputTest {
     private lateinit var input: SyncedTextInput
 
     private fun show(text: () -> String, onChange: (String) -> Unit) {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             input = rememberSyncedTextInput(text(), onChange)
             BasicTextField(state = input.state, inputTransformation = input.inputTransformation, modifier = Modifier.testTag("f"))
-        }
+        }}
     }
 
     private fun shown() = compose.runOnIdle { input.state.text.toString() }

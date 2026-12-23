@@ -59,8 +59,15 @@ object FutachaAiCommandBridge {
         enqueueBounded(command, maxAgeMillis = maxAgeMillis.coerceAtLeast(0L))
 
     private fun enqueueBounded(command: FutachaAiCommand, maxAgeMillis: Long?): Boolean {
+        val accepted = when (val parameters = acceptFutachaAiCommandParameters(command.parameters)) {
+            is FutachaAiParameters.Accepted -> parameters.parameters
+            is FutachaAiParameters.Refused -> {
+                Logger.w(TAG, "Refused an AI command whose parameters cannot be kept whole: action=${command.action.id}")
+                return false
+            }
+        }
         val boundedCommand = command.copy(
-            parameters = sanitizeFutachaAiCommandParameters(command.parameters),
+            parameters = accepted,
             source = command.source.filterNot { it == '\u0000' }.trim().cutText(64).ifBlank { "unknown" }
         )
         val result = commandChannel.trySend(
@@ -97,7 +104,7 @@ object FutachaAiCommandBridge {
         source: String
     ): Boolean {
         val action = FutachaAiAction.fromId(actionId) ?: return false
-        val parameters = sanitizeFutachaAiCommandParameters(
+        val given = acceptFutachaAiCommandParameters(
             mapOf(
                 "board" to board,
                 "thread" to thread,
@@ -111,6 +118,10 @@ object FutachaAiCommandBridge {
                 "password" to password
             )
         )
+        val parameters = when (given) {
+            is FutachaAiParameters.Accepted -> given.parameters
+            is FutachaAiParameters.Refused -> return false
+        }
         return enqueue(
             FutachaAiCommand(
                 action = action,
@@ -126,6 +137,8 @@ object FutachaAiCommandBridge {
     }
 
     fun supportedActionIds(): List<String> = FutachaAiAction.supportedActions.map { it.id }
+
+    internal fun pollForTest(): FutachaAiCommand? = commandChannel.tryReceive().getOrNull()?.command
 
     internal fun drainBufferedCommandsForTest() {
         while (commandChannel.tryReceive().isSuccess) {

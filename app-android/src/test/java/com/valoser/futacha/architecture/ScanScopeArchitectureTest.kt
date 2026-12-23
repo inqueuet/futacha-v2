@@ -63,6 +63,20 @@ class ScanScopeArchitectureTest {
         assertEquals("structural tests that read part of the production code without saying why", emptyList<String>(), narrow)
     }
 
+    private val losesASameName = Regex("""\.associate(?:By)?\s*\{\s*it\.nameWithExtension\b|nameWithExtension to [^\n]*(?:\n[^\n]*)?\.toMap\(\)""")
+
+    /** A map by file name keeps the last of two files of one name: the rule never read the other ([byName], [sumByName]). */
+    @Test fun noRuleLosesAFileToAnotherOfItsName() {
+        val lost = tests.filter { it.name != "ScanScopeArchitectureTest.kt" && losesASameName.containsMatchIn(it.readText()) }.map { it.name }
+        assertEquals("rules that keep one of two files of the same name", emptyList<String>(), lost)
+        assertTrue(losesASameName.containsMatchIn("ProductionCode.files.associate { it.nameWithExtension to it.text }"))
+        assertTrue(losesASameName.containsMatchIn("files.map { it.nameWithExtension to n(it.text) }\n    .filter { it.second > 0 }.toMap()"))
+        val read = ProductionCode.files.byName { it }
+        for (text in listOf("threadScreenReadAloudDependencies(", "package com.valoser.futacha.wear.screens")) {
+            assertTrue("both files of the name are read", text in read.getValue("ThreadScreen.kt"))
+        }
+    }
+
     @Test fun theRuleFindsTheEarlierTests() {
         assertTrue(tests.size > 20)
         val earlier = "Konsist.scopeFromProduction(moduleName = \"shared\", sourceSetName = \"main\").files +\n" +

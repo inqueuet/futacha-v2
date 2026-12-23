@@ -21,6 +21,7 @@ import com.valoser.futacha.shared.ui.toshiaki.applyCompatMailPreset
 import com.valoser.futacha.shared.ui.toshiaki.toshiakiPostMailPresets
 import androidx.activity.compose.BackHandler
 import com.valoser.futacha.shared.util.visibleFieldEdit
+import com.valoser.futacha.shared.util.cutText
 
 /** The sections of futaber's 書き込み設定 (`P/out-post/90-12`), then this app's own. */
 internal enum class FutaberPostSettingsSection { Writing, ImageQuality, Other, NameAndMail }
@@ -59,8 +60,9 @@ internal fun FutaberPostSettingsScreen(
     val colors = LocalFutaberColors.current
     var name by remember { mutableStateOf(settings.name) }
     var email by remember { mutableStateOf(settings.email) }
-    // The masked delete key: a refused paste keeps the saved key and is told under the field (MaskedInput).
-    val key = remember { com.valoser.futacha.shared.ui.MaskedInput(20, initial = deleteKey) }
+    // The masked delete key, no longer than the app keeps (a longer one looked taken and was not): a refused paste keeps
+    // the saved key and is told under the field (MaskedInput).
+    val key = remember { com.valoser.futacha.shared.ui.MaskedInput(com.valoser.futacha.shared.state.MAX_REMEMBERED_DELETE_KEY_LENGTH, initial = deleteKey) }
     var confirmBeforeSend by remember { mutableStateOf(settings.confirmBeforeSend) }
     var quality by remember { mutableStateOf(settings.imageQuality) }
     val nameIme = com.valoser.futacha.shared.ui.board.rememberStableTextInputState(name, {
@@ -137,7 +139,7 @@ internal fun FutaberPostSettingsScreen(
                                 val applied = applyCompatMailPreset(email, preset, true)
                                 TextButton(
                                     onClick = {
-                                        email = applied.futaberTakeChars(60)
+                                        email = applied.cutText(60)
                                         onSettingsChange(name, email, confirmBeforeSend)
                                     },
                                     modifier = Modifier.testTag("futaber-post-mail-preset-$preset")

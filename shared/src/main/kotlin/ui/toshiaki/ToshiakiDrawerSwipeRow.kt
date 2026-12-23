@@ -50,10 +50,46 @@ private enum class ToshiakiDrawerSwipePhase {
  * horizontal fling, translates/fades for 200 ms, then collapses the row for a
  * further 200 ms before mutating the drawer data.
  */
+/**
+ * Starts the removal of a row swiped away, and answers whether its item went: true once it is removed (the list drops the
+ * row), false when it was refused, failed or was cancelled before it answered (the row is put back). The visible row
+ * changes only when the removal took: a refused or failed one left the row collapsed to nothing, the item still there.
+ */
+/** Starts a drawer row's removal on work that outlives the drawer (the app gives lasting work; a test its own scope). */
+internal fun interface ToshiakiRemovalLaunch {
+    fun launch(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): kotlinx.coroutines.Job
+}
+
+internal fun interface ToshiakiRowRemoval {
+    fun start(): kotlinx.coroutines.Deferred<Boolean>
+
+    companion object {
+        /** A removal that cannot be refused (closing a tab, which only changes the screen's own state). */
+        fun done(remove: () -> Unit) = ToshiakiRowRemoval {
+            remove()
+            kotlinx.coroutines.CompletableDeferred(true)
+        }
+
+        /** A removal [launch] runs (the work outlives the drawer); false when its job ends without an answer. */
+        fun launched(launch: ToshiakiRemovalLaunch, @com.valoser.futacha.shared.util.OutlivesTheScreen remove: suspend () -> Boolean) =
+            ToshiakiRowRemoval {
+                val removed = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                launch.launch { removed.complete(remove()) }.invokeOnCompletion { removed.complete(false) }
+                removed
+            }
+
+        /** Nothing is removed (the row cannot be named): [tell] says so, and the row is put back. */
+        fun refused(tell: () -> Unit) = ToshiakiRowRemoval {
+            tell()
+            kotlinx.coroutines.CompletableDeferred(false)
+        }
+    }
+}
+
 @Composable
 internal fun ToshiakiDismissibleDrawerRow(
     itemKey: Any,
-    onDismissed: () -> Unit,
+    onDismissed: ToshiakiRowRemoval,
     enabled: Boolean = true,
     /**
      * The drawer's parent owns a leftward drag while it is open.  The reference app
@@ -131,7 +167,13 @@ internal fun ToshiakiDismissibleDrawerRow(
                 animationSpec = tween(TOSHIAKI_DRAWER_SWIPE_ANIMATION_MILLIS)
             ) { collapseFraction = value }
             // The reference app calls the database mutation only after both animations.
-            latestOnDismissed()
+            if (latestOnDismissed.start().await()) return@launch
+            // Not removed: the row comes back (the list still has its item).
+            Animatable(collapseFraction).animateTo(1f, tween(TOSHIAKI_DRAWER_SWIPE_ANIMATION_MILLIS)) { collapseFraction = value }
+            translationX = 0f
+            rawDistancePx = 0f
+            swipeAlpha = 1f
+            phase = ToshiakiDrawerSwipePhase.IDLE
         }
     }
     // A gesture outlives a composition: it calls the newest animateDismiss, not the one of its first composition.

@@ -73,7 +73,7 @@ class HistorySelectionLoadTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             storage.holding = true
-            block(ToshiakiHistoryTools(mutableStateOf(HistoryViewSettings()), scope, state), storage)
+            block(ToshiakiHistoryTools(mutableStateOf(HistoryViewSettings()), scope, com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope), state), storage)
         } finally { scope.cancel(); state.close() }
     }
 
@@ -118,16 +118,16 @@ class HistorySelectionLoadTest {
         runBlocking { state.setHistory(listOf(entry("1"))) }
         var enabled by mutableStateOf(true)
         var tools: ToshiakiHistoryTools? = null
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val shown = rememberCompatHistoryTools(
                 stateStore = state,
                 preferences = mapOf(TOSHIAKI_HISTORY_TOOLS_STORAGE_KEY to if (enabled) "ON" else "OFF"),
-                fileSystem = null, sourceRepositories = emptyList(), importedHistoryRepository = null,
+                fileSystem = null, sources = com.valoser.futacha.shared.ui.HistoryArchiveSources.of(null, null, null), importedHistoryRepository = null,
                 historyRefresher = null, appVersion = "1", onMessage = {}
             )
             if (shown != null) tools = shown
             BasicText(if (shown == null) "off" else "on")
-        }
+        }}
         compose.waitForIdle()
         // Only the selection's read is held (the drawer's history subscription reads the same storage).
         compose.runOnIdle { storage.holdNextRead(); checkNotNull(tools).openExportSelection() }

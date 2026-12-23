@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.foundation.rememberScrollState
+import com.valoser.futacha.shared.ui.ChoiceKind
+import com.valoser.futacha.shared.ui.choice
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -161,7 +164,7 @@ internal fun FtutterChoiceSetting(
             onDismissRequest = { open = false },
             // M75：原作の選ぶダイアログは題が無い。
             text = {
-                Column(Modifier.testTag("ftutter-choice-dialog")) {
+                Column(Modifier.verticalScroll(rememberScrollState()).testTag("ftutter-choice-dialog")) {
                     (dialogOptions ?: options).forEach { (value, text) ->
                         Row(
                             Modifier.fillMaxWidth().clickable { open = false; save(key, value.toString()) }.testTag("ftutter-option-$value")
@@ -179,6 +182,9 @@ internal fun FtutterChoiceSetting(
     }
 }
 
+/** A setting's decimal as it was chosen: rounded to two places. Cut, 19.9 was shown as 19.89 (its Double lies just under). */
+internal fun ftutterDecimalText(value: Double): String = (kotlin.math.round(value * 100) / 100.0).toString()
+
 /** 数値の行（原作 SliderDialog：最小・最大・刻み・リセット値）。 */
 @Composable
 internal fun FtutterSliderSetting(
@@ -194,7 +200,7 @@ internal fun FtutterSliderSetting(
     var pending by remember { mutableStateOf<Pair<Double, String>?>(null) }
     var pendingReset by remember { mutableStateOf(false) }
     val current = preferences[key]?.trim()?.toDoubleOrNull()?.takeIf { it in min..max } ?: default
-    fun show(v: Double) = if (integer) v.toLong().toString() else ((v * 100).toLong() / 100.0).toString()
+    fun show(v: Double) = if (integer) v.toLong().toString() else ftutterDecimalText(v)
     Column {
         Column(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("ftutter-setting-$key")) {
             Text(label, color = colors.text, fontSize = 15.sp)
@@ -214,7 +220,7 @@ internal fun FtutterSliderSetting(
             text = {
                 if (!full) Slider(value = value.toFloat(), onValueChange = { value = it.toDouble() }, valueRange = min.toFloat()..max.toFloat(),
                     modifier = Modifier.testTag("ftutter-slider-$key"))
-                else Column {
+                else Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(show(ftutterSliderSnap(value, min, max, step)), fontSize = 20.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
                     Slider(value = value.toFloat(), onValueChange = { value = it.toDouble() }, valueRange = min.toFloat()..max.toFloat(), steps = steps,
                         modifier = Modifier.testTag("ftutter-slider-$key"))
@@ -323,7 +329,11 @@ internal fun FtutterMainColorSetting(current: Long, save: (String, String) -> Un
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { open = false },
             title = { Text("メインカラー選択") },
-            text = { FtutterMainColorCircles(current, size = 56) { open = false; save(FtutterKeys.MAIN_COLOR, it.toString()) } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    FtutterMainColorCircles(current, size = 56) { open = false; save(FtutterKeys.MAIN_COLOR, it.toString()) }
+                }
+            },
             confirmButton = {}
         ) }
     }
@@ -355,17 +365,18 @@ private fun Modifier.androidxSemanticsSelected(selected: Boolean): Modifier =
 
 /**
  * M76：原作の「画像の透過度」は1行で、押すとスライダー1本（5つをまとめて動かす）と「個別設定」の開閉、
- * 「キャンセル」「OK」のダイアログ。保存する値は今までどおり5つ。
+ * 「キャンセル」「OK」のダイアログ。保存する値は今までどおり5つで、1回でまとめて書く（1つずつ書くと、
+ * 途中の失敗で一部だけ変わった）。
  */
 @Composable
-internal fun FtutterPrivacySetting(preferences: Map<String, String>, save: (String, String) -> Unit) {
+internal fun FtutterPrivacySetting(preferences: Map<String, String>, saveTogether: (Map<String, String>) -> Unit) {
     val colors = LocalFtutterColors.current
     var open by remember { mutableStateOf(false) }
     val keys = FTUTTER_PRIVACY_ROWS.map { it.second }
     fun value(key: String) = preferences[key]?.trim()?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 } ?: 0.8
     Column(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp).testTag("ftutter-setting-privacy")) {
         Text("画像の透過度", color = colors.text, fontSize = 15.sp)
-        Text(((value(keys.first()) * 100).toLong() / 100.0).toString(), color = colors.text, fontSize = 13.sp)
+        Text(ftutterDecimalText(value(keys.first())), color = colors.text, fontSize = 13.sp)
     }
     HorizontalDivider(color = colors.outline)
     if (open) {
@@ -376,7 +387,7 @@ internal fun FtutterPrivacySetting(preferences: Map<String, String>, save: (Stri
             onDismissRequest = { open = false },
             title = { Text("画像の透過度") },
             text = {
-                Column(Modifier.verticalScrollCompat()) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Slider(value = all, onValueChange = { v -> all = v; values.indices.forEach { values[it] = v } }, valueRange = 0f..1f, steps = 19,
                         modifier = Modifier.testTag("ftutter-privacy-all"))
                     HorizontalDivider()
@@ -398,7 +409,7 @@ internal fun FtutterPrivacySetting(preferences: Map<String, String>, save: (Stri
             confirmButton = {
                 TextButton(onClick = {
                     open = false
-                    keys.forEachIndexed { i, key -> save(key, ftutterSliderSnap(values[i].toDouble(), 0.0, 1.0, 0.05).toString()) }
+                    saveTogether(keys.withIndex().associate { (i, key) -> key to ftutterSliderSnap(values[i].toDouble(), 0.0, 1.0, 0.05).toString() })
                 }, modifier = Modifier.testTag("ftutter-privacy-ok")) { Text("OK") }
             },
             dismissButton = { TextButton(onClick = { open = false }) { Text("キャンセル") } }
@@ -412,10 +423,6 @@ internal val FTUTTER_PRIVACY_ROWS: List<Pair<String, String>> get() = listOf(
     "スレッド" to FtutterKeys.PRIVACY_THREAD, "スレッド（拡大時）" to FtutterKeys.PRIVACY_THREAD_ZOOM,
     "タブ、ドロワー、他" to FtutterKeys.PRIVACY_TAB_DRAWER
 )
-
-@Composable
-private fun Modifier.verticalScrollCompat(): Modifier =
-    this.then(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
 
 /** 複数を選ぶ行（ピックアップを行う並び順）。 */
 @Composable
@@ -432,9 +439,10 @@ internal fun FtutterMultiChoiceSetting(label: String, tag: String, options: List
             onDismissRequest = { open = false },
             title = { Text(label) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     options.forEachIndexed { i, text ->
-                        Row(Modifier.fillMaxWidth().clickable { chosen = if (i in chosen) chosen - i else chosen + i }, verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().choice(selected = i in chosen, enabled = true, kind = ChoiceKind.ON_OFF) { chosen = if (i in chosen) chosen - i else chosen + i },
+                            verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = i in chosen, onCheckedChange = null)
                             Text(text)
                         }

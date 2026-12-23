@@ -14,8 +14,7 @@ class FutachaThreadPhashProgressiveSourceTest {
 
     @Test
     fun theThreadUsesTheProgressiveHashCollection() {
-        assertTrue("collectCompatImagePhashHiddenPostNos(" in projection)
-        assertTrue("{ value = it }" in projection)
-        assertTrue("value = toshiakiImagePhashHiddenPostNos(" !in projection)
+        assertTrue("judgeCompatPictures(" in projection)
+        assertTrue("{ hiding.pictures = it }" in projection)
     }
 }

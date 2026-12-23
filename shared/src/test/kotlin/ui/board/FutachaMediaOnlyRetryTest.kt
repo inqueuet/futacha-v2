@@ -40,7 +40,7 @@ class FutachaMediaOnlyRetryTest {
         val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
         client(healed, requested).use { client ->
             val first = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.FOLDER, page, "b", "may", "test",
-                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null))
+                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null), whenZipWritten = {})
             assertEquals(listOf("https://example.invalid/src/2.jpg"), first.failedUrls)
             assertTrue("成功3件 / 失敗1件" in first.message, first.message)
             assertTrue("保存できなかったメディア:\n・2.jpg" in first.message, first.message)
@@ -49,7 +49,7 @@ class FutachaMediaOnlyRetryTest {
             requested.clear()
             val retry = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.FOLDER, page, "b", "may", "test",
                 SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null),
-                onlyUrls = first.failedUrls, retryAttempt = 1)
+                onlyUrls = first.failedUrls, retryAttempt = 1, whenZipWritten = {})
             assertEquals(listOf("/src/2.jpg"), requested.toList())
             assertEquals(emptyList(), retry.failedUrls)
             assertTrue("成功1件 / 失敗0件" in retry.message, retry.message)
@@ -65,13 +65,13 @@ class FutachaMediaOnlyRetryTest {
         val requested = java.util.Collections.synchronizedList(mutableListOf<String>())
         client(healed, requested).use { client ->
             val first = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.ZIP, page, "b", "may", "test",
-                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null))
+                SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null), whenZipWritten = {})
             assertEquals(listOf("https://example.invalid/src/2.jpg"), first.failedUrls)
             assertTrue("保存できなかったメディア:\n・2.jpg" in first.message, first.message)
             healed.set(true)
             val retry = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.ZIP, page, "b", "may", "test",
                 SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null),
-                onlyUrls = first.failedUrls, retryAttempt = 1)
+                onlyUrls = first.failedUrls, retryAttempt = 1, whenZipWritten = {})
             assertTrue("b_1_retry1_media.zip を保存しました 成功1件 / 失敗0件" in retry.message, retry.message)
             assertTrue(fs.exists("manual/b_1_media.zip"))
             assertTrue(fs.exists("manual/b_1_retry1_media.zip"))

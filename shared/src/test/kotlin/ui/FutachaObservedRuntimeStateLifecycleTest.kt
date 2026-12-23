@@ -62,7 +62,7 @@ class FutachaObservedRuntimeStateLifecycleTest {
         val owner = Owner()
         compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
         var state: FutachaObservedRuntimeState? = null
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 state = rememberFutachaObservedRuntimeState(
                     stateStore = store, boardList = emptyList(), history = emptyList(), versionChecker = null,
@@ -70,7 +70,7 @@ class FutachaObservedRuntimeStateLifecycleTest {
                     initialThemeMode = ThemeMode.System, initialThemePalette = ThemePalette.FutabaClassic,
                 )
             }
-        }
+        }}
         val before = runBlocking { store.stored() }
         compose.waitUntil(5_000) { state?.shown() == before }
 

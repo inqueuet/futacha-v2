@@ -97,7 +97,8 @@ class ReadabilityArchitectureTest {
             id.findAll(undated).count { it.value !in notIds } + wordId.findAll(undated).count()
         }
 
-        fun blankCommentsAndStrings(text: String): String = scan(text).code
+        /** The shared blanking, which keeps a string's template code (KotlinTextBlankingTest). */
+        fun blankCommentsAndStrings(text: String): String = AttachmentSanitizationArchitectureTest.blankCommentsAndStrings(text)
 
         class Scanned(val code: String, val comments: List<String>)
 

@@ -173,6 +173,7 @@ internal fun buildFutachaScreenPreferencesCallbacks(
         onAppLockPasswordChanged = inputs.preferenceMutations.onAppLockPasswordChanged,
         onAppLockCleared = inputs.preferenceMutations.onAppLockCleared,
         onManualSaveDirectoryChanged = inputs.preferenceMutations.onManualSaveDirectoryChanged,
+        onSaveFolderPicked = inputs.preferenceMutations.onSaveFolderPicked,
         onAttachmentPickerPreferenceChanged = inputs.preferenceMutations.onAttachmentPickerPreferenceChanged,
         onSaveDirectorySelectionChanged = inputs.preferenceMutations.onSaveDirectorySelectionChanged,
         onThreadGalleryTapActionChanged = inputs.preferenceMutations.onThreadGalleryTapActionChanged,
@@ -212,6 +213,7 @@ internal fun buildFutachaScreenHistoryCallbacks(
 }
 
 internal fun buildFutachaScreenBindingsBundle(
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     coroutineScope: CoroutineScope,
     inputs: FutachaScreenBindingsInputs
 ): FutachaScreenBindingsBundle {
@@ -222,7 +224,7 @@ internal fun buildFutachaScreenBindingsBundle(
         onUnregisteredBoard = inputs.onUnregisteredBoard
     )
     val boardScreenCallbacks = buildFutachaBoardScreenCallbacks(
-        coroutineScope = coroutineScope,
+        coroutineScope = lastingWork,
         inputs = FutachaBoardScreenCallbackInputs(
             currentNavigationState = inputs.currentNavigationState,
             setNavigationState = inputs.setNavigationState,
@@ -270,12 +272,13 @@ internal fun rememberFutachaScreenBindingsBundle(
     coroutineScope: CoroutineScope,
     inputs: FutachaScreenBindingsInputs
 ): FutachaScreenBindingsBundle {
-    val fresh = buildFutachaScreenBindingsBundle(coroutineScope, inputs)
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val fresh = buildFutachaScreenBindingsBundle(compositionLastingWork, coroutineScope, inputs)
     val latest = rememberUpdatedState(fresh)
     val navigationCallbacks = remember(coroutineScope) {
         FutachaNavigationCallbacks(
             onHistoryEntrySelected = { arg0 -> latest.value.navigationCallbacks.onHistoryEntrySelected(arg0) },
-            onSavedThreadSelected = { arg0 -> latest.value.navigationCallbacks.onSavedThreadSelected(arg0) },
+            onSavedThreadSelected = { arg0, arg1 -> latest.value.navigationCallbacks.onSavedThreadSelected(arg0, arg1) },
             onCatalogThreadSelected = { arg0, arg1, arg2, arg3, arg4 -> latest.value.navigationCallbacks.onCatalogThreadSelected(arg0, arg1, arg2, arg3, arg4) },
             onSavedThreadsDismissed = { latest.value.navigationCallbacks.onSavedThreadsDismissed() },
             onBoardSelectionCleared = { latest.value.navigationCallbacks.onBoardSelectionCleared() },
@@ -304,6 +307,7 @@ internal fun rememberFutachaScreenBindingsBundle(
             onAppLockPasswordChanged = { arg0 -> latest.value.screenPreferencesCallbacks.onAppLockPasswordChanged(arg0) },
             onAppLockCleared = { latest.value.screenPreferencesCallbacks.onAppLockCleared() },
             onManualSaveDirectoryChanged = { arg0 -> latest.value.screenPreferencesCallbacks.onManualSaveDirectoryChanged(arg0) },
+            onSaveFolderPicked = { arg0 -> latest.value.screenPreferencesCallbacks.onSaveFolderPicked(arg0) },
             onAttachmentPickerPreferenceChanged = { arg0 -> latest.value.screenPreferencesCallbacks.onAttachmentPickerPreferenceChanged(arg0) },
             onSaveDirectorySelectionChanged = { arg0 -> latest.value.screenPreferencesCallbacks.onSaveDirectorySelectionChanged(arg0) },
             onThreadGalleryTapActionChanged = { arg0 -> latest.value.screenPreferencesCallbacks.onThreadGalleryTapActionChanged(arg0) },
@@ -319,8 +323,12 @@ internal fun rememberFutachaScreenBindingsBundle(
             onOpenSaveDirectoryPicker = if (fresh.screenPreferencesCallbacks.onOpenSaveDirectoryPicker == null) null else ({ latest.value.screenPreferencesCallbacks.onOpenSaveDirectoryPicker?.invoke() }),
             onFileManagerSelected = if (fresh.screenPreferencesCallbacks.onFileManagerSelected == null) null else ({ arg0, arg1 -> latest.value.screenPreferencesCallbacks.onFileManagerSelected?.invoke(arg0, arg1) }),
             onClearPreferredFileManager = if (fresh.screenPreferencesCallbacks.onClearPreferredFileManager == null) null else ({ latest.value.screenPreferencesCallbacks.onClearPreferredFileManager?.invoke() }),
-            onThreadMenuEntriesChanged = { arg0 -> latest.value.screenPreferencesCallbacks.onThreadMenuEntriesChanged(arg0) },
-            onCatalogNavEntriesChanged = { arg0 -> latest.value.screenPreferencesCallbacks.onCatalogNavEntriesChanged(arg0) }
+            onThreadMenuEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written ->
+                latest.value.screenPreferencesCallbacks.onThreadMenuEntriesChanged.write(entries, written)
+            },
+            onCatalogNavEntriesChanged = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written ->
+                latest.value.screenPreferencesCallbacks.onCatalogNavEntriesChanged.write(entries, written)
+            }
         )
     }
     val screenHistoryCallbacks = remember(coroutineScope) {

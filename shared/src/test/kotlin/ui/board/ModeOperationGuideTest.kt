@@ -11,10 +11,12 @@ class ModeOperationGuideTest {
     @Test fun theDelAndNgStepNamesTheSwitchOfEachMode() {
         val futaber = reportNg(ExperienceProfile.FUTABER)
         assertTrue("「delの確認でこのレスをNGにも登録」" in futaber, futaber)
-        assertTrue("「このスレッドのこのレスをNGにも登録」" in futaber, futaber)
+        assertTrue("「delを送信してこのレスをNGにも登録」" in futaber, futaber)
+        assertTrue("「このアプリ」" in futaber, futaber)
         val ftutter = reportNg(ExperienceProfile.FTUTTER)
         assertTrue("「delとこのレスのNGをまとめる」" in ftutter, ftutter)
         assertTrue("「このスレッドのこのレスをNGにも登録」" in ftutter, ftutter)
+        assertTrue("「その他の機能」" in ftutter && "「このアプリ」" !in ftutter, ftutter)
         for (profile in listOf(ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT)) {
             assertTrue("「このレスをNGにも登録」" in reportNg(profile), reportNg(profile))
         }

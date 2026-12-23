@@ -23,7 +23,18 @@ internal data class BoardManagementOverlayState(
     val boardToDelete: BoardSummary? = null,
     val isGlobalSettingsVisible: Boolean = false,
     val isCookieManagementVisible: Boolean = false
-)
+) {
+    companion object {
+        /** The open dialog across the process ending; 「削除しますか？」 is asked again by the person, not by itself. */
+        val Saver: com.valoser.futacha.shared.util.BoundedSaver<BoardManagementOverlayState> = com.valoser.futacha.shared.util.boundedListSaver(
+            save = { state -> listOf(state.isAddDialogVisible, state.isGlobalSettingsVisible, state.isCookieManagementVisible) },
+            restore = { saved ->
+                fun open(at: Int) = saved.getOrNull(at) as? Boolean ?: false
+                BoardManagementOverlayState(isAddDialogVisible = open(0), isGlobalSettingsVisible = open(1), isCookieManagementVisible = open(2))
+            },
+        )
+    }
+}
 
 private fun BoardManagementOverlayState.withAddDialogVisible(isVisible: Boolean): BoardManagementOverlayState {
     return copy(isAddDialogVisible = isVisible)
@@ -101,7 +112,7 @@ internal fun rememberBoardManagementMutableStateBundle(): BoardManagementMutable
         isMenuExpanded = remember { mutableStateOf(false) },
         isDeleteMode = rememberSaveable { mutableStateOf(false) },
         isReorderMode = rememberSaveable { mutableStateOf(false) },
-        overlayState = remember { mutableStateOf(BoardManagementOverlayState()) },
+        overlayState = rememberSaveable(stateSaver = BoardManagementOverlayState.Saver) { mutableStateOf(BoardManagementOverlayState()) },
         isHistoryRefreshing = remember { mutableStateOf(false) }
     )
 }

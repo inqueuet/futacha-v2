@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.inTurn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
@@ -53,6 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.classic.futaber.futaberNgScopeKey
 import com.valoser.futacha.shared.classic.futaber.futaberCanonicalBoardUrl
+import com.valoser.futacha.shared.util.cutText
 
 /*
  * ふたばー風 機能そろえ B7a（カタログ系）。どれも拡張機能のスイッチ（既定OFF）の後ろにあり、オフなら画面・操作は元のまま。
@@ -209,7 +211,7 @@ internal fun futaberCarryProjection(previous: FutaberProjectedCatalog, items: Li
 internal fun futaberWatchBadgeLabel(words: List<String>): String {
     val first = words.firstOrNull()?.trim().orEmpty()
     if (first.isEmpty()) return ""
-    val head = futaberSafeTake(first, FUTABER_WATCH_BADGE_MAX_CHARS)
+    val head = first.cutText(FUTABER_WATCH_BADGE_MAX_CHARS)
     return if (words.size > 1) "$head +${words.size - 1}" else head
 }
 
@@ -358,6 +360,7 @@ internal fun rememberFutaberCatalogExtras(
     notify: (String) -> Unit
 ): FutaberCatalogExtras {
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val cacheSearch = remember { mutableStateOf(false) }
     val needsWatch = display.extCatalogModes || display.extCatalogWatchHighlight
     val watch = remember(needsWatch, preferences, ngRules, board) {
@@ -367,6 +370,8 @@ internal fun rememberFutaberCatalogExtras(
     val scopeKey = board?.let(::futaberNgScopeKey)
     val needsPreference = display.extReplyPriority && scopeKey != null && store != null
     var preference by remember(scopeKey) { mutableStateOf<ClassicCatalogPreference?>(null) }
+    // What the store holds: a change that could not be saved goes back to it.
+    var storedPreference by remember(scopeKey) { mutableStateOf<ClassicCatalogPreference?>(null) }
     // Audit 97: a failed read is not the defaults (a toggle would save default sort/layout over the stored row).
     // Nothing is saved until a read succeeds; tapping the action reads again.
     var loadFailed by remember(scopeKey) { mutableStateOf(false) }
@@ -375,6 +380,7 @@ internal fun rememberFutaberCatalogExtras(
         if (!needsPreference || preference != null) return@LaunchedEffect
         try {
             preference = store.loadCatalogPreference(scopeKey)
+            storedPreference = preference
             loadFailed = false
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -394,19 +400,22 @@ internal fun rememberFutaberCatalogExtras(
         ready = !needsPreference || loaded != null || loadFailed
     )
     val savePreference: (ClassicCatalogPreference) -> Unit = { next ->
-        val previous = preference
         preference = next
-        if (store != null) scope.launch {
+        if (store != null) lastingWork.launch {
             try {
                 // The setting belongs to the board in the shared store, which learns of this mode's boards here.
-                store.importModernBoards(boards)
-                store.saveCatalogPreference(next)
+                futaberPreferenceWrites.inTurn {
+                    store.importModernBoards(boards)
+                    store.saveCatalogPreference(next)
+                }
+                storedPreference = next
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 Logger.e(FUTABER_CATALOG_MODES_TAG, "Failed to save the catalog preference", error)
                 // Audit 98: the screen goes back to what is stored (unless a newer change was made meanwhile).
-                if (preference === next) preference = previous
+                // What the store last took, not what was shown before: two failures in a row left the first one shown.
+                if (preference === next) preference = storedPreference
                 notify(FUTABER_STORE_FAILURE_NOTICE)
             }
         }
@@ -474,7 +483,7 @@ internal fun FutaberCatalogExtrasHost(
         LaunchedEffect(Unit) { extras.cacheSearchState.value = false }
         return
     }
-    val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val colors = LocalFutaberColors.current
     val palette = remember(colors) { futaberMediaPalette(colors) }
     val history by shared.store.history.collectAsStateWithLifecycle(emptyList())
@@ -489,9 +498,9 @@ internal fun FutaberCatalogExtrasHost(
                 localHistory = history,
                 initialSearchHistory = normalizeCompatCacheSearchHistory(preferences[TOSHIAKI_CACHE_SEARCH_HISTORY_KEY].orEmpty()),
                 onSearchHistoryChanged = { values ->
-                    scope.launch {
+                    lastingWork.launch {
                         try {
-                            shared.store.savePreference(TOSHIAKI_CACHE_SEARCH_HISTORY_KEY, values.joinToString("\n"))
+                            futaberPreferenceWrites.inTurn { shared.store.savePreference(TOSHIAKI_CACHE_SEARCH_HISTORY_KEY, values.joinToString("\n")) }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Throwable) {

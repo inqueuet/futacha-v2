@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
+import com.valoser.futacha.shared.network.BoardsOfRows
 import com.valoser.futacha.shared.network.NetworkException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,8 +42,7 @@ class HistoryRefreshSupportTest {
 
         val key = buildHistoryBoardKey(
             entry = entry,
-            boardById = mapOf(board.id to board),
-            boardByBaseUrl = mapOf(normalizeHistoryBoardKey(board.url)!! to board)
+            boards = BoardsOfRows(listOf(board))
         )
 
         assertEquals("manual-id", key)
@@ -70,19 +70,10 @@ class HistoryRefreshSupportTest {
 
         val key = buildHistoryBoardKey(
             entry = entry,
-            boardById = mapOf(board.id to board),
-            boardByBaseUrl = mapOf(normalizeHistoryBoardKey(board.url)!! to board)
+            boards = BoardsOfRows(listOf(board))
         )
 
         assertEquals("b", key)
-    }
-
-    @Test
-    fun normalizeHistoryBoardKey_normalizesCaseAndTrailingSlash() {
-        assertEquals(
-            "https://may.2chan.net/b",
-            normalizeHistoryBoardKey("HTTPS://MAY.2CHAN.NET/b/")
-        )
     }
 
     @Test
@@ -105,11 +96,7 @@ class HistoryRefreshSupportTest {
             replyCount = 3
         )
 
-        val resolved = resolveHistoryBoardForEntry(
-            entry = entry,
-            boardById = emptyMap(),
-            boardByBaseUrl = mapOf(normalizeHistoryBoardKey(board.url)!! to board)
-        )
+        val resolved = BoardsOfRows(listOf(board)).of(entry)
 
         assertNotNull(resolved)
         assertEquals(board.id, resolved.id)

@@ -69,6 +69,10 @@ internal data class MosaicRegion(
         return next
     }
     internal val hasCachedEmptyMasks: Boolean get() = emptyMasks != null
+    /**
+     * The region with [mask] at [timeUs], with no check of the limit: edits record masks through the document
+     * ([MosaicDocument.paintRegionMask], [MosaicDocument.resetRegionMask]), which checks it first.
+     */
     fun withMask(timeUs: Long, mask: MosaicMask?): MosaicRegion {
         val found = masks.binarySearchBy(timeUs) { it.timeUs }
         val frame = MosaicMaskKeyframe(timeUs, mask)
@@ -108,6 +112,26 @@ internal data class MosaicRegion(
 }
 
 internal data class MosaicDocument(val regions: List<MosaicRegion> = emptyList(), val review: MosaicReview? = null) {
+    /**
+     * The id of a new region: the smallest number (from 1) no region holds. Chosen from the regions themselves, so a
+     * document brought back after the process ended (VideoEditSession) never gets an id it holds already; a counter kept
+     * beside it started at 1 again and the next region failed the ids' check below.
+     */
+    private fun freeRegionId(): String {
+        val taken = regions.mapTo(HashSet()) { it.id }
+        return generateSequence(1) { it + 1 }.map(Int::toString).first { it !in taken }
+    }
+
+    /**
+     * This document with one more region over the whole video, and its id; null when it is full. The limit is asked here,
+     * of the document it is added to: the button's look is of the frame drawn before, and two presses came before the next.
+     */
+    fun withNewRegion(endUs: Long): Pair<MosaicDocument, String>? {
+        if (regions.size >= MAX_REGIONS) return null
+        val id = freeRegionId()
+        return copy(regions = regions + MosaicRegion(id, endUs = endUs), review = review?.copy(confirmed = false)) to id
+    }
+
     init {
         require(regions.size <= MAX_REGIONS && regions.distinctBy { it.id }.size == regions.size)
         require(regions.sumOf { it.trajectory?.size?.toLong() ?: 0L } <= MosaicTrajectory.MAX_SAMPLES) { "追尾データの合計上限です。短い区間で追尾してください。" }
@@ -124,13 +148,40 @@ internal data class MosaicDocument(val regions: List<MosaicRegion> = emptyList()
         return copy(review = current.copy(confirmed = true))
     }
     fun update(id: String, change: (MosaicRegion) -> MosaicRegion) = copy(regions = regions.map { if (it.id == id) it.carryEmptyMasksTo(change(it)) else it }, review = review?.copy(confirmed = false))
-    /** One brush step on the region's mask at [timeUs]; unchanged when the region is absent or inactive there. */
+    /**
+     * One brush step on the region's mask at [timeUs]; unchanged ([MosaicMaskEdit.Done] with this document) when the
+     * region is absent or inactive there. [MosaicMaskEdit.Full] when the step would record a frame past the limit.
+     */
     fun paintRegionMask(id: String, timeUs: Long, imageWidth: Int, imageHeight: Int,
-        fromX: Float, fromY: Float, toX: Float, toY: Float, brush: Float, erase: Boolean): MosaicDocument {
-        val region = regions.firstOrNull { it.id == id }?.takeIf { it.activeAt(timeUs) } ?: return this
+        fromX: Float, fromY: Float, toX: Float, toY: Float, brush: Float, erase: Boolean): MosaicMaskEdit {
+        val region = regions.firstOrNull { it.id == id }?.takeIf { it.activeAt(timeUs) } ?: return MosaicMaskEdit.Done(this)
         val old = region.maskAt(timeUs) ?: if (erase) MosaicMask.FULL else MosaicMask.EMPTY
         val mask = old.paintWithin(region.boundsAt(timeUs), imageWidth, imageHeight, fromX, fromY, toX, toY, brush, erase)
-        return update(id) { it.withMask(timeUs, mask) }
+        return withRegionMask(region, timeUs, mask)
+    }
+
+    /**
+     * The region's mask at [timeUs] back to the whole box. A frame that already shows the whole box needs no record and
+     * is left as it is; one that carries an earlier contour gets a record, refused ([MosaicMaskEdit.Full]) past the limit.
+     */
+    fun resetRegionMask(id: String, timeUs: Long): MosaicMaskEdit {
+        val region = regions.firstOrNull { it.id == id } ?: return MosaicMaskEdit.Done(this)
+        if (region.maskAt(timeUs) == null) return MosaicMaskEdit.Done(this)
+        return withRegionMask(region, timeUs, null)
+    }
+
+    /**
+     * The one way an edit records a mask: a frame already recorded is replaced (no new sample), a new one only while the
+     * region and the whole document stay within [MosaicMask.MAX_SAMPLES]. Both counts are checked before anything is
+     * made: past either, the document is left as it was (the history keeps its last entry) and the edit says so. A
+     * record past the limit failed the models' checks with an exception nothing above caught.
+     */
+    private fun withRegionMask(region: MosaicRegion, timeUs: Long, mask: MosaicMask?): MosaicMaskEdit {
+        val replaces = region.masks.binarySearchBy(timeUs) { it.timeUs } >= 0
+        if (!replaces && (region.masks.size >= MosaicMask.MAX_SAMPLES || regions.sumOf { it.masks.size } >= MosaicMask.MAX_SAMPLES)) {
+            return MosaicMaskEdit.Full(this, MOSAIC_MASKS_FULL_MESSAGE)
+        }
+        return MosaicMaskEdit.Done(update(region.id) { it.withMask(timeUs, mask) })
     }
     /** One drag step of the region's box at [timeUs]; unchanged when the region is absent or inactive there. */
     fun moveRegionBounds(id: String, timeUs: Long, dx: Float, dy: Float): MosaicDocument {
@@ -141,6 +192,16 @@ internal data class MosaicDocument(val regions: List<MosaicRegion> = emptyList()
     companion object { const val MAX_REGIONS = 16 }
 }
 
+/** What a change of a mask came to. Either way [document] is what to show: the changed one, or the one before. */
+internal sealed interface MosaicMaskEdit {
+    val document: MosaicDocument
+    data class Done(override val document: MosaicDocument) : MosaicMaskEdit
+    /** The change would record a frame past the limit: [document] is the one before, unchanged. */
+    data class Full(override val document: MosaicDocument, val message: String) : MosaicMaskEdit
+}
+
+internal const val MOSAIC_MASKS_FULL_MESSAGE = "輪郭を記録できるコマの上限です。記録済みのコマを直すか、枠全体に戻してから続けてください"
+
 /** One history entry per gesture; slider/drag previews must not consume all undo slots. */
 internal class MosaicHistory(initial: MosaicDocument = MosaicDocument()) {
     var current = initial; private set
@@ -148,6 +209,9 @@ internal class MosaicHistory(initial: MosaicDocument = MosaicDocument()) {
     private val redo = ArrayDeque<MosaicDocument>()
     val canUndo get() = undo.isNotEmpty()
     val canRedo get() = redo.isNotEmpty()
+
+    /** Counts undo and redo: a drag begun before one of them changes nothing after it. */
+    var turns = 0; private set
     fun commit(value: MosaicDocument) {
         if (current == value) return
         undo.addLast(current); if (undo.size > 50) undo.removeFirst()
@@ -155,8 +219,8 @@ internal class MosaicHistory(initial: MosaicDocument = MosaicDocument()) {
         // A few long analyses must not multiply native-sized trajectories across fifty undo entries.
         trimUndoToRetainedBudget()
     }
-    fun undo(): MosaicDocument { if (canUndo) { redo.addLast(current); current = undo.removeLast() }; return current }
-    fun redo(): MosaicDocument { if (canRedo) { undo.addLast(current); current = redo.removeLast() }; return current }
+    fun undo(): MosaicDocument { turns++; if (canUndo) { redo.addLast(current); current = undo.removeLast() }; return current }
+    fun redo(): MosaicDocument { turns++; if (canRedo) { undo.addLast(current); current = redo.removeLast() }; return current }
 
     /**
      * Keeps the newest undo entries whose data, beyond what [current] already holds, fits the

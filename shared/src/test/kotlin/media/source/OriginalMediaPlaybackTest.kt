@@ -188,8 +188,11 @@ class OriginalMediaPlaybackTest {
 
     @Test fun lingeringPlaybackDownloadIsCancelledWhenNobodyReturns(): Unit = runBlocking {
         using(lingerMillis = 100) { store, transfer ->
-            store.acquireForPlayback(request).close()
+            // Closed only once the download runs: on a busy machine the short linger ended before it had begun, and what
+            // the test then waited for never came.
+            val player = store.acquireForPlayback(request)
             transfer.prefixReady.await()
+            player.close()
             transfer.stopped.await()
             assertFailsWith<IOException> { store.acquire(request.copy(allowNetwork = false)) }
             transfer.finish.complete(Unit)
@@ -261,8 +264,8 @@ class OriginalMediaPlaybackTest {
             store.acquireForPlayback(request).use { player ->
                 transfer.prefixReady.await()
                 store.clear()
-                assertFailsWith<CancellationException> { player.complete() }
-                assertFailsWith<CancellationException> { player.readAt(6, 1) }
+                assertFailsWith<OriginalMediaInvalidated> { player.complete() }
+                assertFailsWith<OriginalMediaInvalidated> { player.readAt(6, 1) }
             }
             assertFailsWith<IOException> { store.acquire(request.copy(allowNetwork = false)) }
         }

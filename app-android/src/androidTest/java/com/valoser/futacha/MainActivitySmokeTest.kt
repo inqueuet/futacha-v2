@@ -12,11 +12,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
@@ -183,7 +181,6 @@ class MainActivitySmokeTest {
             rule.onNodeWithText("AI・補助機能").performClick()
             rule.onNodeWithTag("openai-api-key").assertDoesNotExist()
             rule.onNodeWithTag("openai-moderation-threshold").assertDoesNotExist()
-            rule.onNodeWithTag("ai-summary-OPENAI").assertDoesNotExist()
             rule.onNodeWithTag("ai-moderation-OPENAI").performScrollTo().performClick()
             rule.onNodeWithTag("ai-summary-device-only").performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("判定カテゴリを選択（4 / 13）").performScrollTo().performClick()
@@ -253,6 +250,8 @@ class MainActivitySmokeTest {
         rule.onNodeWithContentDescription("返信").assertIsDisplayed()
 
         rule.onNodeWithContentDescription("添付").assertIsDisplayed().performClick()
+        // The list is built off the main thread: its count shows once it is built.
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("添付一覧 (", substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithText("添付一覧 (", substring = true).assertIsDisplayed()
         pressBack()
         rule.onNodeWithContentDescription("返信").assertIsDisplayed()

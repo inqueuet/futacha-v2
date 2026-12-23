@@ -105,7 +105,7 @@ abstract class AutoSaveMediaEvictionCases {
     @Test
     fun aThreadInTheHistoryLosesOnlyItsMediaAndKeepsItsText() = runBlocking {
         val files = InMemoryFileSystem()
-        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")))
+        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")), everyEntryRead = true)
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         repository.autoSaveTotalByteLimit = 250L
         val old = thread("1", savedAt = 100L)
@@ -140,7 +140,7 @@ abstract class AutoSaveMediaEvictionCases {
     @Test
     fun aRemovalThatOutlastsTheWaitContinuesInTheBackground() = runBlocking {
         val files = InMemoryFileSystem()
-        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")))
+        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")), everyEntryRead = true)
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         repository.autoSaveTotalByteLimit = 250L
         repository.replacedStorageCleanupWaitMillis = 20L
@@ -172,7 +172,7 @@ abstract class AutoSaveMediaEvictionCases {
     @Test
     fun mediaLeftByARemovalTheProcessDidNotFinishAreRemovedByTheNextProcess() = runBlocking {
         val files = InMemoryFileSystem()
-        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")))
+        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")), everyEntryRead = true)
         val first = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         first.autoSaveTotalByteLimit = 250L
         val old = thread("1", savedAt = 100L)
@@ -199,7 +199,7 @@ abstract class AutoSaveMediaEvictionCases {
     @Test
     fun aThreadNotInTheHistoryIsRemovedWholeAsBefore() = runBlocking {
         val files = InMemoryFileSystem()
-        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("2")))
+        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("2")), everyEntryRead = true)
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         repository.autoSaveTotalByteLimit = 250L
         val old = thread("1", savedAt = 100L)
@@ -216,7 +216,7 @@ abstract class AutoSaveMediaEvictionCases {
     @Test
     fun anOldRowWithoutAMediaSizeIsRemovedWholeEvenInTheHistory() = runBlocking {
         val files = InMemoryFileSystem()
-        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")))
+        AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("1")), everyEntryRead = true)
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         repository.autoSaveTotalByteLimit = 250L
         val old = thread("1", savedAt = 100L, mediaSize = null)
@@ -269,6 +269,24 @@ class AutoSaveMediaEvictionTest : AutoSaveMediaEvictionCases() {
         val eviction = selectAutoSaveEviction(threads, maxTotalBytes = 5L, isProtected = { false }, isInHistory = { true })
         assertEquals(emptySet(), eviction.removed)
         assertEquals(setOf("2"), eviction.mediaOnly.map { it.threadId }.toSet())
+    }
+
+    /** The history not read yet, or read with rows missing, was taken for "no thread is in it": their texts went. */
+    @Test
+    fun aHistoryNotKnownKeepsEveryTextAndTakesOnlyTheMedia() = runBlocking {
+        for (state in listOf("not read", "read with rows missing")) {
+            val files = InMemoryFileSystem()
+            if (state != "not read") AutoSaveHistoryRegistry.publish(files, listOf(historyEntry("9")), everyEntryRead = false)
+            val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
+            repository.autoSaveTotalByteLimit = 250L
+            for (id in 1..3) repository.addSaved(files, thread("$id", savedAt = id * 100L))
+            assertEquals(listOf("3", "2", "1"), repository.getAllThreads().map { it.threadId }, state)
+            assertTrue(repository.getAllThreads().single { it.threadId == "1" }.mediaEvicted, state)
+        }
+        val unsized = selectAutoSaveEviction(listOf(thread("1", savedAt = 1L, mediaSize = null)), maxTotalBytes = 5L,
+            isProtected = { false }, isInHistory = { null })
+        assertEquals(emptySet(), unsized.removed)
+        assertTrue(unsized.mediaOnly.isEmpty())
     }
 
     @Test

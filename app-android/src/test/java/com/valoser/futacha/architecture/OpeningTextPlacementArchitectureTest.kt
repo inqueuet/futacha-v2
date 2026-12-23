@@ -16,7 +16,7 @@ class OpeningTextPlacementArchitectureTest {
         val uses = ProductionCode.files.filter { it.nameWithExtension != "ClassicPostActions.kt" }.mapNotNull { file ->
             val count = replacing.findAll(blankCommentsAndStrings(file.text)).count()
             if (count == 0) null else file.nameWithExtension to count
-        }.toMap()
+        }.sumByName()
         assertEquals(mapOf("ToshiakiThreadDialogs.kt" to 1), uses)
         val dialogs = ProductionCode.files.single { it.nameWithExtension == "ToshiakiThreadDialogs.kt" }.text
         val overwrite = dialogs.substringAfter("onOverwrite = {").substringBefore("onAppend = {")

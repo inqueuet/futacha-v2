@@ -79,10 +79,10 @@ class SetAsideOnCorruptionOpenHelperFactoryTest {
         val error = runCatching { offMain { db.openHelper.writableDatabase.query("SELECT COUNT(*) FROM compat_metadata").use { it.moveToFirst(); it.getInt(0) } } }
         val asideFiles = aside.list()?.toList().orEmpty()
         println("open corruption: result=${error.getOrNull()} error=${error.exceptionOrNull()?.javaClass?.simpleName} aside=$asideFiles")
-        if (error.isFailure) {
-            assertTrue("1234-open-corrupt.db" in asideFiles, "a corruption error must leave the bytes aside, got $asideFiles")
-            assertContentEquals(garbage, File(aside, "1234-open-corrupt.db").readBytes())
-        }
+        // The read goes to the disk (no WAL, and SQLite looks at the file's header at each read): it fails every time.
+        assertTrue(error.isFailure, "the damaged file was read: ${error.getOrNull()}")
+        assertTrue("1234-open-corrupt.db" in asideFiles, "a corruption error must leave the bytes aside, got $asideFiles")
+        assertContentEquals(garbage, File(aside, "1234-open-corrupt.db").readBytes())
         runCatching { db.close() }
     }
 }

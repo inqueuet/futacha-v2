@@ -40,7 +40,7 @@ class MediaFolderDestinationFailureTest {
         FakeHttp(HttpStack.OkHttp) { requests++; respond(byteArrayOf(1, 2, 3)) }.use { client ->
             val result = runCatching {
                 runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.FOLDER, page, "b", "board", "title",
-                    base, client.http, fs, MutableStateFlow<SaveProgress?>(null))
+                    base, client.http, fs, MutableStateFlow<SaveProgress?>(null), whenZipWritten = {})
             }
             assertTrue(result.isFailure, "A destination failure must reach the result UI instead of a reasonless count")
             assertEquals(if (afterFirst) 1 else 0, requests)

@@ -59,7 +59,7 @@ internal fun ToshiakiCatalogOtherMenuHost(
     catalogListState: LazyListState,
     catalogNgEnabled: Boolean,
     catalogPrivacyEnabled: Boolean,
-    launchCatalogStoreSafelyFn: (String, String, suspend () -> Unit) -> Unit,
+    catalogStoreWork: ToshiakiStoreWork,
     catalogLoad: ToshiakiCatalogLoadState,
     managedNgKindRef: StateRef<ClassicNgKind?>,
     onCheckUpdates: () -> Unit,
@@ -86,7 +86,6 @@ internal fun ToshiakiCatalogOtherMenuHost(
     var serverSearchOpen by catalogDialogs.serverSearchOpenState
     var toolbarItems by toolbarItemsRef
     var transientMessage by transientMessageRef
-    fun launchCatalogStoreSafely(operation: String, userMessage: String = " ", block: suspend () -> Unit): Unit = launchCatalogStoreSafelyFn(operation, userMessage, block)
     fun persistPreference(next: ClassicCatalogPreference, reload: Boolean = false): Unit = persistPreferenceFn(next, reload)
     otherMenuRoute?.let { route ->
         val menuItems = classicCatalogOtherMenu(
@@ -137,26 +136,26 @@ internal fun ToshiakiCatalogOtherMenuHost(
                         }
                         val nextPreference = preference.copy(layout = nextLayout)
                         preference = nextPreference
-                        launchCatalogStoreSafely("catalog layout persistence") {
+                        catalogStoreWork.launchTold("catalog layout persistence") {
                             store.savePreference(
                                 TOSHIAKI_CATALOG_VIEW_MODE_STORAGE_KEY,
                                 toshiakiCatalogLayoutStorageValue(nextLayout)
                             )
                             // Keep the former board-local value as a downgrade/migration fallback.
-                            store.saveCatalogPreference(nextPreference)
+                            catalogLoad.storePreference(store, nextPreference)
                         }
                     }
                     "top" -> scope.launch {
                         if (catalogLayout == ClassicCatalogLayout.GRID) catalogGridState.scrollToItem(0)
                         else catalogListState.scrollToItem(0)
                     }
-                    "privacy" -> launchCatalogStoreSafely("catalog privacy persistence") {
+                    "privacy" -> catalogStoreWork.launchTold("catalog privacy persistence") {
                         store.savePreference(TOSHIAKI_COMMON_PRIVACY_STORAGE_KEY, if (catalogPrivacyEnabled) "OFF" else "ON")
                     }
                     "bypass" -> {
                         val enabled = preferences[TOSHIAKI_CACHE_ENABLED_KEY] == "ON"
                         val toggle = nextCompatCacheToggle(enabled)
-                        launchCatalogStoreSafely("catalog cache preference persistence") {
+                        catalogStoreWork.launchTold("catalog cache preference persistence") {
                             store.savePreference(TOSHIAKI_CACHE_ENABLED_KEY, toggle.storedValue)
                             transientMessage = toggle.message
                         }
@@ -172,7 +171,7 @@ internal fun ToshiakiCatalogOtherMenuHost(
                     TOSHIAKI_COMMON_NG_MENU_KEY -> onOpenCommonNg?.invoke()
                     "ng_image_phash" -> managedNgKind = ClassicNgKind.CATALOG_IMAGE_PHASH
                     "extract" -> managedNgKind = ClassicNgKind.CATALOG_EXTRACT
-                    "ng_toggle" -> launchCatalogStoreSafely("catalog NG preference persistence") {
+                    "ng_toggle" -> catalogStoreWork.launchTold("catalog NG preference persistence") {
                         store.savePreference("compat.catalog.NG機能", if (catalogNgEnabled) "OFF" else "ON")
                     }
                     "reply_priority_toggle" -> persistPreference(
@@ -192,7 +191,7 @@ internal fun ToshiakiCatalogNgManagerHost(
     board: ClassicBoard,
     catalogImageNgPhashThreshold: Int,
     catalogRules: List<ClassicNgRule>,
-    launchCatalogStoreSafelyFn: (String, String, suspend () -> Unit) -> Unit,
+    catalogStoreWork: ToshiakiStoreWork,
     managedNgKindRef: StateRef<ClassicNgKind?>,
     ngRules: List<ClassicNgRule>,
     store: ClassicStore,
@@ -200,7 +199,6 @@ internal fun ToshiakiCatalogNgManagerHost(
 ) {
     var managedNgKind by managedNgKindRef
     var transientMessage by transientMessageRef
-    fun launchCatalogStoreSafely(operation: String, userMessage: String = " ", block: suspend () -> Unit): Unit = launchCatalogStoreSafelyFn(operation, userMessage, block)
     managedNgKind?.let { kind ->
         val referenceKind = kind.takeIf {
             it == ClassicNgKind.CATALOG_EXTRACT ||
@@ -224,6 +222,7 @@ internal fun ToshiakiCatalogNgManagerHost(
             }
         }
         ToshiakiNgRuleManagementDialog(
+            notice = transientMessage,
             title = when (kind) {
                 ClassicNgKind.CATALOG_THREAD -> "NGスレッド"
                 ClassicNgKind.CATALOG_WORD -> "NGワード"
@@ -239,19 +238,20 @@ internal fun ToshiakiCatalogNgManagerHost(
             phashThreshold = catalogImageNgPhashThreshold.takeIf {
                 kind == ClassicNgKind.CATALOG_IMAGE || kind == ClassicNgKind.CATALOG_IMAGE_PHASH
             },
-            onPhashThresholdChange = { value ->
-                launchCatalogStoreSafely("catalog image threshold persistence") {
+            onPhashThresholdChange = { value, saved ->
+                catalogStoreWork.launchTold("catalog image threshold persistence") {
                     store.savePreference(
                         classicPreferenceStorageKey("thread", "threadImageNgPhashThreshold"),
                         value.toString()
                     )
+                    saved()
                 }
             },
             onDelete = { rule ->
-                launchCatalogStoreSafely("catalog NG deletion") { store.deleteNgRule(rule.id) }
+                catalogStoreWork.launchTold("catalog NG deletion") { store.deleteNgRule(rule.id) }
             },
             onDeleteAll = { rulesToDelete ->
-                launchCatalogStoreSafely("catalog NG bulk deletion") {
+                catalogStoreWork.launchTold("catalog NG bulk deletion") {
                     // Only what the dialog listed: selecting every rule of the kind also removed other
                     // boards' rules that were never shown (audit2 S17B-01).
                     val deleteIds = if (referenceKind != null) {
@@ -272,7 +272,7 @@ internal fun ToshiakiCatalogNgManagerHost(
                 if (normalized.isBlank()) {
                     transientMessage = "NGに登録する値を入力してください"
                 } else {
-                    launchCatalogStoreSafely("catalog NG edit", "NGの更新に失敗しました") {
+                    catalogStoreWork.launchTold("catalog NG edit", "NGの更新に失敗しました") {
                         val scopeKey = if (allBoards) "*" else board.key
                         // One replacement: a failed write (or the board gone meanwhile) keeps the old rule (L139: it was
                         // deleted first, and the threads it hid came back).
@@ -311,7 +311,7 @@ internal fun ToshiakiCatalogNgManagerHost(
                 if (normalized.isBlank()) {
                     transientMessage = "NGに登録する値を入力してください"
                 } else {
-                    launchCatalogStoreSafely("catalog NG add", "NGの登録に失敗しました") {
+                    catalogStoreWork.launchTold("catalog NG add", "NGの登録に失敗しました") {
                         val scopeKey = if (allBoards) "*" else board.key
                         val added = store.upsertNgRule(
                             ClassicNgRule(
@@ -350,7 +350,7 @@ internal fun ToshiakiCatalogArchiveSearchHost(
     catalogDialogs: ToshiakiCatalogDialogState,
     board: ClassicBoard,
     httpClient: FutachaHttp?,
-    launchCatalogStoreSafelyFn: (String, String, suspend () -> Unit) -> Unit,
+    catalogStoreWork: ToshiakiStoreWork,
     localHistory: List<ClassicHistoryEntry>,
     onOpenThread: (CatalogItem) -> Unit,
     store: ClassicStore,
@@ -358,7 +358,6 @@ internal fun ToshiakiCatalogArchiveSearchHost(
 ) {
     var archiveSearchOpen by catalogDialogs.archiveSearchOpenState
     var transientMessage by transientMessageRef
-    fun launchCatalogStoreSafely(operation: String, userMessage: String = " ", block: suspend () -> Unit): Unit = launchCatalogStoreSafelyFn(operation, userMessage, block)
     if (archiveSearchOpen) {
         ToshiakiArchiveSearchDialog(
             httpClient = httpClient,
@@ -368,7 +367,7 @@ internal fun ToshiakiCatalogArchiveSearchHost(
             initialSearchHistory = archiveSearchHistory,
             noticeHidden = archiveSearchNoticeHidden,
             onSearchHistoryChanged = { values ->
-                launchCatalogStoreSafely("archive search history persistence") {
+                catalogStoreWork.launchTold("archive search history persistence") {
                     store.savePreference(
                         TOSHIAKI_ARCHIVE_SEARCH_HISTORY_KEY,
                         serializeCompatArchiveSearchHistory(values)
@@ -376,7 +375,7 @@ internal fun ToshiakiCatalogArchiveSearchHost(
                 }
             },
             onNoticeHidden = {
-                launchCatalogStoreSafely("archive search notice persistence") {
+                catalogStoreWork.launchTold("archive search notice persistence") {
                     store.savePreference(TOSHIAKI_ARCHIVE_SEARCH_NOTICE_HIDDEN_KEY, "ON")
                 }
             },

@@ -42,7 +42,7 @@ data class WatchListItem(
     /** The word that found it. */
     val word: String,
     val foundAtMillis: Long,
-    /** False when the patrol found the thread gone (落ち). */
+    /** False when the thread was found gone (落ち): sent by a phone app of 15.0 or older only, a newer one leaves it out. */
     val alive: Boolean,
 )
 

@@ -7,6 +7,8 @@ import com.valoser.futacha.shared.network.http.testing.HttpStack
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SingleMediaSaveReplaceTest {
@@ -17,7 +19,7 @@ class SingleMediaSaveReplaceTest {
         baseDirectory = "manual",
         storageDirectoryOverride = "",
         useTypeSubdirectory = false,
-        outputFileNameOverride = "fixed.jpg"
+        outputFileNameOverride = "fixed.jpg", whenWritten = {}
     )
 
     @Test
@@ -38,15 +40,25 @@ class SingleMediaSaveReplaceTest {
         assertContentEquals(previous, backing.readBytes("manual/fixed.jpg").getOrThrow())
     }
 
+    /** A fixed name says nothing of whose file is there: another content goes beside it, the same is found saved. */
     @Test
-    fun completedReSaveReplacesTheFixedNameFile() = runBlocking {
+    fun aFileUnderTheFixedNameIsNeverReplacedAndTheSameContentIsSavedOnce() = runBlocking {
+        for (earlier in listOf("previous".encodeToByteArray(), ByteArray(0))) {
         val fs = InMemoryFileSystem()
-        fs.writeBytes("manual/fixed.jpg", "previous".encodeToByteArray()).getOrThrow()
+        fs.writeBytes("manual/fixed.jpg", earlier).getOrThrow()
         val fresh = ByteArray(5_000) { (it % 200).toByte() }
         fs.writeBytes("/cache/source.jpg", fresh).getOrThrow()
         offlineClient().use { client ->
             val saved = SingleMediaSaveService(client.http, fs).saveFixed().getOrThrow()
-            assertContentEquals(fresh, fs.readBytes("manual/${saved.relativePath}").getOrThrow())
+            assertEquals("fixed_2.jpg", saved.relativePath)
+            assertFalse(saved.alreadySaved)
+            assertContentEquals(fresh, fs.readBytes("manual/fixed_2.jpg").getOrThrow())
+            assertContentEquals(earlier, fs.readBytes("manual/fixed.jpg").getOrThrow())
+            val again = SingleMediaSaveService(client.http, fs).saveFixed().getOrThrow()
+            assertTrue(again.alreadySaved)
+            assertEquals("fixed_2.jpg", again.relativePath)
+            assertEquals(setOf("fixed.jpg", "fixed_2.jpg"), fs.listFiles("manual").toSet())
+        }
         }
     }
 }

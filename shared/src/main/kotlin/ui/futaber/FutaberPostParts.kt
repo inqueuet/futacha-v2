@@ -144,15 +144,42 @@ internal const val FUTABER_HEADER_IP_TAG = "futaber-header-ip"
 private const val FUTABER_BREAK_ANYWHERE = '​'
 
 /**
+ * Where the character shown from [start] ends: an emoji of two units, with the marks, the variation selector, the skin
+ * tone or the joined emoji that belong to it, is one. Broken between, an emoji was drawn as two unknown glyphs.
+ */
+private fun endOfShownCharacter(text: String, start: Int): Int {
+    var at = start + Character.charCount(text.codePointAt(start))
+    // A flag is two letters of its own kind.
+    if (text.codePointAt(start) in FLAG_LETTERS && at < text.length && text.codePointAt(at) in FLAG_LETTERS) at += 2
+    while (at < text.length) {
+        val code = text.codePointAt(at)
+        val belongs = code == ZERO_WIDTH_JOINER || text.codePointBefore(at) == ZERO_WIDTH_JOINER || code in 0x1F3FB..0x1F3FF ||
+            when (Character.getType(code).toByte()) {
+                Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK -> true
+                else -> false
+            }
+        if (!belongs) return at
+        at += Character.charCount(code)
+    }
+    return at
+}
+
+private const val ZERO_WIDTH_JOINER = 0x200D
+private val FLAG_LETTERS = 0x1F1E6..0x1F1FF
+
+/**
  * A line may break between any two letters, as futaber's header does ("No.3251" / "25"): a zero-width space between
  * the letters of a word. Japanese already breaks between letters; spaces stay as they are.
  */
 internal fun futaberBreakAnywhere(text: String): String {
     if (text.length < 2) return text
     val out = StringBuilder(text.length * 2)
-    text.forEachIndexed { index, c ->
-        if (index > 0 && !c.isWhitespace() && !text[index - 1].isWhitespace()) out.append(FUTABER_BREAK_ANYWHERE)
-        out.append(c)
+    var index = 0
+    while (index < text.length) {
+        val next = endOfShownCharacter(text, index)
+        if (index > 0 && !text[index].isWhitespace() && !text[index - 1].isWhitespace()) out.append(FUTABER_BREAK_ANYWHERE)
+        out.append(text, index, next)
+        index = next
     }
     return out.toString()
 }
@@ -557,7 +584,6 @@ private fun futaberHighQualityAttachment(post: Post, thumbnail: String, widthDp:
     val mode = com.valoser.futacha.shared.ui.image.LocalHighQualityThumbnailMode.current
     if (mode == com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode.OFF) return null
     val density = LocalDensity.current.density
-    val platformContext = coil3.compose.LocalPlatformContext.current
     val imageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader.current
     val plan = remember(mode, post.imageUrl, thumbnail, post.imageFileSizeBytes, post.thumbnailWidth, post.thumbnailHeight, widthDp, heightDp, density) {
         com.valoser.futacha.shared.ui.image.planHighQualityThumbnail(
@@ -568,9 +594,7 @@ private fun futaberHighQualityAttachment(post: Post, thumbnail: String, widthDp:
             thumbnailHeightPx = post.thumbnailHeight,
             boxWidthPx = (widthDp * density).toInt(),
             boxHeightPx = (heightDp * density).toInt(),
-            originalSizeBytes = post.imageFileSizeBytes,
-            isUnmeteredConnection = mode == com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode.UNMETERED &&
-                com.valoser.futacha.shared.util.isCompatWifiConnected(platformContext)
+            originalSizeBytes = post.imageFileSizeBytes
         )
     }
     // The original is asked for after the picture has had a moment to show.

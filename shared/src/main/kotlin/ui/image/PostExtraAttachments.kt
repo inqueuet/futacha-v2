@@ -19,9 +19,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
-import coil3.request.ImageRequest
 import com.valoser.futacha.shared.model.PostAttachment
 
 /**
@@ -59,7 +57,6 @@ fun PostExtraAttachments(
 ) {
     if (attachments.isEmpty()) return
     val imageLoader = LocalFutachaImageLoader.current
-    val context = LocalPlatformContext.current
     FlowRow(
         modifier = modifier.padding(contentPadding).testTag("post-extra-attachments-$postKey"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -82,7 +79,7 @@ fun PostExtraAttachments(
                 if (previewUrl != null) {
                     Image(
                         painter = rememberAsyncImagePainter(
-                            model = ImageRequest.Builder(context).data(previewUrl).build(),
+                            model = rememberImageRequestWithin(previewUrl, size, crop = false),
                             imageLoader = imageLoader
                         ),
                         contentDescription = null,

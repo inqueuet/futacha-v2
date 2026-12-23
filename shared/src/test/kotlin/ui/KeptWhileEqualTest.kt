@@ -21,7 +21,7 @@ class KeptWhileEqualTest {
         // Every new object reaches the composable, as a list remembered with keys does (a plain state would drop an equal one).
         val given = mutableStateOf(first, neverEqualPolicy())
         val seen = mutableListOf<List<String>>()
-        compose.setContent { seen += keptWhileEqual(given.value) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { seen += keptWhileEqual(given.value) }}
         compose.waitForIdle()
         val composed = seen.size
 

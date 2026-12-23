@@ -142,7 +142,13 @@ private fun scanNextThreadReplyBlock(
     } catch (e: Exception) {
         Logger.e(config.tag, "Regex exception during table end search", e)
         return ThreadReplyBlockScanResult.Error("Parse error: regex exception")
-    } ?: return ThreadReplyBlockScanResult.End
+    } ?: return if (repliesHtml.indexOf("class=cno", tableStart.range.first, ignoreCase = true) >= 0 ||
+        repliesHtml.indexOf("class=\"cno\"", tableStart.range.first, ignoreCase = true) >= 0 ||
+        repliesHtml.indexOf("class=rtd", tableStart.range.first, ignoreCase = true) >= 0
+    ) {
+        // The page ends inside a reply: it is not the whole thread, and must not replace a fuller save of it.
+        ThreadReplyBlockScanResult.Error("Parse error: the page ends inside a reply")
+    } else ThreadReplyBlockScanResult.End
 
     if (tableEnd.range.last <= tableStart.range.last) {
         Logger.e(config.tag, "Invalid table range detected, stopping parse")

@@ -133,7 +133,7 @@ internal suspend fun <T : Any> withinTheWholeTime(
     dispatcher: CoroutineDispatcher,
     work: suspend () -> T,
 ): T? {
-    val running = kotlinx.coroutines.CoroutineScope(dispatcher).async { work() }
+    val running = wholeTimeWork.async(dispatcher) { work() }
     try {
         return withTimeoutOrNull(timeoutMillis) { running.await() }
     } finally {
@@ -142,3 +142,9 @@ internal suspend fun <T : Any> withinTheWholeTime(
         if (!running.isCompleted) running.cancel()
     }
 }
+
+/**
+ * Where [withinTheWholeTime]'s work runs apart from its caller: one for the process, so the work has an owner (a scope
+ * made at each call before, which no one ended). A failed work is the caller's answer, never this scope's.
+ */
+private val wholeTimeWork = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())

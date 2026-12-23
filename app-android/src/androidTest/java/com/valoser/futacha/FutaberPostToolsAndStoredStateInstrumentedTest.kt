@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -8,7 +9,6 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -27,7 +27,6 @@ import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -105,22 +104,8 @@ class FutaberPostToolsAndStoredStateInstrumentedTest {
      * it moved missed (クリア did nothing in 1 of 20 alone on emulator-5580, the click within half a second of the
      * keyboard's show). Wait until the system shows the keyboard and [tag] has stayed in place for 300 ms (as 0c19128).
      */
-    private fun waitForTheKeyboardToSettle(tag: String) {
-        val device = androidx.test.uiautomator.UiDevice.getInstance(
-            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-        )
-        rule.waitUntil(10_000) {
-            device.executeShellCommand("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
-        }
-        var last: androidx.compose.ui.geometry.Rect? = null
-        var since = 0L
-        rule.waitUntil(10_000) {
-            val bounds = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
-            val now = android.os.SystemClock.uptimeMillis()
-            if (bounds != last) { last = bounds; since = now }
-            now - since >= 300
-        }
-    }
+    private fun waitForTheKeyboardToSettle(tag: String) =
+        rule.awaitKeyboardAndStillness { rule.onNodeWithTag(tag) }
 
     private fun preference(key: String): String? = runBlocking { app.compatibilityStore.loadPreference(key) }
 
@@ -248,7 +233,7 @@ class FutaberPostToolsAndStoredStateInstrumentedTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 clipboard.setPrimaryClip(android.content.ClipData.newUri(app.contentResolver, "test image", uri))
             }
-            rule.waitForIdle(); Thread.sleep(500)
+            rule.letTimePass(500)
             rule.onNodeWithTag("futaber-post-paste").performScrollTo().performClick()
             waitForTag("futaber-post-attachment")
             // The draft notes the file; the file is in the private storage.
@@ -308,7 +293,7 @@ class FutaberPostToolsAndStoredStateInstrumentedTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 clipboard.setPrimaryClip(android.content.ClipData.newUri(app.contentResolver, "test image", uri))
             }
-            rule.waitForIdle(); Thread.sleep(500)
+            rule.letTimePass(500)
             rule.onNodeWithTag("futaber-post-paste").performScrollTo().performClick()
             waitForTag("futaber-post-attachment")
             rule.waitUntil(15_000) { preference("compat.futaber.drafts")?.contains("attachmentLocator") == true }

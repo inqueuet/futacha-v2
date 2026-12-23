@@ -1,8 +1,11 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.util.CuttableSavedText
+import kotlin.math.roundToLong
 import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.Image
@@ -50,6 +53,7 @@ import coil3.request.crossfade
 import com.valoser.futacha.shared.model.ThreadBodyTextSize
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
+import com.valoser.futacha.shared.ui.image.drawnCropped
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -147,7 +151,7 @@ internal fun PastThreadSearchNoticeDialog(
         title = { Text(buildPastThreadSearchNoticeTitle()) },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -224,7 +228,7 @@ internal fun PastThreadSearchDialog(
         title = { Text("過去スレ検索") },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OutlinedTextField(
@@ -381,7 +385,7 @@ private fun PastSearchResultRow(
         ImageRequest.Builder(platformContext)
             .data(item.thumbUrl)
             .crossfade(false)
-            .size(thumbnailSizePx, thumbnailSizePx)
+            .size(thumbnailSizePx, thumbnailSizePx).drawnCropped(true)
             .build()
     }
     Surface(
@@ -490,7 +494,7 @@ private fun formatPastSearchBytes(bytes: Long): String {
 }
 
 private fun Double.toOneDecimalString(): String {
-    val scaled = (this * 10.0).toLong()
+    val scaled = (this * 10.0).roundToLong()
     val whole = scaled / 10L
     val fraction = scaled % 10L
     return if (fraction == 0L) "$whole" else "$whole.$fraction"

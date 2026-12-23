@@ -25,7 +25,7 @@ import com.valoser.futacha.shared.util.ImageData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import com.valoser.futacha.shared.ui.board.sanitizeStoredDeleteKey
+import com.valoser.futacha.shared.ui.board.storableDeleteKey
 import com.valoser.futacha.shared.ui.board.stateStore
 import com.valoser.futacha.shared.ui.board.CreateThreadDraft
 import com.valoser.futacha.shared.ui.board.collectPreferenceAsState
@@ -136,11 +136,15 @@ internal fun rememberCatalogScreenPersistentBindings(
         isWatchWordsLoaded = stateStore == null || boardWatchWordMap != null,
         boardSettingKeys = boardSettingKeys,
         lastUsedDeleteKey = lastUsedDeleteKeyState?.value ?: fallbackDeleteKey,
-        updateLastUsedDeleteKey = { value ->
-            val sanitized = sanitizeStoredDeleteKey(value)
+        updateLastUsedDeleteKey = updateKey@{ value ->
+            // A key longer than a remembered one may be is not remembered (never cut): the remembered key stays.
+            val sanitized = storableDeleteKey(value) ?: return@updateKey
             val store = stateStore
             if (store != null) {
-                coroutineScope.launch { store.setLastUsedDeleteKey(sanitized) }
+                coroutineScope.launch {
+                    // Only the remembering failed (logged there): the post went out with the key typed.
+                    val _ = store.setLastUsedDeleteKey(sanitized)
+                }
             } else {
                 fallbackDeleteKey = sanitized
             }
@@ -282,7 +286,7 @@ internal fun rememberCatalogScreenMutableStateBundle(
         debouncedSearchQuery = remember(saveableKey) {
             mutableStateOf(resolveCatalogDebouncedSearchQuery(searchQuery.value))
         },
-        overlayState = remember { mutableStateOf(CatalogOverlayState()) },
+        overlayState = rememberSaveable(stateSaver = CatalogOverlayState.Saver) { mutableStateOf(CatalogOverlayState()) },
         createThreadDraft = rememberSaveable(
             saveableKey,
             stateSaver = CreateThreadDraftSaver

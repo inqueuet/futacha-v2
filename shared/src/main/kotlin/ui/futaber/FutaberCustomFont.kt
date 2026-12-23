@@ -33,8 +33,6 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /*
@@ -81,6 +79,7 @@ internal fun rememberFutaberCustomFontFamily(
 
 /** Copies a picked font to the shared place and names it in the shared preference (as the shared settings page does). */
 /** False, with nothing changed, when a newer change of the shared font was asked for ([asked]). */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun futaberSaveCustomFont(
     store: ClassicStore,
     fileSystem: FileSystem,
@@ -106,6 +105,7 @@ internal suspend fun futaberSaveCustomFont(
 }
 
 /** Removes the shared custom font (every mode goes back to its own letters); false when a newer change was asked for. */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun futaberResetCustomFont(
     store: ClassicStore,
     fileSystem: FileSystem?,
@@ -129,12 +129,12 @@ internal class FutaberCustomFontActions(val pick: () -> Unit, val reset: () -> U
  * The custom font's actions, held by the screen that opens the dialog and not by the dialog: the dialog closes as soon
  * as one is picked. A picker registered by the dialog lost the chosen file with it (Android drops the result of a
  * launcher that is gone; iOS waited for the file in the dialog's own scope), and a save or reset run in the dialog's
- * scope was cancelled half way. [scope] must outlive the dialog.
+ * scope was cancelled half way. They run on [lastingWork], which outlives the dialog and the screen.
  */
 @Composable
 internal fun rememberFutaberCustomFontActions(
     services: FutaberMediaServices?,
-    scope: CoroutineScope,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     onNotice: (String) -> Unit
 ): FutaberCustomFontActions {
     val currentServices by rememberUpdatedState(services)
@@ -145,7 +145,7 @@ internal fun rememberFutaberCustomFontActions(
             val fileSystem = target?.fileSystem
             if (target == null || fileSystem == null) {
                 notice("フォントの保存先を利用できません")
-            } else scope.launch {
+            } else lastingWork.launch {
                 futaberSaveCustomFont(target.store, fileSystem, selected, asked)
                     .onSuccess { made -> if (made) notice(FUTABER_CUSTOM_FONT_RESTART_NOTICE) }
                     .onFailure { error ->
@@ -161,7 +161,7 @@ internal fun rememberFutaberCustomFontActions(
         reset = {
             currentServices?.let { target ->
                 val asked = com.valoser.futacha.shared.ui.toshiaki.newSharedFontChange()
-                scope.launch {
+                lastingWork.launch {
                     futaberResetCustomFont(target.store, target.fileSystem, asked)
                         .onSuccess { made -> if (made) notice(FUTABER_CUSTOM_FONT_RESTART_NOTICE) }
                         .onFailure { error ->
@@ -236,13 +236,13 @@ internal fun rememberFutaberPreferredFileManagerLabel(stateStore: AppStateStore)
  * ふたちゃ's settings write ([AppStateStore.setPreferredFileManager]). With an app chosen the dialog offers to change or
  * clear it; without, the list of file managers opens at once.
  *
- * Choosing or clearing closes the dialog at once, so the value is written in [scope], which must outlive the dialog
+ * Choosing or clearing closes the dialog at once, so the value is written on [lastingWork], which outlives the dialog
  * (a scope of the dialog was cancelled with it, before the value was stored).
  */
 @Composable
 internal fun FutaberPreferredFileManagerDialog(
     stateStore: AppStateStore,
-    scope: CoroutineScope,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     onNotice: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -250,15 +250,8 @@ internal fun FutaberPreferredFileManagerDialog(
     val current by stateStore.getPreferredFileManager().collectAsStateWithLifecycle(null)
     var picking by remember { mutableStateOf(false) }
     fun write(packageName: String?, label: String?) {
-        scope.launch {
-            try {
-                stateStore.setPreferredFileManager(packageName, label)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Throwable) {
-                Logger.e(FUTABER_CUSTOM_FONT_TAG, "Failed to save the preferred file manager", failure)
-                onNotice(FUTABER_STORE_FAILURE_NOTICE)
-            }
+        lastingWork.launch {
+            if (!stateStore.setPreferredFileManager(packageName, label)) onNotice(FUTABER_STORE_FAILURE_NOTICE)
         }
     }
     val chosen = current?.takeIf { it.packageName.isNotBlank() }

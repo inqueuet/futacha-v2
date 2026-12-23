@@ -120,7 +120,14 @@ class WorkQueue(
                 }
                 when (onCallerCancel) {
                     CallerCancel.FreeAtOnce -> Unit
-                    CallerCancel.WaitsForItsWork -> withContext(NonCancellable) { request.ended.await() }
+                    CallerCancel.WaitsForItsWork, CallerCancel.KeepsItsAnswer -> withContext(NonCancellable) { request.ended.await() }
+                }
+                if (onCallerCancel == CallerCancel.KeepsItsAnswer) {
+                    // The work ended with an answer before the stop reached it (or past a commit): it is given, as a
+                    // lock's holder got its block's value; the cancel stays with the caller for its next suspension.
+                    val done = request.answer
+                    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+                    if (done.isCompleted && done.getCompletionExceptionOrNull() == null) return Result.success(done.getCompleted())
                 }
                 throw cancelled
             }
@@ -208,6 +215,13 @@ class WorkQueue(
          * the work (a rollback, a read of what it wrote).
          */
         WaitsForItsWork,
+
+        /**
+         * As [WaitsForItsWork], and when the work ended with an answer all the same (it finished before the stop reached
+         * it, or past its commit), that answer is given instead of the cancel, which stays with the caller: what a lock's
+         * holder got from its block. A save whose name was committed then says it saved ([inTurn]).
+         */
+        KeepsItsAnswer,
     }
 
     /** What the work can do with its place in the queue. */
@@ -228,3 +242,11 @@ class WorkQueue(
         val chainOnThisThread = ThreadLocal<Set<WorkQueue>>()
     }
 }
+
+/**
+ * [block] on this queue in its turn: one at a time and holding no lock (the work a lock used to guard, a read-change-write
+ * of a store, runs here instead: LockIoArchitectureTest). A caller cancelled waits for the turn it started to end, so its
+ * next step comes after what the turn wrote, and gets the turn's answer when it ended with one, as a lock's holder got its
+ * block's value ([WorkQueue.CallerCancel.KeepsItsAnswer]). A failure of [block] is thrown as its own.
+ */
+suspend fun <T> WorkQueue.inTurn(block: suspend () -> T): T = run(WorkQueue.CallerCancel.KeepsItsAnswer) { block() }.getOrThrow()

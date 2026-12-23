@@ -37,6 +37,25 @@ internal class FtutterDeadlineCharSequence(
     override fun toString(): String = text.toString()
 }
 
+/**
+ * What one NG regular expression said about one text. [Undetermined] is not [NoMatch]: the rule ran out of its time, the
+ * pattern is too slow to use, or the text is longer than the part a match may read. Folding it into "no match" let a cut
+ * text's end pass for the post's end (`…$` hid a post that went on), and a rule that ran out of time read as "not there".
+ */
+internal enum class NgRegexVerdict { Match, NoMatch, Undetermined }
+
+/**
+ * Whether a screen that hides by an NG rule, or picks out by a watch word, takes the text: a match only. An undetermined
+ * text is shown as it is, neither hidden nor picked out: hiding it would hide every long post and every post after a
+ * rule ran out of time, whatever it says, while any regular-expression rule is on. The rules that ran out of time are
+ * told apart (ふたったー風 names them: slowRules), so the person knows which ones are not working.
+ */
+internal fun NgRegexVerdict.takes(): Boolean = when (this) {
+    NgRegexVerdict.Match -> true
+    NgRegexVerdict.NoMatch -> false
+    NgRegexVerdict.Undetermined -> false
+}
+
 /** 1回の照合（1つのレス・題名）に使える時間。普通の正規表現は数マイクロ秒で終わる。 */
 internal val FTUTTER_NG_REGEX_MATCH_LIMIT: Duration = 200.milliseconds
 

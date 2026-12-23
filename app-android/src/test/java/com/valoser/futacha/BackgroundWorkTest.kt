@@ -6,6 +6,7 @@ import androidx.work.OneTimeWorkRequest
 import androidx.work.Operation
 import androidx.work.PeriodicWorkRequest
 import com.google.common.util.concurrent.ListenableFuture
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
@@ -29,6 +31,8 @@ import java.util.concurrent.TimeUnit
  * (at once or when its write failed later) or unknown (no answer in time), off the caller's thread, within one limit.
  */
 class BackgroundWorkTest {
+    @get:Rule val never = NeverCalled()
+
     /** A WorkManager operation whose write the test ends. */
     private class FakeOperation : Operation {
         private val listeners = mutableListOf<Pair<Runnable, Executor>>()
@@ -119,7 +123,7 @@ class BackgroundWorkTest {
             // Once the thread is free, the late work is not begun.
             single.submit { }.get()
             assertEquals(false, started.get())
-            assertEquals(WorkRunning.Unknown, WorkManagerBackgroundWork({ error("not asked") }, timeoutMillis = 100, dispatcher = busy)
+            assertEquals(WorkRunning.Unknown, WorkManagerBackgroundWork({ never("not asked") }, timeoutMillis = 100, dispatcher = busy)
                 .also { single.execute { sleepThrough(300) } }.isRunning("x"))
         } finally {
             single.shutdown()

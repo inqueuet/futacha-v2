@@ -20,8 +20,8 @@ import java.security.MessageDigest
  * - **Threads**: the writes and deletes run one at a time on their own thread, never on the caller's (the save runs on
  *   the main thread). The one read is of one file, bounded by the saved length, only when a screen is restored after the
  *   process was killed with such a text.
- * - **How long a file stays**: until the text is sent or cleared ([forget]), and at most [MAX_AGE_MILLIS] after it was
- *   last saved, at most [MAX_FILES] files (the oldest go first); [install] tidies at each start.
+ * - **How long a file stays**: at most [FORGOTTEN_AGE_MILLIS] after the text was sent or cleared ([forget]: another form
+ *   may hold the same text, and its saved state then names the same file), and at most [MAX_AGE_MILLIS] after it was last saved, at most [MAX_FILES] files (the oldest go first); [install] tidies at each start.
  * - **Size and the caller's thread**: texts of up to [MAX_CHARS] characters (far more than a post takes). The caller's
  *   thread only hashes the text (about 0.3 MB at most); the bytes are made on the files' thread. A longer text is kept in
  *   the process only, and after a kill comes back as its start with the line saying how much was lost.
@@ -30,6 +30,9 @@ object SavedTextFiles {
     const val MAX_CHARS = 100_000
     const val MAX_FILES = 32
     const val MAX_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000
+
+    /** How long the file of a sent or cleared text still stays, for another form with the same text (which saves it anew). */
+    const val FORGOTTEN_AGE_MILLIS = 24L * 60 * 60 * 1000
     private const val SUFFIX = ".txt"
 
     @Volatile
@@ -70,20 +73,20 @@ object SavedTextFiles {
         return read.bytes.decodeToString().takeIf { it.length == length && keyOf(it) == key }
     }
 
-    /** The files of [texts] go (they were sent, or their fields were cleared). */
+    /** The files of [texts] go soon (they were sent, or their fields were cleared). */
     fun forget(vararg texts: String) {
         texts.forEach(::forget)
     }
 
-    /** The file of [text] goes (it was sent, or the field was cleared). */
+    /** The file of [text] goes soon (it was sent, or the field was cleared): by the tidy of a start after [FORGOTTEN_AGE_MILLIS]. */
     fun forget(text: String) {
         val directory = folder ?: return
         // Never kept in a file: short enough for the saved state, or too long for a file (and then not hashed).
         if (text.length <= SAVED_TEXT_MAX_CHARS || text.length > MAX_CHARS) return
         val key = keyOf(text)
         scope.launch {
-            // Not removed (a failed delete): it goes at its time, by the tidy at a later start.
-            val _ = deleteStoredFile(File(directory, key + SUFFIX))
+            // Not made older (the file is gone, or the time was refused): it goes at its own time.
+            val _ = File(directory, key + SUFFIX).setLastModified(System.currentTimeMillis() - MAX_AGE_MILLIS + FORGOTTEN_AGE_MILLIS)
         }
     }
 

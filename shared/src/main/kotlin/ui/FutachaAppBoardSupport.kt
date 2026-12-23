@@ -12,7 +12,7 @@ internal data class FutachaBoardScreenCallbackInputs(
     val currentNavigationState: () -> FutachaNavigationState,
     val setNavigationState: (FutachaNavigationState) -> Unit,
     /** True when the change is saved (a change that leaves the list as it was counts as saved). */
-    val updateBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Boolean
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val updateBoards: suspend ((List<BoardSummary>) -> List<BoardSummary>) -> Boolean
 )
 
 internal data class FutachaBoardScreenCallbacks(
@@ -24,7 +24,7 @@ internal data class FutachaBoardScreenCallbacks(
 )
 
 internal fun buildFutachaBoardScreenCallbacks(
-    coroutineScope: CoroutineScope,
+    coroutineScope: com.valoser.futacha.shared.ui.LastingWork,
     inputs: FutachaBoardScreenCallbackInputs
 ): FutachaBoardScreenCallbacks {
     return FutachaBoardScreenCallbacks(
@@ -71,9 +71,8 @@ internal fun buildFutachaBoardScreenCallbacks(
 }
 
 /**
- * Runs [save] in the app's [coroutineScope] (leaving the screen does not cut a save short) and waits for whether it
- * was saved, so the screen says 「追加しました」 only for a board that is.
+ * Runs [save] on lasting work (leaving the screen or the mode does not cut a save short) and waits for whether it was
+ * saved, so the screen says 「追加しました」 only for a board that is.
  */
-/** Runs [save] in the app's scope (it goes on when the screen that asked leaves) and returns its result. */
-internal suspend fun awaitFutachaBoardSave(coroutineScope: CoroutineScope, save: suspend () -> Boolean): Boolean =
+internal suspend fun awaitFutachaBoardSave(coroutineScope: com.valoser.futacha.shared.ui.LastingWork, @com.valoser.futacha.shared.util.OutlivesTheScreen save: suspend () -> Boolean): Boolean =
     coroutineScope.async(start = CoroutineStart.UNDISPATCHED) { save() }.await()

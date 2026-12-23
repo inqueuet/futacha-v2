@@ -47,6 +47,9 @@ internal fun threadPostsAfterBaseline(posts: List<Post>, count: Int, lastPostId:
         val index = posts.indexOfFirst { it.id == lastPostId }
         if (index >= 0) return posts.drop(index + 1)
     }
+    // Only a count is known: ふたったー風's, which numbers the posts as the site does. あいもげ leaves deleted posts out of
+    // the list but counts them, so the position in the list is not the number.
+    if (lastPostId == null && posts.any { it.displayNumber != null }) return posts.filter { (it.displayNumber ?: Int.MAX_VALUE) >= count }
     return posts.drop(count.coerceAtLeast(0))
 }
 

@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.ClassicBackupNotMadeException
 import com.valoser.futacha.shared.classic.ClassicCatalogLayout
+import com.valoser.futacha.shared.classic.ClassicRestoreLeftOut
 import com.valoser.futacha.shared.classic.ClassicSettingsBackupImportReport
 import com.valoser.futacha.shared.classic.decodeCompatSettingsBackup
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
@@ -89,10 +91,16 @@ class CompatPreferenceSchemaTest {
             historyImported = 0,
             preferencesImported = 1,
             ngRulesImported = 3,
-            toolbarsImported = 0
+            toolbarsImported = 0,
+            leftOut = ClassicRestoreLeftOut(0, 0, 0, 0, 0)
         )
         assertEquals("基本的な設定を復元しました", toshiakiBackupSuccessMessage("settings", report))
         assertEquals("基本的な設定を保存しました", toshiakiBackupSuccessMessage("save_settings"))
+        val leftOut = toshiakiBackupSuccessMessage("settings", report.copy(leftOut = ClassicRestoreLeftOut(1, 2, 3, 4, 5)))
+        listOf("タブ1件", "履歴2件", "板ごとの設定3件", "NG4件", "ツールバー5件").forEach { assertTrue(it in leftOut, leftOut) }
+        for (kind in listOf("save_settings", "save_ng")) {
+            assertEquals("多すぎます", toshiakiBackupFailureMessage(kind, ClassicBackupNotMadeException("多すぎます")))
+        }
         assertEquals(
             "監視･ＮＧワードを復元しました\n設定項目 1件、ＮＧ項目 3件",
             toshiakiBackupSuccessMessage("ng", report)
@@ -126,18 +134,20 @@ class CompatPreferenceSchemaTest {
         val html = TOSHIAKI_REFERENCE_HELP_HTML
         assertTrue(html.length > 100_000)
         assertTrue(html.contains("<title>ヘルプ</title>"))
-        assertEquals(12, Regex("<label").findAll(html).count())
+        assertEquals(11, Regex("<label").findAll(html).count())
         assertEquals(50, Regex("<img ").findAll(html).count())
         assertEquals(51, Regex("data:image/png;base64,").findAll(html).count())
         listOf(
             "板一覧", "カタログ", "スレッド", "送信画面", "手書き", "画像一覧",
-            "画像ビューア", "ドロワー", "バックグラウンド", "ネットワーク", "設定画面", "よくある質問"
+            "画像ビューア", "ドロワー", "バックグラウンド", "ネットワーク", "よくある質問"
         ).forEach { assertTrue(html.contains(it), "missing reference help section: $it") }
         assertTrue(html.contains("タブに追加する"))
         assertTrue(html.contains("通信の軽量化"))
         assertTrue(html.contains("delを送信する"))
         assertTrue(html.contains("あぷ小アップロード"))
 
+        // 設定画面 is made from the settings screens' own data and joined to the rest (SettingsHelpTest).
+        assertTrue(toshiakiReferenceHelpHtml(toshiakiPaletteFor("futaba")).contains(">設定画面</label>"))
         assertTrue(toshiakiReferenceHelpHtml(toshiakiPaletteFor("futaba")).contains("#542d24"))
         assertTrue(toshiakiReferenceHelpHtml(toshiakiPaletteFor("black")).contains("#222222"))
         assertTrue(toshiakiReferenceHelpHtml(toshiakiPaletteFor("blue")).contains("#006b96"))
@@ -481,6 +491,33 @@ class CompatPreferenceSchemaTest {
         assertEquals(8L, toshiakiAttachmentCacheUsageBytes(fileSystem))
         fileSystem.deleteRecursively("private/compat_post_attachments").getOrThrow()
         assertEquals(0L, toshiakiAttachmentCacheUsageBytes(fileSystem))
+    }
+
+    /** 「1本(1枚ずつ)」 was stored as "11", which nothing reads: the default was used and another choice was shown. */
+    @Test
+    fun everyOptionOfEverySettingIsTheOneShownAgainAndHasAValueOfItsOwn() {
+        val pages = listOf("design", "control", "storage", "background", "network", "catalog", "thread", "viewer")
+        var tried = 0
+        val wrong = pages.flatMap { path ->
+            path.toshiakiSettingsEntries().flatMap { entry ->
+                val key = entry.preferenceKey
+                val options = toshiakiPreferenceOptions(path, entry)
+                tried += options.size
+                val stored = options.map { toshiakiPreferenceStoredValue(key, it) }
+                options.filterIndexed { i, option -> toshiakiPreferenceDisplayValue(key, stored[i]) != option }
+                    .map { "$path.$key: $it" } +
+                    stored.groupBy { it }.filterValues { it.size > 1 }.keys.map { "$path.$key: two options stored as $it" }
+            }
+        }
+        assertTrue(tried > 100, "the options were found: $tried")
+        assertEquals(emptyList(), wrong)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 8), "network".toshiakiSettingsEntries().single { it.preferenceKey == "networkImageParallel" }
+            .let { toshiakiPreferenceOptions("network", it) }
+            .map { com.valoser.futacha.shared.classic.parseCompatImageParallelism(toshiakiPreferenceStoredValue("networkImageParallel", it)) })
+        // Read as 1 as well, "11" is still not what the choice means: an earlier version of the app reads the setting too.
+        assertEquals("1", toshiakiPreferenceStoredValue("networkImageParallel", "1本(1枚ずつ)"))
+        assertEquals(1, com.valoser.futacha.shared.classic.parseCompatImageParallelism("11"), "stored by an earlier version")
+        assertEquals("1本(1枚ずつ)", toshiakiPreferenceDisplayValue("networkImageParallel", "11"))
     }
 
     @Test

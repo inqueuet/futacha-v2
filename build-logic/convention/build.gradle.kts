@@ -36,9 +36,17 @@ dependencies {
 tasks.test {
     val aar: FileCollection = guardedFoundationAar
     inputs.files(aar)
-    // Phase 14 11-B4: the quality tasks' tests read the repository's inventories and the evidence they name.
+    // Phase 14 11-B4: the quality tasks' tests read the repository's inventories and the evidence they name: the lines of
+    // build-logic in gradle/test-reads.tsv (the modules' own are declared by quality.TestReads, which this build only makes).
     val repository = rootProject.layout.projectDirectory.dir("..")
-    inputs.dir(repository.dir("quality")).withPathSensitivity(PathSensitivity.RELATIVE)
+    val root = repository.asFile
+    root.resolve("gradle/test-reads.tsv").readLines().filter { it.startsWith("build-logic\t") }.map { it.substringAfter('\t') }
+        .flatMap { path ->
+            if (!path.startsWith("*/")) listOf(root.resolve(path))
+            else root.listFiles().orEmpty().filter { it.resolve("build.gradle.kts").isFile }.map { it.resolve(path.removePrefix("*/")) }
+        }
+        .filter { it.exists() }.sorted()
+        .forEach { inputs.dir(it).withPathSensitivity(PathSensitivity.RELATIVE) }
     val repositoryPath = repository.asFile.canonicalPath
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Dfutacha.guardedFoundationAar=" + aar.singleFile.absolutePath, "-Dfutacha.repositoryRoot=$repositoryPath")

@@ -1,8 +1,10 @@
 package com.valoser.futacha.shared.media.analysis
 
+import com.valoser.futacha.shared.util.inTurn
 import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.media.*
 import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.FileReadSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -42,7 +44,9 @@ internal class ModelStore(
     private val life = SupervisorJob()
     private val scope = CoroutineScope(life + dispatcher)
     private val mutex = Mutex()
-    private val locks = catalog.keys.associateWith { Mutex() }
+    // One turn per model at a time (a download, an import, a check), on a queue: no lock held over the disk or the
+    // network (LockIoArchitectureTest).
+    private val locks = catalog.keys.associateWith { model -> com.valoser.futacha.shared.util.WorkQueue("model-$model", maxRequests = 16) }
     private val progress = catalog.keys.associateWith { MutableStateFlow<ModelInstallProgress?>(null) }
     private class Flight(val task: Deferred<VerifiedModel>, var readers: Int = 0)
     private val flights = mutableMapOf<AnalysisModel, Flight>()
@@ -61,12 +65,12 @@ internal class ModelStore(
             check(life.isActive) { "モデル管理は終了しました" }
             flights.getOrPut(model) {
                 Flight(scope.async(start = CoroutineStart.LAZY) {
-                    locks.getValue(model).withLock {
+                    locks.getValue(model).inTurn {
                         val spec = catalog.getValue(model)
                         // The resumable partial is named after the distribution. A recreated store
                         // (another host) must not append to it while this process still writes it.
                         withDownloadLock(modelDirectory(), spec) {
-                            verifiedOnDisk(spec) ?: install(spec, importing = false, openSource = null)
+                            verifiedOnDisk(spec) ?: install(spec, import = null)
                         }
                     }
                 })
@@ -96,7 +100,7 @@ internal class ModelStore(
      */
     suspend fun present(model: AnalysisModel, permit: MediaFeaturePermit): Boolean = allowed(permit) {
         owned {
-            locks.getValue(model).withLock {
+            locks.getValue(model).inTurn {
                 val spec = catalog.getValue(model)
                 val metadata = fileSystem.metadataOrNull(modelDirectory().resolve("${spec.sha256}.onnx"))
                 metadata != null && metadata.isRegularFile && metadata.symlinkTarget == null && metadata.size == spec.bytes
@@ -121,12 +125,20 @@ internal class ModelStore(
 
     /** Rehash on every session acquisition. A same-size corrupted file is never executable. */
     suspend fun verified(model: AnalysisModel, permit: MediaFeaturePermit): VerifiedModel? = allowed(permit) {
-        owned { locks.getValue(model).withLock { verifiedOnDisk(catalog.getValue(model)) } }
+        owned { locks.getValue(model).inTurn { verifiedOnDisk(catalog.getValue(model)) } }
     }
 
     /** The selected ONNX source is opened once only after checking the editor's permit. */
     suspend fun import(model: AnalysisModel, permit: MediaFeaturePermit, openSource: suspend () -> Source): VerifiedModel = allowed(permit) {
-        owned { locks.getValue(model).withLock { install(catalog.getValue(model), importing = true, openSource) } }
+        owned { locks.getValue(model).inTurn { install(catalog.getValue(model)) { sink, limit -> openSource().use { copy(it, sink, limit) } } } }
+    }
+
+    /**
+     * [import] of a document another app gives piece by piece (outsideRead). Every read of it only waits, so a cancel
+     * ends the import at once and the next one gets its turn, also while the other app does not answer.
+     */
+    suspend fun import(model: AnalysisModel, permit: MediaFeaturePermit, source: FileReadSource): VerifiedModel = allowed(permit) {
+        owned { locks.getValue(model).inTurn { install(catalog.getValue(model)) { sink, limit -> copy(source, sink, limit) } } }
     }
 
     private suspend fun <T> owned(block: suspend () -> T): T {
@@ -157,7 +169,7 @@ internal class ModelStore(
         return if (matches(path, spec.bytes, spec.sha256)) VerifiedModel(spec, path) else null
     }
 
-    private suspend fun modelDirectory(): Path = cleanupMutex.withLock {
+    private suspend fun modelDirectory(): Path = cleanupMutex.inTurn {
         directory.value.also { root ->
             if (root !in preparedDirectories) {
                 val modelNames = AnalysisModel.entries.joinToString("|") { it.name }
@@ -200,7 +212,8 @@ internal class ModelStore(
         }
     }
 
-    private suspend fun install(spec: AnalysisModelSpec, importing: Boolean, openSource: (suspend () -> Source)?): VerifiedModel {
+    private suspend fun install(spec: AnalysisModelSpec, import: (suspend (BufferedSink, Long) -> Unit)?): VerifiedModel {
+        val importing = import != null
         val token = Random.nextLong().toULong().toString(36)
         val root = modelDirectory()
         val resumable = !importing && downloader.value.supportsResume
@@ -226,7 +239,7 @@ internal class ModelStore(
                     }
                 }
                 bounded.buffer().use { sink ->
-                    if (importing) requireNotNull(openSource).invoke().use { copy(it, sink, expected) }
+                    if (import != null) import(sink, expected)
                     else if (resumable) downloader.value.resumeDownload(spec.distribution, sink, start)
                     else downloader.value.download(spec.distribution, sink)
                 }
@@ -275,12 +288,24 @@ internal class ModelStore(
         }
     }
 
+    private suspend fun copy(source: FileReadSource, sink: BufferedSink, limit: Long) {
+        val buffer = ByteArray(COPY_BYTES.toInt())
+        var copied = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = source.read(buffer)
+            if (count == -1) break
+            if (count <= 0 || count > limit - copied) throw IOException("モデルのサイズが一致しません")
+            sink.write(buffer, 0, count); copied += count
+        }
+    }
+
     override fun close() { life.cancel() }
     suspend fun closeAndAwait() { close(); life.join() }
     private companion object {
         const val COPY_BYTES = 64L * 1024
         const val RESUMABLE_PARTIAL_MAX_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000
-        val cleanupMutex = Mutex()
+        val cleanupMutex = com.valoser.futacha.shared.util.WorkQueue("model-folder", maxRequests = 64)
         val preparedDirectories = mutableSetOf<Path>()
         /** Process-wide, per installed file: per-instance [locks] do not cover other stores. */
         val downloadLocks = KeyedMutex<Path>()

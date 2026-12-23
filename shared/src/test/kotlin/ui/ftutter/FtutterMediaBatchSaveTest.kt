@@ -40,7 +40,7 @@ class FtutterMediaBatchSaveTest {
             if (request.encodedPath.endsWith("2.jpg")) respondError(404) else respond(byteArrayOf(1, 2, 3))
         }.use { client ->
             val result = ftutterSaveMediaBatch(SingleMediaSaveService(client.http, fs), fs, urls, "b", "1", location, "スレ") {}
-            assertEquals(FtutterBatchSaveResult(saved = 2, failed = 1), result)
+            assertEquals(FtutterBatchSaveResult(saved = 2, unsaved = listOf(urls[1])), result)
             assertEquals(1, fs.batches)
             assertEquals(emptyList(), fs.withoutIndex, "every destination access uses the one batch index")
             assertEquals("2個のファイルを保存しました（1個は保存できませんでした）", ftutterBatchSaveMessage(result))
@@ -54,7 +54,7 @@ class FtutterMediaBatchSaveTest {
             val result = ftutterSaveMediaBatch(SingleMediaSaveService(client.http, fs), fs, urls, "b", "1", location, "スレ") {}
             assertEquals(0, requests, "no media is downloaded into an unwritable folder")
             assertEquals(0, result.saved)
-            assertEquals(3, result.failed)
+            assertEquals(urls, result.unsaved, "what was not reached can be tried again")
             assertTrue(ftutterBatchSaveMessage(result).contains("選び直し"), ftutterBatchSaveMessage(result))
         }
     }
@@ -64,20 +64,21 @@ class FtutterMediaBatchSaveTest {
         val holding = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val other = async(start = CoroutineStart.UNDISPATCHED) {
-            runProtectedThreadSave("別の保存", MutableStateFlow<SaveProgress?>(null)) { holding.complete(Unit); release.await() }
+            runProtectedThreadSave("別の保存", MutableStateFlow<SaveProgress?>(null), ended = { com.valoser.futacha.shared.service.ProtectedSaveEnd.SAVED }) { holding.complete(Unit); release.await() }
         }
         holding.await()
         try {
             FakeHttp(HttpStack.OkHttp) { respond(byteArrayOf(1)) }.use { client ->
                 val result = ftutterSaveMediaBatch(SingleMediaSaveService(client.http, fs), fs, urls, "b", "1", location, "スレ") {}
                 assertEquals(0, result.saved)
+                assertEquals(urls, result.unsaved)
                 assertEquals("別の保存を実行中です", ftutterBatchSaveMessage(result))
             }
         } finally { release.complete(Unit); other.await() }
     }
 
     @Test fun messagesKeepTheOrdinarySuccessText() {
-        assertEquals("3個のファイルを保存しました", ftutterBatchSaveMessage(FtutterBatchSaveResult(3, 0)))
-        assertEquals("保存先に書き込めません（1個は保存しました）", ftutterBatchSaveMessage(FtutterBatchSaveResult(1, 2, "保存先に書き込めません")))
+        assertEquals("3個のファイルを保存しました", ftutterBatchSaveMessage(FtutterBatchSaveResult(3, emptyList())))
+        assertEquals("保存先に書き込めません（1個は保存しました）", ftutterBatchSaveMessage(FtutterBatchSaveResult(1, urls.drop(1), "保存先に書き込めません")))
     }
 }

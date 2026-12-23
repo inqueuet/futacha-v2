@@ -120,14 +120,14 @@ class ActionRecordTest {
         val delegate = createRemoteBoardRepository(HttpBoardApi(requests.http), CookieRepository(requests.cookieStorage, com.valoser.futacha.shared.repository.NoWebViewCookies))
         val repository = FutachaSharedBoardRepository(delegate, store, requests.http)
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
                     ToshiakiApp(store = store, repository = repository, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }
-        }
+        }}
         compose.waitUntil(20_000) { compose.onAllNodesWithText(FIXTURE_BOARD).fetchSemanticsNodes().isNotEmpty() }
         step("boards")
         compose.onNodeWithText(FIXTURE_BOARD).performClick()

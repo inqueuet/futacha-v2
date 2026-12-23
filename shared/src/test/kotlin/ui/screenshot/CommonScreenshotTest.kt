@@ -31,7 +31,7 @@ class CommonScreenshotTest {
      */
     private fun window(name: String, content: @Composable () -> Unit) {
         val open = androidx.compose.runtime.mutableStateOf(false)
-        compose.setContent { MaterialTheme { if (open.value) content() } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { if (open.value) content() } }}
         compose.mainClock.autoAdvance = false
         // On the UI thread with the apply notice sent, as a press would: under the queued test dispatcher a write from
         // the test thread waits for a frame nobody asks for.

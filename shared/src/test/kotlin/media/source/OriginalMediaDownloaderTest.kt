@@ -8,13 +8,17 @@ import com.valoser.futacha.shared.network.http.testing.FakeHttpScope
 import com.valoser.futacha.shared.network.http.testing.FakeRequest
 import com.valoser.futacha.shared.network.http.testing.FakeResponse
 import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import okio.IOException
 import kotlin.test.*
+import org.junit.Rule
 
 /** [KtorOriginalMediaDownloaderTest]'s checks on `createOriginalMediaDownloader` over the OkHttp image use (10-9). */
 class OriginalMediaDownloaderTest {
+    @get:Rule val never = NeverCalled()
+
     private val request = OriginalMediaRequest("https://example.test/src/image.png?token=keep-me")
 
     private fun fake(handler: suspend FakeHttpScope.(FakeRequest) -> FakeResponse) =
@@ -84,7 +88,7 @@ class OriginalMediaDownloaderTest {
 
     @Test fun cacheMissIsNeverRetried(): Unit = runBlocking {
         var waited = false
-        val fake = fake { error("no request expected") }
+        val fake = fake { never("no request expected") }
         val downloader = createOriginalMediaDownloader(fake.http, maxBytes = 128, waitBeforeRetry = { _, _ -> waited = true })
         try {
             assertFalse(downloader.retryAfter(0, OriginalMediaNotCached()))

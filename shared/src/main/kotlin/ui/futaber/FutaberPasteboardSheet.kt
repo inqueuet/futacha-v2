@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.lazy.uniqueKeyedItems
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,8 +93,10 @@ internal fun FutaberPasteboardSheet(
     val shownRows = dragOrder.shown ?: rows
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
         val current = dragOrder.shown ?: rows
-        val moving = current.firstOrNull { it.id == from.key }
-        val target = current.firstOrNull { it.id == to.key }
+        // The rows' keys as the list shows them (a repeated id is told apart the same way).
+        val keys = com.valoser.futacha.shared.util.uniqueLazyKeys(current) { it.id }
+        val moving = current.getOrNull(keys.indexOf(from.key))
+        val target = current.getOrNull(keys.indexOf(to.key))
         // On the top level the folders stay above the other rows: a folder moves among the folders and a row among
         // the rows (audit B5).
         if (moving == null || target == null || moving.isFolder != target.isFolder) return@rememberReorderableLazyListState
@@ -153,8 +156,8 @@ internal fun FutaberPasteboardSheet(
                         HorizontalDivider(color = colors.settingsSeparator, thickness = 0.5.dp)
                     }
                 }
-                items(shownRows, key = { it.id }) { item ->
-                  ReorderableItem(reorderState, key = item.id, enabled = editing) { _ ->
+                uniqueKeyedItems(shownRows, key = { it.id }) { _, rowKey, item ->
+                  ReorderableItem(reorderState, key = rowKey, enabled = editing) { _ ->
                     PasteboardRow(
                         item = item,
                         link = link,

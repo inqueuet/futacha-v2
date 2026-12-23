@@ -86,7 +86,8 @@ internal data class BoardManagementBoardListCallbacks(
     val onMoveDown: (boards: List<BoardSummary>, index: Int) -> Unit,
     val onRename: (boards: List<BoardSummary>, boardId: String, name: String) -> Unit = { _, _, _ -> },
     // Persists a whole new order at once (the end of a drag).
-    val onReorder: (boards: List<BoardSummary>) -> Unit = {}
+    /** Saves the order; [onNotSaved] runs when it was not saved, so the list shows the stored order again. */
+    val onReorder: (boards: List<BoardSummary>, onNotSaved: () -> Unit) -> Unit = { _, _ -> }
 )
 
 /**
@@ -129,6 +130,7 @@ internal fun mutateBoardManagementOverlayState(
 }
 
 internal fun buildBoardManagementInteractionBindingsBundle(
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     historyInputs: BoardManagementHistoryInteractionInputs,
     stateInputs: BoardManagementStateInteractionInputs,
     overlayInputs: BoardManagementOverlayInteractionInputs,
@@ -136,6 +138,7 @@ internal fun buildBoardManagementInteractionBindingsBundle(
 ): BoardManagementInteractionBindingsBundle {
     val historyDrawerCallbacks = buildBoardManagementHistoryDrawerCallbacks(
         coroutineScope = historyInputs.coroutineScope,
+        lastingWork = lastingWork,
         closeDrawer = historyInputs.closeDrawer,
         onHistoryEntrySelected = historyInputs.onHistoryEntrySelected,
         onHistoryRefresh = historyInputs.onHistoryRefresh,
@@ -177,6 +180,7 @@ internal fun buildBoardManagementInteractionBindingsBundle(
     )
     val dialogCallbacks = buildBoardManagementDialogCallbacks(
         coroutineScope = historyInputs.coroutineScope,
+        lastingWork = lastingWork,
         onAddBoard = boardInputs.onAddBoard,
         onBoardDeleted = boardInputs.onBoardDeleted,
         setIsAddDialogVisible = {
@@ -207,9 +211,12 @@ internal fun buildBoardManagementInteractionBindingsBundle(
         }
     )
     // A change of order, pin or name that was not saved leaves the list as stored, and says so.
-    val saveBoardOrder: (List<BoardSummary>) -> Unit = { edited ->
+    val saveBoardOrder: (List<BoardSummary>, () -> Unit) -> Unit = { edited, onNotSaved ->
         historyInputs.coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (!boardInputs.onBoardsReordered(edited)) historyInputs.showSnackbar(BOARD_MANAGEMENT_ORDER_NOT_SAVED_MESSAGE)
+            if (!boardInputs.onBoardsReordered(edited)) {
+                onNotSaved()
+                historyInputs.showSnackbar(BOARD_MANAGEMENT_ORDER_NOT_SAVED_MESSAGE)
+            }
         }
     }
     val boardListCallbacks = BoardManagementBoardListCallbacks(
@@ -226,28 +233,28 @@ internal fun buildBoardManagementInteractionBindingsBundle(
             boards.getOrNull(index)?.id?.let { boardId ->
                 saveBoardOrder(boardListEdit(boards) { latest ->
                     toggleBoardSummaryPinned(latest, latest.indexOfFirst { it.id == boardId })
-                })
+                }) {} // the list shows the stored order: nothing to put back
             }
         },
         onMoveUp = { boards, index ->
             boards.getOrNull(index)?.id?.let { boardId ->
                 saveBoardOrder(boardListEdit(boards) { latest ->
                     moveBoardSummary(latest, latest.indexOfFirst { it.id == boardId }, moveUp = true)
-                })
+                }) {} // the list shows the stored order: nothing to put back
             }
         },
         onMoveDown = { boards, index ->
             boards.getOrNull(index)?.id?.let { boardId ->
                 saveBoardOrder(boardListEdit(boards) { latest ->
                     moveBoardSummary(latest, latest.indexOfFirst { it.id == boardId }, moveUp = false)
-                })
+                }) {} // the list shows the stored order: nothing to put back
             }
         },
         onRename = { boards, boardId, name ->
-            saveBoardOrder(boardListEdit(boards) { latest -> renameBoardSummary(latest, boardId, name) })
+            saveBoardOrder(boardListEdit(boards) { latest -> renameBoardSummary(latest, boardId, name) }) {}
         },
-        onReorder = { order ->
-            saveBoardOrder(boardListEdit(order) { latest -> reorderBoardSummariesLike(latest, order) })
+        onReorder = { order, onNotSaved ->
+            saveBoardOrder(boardListEdit(order) { latest -> reorderBoardSummariesLike(latest, order) }, onNotSaved)
         }
     )
     return BoardManagementInteractionBindingsBundle(

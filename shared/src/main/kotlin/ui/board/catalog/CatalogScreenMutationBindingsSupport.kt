@@ -66,7 +66,7 @@ internal fun buildCatalogScreenMutationBindings(
                 onCatalogModeWriteStarted()
                 coroutineScope.launch {
                     try {
-                        stateStore.setCatalogMode(keys, mode)
+                        if (!stateStore.setCatalogMode(keys, mode)) showMutationMessage(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)
                     } finally {
                         onCatalogModeWriteFinished()
                     }
@@ -75,21 +75,25 @@ internal fun buildCatalogScreenMutationBindings(
         },
         addCatalogNgWordEntry = { value ->
             val mutation = addCatalogNgWord(currentCatalogNgWords(), value)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistenceBindings.persistCatalogNgWords.persistListEdit(mutation.updatedWords) { latest ->
+                persistenceBindings.persistCatalogNgWords.persistListEdit(mutation.updatedWords, edit = { latest ->
                     addCatalogNgWord(latest, value).updatedWords
-                }
+                }) { outcome -> showMutationMessage(outcome.message(mutation.message)) }
+            } else {
+                showMutationMessage(mutation.message)
             }
-            showMutationMessage(mutation.message)
         },
         removeCatalogNgWordEntry = { entry ->
             val mutation = removeCatalogNgWord(currentCatalogNgWords(), entry)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistenceBindings.persistCatalogNgWords.persistListEdit(mutation.updatedWords) { latest ->
+                persistenceBindings.persistCatalogNgWords.persistListEdit(mutation.updatedWords, edit = { latest ->
                     removeCatalogNgWord(latest, entry).updatedWords
-                }
+                }) { outcome -> showMutationMessage(outcome.message(mutation.message)) }
+            } else {
+                showMutationMessage(mutation.message)
             }
-            showMutationMessage(mutation.message)
         },
         handleCatalogNgFilteringToggle = {
             val toggleState = toggleCatalogNgFiltering(currentCatalogNgFilteringEnabled())
@@ -98,48 +102,57 @@ internal fun buildCatalogScreenMutationBindings(
         },
         addGlobalWatchWordEntry = { value ->
             val mutation = addWatchWord(currentGlobalWatchWords(), value)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistenceBindings.persistGlobalWatchWords.persistListEdit(mutation.updatedWords) { latest ->
+                persistenceBindings.persistGlobalWatchWords.persistListEdit(mutation.updatedWords, edit = { latest ->
                     addWatchWord(latest, value).updatedWords
-                }
+                }) { outcome -> showMutationMessage(outcome.message(mutation.message)) }
+            } else {
+                showMutationMessage(mutation.message)
             }
-            showMutationMessage(mutation.message)
         },
         removeGlobalWatchWordEntry = { entry ->
             val mutation = removeWatchWord(currentGlobalWatchWords(), entry)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistenceBindings.persistGlobalWatchWords.persistListEdit(mutation.updatedWords) { latest ->
+                persistenceBindings.persistGlobalWatchWords.persistListEdit(mutation.updatedWords, edit = { latest ->
                     removeWatchWord(latest, entry).updatedWords
-                }
+                }) { outcome -> showMutationMessage(outcome.message(mutation.message)) }
+            } else {
+                showMutationMessage(mutation.message)
             }
-            showMutationMessage(mutation.message)
         },
         addBoardWatchWordEntry = { value ->
             val mutation = addWatchWord(currentBoardWatchWords(), value)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistenceBindings.persistBoardWatchWords.persistListEdit(mutation.updatedWords) { latest ->
+                persistenceBindings.persistBoardWatchWords.persistListEdit(mutation.updatedWords, edit = { latest ->
                     addWatchWord(latest, value).updatedWords
-                }
+                }) { outcome -> showMutationMessage(outcome.message(mutation.message)) }
+            } else {
+                showMutationMessage(mutation.message)
             }
-            showMutationMessage(mutation.message)
         },
         removeBoardWatchWordEntry = { entry ->
             val mutation = removeWatchWord(currentBoardWatchWords(), entry)
+            // Told after the write, as it went: it said 「追加しました」 before, also when the write was refused or failed.
             if (mutation.shouldPersist) {
-                persistenceBindings.persistBoardWatchWords.persistListEdit(mutation.updatedWords) { latest ->
+                persistenceBindings.persistBoardWatchWords.persistListEdit(mutation.updatedWords, edit = { latest ->
                     removeWatchWord(latest, entry).updatedWords
-                }
+                }) { outcome -> showMutationMessage(outcome.message(mutation.message)) }
+            } else {
+                showMutationMessage(mutation.message)
             }
-            showMutationMessage(mutation.message)
         },
         clearBoardWatchWordsOverride = {
-            persistenceBindings.clearBoardWatchWordsOverride()
-            showMutationMessage("この板の監視ワードを共通設定に戻しました")
+            persistenceBindings.clearBoardWatchWordsOverride { outcome ->
+                showMutationMessage(outcome.message("この板の監視ワードを共通設定に戻しました"))
+            }
         },
         updateCatalogDisplayStyle = { style ->
             if (stateStore != null) {
                 coroutineScope.launch {
-                    stateStore.setCatalogDisplayStyle(style)
+                    if (!stateStore.setCatalogDisplayStyle(style)) showMutationMessage(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)
                 }
             } else {
                 setLocalCatalogDisplayStyle(style)
@@ -149,7 +162,7 @@ internal fun buildCatalogScreenMutationBindings(
             val clamped = columns.coerceIn(MIN_CATALOG_GRID_COLUMNS, MAX_CATALOG_GRID_COLUMNS)
             if (stateStore != null) {
                 coroutineScope.launch {
-                    stateStore.setCatalogGridColumns(clamped)
+                    if (!stateStore.setCatalogGridColumns(clamped)) showMutationMessage(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)
                 }
             } else {
                 setLocalCatalogGridColumns(clamped)

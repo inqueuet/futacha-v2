@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.state.orSettingNotSaved
 import com.valoser.futacha.shared.ui.TabStripScale
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import androidx.compose.foundation.layout.Box
@@ -189,15 +190,15 @@ internal fun FutaberSettingsScreen(
     var sharedPath by rememberSaveable(stateSaver = BoundedSavedNullableText) { mutableStateOf<String?>(null) }
     // Writes and the font's copy / reset go on in the app's scope: pressing "完了" at once closes this screen and its own
     // scope would cancel them half way (re-audit L4).
-    val screenScope = androidx.compose.runtime.rememberCoroutineScope()
-    val scope = LocalFutaberAppTasks.current?.scope ?: screenScope
+    val lastingWork = LocalFutaberAppTasks.current?.scope ?: com.valoser.futacha.shared.ui.rememberLastingWork()
+    val scope = lastingWork.asScope
     var lockDialog by rememberSaveable { mutableStateOf(false) }
     var fontDialog by rememberSaveable { mutableStateOf(false) }
     var fileManagerDialog by rememberSaveable { mutableStateOf(false) }
-    val store: (suspend (AppStateStore) -> Unit) -> Unit = launch@{ block ->
+    val store: (suspend (AppStateStore) -> Boolean) -> Unit = launch@{ block ->
         val target = stateStore ?: return@launch
         scope.launch {
-            try { block(target) }
+            try { block(target).orSettingNotSaved() }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Throwable) {
                 com.valoser.futacha.shared.util.Logger.e("FutaberSettings", "Failed to save a setting", error)
@@ -275,7 +276,7 @@ internal fun FutaberSettingsScreen(
                 FutaberSettingsRoute.Theme -> {
                     FutaberSettingsThemePage(themeMode, onThemeModeChange)
                     // C14〜C17: the wallpapers, after the themes.
-                    FutaberWallpaperSections(settings, mediaServices, scope, onSettingChange, onNotice)
+                    FutaberWallpaperSections(settings, mediaServices, lastingWork, onSettingChange, onNotice)
                 }
                 FutaberSettingsRoute.Catalog -> FutaberSettingsCatalogPage(settings, onSettingChange)
                 FutaberSettingsRoute.Thread -> FutaberSettingsThreadPage(
@@ -306,20 +307,20 @@ internal fun FutaberSettingsScreen(
     alertRequest?.let { request -> FutaberSettingsAlert(request) { alertRequest = null } }
     }
     // Held here, not by the dialog: the dialog closes before the picked font arrives and is copied (see the function).
-    val fontActions = rememberFutaberCustomFontActions(mediaServices, scope, onNotice)
+    val fontActions = rememberFutaberCustomFontActions(mediaServices, lastingWork, onNotice)
     if (fontDialog && mediaServices != null) {
         FutaberCustomFontDialog(rememberFutaberCustomFontName(mediaServices.store), fontActions) { fontDialog = false }
     }
     if (fileManagerDialog && stateStore != null) {
-        FutaberPreferredFileManagerDialog(stateStore, scope, onNotice) { fileManagerDialog = false }
+        FutaberPreferredFileManagerDialog(stateStore, lastingWork, onNotice) { fileManagerDialog = false }
     }
     if (lockDialog) {
-        val lockHash by (stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null)).collectAsStateWithLifecycle(null)
+        val lockHash by remember(stateStore) { stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null) }.collectAsStateWithLifecycle(null)
         FutaberAppLockDialog(
             enabled = !lockHash.isNullOrBlank(),
             // Not saved: thrown, so the helper says 「保存できませんでした」 instead of nothing.
-            onSetPassword = { password -> store { check(it.setAppLockPassword(password)) { "the password was not saved" } } },
-            onClear = { store { check(it.clearAppLockPassword()) { "the lock was not cleared" } } },
+            onSetPassword = { password -> store { it.setAppLockPassword(password) } },
+            onClear = { store { it.clearAppLockPassword() } },
             onDismiss = { lockDialog = false }
         )
     }
@@ -371,7 +372,7 @@ private fun ColumnScope.FutaberSettingsRootPage(
     onOpenNotifications: () -> Unit,
     onLock: () -> Unit,
     onFileManager: () -> Unit,
-    store: (suspend (AppStateStore) -> Unit) -> Unit,
+    store: (suspend (AppStateStore) -> Boolean) -> Unit,
     onWatchAlertSettingChangeRequested: ((Boolean) -> Unit)?,
     onArchiveReportEnabledChanged: (Boolean) -> Unit
 ) {
@@ -483,12 +484,13 @@ internal data class FutaberSettingsStoreValues(
 
 @Composable
 private fun rememberFutaberSettingsStoreValues(stateStore: AppStateStore?): FutaberSettingsStoreValues {
-    val updateCheck by (stateStore?.isUpdateCheckEnabled ?: kotlinx.coroutines.flow.flowOf(true)).collectAsStateWithLifecycle(true)
-    val backgroundRefresh by (stateStore?.isBackgroundRefreshEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsStateWithLifecycle(false)
-    val watchAlert by (stateStore?.isWatchAlertEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsStateWithLifecycle(false)
-    val lightweight by (stateStore?.isLightweightModeEnabled ?: kotlinx.coroutines.flow.flowOf(false)).collectAsStateWithLifecycle(false)
-    val lockHash by (stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null)).collectAsStateWithLifecycle(null)
-    val appIcon by (stateStore?.appIconVariant ?: kotlinx.coroutines.flow.flowOf(com.valoser.futacha.shared.model.AppIconVariant.Current))
+    // Each flow is made once per store: one made at each composition was collected again at each composition.
+    val updateCheck by remember(stateStore) { stateStore?.isUpdateCheckEnabled ?: kotlinx.coroutines.flow.flowOf(true) }.collectAsStateWithLifecycle(true)
+    val backgroundRefresh by remember(stateStore) { stateStore?.isBackgroundRefreshEnabled ?: kotlinx.coroutines.flow.flowOf(false) }.collectAsStateWithLifecycle(false)
+    val watchAlert by remember(stateStore) { stateStore?.isWatchAlertEnabled ?: kotlinx.coroutines.flow.flowOf(false) }.collectAsStateWithLifecycle(false)
+    val lightweight by remember(stateStore) { stateStore?.isLightweightModeEnabled ?: kotlinx.coroutines.flow.flowOf(false) }.collectAsStateWithLifecycle(false)
+    val lockHash by remember(stateStore) { stateStore?.appLockPasswordHash ?: kotlinx.coroutines.flow.flowOf<String?>(null) }.collectAsStateWithLifecycle(null)
+    val appIcon by remember(stateStore) { stateStore?.appIconVariant ?: kotlinx.coroutines.flow.flowOf(com.valoser.futacha.shared.model.AppIconVariant.Current) }
         .collectAsStateWithLifecycle(com.valoser.futacha.shared.model.AppIconVariant.Current)
     return FutaberSettingsStoreValues(updateCheck, backgroundRefresh, watchAlert, lightweight, !lockHash.isNullOrBlank(), appIcon.label)
 }
@@ -547,8 +549,8 @@ private fun FutaberSettingsTopRowItem(
 
 /** The app icon choice. */
 @Composable
-private fun FutaberSettingsAppIconPage(stateStore: AppStateStore?, store: (suspend (AppStateStore) -> Unit) -> Unit) {
-    val appIcon by (stateStore?.appIconVariant ?: kotlinx.coroutines.flow.flowOf(com.valoser.futacha.shared.model.AppIconVariant.Current))
+private fun FutaberSettingsAppIconPage(stateStore: AppStateStore?, store: (suspend (AppStateStore) -> Boolean) -> Unit) {
+    val appIcon by remember(stateStore) { stateStore?.appIconVariant ?: kotlinx.coroutines.flow.flowOf(com.valoser.futacha.shared.model.AppIconVariant.Current) }
         .collectAsStateWithLifecycle(com.valoser.futacha.shared.model.AppIconVariant.Current)
     SettingsSection("アプリアイコン") {
         // "ミッドナイト" is not offered: the store turns it back into the default when saved (as ふたちゃ's list shows two).
@@ -820,7 +822,7 @@ private fun FutaberSettingsExtrasPage(
         SwitchRow("全タブを確認", "ext-tabs-check", settings.extTabsCheck) {
             onSettingChange(FutaberSettingKeys.EXT_TABS_CHECK, if (it) "ON" else "OFF")
         }
-        SwitchRow("カタログでボリュームキーを1画面スクロール（Android）", "ext-catalog-volume-key", settings.extCatalogVolumeKey) {
+        SwitchRow("カタログでボリュームキーを1画面スクロール", "ext-catalog-volume-key", settings.extCatalogVolumeKey) {
             onSettingChange(FutaberSettingKeys.EXT_CATALOG_VOLUME_KEY, if (it) "ON" else "OFF")
         }
         SwitchRow("URLから開く（カタログ更新の長押し）", "ext-open-url", settings.extOpenUrl) {
@@ -915,7 +917,7 @@ private fun FutaberSettingsExtrasPage(
             "・ツリー表示：引用先のレスの下に返信を並べます\n" +
             "・レスを抽出：自分の書き込み、そうだねが多い、削除されたレス、URLを含む、画像のあるレス\n" +
             "・履歴の検索・並べ替え・一括更新・印：管理パネルの「履歴」の上に帯が出て、行には落ちた・書き込み済み・保存済みの印が付きます\n" +
-            "・閉じたタブを元に戻す：タブを長押しした一覧に項目が出ます（この起動中に閉じたタブ）\n" +
+            "・閉じたタブを元に戻す：タブを長押しした一覧に項目が出ます（閉じてから24時間、20件まで）\n" +
             "・動画をビューアで再生：画像ビューアの動画ページが動画ビューア（再生・一時停止・停止・音量）になります。最初からオンで、開いた時は停止した状態です\n" +
             "・メールのボタン：書き込み設定のメール欄に、ふたちゃ・としあき(仮)と同じ値を入れます\n" +
             "・オートスクロールの量と間隔は、ふたちゃ・としあき(仮)と共通の値です\n" +
@@ -933,12 +935,12 @@ private fun FutaberSettingsExtrasPage(
             "・板ごとに表示順序を記憶：カタログの表示順序を板ごとに覚えます。まだ選んでいない板は共通の表示順序です\n" +
             "・カタログ長押しの画像NG：スレッドの画像を、ふたちゃ・としあき(仮)と共通の画像NGに登録します（公式の板だけ）\n" +
             "・画像一覧の列数：画像ビューアの設定（縦持ち・横持ちの列数）に合わせます。オフなら3列です\n" +
-            "・書き込みツール：書き込み画面の添付ボタン（カメラ）を長押しすると、手書き・あぷ小へのアップロード・音声入力・回線情報・機種情報を選べます。回線情報は、押した時だけ外部のサービス（ipinfo.io・ipify）へ問い合わせます。書き込みがCookieの理由で失敗した時は「Cookieを確認」が出ます。img板の返信のように画像を添付できない板では、オフでも添付ボタンから手書きを選べます\n" +
+            "・書き込みツール：書き込み画面の添付ボタン（カメラ）を押すと、手書き・あぷ小へのアップロード・音声入力・回線情報・機種情報を選べます。回線情報は、押した時だけ外部のサービス（ipinfo.io・ipify）へ問い合わせます。書き込みがCookieの理由で失敗した時は「Cookieを確認」が出ます。img板の返信のように画像を添付できない板では、オフでも添付ボタンから手書きを選べます\n" +
             "・下書きに添付も残す：書き込み画面を閉じても、添付した画像・動画を下書きと一緒に端末内に残します。開き直すと、その時の板の制限で確かめてから戻します。送信・クリア・オフにした時に消えます\n" +
             "・履歴の全件削除：「履歴の検索・並べ替え…」をオンにすると、履歴の帯に「全件削除」も出ます。ふたちゃ・としあき(仮)の履歴、自分の書き込みの記録、自動保存したコピーも消えます（タブ・お気に入り・保存箱は残ります）\n" +
             "・履歴のエクスポート・インポート：管理パネルの「履歴」の上に「アーカイブ」が出ます。ふたちゃと同じ履歴アーカイブを、アプリ内の決まった場所に書き出し・読み込みます。読み込んだスレッドの本文は、ふたちゃで開けます\n" +
             "・アプリを開いている間も巡回する：ふたちゃと同じく、巡回・タブの自動確認を1分ごとに確かめて、時間になったものを実行します。間隔と通信の条件は「バックグラウンド」「キーワード通知・巡回」の共通の設定に従います\n" +
-            "・外部のにじろぐと連携（Android）：キーワード通知・巡回の画面で「外部にじろぐの結果を表示」を選ぶと、管理パネルの「通知」に、にじろぐ(仮)の結果が並びます\n" +
+            "・外部のにじろぐと連携：キーワード通知・巡回の画面で「外部にじろぐの結果を表示」を選ぶと、管理パネルの「通知」に、にじろぐ(仮)の結果が並びます\n" +
             "・保存形式に「メディアのみ」：操作メニューの「スレッドを保存」で、画像・動画だけをZIPまたはフォルダに保存する形式も選べます（ふたちゃと同じ保存です）\n" +
             "・カスタムフォント：ふたちゃ・としあき(仮)と共通のフォント（TTF・OTF）をこのモードの文字にも使います。「フォントを選ぶ」で変えると、他のモードのフォントも変わります\n" +
             "・表示順序に「そ順」「監視」：カタログの表示順序に2つ加わります。「監視」は、キーワード通知・巡回のキーワードと、ふたちゃ・としあき(仮)のカタログ抽出ルールに一致するスレッドを、新順・古順のカタログから集めます\n" +
@@ -1282,13 +1284,13 @@ private fun StepperRow(
 }
 
 /**
- * The first lines of the "拡張機能" page: most extensions are off by default and leave the screens as the original
- * app has them, but four things work from the start (each named here, with where it can be turned off if it can).
+ * The first lines of the "拡張機能" page: most entries are on from the start,
+ * the ones that are off are named, and so is the notice of the threads read, a setting of its own that is off.
  */
 internal const val FUTABER_EXTRAS_NOTE_INTRO =
     "ふたちゃ・としあき(仮)・ふたったー風にある機能のうち、元のアプリには無いものです。入口はほとんど最初からオンで、futaberの項目の後ろに出ます。オフにするとfutaberの画面に近づきます。\n" +
         "最初オフなのは次です：ツリー表示、NGのレスへの返信も隠す、スレッドを先頭から開く、レスごとのそうだね・NGのボタン、音量キー、板ごとの表示順序、板名の誤投稿確認、画像一覧の選択保存、お気に入りのタブを残す、板一覧の下寄せ。\n" +
-        "このほか、閲覧したスレのURLの過去ログ保存サービスへの通知（設定の「閲覧スレ通知」でオフにできます）は最初から働きます。"
+        "このほか、閲覧したスレのURLを過去ログ保存サービスへ知らせる機能（設定の「閲覧スレ通知」）があり、最初はオフです。"
 
 /** M23: the switch that brings back the old 「コピー」 (the post's text copied at once, no copy panel). */
 internal const val FUTABER_INSTANT_COPY_SWITCH = "レスの「コピー」で本文をすぐコピー"

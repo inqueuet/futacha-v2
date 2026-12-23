@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.media.analysis
 
 import com.valoser.futacha.shared.media.*
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -9,8 +10,11 @@ import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.toByteString
 import kotlin.random.Random
 import kotlin.test.*
+import org.junit.Rule
 
 class ModelStoreTest {
+    @get:Rule val never = NeverCalled()
+
     @Test fun interruptedTransferResumesItsPersistedBytesOnTheNextDownload() = runBlocking {
         val directory = FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve("model-resume-test-${Random.nextLong()}")
         val gate = MediaFeatureGate().apply { update(enabled) }
@@ -129,7 +133,7 @@ class ModelStoreTest {
                 FileSystem.SYSTEM.write(directory.resolve(name)) { writeUtf8("partial") }
             }
             val later = if (expired) 8L * 24 * 60 * 60 * 1000 else 0L
-            val store = ModelStore(gate, { directory }, { error("no HTTP") }, models = listOf(spec),
+            val store = ModelStore(gate, { directory }, { never("no HTTP") }, models = listOf(spec),
                 now = { kotlin.time.Clock.System.now().toEpochMilliseconds() + later })
             try {
                 assertNull(store.verified(id, gate.permit(MediaFeature.IMAGE_EDITOR)!!))
@@ -184,7 +188,7 @@ class ModelStoreTest {
             assertFailsWith<CancellationException> { f.store.download(id, stale) }
             f.gate.update(enabled)
             assertFailsWith<CancellationException> { f.store.verified(id, stale) }
-            assertFailsWith<CancellationException> { f.store.import(id, stale) { error("must not open input") } }
+            assertFailsWith<CancellationException> { f.store.import(id, stale) { never("must not open input") } }
             val other = MediaFeatureGate().apply { update(enabled.copy(promptDisplayEnabled = true)) }
             assertFailsWith<CancellationException> { f.store.download(id, other.permit(MediaFeature.IMAGE_EDITOR)!!) }
             assertFailsWith<IllegalArgumentException> { f.store.download(id, other.permit(MediaFeature.PROMPT)!!) }
@@ -213,7 +217,7 @@ class ModelStoreTest {
                 val task = launch { f.store.download(id, f.permit()) }
                 started.await()
                 val active = f.files().single { it.name.startsWith("NUDE_NET-") }
-                val second = ModelStore(f.gate, { f.directory }, { error("no HTTP") }, models = listOf(f.spec))
+                val second = ModelStore(f.gate, { f.directory }, { never("no HTTP") }, models = listOf(f.spec))
                 try {
                     assertNull(second.verified(id, f.permit()))
                     assertTrue(fs.exists(active))
@@ -329,6 +333,33 @@ class ModelStoreTest {
             assertEquals(result, f.store.verified(id, f.permit()))
             assertContentEquals(payload, FileSystem.SYSTEM.read(result.path) { readByteArray() })
             assertEquals(0, f.clients.value); assertEquals(listOf(result.path), f.files())
+        }
+    }
+
+    /** The file of another app, piece by piece: the same checks, and a stop while it does not answer ends it at once. */
+    @Test fun aFileTakenInPiecesIsVerifiedAndAStuckOneLetsTheNextIn() = runBlocking {
+        fun pieces(bytes: ByteArray, before: suspend (Int) -> Unit = {}) = object : com.valoser.futacha.shared.util.FileReadSource {
+            var at = 0
+            override suspend fun read(bytesInto: ByteArray, offset: Int, length: Int): Int {
+                before(at)
+                if (at == bytes.size) return -1
+                val count = minOf(length, 2, bytes.size - at)
+                bytes.copyInto(bytesInto, offset, at, at + count); at += count
+                return count
+            }
+        }
+        using { f ->
+            for (bad in listOf(payload.copyOf(payload.size - 1), payload + 1, ByteArray(payload.size))) {
+                assertFails { f.store.import(id, f.permit(), pieces(bad)) }
+                assertTrue(f.files().isEmpty())
+            }
+            val stuck = CompletableDeferred<Unit>()
+            val importing = launch(Dispatchers.Default) { f.store.import(id, f.permit(), pieces(payload) { at -> if (at > 0) { stuck.complete(Unit); awaitCancellation() } }) }
+            stuck.await()
+            withTimeout(2_000) { importing.cancelAndJoin() }
+            assertTrue(f.files().isEmpty())
+            val result = withTimeout(5_000) { f.store.import(id, f.permit(), pieces(payload)) }
+            assertContentEquals(payload, FileSystem.SYSTEM.read(result.path) { readByteArray() })
         }
     }
 

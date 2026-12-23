@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.classic
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.cutText
 
 class ToshiakiNavigationAndLinkFixesTest {
     // M3: Post / Gallery / Viewer return to the workspace (and so the main screen or catalog) they came from.
@@ -78,9 +79,9 @@ class ToshiakiNavigationAndLinkFixesTest {
         val cleaned = cleanCompatThreadReferenceWord(word, maxLength = 20)
         assertEquals(19, cleaned.length)
         assertTrue(cleaned.last().isLowSurrogate())
-        assertEquals("abc", "abcdef".takeWithoutSplittingSurrogatePair(3))
-        assertEquals("😀", "😀😀".takeWithoutSplittingSurrogatePair(3))
-        assertEquals("😀😀", "😀😀".takeWithoutSplittingSurrogatePair(4))
-        assertEquals("", "😀".takeWithoutSplittingSurrogatePair(1))
+        assertEquals("abc", "abcdef".cutText(3))
+        assertEquals("😀", "😀😀".cutText(3))
+        assertEquals("😀😀", "😀😀".cutText(4))
+        assertEquals("", "😀".cutText(1))
     }
 }

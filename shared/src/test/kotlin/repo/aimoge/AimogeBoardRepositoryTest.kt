@@ -180,4 +180,22 @@ class AimogeBoardRepositoryTest {
         assertTrue(page.threadCreatedAtEpochMillis.isNotEmpty())
         assertTrue(page.threadCreatedAtEpochMillis.keys.all { key -> page.items.any { it.id == key } })
     }
+
+    /** Every read of the site tells its refusal: the catalog's did not, and background reads went on asking a site that refused. */
+    @Test
+    fun aRefusedReadIsToldWhateverWasRead() = runTest {
+        val told = mutableListOf<Throwable>()
+        val engine = FakeHttp(HttpStack.OkHttp) { respond("{}", 429, mapOf("Content-Type" to "application/json")) }
+        val repository = AimogeBoardRepository(engine.http, nowMillis = { NOW }, onReadError = { told += it })
+        val reads = listOf<Pair<String, suspend () -> Unit>>(
+            "thread" to { val _ = repository.getThread(BOARD, THREAD) },
+            "catalog" to { val _ = repository.getCatalog(BOARD, CatalogMode.Many) },
+            "catalog page" to { val _ = repository.getCatalogPage(BOARD, CatalogMode.New) },
+        )
+        for ((name, read) in reads) {
+            told.clear()
+            assertFailsWith<NetworkException>(name) { read() }
+            assertEquals(1, told.size, name)
+        }
+    }
 }

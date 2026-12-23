@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.ui.semantics.selected
 import com.valoser.futacha.shared.ui.ChoiceKind
 import com.valoser.futacha.shared.ui.choice
@@ -269,7 +272,7 @@ internal fun FtutterDrawerPanel(
             )
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("ftutter-drawer-list")) {
-            items(rows, key = { it.url }) { row ->
+            uniqueItems(rows, key = { it.url }) { row ->
                 if (selecting) {
                     FtutterDrawerRow(
                         row, design,
@@ -279,7 +282,7 @@ internal fun FtutterDrawerPanel(
                         onLongPress = {},
                         checked = row.url in chosen
                     )
-                    return@items
+                    return@uniqueItems
                 }
                 val swipeable = row.isTab && content != FtutterDrawerContent.HISTORY && dismissDirection != FtutterDismissDirection.NONE
                 if (swipeable) {
@@ -553,7 +556,7 @@ private fun FtutterDrawerRow(
             Box(Modifier.size(58.dp).clip(RoundedCornerShape(2.dp))) {
                 entry?.titleImageUrl?.takeIf { it.isNotBlank() }?.let { thumb ->
                     FtutterThumbnail(
-                        thumbnailUrl = thumb, fullImageUrl = null, targetSizePx = 160, contentDescription = "",
+                        thumbnailUrl = thumb, fullImageUrl = null, targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(58.dp), contentDescription = "",
                         modifier = Modifier.fillMaxSize().then(
                             Modifier.alpha(if (privacy) (1.0 - design.privacyTabDrawer).toFloat() else 1f)
                         )
@@ -609,7 +612,7 @@ internal fun FtutterTabDialog(
         containerColor = colors.popUp,
         modifier = Modifier.testTag("ftutter-tab-dialog"),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 @Composable
                 fun item(action: FtutterTabAction, icon: ImageVector, label: String) {
                     Row(
@@ -692,7 +695,7 @@ internal fun FtutterTabStrip(
         Modifier.fillMaxWidth().height(settings.tabHeight.dp).background(colors.toolBar).testTag("ftutter-tab-strip"),
         state = listState
     ) {
-        items(tabs, key = { it.url }) { tab ->
+        uniqueItems(tabs, key = { it.url }) { tab ->
             val selected = tab.url == opening
             val widthPx = with(androidx.compose.ui.platform.LocalDensity.current) { settings.tabWidth.dp.toPx() }
             Box(
@@ -751,7 +754,7 @@ internal fun FtutterTabStrip(
                 val titleBesideUnread = thumb.isNotBlank() || showStatus &&
                     com.valoser.futacha.shared.ui.board.threadStatusBadgeText(ftutterDisplayStatus(tab.entry)).isNotEmpty()
                 if (thumb.isNotBlank()) {
-                    FtutterThumbnail(thumbnailUrl = thumb, fullImageUrl = null, targetSizePx = 120, contentDescription = tab.entry?.title.orEmpty(),
+                    FtutterThumbnail(thumbnailUrl = thumb, fullImageUrl = null, targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(maxOf(settings.tabWidth, settings.tabHeight).dp), contentDescription = tab.entry?.title.orEmpty(),
                         modifier = Modifier.fillMaxSize().alpha(if (settings.privacy) (1.0 - design.privacyTabDrawer).toFloat() else 1f))
                     // M31：原作はサムネイルの下に題名を重ねる（青い字に白い縁）。
                     Row(Modifier.fillMaxWidth().align(Alignment.BottomStart), verticalAlignment = Alignment.Bottom) {

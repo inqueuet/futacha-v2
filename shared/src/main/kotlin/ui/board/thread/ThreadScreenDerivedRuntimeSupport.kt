@@ -138,7 +138,7 @@ internal fun rememberThreadScreenDerivedRuntimeState(
             buildThreadSearchMatches(searchTargets, normalizedSearchQuery)
         }
     }
-    val reportedLayout = displayedPostsLayout?.takeIf { it.posts.isNotEmpty() }
+    val reportedLayout = displayedPostsLayout?.takeIf { it.reported }
     val readAloudPosts = reportedLayout?.posts ?: currentPosts
     val readAloudItemsBeforePosts = reportedLayout?.itemsBeforePosts ?: 0
     val readAloudSkippedPostIds = reportedLayout?.collapsedPostIds.orEmpty()

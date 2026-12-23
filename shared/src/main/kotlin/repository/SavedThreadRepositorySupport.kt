@@ -37,6 +37,8 @@ internal data class AutoSaveEviction(
  * R-2b (N-6 A): the saves to remove so the rest fit in [maxTotalBytes] (least recently saved first, skipping
  * [isProtected] ones, using the sizes in the index), but a thread [isInHistory] loses only its pictures and
  * videos ([SavedThread.mediaSize]); its text is never removed for size, even when the text alone is over the limit.
+ * [isInHistory] null (not known now): the save loses its pictures and videos only, and one without a size for them is
+ * left as it is until the history is known.
  * Rows without a [SavedThread.mediaSize] (written before it) are removed whole, as before. Both kinds are chosen
  * together, least recently saved first.
  */
@@ -44,7 +46,7 @@ internal fun selectAutoSaveEviction(
     threads: List<SavedThread>,
     maxTotalBytes: Long,
     isProtected: (SavedThread) -> Boolean,
-    isInHistory: (SavedThread) -> Boolean
+    isInHistory: (SavedThread) -> Boolean?
 ): AutoSaveEviction {
     var total = threads.safeSavedThreadTotalSize()
     if (total <= maxTotalBytes) return AutoSaveEviction()
@@ -54,7 +56,9 @@ internal fun selectAutoSaveEviction(
         if (total <= maxTotalBytes) break
         if (isProtected(candidate)) continue
         val mediaSize = candidate.mediaSize
-        if (mediaSize != null && isInHistory(candidate)) {
+        val inHistory = isInHistory(candidate)
+        if (inHistory == null && mediaSize == null) continue
+        if (mediaSize != null && inHistory != false) {
             val media = mediaSize.coerceIn(0L, candidate.totalSize.coerceAtLeast(0L))
             if (candidate.mediaEvicted || media == 0L) continue
             mediaOnly += candidate
@@ -272,7 +276,10 @@ internal suspend fun SavedThreadRepository.mutateIndexThreadsReturningEvictedUnl
     transform: (List<SavedThread>) -> List<SavedThread>
 ): List<SavedThread> {
     val currentIndex = readSavedThreadIndexUnlocked()
-    val updatedThreads = transform(currentIndex.threads)
+    // Every change of the list goes through here, so every entry it writes is cut to what the list reads back: the
+    // snapshot add and the update wrote a longer title, and the whole entry was dropped on the next read
+    // (SavedThreadIndexLimitCases.everyWriterKeepsAVeryLongTitleInTheList). An entry that fits is kept as it is.
+    val updatedThreads = transform(currentIndex.threads).map(::fitSavedThreadIndexText)
     val updatedTotalSize = updatedThreads.safeSavedThreadTotalSize(::logTotalSizeOverflow)
     if (updatedThreads == currentIndex.threads && updatedTotalSize == currentIndex.totalSize) {
         // 12-S2: on the tables nothing is written; the add's deletion check still turns a deleted thread's save down

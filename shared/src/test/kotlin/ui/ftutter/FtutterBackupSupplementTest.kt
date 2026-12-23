@@ -123,4 +123,19 @@ class FtutterBackupSupplementTest {
         assertEquals("keep", repository.getCookiesFor("https://may.2chan.net/b/").single().value)
         assertTrue(ftutterImportNotice(emptyList(), 0, result).contains("同名の1件"))
     }
+
+    /** Every way a cookie of the backup is not moved is counted and said; the usable ones still are. */
+    @Test fun aCookieThatWasNotMovedIsTold() = runBlocking {
+        for ((bad, why) in listOf("a=1; a=2" to "repeated", "b=${"x".repeat(2_049)}" to "too long", "c=1,2" to "unsafe text", "d=あ" to "not a header text")) {
+            val repository = CookieRepository(PersistentCookieStorage(InMemoryFileSystem()), com.valoser.futacha.shared.repository.NoWebViewCookies)
+            val result = ftutterApplyBackupSupplements("ptmt=good; $bad", repository) { 0 }
+            assertEquals(1, result.cookieSaved, why)
+            assertEquals(1, result.cookieRefused, why)
+            assertEquals(listOf("ptmt"), repository.listCookies().map { it.name }, why)
+            assertTrue(result.notices.any { "使えないCookie 1件" in it }, why)
+        }
+        val whole = ftutterApplyBackupSupplements((0..5_000).joinToString("; ") { "n$it=1" }, null) { 0 }
+        assertTrue(whole.cookiesUnchecked)
+        assertTrue(whole.notices.any { "Cookieは多すぎる" in it })
+    }
 }

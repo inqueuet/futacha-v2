@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.repository.executeSavedThreadDeletePlan
+
 import com.valoser.futacha.shared.model.SavedThreadIndex
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.model.SavedThread
@@ -285,11 +287,37 @@ class SavedThreadsScreenTest {
         assertTrue(fileSystem.exists("saved_threads/${otherBoard.storageId}"))
     }
 
+    /** A delete slower than the lock-wait timeout runs to its end: it was cut half way and told as failed. */
+    @Test
+    fun aDeleteSlowerThanTheLockWaitRunsToItsEnd() = runBlocking {
+        val files = InMemoryFileSystem()
+        val slow = object : com.valoser.futacha.shared.util.FileSystem by files {
+            override suspend fun deleteRecursively(path: String): Result<Unit> {
+                kotlinx.coroutines.delay(300)
+                return files.deleteRecursively(path)
+            }
+        }
+        val repository = SavedThreadRepository(slow, baseDirectory = "saved_threads")
+        files.writeString("saved_threads/b__1/metadata.json", "{}").getOrThrow()
+
+        val outcome = repository.executeSavedThreadDeletePlan(
+            com.valoser.futacha.shared.repository.SavedThreadDeletePlan(
+                backupIndexPath = "unused", backupIndexJson = "{}", targetStorageIds = setOf("b__1"),
+                cutoffSavedAtByStorageId = emptyMap(),
+            ),
+            storageLockWaitTimeoutMillis = 50L,
+        )
+        assertTrue(outcome.deletionErrors.isEmpty(), "the delete ran to its end: ${outcome.deletionErrors}")
+        assertEquals(setOf("b__1"), outcome.successfullyDeletedStorageIds)
+        assertFalse(files.exists("saved_threads/b__1"))
+    }
+
     @Test
     fun deleteSavedThreadAndReload_returnsFailureWhenDeleteFails() = runBlocking {
         val fileSystem = DeleteFailingFileSystem(InMemoryFileSystem())
         val repository = SavedThreadRepository(fileSystem, baseDirectory = "saved_threads")
         val target = savedThread(threadId = "1", totalSize = 10L, savedAt = 100L)
+        fileSystem.writeString("saved_threads/${com.valoser.futacha.shared.repository.resolveSavedThreadStorageId(target)}/1.jpg", "picture").getOrThrow()
         repository.addThreadToIndex(target, startedAtMillis = Long.MAX_VALUE).getOrThrow()
 
         val result = deleteSavedThreadAndReload(repository, target)

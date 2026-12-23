@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -27,12 +28,12 @@ private val FUTABA_FOREST_SEARCH_BOARDS = setOf("may/b")
 
 private val THIRD_PARTY_THREAD_ID_REGEX = Regex("""/res/(\p{Nd}{1,20})\.html?""")
 private val FOREST_ITEM_REGEX = Regex(
-    """<a\p{IsWhite_Space}+href=['"]([^'"]*?/res/\p{Nd}{1,20}\.html?)['"][^>]*>(.*?)</a>""",
+    """<a[${REGEX_SPACE}]+href=['"]([^'"]*?/res/\p{Nd}{1,20}\.html?)['"][^>]*>(.*?)</a>""",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 )
 private val FOREST_THUMB_REGEX = Regex("""<img(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])src=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
 private val FOREST_TITLE_REGEX = Regex("""<small>(.*?)</small>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-private val FOREST_REPLY_REGEX = Regex("""<font(?![A-Za-z0-9_])[^>]*>\p{IsWhite_Space}*(\p{Nd}{1,9})\p{IsWhite_Space}*</font>""", RegexOption.IGNORE_CASE)
+private val FOREST_REPLY_REGEX = Regex("""<font(?![A-Za-z0-9_])[^>]*>[${REGEX_SPACE}]*(\p{Nd}{1,9})[${REGEX_SPACE}]*</font>""", RegexOption.IGNORE_CASE)
 private val HTML_TAG_REGEX = Regex("<[^>]+>")
 
 /**

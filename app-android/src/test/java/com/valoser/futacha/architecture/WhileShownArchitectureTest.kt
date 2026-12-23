@@ -171,6 +171,8 @@ class WhileShownArchitectureTest {
             "ToshiakiApp.kt: LaunchedEffect(state.pendingClose?.id)" to "deadline",
             // Restoring a thread's position tries three times 16 ms apart, then ends.
             "ThreadScreenEffectSupport.kt: LaunchedEffect(threadId, restoreState, displayedPostsLayout, isProvisionalContent)" to "three tries",
+            // Reading a kept attachment tries three times, under a second apart, then says it could not be read.
+            "KeptAttachment.kt: LaunchedEffect(sessions)" to "three tries",
         )
     }
 }

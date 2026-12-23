@@ -34,7 +34,7 @@ class CompatNgRegexLongTextTest {
         )
         val word = classicNgRegexWordOrNull(pattern)!!
         val started = TimeSource.Monotonic.markNow()
-        assertFalse(word.matches("k".repeat(3_000) + "x"))
+        assertFalse(word.takes("k".repeat(3_000) + "x"))
         assertTrue(started.elapsedNow() < 5.seconds, "Refused instead of matched: ${started.elapsedNow()}")
         assertTrue(ftutterIsSlowNgPattern(pattern), "Shown as not used in the NG list")
     }
@@ -42,14 +42,14 @@ class CompatNgRegexLongTextTest {
     @Test fun anOrdinaryQuadraticPatternStaysUsableOnLongPosts() {
         val word = classicNgRegexWordOrNull("q+r")!!
         assertTrue(classicRegexIsSafeForLongText(word.pattern, word.regex))
-        assertTrue(word.matches("q".repeat(3_000) + "r"))
+        assertTrue(word.takes("q".repeat(3_000) + "r"))
         assertFalse(ftutterIsSlowNgPattern("q+r"))
     }
 
     @Test fun onlyTheBeginningOfAVeryLongPostIsMatched() {
         val word = classicNgRegexWordOrNull("合言葉[0-9]")!!
-        assertTrue(word.matches("あ".repeat(100) + "合言葉1"))
-        assertFalse(word.matches("あ".repeat(CLASSIC_NG_REGEX_MAX_TEXT_CHARS) + "合言葉1"))
+        assertTrue(word.takes("あ".repeat(100) + "合言葉1"))
+        assertFalse(word.takes("あ".repeat(CLASSIC_NG_REGEX_MAX_TEXT_CHARS) + "合言葉1"))
     }
 
     @Test fun aPatternIsCompiledOnceAndFindNamesThePartItFound() {

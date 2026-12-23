@@ -85,9 +85,9 @@ android {
         // 100_000_040 with versionName 15.0 (audit 2026-12-08 S16-05).
         // 100_000_041: Phase 14 changes the watch's code (stage 4, 11-S2), so its versionCode goes up (design 11-2, 6).
         // 100_000_042: the owner had both bundles rebuilt with the versionCodes one up (2026-12-13).
-        // 100_000_043: both bundles one up again (2026-12-18); 100_000_044 on 2026-12-19.
-        versionCode = 100_000_044
-        versionName = "15.0"
+        // 100_000_043: both bundles one up again (2026-12-18); 100_000_044 on 2026-12-19; 100_000_045 with 15.1.
+        versionCode = 100_000_045
+        versionName = "15.1"
     }
 
     signingConfigs {
@@ -218,7 +218,7 @@ val releaseBundleFile = objects.fileProperty()
 androidComponents {
     onVariants(selector().all()) { variant ->
         if (variant.name == "release") {
-            releaseApkFolder.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.reference app))
+            releaseApkFolder.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK))
             // The AAB only when it can be signed (an unsigned release AAB is refused).
             if (hasReleaseSigningConfig || hasInjectedSigningConfig) {
                 releaseBundleFile.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.BUNDLE))
@@ -241,7 +241,6 @@ tasks.withType<Test>().configureEach {
     if (name == "testDebugUnitTest") {
         val fieldsOut = layout.buildDirectory.file("identifiers/fields-wear.txt")
         outputs.file(fieldsOut)
-        inputs.file(rootProject.file("quality/identifiers/serializers-wear.txt"))
         systemProperty("futacha.serialFieldsOut", fieldsOut.get().asFile.absolutePath)
     }
 }

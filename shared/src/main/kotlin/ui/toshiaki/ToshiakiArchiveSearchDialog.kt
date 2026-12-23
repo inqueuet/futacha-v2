@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.util.CuttableSavedText
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +56,7 @@ import com.valoser.futacha.shared.util.searchWordEdit
 import com.valoser.futacha.shared.util.AppDispatchers
 
 private enum class ToshiakiArchiveSearchMode { OR, AND }
-private val toshiakiArchiveWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
+private val toshiakiArchiveWhitespaceRegex = Regex("[${REGEX_SPACE}]+")
 private val toshiakiArchiveServerRegex = Regex("[a-z0-9-]+")
 private val toshiakiArchiveBoardRegex = Regex("[a-z0-9_-]+")
 private val toshiakiArchiveThreadIdRegex = Regex("[0-9]+")
@@ -276,7 +280,7 @@ internal fun ToshiakiArchiveSearchDialog(
             onDismissRequest = onDismiss,
             title = { Text("過去ログ検索の注意") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         "対応板は限られています。",
                         "保存時刻や反映時間は保証されません。",
@@ -309,7 +313,7 @@ internal fun ToshiakiArchiveSearchDialog(
         title = { Text("過去スレ検索") },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.verticalScroll(rememberScrollState()).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (archiveScope.offersOtherArchives()) TextButton(enabled = !loading && query.isNotBlank(), onClick = { search(true) }) { Text("他の保存先も検索") }
@@ -337,7 +341,7 @@ internal fun ToshiakiArchiveSearchDialog(
                     val suggestions = searchHistory.filter { it.startsWith(query.trim(), true) }.take(8)
                     if (suggestions.isNotEmpty()) {
                         LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)) {
-                            items(suggestions, key = { "suggestion-$it" }) { suggestion ->
+                            uniqueItems(suggestions, key = { "suggestion-$it" }) { suggestion ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically

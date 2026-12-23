@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -16,6 +15,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDismissibleDrawerRow
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiRowRemoval
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,7 +30,7 @@ class CompatDrawerSwipeRowInstrumentedTest {
         rule.setContent {
             Column {
                 Box(Modifier.testTag("row")) {
-                    ToshiakiDismissibleDrawerRow(itemKey = "a", onDismissed = { dismissed++ }) {
+                    ToshiakiDismissibleDrawerRow(itemKey = "a", onDismissed = ToshiakiRowRemoval { dismissed++; kotlinx.coroutines.CompletableDeferred(true) }) {
                         Box(Modifier.fillMaxWidth().height(height.value.dp))
                     }
                 }

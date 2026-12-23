@@ -13,14 +13,13 @@ class FutachaAiCommandTest {
         assertNull(parseFutachaAiDeepLink("futacha://ai?action=open_board&value=" + "x".repeat(64 * 1024)))
     }
 
+    /** A link that cannot hold every parameter within the parser's limit is not made (pairs were dropped to fit). */
     @Test
-    fun deepLinkBuilderKeepsGeneratedUrlWithinParserLimit() {
+    fun deepLinkBuilderMakesNoLinkPastTheParserLimit() {
         val parameters = (0 until 32).associate { index ->
             "key$index" to "値".repeat(12_000)
         }
-        val built = buildFutachaAiDeepLink(FutachaAiAction.OpenBoard, parameters)
-        assertTrue(built.length <= 64 * 1024)
-        assertNotNull(parseFutachaAiDeepLink(built))
+        assertNull(buildFutachaAiDeepLink(FutachaAiAction.OpenBoard, parameters))
     }
 
     @Test
@@ -136,7 +135,7 @@ class FutachaAiCommandTest {
             )
         )
 
-        assertEquals("二次元裏", command.boardSelectorParameter())
+        assertEquals("二次元裏", command.boardSelector()?.value)
         assertEquals("123", command.threadIdParameter())
         assertEquals("many", command.catalogModeParameter())
         assertEquals("検索語", command.searchQueryParameter())
@@ -150,40 +149,30 @@ class FutachaAiCommandTest {
         assertEquals("del", command.draftPasswordParameter())
     }
 
+    /** Parameters are kept whole (trimmed, a blank one left out) or refused together: nothing is cut or cleaned. */
     @Test
-    fun sanitizeCommandParametersRemovesUnsafeOrOversizedValues() {
-        val sanitized = sanitizeFutachaAiCommandParameters(
-            mapOf(
-                " query\u0000 " to " 注\u0000目 ",
-                "blank" to "   ",
-                "comment" to "x".repeat(13_000)
-            )
+    fun parametersAreKeptWholeOrRefusedTogether() {
+        assertEquals(
+            FutachaAiParameters.Accepted(mapOf("query" to "注目", "comment" to "x".repeat(12_000))),
+            acceptFutachaAiCommandParameters(mapOf(" query " to " 注目 ", "blank" to "   ", "comment" to "x".repeat(12_000)))
         )
-
-        assertEquals("注目", sanitized["query"])
-        assertNull(sanitized["blank"])
-        assertEquals(12_000, sanitized.getValue("comment").length)
+        assertTrue(acceptFutachaAiCommandParameters(mapOf("query" to "注\u0000目")) is FutachaAiParameters.Refused)
+        assertTrue(acceptFutachaAiCommandParameters(mapOf("comment" to "x".repeat(12_001))) is FutachaAiParameters.Refused)
     }
 
-    // Audit 79: the first 32 entries were kept, so a commandId after them was dropped (and a retry ran again).
+    // The first 32 entries were kept, so a commandId after them was dropped (and a retry ran again); now the whole
+    // command is refused instead of any of it dropped.
     @Test
-    fun theCommandIdSurvivesTheParameterCap() {
+    fun aCommandPastTheParameterCountIsRefusedWhole() {
         val many = LinkedHashMap<String, String>()
         repeat(FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT) { many["p$it"] = "v" }
         many["command_id"] = "retry-1"
-        val sanitized = sanitizeFutachaAiCommandParameters(many)
-        assertEquals(FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT, sanitized.size)
-        assertEquals("retry-1", sanitized["command_id"])
+        assertTrue(acceptFutachaAiCommandParameters(many) is FutachaAiParameters.Refused)
     }
 
     @Test
-    fun parseDeepLinkSanitizesParameters() {
-        val command = parseFutachaAiDeepLink(
-            "futacha://ai?action=search_catalog&query=%00%E6%B3%A8%E7%9B%AE%00"
-        )
-
-        assertNotNull(command)
-        assertEquals("注目", command.parameter("query"))
+    fun aDeepLinkWithANulIsRefused() {
+        assertNull(parseFutachaAiDeepLink("futacha://ai?action=search_catalog&query=%00%E6%B3%A8%E7%9B%AE%00"))
     }
 
     @Test
@@ -246,7 +235,7 @@ class FutachaAiCommandTest {
             action = FutachaAiAction.SetCatalogMode,
             parameters = mapOf("board" to "b", "mode" to "Many")
         )
-        val parsed = parseFutachaAiDeepLink(raw)
+        val parsed = parseFutachaAiDeepLink(assertNotNull(raw))
 
         assertNotNull(parsed)
         assertEquals(FutachaAiAction.SetCatalogMode, parsed.action)
@@ -268,7 +257,7 @@ class FutachaAiCommandTest {
                 "password" to "del key"
             )
         )
-        val parsed = parseFutachaAiDeepLink(raw)
+        val parsed = parseFutachaAiDeepLink(assertNotNull(raw))
 
         assertNotNull(parsed)
         assertEquals(FutachaAiAction.DraftReply, parsed.action)

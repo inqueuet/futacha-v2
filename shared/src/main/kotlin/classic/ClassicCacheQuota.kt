@@ -65,8 +65,9 @@ private fun classicCacheMebibytes(value: String): Long? = when (value) {
 }
 
 /** Values exposed by reference app: 1,2,3,4,5,6(default),8. */
+/** 11 is what 「1本(1枚ずつ)」 was stored as before 2026-12-22. */
 fun parseCompatImageParallelism(value: String?): Int =
-    value?.trim()?.toIntOrNull()?.takeIf { it in setOf(1, 2, 3, 4, 5, 6, 8) }
+    value?.trim()?.toIntOrNull()?.let { if (it == 11) 1 else it }?.takeIf { it in setOf(1, 2, 3, 4, 5, 6, 8) }
         ?: DEFAULT_COMPAT_IMAGE_PARALLELISM
 
 fun formatCompatCacheUsage(bytes: Long): String {

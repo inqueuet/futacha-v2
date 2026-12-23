@@ -35,15 +35,16 @@ class ThreadSavePlatformProtectionTest {
             }
 
             firstStarted.await()
-            val rejection = assertFailsWith<ThreadSaveAlreadyRunningException> {
-                runExclusiveUserThreadSave { "should-not-run" }
-            }
-            assertEquals("別の保存を実行中です", rejection.message)
+            var ranSecond = false
+            // A refusal is an answer of its own, not a failure a caller must remember to catch.
+            assertEquals(ProtectedThreadSave.AnotherSaveRunning, runExclusiveUserThreadSave { ranSecond = true; "should-not-run" })
+            assertEquals(false, ranSecond)
+            assertEquals("別の保存を実行中です", ProtectedThreadSave.AnotherSaveRunning.message)
 
             releaseFirst.complete(Unit)
-            assertEquals("first-complete", first.await())
+            assertEquals(ProtectedThreadSave.Ran("first-complete"), first.await())
             assertEquals(
-                "third-complete",
+                ProtectedThreadSave.Ran("third-complete"),
                 runExclusiveUserThreadSave { "third-complete" }
             )
         }

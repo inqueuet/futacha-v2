@@ -48,7 +48,7 @@ class CatalogPlaceOnNewItemsTest {
         val list = LazyListState()
         val grid = LazyGridState()
         val staggered = LazyStaggeredGridState()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val current = items.value
             when (kind) {
                 Kind.LIST -> {
@@ -70,7 +70,7 @@ class CatalogPlaceOnNewItemsTest {
                     }
                 }
             }
-        }
+        }}
         compose.runOnIdle {
             val _ = when (kind) {
                 Kind.LIST -> list.requestScrollToItem(30)

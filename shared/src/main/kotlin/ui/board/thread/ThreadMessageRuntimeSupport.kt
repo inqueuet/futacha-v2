@@ -69,7 +69,7 @@ internal fun buildThreadNgPersistenceBindings(
             // where there is no store.
             replace = { updated -> if (stateStore == null) onFallbackHeadersChanged(updated) },
             atomicEdit = stateStore?.let { store ->
-                { edit -> coroutineScope.launch { store.updateNgHeaders(edit) } }
+                { edit, told -> coroutineScope.launch { told(store.updateNgHeaders(edit)) } }
             }
         ),
         persistWords = AtomicStringListPersister(
@@ -77,7 +77,7 @@ internal fun buildThreadNgPersistenceBindings(
             // where there is no store.
             replace = { updated -> if (stateStore == null) onFallbackWordsChanged(updated) },
             atomicEdit = stateStore?.let { store ->
-                { edit -> coroutineScope.launch { store.updateNgWords(edit) } }
+                { edit, told -> coroutineScope.launch { told(store.updateNgWords(edit)) } }
             }
         )
     )

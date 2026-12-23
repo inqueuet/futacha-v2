@@ -2,7 +2,7 @@
 
 package com.valoser.futacha.shared.state
 
-import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.util.OffMainOnly
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogNavEntryConfig
 import com.valoser.futacha.shared.model.CatalogMode
@@ -67,6 +67,7 @@ internal suspend fun encodeAppStateHistoryMeasured(
     return encoded to mark.elapsedNow()
 }
 
+@OffMainOnly
 internal fun decodeAppStateBoards(
     raw: String,
     json: Json,
@@ -76,6 +77,7 @@ internal fun decodeAppStateBoards(
     emptyList()
 }
 
+@OffMainOnly
 internal fun decodeAppStateBoardsResult(
     raw: String,
     json: Json
@@ -86,11 +88,17 @@ internal fun decodeAppStateBoardsResult(
     }
 }
 
-internal fun decodeAppStateHistory(
+@OffMainOnly
+internal fun decodeAppStateHistory(raw: String, json: Json, tag: String): List<ThreadHistoryEntry> =
+    decodeAppStateHistoryOrNull(raw, json, tag).orEmpty()
+
+/** The history [raw] holds; null when it cannot be decoded (too large, damaged), which is not an empty history. */
+@OffMainOnly
+internal fun decodeAppStateHistoryOrNull(
     raw: String,
     json: Json,
     tag: String
-): List<ThreadHistoryEntry> = runCatching {
+): List<ThreadHistoryEntry>? = runCatching {
     require(raw.length <= APP_STATE_HISTORY_JSON_MAX_CHARS) { "History JSON is too large" }
     val mark = TimeSource.Monotonic.markNow()
     json.decodeFromString(ListSerializer(ThreadHistoryEntry.serializer()), raw).also { decoded ->
@@ -106,7 +114,7 @@ internal fun decodeAppStateHistory(
     }
 }.getOrElse { error ->
     Logger.e(tag, "Failed to decode history from JSON", error)
-    emptyList()
+    null
 }
 
 internal suspend fun <T> persistAppStateListPreference(
@@ -116,35 +124,36 @@ internal suspend fun <T> persistAppStateListPreference(
     update: suspend (String) -> Unit,
     onFailure: (Throwable) -> Unit,
     rethrowIfCancellation: (Throwable) -> Unit
-) {
-    try {
+): Boolean {
+    return try {
         val encoded = withContext(AppDispatchers.parsing) {
             json.encodeToString(serializer, values)
         }
         // Refused here, keeping the stored list: a longer one was saved, then read back as empty.
         require(encoded.length <= APP_STATE_SETTINGS_JSON_MAX_CHARS) { "the list is longer than can be read back" }
         update(encoded)
+        true
     } catch (error: Exception) {
         rethrowIfCancellation(error)
         onFailure(error)
+        false
     }
 }
 
+/** Whether [value] was stored; a failure is handed to [onFailure] and answered false, never thrown (a cancel is). */
 internal suspend fun <T> persistAppStatePreference(
     value: T,
     update: suspend (T) -> Unit,
     onFailure: (Throwable) -> Unit,
-    rethrowIfCancellation: (Throwable) -> Unit,
-    rethrowOnFailure: Boolean = false
-) {
-    try {
+    rethrowIfCancellation: (Throwable) -> Unit
+): Boolean {
+    return try {
         update(value)
+        true
     } catch (error: Exception) {
         rethrowIfCancellation(error)
         onFailure(error)
-        if (rethrowOnFailure) {
-            throw error
-        }
+        false
     }
 }
 
@@ -331,7 +340,7 @@ internal suspend fun buildAppStateSeedPayload(
             defaultThreadDisplayMode = com.valoser.futacha.shared.model.ThreadDisplayMode.Flat.name,
             defaultThreadBodyTextSize = com.valoser.futacha.shared.model.ThreadBodyTextSize.Standard.name,
             defaultThreadPostImageSize = com.valoser.futacha.shared.model.ThreadPostImageSize.Small.name,
-            defaultLastUsedDeleteKey = inputs.defaults.lastUsedDeleteKey.cutText(8),
+            defaultLastUsedDeleteKey = inputs.defaults.lastUsedDeleteKey.takeIf { it.length <= MAX_REMEMBERED_DELETE_KEY_LENGTH }.orEmpty(),
             defaultThreadMenuConfigJson = inputs.json.encodeToString(
                 ListSerializer(ThreadMenuItemConfig.serializer()),
                 inputs.normalizedThreadMenuConfig

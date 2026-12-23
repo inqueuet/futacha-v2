@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
@@ -104,7 +103,7 @@ class CompatGalleryFolderBatchInstrumentedTest {
                 androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale ?: density.fontScale)) {
                 ToshiakiGalleryScreen(tab = tab, store = store, preferences = prefs, ngRules = emptyList(), httpClient = client?.http,
                     apngMarkerCache = markers, fileSystem = fs, preparedSnapshot = snapshot,
-                    onOpenViewer = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
+                    onOpenViewer = { _, _ -> }, onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {}, onSaveNotice = {})
             } }
         }
         rule.waitUntil(15_000) { rule.onAllNodesWithTag("compat-gallery-item-3").fetchSemanticsNodes().isNotEmpty() }

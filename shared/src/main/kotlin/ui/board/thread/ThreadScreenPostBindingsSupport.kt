@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
@@ -23,16 +24,21 @@ internal data class ThreadScreenPostActionInputs(
     val isSelfPost: (Post) -> Boolean,
     val onShowOptionalMessage: (String?) -> Unit,
     val onSaidaneLabelUpdated: (Post, String) -> Unit,
-    val launchUnitAction: (
+    val launchUnitAction: ThreadUnitActionLauncher,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val voteSaidane: suspend (Post) -> Any?,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val requestDeletion: suspend (Post) -> Any?
+)
+
+/** Runs a send of the thread (そうだね, del) on lasting work, so it ends even when the screen goes. */
+internal fun interface ThreadUnitActionLauncher {
+    fun launch(
         successMessage: String,
         failurePrefix: String,
         onSuccess: () -> Unit,
         /** Returns the server's own reply when there is one (may 1447424708: show Futaba's words). */
-        block: suspend () -> Any?
-    ) -> Unit,
-    val voteSaidane: suspend (Post) -> Any?,
-    val requestDeletion: suspend (Post) -> Any?
-)
+        @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Any?,
+    )
+}
 
 internal fun buildThreadScreenPostActionHandlers(
     inputs: ThreadScreenPostActionInputs
@@ -49,7 +55,7 @@ internal fun buildThreadScreenPostActionHandlers(
                 return@saidane
             }
             var serverReply: Any? = null
-            inputs.launchUnitAction(
+            inputs.launchUnitAction.launch(
                 actionState.successMessage,
                 actionState.failurePrefix,
                 {
@@ -65,7 +71,7 @@ internal fun buildThreadScreenPostActionHandlers(
         onDelRequest = { post ->
             inputs.setOverlayState(dismissThreadPostActionOverlay(inputs.currentOverlayState()))
             val actionState = resolveThreadDelRequestActionState()
-            inputs.launchUnitAction(
+            inputs.launchUnitAction.launch(
                 actionState.successMessage,
                 actionState.failurePrefix,
                 {}
@@ -350,7 +356,7 @@ internal fun buildThreadScreenMediaPreviewDialogCallbacks(
  * what Futaba said). Tags are taken out and a long reply is cut; an empty reply (a repository that does not report it) adds nothing.
  */
 internal fun futachaRemoteResultMessage(successMessage: String, reply: String?): String {
-    val text = reply.orEmpty().replace(Regex("<[^>]*>"), " ").replace(Regex("\\p{IsWhite_Space}+"), " ").trim()
+    val text = reply.orEmpty().replace(Regex("<[^>]*>"), " ").replace(Regex("[${REGEX_SPACE}]+"), " ").trim()
     if (text.isEmpty()) return successMessage
     val shown = if (text.length > FUTACHA_REMOTE_REPLY_MAX_CHARS) text.cutText(FUTACHA_REMOTE_REPLY_MAX_CHARS) + "…" else text
     return "$successMessage（ふたばの返事：$shown）"

@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
@@ -286,9 +287,7 @@ class CompatViewerGestureInstrumentedTest {
                 ToshiakiApp(store = store, repository = null, imageLoader = testImageLoader, onExitApplication = {})
             }
         }
-        rule.waitForIdle()
-        Thread.sleep(1_000)
-        rule.waitForIdle()
+        rule.letTimePass(1_000)
         org.junit.Assert.assertEquals("The closed drawer must not load its tab thumbnails", 0, tabThumbnailRequests.get())
 
         rule.onNodeWithContentDescription("ドロワー").performClick()
@@ -959,10 +958,10 @@ class CompatViewerGestureInstrumentedTest {
         image.performTouchInput { doubleClick(center) }
         rule.waitForIdle()
         image.assert(hasStateDescription("拡大率 100% 位置 0,0"))
-        // Tap, then touch again and slide up: one-finger zoom in.
+        // Tap, then touch again and slide down, as maps do: one-finger zoom in.
         image.performTouchInput {
             click(center); advanceEventTime(80)
-            down(center); for (i in 1..20) moveBy(Offset(0f, -15f)); up()
+            down(center); for (i in 1..20) moveBy(Offset(0f, 15f)); up()
         }
         rule.waitForIdle()
         val zoomed = image.fetchSemanticsNode().config[SemanticsProperties.StateDescription]

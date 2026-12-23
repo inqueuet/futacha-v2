@@ -183,10 +183,44 @@ class HistoryOwnerTest {
         }
     }
 
+    @Test fun aChangeWhoseRunTookAnothersIsMadeWithNoFurtherChange() = bounded {
+        // A scroll save is asked and its run not added yet; a removal is asked and its run takes the scroll save first.
+        // The scroll save is then given up, so no run of its own ever comes: the removal's run makes the removal too.
+        val disk = Disk()
+        val faults = Faults(disk.store())
+        withStore(faults) { store ->
+            store.setHistory(listOf(row("1"), row("2")))
+            coroutineScope {
+                val asked = CompletableDeferred<Unit>()
+                store.historyOperations.betweenAskAndRunForTest = {
+                    store.historyOperations.betweenAskAndRunForTest = null
+                    asked.complete(Unit)
+                    kotlinx.coroutines.awaitCancellation()
+                }
+                val scroll = launch {
+                    val _ = store.historyOperations.persistHistoryScrollPosition(AppStateHistoryScrollUpdateRequest(
+                        threadId = "1", index = 5, offset = 0, boardId = "b", title = "title-1", titleImageUrl = "", boardName = "board",
+                        boardUrl = "https://may.2chan.net/b/", replyCount = 1, forcePersist = true))
+                }
+                withTimeout(5_000) { asked.await() }
+                faults.pauseBefore = true
+                val removal = async { store.removeHistoryEntry(row("2")) }
+                withTimeout(5_000) { faults.paused.await() }
+                scroll.cancel()
+                delay(100)
+                faults.pauseBefore = false
+                faults.release.complete(Unit)
+                assertTrue(withTimeout(10_000) { removal.await() }, "the removal")
+            }
+        }
+        assertEquals(listOf("1"), disk.rows())
+    }
+
     @Test fun changesThatWaitTogetherAreWrittenOnceAndAllOrNone() = bounded {
         // As before 2026-12-15, changes that wait behind a write are written together; a removal between them runs alone
-        // and in its place, a refused write refuses every change it held, and a change cancelled while it waited is
-        // never written.
+        // and in its place, and a refused write refuses every change it held. Since 2026-12-21 a change whose caller was
+        // cancelled while it waited is written all the same (the owners finish what they were asked for: a screen that
+        // left no longer drops the change it made); before, it was dropped.
         for (refuseTheGroup in listOf(false, true)) {
             val disk = Disk()
             val faults = Faults(disk.store())
@@ -205,24 +239,25 @@ class HistoryOwnerTest {
                     val after = listOf(4, 6).map { i -> launch { store.upsertHistoryEntry(row("$i").copy(replyCount = 9)) } }
                     val cancelled = launch { store.upsertHistoryEntry(row("5").copy(replyCount = 7)) }
                     delay(100)
-                    cancelled.cancelAndJoin()
+                    cancelled.cancel()
                     faults.release.complete(Unit)
-                    (listOf(first) + group + after).forEach { it.join() }
+                    (listOf(first) + group + after + cancelled).forEach { it.join() }
                     assertTrue(removal.await(), "the removal waiting between the groups")
                 }
                 assertEquals(4, faults.writes, "held write, first group, removal, second group")
             }
-            val expected = listOf("1" to 9, "2" to if (refuseTheGroup) 1 else 9, "4" to 9, "5" to 1, "6" to 9)
+            val expected = listOf("1" to 9, "2" to if (refuseTheGroup) 1 else 9, "4" to 9, "5" to 7, "6" to 9)
             assertEquals(expected, disk.store().readHistorySnapshot { "[]" }.map { it.threadId to it.replyCount }, "refused=$refuseTheGroup")
         }
     }
 
     @Test fun anOpenStoppedBeforeItsWriteLeavesNothingTheNextWriteTakesUp() = bounded {
         // Before: the open replaced the cache while it was prepared, so a cancel before its write (while another write
-        // held the disk) left 111 for the next write, of anything, to put on disk. A cancel after the write keeps 111:
-        // it was saved.
+        // held the disk) left 111 for the next write, of anything, to put on disk. Since 2026-12-21 an open whose caller
+        // goes while it waits is written in its turn, as asked (the owners finish what they were asked for), and a
+        // refused one is still left out of the cache and of every later write. A cancel after the write keeps 111.
         for ((mode, expected) in listOf(
-            "cancelBefore" to listOf("333", "222"),
+            "cancelBefore" to listOf("333", "111", "222"),
             "cancelAfter" to listOf("333", "111", "222"),
             "refused" to listOf("333", "222"),
             "saved" to listOf("333", "111", "222"),
@@ -243,9 +278,10 @@ class HistoryOwnerTest {
                     val write = async { store.prependOrReplaceHistoryEntry(a, store.askHistoryOpen(a.threadId, a.boardId, a.boardUrl)) }
                     if (blocker != null || faults.pauseAfter) {
                         if (blocker != null) delay(200) else withTimeout(5_000) { faults.paused.await() }
-                        write.cancelAndJoin()
+                        write.cancel() // its caller goes; the open itself waits for its turn
                         faults.release.complete(Unit)
                         blocker?.join()
+                        write.join()
                         faults.holdFirst = false
                         faults.pauseAfter = false
                     } else {

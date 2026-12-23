@@ -40,11 +40,11 @@ class MenuLayoutSettingsSemanticsTest {
 
     @Test fun theCatalogMenuSaysEachEntryOnceAndItsPlacement() {
         val entries = defaultCatalogNavEntries()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 GlobalSettingsCatalogMenuSection(entries, GlobalSettingsCatalogMenuCallbacks({}, { _, _ -> }, { _, _ -> }))
             }
-        }
+        }}
         compose.onNodeWithText("カタログメニュー構成").performClick()
         compose.waitForIdle()
         val state = resolveCatalogMenuConfigState(entries)
@@ -62,11 +62,11 @@ class MenuLayoutSettingsSemanticsTest {
 
     @Test fun theThreadMenuSaysEachEntryOnceAndItsPlacement() {
         val entries = defaultThreadMenuEntries()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 GlobalSettingsThreadMenuSection(entries, GlobalSettingsThreadMenuCallbacks({}, { _, _, _ -> }, { _, _ -> }))
             }
-        }
+        }}
         compose.onNodeWithText("スレッドメニュー構成").performClick()
         compose.waitForIdle()
         val state = resolveThreadMenuConfigState(entries)

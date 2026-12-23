@@ -11,6 +11,7 @@ import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.FileSystem
+import com.valoser.futacha.shared.util.RenameOutcome
 import com.valoser.futacha.shared.util.AndroidFileSystem
 import com.valoser.futacha.shared.util.createFileSystem
 import java.io.File
@@ -131,11 +132,35 @@ class AndroidFileSystemInstrumentedTest {
             assertFalse(fileSystem.exists(base, "nested/thread.txt"))
         }
     }
+
+    /** The device's own rename, link and stat: the unit tests of the file system stand on the host's (OsOnTheHost). */
+    @Test
+    fun aSwapReplacesAndARenameNeverDoes() = runBlocking {
+        val base = SaveLocation.Path(privateBasePath)
+        suspend fun read(name: String) = fileSystem.readBytes(base, "d/$name").getOrThrow().toList()
+        for (name in listOf("a", "b", "c")) {
+            assertTrue(fileSystem.writeIntoNewFile(base, "d/$name") { it.write(name.encodeToByteArray()) }.getOrThrow())
+        }
+        fileSystem.replaceAtomically(base, "d/a", "d/b").getOrThrow()
+        assertEquals("a".encodeToByteArray().toList(), read("b"))
+        assertFalse(fileSystem.exists(base, "d/a"))
+
+        assertEquals(RenameOutcome.Taken, fileSystem.renameIfAbsent(base, "d/b", "d/c").getOrThrow())
+        assertEquals("c".encodeToByteArray().toList(), read("c"))
+        val who = fileSystem.fileIdentity(base, "d/b")
+        assertEquals(RenameOutcome.Renamed("d/e"), fileSystem.renameIfAbsent(base, "d/b", "d/e").getOrThrow())
+        assertEquals("the same file under its new name", who, fileSystem.fileIdentity(base, "d/e"))
+        assertTrue(who != null && who != fileSystem.fileIdentity(base, "d/c"))
+        assertEquals(listOf("c", "e"), fileSystem.listFiles(base, "d").sorted())
+    }
 }
 
 private class CountingExternalFilesContext(base: Context) : ContextWrapper(base) {
     var externalFilesDirCallCount: Int = 0
         private set
+
+    /** The file system keeps the application's context: it is this one, or nothing would be counted. */
+    override fun getApplicationContext(): Context = this
 
     override fun getExternalFilesDir(type: String?): File? {
         externalFilesDirCallCount += 1

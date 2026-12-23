@@ -78,8 +78,10 @@ internal fun futaberTabSnapshot(
 /** How the strip's changes reach the stores. */
 internal interface FutaberTabWriter {
     /** Makes the strip [next] from [current]: the tabs gone are closed, the tabs new are added at the end. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun apply(current: List<FutaberTabKey>, next: List<FutaberTabKey>)
-    /** Brings back the newest closed tab this mode may bring back, or null. */
+    /** Brings back the newest closed tab this mode may bring back, or null (none, or the write was not taken and said so). */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun restore(): FutaberTabKey?
     /** How many closes [restore] can still bring back. */
     suspend fun restorableCount(): Int
@@ -90,8 +92,11 @@ internal class FutaberStoreTabWriter(
     private val store: ClassicStore?,
     private val boards: () -> List<BoardSummary>,
     private val history: () -> List<ThreadHistoryEntry>,
-    /** Edits the old row (as keys) as one change. */
-    private val editRow: ((List<FutaberTabKey>) -> List<FutaberTabKey>) -> Unit,
+    /**
+     * Edits the old row (as keys) as one change; true once the row holds it (also when it already did). A write not taken
+     * is told there. What this writer remembers is set only after a true answer.
+     */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen private val editRow: suspend ((List<FutaberTabKey>) -> List<FutaberTabKey>) -> Boolean,
     private val notice: (String) -> Unit,
     private val now: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() }
 ) : FutaberTabWriter {
@@ -100,71 +105,79 @@ internal class FutaberStoreTabWriter(
     private fun compatKeyOf(key: FutaberTabKey): String? =
         boards().firstOrNull { it.id == key.boardId }?.takeIf { futaberNgScopeKey(it) != null }?.let { futaberCompatTabKey(it, key.threadId) }
 
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     override suspend fun apply(current: List<FutaberTabKey>, next: List<FutaberTabKey>) {
         val removed = current.filter { it !in next }
         if (removed.isNotEmpty()) close(removed, current)
         next.filter { it !in current }.forEach { open(it) }
     }
 
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     private suspend fun close(keys: List<FutaberTabKey>, strip: List<FutaberTabKey>) {
         val store = store
         val present = store?.tabs?.first()?.mapTo(HashSet()) { it.key }.orEmpty()
         val shared = keys.mapNotNull { key -> compatKeyOf(key)?.takeIf { it in present }?.let { key to it } }
+        val sharedKeys = shared.mapTo(HashSet()) { it.first }
+        // A shared tab's key leaves the old row first if it is there (a thread added while it had no shared place): left
+        // there, the tab came back from it once the shared one was closed (plan B8b: nothing else edits the row any more).
+        // When the row does not take the change (told there) nothing is closed.
+        if (sharedKeys.isNotEmpty() && !editRow { row -> if (row.none { it in sharedKeys }) row else row.filter { it !in sharedKeys } }) return
         if (store != null && shared.isNotEmpty()) {
             store.closeTabs(shared.mapTo(HashSet()) { it.second }, now(), closedBy = ExperienceProfile.FUTABER.persistedValue)
-            lastSharedClose = now()
         }
-        val sharedKeys = shared.mapTo(HashSet()) { it.first }
-        // A shared tab's key also leaves the old row if it is there (a thread added while it had no shared place), so it
-        // does not come back from the row once the shared tab is gone (plan B8b: nothing else edits the row any more).
-        if (sharedKeys.isNotEmpty()) editRow { row -> if (row.none { it in sharedKeys }) row else row.filter { it !in sharedKeys } }
         val rest = keys.filter { it !in sharedKeys }.toSet()
         if (rest.isEmpty()) return
         val stamp = now()
+        // Not written: the tabs are still open, so there is nothing to bring back.
+        if (!editRow { row -> row.filter { it !in rest } }) return
         rest.forEach { key -> legacyClosed.addLast(FutaberLegacyClosed(key, strip.indexOf(key).coerceAtLeast(0), stamp)) }
         while (legacyClosed.size > FUTABER_MAX_CLOSED_TABS) legacyClosed.removeFirst()
-        editRow { row -> row.filter { it !in rest } }
     }
 
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     private suspend fun open(key: FutaberTabKey) {
         val store = store
         val boards = boards()
         val tab = store?.let { futaberSharedTabsPlan(listOf(key), boards, history(), now()).tabs.firstOrNull() }
         if (store == null || tab == null) {
-            editRow { row -> if (key in row) row else row + key }
+            val _ = editRow { row -> if (key in row) row else row + key }
             return
         }
         if (store.boards.first().none { it.key == tab.boardKey }) {
             store.importModernBoards(boards.filter { futaberNgScopeKey(it) != null && futaberCompatBoardKey(it) == tab.boardKey })
         }
         if (!store.openSharedTab(tab, profile = profile)) {
-            editRow { row -> if (key in row) row else row + key }
+            val _ = editRow { row -> if (key in row) row else row + key }
             notice(FUTABER_TAB_TRIMMED_NOTICE)
             return
         }
         // The thread has a shared place now: a row entry from a time it had none is not a second copy (plan B8b).
-        editRow { row -> if (key in row) row.filter { it != key } else row }
+        val _ = editRow { row -> if (key in row) row.filter { it != key } else row }
     }
 
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     override suspend fun restore(): FutaberTabKey? {
-        val legacy = legacyClosed.lastOrNull()
-        if (legacy != null && legacy.closedAt > lastSharedClose) return restoreLegacy()
-        val tab = store?.popClosedTabBatch(profile, now())?.tabs?.firstOrNull()?.tab
+        // The newest of the two records, by when each still there was closed: one brought back no longer counts.
+        val legacySince = legacyClosed.lastOrNull()?.closedAt ?: Long.MIN_VALUE
+        val tab = store?.popClosedTabBatch(profile, now(), closedSinceEpochMillis = legacySince)?.tabs?.firstOrNull()?.tab
         val key = tab?.let { restored -> futaberOfficialBoardsByKey(boards())[restored.boardKey]?.let { FutaberTabKey(it.id, restored.threadNo) } }
         return key ?: restoreLegacy()
     }
 
     override suspend fun restorableCount(): Int = (store?.countClosedTabBatches(profile, now()) ?: 0) + legacyClosed.size
 
-    private fun restoreLegacy(): FutaberTabKey? {
-        val closed = legacyClosed.removeLastOrNull() ?: return null
-        editRow { row -> if (closed.key in row) row else row.toMutableList().apply { add(minOf(closed.index, size), closed.key) } }
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun restoreLegacy(): FutaberTabKey? {
+        val closed = legacyClosed.lastOrNull() ?: return null
+        val back = editRow { row -> if (closed.key in row) row else row.toMutableList().apply { add(minOf(closed.index, size), closed.key) } }
+        // Forgotten only once the row holds it: before, a failed write lost the tab from both.
+        if (!back) return null
+        val _ = legacyClosed.remove(closed)
         return closed.key
     }
 
     /** Closed threads with no shared tab: memory only, this run (they have no shared record). */
     private val legacyClosed = ArrayDeque<FutaberLegacyClosed>()
-    private var lastSharedClose = Long.MIN_VALUE
 }
 
 private data class FutaberLegacyClosed(val key: FutaberTabKey, val index: Int, val closedAt: Long)

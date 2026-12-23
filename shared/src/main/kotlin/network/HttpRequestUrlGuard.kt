@@ -5,7 +5,32 @@ import com.valoser.futacha.shared.network.url.resolveUrlReference
 import java.io.IOException
 
 /** A request URL whose host other URL parsers would read differently; refused before sending. */
-internal class AmbiguousRequestUrlException(message: String) : IOException(message)
+internal class AmbiguousRequestUrlException(message: String) : RequestNotSentException(message)
+
+/**
+ * An answered request sent on to an address that is refused. The first request went out and was answered, so a post told
+ * this way may have been taken: never a [RequestNotSentException] (it was, and a post the server took was told as not
+ * sent, and sent again).
+ */
+internal class RefusedRedirectException(message: String) : IOException(message)
+
+/**
+ * A request refused before any byte of it left the device (an ambiguous address, a header OkHttp cannot send): it is a
+ * plain failure, never "the result is not known". A post refused so was told 「送信結果を確認できませんでした」.
+ */
+open class RequestNotSentException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/**
+ * Whether an answered write (a post, an upload) was refused for certain: only a 4xx says so. A 5xx may come from a gateway
+ * that passed it on, and a 3xx that was not followed often is what a board answers after taking it: neither yes nor no.
+ */
+internal fun isDefiniteWriteRefusal(status: Int): Boolean = status in 400..499
+
+/**
+ * Whether [value] can be sent as a request header value (OkHttp takes a tab and ' '..'~' only). A value taken from a
+ * response and sent back (an ETag with obs-text, a control character) failed every later request built with it.
+ */
+internal fun isSendableHeaderValue(value: String): Boolean = value.all { it == '\t' || it in ' '..'~' }
 
 /**
  * S4-1 defence in depth for URLs that were stored or passed along before they

@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -65,7 +64,9 @@ class FtutterCatalogFailureInstrumentedTest {
                             FtutterCatalogScreen(board = board, boards = listOf(board), repository = repository,
                                 history = emptyList(), preferences = preferences, holder = holder,
                                 savePreference = { k, v -> preferences = preferences + (k to v) },
-                                editPreference = { k, edit -> edit(preferences[k])?.let { preferences = preferences + (k to it.value) } },
+                                editPreferenceAnswering = { k, edit, onAnswer ->
+                                    onAnswer(edit(preferences[k])?.let { preferences = preferences + (k to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged)
+                                },
                                 onBack = {}, onSwitchBoard = {}, onOpenSettings = {}, onOpenThread = {},
                                 onOpenHiddenAndNg = {}, onOpenUrl = {}, onDeleteHistory = {},
                                 onNotice = { notices += it; notice = it }, columnsOverride = 3)

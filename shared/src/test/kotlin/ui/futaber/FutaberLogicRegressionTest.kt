@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.futaber
 import com.valoser.futacha.shared.classic.ClassicImagePhash
 import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
+import com.valoser.futacha.shared.classic.SimilarPictures
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -13,6 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
+import com.valoser.futacha.shared.util.cutText
 
 /** The fixes of the 2026-10-07 audit that are plain logic: tabs, catalog, NG lists, the shell's decisions. */
 class FutaberLogicRegressionTest {
@@ -49,11 +51,11 @@ class FutaberLogicRegressionTest {
 
     @Test fun cuttingNeverLeavesHalfOfASurrogatePair() {
         val smile = "😀" // one emoji, two chars
-        assertEquals("あ", futaberSafeTake("あ$smile", 2))
-        assertEquals("あ$smile", futaberSafeTake("あ${smile}い", 3))
-        assertEquals("abc", futaberSafeTake("abc", 10))
-        assertEquals("", futaberSafeTake("abc", 0))
-        assertEquals("", futaberSafeTake(smile, 1))
+        assertEquals("あ", ("あ$smile").cutText(2))
+        assertEquals("あ$smile", ("あ${smile}い").cutText(3))
+        assertEquals("abc", "abc".cutText(10))
+        assertEquals("", "abc".cutText(0))
+        assertEquals("", smile.cutText(1))
     }
 
     @Test fun aNewThreadIsNamedAfterWhatWasTypedElseUntitled() {
@@ -130,14 +132,14 @@ class FutaberLogicRegressionTest {
         assertEquals(276, futaberCatalogPhashCandidates(many).size)
     }
 
-    @Test fun aLookAlikeHashHidesItsThreadAndAFarOneDoesNot() {
+    @Test fun aLookAlikeHashHidesItsThreadAndAFarOneDoesNot() = kotlinx.coroutines.runBlocking {
         val ruleHash = "ffffffffffffffff"
         val rules = listOf(rule("r", ClassicNgKind.CATALOG_IMAGE_PHASH, value = ruleHash))
         val near = "fffffffffffffffe"
         val far = "0000000000000000"
-        assertEquals(setOf("1"), futaberPhashHiddenIds(mapOf("1" to near, "2" to far), rules, ClassicImagePhash.DEFAULT_THRESHOLD))
-        assertTrue(futaberPhashHiddenIds(mapOf("1" to near), emptyList(), ClassicImagePhash.DEFAULT_THRESHOLD).isEmpty())
-        assertTrue(futaberPhashHiddenIds(emptyMap(), rules, ClassicImagePhash.DEFAULT_THRESHOLD).isEmpty())
+        assertEquals(setOf("1"), SimilarPictures.ofRules(rules, ClassicImagePhash.DEFAULT_THRESHOLD).idsLike(mapOf("1" to near, "2" to far)))
+        assertTrue(SimilarPictures.ofRules(emptyList(), ClassicImagePhash.DEFAULT_THRESHOLD).idsLike(mapOf("1" to near)).isEmpty())
+        assertTrue(SimilarPictures.ofRules(rules, ClassicImagePhash.DEFAULT_THRESHOLD).idsLike(emptyMap()).isEmpty())
     }
 
     @Test fun catalogRulesOfTheOtherModesAreListedByKindNewestFirst() {

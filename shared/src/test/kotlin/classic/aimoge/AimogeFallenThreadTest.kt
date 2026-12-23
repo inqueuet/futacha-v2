@@ -5,6 +5,7 @@ import com.valoser.futacha.shared.classic.ClassicThreadSnapshot
 import com.valoser.futacha.shared.classic.shouldPreferLocalCompatSnapshot
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.NetworkException
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiThreadFetchSource
 import com.valoser.futacha.shared.ui.toshiaki.loadCompatThreadWithFallback
 import com.valoser.futacha.shared.ui.toshiaki.resolveCompatThreadDeadState
@@ -13,9 +14,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 /** AM-B3b: fallen あいもげ threads keep their posts and are treated as gone; removed posts are not brought back. */
 class AimogeFallenThreadTest {
+    @get:Rule val never = NeverCalled()
+
     private fun page(archived: Boolean) = ThreadPage(
         threadId = "t", boardTitle = null, expiresAtLabel = null, deletedNotice = null, posts = emptyList(), archived = archived
     )
@@ -28,7 +32,7 @@ class AimogeFallenThreadTest {
             sourceUrl = "https://nijiurachan.net/b/ai2/thread/u",
             cacheEnabled = false,
             cacheBaseUrl = null,
-            archiveLoader = { archiveCalls++; error("not reached") },
+            archiveLoader = { archiveCalls++; never("not reached") },
             siteArchiveLoader = { siteCalls++; page(archived = true) },
             loader = { throw NetworkException("HTTP 404", statusCode = 404) }
         ).getOrThrow()

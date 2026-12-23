@@ -84,10 +84,10 @@ class ReadAloudLiveSegmentsTest {
             }
         }
         try {
-            composition.setContent {
-                harness.dependencies = threadScreenReadAloudDependencies(harness.segments)
+            composition.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
+                harness.dependencies = threadScreenReadAloudDependencies(harness.segments, mayBeRead = { true })
                 harness.observed = harness.segments
-            }
+            }}
             val bindings = buildThreadScreenReadAloudBindings(this,
                 ThreadScreenReadAloudStateBindings({ harness.runtime }, {
                     harness.runtime = it

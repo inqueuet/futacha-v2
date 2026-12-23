@@ -1,14 +1,15 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.leftAsTheyWere
+import com.valoser.futacha.shared.util.inTurn
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import coil3.PlatformContext
 import com.valoser.futacha.shared.classic.CLASSIC_IMAGE_CACHE_LOCATION_PREFERENCE_KEY
@@ -53,7 +54,6 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 private const val FUTABER_RUNTIME_TAG = "FutaberRuntime"
 private const val FUTABER_LIGHTWEIGHT_IMAGE_CACHE_BYTES = 128L * 1024 * 1024
@@ -110,14 +110,15 @@ internal fun FutaberRuntimeHost(
     /** B8: the AI commands received at the app root, run by the mode's screen (see [FutaberApp]). */
     aiInbox: com.valoser.futacha.shared.ui.futaber.FutaberAiInbox? = null
 ) {
-    val scope = rememberCoroutineScope()
+    // Setting writes a refresh asks for end even when the screen goes.
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     // Stored settings, once loaded: building the image loader from the empty placeholder would rebuild it right
     // after. The stores are read by the mode's ViewModel (11-5F); null until each is read.
     val modeViewModel = com.valoser.futacha.shared.ui.rememberModeStoresViewModel("Futaber", stateStore, compatibilityStore)
-    val loadedPreferences by modeViewModel.preferences.collectAsState()
-    val persistedLightweightMode by modeViewModel.lightweight.collectAsState()
-    val observedBoards by modeViewModel.boards.collectAsState()
-    val observedHistory by modeViewModel.history.collectAsState()
+    val loadedPreferences by modeViewModel.preferences.collectAsStateWithLifecycle()
+    val persistedLightweightMode by modeViewModel.lightweight.collectAsStateWithLifecycle()
+    val observedBoards by modeViewModel.boards.collectAsStateWithLifecycle()
+    val observedHistory by modeViewModel.history.collectAsStateWithLifecycle()
     LaunchedEffect(stateStore, boardList, history) {
         stateStore.seedIfEmpty(
             AppStateSeedDefaults(
@@ -130,7 +131,7 @@ internal fun FutaberRuntimeHost(
         )
     }
 
-    val ngRules by modeViewModel.ngRules.collectAsState()
+    val ngRules by modeViewModel.ngRules.collectAsStateWithLifecycle()
     val preferences = loadedPreferences
     val lightweight = persistedLightweightMode
     val boards = observedBoards
@@ -227,22 +228,25 @@ internal fun FutaberRuntimeHost(
                 mediaHost = { content -> DeviceImageEditingHost(fileSystem, stateStore, content) },
                 // The history refresh ふたちゃ runs from its drawer (no analytics here), bounded the same way.
                 onRefreshHistory = {
-                    val completed = kotlinx.coroutines.withTimeoutOrNull(FUTABER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
-                        coreRuntimeState.historyRefresher.refresh(
+                    kotlinx.coroutines.withTimeoutOrNull(FUTABER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+                        try { coreRuntimeState.historyRefresher.refresh(
                             boardsSnapshot = boards,
                             historySnapshot = currentHistory,
                             autoSaveBudgetMillis = 0L,
                             maxThreadsPerRun = FUTABER_HISTORY_REFRESH_MAX_THREADS,
                             maxAutoSavesPerRun = 0,
                             threadFetchTimeoutMillisOverride = FUTABER_HISTORY_REFRESH_THREAD_TIMEOUT_MILLIS
-                        )
-                    }
-                    if (completed == null) throw IllegalStateException("時間内に終わりませんでした")
+                            // A run that got only some of the threads says so: the old counts of the rest were taken for new.
+                        ).leftAsTheyWere?.let { FutaberHistoryRefresh.Partly(it) } ?: FutaberHistoryRefresh.Done
+                        } catch (_: com.valoser.futacha.shared.service.HistoryRefresher.RefreshAlreadyRunningException) {
+                            FutaberHistoryRefresh.AlreadyRunning
+                        }
+                    } ?: throw IllegalStateException("時間内に終わりませんでした")
                 },
                 savePreference = { key, value ->
-                    scope.launch {
+                    lastingWork.launch {
                         try {
-                            currentStore?.savePreference(key, value)
+                            currentStore?.let { store -> futaberPreferenceWrites.inTurn { store.savePreference(key, value) } }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Throwable) {

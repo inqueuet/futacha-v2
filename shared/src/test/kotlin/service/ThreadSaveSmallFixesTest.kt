@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.repository.fitThreadSaveMetadataPayload
 import com.valoser.futacha.shared.model.SavedPost
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import kotlinx.serialization.encodeToString

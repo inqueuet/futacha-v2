@@ -9,7 +9,12 @@ internal data class ThreadDisplayedPostsLayout(
     /** Posts currently collapsed by the AI post filter (not revealed by the user). */
     val collapsedPostIds: Set<String> = emptySet(),
     /** Posts hidden by NG (and the hidden deleted rows): they leave the attachment list and the viewer too (re-audit M33). */
-    val ngHiddenPostIds: Set<String> = emptySet()
+    val ngHiddenPostIds: Set<String> = emptySet(),
+    /**
+     * False only until the thread's list first says what it shows. A list that shows nothing (NG hides every post) is an
+     * answer: taken as "not said yet", the hidden posts were read aloud and searched.
+     */
+    val reported: Boolean = true
 )
 
 internal data class ThreadScrollRestoreTarget(

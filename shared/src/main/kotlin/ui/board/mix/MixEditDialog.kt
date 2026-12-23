@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.mix
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -48,14 +51,14 @@ fun MixEditDialog(
         onDismissRequest = { if (step == MixEditStep.Editing) onDismiss() },
         title = { Text("まとめカタログを編集") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     name, { if (step == MixEditStep.Editing) name = it }, singleLine = true, enabled = editing,
                     label = { Text("名前") }, modifier = Modifier.testTag("mix-edit-name")
                 )
                 Text("板（${selected.size}/$MAX_MIX_MEMBERS）", modifier = Modifier.padding(top = 8.dp))
                 LazyColumn(Modifier.heightIn(max = 280.dp)) {
-                    items(candidates, key = { it.first }) { (canonical, board) ->
+                    uniqueItems(candidates, key = { it.first }) { (canonical, board) ->
                         MixMemberRow(canonical, board.name, canonical in selected, editing) { on ->
                             if (step != MixEditStep.Editing) return@MixMemberRow
                             selected = if (on) {

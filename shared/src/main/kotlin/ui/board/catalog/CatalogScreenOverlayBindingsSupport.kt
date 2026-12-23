@@ -58,6 +58,7 @@ internal data class CatalogScreenOverlaySettingsInputs(
     val stateStore: AppStateStore?,
     val isPrivacyFilterEnabled: () -> Boolean,
     val coroutineScope: CoroutineScope,
+    val onSettingNotSaved: () -> Unit,
     val scrollCatalogToTop: () -> Unit,
     val setIsNgManagementVisible: (Boolean) -> Unit,
     val setIsWatchWordsVisible: (Boolean) -> Unit,
@@ -93,6 +94,7 @@ internal fun buildCatalogScreenOverlayBindingsBundle(
         pastThreadSearchNoticeCallbacks = buildCatalogPastThreadSearchNoticeCallbacks(
             stateStore = settingsInputs.stateStore,
             coroutineScope = settingsInputs.coroutineScope,
+            onSettingNotSaved = settingsInputs.onSettingNotSaved,
             setShowPastThreadSearchNoticeDialog = searchInputs.setShowPastThreadSearchNoticeDialog,
             setShowPastThreadSearchDialog = searchInputs.setShowPastThreadSearchDialog
         ),
@@ -122,6 +124,7 @@ internal fun buildCatalogScreenOverlayBindingsBundle(
             stateStore = settingsInputs.stateStore,
             isPrivacyFilterEnabled = settingsInputs.isPrivacyFilterEnabled,
             coroutineScope = settingsInputs.coroutineScope,
+            onSettingNotSaved = settingsInputs.onSettingNotSaved,
             scrollCatalogToTop = settingsInputs.scrollCatalogToTop,
             setShowDisplayStyleDialog = dialogInputs.setShowDisplayStyleDialog,
             setIsNgManagementVisible = settingsInputs.setIsNgManagementVisible,

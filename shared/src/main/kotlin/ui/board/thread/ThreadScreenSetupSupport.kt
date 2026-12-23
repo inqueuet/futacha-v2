@@ -312,8 +312,8 @@ internal fun rememberThreadScreenCoreSetupBundle(
     }
     // Only the active thread's entry affects restoration; unrelated history
     // writes must not invalidate its environment or its repository locks.
-    val activeHistory = remember(history, threadId, board.id) {
-        history.filter { it.threadId == threadId && (it.boardId == board.id || it.boardId.isBlank()) }
+    val activeHistory = remember(history, threadId, board.id, board.url) {
+        com.valoser.futacha.shared.network.RowsOfBoard(board).let { rows -> history.filter { it.threadId == threadId && rows.has(it) } }
     }
     val environmentBundle = remember(
         repositories,

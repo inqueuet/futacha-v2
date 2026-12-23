@@ -49,11 +49,25 @@ class WatchAlertIdNotKeptTest {
         assertEquals(1, shown.allNotifications.size)
     }
 
-    /** The worker takes the id before it sends the watch its alert: a run that ends without one sent nothing anywhere. */
-    @Test fun theWorkerTakesTheIdBeforeTheWatchSend() {
+    @Test fun anIdThatCouldNotBeKeptRunsNoPost() = runBlocking {
+        var posts = 0
+        assertEquals(WatchAlertPosting.NotPosted, notifier(keeps = false).postWhileWanted({ true }, { true }) { posts++; true })
+        assertEquals(0, posts)
+    }
+
+    /**
+     * Every alert of the worker is posted inside postWhileWanted, which takes the id and looks at the switch first: a run
+     * that ends without an id, or whose switch was turned off, sent nothing anywhere (the watch's send included).
+     */
+    @Test fun theWorkerPostsOnlyWhileTheAlertsAreWanted() {
         val worker = java.io.File("src/main/java/com/valoser/futacha/HistoryRefreshWorker.kt").readText()
-        val id = worker.indexOf("notifier.newNotificationId().getOrElse { return@deliverNewWatchAlertMatches WatchAlertPosting.NotPosted }")
-        val send = worker.indexOf("watchSyncManager.sendWatchAlert(newMatches)")
-        assertTrue("id at $id, send at $send", id in 0 until send)
+        val posts = Regex("""\.notifyMatches\(|notifyAlongsideWatchSend\(|sendWatchAlert\(""").findAll(worker).toList()
+        assertEquals("the patrol's post, the watch's send and the post beside it", 3, posts.size)
+        for (post in posts) {
+            val inside = worker.lastIndexOf("notifier.postWhileWanted(", post.range.first)
+            assertTrue("${post.value} is not inside postWhileWanted", inside >= 0)
+            val between = worker.substring(inside, post.range.first)
+            assertTrue("${post.value} is after the end of postWhileWanted", between.count { it == '{' } > between.count { it == '}' })
+        }
     }
 }

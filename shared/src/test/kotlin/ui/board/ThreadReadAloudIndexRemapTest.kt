@@ -172,6 +172,14 @@ class ThreadReadAloudIndexRemapTest {
         assertEquals(0, harness.indexResetsToStart, "the position must never fall back to the start")
     }
 
+    /** Every post hidden by NG: nothing is read aloud (the hidden posts were). */
+    @Test
+    fun aThreadWhosePostsAreAllHiddenReadsNothingAloud() = withComposition { clock, harness ->
+        pumpUntil(clock) { harness.segmentsReady && harness.segments.size == 6 }
+        harness.layout = ThreadDisplayedPostsLayout(posts = emptyList(), ngHiddenPostIds = (0 until 6).map { "p$it" }.toSet())
+        pumpUntil(clock) { harness.segmentsReady && harness.segments.isEmpty() }
+    }
+
     private class Harness(posts: List<Post>) {
         var layout by mutableStateOf(ThreadDisplayedPostsLayout(posts = posts))
         var index by mutableStateOf(0)
@@ -219,7 +227,7 @@ class ThreadReadAloudIndexRemapTest {
             override fun onClear() {}
         }, recomposer)
         try {
-            composition.setContent { Content(harness, page, lazyListState) }
+            composition.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Content(harness, page, lazyListState) }}
             block(clock, harness)
         } finally {
             composition.dispose()
@@ -231,7 +239,7 @@ class ThreadReadAloudIndexRemapTest {
     @Composable
     private fun Content(harness: Harness, page: ThreadPage, lazyListState: LazyListState) {
         val runtime = rememberThreadScreenDerivedRuntimeState(
-            currentState = ThreadUiState.Success(page),
+            currentState = ThreadUiState.Success(isRestoredSnapshot = false, page),
             initialReplyCount = null,
             threadTitle = null,
             isReadAloudControlsVisible = harness.controlsVisible,

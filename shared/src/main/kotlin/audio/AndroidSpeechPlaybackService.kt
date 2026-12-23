@@ -79,7 +79,7 @@ class AndroidSpeechPlaybackService : Service() {
         try {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "読み上げ", NotificationManager.IMPORTANCE_LOW))
-            val launch = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            val launch = com.valoser.futacha.shared.util.appOpenIntent(this).let {
                 PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             }
             if (mediaSession == null) {
@@ -213,7 +213,7 @@ class AndroidSpeechPlaybackService : Service() {
      * Not reference counted, so acquiring again only moves the time limit.
      */
     private fun buildNotification(paused: Boolean): android.app.Notification {
-        val launch = packageManager.getLaunchIntentForPackage(packageName)?.let {
+        val launch = com.valoser.futacha.shared.util.appOpenIntent(this).let {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
         val stop = PendingIntent.getService(this, 0, Intent(this, AndroidSpeechPlaybackService::class.java).setAction(ACTION_STOP),
@@ -457,7 +457,7 @@ class AndroidSpeechPlaybackService : Service() {
         )
         private val sessions = ConcurrentHashMap<String, Session>()
         private val mainHandler = Handler(Looper.getMainLooper())
-        private var instance: AndroidSpeechPlaybackService? = null
+        @Volatile private var instance: AndroidSpeechPlaybackService? = null
 
         /**
          * [onFocusPause] / [onFocusResume] let a session survive a short audio-focus

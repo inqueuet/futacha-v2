@@ -105,8 +105,7 @@ sealed interface WebViewCookieImport {
 /** The Set-Cookie values that put [stored] (the jar's cookies for a page) into a WebView, at [nowMillis]. */
 fun webViewSetCookies(stored: List<StoredCookie>, nowMillis: Long): List<WebViewCookieOut> = stored.map { cookie ->
     when {
-        !isPlainCookieText(cookie.name) || !isPlainCookieText(cookie.value) || cookie.name.isEmpty() ->
-            WebViewCookieOut.Refused(cookie.name, WebViewCookieRefusal.UNSAFE_TEXT)
+        cookie.name.isEmpty() -> WebViewCookieOut.Refused(cookie.name, WebViewCookieRefusal.UNSAFE_TEXT)
         cookie.expiresAtMillis != null && cookie.expiresAtMillis <= nowMillis ->
             WebViewCookieOut.Refused(cookie.name, WebViewCookieRefusal.EXPIRED)
         else -> {
@@ -114,17 +113,17 @@ fun webViewSetCookies(stored: List<StoredCookie>, nowMillis: Long): List<WebView
             if (leftSeconds != null && leftSeconds <= 0L) {
                 WebViewCookieOut.Refused(cookie.name, WebViewCookieRefusal.EXPIRED)
             } else {
-                WebViewCookieOut.Accepted(WebViewSetCookie(buildString {
-                    append(cookie.name).append('=').append(cookie.value)
-                    append("; Path=").append(cookie.path)
-                    if (!cookie.hostOnly) append("; Domain=").append(cookie.domain)
-                    if (leftSeconds != null) append("; Max-Age=").append(leftSeconds)
-                    if (cookie.secure) append("; Secure")
-                    if (cookie.httpOnly) append("; HttpOnly")
-                    cookie.extensions.entries.firstOrNull { it.key.equals("SameSite", ignoreCase = true) }
-                        ?.takeIf { isPlainCookieText(it.value) }
-                        ?.let { append("; SameSite=").append(it.value) }
-                }))
+                val sameSite = cookie.extensions.entries.firstOrNull { it.key.equals("SameSite", ignoreCase = true) }?.value
+                webViewSetCookieLine(cookie.name, cookie.value) {
+                    text("Path", cookie.path)
+                    if (!cookie.hostOnly) text("Domain", cookie.domain)
+                    if (leftSeconds != null) text("Max-Age", leftSeconds.toString())
+                    if (cookie.secure) flag("Secure")
+                    if (cookie.httpOnly) flag("HttpOnly")
+                    // An unplain SameSite is left out, not the cookie: leaving it out never widens what the cookie reaches.
+                    if (sameSite != null && isPlainCookieText(sameSite)) text("SameSite", sameSite)
+                }?.let { WebViewCookieOut.Accepted(WebViewSetCookie(it)) }
+                    ?: WebViewCookieOut.Refused(cookie.name, WebViewCookieRefusal.UNSAFE_TEXT)
             }
         }
     }
@@ -149,6 +148,33 @@ fun webViewCookiesToStore(pageUrl: String, header: String?, known: List<StoredCo
                 else -> WebViewCookieImport.Store(same.single(), value)
             }
         }
+}
+
+/**
+ * A WebView Set-Cookie line from [name], [value] and the attributes [build] adds, or null when any text would carry a
+ * `;`, a `,` or a control character. Every text goes through here, so none can add attributes of its own: a quoted Path
+ * `/x;Domain=…;Max-Age=…` made a host-only session cookie a domain-wide lasting one.
+ */
+private fun webViewSetCookieLine(name: String, value: String, build: CookieLineAttributes.() -> Unit): String? {
+    val attributes = CookieLineAttributes().apply(build)
+    if (!attributes.plain || !isPlainCookieText(name) || !isPlainCookieText(value)) return null
+    return "$name=$value" + attributes.line
+}
+
+private class CookieLineAttributes {
+    var plain = true
+        private set
+    private val text = StringBuilder()
+    val line: String get() = text.toString()
+
+    fun text(name: String, value: String) {
+        if (!isPlainCookieText(value)) plain = false
+        text.append("; ").append(name).append('=').append(value)
+    }
+
+    fun flag(name: String) {
+        text.append("; ").append(name)
+    }
 }
 
 private fun isPlainCookieText(text: String): Boolean = text.none { it == ';' || it == ',' || it < ' ' || it == '\u007f' }

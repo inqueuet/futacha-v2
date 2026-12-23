@@ -25,6 +25,8 @@ internal const val MAX_COMPAT_CATALOG_DROPPED_ITEMS = 200
 internal const val MAX_COMPAT_CATALOG_ITEM_JSON_CHARS = 64 * 1024
 internal const val MAX_COMPAT_POST_JSON_CHARS = 2 * 1024 * 1024
 internal const val MAX_COMPAT_CLOSED_BATCH_JSON_CHARS = 4 * 1024 * 1024
+/** One piece of a record of closed tabs: at most 1 MB as UTF-8, half of the cursor window. */
+internal const val CLOSED_BATCH_PIECE_CHARS = 256 * 1024
 internal const val UNDO_WINDOW_MILLIS = 7_000L
 internal const val CLOSED_BATCH_DEADLINE_RECHECK_MILLIS = 1_000L
 internal const val THREAD_SNAPSHOT_ACCESS_PREFIX = "thread_snapshot_access:"

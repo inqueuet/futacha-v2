@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.network.BoardsOfRows
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.ConditionalThreadFetchResult
 import com.valoser.futacha.shared.network.HttpConditionalValidators
@@ -58,10 +59,9 @@ internal data class HistoryRefreshKey(
 
 internal fun buildHistoryBoardKey(
     entry: ThreadHistoryEntry,
-    boardById: Map<String, BoardSummary>,
-    boardByBaseUrl: Map<String, BoardSummary>
+    boards: BoardsOfRows
 ): String {
-    val board = resolveHistoryBoardForEntry(entry, boardById, boardByBaseUrl)
+    val board = boards.of(entry)
     return entry.boardId
         .takeIf { it.isNotBlank() }
         ?: board?.id?.takeIf { it.isNotBlank() }
@@ -70,29 +70,10 @@ internal fun buildHistoryBoardKey(
 
 internal fun buildHistoryRefreshKey(
     entry: ThreadHistoryEntry,
-    boardById: Map<String, BoardSummary>,
-    boardByBaseUrl: Map<String, BoardSummary>
+    boards: BoardsOfRows
 ): HistoryRefreshKey {
-    val boardKey = buildHistoryBoardKey(entry, boardById, boardByBaseUrl)
+    val boardKey = buildHistoryBoardKey(entry, boards)
     return HistoryRefreshKey(boardKey = boardKey, threadId = entry.threadId)
-}
-
-internal fun resolveHistoryBoardForEntry(
-    entry: ThreadHistoryEntry,
-    boardById: Map<String, BoardSummary>,
-    boardByBaseUrl: Map<String, BoardSummary>
-): BoardSummary? {
-    entry.boardId.takeIf { it.isNotBlank() }?.let { boardId ->
-        boardById[boardId]?.let { return it }
-    }
-    val key = normalizeHistoryBoardKey(entry.boardUrl) ?: return null
-    return boardByBaseUrl[key]
-}
-
-internal fun normalizeHistoryBoardKey(url: String?): String? {
-    if (url.isNullOrBlank()) return null
-    val resolved = runCatching { BoardUrlResolver.resolveBoardBaseUrl(url) }.getOrDefault(url)
-    return resolved.trimEnd('/').lowercase().ifBlank { null }
 }
 
 internal fun isHistoryRefreshAbortSignal(t: Throwable, reasonPrefix: String): Boolean {
@@ -123,14 +104,13 @@ internal fun buildHistoryRefreshError(
 
 internal fun resolveHistoryRefreshEntry(
     entry: ThreadHistoryEntry,
-    boardById: Map<String, BoardSummary>,
-    boardByBaseUrl: Map<String, BoardSummary>,
+    boards: BoardsOfRows,
     skipThreadIds: StateFlow<Map<HistoryRefreshKey, Long>>,
     nowMillis: Long,
     skipThreadTtlMillis: Long
 ): HistoryRefreshResolvedEntry? {
-    val board = resolveHistoryBoardForEntry(entry, boardById, boardByBaseUrl)
-    val key = buildHistoryRefreshKey(entry, boardById, boardByBaseUrl)
+    val board = boards.of(entry)
+    val key = buildHistoryRefreshKey(entry, boards)
     if (entry.isAutoRefreshDisabled) {
         return null
     }
@@ -253,14 +233,12 @@ internal class HistoryRefreshRunProcessor(
 
     suspend fun processEntry(
         entry: ThreadHistoryEntry,
-        boardById: Map<String, BoardSummary>,
-        boardByBaseUrl: Map<String, BoardSummary>
+        boards: BoardsOfRows
     ) {
         try {
             val resolvedEntry = resolveHistoryRefreshEntry(
                 entry = entry,
-                boardById = boardById,
-                boardByBaseUrl = boardByBaseUrl,
+                boards = boards,
                 skipThreadIds = skipThreadIds,
                 nowMillis = refreshStartedAt,
                 skipThreadTtlMillis = skipThreadTtlMillis

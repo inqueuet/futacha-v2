@@ -42,6 +42,7 @@ internal fun toshiakiCatalogExtraModeKey(boardKey: String): String = classicCata
  * board's own order and, as the dialog does, the board's extra order is removed: the screen shows an extra order first,
  * so a kept "そ順"/"監視" would hide the new order.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun saveCompatCatalogSortChoice(store: ClassicStore, boardKey: String, sort: ClassicCatalogSort) {
     val current = store.loadCatalogPreference(boardKey)
     store.saveCatalogPreference(current.copy(sort = sort))
@@ -118,11 +119,25 @@ internal fun toshiakiCatalogReplyDeltaBaseline(
     if (fetchedExtraMode != null && fetchedExtraMode == shownExtraMode && shownItems.isNotEmpty()) shownItems
     else boardSnapshotItems
 
+/** What became of the board's stored catalog after a refresh. */
+internal enum class CatalogRefreshCommit {
+    SAVED,
+
+    /** A newer one is stored. */
+    STALE,
+
+    /** Could not be written; the one before stands, with the size it was fetched with. */
+    FAILED,
+
+    /** An extra order's list, which is never the board's. */
+    NOT_THE_BOARDS,
+}
+
 /**
  * Saves the result of a refresh as the board's snapshot of its own order ([snapshot].sort), after asking which of the
  * threads that left [previousSnapshot] are still alive. A list of an extra order ([extraMode], "そ順"/"監視") is not the
  * board's order: it is neither saved over the snapshot nor compared with it, so "監視" does not make every thread
- * without a watched word "dropped" and does not probe them. Returns whether the board's snapshot was replaced.
+ * without a watched word "dropped" and does not probe them. Returns what became of the board's snapshot.
  */
 internal suspend fun commitCompatCatalogRefresh(
     store: ClassicStore,
@@ -134,8 +149,8 @@ internal suspend fun commitCompatCatalogRefresh(
     probeMaxItems: Int,
     probeTimeoutMillis: Long,
     probe: suspend (CatalogItem) -> ThreadPresence
-): Boolean {
-    if (extraMode != null) return false
+): CatalogRefreshCommit {
+    if (extraMode != null) return CatalogRefreshCommit.NOT_THE_BOARDS
     val probedGoneThreadIds = previousSnapshot?.takeIf { trackDropped }?.let { previous ->
         val vanished = withContext(AppDispatchers.parsing) {
             diffCompatCatalogGenerations(
@@ -152,10 +167,13 @@ internal suspend fun commitCompatCatalogRefresh(
             snapshot,
             dropped = if (trackDropped) CatalogDroppedTracking.On(requestedThreadCount, probedGoneThreadIds) else CatalogDroppedTracking.Off,
         )) {
-            CatalogSnapshotSave.Saved -> true
-            is CatalogSnapshotSave.Stale -> false
+            CatalogSnapshotSave.Saved -> CatalogRefreshCommit.SAVED
+            is CatalogSnapshotSave.Stale -> CatalogRefreshCommit.STALE
         }
-    }.getOrDefault(false)
+    }.getOrElse { failure ->
+        com.valoser.futacha.shared.util.Logger.e("ToshiakiCatalog", "The catalog was not saved", failure)
+        CatalogRefreshCommit.FAILED
+    }
 }
 
 /** Why "前の状態に戻す" does nothing in [extraMode], or null when it can go back (re-audit L14). */

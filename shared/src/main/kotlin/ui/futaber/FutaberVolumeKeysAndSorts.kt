@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
@@ -9,7 +10,6 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -229,11 +229,12 @@ internal fun FutaberCatalogImageNgHost(
     target: FutaberCatalogImageNgTarget?,
     features: FutachaSharedFeatures?,
     boards: List<BoardSummary>,
+    /** The dialog's colours: the mode's that shows it. */
+    palette: com.valoser.futacha.shared.ui.toshiaki.ToshiakiPalette = futaberMediaPalette(LocalFutaberColors.current),
     onDismiss: () -> Unit
 ) {
     if (target == null || features == null) return
-    val colors = LocalFutaberColors.current
-    androidx.compose.runtime.CompositionLocalProvider(LocalCompatibilityPalette provides futaberMediaPalette(colors)) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalCompatibilityPalette provides palette) {
         // The boards are shared as a step of the registration ("この板のみ" waits for it), not alongside the dialog.
         FutachaImageNgRegistration(features, target.scopeKey, ClassicImageNgSource.CATALOG, target.imageUrl, target.memo, onDismiss,
             prepareBoardScope = futaberCatalogImageNgPreparation(features.store, boards),
@@ -255,7 +256,7 @@ internal fun FutaberCatalogImageNgHost(
 @Composable
 internal fun rememberFutaberSharedFeatures(services: FutaberMediaServices?, repository: BoardRepository): FutachaSharedFeatures? {
     val preferencesFlow = remember(services) { services?.store?.preferences ?: flowOf(emptyMap()) }
-    val preferencesState = preferencesFlow.collectAsState(emptyMap())
+    val preferencesState = preferencesFlow.collectAsStateWithLifecycle(emptyMap())
     return remember(services, repository) {
         services?.let {
             FutachaSharedFeatures(
@@ -375,6 +376,8 @@ internal class FutaberMediaSaver {
         if (screenGone) afterScreenGone?.invoke(message) else screenOnMessage(message)
     }
     internal var announceStart: Boolean = false
+    /** Runs when the share sheet took over: the start notice has nothing left to say (no end message follows it). */
+    internal var onHandedOver: () -> Unit = {}
 
     /** Saves ([shareAfterSave] false) or shares [mediaUrl]; the destination is asked first when there is none yet. */
     fun saveOrShare(mediaUrl: String, shareAfterSave: Boolean) {
@@ -409,7 +412,8 @@ internal class FutaberMediaSaver {
                     storageDirectoryOverride = if (shareAfterSave) null else "",
                     useTypeSubdirectory = shareAfterSave,
                     // M48: what is shared keeps the picture's own file name (the share sheet's title), not a name with a number added.
-                    outputFileNameOverride = if (shareAfterSave) futaberViewerFileName(mediaUrl) else null
+                    outputFileNameOverride = if (shareAfterSave) futaberViewerFileName(mediaUrl) else null,
+                    whenWritten = {}
                 ).onSuccess { saved ->
                     // Taken once the save has ended: null when the viewer that asked has closed (its sheet and its
                     // document creator went with it); the saved file is kept and told.
@@ -427,6 +431,7 @@ internal class FutaberMediaSaver {
                             mediaUrl, mime,
                             fs.resolveSavedFile(location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), saved.relativePath).getOrThrow()
                         )
+                        onHandedOver()
                     } else {
                         onMessage("保存しました")
                     }
@@ -459,7 +464,7 @@ internal const val FUTABER_SAVED_NOT_EXPORTED_SCREEN_GONE = "画像を保存し�
  * the app's scope; what they tell after their screen has gone comes as the app's notice.
  */
 @androidx.compose.runtime.Stable
-internal class FutaberAppTasks(val scope: CoroutineScope, val notify: (String) -> Unit) {
+internal class FutaberAppTasks(val scope: com.valoser.futacha.shared.ui.LastingWork, val notify: (String) -> Unit) {
     var historyRefreshing by androidx.compose.runtime.mutableStateOf(false)
     var historyRefreshMessage by androidx.compose.runtime.mutableStateOf<String?>(null)
     /**
@@ -482,12 +487,13 @@ internal fun rememberFutaberMediaSaver(
     threadKey: String,
     /** Tells "保存中…" / "共有の準備中…" through [onMessage] when a save starts (the viewer shows its own progress row instead). */
     announceStart: Boolean = false,
+    onHandedOver: () -> Unit = {},
     onMessage: (String) -> Unit
 ): FutaberMediaSaver {
     val holder = remember { FutaberMediaSaver() }
     val appTasks = LocalFutaberAppTasks.current
     // The app's scope when there is one, so closing the viewer does not stop a save (re-audit M19).
-    val scope = appTasks?.scope ?: rememberCoroutineScope()
+    val scope = (appTasks?.scope ?: com.valoser.futacha.shared.ui.rememberLastingWork()).asScope
     val share = rememberCompatShareLauncher()
     // A15: a copy the picker returns to after the activity was made again reports through the saver, as a first one does.
     val exportFile = rememberFutaberFileExporter { ok -> holder.onMessage(futaberExportResultMessage(ok)) }
@@ -517,6 +523,7 @@ internal fun rememberFutaberMediaSaver(
     holder.screenOnMessage = onMessage
     holder.afterScreenGone = appTasks?.notify
     holder.announceStart = announceStart
+    holder.onHandedOver = onHandedOver
     return holder
 }
 
@@ -531,11 +538,13 @@ internal fun rememberFutaberThreadImageSaver(
     preferences: Map<String, String>,
     boardKey: String,
     threadKey: String,
+    onHandedOver: () -> Unit,
     onMessage: (String) -> Unit
 ): FutaberMediaSaver? {
     if (!enabled || services == null) return null
     return rememberFutaberMediaSaver(
-        services.store, preferences, services.httpClient, services.fileSystem, boardKey, threadKey, announceStart = true, onMessage = onMessage
+        services.store, preferences, services.httpClient, services.fileSystem, boardKey, threadKey, announceStart = true,
+        onHandedOver = onHandedOver, onMessage = onMessage
     )
 }
 

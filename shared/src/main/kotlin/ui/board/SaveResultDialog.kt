@@ -13,7 +13,7 @@ import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 @Composable
 internal fun SaveResultDialog(message: String, show: Long, onDismiss: () -> Unit, onShare: (() -> Unit)? = null, transientSuccess: Boolean = false) {
     if (transientSuccess) {
-        MediaSaveNotice(message, show, onDismiss, onShare)
+        MediaSaveNotice(show, onDismiss, onShare)
         return
     }
     FutachaAppLockAwareWindow { AlertDialog(

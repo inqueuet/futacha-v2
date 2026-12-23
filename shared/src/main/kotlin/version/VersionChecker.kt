@@ -249,8 +249,8 @@ suspend fun fetchLatestVersionFromGitHub(
 }
 
 /**
- * Reads at most [maxResponseBytes] within 10 s. Any failure (too large, stalled, cut off) is reported to the caller,
- * which gives no release.
+ * Reads at most [maxResponseBytes] within 10 s. A body that is too large or cut off fails, and the caller gives no
+ * release; one that stalls ends as a cancel (the time limit's), which ends that one check.
  */
 internal suspend fun readBoundedVersionResponseBody(
     response: HttpResponseView,
@@ -270,11 +270,13 @@ internal suspend fun readBoundedVersionResponseBody(
  * Android版VersionChecker実装
  */
 class AndroidVersionChecker(
-    private val context: Context,
+    context: Context,
     private val http: FutachaHttp,
     /** The build's own version name (BuildConfig.VERSION_NAME), never looked up. */
     override val currentVersion: String
 ) : VersionChecker {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     companion object {
         private const val TAG = "AndroidVersionChecker"
         private const val PLAY_STORE_INSTALLER = "com.android.vending"

@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -29,10 +27,10 @@ class FtutterImgUpsInstrumentedTest {
                     AttachmentPickerPreference.ALWAYS_ASK, filer, { "ふたちゃ ver1.0/Android/検証機/15" },
                     uploadUps = { _, _ -> Result.success("fu0000000.png") },
                     onDeleteKeyChange = {},
-                    onSaveDraft = { _, _ -> },
+                    onSaveDraft = { _, _ -> com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
                     onSend = { Result.success(null) },
                     onSent = {},
-                    onDismiss = {}
+                    onDismiss = {},
                 )
             }
         }
@@ -90,24 +88,12 @@ class FtutterImgUpsInstrumentedTest {
     @Test fun thePickersAskForTheAllowedTypesWithoutThePreferredFiler() {
         show("https://may.2chan.net/b/", reply = true, filer = "com.example.filer")
         fun picked(item: String): android.content.Intent {
-            var seen: android.content.Intent? = null
-            val monitor = object : android.app.Instrumentation.ActivityMonitor() {
-                override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? {
-                    if (intent.action != android.content.Intent.ACTION_GET_CONTENT) return null
-                    seen = intent
-                    return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
-                }
-            }
-            val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-            instrumentation.addMonitor(monitor)
-            try {
+            return recordingStartedIntents({ it.action == android.content.Intent.ACTION_GET_CONTENT }) { started ->
                 openAttachMenu(item)
                 rule.onNodeWithTag(item).performClick()
-                rule.waitUntil(5_000) { seen != null }
-            } finally {
-                instrumentation.removeMonitor(monitor)
+                rule.waitUntil(5_000) { started.seen.isNotEmpty() }
+                started.seen.last()
             }
-            return checkNotNull(seen)
         }
         val image = picked("ftutter-post-attach-one")
         org.junit.Assert.assertEquals("image/*", image.type)

@@ -82,6 +82,7 @@ internal fun FtutterMainFrame(
     restoreClosedFn: () -> String?,
     saveNgRules: ((List<FtutterNgRule>) -> List<FtutterNgRule>, String?) -> Unit,
     savePreference: (String, String) -> Unit,
+    savePreferencesTogether: FtutterSaveTogether,
     scope: CoroutineScope,
     sharedCatalogNgWordsRef: StateRef<List<String>>,
     sharedTabEntries: Map<String, ThreadHistoryEntry>,
@@ -124,7 +125,7 @@ internal fun FtutterMainFrame(
             // できるまでの間は前の行を出したままにする。
             val appliedFilter = drawerFilter.copy(query = com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery(drawerFilter.query))
             val searchingTitles = appliedFilter.query.isNotBlank()
-            val titleKeys by androidx.compose.runtime.produceState<Pair<Map<String, ThreadHistoryEntry>, Map<String, String>>?>(null, historyByUrl, searchingTitles) {
+            val titleKeys by androidx.compose.runtime.produceState<Pair<Map<String, ThreadHistoryEntry>, Map<String, String>>?>(null, com.valoser.futacha.shared.ui.SameInstance(historyByUrl), searchingTitles) {
                 value = if (!searchingTitles) null else historyByUrl to kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
                     ftutterDrawerTitleKeys(historyByUrl)
                 }
@@ -294,6 +295,7 @@ internal fun FtutterMainFrame(
                     FtutterSettingsHost(
                         preferences = preferences,
                         save = savePreference,
+                        saveTogether = { savePreferencesTogether(it) {} },
                         edit = editPreference,
                         appVersion = appVersion,
                         boards = boards,
@@ -310,7 +312,7 @@ internal fun FtutterMainFrame(
                         onOpenThread = { target, threadId, title ->
                             openThread(target, FtutterThreadRef(target.id, threadId, title), current.back)
                         },
-                        appScope = scope,
+                        appScope = com.valoser.futacha.shared.ui.rememberLastingWork(),
                         onNotice = { notice = it },
                         onArchiveReportEnabledChanged = onArchiveReportEnabledChanged
                     )

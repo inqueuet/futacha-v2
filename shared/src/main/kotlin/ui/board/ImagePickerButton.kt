@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import androidx.core.content.edit
 import androidx.activity.result.PickVisualMediaRequest
 import com.valoser.futacha.shared.util.MAX_PICKED_IMAGE_BYTES
@@ -27,7 +28,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.app.Activity
-import android.app.AlertDialog
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.mode.ExperienceProfileSessionToken
 import com.valoser.futacha.shared.mode.ExperienceProfileActivityResultLauncher
@@ -100,15 +100,43 @@ private fun <I> launchPickerOrNotify(
     logLabel: String,
     userMessage: String,
     purpose: String? = null,
-): Boolean = try {
-    when (launcher.launch(input, purpose)) {
-        // Either way a picker of this launcher shows.
-        com.valoser.futacha.shared.mode.ResultLaunch.STARTED, com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> true
-    }
+): Boolean = when (openPickerOrNotify(context, launcher, input, logLabel, userMessage, purpose)) {
+    // Either way a picker of this launcher shows.
+    com.valoser.futacha.shared.mode.ResultLaunch.STARTED, com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> true
+    null -> false
+}
+
+/** What the launch did; null when it failed, which is told here. */
+private fun <I> openPickerOrNotify(
+    context: Context,
+    launcher: ExperienceProfileActivityResultLauncher<I>,
+    input: I,
+    logLabel: String,
+    userMessage: String,
+    purpose: String?,
+): com.valoser.futacha.shared.mode.ResultLaunch? = try {
+    launcher.launch(input, purpose)
 } catch (error: Exception) {
     Logger.e("ImagePicker", "Failed to launch $logLabel", error)
     android.widget.Toast.makeText(context, userMessage, android.widget.Toast.LENGTH_LONG).show()
-    false
+    null
+}
+
+/** What asking for the folder picker did. What waits for its folder may be kept only once it [STARTED] for that. */
+enum class FolderPickerOpening {
+    STARTED,
+
+    /** The picker opened before still waits, and keeps the purpose it was opened with; this one is not taken. */
+    ALREADY_WAITING,
+
+    /** No picker could be shown; the person has been told. */
+    NOT_SHOWN,
+}
+
+private fun folderPickerOpening(launch: com.valoser.futacha.shared.mode.ResultLaunch?): FolderPickerOpening = when (launch) {
+    com.valoser.futacha.shared.mode.ResultLaunch.STARTED -> FolderPickerOpening.STARTED
+    com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> FolderPickerOpening.ALREADY_WAITING
+    null -> FolderPickerOpening.NOT_SHOWN
 }
 
 // The photo picker needs at least 2 and at most the system limit; the
@@ -137,7 +165,22 @@ private fun photoPickerSystemLimit(): Int =
 fun rememberMultipleImagePickerLauncher(
     maxCount: Int,
     maxBytes: Long = MAX_PICKED_IMAGE_BYTES,
-    onImagesSelected: (pictures: List<com.valoser.futacha.shared.util.PickedPicture>, notice: String?) -> Unit,
+    /**
+     * The post form picking: its change is asked for as the picker opens, the read and [onImagesSelected] run as that
+     * change (counted in [com.valoser.futacha.shared.ui.picker.PostFormWork.isWorking]), and a change asked for since
+     * (another pick, a shared picture, a removal) drops this one before it hands anything on.
+     */
+    work: com.valoser.futacha.shared.ui.picker.PostFormWork,
+    /**
+     * Runs inside the pick's change, with its request: whatever it changes in the form goes through
+     * [com.valoser.futacha.shared.ui.picker.PostFormWork.commitNow] with it, and an outside send (あぷ小) checks it first.
+     * The pictures are its own (it discards them).
+     */
+    onImagesSelected: suspend (
+        pictures: List<com.valoser.futacha.shared.util.PickedPicture>,
+        notice: String?,
+        request: com.valoser.futacha.shared.util.ChangeRequest<com.valoser.futacha.shared.ui.picker.PostFormSlot>,
+    ) -> Unit,
     onSelectionError: (String) -> Unit = {}
 ): (() -> Unit)? {
     val context = pickerHostContext(LocalContext.current)
@@ -145,13 +188,15 @@ fun rememberMultipleImagePickerLauncher(
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
     val selected by rememberUpdatedState(onImagesSelected)
     val failed by rememberUpdatedState(onSelectionError)
-    val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
     if (context !is Activity) return null
-    val launcher = rememberExperienceProfileActivityResultLauncher(
+    val launcher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
         contract = ActivityResultContracts.PickMultipleVisualMedia(multiplePickerMaxItems(maxCount))
-    ) { uris, session ->
-        if (uris.isEmpty() || isActivityUnavailable(context)) return@rememberExperienceProfileActivityResultLauncher
-        reads.start { isLatest ->
+    ) { uris, session, purpose ->
+        if (uris.isEmpty() || isActivityUnavailable(context)) return@rememberPurposeResultLauncher
+        // A request of an ended process, of another form, or one a newer change replaced, hands nothing on.
+        val request = work.request(purpose) { failed(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST) } ?: return@rememberPurposeResultLauncher
+        val isLatest = { work.isLatest(request) }
+        val _ = work.start(coroutineScope, request) {
             val directory = java.io.File(context.cacheDir, com.valoser.futacha.shared.util.PICKED_PICTURES_DIRECTORY)
             withContext(Dispatchers.IO) { com.valoser.futacha.shared.util.PickedPicture.sweep(directory) }
             val picked = mutableListOf<com.valoser.futacha.shared.util.PickedPicture>()
@@ -166,24 +211,28 @@ fun rememberMultipleImagePickerLauncher(
                 }
                 read = true
             } finally {
-                if (!read) picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
+                if (!read) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
+                }
             }
             if (!isLatest() || !isExperienceProfileSessionCurrent(session, profileController)) {
-                picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
+                withContext(Dispatchers.IO) { picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard) }
                 return@start
             }
             val notice = multiplePickNotice(readInOrder, chosen = uris.size, maxCount = maxCount)
-            if (picked.isNotEmpty()) selected(picked, notice) else notice?.let(failed)
+            if (picked.isNotEmpty()) selected(picked, notice, request) else notice?.let(failed)
         }
     }
-    return {
-        reads.cancel()
+    return rememberNewestCall { ->
         launchPickerOrNotify(
             context,
             launcher,
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
             "multiple photo picker",
-            "画像・動画の選択に対応したアプリがありません"
+            "画像・動画の選択に対応したアプリがありません",
+            // Asked for as the picker opens: what the form had then decides where the pictures go. A picker already
+            // waited for keeps its own request (a new one would make the coming result stale).
+            purpose = if (launcher.waiting) null else work.purpose(work.ask())
         )
     }
 }
@@ -202,8 +251,7 @@ private suspend fun stageMultiplePick(
     } else data
     if (normalized != null) {
         // A picture that cannot be written counts as one that could not be read.
-        runCatching { com.valoser.futacha.shared.util.PickedPicture.stage(directory, normalized) }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { com.valoser.futacha.shared.util.PickedPicture.stage(directory, normalized) }
             .getOrNull()?.let(picked::add)
     }
 }
@@ -261,6 +309,41 @@ fun rememberAttachmentPickerLauncher(
 }
 
 /**
+ * A post form's attachment (or あぷ小) picker: the change is asked for as the picker opens, the file is read as that
+ * change, and [onImageSelected] runs inside it with its request, for the form to commit through
+ * [com.valoser.futacha.shared.ui.picker.PostFormWork.commitNow]. A change asked for since the picker opened (another
+ * pick, a shared or pasted picture, a removal, a reset) drops this one.
+ */
+@Composable
+fun rememberPostAttachmentPickerLauncher(
+    work: com.valoser.futacha.shared.ui.picker.PostFormWork,
+    piece: com.valoser.futacha.shared.ui.picker.PostFormPiece = com.valoser.futacha.shared.ui.picker.PostFormPiece.ATTACHMENT,
+    preference: AttachmentPickerPreference = AttachmentPickerPreference.MEDIA,
+    mimeType: String = "image/*",
+    maxBytes: Long = MAX_PICKED_IMAGE_BYTES,
+    onImageSelected: suspend (
+        com.valoser.futacha.shared.util.ImageData,
+        com.valoser.futacha.shared.util.ChangeRequest<com.valoser.futacha.shared.ui.picker.PostFormSlot>,
+    ) -> Unit,
+    preferredFileManagerPackage: String? = null,
+    onSelectionError: (String) -> Unit = {},
+    onPasteImage: (() -> Unit)? = null
+): () -> Unit {
+    val launch = rememberPurposeAttachmentPickerLauncher(
+        preference = preference,
+        mimeType = mimeType,
+        maxBytes = maxBytes,
+        onImageSelected = { image, purpose -> work.request(purpose, piece, lost = {})?.let { request -> onImageSelected(image, request) } },
+        preferredFileManagerPackage = preferredFileManagerPackage,
+        onSelectionError = onSelectionError,
+        onPasteImage = onPasteImage,
+        work = work,
+        piece = piece,
+    )
+    return remember(launch) { { launch(null) } }
+}
+
+/**
  * As [rememberAttachmentPickerLauncher], opened with what it is for: the purpose is saved with the wait for the other
  * app (it outlives the screen being made again and the process ending) and comes back with the file. A second opening
  * while one is waited for keeps the first one's purpose. What a pick is for is never kept in screen state.
@@ -281,7 +364,14 @@ fun rememberPurposeAttachmentPickerLauncher(
      * Offered as a third choice where the platform asks where to pick from (iOS 「添付ファイルを選択」, may 1447450917:
      * the paste was only under その他). Ignored where no such question is asked.
      */
-    onPasteImage: (() -> Unit)? = null
+    onPasteImage: (() -> Unit)? = null,
+    /**
+     * A post form's picker ([rememberPostAttachmentPickerLauncher]): the change of [piece] is asked for as the picker
+     * opens (the purpose given is not used then), the file's read runs as that change and is counted in
+     * [com.valoser.futacha.shared.ui.picker.PostFormWork.isWorking], and a change asked for since drops it.
+     */
+    work: com.valoser.futacha.shared.ui.picker.PostFormWork? = null,
+    piece: com.valoser.futacha.shared.ui.picker.PostFormPiece = com.valoser.futacha.shared.ui.picker.PostFormPiece.ATTACHMENT,
 ): (purpose: String?) -> Unit {
     val context = pickerHostContext(LocalContext.current)
     val coroutineScope = rememberCoroutineScope()
@@ -289,8 +379,10 @@ fun rememberPurposeAttachmentPickerLauncher(
     val currentOnSelectionError by rememberUpdatedState(onSelectionError)
     val currentOnImageSelected by rememberUpdatedState(onImageSelected)
     val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
+    // The chooser of 「毎回選ぶ」: dismissed with this screen, and shown only on a live activity.
+    val chooser = com.valoser.futacha.shared.ui.util.rememberPlatformDialog()
     if (context !is Activity) {
-        return { _ ->
+        return rememberNewestCall { _ ->
             Logger.w("ImagePicker", "ActivityResultRegistryOwner is unavailable; attachment picker is disabled")
             currentOnSelectionError(ATTACHMENT_LOAD_FAILURE_MESSAGE)
             android.widget.Toast.makeText(
@@ -305,30 +397,41 @@ fun rememberPurposeAttachmentPickerLauncher(
             Logger.w("ImagePicker", "Ignoring picker result because Activity is unavailable")
             return
         }
-        reads.start { isLatest ->
+        val read: suspend (isLatest: () -> Boolean) -> Unit = read@{ isLatest ->
             if (isActivityUnavailable(context)) {
                 Logger.w("ImagePicker", "Skipping image read because Activity is unavailable")
-                return@start
+                return@read
             }
             val imageData = withContext(Dispatchers.IO) {
                 readImageDataFromUri(context, uri, maxBytes)
             }
-            if (!isLatest()) return@start
+            if (!isLatest()) return@read
             if (!isExperienceProfileSessionCurrent(session, profileController)) {
                 Logger.w("ImagePicker", "Dropping decoded image because the experience profile session changed")
-                return@start
+                return@read
             }
             if (imageData != null) {
+                var refused = ATTACHMENT_LOAD_FAILURE_MESSAGE
                 val normalized = if (imageData.fileName.substringAfterLast('.', "").lowercase() in setOf("heic", "heif")) {
-                    compressCompatPostImage(imageData, maxBytes.toInt()).getOrNull()
+                    compressCompatPostImage(imageData, maxBytes.toInt())
+                        .onFailure { if (it is com.valoser.futacha.shared.util.NotEnoughMemoryException) refused = com.valoser.futacha.shared.util.NOT_ENOUGH_MEMORY_MESSAGE }
+                        .getOrNull()
                 } else imageData
                 // Decoding may suspend while the user switches profiles.
-                if (!isLatest() || !isExperienceProfileSessionCurrent(session, profileController)) return@start
+                if (!isLatest() || !isExperienceProfileSessionCurrent(session, profileController)) return@read
                 if (normalized != null) currentOnImageSelected(normalized, purpose)
-                else currentOnSelectionError(ATTACHMENT_LOAD_FAILURE_MESSAGE)
+                else currentOnSelectionError(refused)
             } else {
                 currentOnSelectionError(ATTACHMENT_LOAD_FAILURE_MESSAGE)
             }
+        }
+        val form = work
+        if (form == null) {
+            val _ = reads.start(read)
+        } else {
+            // A request of an ended process, of another form, or one a newer change replaced, reads nothing.
+            val request = form.request(purpose, piece) { currentOnSelectionError(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST) } ?: return
+            val _ = form.start(coroutineScope, request) { read { form.isLatest(request) } }
         }
     }
     val getContentLauncher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
@@ -352,8 +455,11 @@ fun rememberPurposeAttachmentPickerLauncher(
         handleImageUri(uri, session, purpose)
     }
 
-    return { purpose ->
+    val waitedFor = { getContentLauncher.waiting || openDocumentLauncher.waiting || packageAwareLauncher.waiting }
+    return rememberNewestCall { given ->
         reads.cancel()
+        // A post form asks for its change as the picker opens; a picker already waited for keeps its own request.
+        val purpose = work?.let { form -> if (waitedFor()) null else form.purpose(form.ask(piece)) } ?: given
         when (preference) {
             AttachmentPickerPreference.MEDIA -> {
                 val preferredPackage = preferredFileManagerPackage
@@ -389,35 +495,40 @@ fun rememberPurposeAttachmentPickerLauncher(
                 }
             }
             AttachmentPickerPreference.COMPAT_REFERENCE_GET_CONTENT -> {
-                val rememberedComponent = rememberedCompatPickerComponent(context)
-                if (rememberedComponent == null) {
-                    launchPickerOrNotify(
-                        context,
-                        getContentLauncher,
-                        mimeType,
-                        "compatibility GET_CONTENT picker",
-                        "ファイル選択に対応したアプリがありません",
-                        purpose = purpose
-                    )
-                } else {
-                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                        setPickerMimeTypes(mimeType)
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        component = rememberedComponent
+                coroutineScope.launch {
+                    // The remembered app is checked off the main thread: the package manager is a call to the system.
+                    val rememberedComponent = withContext(com.valoser.futacha.shared.util.AppDispatchers.io) {
+                        rememberedCompatPickerComponent(context)
                     }
-                    try {
-                        // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
-                        val _ = packageAwareLauncher.launch(intent, purpose)
-                    } catch (e: Exception) {
-                        Logger.e("ImagePicker", "Failed to launch remembered compatibility picker", e)
+                    if (rememberedComponent == null) {
                         launchPickerOrNotify(
                             context,
                             getContentLauncher,
                             mimeType,
-                            "fallback compatibility GET_CONTENT picker",
+                            "compatibility GET_CONTENT picker",
                             "ファイル選択に対応したアプリがありません",
                             purpose = purpose
                         )
+                    } else {
+                        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            setPickerMimeTypes(mimeType)
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            component = rememberedComponent
+                        }
+                        try {
+                            // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
+                            val _ = packageAwareLauncher.launch(intent, purpose)
+                        } catch (e: Exception) {
+                            Logger.e("ImagePicker", "Failed to launch remembered compatibility picker", e)
+                            launchPickerOrNotify(
+                                context,
+                                getContentLauncher,
+                                mimeType,
+                                "fallback compatibility GET_CONTENT picker",
+                                "ファイル選択に対応したアプリがありません",
+                                purpose = purpose
+                            )
+                        }
                     }
                 }
             }
@@ -459,54 +570,59 @@ fun rememberPurposeAttachmentPickerLauncher(
                     setPickerMimeTypes(mimeType)
                     addCategory(Intent.CATEGORY_OPENABLE)
                 }
-                @Suppress("DEPRECATION")
-                val candidates = context.packageManager.queryIntentActivities(
-                    getContentIntent,
-                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY or
-                        android.content.pm.PackageManager.GET_RESOLVED_FILTER
-                ).filterNot { candidate ->
-                    candidate.activityInfo.name.contains("Trampoline", ignoreCase = true)
-                }.distinctBy { candidate ->
-                    candidate.activityInfo.packageName to candidate.activityInfo.name
-                }
-                if (candidates.isEmpty()) {
-                    AlertDialog.Builder(context)
-                        .setTitle("ファイル選択アプリを選択")
-                        .setMessage("ファイル選択に対応したアプリがありません")
-                        .setPositiveButton("閉じる", null)
-                        .show()
-                } else {
-                    val labels = candidates.map { candidate ->
-                        candidate.loadLabel(context.packageManager).toString()
-                    }.toTypedArray()
-                    AlertDialog.Builder(context)
-                        .setTitle("ファイル選択アプリを選択")
-                        .setItems(labels) { _, selectedIndex ->
-                            val selected = candidates[selectedIndex]
-                            val component = ComponentName(
-                                selected.activityInfo.packageName,
-                                selected.activityInfo.name
-                            )
-                            rememberCompatPickerComponent(context, component)
-                            try {
-                                // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
-                                val _ = packageAwareLauncher.launch(
-                                    Intent(getContentIntent).setComponent(component),
-                                    purpose
-                                )
-                            } catch (e: Exception) {
-                                Logger.e("ImagePicker", "Failed to launch selected GET_CONTENT picker", e)
-                                launchPickerOrNotify(
-                                    context,
-                                    getContentLauncher,
-                                    mimeType,
-                                    "fallback selected GET_CONTENT picker",
-                                    "ファイル選択に対応したアプリがありません",
-                                    purpose = purpose
-                                )
-                            }
+                coroutineScope.launch {
+                    // The package manager is asked off the main thread: each question crosses to the system.
+                    val candidates = withContext(com.valoser.futacha.shared.util.AppDispatchers.io) {
+                        @Suppress("DEPRECATION")
+                        context.packageManager.queryIntentActivities(
+                            getContentIntent,
+                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY or
+                                android.content.pm.PackageManager.GET_RESOLVED_FILTER
+                        ).filterNot { candidate ->
+                            candidate.activityInfo.name.contains("Trampoline", ignoreCase = true)
+                        }.distinctBy { candidate ->
+                            candidate.activityInfo.packageName to candidate.activityInfo.name
+                        }.map { candidate -> candidate to candidate.loadLabel(context.packageManager).toString() }
+                    }
+                    if (candidates.isEmpty()) {
+                        chooser.show(context) { builder ->
+                            builder
+                                .setTitle("ファイル選択アプリを選択")
+                                .setMessage("ファイル選択に対応したアプリがありません")
+                                .setPositiveButton("閉じる", null)
                         }
-                        .show()
+                        return@launch
+                    }
+                    val labels = candidates.map { it.second }.toTypedArray()
+                    chooser.show(context) { builder ->
+                        builder
+                            .setTitle("ファイル選択アプリを選択")
+                            .setItems(labels) { _, selectedIndex ->
+                                val selected = candidates[selectedIndex].first
+                                val component = ComponentName(
+                                    selected.activityInfo.packageName,
+                                    selected.activityInfo.name
+                                )
+                                rememberCompatPickerComponent(context, component)
+                                try {
+                                    // ALREADY_WAITING: a picker of this launcher shows already; nothing of this screen was set.
+                                    val _ = packageAwareLauncher.launch(
+                                        Intent(getContentIntent).setComponent(component),
+                                        purpose
+                                    )
+                                } catch (e: Exception) {
+                                    Logger.e("ImagePicker", "Failed to launch selected GET_CONTENT picker", e)
+                                    launchPickerOrNotify(
+                                        context,
+                                        getContentLauncher,
+                                        mimeType,
+                                        "fallback selected GET_CONTENT picker",
+                                        "ファイル選択に対応したアプリがありません",
+                                        purpose = purpose
+                                    )
+                                }
+                            }
+                    }
                 }
             }
             AttachmentPickerPreference.LEGACY_GET_CONTENT -> {
@@ -566,8 +682,9 @@ fun rememberDirectoryPickerLauncher(
     /**
      * Run inside the pick's own read: what it awaits (recording the folder as a setting) is cancelled with it when the
      * picker opens again, so an older folder is never recorded after a newer one (PickerReadArchitectureTest).
+     * It runs on lasting work in its turn ([recordFolderPickInTurn]): leaving the screen never cuts it.
      */
-    onDirectorySelected: suspend (SaveLocation) -> Unit,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onDirectorySelected: suspend (SaveLocation) -> Unit,
     /** What the folder is for: whether it must take a write and whether its grant is kept (no default). */
     use: FolderUse,
     preferredFileManagerPackage: String? = null
@@ -577,34 +694,36 @@ fun rememberDirectoryPickerLauncher(
         use = { use },
         preferredFileManagerPackage = preferredFileManagerPackage,
     )
-    return remember(launch) { { launch(null) } }
+    return remember(launch) { { val _ = launch(null) } }
 }
 
 /**
  * As [rememberDirectoryPickerLauncher], opened with what it is for: the purpose is saved with the wait for the other
  * app (it outlives the screen being made again and the process ending) and comes back with the folder. A second
- * opening while one is waited for keeps the first one's purpose. What a pick is for is never kept in screen state.
+ * opening while one is waited for keeps the first one's purpose, and answers so ([FolderPickerOpening]). What a pick is for is never kept in screen state.
  */
 @Composable
 fun rememberPurposeDirectoryPickerLauncher(
     /** As [rememberDirectoryPickerLauncher]'s, with the purpose the picker was opened with. */
-    onDirectorySelected: suspend (SaveLocation, purpose: String?) -> Unit,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onDirectorySelected: suspend (SaveLocation, purpose: String?) -> Unit,
     /** What the folder is for, from the purpose it came back with (no default; see [FolderUse]). */
     use: (purpose: String?) -> FolderUse,
     preferredFileManagerPackage: String? = null
-): (purpose: String?) -> Unit {
+): (purpose: String?) -> FolderPickerOpening {
     val context = pickerHostContext(LocalContext.current)
     val coroutineScope = rememberCoroutineScope()
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
     val reads = remember(coroutineScope) { com.valoser.futacha.shared.util.LatestPickedRead(coroutineScope) }
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     if (context !is Activity) {
-        return { _ ->
+        return rememberNewestCall { _ ->
             Logger.w("DirectoryPicker", "ActivityResultRegistryOwner is unavailable; directory picker is disabled")
             android.widget.Toast.makeText(
                 context,
                 "この画面ではフォルダ選択を起動できません",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
+            FolderPickerOpening.NOT_SHOWN
         }
     }
 
@@ -614,6 +733,7 @@ fun rememberPurposeDirectoryPickerLauncher(
             return
         }
         reads.start { isLatest ->
+            fun wanted() = !isActivityUnavailable(context) && isExperienceProfileSessionCurrent(session, profileController) && isLatest()
             val pick = acceptPickedFolder(
                 uri = uri.toString(),
                 isTree = android.provider.DocumentsContract.isTreeUri(uri),
@@ -621,10 +741,16 @@ fun rememberPurposeDirectoryPickerLauncher(
                 grants = appGrants,
                 system = AndroidGrantSystem(context.contentResolver),
                 probe = { folderWriteCheck(context, uri) },
-                stillWanted = {
-                    !isActivityUnavailable(context) && isExperienceProfileSessionCurrent(session, profileController) && isLatest()
+                stillWanted = { wanted() },
+                record = { location ->
+                    val recorded = recordFolderPickInTurn(lastingWork, folderPickRecords, stillWanted = { wanted() }) {
+                        onDirectorySelected(location, purpose)
+                    }
+                    recorded.exceptionOrNull()?.let { failure ->
+                        Logger.e("DirectoryPicker", "Failed to record the picked folder", failure)
+                        android.widget.Toast.makeText(context, "フォルダを設定に記録できませんでした", android.widget.Toast.LENGTH_LONG).show()
+                    }
                 },
-                record = { location -> onDirectorySelected(location, purpose) },
             )
             if (pick is FolderPick.GrantNotKept) Logger.e("DirectoryPicker", "Failed to keep the folder's grant", pick.error)
             folderPickMessage(pick)?.let { android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show() }
@@ -642,7 +768,7 @@ fun rememberPurposeDirectoryPickerLauncher(
         if (uri != null) handlePickedFolder(uri, session, purpose)
     }
 
-    return { purpose ->
+    return rememberNewestCall { purpose ->
         reads.cancel()
         if (preferredFileManagerPackage != null) {
             // 端末によっては OPEN_DOCUMENT_TREE を持たず、OPEN_DOCUMENT でディレクトリを返すファイラーもあるため二段階で試す
@@ -665,38 +791,34 @@ fun rememberPurposeDirectoryPickerLauncher(
                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 }
             )
-            var launched = false
+            // Either way a picker of this launcher shows: no other is tried.
+            var opening: FolderPickerOpening? = null
             intents.forEach { intent ->
-                if (launched) return@forEach
+                if (opening != null) return@forEach
                 try {
-                    launched = when (customLauncher.launch(intent, purpose)) {
-                        // Either way a picker of this launcher shows: no other is tried.
-                        com.valoser.futacha.shared.mode.ResultLaunch.STARTED, com.valoser.futacha.shared.mode.ResultLaunch.ALREADY_WAITING -> true
-                    }
+                    opening = folderPickerOpening(customLauncher.launch(intent, purpose))
                 } catch (e: Exception) {
                     Logger.e("DirectoryPicker", "Failed to launch preferred file manager: $preferredFileManagerPackage with ${intent.action}", e)
                 }
             }
-            if (!launched) {
-                // Fallback to default launcher
-                launchPickerOrNotify(
-                    context,
-                    defaultLauncher,
-                    null,
-                    "fallback directory picker",
-                    "フォルダ選択に対応したアプリがありません",
-                    purpose = purpose
-                )
-            }
+            // Fallback to default launcher
+            opening ?: folderPickerOpening(openPickerOrNotify(
+                context,
+                defaultLauncher,
+                null,
+                "fallback directory picker",
+                "フォルダ選択に対応したアプリがありません",
+                purpose = purpose
+            ))
         } else {
-            launchPickerOrNotify(
+            folderPickerOpening(openPickerOrNotify(
                 context,
                 defaultLauncher,
                 null,
                 "directory picker",
                 "フォルダ選択に対応したアプリがありません",
                 purpose = purpose
-            )
+            ))
         }
     }
 }

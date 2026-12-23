@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.video
 
+import com.valoser.futacha.shared.media.analysis.withoutPassedTrackingIssues
 import com.valoser.futacha.shared.media.video.model.*
 import kotlin.test.*
 
@@ -49,6 +50,22 @@ class MosaicReviewIndexTest {
         assertEquals(66_667L,index.atOrBefore(100_000,frames))
         val empty=doc.update("a") { it.copy(startUs=70_000) }
         assertTrue(MosaicReviewIndex.create(empty,MosaicReviewFilter.ALL,null,frames).intervals.isEmpty())
+    }
+
+    /** Tracked again and sure now, or taken away with its region: the hint goes. Another region's, and other hints, stay. */
+    @Test fun aTrackingHintStaysOnlyWhereAFrameIsStillUncertain() {
+        val unsure = "追尾が不確かです。枠を修正して再追尾してください"
+        fun path(vararg uncertain: Long) = MosaicTrajectory.Builder().apply {
+            frames.timestampsUs.forEach { add(it, MosaicBounds.DEFAULT, uncertain = it in uncertain) }
+        }.build()
+        fun region(id: String, vararg uncertain: Long) = MosaicRegion(id, endUs = 1_000_000, trajectory = path(*uncertain))
+        val old = MosaicReview(0, 1_000_000, 8, "追尾", listOf(
+            MosaicAnalysisIssue(0, 100_000, unsure), MosaicAnalysisIssue(200_000, 700_000, unsure), MosaicAnalysisIssue(0, 33_333, "候補なし")))
+        fun left(vararg regions: MosaicRegion) = MosaicDocument(regions.toList(), old).withoutPassedTrackingIssues(frames).review!!.issues
+        val kept = MosaicAnalysisIssue(0, 33_333, "候補なし")
+        assertEquals(listOf(kept), left(region("a")))
+        assertEquals(listOf(kept), left())
+        assertEquals(listOf(kept, MosaicAnalysisIssue(200_000, 400_000, unsure)), left(region("a"), region("b", 200_000, 900_000)))
     }
 
     @Test fun regroupingOlderInterleavedHintsPreservesGaps() {

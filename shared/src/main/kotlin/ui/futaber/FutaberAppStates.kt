@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.ui.futaber
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.ui.movedBy
 import androidx.compose.runtime.mutableIntStateOf
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtEntry
 import com.valoser.futacha.shared.model.CatalogItem
@@ -14,24 +15,25 @@ internal class FutaberAppPostState {
     var attachmentOwnerKey by attachmentOwnerKeyState
     val postCapabilitiesState = mutableStateOf<com.valoser.futacha.shared.network.BoardPostingCapabilities?>(null)
     var postCapabilities by postCapabilitiesState
-    val postInFlightState = mutableStateOf<String?>(null)
-    var postInFlight by postInFlightState
+    val postsInFlight = FutaberPostsInFlight()
     val attachmentCheckedState = mutableStateOf(false)
     var attachmentChecked by attachmentCheckedState
 }
 
-/** The saved-thread box and MHT files: their lists, the copy shown offline and the notices. Kept while the screen is shown, like the `remember` states it replaced. */
-internal class FutaberAppSavedState {
+/**
+ * The saved-thread box and MHT files: their lists, the copy shown offline and the notices. Kept while the screen is
+ * shown, like the `remember` states it replaced. [moves] are the screen's moves: the copy shown offline is one of the
+ * screen states, and a saved thread or an MHT file is opened through it.
+ */
+internal class FutaberAppSavedState(val moves: com.valoser.futacha.shared.ui.ScreenMoves) {
     val savedBoxState = mutableStateOf(FutaberSavedBoxState())
     var savedBox by savedBoxState
     val savedTickState = mutableIntStateOf(0)
     var savedTick by savedTickState
     val savedNoticeState = mutableStateOf<String?>(null)
     var savedNotice by savedNoticeState
-    val offlineViewState = mutableStateOf<FutaberOfflineView?>(null)
+    val offlineViewState = mutableStateOf<FutaberOfflineView?>(null).movedBy(moves)
     var offlineView by offlineViewState
-    /** The saved thread being opened: a later pick cancels it, so an earlier, slower one is never shown over it. */
-    var openSavedJob: kotlinx.coroutines.Job? = null
     val mhtEntriesState = mutableStateOf<List<FutaberMhtEntry>>(emptyList())
     var mhtEntries by mhtEntriesState
     val mhtBusyState = mutableStateOf<String?>(null)

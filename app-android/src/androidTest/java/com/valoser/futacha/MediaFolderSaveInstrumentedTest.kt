@@ -47,7 +47,7 @@ class MediaFolderSaveInstrumentedTest {
                         repeat(count) { index ->
                             saver.saveMedia("https://example.invalid/$index.jpg", "b", "1",
                                 baseSaveLocation = location, storageDirectoryOverride = folder,
-                                useTypeSubdirectory = false, outputFileNameOverride = "$index.jpg").getOrThrow()
+                                useTypeSubdirectory = false, outputFileNameOverride = "$index.jpg", whenWritten = {}).getOrThrow()
                         }
                     }
                     val stats = requireNotNull(context.contentResolver.call(control, "stats", null, null))

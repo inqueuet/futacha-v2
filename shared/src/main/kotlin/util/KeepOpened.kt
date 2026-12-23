@@ -40,27 +40,16 @@ suspend fun <T : Any> keepOpened(close: suspend (T) -> Unit, open: suspend KeptO
     val result = try {
         opening.open()
     } catch (failure: Throwable) {
-        opening.value?.let { made -> closeKept(made, close, failure) }
+        opening.value?.let { made -> cleanUpAfter(failure) { close(made) } }
         throw failure
     }
     val kept = opening.value
     if (result !== kept) {
         val mistake = IllegalStateException("an opening returns the value it kept")
-        listOfNotNull(kept, result).distinct().forEach { closeKept(it, close, mistake) }
+        listOfNotNull(kept, result).distinct().forEach { cleanUpAfter(mistake) { close(it) } }
         throw mistake
     }
     return result
-}
-
-@Suppress("TooGenericExceptionCaught") // a failing close is told with the failure that ended the opening
-private suspend fun <T : Any> closeKept(made: T, close: suspend (T) -> Unit, failure: Throwable) {
-    withContext(NonCancellable) {
-        try {
-            close(made)
-        } catch (closing: Throwable) {
-            failure.addSuppressed(closing)
-        }
-    }
 }
 
 /** A [keepOpened] close for what another app or the disk gave (a stream, a descriptor): on the I/O threads, so a slow

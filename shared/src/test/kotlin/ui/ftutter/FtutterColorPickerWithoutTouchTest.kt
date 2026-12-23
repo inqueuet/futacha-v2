@@ -37,9 +37,9 @@ class FtutterColorPickerWithoutTouchTest {
 
     @Test fun anyColourIsChosenAndSavedWithoutTouch() {
         var saved: Long? = null
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme { FtutterColorPickerDialog("文字色", Color(0xFF808080), onReset = {}, onOk = { saved = it }, onDismiss = {}) }
-        }
+        }}
         val plane = compose.onNodeWithContentDescription("色の面")
         val hue = compose.onNodeWithContentDescription("色相")
         val alpha = compose.onNodeWithContentDescription("透明度")

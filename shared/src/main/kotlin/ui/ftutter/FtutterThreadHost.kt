@@ -1,11 +1,13 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -17,7 +19,6 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.futaber.FutaberMediaServices
-import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 import com.valoser.futacha.shared.classic.ftutter.ftutterCanonicalThreadUrl
 import androidx.compose.runtime.getValue
@@ -36,7 +37,7 @@ internal fun FtutterThreadHost(
     startAtTop: Boolean,
     openingVisit: com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit,
     onPageSnapshot: (com.valoser.futacha.shared.model.ThreadPage) -> Unit,
-    onThreadPageRead: suspend (String, FtutterTabSeed) -> Unit,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onThreadPageRead: suspend (String, FtutterTabSeed) -> Unit,
     repository: BoardRepository,
     httpClient: com.valoser.futacha.shared.network.http.FutachaHttp?,
     stateStore: AppStateStore,
@@ -47,6 +48,7 @@ internal fun FtutterThreadHost(
     store: com.valoser.futacha.shared.classic.ClassicStore?,
     onArchiveReportEnqueued: ((Int) -> Unit)?,
     savePreference: (String, String) -> Unit,
+    savePreferencesTogether: FtutterSaveTogether,
     editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     onOpenThreadUrl: (String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -76,7 +78,7 @@ internal fun FtutterThreadHost(
     compatNgRules: List<ClassicNgRule> = emptyList(),
     threadActions: FtutterThreadActions? = null
 ) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val colors = LocalFtutterColors.current
     // 画像の保存・画像検索・スレの保存は、ふたちゃ・ふたばー風と同じ共有の部品と保存先。
     val sharedFeatures = com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures(mediaServices, repository)
@@ -106,30 +108,23 @@ internal fun FtutterThreadHost(
         val fs = mediaServices?.fileSystem
         if (client != null && fs != null) com.valoser.futacha.shared.service.SingleMediaSaveService(client, fs) else null
     }
-    val currentPreferencesForSave by rememberUpdatedState(preferences)
-    // The viewer's save button offers "写真に保存" too (API 29+), like the other modes; batches stay in the folder.
-    val choosePhotoSaveDestination = com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination(
-        mediaServices?.httpClient, mediaServices?.fileSystem
-    ) { onNotice(it) }
     val copyImage = com.valoser.futacha.shared.ui.image.rememberImageCopyAction(mediaServices?.httpClient) { onNotice(it) }
     val mediaTools = FtutterMediaSaveTools(
         destinationLabel = ftutterDestinationLabel(com.valoser.futacha.shared.ui.toshiaki.parseCompatSaveLocation(preferences[destinationKey])),
         chooseDestination = chooseDestination,
-        saveOne = { url ->
-            choosePhotoSaveDestination(url) {
-                saver?.saveOrShare(url, shareAfterSave = false) ?: onNotice("保存機能を初期化できませんでした")
-            }
-        },
-        saveMany = { urls, onProgress ->
+        // The saver asks "ファイルに保存／写真に保存" (API 29+) itself; asked here as well, one save asked twice. Batches stay
+        // in the folder.
+        saveOne = { url -> saver?.saveOrShare(url, shareAfterSave = false) ?: onNotice("保存機能を初期化できませんでした") },
+        saveMany = { urls, location, onProgress ->
             val service = saveService
             val fs = mediaServices?.fileSystem
-            if (service == null || fs == null) FtutterBatchSaveResult(0, urls.size, "保存機能を初期化できませんでした") else {
-                val location = com.valoser.futacha.shared.ui.toshiaki.parseCompatSaveLocation(currentPreferencesForSave[destinationKey])
+            if (service == null || fs == null) FtutterBatchSaveResult(0, urls, "保存機能を初期化できませんでした") else {
                 ftutterSaveMediaBatch(service, fs, urls, mediaTab.boardKey, mediaTab.key, location, mediaTab.title, onProgress)
             }
         },
         isSaving = saver?.isSaving == true,
-        copyImage = copyImage
+        copyImage = copyImage,
+        withDestination = { start -> if (saver != null) saver.withSaveDestination(start) else start(null) }
     )
     val hostDialogs = remember { FtutterThreadHostState() }
     var searchUrl by hostDialogs.searchUrlState
@@ -182,8 +177,11 @@ internal fun FtutterThreadHost(
                 it.appliesToThreadImage(boardKeyForNg, tabKeyForNg)
         }
     }
-    val sharedPreferences by (mediaServices?.store?.preferences ?: kotlinx.coroutines.flow.flowOf(emptyMap<String, String>()))
-        .collectAsState(emptyMap())
+    // Made once per store: a fallback flow made at each composition was collected again at each composition.
+    val sharedPreferencesFlow = mediaServices?.store?.preferences
+    val sharedPreferences by androidx.compose.runtime.remember(sharedPreferencesFlow) {
+        sharedPreferencesFlow ?: kotlinx.coroutines.flow.flowOf(emptyMap<String, String>())
+    }.collectAsStateWithLifecycle(emptyMap())
     val phashThreshold = sharedPreferences[com.valoser.futacha.shared.ui.futaber.futaberImageNgThresholdKey]?.toIntOrNull()
         ?: com.valoser.futacha.shared.classic.ClassicImagePhash.DEFAULT_THRESHOLD
     var imageNgTarget by hostDialogs.imageNgTargetState
@@ -217,7 +215,7 @@ internal fun FtutterThreadHost(
                 onDismissRequest = { mhtPage = null },
                 title = { androidx.compose.material3.Text("MHTで保存") },
                 text = {
-                    androidx.compose.foundation.layout.Column {
+                    androidx.compose.foundation.layout.Column(Modifier.verticalScroll(rememberScrollState())) {
                         androidx.compose.material3.TextButton(onClick = { mhtFull = false }, modifier = Modifier.testTag("ftutter-mht-thumbs")) {
                             androidx.compose.material3.Text("サムネイルのみ")
                         }
@@ -277,16 +275,17 @@ internal fun FtutterThreadHost(
             )
         )
     }
-    fun launchStore(what: String, block: suspend () -> Unit) {
-        scope.launch {
+    // The store's writes asked for here run on lasting work: leaving the thread never cuts them.
+    fun launchStore(what: String, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
+        lastingWork.launch {
             try { block() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Throwable) { com.valoser.futacha.shared.util.Logger.e("Ftutter", "Failed to $what", error) }
         }
     }
     // 画面を離れる時の書き込み（読み位置）。この画面ごと外れる時（設定を開く・戻る・モードの切り替え）も同じ破棄の中で
-    // [scope]が取り消されるので、すぐに始めて取り消されない形で最後まで書く（2026-10-14の監査B：設定から戻ると読み位置が消えた）。
-    fun launchLastingStore(what: String, block: suspend () -> Unit) {
-        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+    // 画面の[scope]は取り消されるので、すぐに始めて取り消されない形で最後まで書く（2026-10-14の監査B：設定から戻ると読み位置が消えた）。
+    fun launchLastingStore(what: String, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
+        lastingWork.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 try { block() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (error: Throwable) { com.valoser.futacha.shared.util.Logger.e("Ftutter", "Failed to $what", error) }
@@ -321,6 +320,7 @@ internal fun FtutterThreadHost(
             }
         },
         savePreference = savePreference,
+        savePreferencesTogether = savePreferencesTogether,
         onReadCount = { count ->
             // 保存されている記録に当てる（監査M2：スレを切り替えた直後に、前のスレの記録が古い値で上書きされて消えていた）。
             editPreference(FtutterKeys.READ_COUNTS) { stored ->
@@ -389,10 +389,16 @@ internal fun FtutterThreadHost(
         },
         onToggleMark = { postId, marked ->
             val markStore = store
-            if (markStore != null) launchStore("toggle a mark") {
-                com.valoser.futacha.shared.classic.manualPostMarksDroppedNotice(
-                    com.valoser.futacha.shared.classic.setManualPostMark(markStore, threadUrl, postId, marked)
-                )?.let(onNotice)
+            // The person asked for it: written to its end even when the screen goes meanwhile (it was dropped).
+            if (markStore != null) launchLastingStore("toggle a mark") {
+                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                    com.valoser.futacha.shared.classic.manualPostMarksDroppedNotice(
+                        com.valoser.futacha.shared.classic.setManualPostMark(markStore, threadUrl, postId, marked)
+                    )?.let(onNotice)
+                }.onFailure { failure ->
+                    com.valoser.futacha.shared.util.Logger.e("Ftutter", "Failed to toggle a mark", failure)
+                    onNotice(com.valoser.futacha.shared.state.SETTING_NOT_SAVED_NOTICE)
+                }
             }
         },
         deleteKey = deleteKey,

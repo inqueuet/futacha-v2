@@ -1,6 +1,5 @@
 package com.valoser.futacha.shared.ui.board.thread
 
-import com.valoser.futacha.shared.ui.toshiaki.toshiakiStoredPostDeleteKey
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -39,6 +38,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,8 +62,6 @@ import com.valoser.futacha.shared.util.AttachmentPickerPreference
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import coil3.compose.rememberAsyncImagePainter
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.max
 import com.valoser.futacha.shared.util.isVideoAttachmentName
 import com.valoser.futacha.shared.ui.board.FutachaPostToolbar
@@ -116,7 +114,9 @@ internal fun ThreadFormDialog(
     showPassword: Boolean = true,
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
     boardUrl: String = "",
-    isReply: Boolean = false
+    isReply: Boolean = false,
+    /** The draft this form edits, for its attachment's requests (PostFormWork). */
+    formKey: String = futachaPostFormKey(isReply, boardUrl),
 ) {
     val sharedFeatures = LocalFutachaSharedFeatures.current
     val commentLineCount = remember(comment) {
@@ -137,11 +137,16 @@ internal fun ThreadFormDialog(
     val subjectInputState = rememberSyncedTextInput(subject, onSubjectChange)
     val passwordInputState = rememberStableTextInputState(password, onPasswordChange)
     val scope = rememberCoroutineScope()
+    // Every change of the attachment (and of the body by an あぷ小 upload) is asked for when the person acts and only the
+    // newest one commits (PostFormWork): a slower earlier read or conversion never takes a newer choice's place.
+    val work = com.valoser.futacha.shared.ui.picker.rememberPostFormWork(formKey)
     var attachmentProcessingError by remember { mutableStateOf<String?>(null) }
-    var isSanitizingAttachment by remember { mutableStateOf(false) }
-    var pendingCompression by remember { mutableStateOf<ImageData?>(null) }
+    val isSanitizingAttachment = work.isWorking
+    var pendingCompression by remember { mutableStateOf<Pair<ImageData, FormRequest>?>(null) }
     /** A video the board does not take, waiting for "あぷ小へ上げますか？" (aimg seq63), and the question. */
     var pendingUps by remember { mutableStateOf<Pair<ImageData, String>?>(null) }
+    /** The pick that asked the あぷ小 question: one replaced since is not answered (as the compression question). */
+    var pendingUpsAskedBy by remember { mutableStateOf<FormRequest?>(null) }
     val postingCapabilities by produceState(com.valoser.futacha.shared.network.defaultBoardPostingCapabilities(boardUrl), boardUrl) {
         val repository = sharedFeatures?.repository
         if (repository != null && com.valoser.futacha.shared.site.canonicalizeBoardUrl(boardUrl) != null) {
@@ -150,87 +155,70 @@ internal fun ThreadFormDialog(
             catch (_: Exception) { /* Keep the board's known fallback limits. */ }
         }
     }
-    // Only the newest pick may set the attachment: a slower earlier
-    // compression finishing later must not replace it (U-4).
-    val attachmentJob = remember { arrayOfNulls<Job>(1) }
-    fun cancelAttachmentProcessing() {
-        attachmentJob[0]?.cancel()
-        attachmentJob[0] = null
-        isSanitizingAttachment = false
-    }
     val currentPendingInput by androidx.compose.runtime.rememberUpdatedState(pendingInput)
     val latestPendingInputChange by androidx.compose.runtime.rememberUpdatedState(onPendingInputChange)
-    /** The restored picture the running processing is taking (design 4-2); null while a pick is processed. */
-    val processingPending = remember { arrayOfNulls<ImageData>(1) }
+    val latestImageSelected by androidx.compose.runtime.rememberUpdatedState(onImageSelected)
     /**
-     * [pending]: the restored picture this processing takes (design 4-2 (a)/(b)): taken, or dropped with the picture on
-     * failure, unless another one came meanwhile. Without it the processing is a new pick, which replaces a restored
-     * picture not taken yet (c).
+     * Processes a picture for [request] and commits it only while [request] is still the newest change of the
+     * attachment. [pending]: the restored picture this processing takes (design 4-2 (a)/(b)): taken, or dropped with the
+     * picture on failure, unless another one came meanwhile. Without it the processing is a new pick, which replaces a
+     * restored picture not taken yet (c). True when the picture is the attachment now.
      */
-    fun processAttachment(
-        failureMessage: String,
-        clearOnFailure: Boolean = false,
-        pending: ImageData? = null,
-        block: suspend () -> Result<SanitizedAttachment>
-    ) {
-        cancelAttachmentProcessing()
-        if (pending == null && currentPendingInput != null) latestPendingInputChange(null)
-        processingPending[0] = pending
-        isSanitizingAttachment = true
-        attachmentJob[0] = scope.launch {
-            val job = coroutineContext[Job]
-            try {
-                val result = block()
-                if (attachmentJob[0] !== job) return@launch
-                val pendingStill = pending != null && currentPendingInput === pending
-                if (pending != null && !pendingStill) return@launch
-                result.onSuccess { onImageSelected(it) }
-                    .onFailure {
-                        attachmentProcessingError = it.message ?: failureMessage
-                        // Gemini 12-07 M-07: the attachment already there is not left as picked under a box shown on.
-                        if (clearOnFailure) onImageSelected(null)
-                    }
-                if (pendingStill) latestPendingInputChange(null)
-            } finally {
-                if (attachmentJob[0] === job) {
-                    attachmentJob[0] = null
-                    processingPending[0] = null
-                    isSanitizingAttachment = false
+    suspend fun processFor(request: FormRequest, processing: FormProcessing, pending: ImageData? = null): Boolean {
+        val result = processing.block()
+        var taken = false
+        val _ = work.commitNow(request) {
+            val pendingStill = pending != null && currentPendingInput === pending
+            if (pending != null && !pendingStill) return@commitNow
+            result.onSuccess { taken = true; latestImageSelected(it) }
+                .onFailure {
+                    attachmentProcessingError = it.message ?: processing.failureMessage
+                    // The picture already there is not left as the attachment the person replaced (and a restored one is
+                    // not left as picked under a box shown on).
+                    latestImageSelected(null)
                 }
-            }
+            if (currentPendingInput != null && (pendingStill || pending == null)) latestPendingInputChange(null)
         }
+        return taken
+    }
+    /** Starts [processing] for [request] apart (a tap that cannot wait); counted in [isSanitizingAttachment]. */
+    fun startProcessing(request: FormRequest, processing: FormProcessing, pending: ImageData? = null) {
+        val _ = work.start(scope, request) { val _ = processFor(request, processing, pending) }
     }
     var videoUploadInProgress by remember { mutableStateOf(false) }
+    com.valoser.futacha.shared.ui.ReportPostingInFlight(videoUploadInProgress)
     fun clearForm() {
         if (videoUploadInProgress) return
-        cancelAttachmentProcessing()
-        onClear()
+        // The reset is the newest change of the attachment and of the body: work asked for before writes nothing back.
+        val _ = work.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
+        val _ = work.commitNow(work.ask()) { onClear() }
     }
-    val dismissAfterUpload = { if (!videoUploadInProgress) onDismiss() }
-    fun selectAttachment(image: SanitizedAttachment?) {
-        cancelAttachmentProcessing()
-        if (currentPendingInput != null) latestPendingInputChange(null)
-        onImageSelected(image)
+    // A close while a video goes up to あぷ小 waits for it, and says so (before, close, キャンセル and Back did nothing).
+    val dismissAfterUpload = {
+        if (!videoUploadInProgress) onDismiss() else attachmentProcessingError = FUTACHA_CLOSE_WAITS_FOR_VIDEO_UPLOAD
     }
-    fun finishPickedImage(image: ImageData, replacing: Boolean = false) {
-        attachmentProcessingError = null
+    fun removeAttachment() {
+        val _ = work.commitNow(work.ask()) {
+            if (currentPendingInput != null) latestPendingInputChange(null)
+            latestImageSelected(null)
+        }
+    }
+    fun processingOf(image: ImageData): FormProcessing {
         // SanitizedAttachment step 3 (owner 2026-12-07, N1): every attachment loses its place; the switch is gone.
         // SanitizedAttachment step 2 (N3): handwriting is checked too (the app's own drawing comes back as it is).
         if (image.isHandwriting) {
-            processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = replacing) {
+            return FormProcessing("画像の位置情報を削除できませんでした") {
                 SanitizedAttachment.locationOnly(image)
             }
-            return
         }
         if (image.fileName.isVideoAttachmentName()) {
             // S-2: a video loses its location boxes without re-encoding (MP4/MOV/M4V/3GP; WebM as it is); a picture
             // named like a video loses its GPS in place (step 2, 7a).
-            processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = replacing) {
+            return FormProcessing("画像の位置情報を削除できませんでした") {
                 SanitizedAttachment.video(image)
             }
-            return
         }
-        processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = replacing) {
+        return FormProcessing("画像の位置情報を削除できませんでした") {
             SanitizedAttachment.metadataDropped(
                 image = image,
                 maxBytes = max(image.bytes.size, 8 * 1024 * 1024),
@@ -242,90 +230,132 @@ internal fun ThreadFormDialog(
     // SanitizedAttachment step 5 (design 4-2): such a picture now waits as [pendingInput], watched for as long as the
     // form is open (a slow draft read may bring it after the form opened); each one loses its place and becomes the
     // attachment, or goes on failure (R2-M05: a picture that cannot be redrawn is taken off, as before). What the form
-    // processed itself is never processed again here (design 4-1). As any processing, the send waits for it.
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        androidx.compose.runtime.snapshotFlow { currentPendingInput }.collect { input ->
-            if (input == null) return@collect
-            if (attachmentJob[0] != null && processingPending[0] == null) {
-                // A pick being processed is the newer choice: it replaces the restored picture (design 4-2 (c)).
-                latestPendingInputChange(null)
-                return@collect
-            }
-            processAttachment("画像の位置情報を削除できませんでした", clearOnFailure = true, pending = input) {
+    // processed itself is never processed again here (design 4-1). As any processing, the send waits for it. A change
+    // under way (a pick being read or processed) is the newer choice: the restored picture waits, and is taken only if
+    // that change committed nothing over it.
+    // The watch outlives the composition it started in: a restored picture is processed by the newest form's step.
+    val latestStartProcessing by rememberUpdatedState { request: FormRequest, processing: FormProcessing, pending: ImageData? ->
+        startProcessing(request, processing, pending)
+    }
+    androidx.compose.runtime.LaunchedEffect(work) {
+        androidx.compose.runtime.snapshotFlow { currentPendingInput to work.isWorking }.collect { (input, working) ->
+            if (input == null || working) return@collect
+            latestStartProcessing(work.ask(), FormProcessing("画像の位置情報を削除できませんでした") {
                 SanitizedAttachment.locationOnly(input)
-            }
+            }, input)
         }
     }
-    /** True when the picture is taken (being processed); false when refused or a question is asked first (G13). */
-    fun acceptPickedImage(image: ImageData): Boolean {
+    /**
+     * The board's decision on a picked picture: how to process it, or null when it is refused or a question is asked
+     * first (G13; the question carries [request] and is answered as its own change).
+     */
+    fun decide(image: ImageData, request: FormRequest): FormProcessing? {
+        // A new pick replaces what was there however it ends: its question replaces an earlier one, and a pick that ends
+        // in a question or a refusal takes the earlier picture off, as one whose processing fails does (a send went with
+        // the picture the person had replaced).
+        pendingUps = null
+        pendingUpsAskedBy = null
+        pendingCompression = null
+        fun takeOffEarlier() {
+            val _ = work.commitNow(request) {
+                if (currentPendingInput != null) latestPendingInputChange(null)
+                latestImageSelected(null)
+            }
+        }
         val isAimoge = com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE
         val attachmentAllowed = !isReply || postingCapabilities.replyAttachmentsAllowed
         when (val ups = com.valoser.futacha.shared.ui.toshiaki.toshiakiVideoUpsOffer(image, postingCapabilities.supportedExtensions, isAimoge, attachmentAllowed)) {
-            is com.valoser.futacha.shared.ui.toshiaki.ToshiakiVideoUpsOffer.Offer -> { attachmentProcessingError = null; pendingUps = image to ups.message; return false }
-            is com.valoser.futacha.shared.ui.toshiaki.ToshiakiVideoUpsOffer.Refuse -> { attachmentProcessingError = ups.message; return false }
+            is com.valoser.futacha.shared.ui.toshiaki.ToshiakiVideoUpsOffer.Offer -> {
+                takeOffEarlier(); attachmentProcessingError = null; pendingUps = image to ups.message; pendingUpsAskedBy = request; return null
+            }
+            is com.valoser.futacha.shared.ui.toshiaki.ToshiakiVideoUpsOffer.Refuse -> { takeOffEarlier(); attachmentProcessingError = ups.message; return null }
             null -> Unit
         }
         if (isReply && !postingCapabilities.replyAttachmentsAllowed && !image.isHandwriting) {
+            takeOffEarlier()
             attachmentProcessingError = "この板の返信は通常の添付に対応していません。お手書きはお絵描きから選択できます"
-            return false
+            return null
         }
+        attachmentProcessingError = null
         // Files above the old 8 MB picker cap always go through the size decision.
         // (A format the board does not take, such as WebP on img, always goes through the decision to be converted.)
         if (sharedFeatures == null && image.bytes.size <= com.valoser.futacha.shared.util.MAX_PICKED_IMAGE_BYTES &&
             com.valoser.futacha.shared.ui.toshiaki.toshiakiPostAttachmentExtension(image.fileName) in postingCapabilities.supportedExtensions.map(String::lowercase)
         ) {
-            finishPickedImage(image); return true
+            return processingOf(image)
         }
         val limit = postingCapabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val decision = com.valoser.futacha.shared.ui.toshiaki.decideCompatPostAttachment(image, limit, postingCapabilities.supportedExtensions)
         return when (decision) {
-            com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentDecision.Accept -> { finishPickedImage(image); true }
-            com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentDecision.AskImageCompression -> { pendingCompression = image; false }
-            com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentDecision.ConvertToJpeg -> {
-                processAttachment("JPEGに変換できませんでした") {
-                    SanitizedAttachment.metadataDropped(image, limit, forceJpeg = true, stripGifMetadata = false)
-                }
-                true
+            com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentDecision.Accept -> processingOf(image)
+            com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentDecision.AskImageCompression -> { takeOffEarlier(); pendingCompression = image to request; null }
+            com.valoser.futacha.shared.ui.toshiaki.ToshiakiPostAttachmentDecision.ConvertToJpeg -> FormProcessing("JPEGに変換できませんでした") {
+                SanitizedAttachment.metadataDropped(image, limit, forceJpeg = true, stripGifMetadata = false)
             }
             else -> {
+                takeOffEarlier()
                 attachmentProcessingError = com.valoser.futacha.shared.ui.toshiaki.toshiakiPostAttachmentDecisionMessage(decision, image.fileName, limit)
-                false
+                null
             }
         }
     }
+    /** Takes a picked picture inside its own change: true only once it is the attachment (refused, failed, asked: false). */
+    suspend fun takePicked(image: ImageData, request: FormRequest): Boolean {
+        if (!work.isLatest(request)) return false
+        val processing = decide(image, request) ?: return false
+        return processFor(request, processing)
+    }
+    /** A picture handed over by a tap (the shared one, a drawing): its change is asked now. True when it is being taken. */
+    fun acceptNow(image: ImageData): Boolean {
+        val request = work.ask()
+        val processing = decide(image, request) ?: return false
+        startProcessing(request, processing)
+        return true
+    }
     val latestComment by androidx.compose.runtime.rememberUpdatedState(comment)
     val latestCommentChange by androidx.compose.runtime.rememberUpdatedState(onCommentChange)
-    pendingUps?.let { (video, question) -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { pendingUps = null },
+    pendingUps?.let { (video, question) -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { pendingUps = null; pendingUpsAskedBy = null },
         title = { Text(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_VIDEO_UPS_TITLE) }, text = { Text(question) },
         confirmButton = { TextButton(modifier = Modifier.testTag("futacha-video-ups-ok"), onClick = {
             if (videoUploadInProgress) return@TextButton
             pendingUps = null
+            val asked = pendingUpsAskedBy
+            pendingUpsAskedBy = null
+            // Only the video the newest pick asked about goes up.
+            if (asked == null || !work.isLatest(asked)) return@TextButton
             val features = sharedFeatures
             val client = features?.httpClient
-            val key = features?.preferences?.toshiakiStoredPostDeleteKey().orEmpty().ifBlank { password }
-            videoUploadInProgress = true
-            scope.launch {
-                try {
-                    // S-2: the video goes up without its location boxes.
-                    val sent = SanitizedAttachment.video(video).getOrElse {
-                        attachmentProcessingError = "画像の位置情報を削除できませんでした"
-                        return@launch
-                    }
-                    attachmentProcessingError = com.valoser.futacha.shared.ui.toshiaki.uploadCompatVideoToUps(sent,
-                        client?.let { c -> { v -> com.valoser.futacha.shared.ui.toshiaki.uploadCompatUps(c, v, "", key, features.appVersion).getOrThrow() } },
-                        appendName = { latestCommentChange(com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(latestComment, it)) })
-                } finally {
-                    videoUploadInProgress = false
+            // The delete key the form shows, never another mode's remembered one.
+            val key = password
+            val request = work.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
+            val job = work.start(scope, request) {
+                // S-2: the video goes up without its location boxes.
+                val sent = SanitizedAttachment.video(video).getOrElse {
+                    attachmentProcessingError = "画像の位置情報を削除できませんでした"
+                    return@start
                 }
+                attachmentProcessingError = com.valoser.futacha.shared.ui.toshiaki.uploadCompatVideoToUps(sent,
+                    client?.let { c -> { v -> com.valoser.futacha.shared.ui.toshiaki.uploadCompatUps(c, v, "", key, features.appVersion).getOrThrow() } },
+                    // A form reset since the upload began keeps its empty body: the name is told instead (the message
+                    // the upload answers; set here before, it was replaced by the upload's own at once).
+                    appendName = { name ->
+                        work.commitNow(request) { latestCommentChange(com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(latestComment, name)) }
+                    })
             }
-        }) { Text("OK") } }, dismissButton = { TextButton(onClick = { pendingUps = null }) { Text("キャンセル") } }) } }
-    pendingCompression?.let { image -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { pendingCompression = null },
+            if (job != null) {
+                videoUploadInProgress = true
+                job.invokeOnCompletion { videoUploadInProgress = false }
+            }
+        }) { Text("OK") } }, dismissButton = { TextButton(onClick = { pendingUps = null; pendingUpsAskedBy = null }) { Text("キャンセル") } }) } }
+    pendingCompression?.let { (image, asked) -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { pendingCompression = null },
         title = { Text("画像を圧縮しますか？") }, text = { Text("この板の添付上限を超えています。上限に収まるよう圧縮します。") },
         confirmButton = { TextButton(onClick = {
             pendingCompression = null
-            processAttachment("圧縮できませんでした") {
+            // The question belongs to the pick that asked it: one replaced since (another pick, a removal) is not answered.
+            if (!work.isLatest(asked)) return@TextButton
+            startProcessing(work.ask(), FormProcessing("圧縮できませんでした") {
                 SanitizedAttachment.metadataDropped(image, postingCapabilities.maxFileSizeBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), stripGifMetadata = false)
-            }
+            })
         }) { Text("圧縮") } }, dismissButton = { TextButton(onClick = { pendingCompression = null }) { Text("キャンセル") } }) } }
     // Read up to the compat picker limit (32 MB) so a large photo reaches the
     // compression dialog below instead of failing to load at 8 MB (K2).
@@ -334,29 +364,33 @@ internal fun ThreadFormDialog(
             attachmentProcessingError = "この板の返信は通常の添付に対応していません。お手書きはお絵描きから選択できます"
         } else launcher()
     }
-    val imagePickerLauncher = rememberAttachmentPickerLauncher(
+    val imagePickerLauncher = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = work,
         preference = attachmentPickerPreference,
         maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { attachmentProcessingError = it },
-        onImageSelected = { image ->
-            acceptPickedImage(image)
-        }
+        onImageSelected = { image, request -> val _ = takePicked(image, request) }
     )
-    val videoPickerLauncher = rememberAttachmentPickerLauncher(
+    val videoPickerLauncher = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = work,
         preference = attachmentPickerPreference,
         mimeType = "video/*",
         maxBytes = com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES,
         preferredFileManagerPackage = preferredFileManagerPackage,
         onSelectionError = { attachmentProcessingError = it },
-        onImageSelected = { image ->
-            attachmentProcessingError = null
-            acceptPickedImage(image)
-        }
+        onImageSelected = { image, request -> val _ = takePicked(image, request) }
     )
-    val clipboardPaste = com.valoser.futacha.shared.ui.picker.rememberClipboardImagePaste(
-        onImage = { acceptPickedImage(it) }, onError = { attachmentProcessingError = it }
+    val clipboardPaste = com.valoser.futacha.shared.ui.picker.rememberPostClipboardPaste(
+        work = work,
+        onImage = { image, request -> val _ = takePicked(image, request) }, onError = { attachmentProcessingError = it }
     )
+    /** The send, only with nothing under way: a send pressed while a picture is still prepared waits for it. */
+    fun submitIfReady() {
+        if (videoUploadInProgress) return
+        if (work.isWorking) { attachmentProcessingError = com.valoser.futacha.shared.ui.picker.POST_FORM_STILL_WORKING; return }
+        onSubmit()
+    }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
 
     FutachaAppLockAwareWindow { Dialog(
@@ -590,7 +624,7 @@ internal fun ThreadFormDialog(
                                     } else {
                                         androidx.compose.foundation.Image(
                                             painter = rememberAsyncImagePainter(
-                                                image.bytes,
+                                                com.valoser.futacha.shared.ui.image.rememberImageRequestWithin(image.bytes, 100.dp, crop = true),
                                                 imageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader.current
                                             ),
                                             contentDescription = "選択した画像のプレビュー",
@@ -613,7 +647,7 @@ internal fun ThreadFormDialog(
                                     )
                                 }
                                 IconButton(onClick = {
-                                    selectAttachment(null)
+                                    removeAttachment()
                                 }) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
@@ -632,7 +666,7 @@ internal fun ThreadFormDialog(
                     }
                 }
                 IncomingSharedAttachmentButton(enabled = attachmentsEnabled && !isSanitizingAttachment,
-                    onAttach = { acceptPickedImage(it) })
+                    onAttach = { acceptNow(it) })
                 HorizontalDivider()
                 Surface(
                     color = barColorScheme.surfaceVariant,
@@ -642,9 +676,14 @@ internal fun ThreadFormDialog(
                         FutachaPostToolbar(
                             features = sharedFeatures, boardUrl = boardUrl, comment = comment,
                             onCommentChange = onCommentChange, password = password,
-                            onImageSelected = { acceptPickedImage(it) }, onChooseImage = { chooseNormalAttachment(imagePickerLauncher) },
+                            work = work,
+                            takePicture = { image, request -> takePicked(image, request) },
+                            onDrawingSaved = { drawing ->
+                                if (work.takeNow(scope) { request -> takePicked(drawing, request) }) com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached
+                                else com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.NotAttached(attachmentProcessingError)
+                            }, onChooseImage = { chooseNormalAttachment(imagePickerLauncher) },
                             onChooseVideo = { chooseNormalAttachment(videoPickerLauncher) },
-                            onPasteImage = { chooseNormalAttachment(clipboardPaste.paste) }, onSubmit = { if (!videoUploadInProgress) onSubmit() },
+                            onPasteImage = { chooseNormalAttachment(clipboardPaste.paste) }, onSubmit = { submitIfReady() },
                             onClear = { clearForm() }, onDismiss = dismissAfterUpload,
                             enabled = attachmentsEnabled && !isSanitizingAttachment && !clipboardPaste.busy && !videoUploadInProgress,
                             attachmentEnabled = !isSanitizingAttachment && !clipboardPaste.busy,
@@ -667,7 +706,7 @@ internal fun ThreadFormDialog(
                     ) {
                         IconButton(
                             onClick = {
-                                if (!videoUploadInProgress) onSubmit()
+                                submitIfReady()
                             },
                             enabled = attachmentsEnabled && !isSanitizingAttachment && !clipboardPaste.busy && !videoUploadInProgress
                         ) {
@@ -745,3 +784,21 @@ private fun utf8ByteLength(value: String): Int {
     }
     return total
 }
+
+private typealias FormRequest = com.valoser.futacha.shared.util.ChangeRequest<com.valoser.futacha.shared.ui.picker.PostFormSlot>
+
+/** How a picked picture is made ready: [block], and what is told (and whether the attachment goes) when it fails. */
+/**
+ * The processing of a picked picture. A failure always takes the earlier picture off, as a refusal or a question does:
+ * the person chose to replace it, and a send went with the picture they had replaced.
+ */
+private class FormProcessing(
+    val failureMessage: String,
+    val block: suspend () -> Result<SanitizedAttachment>,
+)
+
+/** Told when the form is closed while a video goes up to あぷ小: the close waits for the upload. */
+internal const val FUTACHA_CLOSE_WAITS_FOR_VIDEO_UPLOAD = "動画をあぷ小へ上げています。終わってから閉じてください"
+
+/** The draft a futacha form edits, by which its attachment's requests and changes are counted (PostFormWork). */
+internal fun futachaPostFormKey(isReply: Boolean, boardUrl: String): String = "futacha:${if (isReply) "reply" else "new"}:$boardUrl"

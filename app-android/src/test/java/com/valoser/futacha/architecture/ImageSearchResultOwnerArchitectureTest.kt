@@ -15,7 +15,7 @@ class ImageSearchResultOwnerArchitectureTest {
     private val holder = Regex("""mutableStateOf\s*<\s*ToshiakiImageSearchResult\s*\?\s*>""")
 
     @Test fun onlyTheNamedPartsHoldAShownSearchResult() {
-        val holders = ProductionCode.files.associate { it.nameWithExtension to holder.findAll(it.text).count() }.filterValues { it > 0 }
+        val holders = ProductionCode.files.byName { holder.findAll(it).count() }.filterValues { it > 0 }
         assertEquals(
             mapOf("ToshiakiImageSearches.kt" to 1, "ThreadImageSearchDialog.kt" to 1, "FutaberThreadSheets.kt" to 1),
             holders,
@@ -37,7 +37,7 @@ class ImageSearchResultOwnerArchitectureTest {
 
     /** The toshiaki screens hold the part, and show only what it shows. */
     @Test fun theToshiakiScreensShowOnlyWhatThePartShows() {
-        val shows = ProductionCode.files.associate { it.nameWithExtension to Regex("""\bToshiakiReverseImageSearchScreen\s*\(""").findAll(it.text).count() }
+        val shows = ProductionCode.files.byName { Regex("""\bToshiakiReverseImageSearchScreen\s*\(""").findAll(it).count() }
             .filterValues { it > 0 }
         assertEquals(
             setOf("ToshiakiReverseImageSearchScreen.kt", "ToshiakiViewerScreen.kt", "ToshiakiGalleryScreen.kt", "ToshiakiThreadScreen.kt",

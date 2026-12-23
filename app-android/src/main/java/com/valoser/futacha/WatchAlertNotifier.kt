@@ -26,12 +26,14 @@ import com.valoser.futacha.shared.notification.RecentAlerts
 import android.app.Notification
 
 internal class WatchAlertNotifier(
-    private val context: Context,
+    context: Context,
     /** Where each alert's id comes from: kept on disk before it is given. */
     private val ids: WatchAlertIds = WatchAlertIds.of(context),
     /** P12-14: with the app lock on, no board or thread title is posted (as the continue-reading shortcut). */
     private val detailsHidden: () -> Boolean = { appLockSet(context) },
 ) {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     /** The app's notifications (posts answer whether the system took them). */
     val notifications: AppNotifications<Notification> by lazy { AppNotifications.of(context) }
 
@@ -69,6 +71,24 @@ internal class WatchAlertNotifier(
         val answer = notifications.post(id, notification)
         afterPost(id, answer, notification)
         return answer is NotificationPost.Accepted
+    }
+
+    /**
+     * Posts an alert with an id of its own, when the run is still the current one and the person still wants the alerts:
+     * both are looked at after everything that takes time (the wait for a turn, the ledger, the id), right before [post].
+     * Alerts turned off are recorded as told ([WatchAlertPosting.Unwanted]) and never come later. An id that could not be
+     * kept, or a switch that could not be read (it throws), leaves the matches new for the next run.
+     */
+    suspend fun postWhileWanted(
+        isCurrent: () -> Boolean,
+        wanted: suspend () -> Boolean,
+        post: suspend (notificationId: Int) -> Boolean,
+    ): WatchAlertPosting {
+        if (!isCurrent()) return WatchAlertPosting.NotPosted
+        val id = newNotificationId().getOrElse { return WatchAlertPosting.NotPosted }
+        if (!wanted()) return WatchAlertPosting.Unwanted
+        if (!isCurrent()) return WatchAlertPosting.NotPosted
+        return postingOf(post(id))
     }
 
     /** The alert for [entries], or null when nothing can be posted (no entries, notifications not allowed). */
@@ -318,12 +338,13 @@ internal fun <N> notifyAlongsideWatchSend(
 }
 
 /**
- * What a delivery of watch-word matches came to. [Posted] and [Blocked] record the matches as notified: notifications the
+ * What a delivery of watch-word matches came to. All but [NotPosted] record the matches as notified ([Unwanted]: the
+ * person turned these alerts off before the post): notifications the
  * person turned off cannot be delivered by trying again, and trying sent the watch its alert at every run (one of the
  * three deliveries did not count it). [NotPosted] leaves them new for the next run. A delivery says which, so none can
  * leave the turned-off case out.
  */
-enum class WatchAlertPosting { Posted, Blocked, NotPosted }
+enum class WatchAlertPosting { Posted, Blocked, Unwanted, NotPosted }
 
 /**
  * Whether a notification the system shows is one of the phone's watch-word alerts that still shows boards or titles:

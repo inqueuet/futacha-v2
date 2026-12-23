@@ -1,6 +1,5 @@
 package com.valoser.futacha
 
-import com.valoser.futacha.shared.util.cutText
 import android.app.appfunctions.AppFunctionException
 import android.app.appfunctions.AppFunctionService
 import android.app.appfunctions.ExecuteAppFunctionRequest
@@ -18,8 +17,8 @@ import com.valoser.futacha.shared.ai.FutachaAiCommandBridge
 import com.valoser.futacha.shared.ai.FutachaAiCommandId
 import com.valoser.futacha.shared.ai.FutachaAiCommandReception
 import com.valoser.futacha.shared.ai.describeFutachaAiCommandReception
-import com.valoser.futacha.shared.ai.futachaAiCommandParameterRefusal
-import com.valoser.futacha.shared.ai.sanitizeFutachaAiCommandParameters
+import com.valoser.futacha.shared.ai.acceptFutachaAiCommandParameters
+import com.valoser.futacha.shared.ai.FutachaAiParameters
 import com.valoser.futacha.shared.ai.withoutFutachaAiCommandIds
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import com.valoser.futacha.shared.ui.ExternalAiCommandRefusal
@@ -110,38 +109,23 @@ class FutachaAppFunctionService : AppFunctionService() {
             )
             return
         }
-        // 12-S1 (design part 2, 1-4): nothing is queued while the compatibility database is stopped or still opening.
-        // An open database goes straight on; otherwise this waits (off this thread) and answers "unavailable".
-        if (com.valoser.futacha.shared.state.room.compat.CompatDatabases.status(applicationContext).value !is
-            com.valoser.futacha.shared.state.room.compat.CompatDatabases.Status.Open
-        ) {
-            applicationScopeProvider.get().launch {
-                if (BackgroundDatabaseGate.isOpen(applicationContext)) {
-                    execute(request, callingPackage, cancellationSignal, callback, arrival)
-                } else {
-                    callback.onResult(
-                        ExecuteAppFunctionResponse(
-                            buildResultDocument(
-                                reception = reception,
-                                commandId = "database-unavailable",
-                                status = APP_FUNCTION_DATABASE_UNAVAILABLE_STATUS,
-                                message = "アプリのデータを開けないため操作しませんでした。アプリを開いて確かめてください。",
-                                duplicate = false
-                            )
-                        )
-                    )
-                }
+        // Every parameter is read whole and kept whole, or the request is refused (more than one value, too many, too
+        // long, NUL): nothing is cut or dropped without a word. A value was cut to 12,001 characters before the check,
+        // so a long text ending in an emoji lost the emoji and passed, and a value after 12,001 spaces became empty (an
+        // id read as none, and a new one made).
+        val sanitizedParameters = when (val read = request.parameters.toStringParameters()) {
+            is AppFunctionParameters.Refused -> {
+                callback.onError(AppFunctionException(AppFunctionException.ERROR_INVALID_ARGUMENT, read.reason))
+                return
             }
-            return
+            is AppFunctionParameters.Read -> when (val accepted = acceptFutachaAiCommandParameters(read.parameters)) {
+                is FutachaAiParameters.Refused -> {
+                    callback.onError(AppFunctionException(AppFunctionException.ERROR_INVALID_ARGUMENT, accepted.reason))
+                    return
+                }
+                is FutachaAiParameters.Accepted -> accepted.parameters
+            }
         }
-        // Every parameter is kept whole or the request is refused (too many, too long, NUL): nothing is cut or dropped
-        // without a word (a long text was cut to 12,000 characters and run).
-        val parameters = request.parameters.toStringParameters()
-        futachaAiCommandParameterRefusal(parameters)?.let { reason ->
-            callback.onError(AppFunctionException(AppFunctionException.ERROR_INVALID_ARGUMENT, reason))
-            return
-        }
-        val sanitizedParameters = sanitizeFutachaAiCommandParameters(parameters)
         // The command's own reading of its id (FutachaAiCommand.id), as the app's: an id it cannot use is refused
         // here, not replaced by a new random one (a retry with it then ran twice).
         val commandId = when (val id = FutachaAiCommand(action, sanitizedParameters).id()) {
@@ -162,9 +146,29 @@ class FutachaAppFunctionService : AppFunctionService() {
             parameters = sanitizedParameters.withoutFutachaAiCommandIds() + ("commandId" to commandId),
             source = "android-app-functions"
         )
-        val answer = AnswerOnce(callback)
-        // From here on the work is one job: a cancel from the caller stops it, and the caller is answered once.
-        val job = applicationScopeProvider.get().launch {
+        // From here on the work is one job: a cancel from the caller stops it, and the caller is answered once however it
+        // ends (an answer, a failure, a cancel, also one before the job started).
+        answeringOnce(callback, cancellationSignal) { answer ->
+            // 12-S1 (design part 2, 1-4): nothing is queued while the compatibility database is stopped or still
+            // opening. An open database goes straight on; otherwise this waits and answers "unavailable". The wait is
+            // part of the job: a cancel from the caller stops it (it was a launch of its own that no cancel reached).
+            if (com.valoser.futacha.shared.state.room.compat.CompatDatabases.status(applicationContext).value !is
+                    com.valoser.futacha.shared.state.room.compat.CompatDatabases.Status.Open &&
+                !BackgroundDatabaseGate.isOpen(applicationContext)
+            ) {
+                answer.onResult(
+                    ExecuteAppFunctionResponse(
+                        buildResultDocument(
+                            reception = reception,
+                            commandId = "database-unavailable",
+                            status = APP_FUNCTION_DATABASE_UNAVAILABLE_STATUS,
+                            message = "アプリのデータを開けないため操作しませんでした。アプリを開いて確かめてください。",
+                            duplicate = false
+                        )
+                    )
+                )
+                return@answeringOnce
+            }
             var begunKey: String? = null
             try {
                 // Refused while the app is locked or AI commands are off: nothing is queued to run after the next
@@ -173,7 +177,7 @@ class FutachaAppFunctionService : AppFunctionService() {
                 val refusal = if (store == null) ExternalAiCommandRefusal.Locked else externalAiCommandRefusal(store, command, arrival)
                 if (refusal != null) {
                     answer.onResult(ExecuteAppFunctionResponse(refusedDocument(reception, commandId, refusal)))
-                    return@launch
+                    return@answeringOnce
                 }
                 // Audit 78: ids are per caller and per action. Two clients counting from 1 do not answer each other's
                 // requests with "already accepted", and one client's id reused for another action is a new request.
@@ -187,7 +191,7 @@ class FutachaAppFunctionService : AppFunctionService() {
                                 "A Futacha AI command with the same commandId is in progress. Try again shortly."
                             )
                         )
-                        return@launch
+                        return@answeringOnce
                     }
                     AppFunctionCommandIdState.Accepted -> {
                         answer.onResult(
@@ -201,18 +205,41 @@ class FutachaAppFunctionService : AppFunctionService() {
                                 )
                             )
                         )
-                        return@launch
+                        return@answeringOnce
                     }
                     AppFunctionCommandIdState.New -> begunKey = idKey
                 }
                 queueWhenShown(command, idKey, reception, commandId, answer, arrival)
                 begunKey = null
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            } catch (@Suppress("TooGenericExceptionCaught") ended: Throwable) { // every ending, rethrown after the give-back
+                // Any ending before the id was settled gives it back: a failure left it pending for good, and every
+                // retry with it was refused as "in progress".
                 begunKey?.let(commandIds::forget)
-                answer.onError(AppFunctionException(AppFunctionException.ERROR_CANCELLED, "Futacha AI command was cancelled"))
-                throw cancelled
+                throw ended
             }
         }
+    }
+
+    /**
+     * Runs [work] as the request's one job on the application's scope. A cancel from the caller stops it, and however it
+     * ends the caller is answered exactly once: what [work] answered, or for a failure ERROR_APP_UNKNOWN_ERROR (it was
+     * not answered, and the caller waited until its own time ran out), or for a cancel ERROR_CANCELLED, also when the job
+     * was cancelled before it started (its body, and any `finally` in it, never ran).
+     */
+    private fun answeringOnce(
+        callback: OutcomeReceiver<ExecuteAppFunctionResponse, AppFunctionException>,
+        cancellationSignal: CancellationSignal,
+        work: suspend kotlinx.coroutines.CoroutineScope.(AnswerOnce) -> Unit,
+    ) {
+        val answer = AnswerOnce(callback)
+        val job = launchAnsweredOnce(
+            applicationScopeProvider.get(),
+            answerFailure = { failure ->
+                com.valoser.futacha.shared.util.Logger.e(TAG, "A Futacha AI command failed", failure)
+                answer.onError(AppFunctionException(AppFunctionException.ERROR_APP_UNKNOWN_ERROR, "Futacha AI command failed"))
+            },
+            answerEnd = { answer.onError(AppFunctionException(AppFunctionException.ERROR_CANCELLED, "Futacha AI command was cancelled")) },
+        ) { work(answer) }
         cancellationSignal.setOnCancelListener { job.cancel() }
     }
 
@@ -387,34 +414,24 @@ class FutachaAppFunctionService : AppFunctionService() {
         this?.propertyNames.orEmpty()
             .filterNot { it.equals("action", ignoreCase = true) || it.equals("command", ignoreCase = true) }
 
-    private fun GenericDocument?.toStringParameters(): Map<String, String> {
-        val document = this ?: return emptyMap()
-        return document.parameterNames()
-            .asSequence()
-            .sorted()
-            .mapNotNull { key ->
-                document.firstScalarProperty(key)?.takeIf { it.isNotBlank() }?.let { value ->
-                    key to value
-                }
-            }
-            .toMap()
+    private fun GenericDocument?.toStringParameters(): AppFunctionParameters {
+        val document = this ?: return AppFunctionParameters.Read(emptyMap())
+        return appFunctionParametersOf(document.parameterNames()) { key -> document.scalarValues(key) }
     }
 
-    private fun GenericDocument.firstScalarProperty(key: String): String? {
+    /** The property's values that are not blank, of whichever kind it holds. */
+    private fun GenericDocument.scalarValues(key: String): List<String> {
         return runCatching {
-            getPropertyStringArray(key)?.firstOrNull { it.isNotBlank() }
-                ?: getPropertyString(key)
-                ?: getPropertyLongArray(key)?.firstOrNull()?.toString()
-                ?: getPropertyDoubleArray(key)?.firstOrNull()?.toString()
-                ?: getPropertyBooleanArray(key)?.firstOrNull()?.toString()
-        }.getOrNull()
-            ?.cutText(APP_FUNCTION_MAX_PROPERTY_VALUE_CHARS)
-            ?.trim()
+            getPropertyStringArray(key)?.toList()
+                ?: getPropertyLongArray(key)?.map(Long::toString)
+                ?: getPropertyDoubleArray(key)?.map(Double::toString)
+                ?: getPropertyBooleanArray(key)?.map(Boolean::toString)
+                ?: emptyList()
+        }.getOrDefault(emptyList()).filter { it.isNotBlank() }
     }
 
     private companion object {
         private const val TAG = "FutachaAppFunctionService"
-        private const val APP_FUNCTION_MAX_PROPERTY_VALUE_CHARS = 12_001
         private const val APP_FUNCTION_ACCEPTED_COMMAND_ID_MAX_COUNT = 256
         private const val APP_FUNCTION_DUPLICATE_STATUS = "accepted_duplicate"
         private const val APP_FUNCTION_INACTIVE_PROFILE_STATUS = "inactive_profile"

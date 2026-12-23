@@ -8,7 +8,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -371,40 +370,32 @@ class FutaberNgDetailInstrumentedTest {
         rule.waitUntil(10_000) { absent("futaber-media") }
     }
 
-    @Test fun theReadAloudPanelPausesResumesAndShowsThePosition() {
+    @Test fun theReadAloudPanelPausesResumesAndShowsThePosition() = withSilentSpeech { speech ->
         turnOn("compat.futaber.ext.readAloudPanel")
         openThread()
         openMenu()
         clickMenu("read-aloud")
-        rule.waitUntil(20_000) { !absent("futaber-reading-chip") || !absent("futaber-reading-message") }
-        if (absent("futaber-reading-chip")) {
-            // No voice on this emulator: the reason is shown, and that is as far as it can be checked here.
-            waitForTag("futaber-reading-message")
-            android.util.Log.i("FutaberB7bTest", "read-aloud: no voice, message only: " + textOf("futaber-reading-message"))
-            return
-        }
+        waitForTag("futaber-reading-chip")
+        rule.waitUntil(20_000) { speech.speaking }
         rule.onNodeWithTag("futaber-reading-state", useUnmergedTree = true).performClick()
         waitForTag("futaber-reading-panel")
         // Once the first post is reached the position reads "n / N".
-        rule.waitUntil(20_000) {
-            absent("futaber-reading-chip") || !textOf("futaber-reading-position").startsWith("-")
-        }
-        if (absent("futaber-reading-chip")) {
-            // The run ended (a failing engine); its message was shown.
-            android.util.Log.i("FutaberB7bTest", "read-aloud: ended before the first post")
-            return
-        }
-        android.util.Log.i("FutaberB7bTest", "read-aloud: position " + textOf("futaber-reading-position"))
+        rule.waitUntil(20_000) { !textOf("futaber-reading-position").startsWith("-") }
         assertTrue(textOf("futaber-reading-position").matches(Regex("\\d+ / \\d+")))
+        val said = speech.spoken.last()
         rule.onNodeWithTag("futaber-reading-pause").performClick()
         rule.waitUntil(5_000) { textOf("futaber-reading-state") == "一時停止中" }
-        android.util.Log.i("FutaberB7bTest", "read-aloud: paused at " + textOf("futaber-reading-position"))
+        rule.waitUntil(5_000) { !speech.speaking }
         // Paused: the chip stays and the button resumes.
         rule.onNodeWithTag("futaber-reading-chip").assertExists()
         rule.onNodeWithTag("futaber-reading-pause").assertTextContains("再開")
         rule.onNodeWithTag("futaber-reading-pause").performClick()
-        rule.waitUntil(5_000) { absent("futaber-reading-chip") || textOf("futaber-reading-state") == "読み上げ中" }
-        if (!absent("futaber-reading-stop")) rule.onNodeWithTag("futaber-reading-stop").performClick()
+        rule.waitUntil(5_000) { textOf("futaber-reading-state") == "読み上げ中" }
+        // It goes on with the post it was paused in.
+        rule.waitUntil(5_000) { speech.speaking }
+        assertEquals(said, speech.spoken.last())
+        rule.onNodeWithTag("futaber-reading-stop").performClick()
         rule.waitUntil(5_000) { absent("futaber-reading-chip") }
+        rule.waitUntil(5_000) { !speech.speaking }
     }
 }

@@ -14,7 +14,8 @@ import com.valoser.futacha.shared.network.BoardPostingCapabilities
 import com.valoser.futacha.shared.state.classicstore.CLASSIC_POST_ATTACHMENT_DIRECTORY
 import com.valoser.futacha.shared.state.classicstore.classicPostAttachmentContainer
 import com.valoser.futacha.shared.state.classicstore.deleteCompatPostAttachment
-import com.valoser.futacha.shared.state.classicstore.loadCompatPostAttachment
+import com.valoser.futacha.shared.state.classicstore.KeptDraftPicture
+import com.valoser.futacha.shared.state.classicstore.readKeptDraftPicture
 import com.valoser.futacha.shared.state.classicstore.persistCompatPostAttachment
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
@@ -117,7 +118,18 @@ internal fun futaberDraftForTarget(drafts: List<FutaberDraft>, target: FutaberPo
     return drafts.filter { it.key in keys }.maxByOrNull { it.updatedAt }
 }
 
-/** [drafts] without any draft of [target] (the post went out, or it was thrown away). */
+/** [drafts] after [target]'s post went with [sent]: its draft goes unless it was written since. */
+internal fun futaberDiscardSentDraft(
+    drafts: List<FutaberDraft>,
+    target: FutaberPostTarget,
+    boards: List<BoardSummary>,
+    sent: com.valoser.futacha.shared.ui.picker.SentText,
+): List<FutaberDraft> {
+    val keys = futaberDraftStoreKeys(target, boards)
+    return drafts.filterNot { it.key in keys && sent.covers(it.subject, it.comment, it.updatedAt) }
+}
+
+/** [drafts] without any draft of [target] (it was thrown away, or another takes its place). */
 internal fun futaberDiscardDraft(drafts: List<FutaberDraft>, target: FutaberPostTarget, boards: List<BoardSummary>): List<FutaberDraft> {
     val keys = futaberDraftStoreKeys(target, boards)
     return drafts.filterNot { it.key in keys }
@@ -196,7 +208,25 @@ internal fun futaberDroppedDraftLocators(before: List<FutaberDraft>, after: List
  * The stored drafts would pass [FUTABER_DRAFT_STORE_MAX_CHARS]: the change is refused whole, the editor tells the person
  * ([FUTABER_DRAFT_NOT_SAVED_NOTICE]) and calls its not-saved action. A change that makes them smaller still goes.
  */
-internal class FutaberDraftsFullException : IllegalStateException("the stored drafts are full")
+internal class FutaberDraftsFullException : FutaberListFullException("the stored drafts are full", FUTABER_DRAFT_NOT_SAVED_NOTICE)
+
+/**
+ * A list the person keeps (drafts, favourites, the pasteboard) has no room for a change: the change is refused whole and
+ * [notice] is shown. The oldest rows never make room by themselves: they went, with their pictures, without a word.
+ */
+internal sealed class FutaberListFullException(message: String, val notice: String) : IllegalStateException(message)
+
+internal class FutaberFavoritesFullException : FutaberListFullException("the stored favourites are full", FUTABER_FAVORITES_FULL_NOTICE)
+
+internal class FutaberPasteboardFullException : FutaberListFullException("the stored pasteboard is full", FUTABER_PASTEBOARD_FULL_NOTICE)
+
+internal class FutaberPasteTextTooLongException :
+    FutaberListFullException("the text is longer than a pasteboard row", FUTABER_PASTE_TEXT_TOO_LONG_NOTICE)
+
+internal const val FUTABER_PASTE_TEXT_TOO_LONG_NOTICE =
+    "文章が長すぎるため、ペーストボードに保存できませんでした（${FUTABER_PASTEBOARD_MAX_TEXT_CHARS}文字まで）"
+internal const val FUTABER_FAVORITES_FULL_NOTICE = "お気に入りがいっぱいのため、変更できませんでした。いらないお気に入りを消してください"
+internal const val FUTABER_PASTEBOARD_FULL_NOTICE = "ペーストボードがいっぱいのため、変更できませんでした。いらない項目を消してください"
 
 /**
  * Changes the stored drafts by [transform] (applied to the value stored at that moment) and deletes the files of the
@@ -208,6 +238,8 @@ internal fun futaberEditDrafts(
     editPreference: (key: String, transform: com.valoser.futacha.shared.classic.StoredEdit, afterSaved: () -> Unit, afterNotSaved: () -> Unit) -> Unit,
     onDropped: (Set<String>) -> Unit,
     onNotSaved: () -> Unit = {},
+    /** The drafts hold the change now: written, or already as asked (nothing to write). Not called when refused or failed. */
+    onStored: () -> Unit = {},
     transform: (List<FutaberDraft>) -> List<FutaberDraft>
 ) {
     var dropped: Set<String> = emptySet()
@@ -215,7 +247,10 @@ internal fun futaberEditDrafts(
         val read = readFutaberDrafts(stored)
         val before = read.items
         val after = transform(before)
-        if (after == before) return@editPreference null
+        if (after == before) {
+            onStored()
+            return@editPreference null
+        }
         val encoded = encodeFutaberDrafts(after)
         // Past the limit the whole change is refused (nothing cut, nothing pushed out) and the caller is told.
         if (encoded.length > FUTABER_DRAFT_STORE_MAX_CHARS && encoded.length > encodeFutaberDrafts(before).length) {
@@ -223,7 +258,10 @@ internal fun futaberEditDrafts(
         }
         dropped = futaberDroppedDraftLocators(before, after)
         com.valoser.futacha.shared.classic.StoredRewrite.from(read, encoded)
-    }, { if (dropped.isNotEmpty()) onDropped(dropped) }, onNotSaved)
+    }, {
+        if (dropped.isNotEmpty()) onDropped(dropped)
+        onStored()
+    }, onNotSaved)
 }
 
 /**
@@ -261,6 +299,9 @@ internal suspend fun futaberSweepDraftFiles(
 
 /** Told when the file a draft kept could not be read back (deleted by "添付・一時ファイルのクリア", or damaged). */
 internal const val FUTABER_DRAFT_ATTACHMENT_LOST_NOTICE = "下書きの添付ファイルを読み込めなかったため、添付が外れました。もう一度選んでください"
+
+/** Told when that file is still kept but could not be read this time. */
+internal const val FUTABER_DRAFT_ATTACHMENT_NOT_READ_NOTICE = "下書きの添付ファイルを今は読み込めませんでした。添付は下書きに残しています"
 
 internal const val FUTABER_DRAFT_ATTACHMENT_SAVE_FAILED_NOTICE = "添付を下書きに残せませんでした（書き込みにはそのまま使えます）"
 
@@ -325,11 +366,18 @@ internal fun FutaberDraftAttachmentSync(
             editDrafts(::futaberDraftsWithoutAttachments)
         }
     }
+    val latestCapabilitiesFor by rememberUpdatedState(capabilitiesFor)
+    val latestCurrentTargetKey by rememberUpdatedState(currentTargetKey)
+    val latestEditDrafts by rememberUpdatedState(editDrafts)
+    val latestEditDraftsOrElse by rememberUpdatedState(editDraftsOrElse)
+    val latestNotify by rememberUpdatedState(notify)
     LaunchedEffect(target?.draftKey, enabled, fileSystem) {
         val writing = target ?: return@LaunchedEffect
         if (!enabled || fileSystem == null) return@LaunchedEffect
         adoptOwner(writing.draftKey)
         if (attachment.image == null && !attachment.processing) {
+            // Asked for before the reads: a file chosen or taken off meanwhile is newer than the draft's.
+            val request = attachment.work.ask()
             val draft = try {
                 futaberDraftForTarget(loadDrafts(), writing, latestBoards)
             } catch (cancelled: CancellationException) {
@@ -340,29 +388,30 @@ internal fun FutaberDraftAttachmentSync(
             }
             val locator = draft?.attachmentLocator
             if (locator != null) {
-                val loaded = try {
-                    loadCompatPostAttachment(fileSystem, locator)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Throwable) {
-                    Result.failure(error)
-                }
-                val capabilities = capabilitiesFor(writing)
-                if (capabilities != null) loaded.onSuccess { image ->
-                    // Checked again against what the board allows now (size, formats, replies with files).
-                    memory.adoptNext = true
-                    attachment.offer(image.copy(isHandwriting = draft.attachmentIsHandwriting), capabilities, writing is FutaberPostTarget.Reply)
-                }.onFailure { error ->
-                    Logger.e(FUTABER_STORED_STATE_TAG, "A draft attachment could not be read back", error)
-                    notify(FUTABER_DRAFT_ATTACHMENT_LOST_NOTICE)
-                    editDrafts { futaberDraftsWithAttachment(it, writing, latestBoards, null, false, now()) }
+                val loaded = readKeptDraftPicture(fileSystem, locator)
+                val capabilities = latestCapabilitiesFor(writing)
+                if (capabilities != null) when (loaded) {
+                    is KeptDraftPicture.Whole -> {
+                        // Checked again against what the board allows now (size, formats, replies with files).
+                        if (attachment.work.isLatest(request)) memory.adoptNext = true
+                        attachment.offer(loaded.image.copy(isHandwriting = draft.attachmentIsHandwriting), capabilities, writing is FutaberPostTarget.Reply, request)
+                    }
+                    KeptDraftPicture.Gone -> {
+                        latestNotify(FUTABER_DRAFT_ATTACHMENT_LOST_NOTICE)
+                        latestEditDrafts { futaberDraftsWithAttachment(it, writing, latestBoards, null, false, now()) }
+                    }
+                    // The draft keeps the file: it is offered again the next time this draft is opened.
+                    is KeptDraftPicture.NotRead -> {
+                        Logger.e(FUTABER_STORED_STATE_TAG, "A draft attachment could not be read back; the draft keeps it", loaded.cause)
+                        latestNotify(FUTABER_DRAFT_ATTACHMENT_NOT_READ_NOTICE)
+                    }
                 }
             }
         }
         snapshotFlow { attachment.image to attachment.processing }.collect { (image, processing) ->
             if (processing) return@collect
             // The screen moved on to another post (its file was just cleared): that is not a change of this draft's file.
-            if (currentTargetKey() != writing.draftKey) return@collect
+            if (latestCurrentTargetKey() != writing.draftKey) return@collect
             if (image != null && image === memory.savedImage) return@collect
             if (image != null && memory.adoptNext) {
                 // The file just brought back from the draft: it is the one the draft notes already.
@@ -371,10 +420,13 @@ internal fun FutaberDraftAttachmentSync(
                 return@collect
             }
             memory.adoptNext = false
+            val shownBefore = memory.savedImage
             memory.savedImage = image
             if (image == null) {
-                if (attachment.pendingCompression == null) {
-                    editDrafts { futaberDraftsWithAttachment(it, writing, latestBoards, null, false, now()) }
+                // Only a file that was shown can have been taken off: none at the start is one that was not brought back
+                // (not read, refused by the board's limits, waiting for an answer), and the draft keeps that one.
+                if (shownBefore != null && attachment.pendingCompression == null) {
+                    latestEditDrafts { futaberDraftsWithAttachment(it, writing, latestBoards, null, false, now()) }
                 }
                 return@collect
             }
@@ -389,7 +441,7 @@ internal fun FutaberDraftAttachmentSync(
                     Logger.e(FUTABER_STORED_STATE_TAG, "Failed to keep the attachment with the draft", error)
                     // Not kept: the same picture offered again is written again.
                     if (memory.savedImage === image) memory.savedImage = null
-                    notify(FUTABER_DRAFT_ATTACHMENT_SAVE_FAILED_NOTICE)
+                    latestNotify(FUTABER_DRAFT_ATTACHMENT_SAVE_FAILED_NOTICE)
                     return@launch
                 }
                 // Still the attached file (the screen may have been closed meanwhile: the file is kept for when it opens
@@ -402,7 +454,7 @@ internal fun FutaberDraftAttachmentSync(
                 }
                 // Checked again inside the edit, which runs in order with the others (audit M15: a post sent between the check
                 // above and this write discarded its draft, and the write then made a draft with the file again).
-                editDraftsOrElse({ drafts ->
+                latestEditDraftsOrElse({ drafts ->
                     if (attachment.image === image && latestEnabled) {
                         futaberDraftsWithAttachment(drafts, writing, latestBoards, locator, image.isHandwriting, now())
                     } else {
@@ -415,7 +467,7 @@ internal fun FutaberDraftAttachmentSync(
                     // was taken as kept and skipped). A newer picture's state is left as it is.
                     futaberDeleteDraftFiles(scope, fileSystem, setOf(locator))
                     if (memory.savedImage === image) memory.savedImage = null
-                    notify(FUTABER_DRAFT_ATTACHMENT_SAVE_FAILED_NOTICE)
+                    latestNotify(FUTABER_DRAFT_ATTACHMENT_SAVE_FAILED_NOTICE)
                 }
             }
         }

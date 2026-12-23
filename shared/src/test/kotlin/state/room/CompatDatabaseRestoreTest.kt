@@ -112,9 +112,13 @@ class CompatDatabaseRestoreTest {
         assertEquals(newest, source.file)
         assertTrue(CompatDatabaseRestore.warning(source).contains("失われます"))
         val currentBytes = file.readBytes()
+        // An earlier restore of the same time (a clock set back) set its files aside under the plain name.
+        assertTrue(aside.isDirectory || aside.mkdirs())
+        val earlier = listOf("", "-wal").map { File(aside, "$name-before-restore-77$it") }.onEach { it.writeText("earlier") }
         restore(source, file, now = 77L)
-        // The file that was there is kept, byte for byte.
-        val setAside = File(aside, "$name-before-restore-77")
+        // The file that was there is kept, byte for byte, and so is the earlier one.
+        assertTrue(earlier.all { it.readText() == "earlier" })
+        val setAside = aside.listFiles().orEmpty().single { it !in earlier && Regex(Regex.escape(name) + "-before-restore-77-w[0-9a-z]+").matches(it.name) }
         assertTrue(setAside.readBytes().contentEquals(currentBytes))
         assertFalse(File(file.path + ".restoring").exists())
         assertEquals(number, numberFile.read(), "the number file is kept")
@@ -330,7 +334,8 @@ class CompatDatabaseRestoreTest {
     }
 
     @Test fun aRestoreStoppedAtAnyPointLosesNothingAndTheNextOneFinishes() {
-        CompatDatabaseRestore.Point.entries.forEachIndexed { index, point ->
+        // Nothing is kept aside here; a stop at each file moved back is noOpenAfterAStoppedRestoreRunsWithoutTheSourcesMovedAside.
+        (CompatDatabaseRestore.Point.entries - CompatDatabaseRestore.Point.SOURCE_FILE_BACK).forEachIndexed { index, point ->
             clean()
             val name = "restore-kill-$index.db"
             val file = seeded(name)
@@ -355,6 +360,65 @@ class CompatDatabaseRestoreTest {
             assertTrue(aside.listFiles().orEmpty().any { it.readBytes().contentEquals(currentBytes) }, "$point: never deleted")
             closeAll()
         }
+    }
+
+    /**
+     * Stopped at any point, at every single file moved back, with the database there or gone and the number file there or
+     * lost: the next open either stops (and the restore is offered again) or opens with every source file back in its
+     * place. It never opens while some are still kept aside: they would be imported as they are, as the whole history.
+     */
+    @Test fun noOpenAfterAStoppedRestoreRunsWithoutTheSourcesMovedAside() {
+        val relatives = listOf("files/history/a.json", "files/history/b.json", "files/history/c/d.json")
+        var opensAfterAStop = 0
+        var stopsAfterAStop = 0
+        val stopsAt = CompatDatabaseRestore.Point.entries.flatMap { point ->
+            if (point == CompatDatabaseRestore.Point.SOURCE_FILE_BACK) relatives.indices.map { point to it } else listOf(point to 0)
+        }
+        for (fromBackup in listOf(false, true)) for (present in listOf(false, true)) for (numberLost in listOf(false, true)) {
+            stopsAt.forEachIndexed { index, (point, nth) ->
+                closeAll()
+                clean()
+                val where = "$point $nth, a backup: $fromBackup, the database there: $present, the number lost: $numberLost"
+                val name = "restore-sweep-$fromBackup-$present-$numberLost-$index.db"
+                val file = seeded(name)
+                val database = open(name)
+                if (fromBackup) backup(database, 1_000_000L)
+                markHistoryImported(database)
+                closeAll()
+                val number = numberFile.read()!!
+                fun kept(relative: String) = File(preRoom, "$number/history/$relative")
+                relatives.forEach { relative -> kept(relative).also { it.parentFile!!.mkdirs(); it.writeText(relative) } }
+                if (!present) CompatDatabaseRestore.companions(file).forEach { it.delete() }
+                if (numberLost) check(File(base, "room-migration.number").delete())
+
+                fun offered() = assertNotNull(CompatDatabaseRestore.candidate(backups, preRoom, numberFile, sources), where)
+                var seen = 0
+                val error = runCatching {
+                    restore(offered(), file, now = 10L) { if (it == point && seen++ == nth) throw IllegalStateException("killed") }
+                }.exceptionOrNull()
+                assertEquals("killed", error?.message, where)
+
+                val opening = runCatching { open(name) }
+                fun inPlace() = relatives.all { File(dataDir, it).isFile && File(dataDir, it).readText() == it && !kept(it).exists() }
+                if (opening.isSuccess && !(present && read(file) { it.scalar("SELECT COUNT(*) FROM ${MigrationStamp.IMPORT_TABLE}") } != "0")) {
+                    opensAfterAStop++
+                    assertTrue(inPlace(), "$where: opened without its sources")
+                    assertTrue(historyCount(file) > 0, "$where: opened empty")
+                } else {
+                    // Stopped, or the person's own database (its import is done) opened again: the restore works as before.
+                    if (opening.isFailure) { stopsAfterAStop++; assertIs<CompatDatabaseStoppedException>(opening.exceptionOrNull(), where) }
+                    closeAll()
+                    historyInPlace = relatives.any { File(dataDir, it).isFile }
+                    restore(offered(), file, now = 20L)
+                    historyInPlace = false
+                    assertIs<CompatOpenedDatabase.OnRoom>(open(name), where)
+                    assertTrue(inPlace(), "$where: restored again without its sources")
+                }
+                assertFalse(File(file.path + CompatDatabaseRestore.TEMP_SUFFIX).exists(), "$where: a copy is left to be adopted later")
+                closeAll()
+            }
+        }
+        assertTrue(opensAfterAStop > 0 && stopsAfterAStop > 0, "opened $opensAfterAStop, stopped $stopsAfterAStop")
     }
 
     /** Audit 2026-12-08 G01: stopped after the set-aside and before the rename, with the number file lost too. */

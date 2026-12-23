@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -124,7 +123,7 @@ class ThreadFeedbackOpqrInstrumentedTest {
         val prefs = mapOf(viewedThreadFirstKey(board.url) to "ON")
         rule.setContent { Images { FtutterTheme(null, FtutterBrightness.LIGHT) {
             FtutterCatalogScreen(board, listOf(board), repo, listOf(entry), prefs, holder,
-                { _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, columnsOverride = 3)
+                { _, _ -> }, { _, _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, columnsOverride = 3)
         } } }
         waitTitle(); assertOrder("THREAD-1", "THREAD-3")
         fail = true
@@ -190,7 +189,7 @@ class ThreadFeedbackOpqrInstrumentedTest {
         // The tab thumbnails read the image loaders; without them the list did not compose.
         rule.setContent { Images { ToshiakiProfileTheme("mono") {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                ToshiakiTabSelector(listOf(tab), tab.key, true, {}, {}, scale = com.valoser.futacha.shared.ui.TabStripScale.Standard)
+                ToshiakiTabSelector(listOf(tab), tab.key, true, {}, {}, scale = com.valoser.futacha.shared.ui.TabStripScale.Standard, privacyAlpha = 1f)
                 ToshiakiThreadMetadataRow(tab, {}, {})
             }
         } } }
@@ -356,7 +355,7 @@ class ThreadFeedbackOpqrInstrumentedTest {
         val prefs = mapOf(viewedThreadFirstKey(board.url) to "ON")
         rule.setContent { Images { FtutterTheme(null, FtutterBrightness.LIGHT) {
             FtutterCatalogScreen(board, listOf(board), repo, listOf(entry), prefs, holder,
-                { _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, columnsOverride = 3)
+                { _, _ -> }, { _, _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, columnsOverride = 3)
         } } }
         waitTitle()
         rule.runOnUiThread { holder.manualRefreshKey = holder.load?.key; holder.refreshTick++ }

@@ -37,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /**
  * Phase 14 stage 1 (design 3-2): the three frozen modes' main screens through fixed steps (start, catalog, thread,
@@ -104,14 +105,14 @@ class RecompositionCountTest {
         }
         val loader = ScreenFixtures.imageLoader()
         recorder.start()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 MaterialTheme {
                     ToshiakiApp(store = store, repository = ScreenFixtures.repository, stateStore = appState,
                         imageLoader = loader, catalogImageLoader = loader, appVersion = "test", onExitApplication = {})
                 }
             }
-        }
+        }}
         compose.waitUntil(20_000) { compose.onAllNodesWithText(ScreenFixtures.board.url).fetchSemanticsNodes().isNotEmpty() }
         step("boards")
         compose.onNodeWithText(ScreenFixtures.board.url).performClick()
@@ -128,10 +129,13 @@ class RecompositionCountTest {
         val appState = AppStateStore(FakePlatformStateStorage())
         kotlinx.coroutines.runBlocking {
             appState.setBoards(listOf(ScreenFixtures.board, ScreenFixtures.secondBoard)); appState.setHistory(emptyList())
+            // As at an ordinary start: the shared delete key and ふたったー's own already agree. When they do not, the start
+            // writes one over the other and the screen runs once more for it (once, not at each start).
+            assertTrue(appState.setLastUsedDeleteKey("shot0001"))
         }
         val loader = ScreenFixtures.imageLoader()
         recorder.start()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             var preferences by androidx.compose.runtime.remember { mutableStateOf(mapOf("compat.ftutter.deleteKey" to "shot0001")) }
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FtutterApp(
@@ -153,8 +157,9 @@ class RecompositionCountTest {
                         onArchiveReportEnqueued = null,
                         onArchiveReportEnabledChanged = {},
                         onRefreshHistory = {},
-                        savePreference = { key, value -> preferences = preferences + (key to value) },
-                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value) } },
+                        savePreference = { key, value, onAnswer -> preferences = preferences + (key to value); onAnswer(com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written) },
+                        editPreference = { key, edit, onAnswer -> onAnswer(edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged) },
+                        editPreferenceNow = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged },
                     ),
                     parts = FtutterAppParts(
                         repository = ScreenFixtures.repository,
@@ -166,7 +171,7 @@ class RecompositionCountTest {
                     ),
                 )
             }
-        }
+        }}
         waitForTagPrefix("ftutter-board-row")
         step("boards")
         compose.onAllNodesWithTag("ftutter-board-row").onFirst().performClick()
@@ -190,7 +195,7 @@ class RecompositionCountTest {
         }
         val loader = ScreenFixtures.imageLoader()
         recorder.start()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val boards by appState.boards.collectAsState(emptyList())
             val prefs by store.preferences.collectAsState(emptyMap())
             val ngRules by store.ngRules.collectAsState(emptyList())
@@ -202,7 +207,7 @@ class RecompositionCountTest {
                     mediaServices = FutaberMediaServices(store, null, null, null), appVersion = "test"
                 )
             }
-        }
+        }}
         waitForTagPrefix("futaber-catalog-item")
         step("catalog")
         compose.onAllNodesWithTag("futaber-catalog-item").onFirst().performClick()

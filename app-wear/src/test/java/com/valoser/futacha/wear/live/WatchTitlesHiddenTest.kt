@@ -33,6 +33,7 @@ class WatchTitlesHiddenTest {
         shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         context.getSharedPreferences(WATCH_ALERT_NOTIFICATION_ID_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         manager.cancelAll()
+        com.valoser.futacha.wear.sync.WatchTitlesHiddenUpTo.forgetForTest()
     }
 
     private fun alert(title: String, detectedAt: Long) =
@@ -43,27 +44,44 @@ class WatchTitlesHiddenTest {
             it.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
     }
 
-    private fun await() = runBlocking { WatchAlertNotifier.awaitAlerts() }
 
     @Test fun shownAlertsLoseTheirTitlesAndLaterOnesFollowTheLock() {
-        WatchAlertNotifier.notify(context, alert("見えるスレ", detectedAt = 100))
-        await()
+        runBlocking { WatchAlertNotifier.notify(context, alert("見えるスレ", detectedAt = 100)).join() }
         assertEquals(listOf(true), texts().map { "見えるスレ" in it })
 
-        WatchAlertNotifier.hideShownTitles(context, phoneMillis = 200)
-        await()
+        runBlocking { WatchAlertNotifier.hideShownTitles(context, phoneMillis = 200).join() }
         assertEquals("shown before: count only", listOf(false), texts().map { "見えるスレ" in it })
 
         // Detected before the lock, arriving after the phone's word.
-        WatchAlertNotifier.notify(context, alert("遅れたスレ", detectedAt = 150))
-        await()
+        runBlocking { WatchAlertNotifier.notify(context, alert("遅れたスレ", detectedAt = 150)).join() }
         assertEquals("detected before, arriving later: count only", 2, texts().size)
         assertEquals(false, texts().any { "遅れたスレ" in it || "見えるスレ" in it })
 
         // Detected after it: the lock was taken off since.
-        WatchAlertNotifier.notify(context, alert("新しいスレ", detectedAt = 300))
-        await()
+        // Waits for the alerts' own work too: a count-only copy made after the post would land there.
+        runBlocking { WatchAlertNotifier.notify(context, alert("新しいスレ", detectedAt = 300)).join(); WatchAlertNotifier.awaitAlerts() }
         assertEquals(1, texts().count { "新しいスレ" in it })
         assertEquals(false, texts().any { "遅れたスレ" in it || "見えるスレ" in it })
+    }
+
+    /** The phone's word, then the watch's process ends: an alert detected before the lock, arriving after, stays count-only. */
+    /**
+     * The phone clock was set back between an alert and the lock: the alert shown carries a later time than the lock's
+     * word, and still loses its title (only an alert noted after the word says the lock was taken off).
+     */
+    @Test fun anAlertShownBeforeAClockSetBackLosesItsTitleAtTheLock() {
+        runBlocking { WatchAlertNotifier.notify(context, alert("先のスレ", detectedAt = 200)).join(); WatchAlertNotifier.awaitAlerts() }
+        assertEquals(listOf(true), texts().map { "先のスレ" in it })
+        runBlocking { WatchAlertNotifier.hideShownTitles(context, phoneMillis = 100).join(); WatchAlertNotifier.awaitAlerts() }
+        assertEquals("shown before the lock: count only", listOf(false), texts().map { "先のスレ" in it })
+    }
+
+    @Test fun anAlertArrivingAfterARestartFollowsTheLockToo() {
+        runBlocking { WatchAlertNotifier.hideShownTitles(context, phoneMillis = 200).join() }
+        // A new process: the cutoff is read again from its file.
+        com.valoser.futacha.wear.sync.WatchTitlesHiddenUpTo.forgetForTest()
+        runBlocking { WatchAlertNotifier.notify(context, alert("遅れたスレ", detectedAt = 150)).join(); WatchAlertNotifier.awaitAlerts() }
+        assertEquals(1, texts().size)
+        assertEquals("detected before the lock, arriving after a restart: count only", false, texts().any { "遅れたスレ" in it })
     }
 }

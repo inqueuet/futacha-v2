@@ -99,8 +99,13 @@ class CatalogWatchAlertRefresher(
     ): CatalogWatchAlertRefreshResult {
         val globalWatchWords = stateStore.watchWords.first()
         val boardWatchWords = stateStore.boardWatchWords.first()
-        val originalTargets = stateStore.boards.first()
+        val originalTargets = stateStore.readBoards()
             .filterNot { it.isMockBoardForWatchAlert() }
+            // A site that refused is left alone in the background, as the history check leaves it.
+            .filterNot { board ->
+                com.valoser.futacha.shared.site.boardSiteOf(board.url) == com.valoser.futacha.shared.site.BoardSite.AIMOGE &&
+                    (com.valoser.futacha.shared.repo.SiteRefreshPause.sitePausedNow() || com.valoser.futacha.shared.repo.SiteRefreshPause.boardPausedNow(board.url))
+            }
             .mapNotNull { board ->
                 val normalizedWatchWords = normalizeWatchWords(
                     resolveEffectiveWatchWordsForBoard(

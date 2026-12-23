@@ -31,14 +31,14 @@ class ToshiakiPostOverflowGateTest {
         val ran = mutableListOf<String>()
         val keys = classicToolbarMaster(ClassicToolbarSurface.POST).map { it.key }
         val commands = ToshiakiPostCommands({ busy }, (keys + "paste").associateWith { key -> { ran += key } })
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             SecondaryToolbarOverflowPopup(
                 surface = ClassicToolbarSurface.POST,
                 items = keys.mapIndexed { index, key -> ClassicToolbarItem(key, index, active = false) },
                 commands = commands,
                 onDismiss = {},
             )
-        }
+        }}
         val labels = keys.map { toshiakiToolbarLabel(ClassicToolbarSurface.POST, it) } + "画像を貼り付け"
         labels.forEach { label ->
             compose.onNodeWithText(label).assertIsNotEnabled()

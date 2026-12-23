@@ -42,6 +42,15 @@ internal fun <T : Any> consumePlatformAiCommand(
     return queue.drop(1)
 }
 
+/**
+ * The waiting [head] when it may run, decided once as it becomes the head: a command given out is taken off only by the
+ * one that runs it or by the queue's owner. Decided again as it grew old (a post it waited for took a minute), it was
+ * withdrawn from the screen without leaving the queue, and every later command waited behind it for ever.
+ */
+@androidx.compose.runtime.Composable
+internal fun <T : Any> rememberAiHeadToRun(head: T?, decide: (T) -> AiCommandHoldDecision): T? =
+    androidx.compose.runtime.remember(head) { head?.takeIf { decide(it) == AiCommandHoldDecision.Run } }
+
 /** An effect follows delivery identity so two equal "next" commands both run. */
 internal class AiCommandEffectKey(private val command: FutachaAiCommand?) {
     override fun equals(other: Any?): Boolean = other is AiCommandEffectKey && command === other.command

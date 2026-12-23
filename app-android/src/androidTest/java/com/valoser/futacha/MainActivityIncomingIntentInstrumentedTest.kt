@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import org.junit.Assert.assertEquals
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
@@ -31,9 +32,14 @@ class MainActivityIncomingIntentInstrumentedTest {
     private var scenario: ActivityScenario<MainActivity>? = null
     private val created = AtomicReference<MainActivity?>()
     private val pendingAtCreate = AtomicReference<String?>("unset")
+    private val allPendingAtCreate = AtomicReference<PendingPlatformDeepLinks?>()
     private val callbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityPostCreated(activity: Activity, state: Bundle?) {
-            if (activity is MainActivity) { pendingAtCreate.set(activity.pendingDeepLinksForTest().thread); created.set(activity) }
+            if (activity is MainActivity) {
+                allPendingAtCreate.set(activity.pendingDeepLinksForTest())
+                pendingAtCreate.set(activity.pendingDeepLinksForTest().thread)
+                created.set(activity)
+            }
         }
         override fun onActivityCreated(activity: Activity, state: Bundle?) {}
         override fun onActivityStarted(activity: Activity) {}
@@ -51,7 +57,7 @@ class MainActivityIncomingIntentInstrumentedTest {
     }
 
     @After fun cleanUp() {
-        scenario?.close()
+        closeApp()
         created.get()?.let { activity -> activity.runOnUiThread { activity.finish() } }
         (target.applicationContext as Application).unregisterActivityLifecycleCallbacks(callbacks)
         IncomingSharedAttachment.pending.value?.let(IncomingSharedAttachment::consume)
@@ -76,7 +82,26 @@ class MainActivityIncomingIntentInstrumentedTest {
         putExtra(Intent.EXTRA_STREAM, uri)
     }
 
-    private fun launch(intent: Intent) { scenario = ActivityScenario.launch(intent) }
+    private var launched: Intent? = null
+
+    private fun launch(intent: Intent) {
+        launched = Intent(intent)
+        scenario = ActivityScenario.launch(intent)
+    }
+
+    /**
+     * Closes the app as it stands. ActivityScenario knows its activity by the intent it was started with, and the app
+     * puts a plain one in its place once the link is taken: the first one is given back, or the end is never seen.
+     */
+    private fun closeApp() {
+        val start = launched
+        if (start != null) InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            created.get()?.takeUnless { it.isDestroyed }?.intent = Intent(start)
+        }
+        launched = null
+        scenario?.close()
+        scenario = null
+    }
 
     /** As Recents relaunches the task's root: with its (replaced) intent and FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY. */
     private fun relaunchFromRecents(intent: Intent) {
@@ -153,6 +178,16 @@ class MainActivityIncomingIntentInstrumentedTest {
         relaunchFromRecents(Intent(Intent.ACTION_VIEW, Uri.parse("https://may.2chan.net/b/res/151.htm"))
             .setClass(target, MainActivity::class.java))
         assertNull("The old link is not pending again", pendingAtCreate.get())
+    }
+
+    /** Every kind of link, each starting the app; the open app's half is MainActivityExternalTaskInstrumentedTest's. */
+    @Test fun everyKindOfLinkIsTakenWhenItStartsTheApp() {
+        for ((kind, address) in INCOMING_LINKS) {
+            allPendingAtCreate.set(null)
+            launch(Intent(Intent.ACTION_VIEW, Uri.parse(address)).setClass(target, MainActivity::class.java))
+            assertEquals(kind, address, allPendingAtCreate.get()?.linkOf(kind))
+            closeApp()
+        }
     }
 
     /** may 1449244111 G: a shared text holding a thread address opens that thread; other text opens nothing. */

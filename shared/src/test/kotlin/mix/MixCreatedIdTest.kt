@@ -49,6 +49,17 @@ class MixCreatedIdTest {
         assertEquals(idNamed(store, "まとめ"), assertIs<MixOpenResult.Opened>(opened).id)
     }
 
+    /** Both taps read the list before either had written: each made a MIX of its own. */
+    @Test fun aDoubleTapMakesOneMixAndBothOpenIt() = withStore { store ->
+        var later: MixOpenResult? = null
+        val first = firstMixIdOrCreate(store, listOf(may, img), 5) {
+            later = firstMixIdOrCreate(store, listOf(may, img), 6) { true }
+            true
+        }
+        assertEquals(assertIs<MixOpenResult.Opened>(later).id, assertIs<MixOpenResult.Opened>(first).id)
+        assertEquals(1, (MixStore(store).load() as MixLoadResult.Ok).mixes.size)
+    }
+
     @Test fun aMoveRightAfterTheCreateDoesNotChangeWhatOpens() = withStore { store ->
         assertIs<MixCreateResult.Created>(MixStore(store).create("before", listOf(img), MixOrderKind.NEW, 1))
         val created = assertIs<MixCreateResult.Created>(MixStore(store).create("new", listOf(may), MixOrderKind.NEW, 2))

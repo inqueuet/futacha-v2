@@ -5,6 +5,8 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.detekt)
+    id("futacha.detekt")
     id("futacha.android.base")
 }
 
@@ -26,6 +28,8 @@ dependencies {
     // only: the JVM tests that use it bring Robolectric themselves, and the device tests that take these fixtures must
     // not get it (DeviceTestClasspathArchitectureTest).
     testFixturesCompileOnly(libs.robolectric)
+    // NeverCalled is a JUnit rule: every module's tests bring JUnit themselves.
+    testFixturesCompileOnly(libs.junit)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.junit)

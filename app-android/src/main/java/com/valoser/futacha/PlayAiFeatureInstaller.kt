@@ -31,7 +31,7 @@ import java.lang.ref.WeakReference
  * libraries to the running app and the registry looks for the entry once more.
  */
 internal class PlayAiFeatureInstaller(
-    private val context: Context,
+    context: Context,
     private val manager: SplitInstallManager = SplitInstallManagerFactory.create(context),
     private val nowElapsedMillis: () -> Long = android.os.SystemClock::elapsedRealtime,
     /** Whether the runtime is there; replaced only by tests (a debug build has it in the base). */
@@ -43,6 +43,8 @@ internal class PlayAiFeatureInstaller(
      */
     private val work: java.util.concurrent.Executor = aiFeatureInstallWork,
 ) : AiFeatureInstaller, Application.ActivityLifecycleCallbacks {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     private val stateValue = MutableStateFlow<AiFeatureInstallState>(AiFeatureInstallState.Missing)
     override val state: StateFlow<AiFeatureInstallState> = stateValue.asStateFlow()
     @Volatile private var confirmation: SplitInstallSessionState? = null

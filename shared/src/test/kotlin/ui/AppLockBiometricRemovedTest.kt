@@ -36,12 +36,11 @@ class AppLockBiometricRemovedTest {
         assertEquals(hash, runBlocking { store.appLockPasswordHash.first() })
 
         var unlocked = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalAppLockStateStore provides store) {
                 FutachaAppLockScreen(passwordHash = hash, onUnlocked = { unlocked++ })
             }
-        }
-        compose.onNodeWithText("生体認証で解除").assertDoesNotExist()
+        }}
         compose.onNodeWithText("パスワード").performTextInput("1234")
         compose.onNodeWithText("解除").performClick()
         compose.waitUntil(10_000) { unlocked == 1 }

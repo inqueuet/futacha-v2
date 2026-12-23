@@ -16,13 +16,13 @@ object MixAvailability {
 
 object AimogeAvailability {
     /** Whether あいもげ boards are shown and fetched. */
-    var sitesEnabled: Boolean = false
+    @Volatile var sitesEnabled: Boolean = false
 
     /** Attachments and new threads (not yet checked by a person's own post). */
-    var unverifiedPostingEnabled: Boolean = false
+    @Volatile var unverifiedPostingEnabled: Boolean = false
 
     /** del (not yet checked by a person's own post). */
-    var unverifiedDelEnabled: Boolean = false
+    @Volatile var unverifiedDelEnabled: Boolean = false
 }
 
 fun aimogeUnverifiedPostingEnabled(): Boolean = AimogeAvailability.sitesEnabled && AimogeAvailability.unverifiedPostingEnabled
@@ -128,11 +128,20 @@ internal fun aimogeThreadShapeOf(url: String): SiteCanonicalThread? {
 }
 
 /**
+ * The thread a stored row names (a tab, a history row, a rule's thread, a backup's address): a Futaba thread, or an
+ * あいもげ thread whether あいもげ is on or off (a row kept while it is off is kept and hidden, as its board is). Null for
+ * anything else. A stored row is read only by this, never by the Futaba-only [canonicalizeThreadUrl]: that one took an
+ * あいもげ rule's thread for a broken address, and the watch-and-NG backup failed whole (ThreadReaderArchitectureTest).
+ */
+fun storeCanonicalThreadOf(url: String): SiteCanonicalThread? =
+    canonicalizeThreadUrl(url)?.let { SiteCanonicalThread(BoardSite.FUTABA, it.canonicalUrl, it.canonicalBoardUrl, it.boardPath, it.threadNo) }
+        ?: aimogeThreadShapeOf(url)
+
+/**
  * The canonical board of a thread address, by the shared readers: a Futaba thread, or an あいもげ thread whether あいもげ is
  * on or off (a result kept from before is still shown with its board). Null for anything else.
  */
-fun threadBoardUrlOf(threadUrl: String): String? =
-    canonicalizeThreadUrl(threadUrl)?.canonicalBoardUrl ?: aimogeThreadShapeOf(threadUrl)?.canonicalBoardUrl
+fun threadBoardUrlOf(threadUrl: String): String? = storeCanonicalThreadOf(threadUrl)?.canonicalBoardUrl
 
 /** AIMOGE for a nijiurachan.net address while あいもげ is on, else FUTABA (the Futaba checks decide the rest). */
 fun boardSiteOf(url: String): BoardSite =

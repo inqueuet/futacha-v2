@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import android.content.pm.ActivityInfo
@@ -25,6 +23,7 @@ import com.valoser.futacha.shared.ui.ftutter.*
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.runBlocking
@@ -67,6 +66,12 @@ class HandwritingModesInstrumentedTest {
         rule.activity.deleteDatabase(database)
     }
 
+    /** The form took the drawing, as the real forms answer. */
+    private suspend fun keepDrawing(drawing: ImageData): ToshiakiDrawingSaved {
+        saved.add(drawing)
+        return ToshiakiDrawingSaved.Attached
+    }
+
     private fun drawAndSave(mode: String) {
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-drawing-canvas").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("compat-drawing-canvas").performTouchInput {
@@ -100,7 +105,7 @@ class HandwritingModesInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    { saved.add(it) }, {}, {}, {}, {}, {}, {}, true,
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
                     attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
             }
         } } }
@@ -164,7 +169,7 @@ class HandwritingModesInstrumentedTest {
             val state = rememberFutaberPostToolsState()
             // L-B8: the camera's black menu, opened over a point as the camera button opens it.
             TextButton(onClick = { state.cameraMenu = FutaberAnchor(200f, 600f, 640f) }) { Text("添付を開く") }
-            FutaberPostToolsHost(state, FutaberPostTools(), true, "本文", {}, "TEST", {}, { saved.add(it) })
+            FutaberPostToolsHost("form", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing)
         } }
         rule.onNodeWithText("添付を開く").performClick()
         rule.onNodeWithTag("futaber-callout-tool-drawing").performScrollTo().performClick()
@@ -266,7 +271,7 @@ class HandwritingModesInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    { saved.add(it) }, {}, {}, {}, {}, {}, {}, true,
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
                     attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
             }
         } } }
@@ -294,7 +299,7 @@ class HandwritingModesInstrumentedTest {
             val state = rememberFutaberPostToolsState()
             // L-B8: the camera's black menu, opened over a point as the camera button opens it.
             TextButton(onClick = { state.cameraMenu = FutaberAnchor(200f, 600f, 640f) }) { Text("添付を開く") }
-            FutaberPostToolsHost(state, FutaberPostTools(), true, "本文", {}, "TEST", {}, { saved.add(it) })
+            FutaberPostToolsHost("form", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing)
         } }
         rule.onNodeWithText("添付を開く").performClick()
         rule.onNodeWithTag("futaber-callout-tool-drawing").performScrollTo().performClick()
@@ -352,7 +357,7 @@ class HandwritingModesInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), fileSystem, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    { saved.add(it) }, {}, {}, {}, {}, {}, {}, true,
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
                     attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
             }
         } } }
@@ -387,9 +392,9 @@ class HandwritingModesInstrumentedTest {
             val state = rememberFutaberPostToolsState()
             // L-B8: the camera's black menu, opened over a point as the camera button opens it.
             TextButton(onClick = { state.cameraMenu = FutaberAnchor(200f, 600f, 640f) }) { Text("添付を開く") }
-            FutaberPostToolsHost(state, FutaberPostTools(fileSystem = fileSystem,
+            FutaberPostToolsHost("form", state, FutaberPostTools(fileSystem = fileSystem,
                 drawingCopyLocation = com.valoser.futacha.shared.model.SaveLocation.Path(copyFolder.absolutePath)),
-                true, "本文", {}, "TEST", {}, { saved.add(it) })
+                true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing)
         } }
         rule.onNodeWithText("添付を開く").performClick()
         rule.onNodeWithTag("futaber-callout-tool-drawing").performScrollTo().performClick()
@@ -422,10 +427,11 @@ class HandwritingModesInstrumentedTest {
                 if (img) "https://img.2chan.net/b/" else "https://may.2chan.net/b/", "検証板",
                 FtutterDraft(comment = "残す本文"), null, "TEST", false,
                 BoardPostingCapabilities(1_000_000, setOf("png"), replyAttachmentsAllowed = !img),
-                AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null, {}, { _, _ -> },
+                AttachmentPickerPreference.ALWAYS_ASK, null, { "test" }, null, {}, { _, _ -> com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
                 onSend = { saved.add(checkNotNull(it.image).image); Result.success("456") }, onSent = {}, onDismiss = {},
                 handwritingEnabled = FtutterExtension.HANDWRITING in parseFtutterExtensions(preferences),
-                onHandwritingSaved = onHandwritingSaved)
+                onHandwritingSaved = onHandwritingSaved,
+            )
         } } }
     }
 }

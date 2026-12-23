@@ -1,5 +1,6 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
@@ -75,8 +76,7 @@ class FtutterLiveOpeningProbeInstrumentedTest {
     }
 
     private fun pause(millis: Long) {
-        SystemClock.sleep(millis)
-        rule.waitForIdle()
+        rule.letTimePass(millis)
     }
 
     private fun pressBack() {

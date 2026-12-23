@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.inTurn
+import com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed
 import com.valoser.futacha.shared.util.BoundedSavedText
-import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -184,8 +185,9 @@ internal fun futaberSettingsNgListModel(
             // Worked out off the main thread, only for the scopes the rules use (L110: every history row was keyed in
             // composition when the list opened).
             val wanted = remember(threadDetailRules) { threadDetailRules.mapNotNullTo(HashSet()) { it.scopeKey.takeIf { k -> k != "*" } } }
+            val latestScopeTitles = androidx.compose.runtime.rememberUpdatedState(threadNgScopeTitles)
             val titles by androidx.compose.runtime.produceState(emptyMap<String, String>(), wanted) {
-                value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { threadNgScopeTitles(wanted) }
+                value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { latestScopeTitles.value(wanted) }
             }
             rules(threadDetailRules.map { FutaberNgRow(it.id, futaberThreadDetailNgRuleLabel(it, titles)) })
         }
@@ -236,7 +238,7 @@ internal fun ColumnScope.FutaberSettingsNgList(
                 Column {
                     FutaberTableHeading("新規")
                     FutaberTableGroupEdge()
-                    FutaberNgInputRow(input, { input = futaberSafeTake(it, FUTABER_NG_MAX_LENGTH) }, model.canAdd(input), submit)
+                    FutaberNgInputRow(input, { input = fieldEdit(input, it, FUTABER_NG_MAX_LENGTH) }, model.canAdd(input), submit)
                     FutaberTableGroupEdge()
                 }
             }
@@ -275,7 +277,7 @@ internal fun ColumnScope.FutaberSettingsNgList(
 }
 
 private fun LazyListScope.futaberNgRowItems(rows: List<FutaberNgRow>, editing: Boolean, onRemove: (FutaberNgRow) -> Unit) {
-    itemsIndexed(rows, key = { _, row -> "entry:${row.id}" }) { index, row ->
+    uniqueItemsIndexed(rows, key = { _, row -> "entry:${row.id}" }) { index, row ->
         FutaberTableEntryRow(row.label, editing, last = index == rows.lastIndex) { onRemove(row) }
     }
 }
@@ -392,13 +394,12 @@ internal fun ColumnScope.FutaberNewThreadNotifyPage(
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val sections = remember(preferences, boards) { futaberWatchSections(watchRulesToShow(preferences), boards) }
     val repository = remember(store) { ClassicWatcherRepository(store) }
-    // Each edit is applied to the rules stored at that moment, one after the other in the order they were made: two
-    // quick edits used to both read the rules before either was written, and the first was lost.
-    val editLock = remember(store) { kotlinx.coroutines.sync.Mutex() }
+    // Each edit is applied to the rules stored at that moment, one after the other in the order they were made (the
+    // settings' queue): two quick edits used to both read the rules before either was written, and the first was lost.
     val edit: (suspend (List<com.valoser.futacha.shared.classic.ClassicWatchRule>) -> List<com.valoser.futacha.shared.classic.ClassicWatchRule>) -> Unit = { change ->
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             try {
-                editLock.withLock { repository.editRules(change) }
+                futaberPreferenceWrites.inTurn { repository.editRules(change) }
             }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Throwable) { onNotice(error.message ?: FUTABER_STORE_FAILURE_NOTICE) }
@@ -409,7 +410,7 @@ internal fun ColumnScope.FutaberNewThreadNotifyPage(
             item(key = "head:$sectionIndex:${section.boardKey}") {
                 Column { FutaberTableHeading(section.title); FutaberTableGroupEdge() }
             }
-            itemsIndexed(section.words, key = { _, word -> futaberWatchWordRowKey(sectionIndex, section.boardKey, word.index) }) { _, word ->
+            uniqueItemsIndexed(section.words, key = { _, word -> futaberWatchWordRowKey(sectionIndex, section.boardKey, word.index) }) { _, word ->
                 FutaberTableEntryRow(if (word.enabled) word.word else "${word.word}（オフ）", editing, last = false, dim = !word.enabled) {
                     edit { latest ->
                         val at = latest.indexOfFirst { it.boardKey == section.boardKey && it.word == word.word }

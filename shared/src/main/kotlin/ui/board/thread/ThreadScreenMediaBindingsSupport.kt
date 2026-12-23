@@ -17,6 +17,7 @@ internal fun buildThreadScreenMediaBindings(
     setPreviewState: (ThreadMediaPreviewState) -> Unit,
     currentEntries: () -> List<MediaPreviewEntry>,
     ensureMediaPreviewCollection: suspend () -> MediaPreviewCollection,
+    tell: (String) -> Unit,
 ): ThreadScreenMediaBindings {
     return ThreadScreenMediaBindings(
         normalizePreviewState = {
@@ -47,6 +48,7 @@ internal fun buildThreadScreenMediaBindings(
                         "Failed to open media preview for $url",
                         error
                     )
+                    tell("画像・動画を開けませんでした")
                 }
             }
         }

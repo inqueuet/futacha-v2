@@ -8,6 +8,7 @@ import com.valoser.futacha.shared.classic.TabUpdate
 import kotlinx.coroutines.CancellationException
 
 /** Retry against the current row, retaining edits and never recreating a tab closed in the meantime. */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun persistFutachaGoneTab(store: ClassicStore, tabKey: String): Result<TabUpdate> = try {
     Result.success(store.updateTabIfPresent(tabKey) { it.copy(isDead = true) })
 } catch (cancelled: CancellationException) {

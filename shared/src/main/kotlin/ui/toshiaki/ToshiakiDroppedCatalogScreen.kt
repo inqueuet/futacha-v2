@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.ui.EndsAfter
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
@@ -406,7 +407,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -469,6 +470,7 @@ import kotlin.time.Instant
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import com.valoser.futacha.shared.util.takeCharacters
 
 internal fun formatCompatDroppedLastSeen(epochMillis: Long): String {
     val local = Instant.fromEpochMilliseconds(epochMillis)
@@ -482,16 +484,17 @@ fun ToshiakiDroppedCatalogScreen(
     entries: List<ClassicDroppedCatalogItem>,
     onBack: () -> Unit,
     onOpenThread: (CatalogItem) -> Unit,
-    onDeleteDieEntries: suspend () -> Unit,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onDeleteDieEntries: suspend () -> Unit,
     /** 参考アプリ 18-20 「新しいタブに追加」; null leaves it out. */
-    onAddTab: ((CatalogItem) -> Unit)? = null,
+    onAddTab: ((item: CatalogItem, onAdded: () -> Unit) -> Unit)? = null,
     isTabOpen: (CatalogItem) -> Boolean = { false },
     /** reference app 18-20 「del」 (reason 110); null leaves it out. Asked for first, like the catalog's del. */
-    onSendDel: (suspend (CatalogItem) -> Unit)? = null
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onSendDel: (suspend (CatalogItem) -> Unit)? = null
 ) {
-    val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val palette = LocalCompatibilityPalette.current
     val messageState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
+    val messages = com.valoser.futacha.shared.ui.rememberScreenMessage(messageState) { messageState }
     var message by messageState
     var pendingDel by remember { mutableStateOf<CatalogItem?>(null) }
     var sendingDel by remember { mutableStateOf(false) }
@@ -505,20 +508,18 @@ fun ToshiakiDroppedCatalogScreen(
                     enabled = !sendingDel && send != null,
                     modifier = Modifier.testTag("compat-dropped-del-confirm"),
                     onClick = {
-                        val action = send ?: return@TextButton
+                        if (send == null) return@TextButton
                         sendingDel = true
-                        scope.launch {
+                        // Closes however it ended: the words of a failure are told by the screen, behind this window.
+                        lastingWork.asScope.launchAlwaysCleaning(cleanUp = { sendingDel = false; pendingDel = null }) {
                             try {
-                                action(item)
-                                message = "送信しました"
-                                pendingDel = null
+                                onSendDel(item)
+                                messages.tell("送信しました")
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (failure: Throwable) {
                                 Logger.e("CompatibilityCatalog", "Failed to send del for a dropped thread", failure)
-                                message = failure.toCompatUserMessage("delを送信できませんでした")
-                            } finally {
-                                sendingDel = false
+                                messages.tell(failure.toCompatUserMessage("delを送信できませんでした"))
                             }
                         }
                     }
@@ -668,11 +669,10 @@ fun ToshiakiDroppedCatalogScreen(
                                         modifier = Modifier.testTag("compat-dropped-add-tab"),
                                         onClick = {
                                             menuOpen = false
-                                            message = if (isTabOpen(entry.item)) {
-                                                "既に追加されています"
+                                            if (isTabOpen(entry.item)) {
+                                                message = "既に追加されています"
                                             } else {
-                                                onAddTab(entry.item)
-                                                "${toshiakiTakeCharacters(entry.item.title, 4)} をタブに追加しました"
+                                                onAddTab(entry.item) { message = "${takeCharacters(entry.item.title, 4)} をタブに追加しました" }
                                             }
                                         }
                                     )
@@ -695,15 +695,15 @@ fun ToshiakiDroppedCatalogScreen(
                                     colors = toshiakiMenuItemColors(),
                                     onClick = {
                                         menuOpen = false
-                                        scope.launch {
+                                        lastingWork.launch {
                                             try {
                                                 onDeleteDieEntries()
-                                                message = "落ちスレを削除しました"
+                                                messages.tell("落ちスレを削除しました")
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
                                             } catch (failure: Throwable) {
                                                 Logger.e("CompatibilityCatalog", "Failed to delete dropped entries", failure)
-                                                message = failure.toCompatUserMessage("落ちスレを削除できませんでした")
+                                                messages.tell(failure.toCompatUserMessage("落ちスレを削除できませんでした"))
                                             }
                                         }
                                     }

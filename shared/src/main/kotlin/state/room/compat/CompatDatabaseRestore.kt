@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.state.room.compat
 import com.valoser.futacha.shared.util.moveStoredFileOrThrow
 import android.database.sqlite.SQLiteDatabase
 import com.valoser.futacha.shared.state.room.MigrationNumberFile
+import com.valoser.futacha.shared.util.LocalNewFile
 import com.valoser.futacha.shared.util.Logger
 import java.io.File
 import java.io.FileOutputStream
@@ -23,11 +24,16 @@ import java.io.FileOutputStream
  * A source's files are kept under `pre-room/<number>/<source>/` at their path relative to the app's data directory
  * (`filesDir`'s parent); a file already at the original place is set aside, not overwritten.
  *
- * Every step leaves something the next attempt can finish: the temporary file is written first (the database is not
- * touched yet), then the sources go back, then the database is set aside, then the temporary file is renamed.
+ * Every step leaves something the next attempt can finish: the copy is written first (the database is not touched yet),
+ * then the sources go back, then the copy gets the name the next open puts in place ([TEMP_SUFFIX]), then the database is
+ * set aside, then the copy is renamed. Named before the sources were back, a restore stopped in between was finished by
+ * the next open without them: an empty history was imported as the whole of it, and the kept files were deleted later.
  */
 object CompatDatabaseRestore {
-    /** The restored copy before its rename; [CompatDatabaseOpener] finishes a restore stopped just before it. */
+    /**
+     * The restored copy, whole and with its sources back in place, before its rename; [CompatDatabaseOpener] finishes a
+     * restore stopped just before it.
+     */
     internal const val TEMP_SUFFIX = ".restoring"
     /**
      * The copy while it is written (external review 2026-12-08). Only a whole, synced copy is renamed to [TEMP_SUFFIX]:
@@ -38,7 +44,7 @@ object CompatDatabaseRestore {
     private const val TAG = "CompatDatabaseRestore"
 
     /** Tests: called at each point; throwing there stops the restore as a killed process would. */
-    enum class Point { COPY_WRITTEN, TEMP_WRITTEN, SOURCES_BACK, CURRENT_SET_ASIDE, PLACED }
+    enum class Point { COPY_WRITTEN, SOURCE_FILE_BACK, SOURCES_BACK, TEMP_WRITTEN, CURRENT_SET_ASIDE, PLACED }
 
     sealed interface Source {
         val file: File
@@ -139,23 +145,30 @@ object CompatDatabaseRestore {
         companions(temp).forEach { it.delete() }
         companions(copying).forEach { it.delete() }
         database.parentFile?.mkdirs()
+        val number = source.creationNumber
+        // Kept as it is when present (design 1-5). Written only when it was lost too, from the restored file's own record,
+        // so the opening finds the two numbers agreeing instead of stopping again. Before anything is made: with no database
+        // and no number the next open takes the app for a new one and makes an empty file.
+        if (numberFile != null && numberFile.read() == null && number != null) numberFile.write(number)
         copyFile(source.file, copying)
         checkpoint(Point.COPY_WRITTEN)
-        moveStoredFileOrThrow(copying, temp) { "could not name the written copy" }
-        checkpoint(Point.TEMP_WRITTEN)
 
-        val number = source.creationNumber
         if (source is Source.PreRoom && number != null) {
-            moveSourcesBack(File(preRoomDirectory, number), dataDirectory, asideDirectory, nowMillis)
+            moveSourcesBack(File(preRoomDirectory, number), dataDirectory, asideDirectory, nowMillis, checkpoint)
         }
         // 12-S3: a backup taken before a source was imported imports it again: its files moved aside since come back.
         if (source is Source.Backup && number != null && source.unmarkedSources.isNotEmpty()) {
-            moveSourcesBack(File(preRoomDirectory, number), dataDirectory, asideDirectory, nowMillis) { it in source.unmarkedSources }
+            moveSourcesBack(File(preRoomDirectory, number), dataDirectory, asideDirectory, nowMillis, checkpoint) { it in source.unmarkedSources }
         }
         checkpoint(Point.SOURCES_BACK)
+        moveStoredFileOrThrow(copying, temp) { "could not name the written copy" }
+        checkpoint(Point.TEMP_WRITTEN)
 
         check(asideDirectory.isDirectory || asideDirectory.mkdirs()) { "could not make $asideDirectory" }
-        val asideName = "${database.name}-before-restore-$nowMillis"
+        // An earlier restore's files of the same time (a clock set back) keep their name: these take a free one.
+        val asideName = LocalNewFile.freePrefix(
+            asideDirectory, "${database.name}-before-restore-$nowMillis", companions(database).map { it.name.removePrefix(database.name) },
+        )
         // The journals first (external review 2026-12-08): stopped after the database itself went, they stayed beside the
         // restored file the next open puts in place, and SQLite would read the old file's -wal / -journal with it.
         (companions(database).drop(1) + database).filter(File::exists).forEach { file ->
@@ -164,13 +177,6 @@ object CompatDatabaseRestore {
         }
         checkpoint(Point.CURRENT_SET_ASIDE)
 
-        // Kept as it is when present (design 1-5). Written only when it was lost too, from the restored file's own
-        // record, so the opening finds the two numbers agreeing instead of stopping again. Before the rename (Phase 14
-        // 3-4): written after it, a stop in between left the restored file without its number, and the next open stopped
-        // as before the restore. Here no database is in place, so a stop now is finished by the next open's
-        // finishInterruptedRestore with the number already agreeing.
-        val restoredNumber = source.creationNumber
-        if (numberFile != null && numberFile.read() == null && restoredNumber != null) numberFile.write(restoredNumber)
         moveStoredFileOrThrow(temp, database) { "could not put the restored file in place" }
         checkpoint(Point.PLACED)
         // P12-15 / R-5: db-aside/ keeps its newest events, this one always.
@@ -187,6 +193,7 @@ object CompatDatabaseRestore {
         dataDirectory: File,
         asideDirectory: File,
         nowMillis: Long,
+        checkpoint: (Point) -> Unit,
         which: (String) -> Boolean = { true },
     ) {
         if (!numberDirectory.isDirectory) return
@@ -200,9 +207,11 @@ object CompatDatabaseRestore {
                         check(asideDirectory.isDirectory || asideDirectory.mkdirs())
                         // Named by the whole relative path: two files of one name in different directories, set aside
                         // in the same millisecond, would otherwise land on one name and the second overwrite the first.
-                        moveStoredFileOrThrow(target, File(asideDirectory, "${asideSafe(relative)}-before-restore-$nowMillis")) { "could not set ${target.name} aside" }
+                        val asideName = LocalNewFile.freePrefix(asideDirectory, "${asideSafe(relative)}-before-restore-$nowMillis", listOf(""))
+                        moveStoredFileOrThrow(target, File(asideDirectory, asideName)) { "could not set ${target.name} aside" }
                     }
                     moveStoredFileOrThrow(kept, target) { "could not move ${kept.name} back" }
+                    checkpoint(Point.SOURCE_FILE_BACK)
                 } else if (kept.isDirectory && kept.listFiles().isNullOrEmpty()) {
                     kept.delete()
                 }

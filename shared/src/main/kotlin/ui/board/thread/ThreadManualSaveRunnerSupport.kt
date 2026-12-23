@@ -61,15 +61,16 @@ internal sealed interface ThreadManualSaveRunResult {
 }
 
 internal data class ThreadManualSaveRunnerCallbacks(
-    val saveThread: suspend (ThreadManualSaveRunnerConfig) -> Result<SavedThread>
+    /** Saves; the second argument runs once the save's record is written (the service's whenWritten). */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val saveThread: suspend (ThreadManualSaveRunnerConfig, suspend (SavedThread) -> Unit) -> Result<SavedThread>
 )
 
 internal fun buildThreadManualSaveRunnerCallbacks(
     saveService: ThreadSaveService
 ): ThreadManualSaveRunnerCallbacks {
     return ThreadManualSaveRunnerCallbacks(
-        saveThread = { config ->
-            saveService.saveThread(
+        saveThread = { config, whenWritten ->
+            com.valoser.futacha.shared.util.resultCatching { saveService.saveThread(
                 threadId = config.threadId,
                 boardId = config.boardId,
                 boardName = config.boardName,
@@ -82,20 +83,25 @@ internal fun buildThreadManualSaveRunnerCallbacks(
                 baseSaveLocation = config.baseSaveLocation,
                 baseDirectory = config.baseDirectory,
                 writeMetadata = true,
-                storageOptions = buildManualThreadSaveStorageOptions(config.boardId, config.threadId)
-            )
+                storageOptions = buildManualThreadSaveStorageOptions(
+                    saveService.fileSystem, config.boardId, config.threadId, config.baseSaveLocation, config.baseDirectory
+                ),
+                whenWritten = whenWritten
+            ) }
         }
     )
 }
 
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun performThreadManualSave(
     config: ThreadManualSaveRunnerConfig,
-    callbacks: ThreadManualSaveRunnerCallbacks
+    callbacks: ThreadManualSaveRunnerCallbacks,
+    whenWritten: suspend (SavedThread) -> Unit
 ): ThreadManualSaveRunResult {
     CrashReporter.log("thread_save_started source=manual board_kind=${analyticsBoardKind(config.boardUrl)}")
     return try {
         run {
-            callbacks.saveThread(config)
+            callbacks.saveThread(config, whenWritten)
         }
             .fold(
                 onSuccess = {

@@ -46,7 +46,7 @@ class HelpSearchSupportTest {
         assertTrue(searchHelp(sections, "スレ要約").any { "端末内AIのみ" in it.body })
         assertTrue(searchHelp(sections, "OpenAI").any { "外部サービスへ送信" in it.body })
         assertTrue(searchHelp(sections, "APIキー").any { "登録だけでは判定は始まりません" in it.body })
-        assertTrue(searchHelp(sections, "閾値").any { "0.70" in it.body && "確率ではありません" in it.body })
+        assertTrue(searchHelp(sections, "閾値").any { "初期値は70" in it.body && "確率ではありません" in it.body })
         assertTrue(searchHelp(sections, "NG表示切替").any { "手動NGとAI非表示の両方" in it.body })
         assertTrue(searchHelp(sections, "判定候補").any { "手動NGへ登録しない" in it.body })
         assertTrue(searchHelp(sections, "端末内AIの対応状況").any { "荒らし判定に失敗した場合" in it.body })
@@ -133,7 +133,7 @@ class HelpSearchSupportTest {
         assertTrue(html.contains("<input checked type=\"checkbox\" id=\"drawing\" class=\"on-off\" />"))
         assertTrue(html.contains("<label for=\"drawing\" class=\"index\">手書き</label>"))
         assertTrue(html.contains("キャンバスを最初の状態に戻します"))
-        assertTrue(html.contains("二種類のブラシを保存して利用できます"))
+        assertTrue(html.contains("二種類のブラシを切り替えて使えます"))
         // The document's styles (in the mode's accent) and its images stay, inside the same body / menu container.
         assertTrue(html.contains("<style"))
         assertTrue(html.contains("#ad1457"))

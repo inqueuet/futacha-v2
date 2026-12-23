@@ -13,6 +13,11 @@ import com.valoser.futacha.shared.ai.FutachaAiCommand
 internal class ToshiakiAppNavigationState(
     drawerPreviewOffsetPxInitial: Float,
 ) {
+    /**
+     * The workspace's moves (ScreenMoves): a change of the host or the active tab is one (dispatchToshiakiEvent), and a
+     * thread or a host opened after a wait (a store write, a file read) moves only while no later move was made.
+     */
+    val moves = com.valoser.futacha.shared.ui.ScreenMoves()
     val catalogExplicitOpenState = mutableStateOf(false)
     var catalogExplicitOpen by catalogExplicitOpenState
     val toolbarRefreshTokenState = mutableLongStateOf(0L)
@@ -51,7 +56,7 @@ internal class ToshiakiAppDialogState {
     var deepLinkError by deepLinkErrorState
     val aimogeCalendarOpenState = mutableStateOf(false)
     var aimogeCalendarOpen by aimogeCalendarOpenState
-    val pendingPlatformAiConfirmationState = mutableStateOf<FutachaAiCommand?>(null)
+    val pendingPlatformAiConfirmationState = mutableStateOf<com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest?>(null)
     var pendingPlatformAiConfirmation by pendingPlatformAiConfirmationState
     val platformAiFeedbackState = mutableStateOf<String?>(null)
     var platformAiFeedback by platformAiFeedbackState

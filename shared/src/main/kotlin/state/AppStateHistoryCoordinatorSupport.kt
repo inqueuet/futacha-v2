@@ -20,7 +20,8 @@ internal class AppStateHistoryCoordinator(
     private val json: Json,
     private val tag: String,
     private val rethrowIfCancellation: (Throwable) -> Unit,
-    private val maxEntries: Int = historyFileStore?.maxEntries ?: APP_STATE_HISTORY_MAX_ENTRIES,
+    /** The most rows the history holds; also the room an import has. */
+    val maxEntries: Int = historyFileStore?.maxEntries ?: APP_STATE_HISTORY_MAX_ENTRIES,
     /**
      * Receives entries the size limit dropped, after the history without them was
      * written. It must not block: storage cleanup runs elsewhere.
@@ -39,7 +40,7 @@ internal class AppStateHistoryCoordinator(
                     storage.historyJson.first()
                 }
             } else {
-                storage.historyJson.first()?.let { decodeAppStateHistory(it, json, tag) }.orEmpty()
+                storage.historyJson.first()?.let { kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { decodeAppStateHistory(it, json, tag) } }.orEmpty()
             }
             committed = read
             HistoryRead.Read(read)

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.network.RowsOfBoard
 import com.valoser.futacha.shared.util.SavedTextFiles
 import com.valoser.futacha.shared.model.CatalogMode
 import androidx.compose.animation.core.animateFloatAsState
@@ -91,7 +92,10 @@ internal fun FutaberMainLayout(
     drawerGestureEnabled: Boolean,
     drawerOpenRef: StateRef<Boolean>,
     editBoards: ((List<BoardSummary>) -> List<BoardSummary>) -> Unit,
+    reorderBoards: (List<String>, () -> Unit) -> Unit,
     editDrafts: ((List<FutaberDraft>) -> List<FutaberDraft>) -> Unit,
+    /** Clears the draft of a post that went, and ends its send's record once that is stored. */
+    clearSentDraft: (FutaberPostTarget, com.valoser.futacha.shared.ui.picker.SentText) -> Unit,
     editFavorites: ((List<FutaberFavorite>) -> List<FutaberFavorite>) -> Unit,
     editFavoritesThen: ((List<FutaberFavorite>) -> List<FutaberFavorite>, () -> Unit) -> Unit,
     editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
@@ -101,6 +105,7 @@ internal fun FutaberMainLayout(
     history: List<ThreadHistoryEntry>,
     historyController: FutaberHistoryController,
     launchStore: (String, suspend () -> Unit) -> Unit,
+    changeDeleteKey: (String) -> Unit,
     manageHistoryRowsMemo: OffMainMemo<List<Any?>, List<ThreadHistoryEntry>?>,
     managePanelOpenRef: StateRef<Boolean>,
     mediaServices: FutaberMediaServices?,
@@ -114,7 +119,7 @@ internal fun FutaberMainLayout(
     notify: (String) -> Unit,
     appSaved: FutaberAppSavedState,
     onArchiveReportEnqueued: ((Int) -> Unit)?,
-    onRefreshHistory: (suspend () -> Unit)?,
+    onRefreshHistory: (suspend () -> FutaberHistoryRefresh)?,
     openBoardCatalog: (BoardSummary) -> Unit,
     openInBrowser: (String) -> Unit,
     openPost: (FutaberPostTarget, String) -> Unit,
@@ -139,7 +144,8 @@ internal fun FutaberMainLayout(
     registerNgThread: (CatalogItem) -> Unit,
     repository: BoardRepository,
     restoreTab: () -> Unit,
-    saveDraftNow: (FutaberPostTarget, String, String) -> Unit,
+    /** Leaves the write screen once its text is kept, then runs the given step (FutaberApp's leaveWriteScreen). */
+    leaveWriteScreen: (then: () -> Unit) -> Unit,
     saveTabs: ((List<FutaberTabKey>) -> List<FutaberTabKey>) -> Unit,
     savedFileSystem: FileSystem?,
     savedRepository: SavedThreadRepository?,
@@ -227,40 +233,44 @@ internal fun FutaberMainLayout(
                 selectedBoardId = board?.id,
                 modifier = Modifier.width(drawerWidth).fillMaxHeight(),
                 onSelect = { selected ->
-                    mixId = null
-                    // A write screen left open would stay on top of another board's catalog.
-                    postTarget?.let { saveDraftNow(it, postSubject, postComment) }
-                    postTarget = null
-                    quoteMode = false
-                    tabSheet = null
-                    selectedBoardId = selected.id
-                    openThread = null
-                    offlineView = null
-                    drawerOpen = false
-                    writePreference(FutaberPreferenceKeys.LAST_BOARD_ID, selected.id)
+                    // A write screen left open would stay on top of another board's catalog: it is left first, once
+                    // its text is kept (a draft that cannot be kept leaves it open and the board as it was).
+                    leaveWriteScreen {
+                        mixId = null
+                        quoteMode = false
+                        tabSheet = null
+                        selectedBoardId = selected.id
+                        openThread = null
+                        offlineView = null
+                        drawerOpen = false
+                        writePreference(FutaberPreferenceKeys.LAST_BOARD_ID, selected.id)
+                    }
                 },
                 onAddBoard = { name, url -> editBoards { futaberAddBoard(it, name, url) } },
                 onDeleteBoard = { target ->
+                    // Its favourites go once the stored list is without it (the prune in FutaberApp): taken off here too,
+                    // they went also when the board itself could not be deleted.
                     editBoards { futaberDeleteBoard(it, target.id) }
-                    if (favorites.any { it.boardId == target.id }) editFavorites { futaberFavoritesWithoutBoard(it, target.id) }
                 },
                 onMoveBoard = { target, up -> editBoards { futaberMoveBoard(it, target.id, up) } },
                 onRenameBoard = { target, name -> editBoards { futaberRenameBoard(it, target.id, name) } },
                 onBulkAdd = bulkAddBoards,
                 onTogglePin = if (displaySettings.boardPin) { target -> editBoards { futaberTogglePin(it, target.id) } } else null,
                 overlay = screenOverlay,
-                onReorderBoards = { ids -> editBoards { futaberReorderBoards(it, ids) } },
+                onReorderBoards = reorderBoards,
                 onOpenAimogeCalendar = if (com.valoser.futacha.shared.ui.aimoge.aimogeEventCalendarAvailable(boards.map { it.url })) {
                     { drawerOpen = false; aimogeCalendarOpen = true }
                 } else null,
                 onOpenMix = if (com.valoser.futacha.shared.site.MixAvailability.enabled && mediaServices != null && com.valoser.futacha.shared.ui.board.mix.mixOfferable(boards.map { it.url }, preferences[com.valoser.futacha.shared.mix.MIX_DEFINITIONS_KEY])) {
                     {
                         drawerOpen = false
+                        // The mix is made in the store whatever comes next; it is shown only while no later move was made.
+                        val move = appSaved.moves.ask()
                         launchStore("open mix") {
                             val id = com.valoser.futacha.shared.ui.board.mix.firstMixIdOrCreate(
                                 mediaServices.store, boards.map { it.url }, kotlin.time.Clock.System.now().toEpochMilliseconds(), confirmMixMembers
                             ).idOrReport(notify)
-                            if (id != null) {
+                            if (id != null) appSaved.moves.showIfLatest(move) {
                                 catalogOpener.reset()
                                 openThread = null
                                 offlineView = null
@@ -350,8 +360,8 @@ internal fun FutaberMainLayout(
                         ngWords = ngWords,
                         ngHeaders = ngHeaders,
                         ngRules = ngRules,
-                        onChangeNgWords = { edit -> launchStore("save NG words") { stateStore.updateNgWords(edit) } },
-                        onChangeNgHeaders = { edit -> launchStore("save NG headers") { stateStore.updateNgHeaders(edit) } },
+                        onChangeNgWords = { edit -> launchStore("save NG words") { stateStore.updateNgWords(edit).orThrow() } },
+                        onChangeNgHeaders = { edit -> launchStore("save NG headers") { stateStore.updateNgHeaders(edit).orThrow() } },
                         // A saved copy is not a visit: nothing is written to the history or the reading position.
                         onPageLoaded = {},
                         onScrollSettled = { _, _, _, _ -> },
@@ -370,7 +380,7 @@ internal fun FutaberMainLayout(
                 )
                 thread != null -> FutaberThreadScreen(
                     initialKnownPostCount = thread.seenCount.takeIf { it > 0 },
-                    initialKnownLastPostId = thread.seenLastPostId ?: history.firstOrNull { it.boardId == board.id && it.threadId == thread.threadId }
+                    initialKnownLastPostId = thread.seenLastPostId ?: findFutaberHistoryEntry(history, board, thread.threadId)
                         ?.lastViewedSnapshot?.takeIf { it.postCount == thread.seenCount }?.lastPostId,
                     board = board,
                     ref = thread,
@@ -412,8 +422,8 @@ internal fun FutaberMainLayout(
                     ngWords = ngWords,
                     ngHeaders = ngHeaders,
                     ngRules = ngRules,
-                    onChangeNgWords = { edit -> launchStore("save NG words") { stateStore.updateNgWords(edit) } },
-                    onChangeNgHeaders = { edit -> launchStore("save NG headers") { stateStore.updateNgHeaders(edit) } },
+                    onChangeNgWords = { edit -> launchStore("save NG words") { stateStore.updateNgWords(edit).orThrow() } },
+                    onChangeNgHeaders = { edit -> launchStore("save NG headers") { stateStore.updateNgHeaders(edit).orThrow() } },
                     onPageLoaded = { posts ->
                         viewedLastPostIds.clear()
                         posts.lastOrNull()?.id?.let { viewedLastPostIds[openKey] = posts.size to it }
@@ -491,7 +501,7 @@ internal fun FutaberMainLayout(
                     // V12: the rows of the threads in the shared history are grey.
                     readThreadIds = remember(history, board.id, board.url) { futaberReadThreadIds(history, board) },
                     viewedFirstEnabled = preferences[com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.url)] == "ON",
-                    lastViewedThreadId = history.filter { it.boardId == board.id }.maxByOrNull { it.lastVisitedEpochMillis }?.threadId,
+                    lastViewedThreadId = history.filter(RowsOfBoard(board)::has).maxByOrNull { it.lastVisitedEpochMillis }?.threadId,
                     onViewedFirstChange = { writePreference(com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.url), if (it) "ON" else "OFF") },
                     board = board,
                     repository = if (board.isMockBoard()) mockRepository else repository,
@@ -515,7 +525,7 @@ internal fun FutaberMainLayout(
                     swipeEnabled = drawerGestureEnabled,
                     // As in the original, a swipe to the left goes back into the thread last read on this board.
                     onSwipeForward = {
-                        history.filter { it.boardId == board.id }.maxByOrNull { it.lastVisitedEpochMillis }
+                        history.filter(RowsOfBoard(board)::has).maxByOrNull { it.lastVisitedEpochMillis }
                             ?.let { entry -> futaberRefForHistory(entry, boards) }
                             ?.let { ref -> openRef(board, ref) }
                     },
@@ -537,7 +547,7 @@ internal fun FutaberMainLayout(
                     // M05: the original's items (履歴から削除 only for a thread in the history), then this app's own
                     // and the extension (futaberCatalogSheetExtras, for F-B2).
                     longPressActions = { item ->
-                        val inHistory = history.firstOrNull { it.boardId == board.id && it.threadId == item.id }
+                        val inHistory = findFutaberHistoryEntry(history, board, item.id)
                         futaberCatalogSheetActions(
                             inHistory = inHistory != null,
                             ngThreadEnabled = mediaServices != null && futaberNgScopeKey(board) != null,
@@ -664,7 +674,15 @@ internal fun FutaberMainLayout(
                         onClose = { managePanelOpen = false },
                         onAddBoardAndOpen = addBoardAndOpen,
                         onReopenSaved = if (displaySettings.extSavedDetail) { saved ->
-                            futaberBoardForSaved(saved, boards)?.let { target -> openRef(target, futaberRefForSaved(saved, target)) }
+                            val repo = savedRepository
+                            if (repo != null) appSaved.moves.open(
+                                scope,
+                                load = {
+                                    val metadata = repo.loadThreadMetadata(saved.threadId, saved.boardId).getOrThrow()
+                                    futaberBoardOfSave(saved, metadata.boardUrl, boards) ?: throw FutaberSaveBoardUnregisteredException()
+                                },
+                                failed = { error -> appSaved.savedNoticeState.value = futaberSavedOpenFailure(error) },
+                            ) { target -> openRef(target, futaberRefForSaved(saved, target)) }
                         } else null,
                         otherModeTabs = if (displaySettings.extOtherFavorites) mediaServices?.store?.tabs else null,
                         onOpenOtherFavorite = { target, ref -> openRef(target, ref) },
@@ -726,6 +744,8 @@ internal fun FutaberMainLayout(
                     val targetBoard = boards.firstOrNull { it.id == target.boardId }
                     // A board that is gone drops the write screen (the effect above); nothing is drawn meanwhile.
                     if (targetBoard != null) {
+                        // The app ended while this screen's post was being sent: it may be up already.
+                        com.valoser.futacha.shared.ui.picker.PostSendLeftoverNotice(mediaServices?.store, futaberPostSendKey(target))
                         FutaberPostScreen(
                             target = target,
                             // V37: the board's address without its page, as the catalog's heading.
@@ -755,7 +775,7 @@ internal fun FutaberMainLayout(
                                 writePreference(FutaberPreferenceKeys.POST_EMAIL, email)
                                 writePreference(FutaberPreferenceKeys.POST_CONFIRM, if (confirm) "ON" else "OFF")
                             },
-                            onDeleteKeyChange = { key -> launchStore("save the delete key") { stateStore.setLastUsedDeleteKey(key) } },
+                            onDeleteKeyChange = changeDeleteKey,
                             onSend = { input -> sendPost(target, input) },
                             tools = FutaberPostTools(
                                 enabled = displaySettings.extPostTools,
@@ -772,11 +792,13 @@ internal fun FutaberMainLayout(
                             onSent = { posted ->
                                 // What was typed names a new thread until the thread itself is read.
                                 val sentSubject = postSubject
+                                // The form took no letters during the send, so nothing stored by now is newer than it.
+                                val sent = com.valoser.futacha.shared.ui.picker.SentText(postSubject, postComment, Clock.System.now().toEpochMilliseconds())
                                 SavedTextFiles.forget(postSubject, postComment) // sent: long texts kept apart for the saved state go
                                 postSubject = ""
                                 postComment = ""
                                 postAttachment.clear()
-                                editDrafts { futaberDiscardDraft(it, target, boards) }
+                                clearSentDraft(target, sent)
                                 futaberWithdrawSharedDraft(mediaServices?.store, target, boards)
                                 postTarget = null
                                 when (target) {
@@ -791,10 +813,8 @@ internal fun FutaberMainLayout(
                                     }
                                 }
                             },
-                            onClose = {
-                                saveDraftNow(target, postSubject, postComment)
-                                postTarget = null
-                            }
+                            // Closed once its text is kept; a draft that cannot be kept leaves it open, told.
+                            onClose = { leaveWriteScreen {} }
                         )
                     }
                 }

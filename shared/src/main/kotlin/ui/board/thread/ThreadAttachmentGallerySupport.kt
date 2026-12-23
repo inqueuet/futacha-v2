@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import coil3.Bitmap
 import coil3.PlatformContext
 import coil3.request.ImageRequest
+import com.valoser.futacha.shared.ui.image.drawnCropped
 import coil3.request.crossfade
 import coil3.request.transformations
 import coil3.size.Size
@@ -28,6 +29,8 @@ internal data class AttachmentGalleryBadge(
     val icon: androidx.compose.ui.graphics.vector.ImageVector
 )
 
+/** Walks every post's HTML (see [postsForEachAttachment]): off the main thread only. */
+@com.valoser.futacha.shared.util.OffMainOnly
 internal fun buildThreadAttachmentGalleryItems(posts: List<Post>): List<ThreadAttachmentGalleryItem> {
     return posts.flatMap(::postsForEachAttachment).mapNotNull(::buildThreadAttachmentGalleryItem)
 }
@@ -36,6 +39,7 @@ internal fun buildThreadAttachmentGalleryItems(posts: List<Post>): List<ThreadAt
  * The post itself, then one copy per 2nd/3rd あいもげ file whose image is that file, so a tap opens that file.
  * A Futaba post has no [Post.attachments] and stays a single item.
  */
+@com.valoser.futacha.shared.util.OffMainOnly // reads the post's HTML (text, inline links, media URLs); a thread of 1,000+ posts janked
 internal fun postsForEachAttachment(post: Post): List<Post> {
     val extras = com.valoser.futacha.shared.service.threadSaveExtraAttachments(post)
     val inline = threadInlineApuCopies(post, extras.map { it.url })
@@ -55,13 +59,14 @@ internal fun postsForEachAttachment(post: Post): List<Post> {
 internal fun buildThreadAttachmentPreviewRequest(
     platformContext: PlatformContext,
     previewUrl: String?,
-    previewSizePx: Int
+    previewSizePx: Int,
+    crop: Boolean
 ): ImageRequest? {
     val mediaInfo = parseMediaUrlInfo(previewUrl) ?: return null
     return ImageRequest.Builder(platformContext)
         .data(previewUrl)
         .crossfade(false)
-        .size(previewSizePx, previewSizePx)
+        .size(previewSizePx, previewSizePx).drawnCropped(crop)
         .apply {
             if (mediaInfo.isGif) {
                 transformations(StaticGifThumbnailTransformation)

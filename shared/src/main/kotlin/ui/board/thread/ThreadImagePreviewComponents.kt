@@ -118,7 +118,7 @@ internal fun ImagePreviewPage(
             ImageRequest.Builder(platformContext)
                 .data(thumbnailUrl)
                 .crossfade(false)
-                .size(requestSize.width, requestSize.height)
+                .size(requestSize.width, requestSize.height).scale(coil3.size.Scale.FIT)
                 .build()
         }
     }

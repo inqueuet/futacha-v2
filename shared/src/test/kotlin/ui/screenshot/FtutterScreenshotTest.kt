@@ -42,7 +42,7 @@ class FtutterScreenshotTest {
             appState.setHistory(emptyList())
         }
         val loader = ScreenFixtures.imageLoader()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             // A fixed delete key: without one the app makes a random key at its first start (shown in the network settings).
             var preferences by androidx.compose.runtime.remember { mutableStateOf(mapOf("compat.ftutter.deleteKey" to "shot0001") + extra) }
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
@@ -65,8 +65,9 @@ class FtutterScreenshotTest {
                         onArchiveReportEnqueued = null,
                         onArchiveReportEnabledChanged = {},
                         onRefreshHistory = {},
-                        savePreference = { key, value -> preferences = preferences + (key to value) },
-                        editPreference = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value) } },
+                        savePreference = { key, value, onAnswer -> preferences = preferences + (key to value); onAnswer(com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written) },
+                        editPreference = { key, edit, onAnswer -> onAnswer(edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged) },
+                        editPreferenceNow = { key, edit -> edit(preferences[key])?.let { preferences = preferences + (key to it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged },
                     ),
                     parts = FtutterAppParts(
                         repository = if (images) ScreenFixtures.repositoryWithImages else ScreenFixtures.repository,
@@ -78,7 +79,7 @@ class FtutterScreenshotTest {
                     ),
                 )
             }
-        }
+        }}
         waitForTag("ftutter-board-row")
     }
 

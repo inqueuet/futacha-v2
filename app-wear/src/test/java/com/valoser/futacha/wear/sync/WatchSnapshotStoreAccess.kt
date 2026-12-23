@@ -27,6 +27,8 @@ internal object WatchSnapshotStoreAccess {
     fun restore(held: Held) {
         // The order of the read-aloud updates is read again from its file, as by a new process.
         field("readAloudOrdering").set(WatchSnapshotStore, null)
+        // The cutoff of the phone's lock likewise (it is kept on disk).
+        WatchTitlesHiddenUpTo.forgetForTest()
         shown.value = held.shown
         field("newReplyBaselines").set(WatchSnapshotStore, held.baselines)
         unwritten.clear()

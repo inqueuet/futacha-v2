@@ -67,14 +67,33 @@ internal suspend fun trackVideoRegion(
         val step = checkNotNull(sample) { "追尾フレームが欠落しました" }
         val time = times[request.firstIndex + i]
         builder.add(time, step.bounds, step.uncertain)
-        if (step.uncertain) issues.add(time, info.frames.endAfter(time), "追尾が不確かです。枠を修正して再追尾してください")
+        if (step.uncertain) issues.add(time, info.frames.endAfter(time), TRACKING_UNSURE_REASON)
     }
     if (old != null) for (i in 0 until old.size) {
         if (old.timeAt(i) >= end) builder.add(old.timeAt(i), old.boundsAtIndex(i), old.uncertainAt(i))
     }
-    document.update(regionId) { it.copy(trajectory = builder.build()) }
-        .copy(review = mergeVideoReview(document.review, start, end, count, "手動指定範囲の追尾", issues.items))
+    val tracked = document.update(regionId) { it.copy(trajectory = builder.build()) }.withoutPassedTrackingIssues(info.frames)
+    tracked.copy(review = mergeVideoReview(tracked.review, start, end, count, "手動指定範囲の追尾", issues.items))
         .also { currentCoroutineContext().ensureActive(); source.checkActive() }
+}
+
+private const val TRACKING_UNSURE_REASON = "追尾が不確かです。枠を修正して再追尾してください"
+
+/**
+ * The tracking hints only where a frame of a region is still uncertain: a stretch tracked again and now sure, or one of
+ * a region taken away, kept its hint and could not be told from what is left to correct. Other hints stay.
+ */
+internal fun MosaicDocument.withoutPassedTrackingIssues(frames: VideoFrameIndex): MosaicDocument {
+    val shown = review?.takeIf { it.issues.any { issue -> issue.reason == TRACKING_UNSURE_REASON } } ?: return this
+    val unsure = regions.flatMap { region ->
+        val path = region.trajectory ?: return@flatMap emptyList()
+        (0 until path.size).filter { path.uncertainAt(it) && region.activeAt(path.timeAt(it)) }.map(path::timeAt)
+    }.sorted()
+    val (tracking, others) = shown.issues.partition { it.reason == TRACKING_UNSURE_REASON }
+    val collector = VideoAnalysisIssues()
+    unsure.filter { time -> tracking.any { time >= it.timeUs && time < it.endUs } }
+        .forEach { collector.add(it, frames.endAfter(it), TRACKING_UNSURE_REASON) }
+    return copy(review = shown.copy(issues = (others + collector.items).sortedBy { it.timeUs }))
 }
 
 /** Bounded navigation hints. Approval always covers the entire analysed interval. */

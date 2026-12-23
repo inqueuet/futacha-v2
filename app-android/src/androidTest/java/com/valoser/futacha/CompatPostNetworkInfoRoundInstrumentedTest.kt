@@ -1,7 +1,6 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
-
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -111,8 +110,7 @@ class CompatPostNetworkInfoRoundInstrumentedTest {
         responseReady.complete(Unit)
         rule.waitUntil(5_000) { responseSent.isCompleted }
         // The answer still has to be read and handled on the screen's thread.
-        Thread.sleep(500)
-        rule.waitForIdle()
+        rule.letTimePass(500)
     }
 
     private fun currentText(): String = rule.onNodeWithTag("compat-post-comment-field")

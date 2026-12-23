@@ -52,6 +52,12 @@ sealed interface DraftMirrorStep {
     /** Remove the row: it is the mode's own and the mode's draft is gone (sent or thrown away). */
     data object Remove : DraftMirrorStep { override val record: DraftMirrorRecord? = null }
 
+    /**
+     * Take the mode's subject and body off its own row and leave [row] to the other modes: it holds a picture the mode took
+     * over with the row and never showed. Before, sending or throwing away the text removed the picture with it.
+     */
+    data class Release(val row: ClassicReplyDraft) : DraftMirrorStep { override val record: DraftMirrorRecord? = null }
+
     /** Touch no row; keep [record] (null removes it). */
     data class Keep(override val record: DraftMirrorRecord?) : DraftMirrorStep
 }
@@ -70,7 +76,12 @@ fun classicDraftMirrorStep(
     if (!tabExists) return DraftMirrorStep.Keep(null)
     val own = record != null && current != null && current.mirrorFingerprint() == record.rowFingerprint
     if (local == null || local.subject.isBlank() && local.comment.isBlank()) {
-        return if (own) DraftMirrorStep.Remove else DraftMirrorStep.Keep(null)
+        return when {
+            !own -> DraftMirrorStep.Keep(null)
+            // The mode never writes a picture into a shared row, so one that is there is another mode's.
+            current!!.attachmentUri != null -> DraftMirrorStep.Release(current.copy(subject = "", comment = ""))
+            else -> DraftMirrorStep.Remove
+        }
     }
     fun write(row: ClassicReplyDraft) = DraftMirrorStep.Write(row, DraftMirrorRecord(row.mirrorFingerprint(), local.updatedAtEpochMillis))
     val fresh = ClassicReplyDraft(tabKey = tabKey, subject = local.subject, comment = local.comment, updatedAtEpochMillis = local.updatedAtEpochMillis)

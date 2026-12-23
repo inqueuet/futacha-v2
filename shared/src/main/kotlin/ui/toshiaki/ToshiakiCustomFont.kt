@@ -75,8 +75,14 @@ internal fun customFontFileFor(name: String): String? {
  * Before, a font replaced by one of the same extension went to the same path before its name was saved, and the put-back
  * was kept only in memory: a kill between the two drew the new font under the old name.
  */
-internal suspend fun setCompatCustomFont(store: com.valoser.futacha.shared.classic.ClassicStore, fileSystem: FileSystem, name: String, bytes: ByteArray) {
+@com.valoser.futacha.shared.util.OutlivesTheScreen
+internal suspend fun setCompatCustomFont(
+    store: com.valoser.futacha.shared.classic.ClassicStore, fileSystem: FileSystem, name: String, bytes: ByteArray,
+    readable: (ByteArray) -> Boolean = ::isReadableFont,
+) {
     val target = requireNotNull(customFontFileFor(name)) { "フォントファイルではありません" }
+    // Before anything is written: a damaged file took the place of the font in use, and was told as set.
+    require(withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { readable(bytes) }) { "フォントファイルを読めませんでした（壊れているか、フォントではありません）" }
     fileSystem.createDirectory(TOSHIAKI_CUSTOM_FONT_DIRECTORY).getOrThrow()
     try {
         if (store.loadPreference(COMPAT_CUSTOM_FONT_PREFERENCE_KEY) == name && fileSystem.exists(target)) {
@@ -102,6 +108,7 @@ internal suspend fun setCompatCustomFont(store: com.valoser.futacha.shared.class
  * saved first, the commit point, and only then are the files removed. Before, the files went first, and a failed save
  * of the name left it pointing at a font that was gone.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun resetCompatCustomFont(store: com.valoser.futacha.shared.classic.ClassicStore, fileSystem: FileSystem?) {
     try {
         store.savePreference(COMPAT_CUSTOM_FONT_PREFERENCE_KEY, COMPAT_CUSTOM_FONT_NONE)
@@ -109,6 +116,27 @@ internal suspend fun resetCompatCustomFont(store: com.valoser.futacha.shared.cla
     } finally {
         ToshiakiCustomFontRevision.bump()
     }
+}
+
+/**
+ * Whether [bytes] is a whole TrueType or OpenType font: its signature, and every table its directory names lies within
+ * it, with the ones no font can do without. A cut download, or another file named `.ttf`, is not one.
+ */
+internal fun isReadableFont(bytes: ByteArray): Boolean {
+    fun u32(at: Int): Long? =
+        if (at < 0 || at > bytes.size - 4) null else (0..3).fold(0L) { value, i -> (value shl 8) or (bytes[at + i].toLong() and 0xFF) }
+    fun tag(at: Int): String? = if (at < 0 || at > bytes.size - 4) null else String(bytes, at, 4, Charsets.ISO_8859_1)
+    val start = if (tag(0) == "ttcf") u32(12)?.takeIf { it < bytes.size }?.toInt() ?: return false else 0
+    if (u32(start) != 0x00010000L && tag(start) !in setOf("OTTO", "true")) return false
+    val tables = (u32(start + 4) ?: return false).ushr(16).toInt()
+    val names = (0 until tables).map { index ->
+        val entry = start + 12 + index * 16
+        val offset = u32(entry + 8) ?: return false
+        val length = u32(entry + 12) ?: return false
+        if (offset + length > bytes.size) return false
+        tag(entry)
+    }
+    return names.containsAll(listOf("cmap", "head", "hhea", "hmtx", "maxp"))
 }
 
 /** Removes every file of the font folder but [keep]; a failure is logged (the file is never loaded, the next change tries again). */

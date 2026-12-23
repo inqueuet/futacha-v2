@@ -29,10 +29,10 @@ class CompatViewerZoomSemanticsTest {
     fun zoomDescriptionFollowsTransformWithoutRecomposition() {
         val transform = mutableStateOf(ToshiakiViewerTransform())
         var compositions = 0
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             SideEffect { compositions++ }
             Box(Modifier.size(50.dp).toshiakiViewerZoomSemantics(true) { transform.value })
-        }
+        }}
         fun descriptions(): List<String> {
             Snapshot.sendApplyNotifications()
             compose.waitForIdle()

@@ -126,7 +126,7 @@ internal sealed class CompatOpenedDatabase {
  * (the caller may try again later, as the store did before when an upgrade statement failed).
  */
 internal class CompatDatabaseOpener(
-    private val context: Context,
+    context: Context,
     private val databaseName: String,
     private val numberFile: MigrationNumberFile?,
     private val preRoomDirectory: File,
@@ -145,6 +145,8 @@ internal class CompatDatabaseOpener(
     private val backupDirectory: File? = null,
     private val uptimeMillis: () -> Long = { CompatMigrationProgress.clockMillis() },
 ) {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     enum class Point { BEFORE_HELPER, NUMBER_IN_DATABASE, NUMBER_IN_FILE, COPY_WRITTEN, INSIDE_SCHEMA_CHANGE, SCHEMA_CHANGED, BEFORE_ROOM }
 
     val file: File = context.getDatabasePath(databaseName)
@@ -202,8 +204,13 @@ internal class CompatDatabaseOpener(
     private fun finishInterruptedRestore() {
         // External review 2026-12-08: a copy a restore was still writing is never adopted; it is deleted here.
         CompatDatabaseRestore.companions(File(file.path + CompatDatabaseRestore.COPYING_SUFFIX)).forEach { it.delete() }
-        if (file.exists()) return
         val restoring = File(file.path + CompatDatabaseRestore.TEMP_SUFFIX)
+        if (file.exists()) {
+            // The restore stopped before the database was set aside, and the person tries that one again. The copy goes (what
+            // it was made from is still there): left here, a database lost months later was silently replaced by it.
+            CompatDatabaseRestore.companions(restoring).forEach { it.delete() }
+            return
+        }
         if (!restoring.isFile) return
         // A restore stopped after the database itself was set aside left its -journal / -wal / -shm here (they went
         // after it before the fix); the restored file must not be opened with them. Set aside as the restore names them.

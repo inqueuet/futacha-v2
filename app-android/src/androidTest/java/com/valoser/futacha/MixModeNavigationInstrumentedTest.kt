@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -97,8 +96,9 @@ class MixModeNavigationInstrumentedTest {
                         FtutterAppActions(
                             onThreadDeepLinkConsumed = { threadLink = null }, onBoardDeepLinkConsumed = { boardLink = null },
                             onWatchAlertSettingChangeRequested = null, onExternalNoticeShown = {}, onArchiveReportEnqueued = null,
-                            onArchiveReportEnabledChanged = {}, onRefreshHistory = {}, savePreference = save,
-                            editPreference = { k, edit -> runBlocking { edit(store.loadPreference(k))?.let { store.savePreference(k, it.value) } } }
+                            onArchiveReportEnabledChanged = {}, onRefreshHistory = {}, savePreference = { k, v, onAnswer -> save(k, v); onAnswer(com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written) },
+                            editPreference = { k, edit, onAnswer -> runBlocking { onAnswer(edit(store.loadPreference(k))?.let { store.savePreference(k, it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged) } },
+                            editPreferenceNow = { k, edit -> edit(store.loadPreference(k))?.let { store.savePreference(k, it.value); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written } ?: com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Unchanged }
                         ),
                         FtutterAppParts(repository, state, services, null, aiInbox = null, mediaHost = { it() })
                     )

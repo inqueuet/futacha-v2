@@ -171,13 +171,15 @@ internal suspend fun streamThreadSaveSourceToStorage(
     var zeroReadCount = 0
     var readLoopCount = 0L
 
-    val written = writeThreadSaveBinaryStream(
+    // What went wrong on the way to the sink (the source, a limit, the size): anything else is the destination's failure.
+    var beforeTheSink: Throwable? = null
+    val written = try { writeThreadSaveBinaryStream(
         fileSystem = fileSystem,
         target = request.binaryTarget,
         writeTimeoutMillis = request.writeTimeoutMillis,
         replaceExisting = request.replaceExisting
     ) { sink ->
-        while (true) {
+        try { while (true) {
             coroutineContext.ensureActive()
             val read = withTimeoutOrNull(request.readIdleTimeoutMillis) {
                 source.read(buffer)
@@ -210,7 +212,8 @@ internal suspend fun streamThreadSaveSourceToStorage(
                 throw IllegalStateException("Save aborted: exceeded time limit during download")
             }
 
-            sink.write(buffer, 0, read)
+            try { sink.write(buffer, 0, read) } catch (cancelled: CancellationException) { throw cancelled }
+            catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { throw ThreadSaveMediaWriteFailure(failure) } // any failure of the write
             totalBytesRead = requiredSize
 
             readLoopCount += 1
@@ -221,6 +224,14 @@ internal suspend fun streamThreadSaveSourceToStorage(
         // Inside the write, so a replacement that turns out empty or short is dropped, never swapped in.
         check(totalBytesRead > 0L) { "Downloaded media file is empty" }
         check(source.declaredSize <= 0 || totalBytesRead == source.declaredSize) { "Downloaded media file is incomplete" }
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // noted and thrown on
+            if (failure !is ThreadSaveMediaWriteFailure) beforeTheSink = failure
+            throw failure
+        }
+    } } catch (cancelled: CancellationException) { throw cancelled }
+    catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // sorted by where it came from, and thrown on
+        beforeTheSink?.let { throw failure }
+        throw failure as? ThreadSaveMediaWriteFailure ?: ThreadSaveMediaWriteFailure(failure)
     }
     if (totalBytesRead <= 0L) {
         throw IllegalStateException("Downloaded media file is empty")
@@ -333,7 +344,8 @@ internal suspend fun downloadAndStoreThreadSaveMedia(
             logTag,
             "Failed to download (${describeUrlForLog(request.url)}), type=${describeFailureForLog(t)}"
         )
-        Result.failure(if (t is OriginalMediaSaveFailure) {
+        val notWritten = generateSequence(t) { it.cause }.take(8).firstOrNull { it is ThreadSaveMediaWriteFailure }
+        Result.failure(if (notWritten != null) notWritten else if (t is OriginalMediaSaveFailure) {
             ThreadSaveMediaDownloadFailure(t.message ?: "Original media save failed", retryable = false, cause = t,
                 httpStatus = threadSaveHttpStatusInCauses(t))
         } else t)
@@ -379,7 +391,7 @@ private suspend fun <T> withThreadSaveMediaSource(
                 )
             }
             block(MediaSaveSource(
-                contentType = response.headers[HttpHeaders.ContentType]?.let { MimeType.parse(it) },
+                contentType = response.headers[HttpHeaders.ContentType]?.let(MimeType::parseOrNull),
                 declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L,
                 read = { response.readBodyChunk(it, 0, it.size) }
             ))

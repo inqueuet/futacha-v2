@@ -99,9 +99,10 @@ internal suspend fun resolveActiveSavedThreadsRepository(
     if (inputs.currentRepository == null) {
         return inputs.legacyRepository
     }
+    // Not counted is not "none": the folder in use is shown, which tells that it cannot be read.
     val currentCount = runSuspendCatchingPreservingCancellation {
         inputs.currentRepository.getThreadCount()
-    }.getOrDefault(0)
+    }.getOrElse { return inputs.currentRepository }
     val legacyCount = inputs.legacyRepository?.let {
         runSuspendCatchingPreservingCancellation { it.getThreadCount() }.getOrDefault(0)
     } ?: 0

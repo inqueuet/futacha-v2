@@ -41,7 +41,7 @@ class MixWorkWhileShownTest {
                 shown = shown,
                 plan = { rows.filter { it.item.id !in done }.take(MIX_HEAD_BATCH_SIZE) },
                 resolve = { e -> started++; release.await(); "title ${e.item.id}" },
-                keep = { results -> results.forEach { (e, t) -> done[e.item.id] = t } },
+                keep = { results -> results.forEach { (e, t) -> done[e.item.id] = t!! } },
             )
         }
         repeat(50) { yield() }

@@ -90,12 +90,12 @@ class WearScreenshotTest {
     }
 
     @Test fun thread() = shoot("thread") {
-        ThreadDetailView(threads[0], now, true, null, {}, {}, {}, {}, {}, {}, {})
+        ThreadDetailView(threads[0], now, true, null, {}, {}, {}, {}, {}, {}, {}, onMarkRead = {})
     }
 
     @Test fun threadReadingAloud() = shoot("thread-reading-aloud") {
         ThreadDetailView(thread("4100", "見本のスレその一 今日の天気の話", 42, 3, reading = true), now, true, null,
-            {}, {}, {}, {}, {}, {}, {})
+            {}, {}, {}, {}, {}, {}, {}, onMarkRead = {})
     }
 
     @Test fun empty() = shoot("empty") { EmptySnapshotView(statusMessage = null, onRequestSync = {}) }

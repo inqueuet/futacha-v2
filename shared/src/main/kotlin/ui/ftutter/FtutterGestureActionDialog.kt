@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,7 +36,7 @@ internal fun FtutterGestureActionDialog(isThread: Boolean, onDismiss: () -> Unit
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp).testTag("ftutter-gesture-action-list")) {
                 item { Text("線を描かずに同じ操作を実行できます。設定済みのジェスチャーは変わりません。", color = colors.text) }
-                items(ftutterGestureMenuActions(isThread), key = { it.stored }) { action ->
+                uniqueItems(ftutterGestureMenuActions(isThread), key = { it.stored }) { action ->
                     TextButton(onClick = { onDismiss(); onAction(action) },
                         modifier = Modifier.fillMaxWidth().testTag("ftutter-gesture-action-${action.stored}")) {
                         Text(ftutterGestureMenuLabel(action, isThread), color = colors.text)

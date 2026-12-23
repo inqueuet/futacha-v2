@@ -38,6 +38,7 @@ internal data class CatalogScreenRuntimeBindingsBundle(
 
 internal fun buildCatalogScreenRuntimeBindingsBundle(
     coroutineScope: CoroutineScope,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     drawerState: DrawerState,
     currentBoard: () -> BoardSummary?,
     stateStore: AppStateStore?,
@@ -59,6 +60,7 @@ internal fun buildCatalogScreenRuntimeBindingsBundle(
     currentIsCreateThreadSubmitting: () -> Boolean,
     setIsCreateThreadSubmitting: (Boolean) -> Unit,
     setCreateThreadSendAttempt: (com.valoser.futacha.shared.ui.board.FutachaSendAttempt?) -> Unit,
+    createThreadSendRecord: com.valoser.futacha.shared.ui.board.FutachaSendRecord,
     setCreateThreadDraft: (CreateThreadDraft) -> Unit,
     setCreateThreadImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
     setCreateThreadPendingImage: (com.valoser.futacha.shared.util.ImageData?) -> Unit,
@@ -134,10 +136,12 @@ internal fun buildCatalogScreenRuntimeBindingsBundle(
             setIsRefreshing = setIsRefreshing,
             setCatalogUiState = setCatalogUiState,
             setLastCatalogItems = setLastCatalogItems,
-            loadCatalogItems = loadCatalogItems
+            loadCatalogItems = loadCatalogItems,
+            showSnackbar = showSnackbar
         ),
         createThreadBindings = buildCatalogCreateThreadBindings(
             coroutineScope = coroutineScope,
+            lastingWork = lastingWork,
             activeRepository = activeRepository,
             currentBoard = currentBoard,
             stateStore = stateStore,
@@ -147,6 +151,7 @@ internal fun buildCatalogScreenRuntimeBindingsBundle(
             currentIsSubmitting = currentIsCreateThreadSubmitting,
             setIsSubmitting = setIsCreateThreadSubmitting,
             setSendAttempt = setCreateThreadSendAttempt,
+            sendRecord = createThreadSendRecord,
             setCreateThreadDraft = setCreateThreadDraft,
             setCreateThreadImage = setCreateThreadImage,
             setCreateThreadPendingImage = setCreateThreadPendingImage,
@@ -166,6 +171,7 @@ internal fun buildCatalogScreenRuntimeBindingsBundle(
         ),
         historyDrawerCallbacks = buildCatalogHistoryDrawerCallbacks(
             coroutineScope = coroutineScope,
+            lastingWork = lastingWork,
             drawerState = drawerState,
             onHistoryEntrySelected = onHistoryEntrySelected,
             onBack = onBack,

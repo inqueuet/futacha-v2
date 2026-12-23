@@ -32,7 +32,7 @@ class MediaSaveDestinationTest {
             FakeHttp(HttpStack.OkHttp) { requests++; respond(byteArrayOf(1, 2, 3)) }.use { client ->
                 val result = SingleMediaSaveService(client.http, fs).saveMedia("https://example.invalid/one.jpg", "b", "1",
                     baseSaveLocation = location, storageDirectoryOverride = if (root) "" else "folder",
-                    useTypeSubdirectory = !root, outputFileNameOverride = "one.jpg")
+                    useTypeSubdirectory = !root, outputFileNameOverride = "one.jpg", whenWritten = {})
                 assertTrue(result.isFailure)
                 assertEquals(0, requests, "An unavailable destination must not download a payload")
                 assertTrue(result.exceptionOrNull()!!.message!!.contains("選び直し"))
@@ -49,14 +49,16 @@ class MediaSaveDestinationTest {
             val saver = SingleMediaSaveService(client.http, fs)
             suspend fun save() = saver.saveMedia("https://example.invalid/one.jpg", "b", "1",
                 baseSaveLocation = location, storageDirectoryOverride = "", useTypeSubdirectory = false,
-                outputFileNameOverride = "one.jpg")
+                outputFileNameOverride = "one.jpg", whenWritten = {})
             assertTrue(save().isFailure)
             assertEquals(0, requests)
             assertContentEquals(old, fs.backing.readBytes(location, "one.jpg").getOrThrow())
             fs.writable = true
-            save().getOrThrow()
+            val saved = save().getOrThrow()
             assertEquals(1, requests)
-            assertContentEquals(fresh, fs.backing.readBytes(location, "one.jpg").getOrThrow())
+            // Another picture is under the name: it stays, and this one goes beside it.
+            assertContentEquals(old, fs.backing.readBytes(location, "one.jpg").getOrThrow())
+            assertContentEquals(fresh, fs.backing.readBytes(location, saved.relativePath).getOrThrow())
         }
     }
     @Test fun cancellationDuringDestinationCheckDoesNotDownloadOrBecomeASaveFailure() = runBlocking {
@@ -65,7 +67,7 @@ class MediaSaveDestinationTest {
         FakeHttp(HttpStack.OkHttp) { requests++; respond(byteArrayOf(1)) }.use { client ->
             assertFailsWith<CancellationException> {
                 SingleMediaSaveService(client.http, fs).saveMedia("https://example.invalid/one.jpg", "b", "1",
-                    baseSaveLocation = location)
+                    baseSaveLocation = location, whenWritten = {})
             }
             assertEquals(0, requests)
         }

@@ -6,6 +6,11 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.rememberUpdatedState
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.cutText
@@ -41,7 +46,6 @@ import androidx.compose.material3.TextField
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
-import com.valoser.futacha.shared.classic.appliesToThreadImage
 import com.valoser.futacha.shared.classic.classicThreadImageNgScopeKey
 import com.valoser.futacha.shared.classic.ClassicImagePhash
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
@@ -95,7 +98,6 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
-import com.valoser.futacha.shared.classic.normalizeCompatApuSmallMediaUrl
 import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.util.StateRef
 import com.valoser.futacha.shared.util.fieldEdit
@@ -122,11 +124,12 @@ internal fun ToshiakiGalleryScreen(
     onOpenSettings: () -> Unit,
     onOpenCommonSettings: () -> Unit,
     onOpenHelp: () -> Unit = {},
-    saveCoroutineScope: kotlinx.coroutines.CoroutineScope? = null,
-    onSaveNotice: (String) -> Unit = {},
+    saveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork? = null,
+    onSaveNotice: (String) -> Unit,
     onInitialPositionRestored: () -> Unit = {},
     onBack: () -> Unit
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val tabKey = tab.key
     val scope = rememberCoroutineScope()
     val screenPresent = remember(tabKey) { booleanArrayOf(true) }
@@ -150,7 +153,7 @@ internal fun ToshiakiGalleryScreen(
     }
     var batchSaveFormatDialog by remember { mutableStateOf(false) }
     val batchProtectionProgress = remember { kotlinx.coroutines.flow.MutableStateFlow<SaveProgress?>(null) }
-    val batchSaveProgress by batchProtectionProgress.collectAsState()
+    val batchSaveProgress by batchProtectionProgress.collectAsStateWithLifecycle()
     var batchSaveCancelRequested by remember { mutableStateOf(false) }
     var batchSaveJob by remember { mutableStateOf<Job?>(null) }
     var savingMediaKey by remember { mutableStateOf<String?>(null) }
@@ -160,6 +163,12 @@ internal fun ToshiakiGalleryScreen(
 
     fun launchScreenAction(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): Job =
         scope.launchCompatScreenAction("CompatGallery", { failure ->
+            message = failure.toCompatUserMessage("操作に失敗しました")
+        }, block)
+    // An NG rule the person registers is written on lasting work: closing the gallery never stops it half way.
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    fun launchLastingAction(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): Job =
+        lastingWork.asScope.launchCompatScreenAction("CompatGallery", { failure ->
             message = failure.toCompatUserMessage("操作に失敗しました")
         }, block)
     var overflowOpen by remember { mutableStateOf(false) }
@@ -204,27 +213,20 @@ internal fun ToshiakiGalleryScreen(
     )?.filter(Char::isDigit)?.toIntOrNull()
         ?.coerceIn(ClassicImagePhash.MIN_THRESHOLD, ClassicImagePhash.MAX_THRESHOLD)
         ?: ClassicImagePhash.DEFAULT_THRESHOLD
-    val imageNgPhashRules = remember(ngRules, tabKey) {
-        ngRules.filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH && it.appliesToThreadImage(tab.boardKey, tabKey) }
-    }
+    val ngChain = toshiakiNgChainEnabled(preferences)
     val hideNgPostMedia = preferences[TOSHIAKI_HIDE_NG_MEDIA_KEY] == "ON" &&
         preferences.classicPreferenceValue("thread", "threadNg", "NG機能") != "OFF"
+    val mediaRules = remember(tab.boardKey, tabKey, ngRules, commonNgRules, imageNgPhashThreshold, hideNgPostMedia, ngChain, upsThumbnailMethod) {
+        ToshiakiMediaRules(tab, ngRules, commonNgRules, imageNgPhashThreshold, hideNgPostMedia, ngChain, upsThumbnailMethod)
+    }
     LaunchedEffect(
         tabKey,
         preparedSnapshot,
-        ngRules,
-        commonNgRules,
-        hideNgPostMedia,
-        upsThumbnailMethod,
-        imageNgPhashThreshold,
-        imageNgPhashRules,
+        mediaRules,
         httpClient,
         showDeletedContent
     ) {
         try {
-            val hiddenImages = ngRules.asSequence()
-                .filter { it.kind == ClassicNgKind.THREAD_IMAGE && it.appliesToThreadImage(tab.boardKey, tabKey) }
-                .mapTo(mutableSetOf()) { normalizeCompatApuSmallMediaUrl(it.normalizedValue) }
             val snapshot = preparedSnapshot ?: store.loadThreadSnapshot(tabKey)?.let {
                 withContext(AppDispatchers.parsing) { normalizeCompatThreadSnapshot(it) }
             }
@@ -233,11 +235,7 @@ internal fun ToshiakiGalleryScreen(
                 posts = snapshot?.posts.orEmpty(),
                 showDeletedContent = showDeletedContent
             )
-            val mediaPosts = filterCompatNgMediaPosts(rawPosts, hideNgPostMedia, ngRules + commonNgRules, tab)
-            collectCompatViewerMediaPosts(
-                httpClient, store, mediaPosts, hiddenImages, imageNgPhashRules,
-                imageNgPhashThreshold, upsThumbnailMethod
-            ) { visibleMedia ->
+            collectToshiakiShownMedia(httpClient, store, rawPosts, mediaRules) { visibleMedia ->
                 posts = visibleMedia
                 postsLoaded = true
             }
@@ -254,13 +252,14 @@ internal fun ToshiakiGalleryScreen(
     // pHash matches are hidden progressively after the list first appears;
     // restore the launch position once instead of jumping back on each update.
     var initialPositionRestored by remember(tabKey, initialIndex, initialPostNo) { mutableStateOf(false) }
+    val latestOnInitialPositionRestored by rememberUpdatedState(onInitialPositionRestored)
     LaunchedEffect(posts.size, initialIndex, initialPostNo) {
         if (!restoreInitialPosition || initialPositionRestored) return@LaunchedEffect
         if (posts.isNotEmpty()) {
             val readingTarget = toshiakiGalleryIndexAtOrAfterPost(posts, readingPostNo)
             val target = readingTarget ?: toshiakiViewerInitialPage(posts, initialPostNo, initialIndex)
             withFrameNanos { }
-            gridState.scrollToItem(target)
+            com.valoser.futacha.shared.util.scrollUnlessHeld { gridState.scrollToItem(target) }
             if (readingTarget != null || centerOnOpen) {
                 // 18-20 puts the item in the vertical middle of the grid.
                 withFrameNanos { }
@@ -268,11 +267,11 @@ internal fun ToshiakiGalleryScreen(
                 layout.visibleItemsInfo.firstOrNull { it.index == target }?.let { item ->
                     val viewportMiddle = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
                     val itemMiddle = item.offset.y + item.size.height / 2
-                    gridState.scrollBy((itemMiddle - viewportMiddle).toFloat())
+                    com.valoser.futacha.shared.util.scrollUnlessHeld { val _ = gridState.scrollBy((itemMiddle - viewportMiddle).toFloat()) }
                 }
             }
             initialPositionRestored = true
-            onInitialPositionRestored()
+            latestOnInitialPositionRestored()
         }
     }
     // Selection is by media identity, which repeats when a thread lists the
@@ -291,7 +290,7 @@ internal fun ToshiakiGalleryScreen(
             messageRef = StateRef({ message }, { message = it }),
             messageState = messageState,
             onSaveNotice = onSaveNotice,
-            saveCoroutineScope = saveCoroutineScope,
+            saveCoroutineScope = saveCoroutineScope ?: compositionLastingWork,
             savingMediaKeyRef = StateRef({ savingMediaKey }, { savingMediaKey = it }),
             scope = scope,
             screenPresent = screenPresent,
@@ -324,7 +323,16 @@ internal fun ToshiakiGalleryScreen(
             batchSaveFormatDialogRef = StateRef({ batchSaveFormatDialog }, { batchSaveFormatDialog = it }),
             batchSaveJobRef = StateRef({ batchSaveJob }, { batchSaveJob = it }),
             fileSystem = fileSystem,
-            launchScreenAction = { launchScreenAction(it) },
+            launchLastingAction = { action ->
+                launchLastingAction {
+                    try {
+                        action()
+                    } finally {
+                        // The gallery is gone (a link opened another thread): its answer is told where the person is.
+                        if (!screenPresent[0]) message?.let(onSaveNotice)
+                    }
+                }
+            },
             mediaSaver = mediaSaver,
             mediaZipSaver = mediaZipSaver,
             messageRef = StateRef({ message }, { message = it }),
@@ -350,7 +358,8 @@ internal fun ToshiakiGalleryScreen(
                 mediaUrl,
                 tab.boardKey,
                 tab.threadNo,
-                baseSaveLocation = manualSaveLocation
+                baseSaveLocation = manualSaveLocation,
+                whenWritten = {}
             )
                 .onSuccess { saved ->
                     val mime = if (saved.mediaType.name == "VIDEO") "video/*" else "image/*"
@@ -531,8 +540,8 @@ internal fun ToshiakiGalleryScreen(
                     message = "通信機能を初期化できませんでした"
                 } else {
                     message = "NG画像登録中"
-                    launchScreenAction {
-                        fetchCompatImagePhash(client, mediaUrl)
+                    launchLastingAction {
+                        fetchCompatImagePhash(client, mediaUrl, fallbackImageUrl = post.thumbnailUrl)
                             .onSuccess { phash ->
                                 val saved = store.upsertNgRule(
                                     ClassicNgRule(
@@ -569,7 +578,7 @@ internal fun ToshiakiGalleryScreen(
     message?.let { current ->
         val savedAction = messageState.action as? ToshiakiSaveResultAction.Share
         if (savedAction != null) {
-            com.valoser.futacha.shared.ui.board.MediaSaveNotice(current, messageState.shows, onDismiss = { message = null }, onShare = {
+            com.valoser.futacha.shared.ui.board.MediaSaveNotice(messageState.shows, onDismiss = { message = null }, onShare = {
                 launchScreenAction {
                     val path = requireNotNull(fileSystem).resolveSavedFile(savedAction.location ?: SaveLocation.Path(MANUAL_SAVE_DIRECTORY), savedAction.file.relativePath).getOrThrow()
                     share("", if (savedAction.file.mediaType == com.valoser.futacha.shared.service.SavedMediaType.VIDEO) "video/*" else "image/*", path)
@@ -633,6 +642,8 @@ internal fun ToshiakiGalleryCell(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 1.dp, vertical = 2.dp).combinedClickable(
             onClick = onClick,
             onLongClick = onLongClick
+        ).then(
+            if (saveMode) Modifier.semantics { this.selected = selected; role = androidx.compose.ui.semantics.Role.Checkbox } else Modifier
         ).testTag("compat-gallery-item-${post.postNo}")
     ) {
         val requestedPreviewUrl = resolveCompatPostPreviewUrl(post)
@@ -642,17 +653,15 @@ internal fun ToshiakiGalleryCell(
             ?.substringBefore('#')
             ?.endsWith(".png", ignoreCase = true) == true
         val apngMarkerKnown = apngMarker != null
+        val latestOnApngResolved by androidx.compose.runtime.rememberUpdatedState(onApngResolved)
         LaunchedEffect(mediaIdentity, originalMediaUrl, httpClient, apngMarkerCache) {
             if (isPng && !apngMarkerKnown) {
-                onApngResolved(
-                    httpClient
-                        ?.let { client ->
-                            apngMarkerCache.getOrLoad(originalMediaUrl) {
-                                fetchCompatApngMarker(client, originalMediaUrl)
-                            }.getOrDefault(false)
-                        }
-                        ?: false
-                )
+                // Only an answer is kept for the screen: a check that failed (offline, a slow server) is asked again
+                // when the cell comes back, instead of hiding the badge for the screen's life.
+                val known = if (httpClient == null) false else apngMarkerCache.getOrLoad(originalMediaUrl) {
+                    fetchCompatApngMarker(httpClient, originalMediaUrl)
+                }.getOrNull()
+                if (known != null) latestOnApngResolved(known)
             }
         }
         val previewUrl = if (
@@ -763,7 +772,7 @@ fun ToshiakiAscii2dRegistrationDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (editing) "二次元画像類似検索のURL" else "詳細画像検索の設定") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("アドレス ※わかる人向け")
                 TextField(
                     value = endpoint,
@@ -803,6 +812,7 @@ fun ToshiakiAscii2dRegistrationDialog(
  * Registers ascii2d search: its address and its switch in one change, so a failure, a kill or a second press never
  * leaves one without the other. Throws when it was not saved. The only write of the two settings.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun saveToshiakiAscii2dRegistration(store: ClassicStore, endpoint: String) =
     store.savePreferences(mapOf(TOSHIAKI_ASCII2D_ENDPOINT_KEY to endpoint, TOSHIAKI_ASCII2D_ENABLED_KEY to "ON"))
 
@@ -819,9 +829,10 @@ internal fun ToshiakiAscii2dRegisterDialog(
     onRegistered: () -> Unit,
     onFailed: (Throwable) -> Unit,
     onInvalid: () -> Unit,
-    save: suspend (ClassicStore, String) -> Unit = ::saveToshiakiAscii2dRegistration,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen save: suspend (ClassicStore, String) -> Unit = ::saveToshiakiAscii2dRegistration,
 ) {
     val scope = rememberCoroutineScope()
+    val registrationLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var saving by remember { mutableStateOf(false) }
     ToshiakiAscii2dRegistrationDialog(
         initialEndpoint = initialEndpoint,
@@ -830,7 +841,7 @@ internal fun ToshiakiAscii2dRegisterDialog(
             if (!saving) {
                 saving = true
                 val _ = scope.launch {
-                    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { save(store, endpoint) }
+                    com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { registrationLastingWork.async { save(store, endpoint) }.await() }
                         .onSuccess { onRegistered() }
                         .onFailure { failure -> saving = false; onFailed(failure) }
                 }

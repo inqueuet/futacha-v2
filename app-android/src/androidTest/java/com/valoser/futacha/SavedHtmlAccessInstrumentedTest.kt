@@ -62,12 +62,23 @@ class SavedHtmlAccessInstrumentedTest {
         }.forEach { runCatching { it.finishAndRemoveTask() } }
     }
 
+    /** A line of a page as the system tells it: its text, or its description from the WebView of Android 8. */
+    private fun lineForms(words: String) = listOf(By.textContains(words), By.descContains(words))
+
+    private fun shownLine(words: String): androidx.test.uiautomator.UiObject2? {
+        val deadline = android.os.SystemClock.uptimeMillis() + 10_000
+        while (android.os.SystemClock.uptimeMillis() < deadline) {
+            lineForms(words).firstNotNullOfOrNull { device.wait(Until.findObject(it), 200) }?.let { return it }
+        }
+        return null
+    }
+
     /** The viewer refuses a private document after reading the provider's descriptor, so it closes soon after it opened. */
     private fun assertRefusedOnDevice(source: Uri, secret: String) {
         context.startActivity(viewIntent(source))
         await("the viewer's process starts") { viewerPid() != null }
         await("the viewer closes again") { !viewerShown() }
-        assertFalse(device.hasObject(By.textContains(secret)))
+        assertFalse(lineForms(secret).any(device::hasObject))
     }
 
     @Test fun ownProviderCannotExposeAnInternalHtmlDocument() {
@@ -115,7 +126,9 @@ class SavedHtmlAccessInstrumentedTest {
             assertFalse(guard.blocks(Uri.parse("data:text/html;charset=utf-8;base64,PGI+eDwvYj4="), source))
 
             context.startActivity(viewIntent(source))
-            assertTrue(device.wait(Until.hasObject(By.textContains("saved thread in its own process")), 10_000))
+            val line = checkNotNull(shownLine("saved thread in its own process")) { "the page was not shown" }
+            val clock = context.resources.run { getDimensionPixelSize(getIdentifier("status_bar_height", "dimen", "android")) }
+            assertTrue("the first line lies below the clock: ${line.visibleBounds} under $clock", clock > 0 && line.visibleBounds.top >= clock)
             val pid = viewerPid()
             assertNotNull(pid)
             assertNotEquals("drawn in a process of its own", android.os.Process.myPid(), pid)

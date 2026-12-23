@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.lifecycle.flowWithLifecycle
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.VerticalSplit
@@ -57,6 +58,7 @@ private sealed interface FtutterSettingsRoute {
 internal fun FtutterSettingsHost(
     preferences: Map<String, String>,
     save: (String, String) -> Unit,
+    saveTogether: (Map<String, String>) -> Unit,
     edit: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
     appVersion: String,
     boards: List<BoardSummary>,
@@ -74,17 +76,17 @@ internal fun FtutterSettingsHost(
     onOpenThread: (BoardSummary, threadId: String, title: String) -> Unit = { _, _, _ -> },
     ngReasons: Map<String, String> = emptyMap(),
     /** フォントの選択・リセットの結果を出す。スコープはダイアログ・設定より長く生きるもの（アプリ）。 */
-    appScope: kotlinx.coroutines.CoroutineScope? = null,
+    appScope: com.valoser.futacha.shared.ui.LastingWork? = null,
     onNotice: (String) -> Unit = {},
     onArchiveReportEnabledChanged: (Boolean) -> Unit = {}
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var stack by remember { mutableStateOf(listOf<FtutterSettingsRoute>(FtutterSettingsRoute.Root)) }
     var sharedPath by remember { mutableStateOf<String?>(null) }
     // カスタムフォントは、このモードの中の小さなダイアログで選ぶ（L20。他モード向けの「デザイン」ページを丸ごと開くと、
     // このモードで効かない「ローディング」「タブ一覧」が並んだ）。保存先は全モード共有のフォントのまま。
     var fontDialog by remember { mutableStateOf(false) }
-    val fallbackScope = androidx.compose.runtime.rememberCoroutineScope()
-    val fontActions = com.valoser.futacha.shared.ui.futaber.rememberFutaberCustomFontActions(services, appScope ?: fallbackScope, onNotice)
+    val fontActions = com.valoser.futacha.shared.ui.futaber.rememberFutaberCustomFontActions(services, appScope ?: compositionLastingWork, onNotice)
     fun push(route: FtutterSettingsRoute) { stack = stack + route }
     val back: () -> Unit = { if (stack.size > 1) stack = stack.dropLast(1) else onBack() }
     BackHandler(enabled = sharedPath == null, onBack = back)
@@ -153,7 +155,7 @@ internal fun FtutterSettingsHost(
                         preferences[reportKey] == "ON",
                         "ftutter-archive-report"
                     ) { enabled ->
-                        fallbackScope.launch {
+                        (appScope ?: compositionLastingWork).launch {
                             com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                                 services.store.savePreference(reportKey, if (enabled) "ON" else "OFF")
                             }.onSuccess { onArchiveReportEnabledChanged(enabled) }
@@ -175,7 +177,7 @@ internal fun FtutterSettingsHost(
             item { GlobalSettingsModeSection() }
         }
         is FtutterSettingsRoute.Page -> when (route.page) {
-            FtutterSettingsPage.DESIGN -> FtutterDesignSettings(preferences, save, back, onChooseFont = services?.let { { fontDialog = true } },
+            FtutterSettingsPage.DESIGN -> FtutterDesignSettings(preferences, save, saveTogether, back, onChooseFont = services?.let { { fontDialog = true } },
                 onOpenColors = { push(FtutterSettingsRoute.Colors) })
             FtutterSettingsPage.CATALOG -> FtutterCatalogSettingsPage(preferences, save, { onEditToolbar(FtutterOrderEditorKind.CATALOG) }, back)
             FtutterSettingsPage.THREAD -> FtutterThreadSettingsPage(
@@ -196,7 +198,7 @@ internal fun FtutterSettingsHost(
                 onBack = back,
                 onReacquireCookies = services?.cookieRepository?.let { repo ->
                     {
-                        (appScope ?: fallbackScope).launch {
+                        (appScope ?: compositionLastingWork).asScope.launch {
                             val removed = runSuspendCatchingPreservingCancellation { ftutterReacquireCookies(repo) }.getOrNull()
                             onNotice(if (removed == null) "クッキーを再取得できませんでした" else FTUTTER_COOKIE_REACQUIRED)
                         }
@@ -259,7 +261,7 @@ private fun FtutterSharedSettingsHost(
     services: FutaberMediaServices,
     appVersion: String,
     stateStore: AppStateStore?,
-    appScope: kotlinx.coroutines.CoroutineScope?,
+    appScope: com.valoser.futacha.shared.ui.LastingWork?,
     onNotice: (String) -> Unit,
     onClose: () -> Unit
 ) {
@@ -310,8 +312,13 @@ private fun FtutterSharedSettingsHost(
 }
 
 @Composable
-private fun kotlinx.coroutines.flow.Flow<Map<String, String>>.collectAsStateCompat() =
-    androidx.compose.runtime.produceState<Map<String, String>?>(null, this) { collect { value = it } }
+private fun kotlinx.coroutines.flow.Flow<Map<String, String>>.collectAsStateCompat(): androidx.compose.runtime.State<Map<String, String>?> {
+    // Only while the app is started (the newest comes again on the return).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    return androidx.compose.runtime.produceState<Map<String, String>?>(null, this, lifecycle) {
+        flowWithLifecycle(lifecycle).collect { value = it }
+    }
+}
 
 /** カスタムフォントの選択・リセット（他のモードと共通のフォント）。処理は [actions] がダイアログより長く続ける。 */
 @Composable

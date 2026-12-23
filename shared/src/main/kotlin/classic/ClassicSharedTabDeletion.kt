@@ -6,7 +6,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
-import com.valoser.futacha.shared.site.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.storeCanonicalThreadOf
 import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.site.compatTabKey
 
@@ -46,7 +46,7 @@ fun updatedCompatBoardAliases(raw: String?, boards: List<BoardSummary>): String 
  */
 fun classicModeListTabKeys(preferences: Map<String, String>, @Suppress("UNUSED_PARAMETER") boards: List<ClassicBoard>): Set<String> =
     buildSet {
-        preferences[FtutterKeys.OPENING]?.let { url -> canonicalizeThreadUrl(url)?.let { add(compatTabKey(it.canonicalUrl)) } }
+        preferences[FtutterKeys.OPENING]?.let { url -> storeCanonicalThreadOf(url)?.let { add(compatTabKey(it.canonicalUrl)) } }
     }
 
 /**

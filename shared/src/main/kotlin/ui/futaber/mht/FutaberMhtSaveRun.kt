@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * kept alive while the app is in the background, with its progress shown by the platform's
  * notification. A second save started meanwhile fails with "別の保存を実行中です".
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun FutaberMhtLibrary.saveProtected(
     request: FutaberMhtSaveRequest,
     fullImages: Boolean,
@@ -19,14 +20,22 @@ internal suspend fun FutaberMhtLibrary.saveProtected(
     onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
 ): Result<FutaberMhtSaveResult> {
     val progress = MutableStateFlow<SaveProgress?>(null)
-    return try {
-        runProtectedThreadSave(request.title.ifBlank { "MHT" }, progress) {
+    // A failure of the protection or of a progress callback is a failed save too, not a throw out of a Result function.
+    return com.valoser.futacha.shared.util.resultCatching {
+        when (val ran = runProtectedThreadSave(request.title.ifBlank { "MHT" }, progress, ended = { result ->
+            result.fold(
+                { if (it.missingPictures > 0) com.valoser.futacha.shared.service.ProtectedSaveEnd.PARTLY else com.valoser.futacha.shared.service.ProtectedSaveEnd.SAVED },
+                { com.valoser.futacha.shared.service.ProtectedSaveEnd.NOT_SAVED }
+            )
+        }) {
             save(request, fullImages, nowMillis) { done, total ->
                 progress.value = SaveProgress(SavePhase.DOWNLOADING, done, total, "")
                 onProgress(done, total)
             }
+        }) {
+            is com.valoser.futacha.shared.service.ProtectedThreadSave.Ran -> ran.answer
+            is com.valoser.futacha.shared.service.ProtectedThreadSave.AnotherSaveRunning ->
+                Result.failure(com.valoser.futacha.shared.service.ThreadSaveAlreadyRunningException())
         }
-    } catch (error: com.valoser.futacha.shared.service.ThreadSaveAlreadyRunningException) {
-        Result.failure(error)
     }
 }

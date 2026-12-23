@@ -46,7 +46,9 @@ class FutachaCatalogPersistenceRegressionTest {
         var refreshCount = 0
         var snackbarShown = false
         val bindings = buildCatalogCreateThreadBindings(
+            sendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
             coroutineScope = scope,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope),
             activeRepository = FakeBoardRepository(),
             stateStore = null,
             currentBoard = { board },
@@ -72,6 +74,46 @@ class FutachaCatalogPersistenceRegressionTest {
         assertEquals(null, image)
         assertEquals(1, refreshCount)
         assertFalse(isSubmitting)
+        scope.cancel()
+    }
+
+    /** A send that failed has ended: the screen is free while its notice is still up, and a new send is not cleared by it. */
+    @Test
+    fun aFailedCreateThreadIsOverBeforeItsNoticeGoes() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val board = BoardSummary("b", "Board", "cat", "https://may.2chan.net/b/futaba.php", "")
+        var submitting = false
+        var noticeShown = 0
+        var attempt: com.valoser.futacha.shared.ui.board.FutachaSendAttempt? = null
+        val bindings = buildCatalogCreateThreadBindings(
+            sendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
+            coroutineScope = scope,
+            lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(scope),
+            activeRepository = object : com.valoser.futacha.shared.repo.BoardRepository by FakeBoardRepository() {
+                override suspend fun createThread(
+                    board: String, name: String, email: String, subject: String, comment: String, password: String,
+                    attachment: com.valoser.futacha.shared.util.SanitizedAttachment?, textOnly: Boolean,
+                ): String? = throw java.io.IOException("connection lost")
+            },
+            stateStore = null,
+            currentBoard = { board },
+            currentDraft = { CreateThreadDraft(name = "", title = "", comment = "comment", password = "key") },
+            currentImage = { null },
+            currentIsSubmitting = { submitting },
+            setIsSubmitting = { submitting = it },
+            setSendAttempt = { attempt = it },
+            setCreateThreadDraft = {},
+            setCreateThreadImage = {},
+            setShowCreateThreadDialog = {},
+            updateLastUsedDeleteKey = {},
+            showSnackbar = { noticeShown++; awaitCancellation() },
+            performRefresh = {}
+        )
+        bindings.submitCreateThread()
+        repeat(8) { yield() }
+        assertEquals(1, noticeShown)
+        assertFalse(submitting)
+        assertEquals(null, attempt)
         scope.cancel()
     }
 
@@ -115,6 +157,7 @@ class FutachaCatalogPersistenceRegressionTest {
     fun catalogWatchWordEdits_areAppliedToTheLatestStoredList() = runBlocking {
         val store = AppStateStore(FakePlatformStateStorage())
         val scope = CoroutineScope(coroutineContext + Job())
+        val told = mutableListOf<com.valoser.futacha.shared.state.WordListEdit>()
         val bindings = buildCatalogPersistenceBindings(
             coroutineScope = scope,
             stateStore = store,
@@ -123,17 +166,68 @@ class FutachaCatalogPersistenceRegressionTest {
             onFallbackWatchWordsChanged = {}
         )
 
-        bindings.persistCatalogNgWords.persistListEdit(listOf("a")) { addCatalogNgWord(it, "a").updatedWords }
-        bindings.persistCatalogNgWords.persistListEdit(listOf("b")) { addCatalogNgWord(it, "b").updatedWords }
-        bindings.persistGlobalWatchWords.persistListEdit(listOf("w1")) { addWatchWord(it, "w1").updatedWords }
-        bindings.persistGlobalWatchWords.persistListEdit(listOf("w2")) { addWatchWord(it, "w2").updatedWords }
+        bindings.persistCatalogNgWords.persistListEdit(listOf("a"), edit = { addCatalogNgWord(it, "a").updatedWords }) { told += it }
+        bindings.persistCatalogNgWords.persistListEdit(listOf("b"), edit = { addCatalogNgWord(it, "b").updatedWords }) { told += it }
+        bindings.persistGlobalWatchWords.persistListEdit(listOf("w1"), edit = { addWatchWord(it, "w1").updatedWords }) { told += it }
+        bindings.persistGlobalWatchWords.persistListEdit(listOf("w2"), edit = { addWatchWord(it, "w2").updatedWords }) { told += it }
         scope.coroutineContext[Job]!!.children.toList().joinAll()
-        bindings.persistBoardWatchWords.persistListEdit(listOf("w1", "w2", "x")) { addWatchWord(it, "x").updatedWords }
+        bindings.persistBoardWatchWords.persistListEdit(listOf("w1", "w2", "x"), edit = { addWatchWord(it, "x").updatedWords }) { told += it }
         scope.coroutineContext[Job]!!.children.toList().joinAll()
 
         assertEquals(listOf("a", "b"), store.catalogNgWords.first())
         assertEquals(listOf("w1", "w2"), store.watchWords.first())
         assertEquals(listOf("w1", "w2", "x"), store.boardWatchWords.first()["img"])
+        assertEquals(List(5) { com.valoser.futacha.shared.state.WordListEdit.SAVED }, told, "each edit is told after its write")
+        scope.cancel()
+    }
+
+    /** A refused edit (the stored list unreadable) is told as refused, never as 追加しました. */
+    @Test
+    fun aRefusedListEditIsToldAsRefused() = runBlocking {
+        val storage = FakePlatformStateStorage()
+        storage.updateCatalogNgWordsJson("[\"壊れ")
+        val store = AppStateStore(storage)
+        val scope = CoroutineScope(coroutineContext + Job())
+        val shown = mutableListOf<String>()
+        val bindings = buildCatalogPersistenceBindings(
+            coroutineScope = scope, stateStore = store,
+            onFallbackCatalogNgWordsChanged = {}, onFallbackWatchWordsChanged = {}
+        )
+        val mutation = addCatalogNgWord(emptyList(), "a")
+        bindings.persistCatalogNgWords.persistListEdit(mutation.updatedWords, edit = { addCatalogNgWord(it, "a").updatedWords }) { outcome ->
+            shown += outcome.message(mutation.message)
+        }
+        scope.coroutineContext[Job]!!.children.toList().joinAll()
+        assertEquals(listOf(com.valoser.futacha.shared.state.WordListEdit.UNREADABLE.message(mutation.message)), shown)
+        assertEquals("[\"壊れ", storage.catalogNgWordsJson.first())
+        scope.cancel()
+    }
+
+    /** 「共通設定に戻す」 is told after the write, as it went: it said the words were put back before anything was written. */
+    @Test
+    fun puttingTheBoardWatchWordsBackIsToldAsItWent() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + Job())
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        val keys = com.valoser.futacha.shared.state.BoardSettingKeys("img")
+        val told = mutableListOf<com.valoser.futacha.shared.state.WordListEdit>()
+        val bindings = buildCatalogPersistenceBindings(
+            coroutineScope = scope, stateStore = store, currentBoardSettingKeys = { keys },
+            onFallbackCatalogNgWordsChanged = {}, onFallbackWatchWordsChanged = {}
+        )
+        val damaged = """{"img":["""
+        storage.updateBoardWatchWordsJson(damaged)
+        bindings.clearBoardWatchWordsOverride { told += it }
+        scope.coroutineContext[Job]!!.children.toList().joinAll()
+        assertEquals(listOf(com.valoser.futacha.shared.state.WordListEdit.UNREADABLE), told)
+        assertEquals(damaged, storage.boardWatchWordsJson.first())
+
+        storage.updateBoardWatchWordsJson("{}")
+        assertEquals(com.valoser.futacha.shared.state.WordListEdit.SAVED, store.setBoardWatchWords(keys, listOf("a")))
+        bindings.clearBoardWatchWordsOverride { told += it }
+        scope.coroutineContext[Job]!!.children.toList().joinAll()
+        assertEquals(com.valoser.futacha.shared.state.WordListEdit.SAVED, told.last())
+        assertEquals(emptyMap(), store.boardWatchWords.first())
         scope.cancel()
     }
 

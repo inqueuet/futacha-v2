@@ -67,9 +67,6 @@ internal open class OversizedSavedValueStore {
     internal fun size(): Int = synchronized(lock) { values.size }
 }
 
-/** The first [max] characters of [text], one fewer when the last would be the first half of a surrogate pair. */
-internal fun cutWithoutSplitting(text: String, max: Int): String = text.cutText(max)
-
 /** The line put after the start of a never-cut text that could not be given back whole; [lost] characters are missing. */
 fun savedTextLostNote(lost: Int): String = "\n$SAVED_TEXT_LOST_NOTE（$lost 文字）"
 
@@ -81,6 +78,10 @@ fun startOfTextWithLostRest(text: String): String? {
     val at = text.lastIndexOf("\n$SAVED_TEXT_LOST_NOTE（")
     return if (at >= 0 && text.endsWith(" 文字）")) text.substring(0, at) else null
 }
+
+/** How many characters [text] says it lost ([savedTextLostNote]); 0 when it says nothing lost. */
+fun charactersLostFrom(text: String): Int =
+    if (startOfTextWithLostRest(text) == null) 0 else text.substringAfterLast('（').removeSuffix(" 文字）").toIntOrNull() ?: 0
 
 /** The mark of a never-cut text saved by key: [mark, process key, file key, length, start]. */
 private const val KEPT_MARK = "futacha.kept-text.1"
@@ -95,7 +96,7 @@ fun boundedSavedText(text: String?): Any? = when {
     else -> {
         // Null: too long for a file, or no file folder (a test, a worker); the process keeps it still.
         val fileKey = SavedTextFiles.keep(text)
-        arrayListOf(KEPT_MARK, OversizedSavedValues.put(text), fileKey, text.length, cutWithoutSplitting(text, SAVED_TEXT_MAX_CHARS))
+        arrayListOf(KEPT_MARK, OversizedSavedValues.put(text), fileKey, text.length, text.cutText(SAVED_TEXT_MAX_CHARS))
     }
 }
 
@@ -141,7 +142,7 @@ private fun restoredKeptText(saved: List<*>): String? {
 fun cuttableSavedText(text: String?): Any? = when {
     text == null -> null
     text.length <= SAVED_TEXT_MAX_CHARS -> text
-    else -> arrayListOf(cutWithoutSplitting(text, SAVED_TEXT_MAX_CHARS), OversizedSavedValues.put(text))
+    else -> arrayListOf(text.cutText(SAVED_TEXT_MAX_CHARS), OversizedSavedValues.put(text))
 }
 
 /** The search or filter word [saved] by [cuttableSavedText]: whole while this process kept it, else its saved start. */

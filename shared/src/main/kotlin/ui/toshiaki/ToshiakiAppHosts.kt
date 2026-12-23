@@ -202,7 +202,7 @@ internal fun ToshiakiReferenceTimerEffect(
     httpClient: FutachaHttp?,
     appNavigation: ToshiakiAppNavigationState,
     latestCompatPreferencesRef: StateRef<Map<String, String>>,
-    persistStoreSafely: suspend (String, suspend () -> Unit) -> Unit,
+    storeWork: ToshiakiStoreWork,
     preferencesLoadedRef: StateRef<Boolean>,
     referenceTimerHostActive: Boolean,
     scope: CoroutineScope,
@@ -239,7 +239,7 @@ internal fun ToshiakiReferenceTimerEffect(
         if (cacheStatusProbeJob.isChecking(check.url)) return@LaunchedEffect
         cacheStatusProbeJob.start(check.url) {
             scope.launch {
-                persistStoreSafely("cache-server status persistence") {
+                storeWork.persist("cache-server status persistence") {
                     // Not stored when the switch or the address changed meanwhile: not a failure.
                     val _ = runToshiakiCacheHealthCheck(store, client, check, now)
                 }
@@ -256,14 +256,17 @@ internal fun ToshiakiInitialThreadDeepLinkEffect(
     initialThreadDeepLink: String?,
     initialThreadDeepLinkPreapprovedBoardRegistration: Boolean,
     onThreadDeepLinkConsumed: (String) -> Unit,
-    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, (() -> Unit)?) -> Unit,
+    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, ((ToshiakiOpenEnd) -> Unit)?) -> Unit,
     postingInFlight: PostingInFlight?,
 ) {
     var boards by boardsRef
     var boardsLoaded by boardsLoadedRef
     var deepLinkError by appDialogs.deepLinkErrorState
     var pendingUnregisteredDeepLink by appDialogs.pendingUnregisteredDeepLinkState
-    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onOpened: (() -> Unit)? = null): Unit = openCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onOpened)
+    // Called after the effect's waits: the newest composition's step.
+    val latestOpenCanonicalThreadFn by rememberUpdatedState(openCanonicalThreadFn)
+    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onEnded: ((ToshiakiOpenEnd) -> Unit)? = null): Unit = latestOpenCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onEnded)
+    val latestOnThreadDeepLinkConsumed by rememberUpdatedState(onThreadDeepLinkConsumed)
     LaunchedEffect(
         initialThreadDeepLink,
         initialThreadDeepLinkPreapprovedBoardRegistration,
@@ -276,13 +279,15 @@ internal fun ToshiakiInitialThreadDeepLinkEffect(
         val parsed = canonicalizeSiteThreadUrlAsLegacy(raw)
         if (parsed == null) {
             deepLinkError = "スレッドURLを解釈できませんでした"
-            onThreadDeepLinkConsumed(raw)
+            latestOnThreadDeepLinkConsumed(raw)
             return@LaunchedEffect
         }
         val board = boards.firstOrNull { it.canonicalUrl == parsed.canonicalBoardUrl }
         if (board != null) {
-            openCanonicalThread(parsed, board) {
-                onThreadDeepLinkConsumed(raw)
+            // Consumed however it ends: a link overtaken or failed stayed pending, and opened by itself at the next change
+            // of the boards, over whatever was shown.
+            openCanonicalThread(parsed, board) { _ ->
+                latestOnThreadDeepLinkConsumed(raw)
             }
         } else if (initialThreadDeepLinkPreapprovedBoardRegistration) {
             val approvedBoard = ClassicBoard(
@@ -292,8 +297,8 @@ internal fun ToshiakiInitialThreadDeepLinkEffect(
                 originalUrl = parsed.canonicalBoardUrl,
                 sortOrder = boards.size
             )
-            openCanonicalThread(parsed, approvedBoard) {
-                onThreadDeepLinkConsumed(raw)
+            openCanonicalThread(parsed, approvedBoard) { _ ->
+                latestOnThreadDeepLinkConsumed(raw)
             }
         } else {
             pendingUnregisteredDeepLink = ToshiakiUnregisteredThreadRequest(raw, parsed)
@@ -332,6 +337,7 @@ internal fun ToshiakiCatalogHost(
     toolbarItemsBySurface: Map<ClassicToolbarSurface, List<ClassicToolbarItem>>,
     toolbarLoadingStyle: String,
 ) {
+    val catalogLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var boards by boardsRef
     var catalogExplicitOpen by appNavigation.catalogExplicitOpenState
     var catalogSelectorOpen by catalogSelectorOpenRef
@@ -359,8 +365,12 @@ internal fun ToshiakiCatalogHost(
             size = 40.dp
         )
     } else {
-        fun addCatalogItemAsTab(item: CatalogItem, navigate: Boolean) {
-            val parsed = canonicalizeSiteThreadUrlAsLegacy(item.threadUrl) ?: return
+        fun addCatalogItemAsTab(item: CatalogItem, navigate: Boolean, onAdded: () -> Unit = {}) {
+            val parsed = canonicalizeSiteThreadUrlAsLegacy(item.threadUrl)
+            if (parsed == null) {
+                deepLinkError = "スレッドURLを解釈できませんでした"
+                return
+            }
             val now = Clock.System.now().toEpochMilliseconds()
             val tab = ClassicTab(
                 key = compatTabKey(parsed.canonicalUrl),
@@ -393,11 +403,16 @@ internal fun ToshiakiCatalogHost(
                 markCatalogCountRead = navigate
             )
             state = state.copy(tabs = previousTabs.prependCompatTab(durableTab))
+            // The tab is stored whatever comes next; it opens only while no later move was made (ScreenMoves).
+            val move = if (navigate) appNavigation.moves.ask() else null
             scope.launch {
                 try {
                     // 「タブに追加する」 keeps the tab the person is on selected (audit2 S17A-02).
-                    store.openTab(durableTab, entry.takeIf { navigate }, select = navigate)
-                    if (navigate) {
+                    catalogLastingWork.async { store.openTab(
+                        durableTab, entry.takeIf { navigate }, select = move != null && appNavigation.moves.isLatest(move)
+                    ) }.await()
+                    onAdded()
+                    if (move != null) appNavigation.moves.showIfLatest(move) {
                         dispatch(ClassicEvent.OpenThread(tab.key, ClassicThreadOrigin.CATALOG))
                     }
                 } catch (cancelled: CancellationException) {
@@ -440,9 +455,9 @@ internal fun ToshiakiCatalogHost(
                                     if (current.key == tab.key) current.copy(title = resolvedTitle) else current
                                 }
                             )
-                            when (store.updateTabIfPresent(tab.key) { current ->
+                            when (catalogLastingWork.async { store.updateTabIfPresent(tab.key) { current ->
                                 current.takeIf { it.title != resolvedTitle }?.copy(title = resolvedTitle)
-                            }) {
+                            } }.await()) {
                                 // The history keeps its own row whether the tab is open or was closed meanwhile.
                                 TabUpdate.Written, TabUpdate.Unchanged, TabUpdate.Gone -> Unit
                             }
@@ -525,7 +540,7 @@ internal fun ToshiakiCatalogHost(
                 },
                 onOpenBuild = { dispatch(ClassicEvent.OpenHost(ClassicHost.PostBuild(board.key))) },
                 onOpenThread = { item -> addCatalogItemAsTab(item, navigate = true) },
-                onAddTab = { item -> addCatalogItemAsTab(item, navigate = false) },
+                onAddTab = { item, onAdded -> addCatalogItemAsTab(item, navigate = false, onAdded) },
                 onSelectTab = { tab ->
                     dispatch(ClassicEvent.OpenThread(tab.key, ClassicThreadOrigin.CATALOG))
                 },
@@ -563,14 +578,13 @@ internal fun ToshiakiThreadHost(
     httpClient: FutachaHttp?,
     isAppUnlocked: Boolean,
     latestThreadScrollAnchors: MutableMap<String, ScrollAnchor>,
-    launchStoreSafelyFn: (String, String?, suspend () -> Unit) -> Job,
+    storeWork: ToshiakiStoreWork,
     ngRulesRef: StateRef<List<ClassicNgRule>>,
     onArchiveReportEnqueued: (Int) -> Unit,
-    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, (() -> Unit)?) -> Unit,
+    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, ((ToshiakiOpenEnd) -> Unit)?) -> Unit,
     openPreferredDrawerFn: () -> Unit,
     pageSaves: ToshiakiPageSaves,
     pendingPostRefreshTabs: MutableSet<String>,
-    persistStoreSafely: suspend (String, suspend () -> Unit) -> Unit,
     preferencesRef: StateRef<Map<String, String>>,
     repository: BoardRepository?,
     restoreOptimisticTab: (String, List<ClassicTab>) -> Unit,
@@ -601,8 +615,7 @@ internal fun ToshiakiThreadHost(
     var toolbarRefreshToken by appNavigation.toolbarRefreshTokenState
     fun checkAllTabs(activeRepository: BoardRepository): Unit = checkAllTabsFn(activeRepository)
     fun dispatch(requested: ClassicEvent, keepMixReturn: Boolean = false): Unit = dispatchFn(requested, keepMixReturn)
-    fun launchStoreSafely(operation: String, userMessage: String? = null, block: suspend () -> Unit): Job = launchStoreSafelyFn(operation, userMessage, block)
-    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onOpened: (() -> Unit)? = null): Unit = openCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onOpened)
+    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onEnded: ((ToshiakiOpenEnd) -> Unit)? = null): Unit = openCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onEnded)
     fun openPreferredDrawer(): Unit = openPreferredDrawerFn()
     fun settleDrawerPreview(targetPx: Float, openAfter: Boolean = false): Unit = settleDrawerPreviewFn(targetPx, openAfter)
     val tab = state.tabs.firstOrNull { it.key == state.activeTabKey }
@@ -617,13 +630,13 @@ internal fun ToshiakiThreadHost(
     LaunchedEffect(tab?.key) {
         tab?.takeUnless { visitRecordSuppressed }?.let { visibleTab ->
             val visit = visibleTab.toVisitedHistoryEntry(Clock.System.now().toEpochMilliseconds())
-            persistStoreSafely("history visit") {
+            storeWork.persist("history visit") {
                 // Opened again here: the AppState modes forget its deletion as well (plan 1-5), whatever
                 // the times. First: the shared history copy takes the row there as soon as it is written
                 // below, and refused it while the tombstone was still there.
                 stateStore?.let { modern ->
                     val modernRows = com.valoser.futacha.shared.classic.mergeCompatibilityHistory(
-                        emptyList(), listOf(visit), modern.boards.first()
+                        emptyList(), listOf(visit), modern.readBoards()
                     ) + listOfNotNull(visit.toModernThreadHistoryEntry())
                     modern.forgetHistoryTombstones(modernRows, requireNotNull(visitRequest))
                 }
@@ -677,7 +690,8 @@ internal fun ToshiakiThreadHost(
                 ),
                 actions = ToshiakiThreadScreenActions(
                     onDrawerGestureAvailabilityChanged = { threadDrawerOpeningAllowed = it },
-                    consumePostRefreshRequest = { pendingPostRefreshTabs.remove(tab.key) },
+                    postRefreshRequested = { tab.key in pendingPostRefreshTabs },
+                    onPostRefreshed = { val _ = pendingPostRefreshTabs.remove(tab.key) },
                     onSaveNotice = { saveNotices.offer(it) },
                     onOpenCommonNg = commonNg?.let { ng -> { ng.open(ToshiakiCommonNgTarget.THREAD) } },
                     onPlatformAiCommandConsumed = { consumed -> threadAiSlot.consume(consumed) },
@@ -699,7 +713,7 @@ internal fun ToshiakiThreadHost(
                     },
                     onPersistScrollAnchor = { tabKey, anchor ->
                         latestThreadScrollAnchors[tabKey] = anchor
-                        launchStoreSafely("scroll position persistence") {
+                        storeWork.launchUnasked("scroll position persistence") {
                             store.updateScrollAnchor(tabKey, anchor)
                         }
                     },
@@ -733,14 +747,15 @@ internal fun ToshiakiThreadHost(
                     },
                     onOpenPost = { dispatch(ClassicEvent.OpenHost(ClassicHost.Post(tab.key, host.origin))) },
                     onOpenPostWithText = { text, placement ->
-                    launchStoreSafely("reply draft persistence", "返信画面を開けませんでした") {
-                        val old = store.loadDraft(tab.key)
-                        store.saveDraft(
-                            com.valoser.futacha.shared.classic.classicDraftWithOpeningText(
-                                old, tab.key, text, placement, Clock.System.now().toEpochMilliseconds()
-                            )
-                        )
-                        dispatch(ClassicEvent.OpenHost(ClassicHost.Post(tab.key, host.origin)))
+                    // The draft is stored whatever comes next; the reply screen opens only while no later move was made.
+                    val move = appNavigation.moves.ask()
+                    storeWork.launchTold("reply draft persistence", "返信画面を開けませんでした") {
+                        // Read and written in one change: what the form wrote meanwhile is the base, never an older copy.
+                        val now = Clock.System.now().toEpochMilliseconds()
+                        val _ = store.editDraft(tab.key) { old ->
+                            com.valoser.futacha.shared.classic.classicDraftWithOpeningText(old, tab.key, text, placement, now)
+                        }
+                        appNavigation.moves.showIfLatest(move) { dispatch(ClassicEvent.OpenHost(ClassicHost.Post(tab.key, host.origin))) }
                     }
                 },
                     onOpenGallery = {
@@ -808,14 +823,23 @@ internal fun ToshiakiThreadHost(
                     val sourceUrl = buildCompatArchiveSourceThreadUrl(item)
                     val parsed = sourceUrl?.let(::canonicalizeSiteThreadUrlAsLegacy)
                     if (parsed == null) {
+                        deepLinkError = "検索結果URLを解釈できませんでした"
                         return@ToshiakiThreadScreenActions
                     }
                     val matchingBoard = boards.firstOrNull { board ->
                         com.valoser.futacha.shared.network.extractPastSearchScope(board.originalUrl)?.let { archiveScope ->
                             archiveScope.server == item.server && archiveScope.board == item.board
                         } == true
-                    } ?: boards.firstOrNull { it.key == tab.boardKey }
-                    val board = matchingBoard ?: return@ToshiakiThreadScreenActions
+                        // A board whose address says no place of the archive cannot be compared: the thread's own, as searched.
+                    } ?: boards.firstOrNull {
+                        it.key == tab.boardKey && com.valoser.futacha.shared.network.extractPastSearchScope(it.originalUrl) == null
+                    }
+                    if (matchingBoard == null) {
+                        // Opened as the board on show, a reply would go to that board with another board's thread number.
+                        deepLinkError = "未登録の板です"
+                        return@ToshiakiThreadScreenActions
+                    }
+                    val board: com.valoser.futacha.shared.classic.ClassicBoard = matchingBoard
                     val now = Clock.System.now().toEpochMilliseconds()
                     val openedTab = ClassicTab(
                         key = compatTabKey(parsed.canonicalUrl),
@@ -846,12 +870,16 @@ internal fun ToshiakiThreadHost(
                         previousTabs.firstOrNull { it.key == openedTab.key }, openedTab
                     )
                     state = state.copy(tabs = previousTabs.prependCompatTab(durableTab))
+                    // The tab is stored whatever comes next; it opens only while no later move was made (ScreenMoves).
+                    val move = appNavigation.moves.ask()
                     scope.launch {
                         try {
-                            store.openTab(mergeCompatReopenedTab(
+                            storeWork.scope.async { store.openTab(mergeCompatReopenedTab(
                                 store.tabs.first().firstOrNull { it.key == openedTab.key }, openedTab
-                            ), history)
-                            dispatch(ClassicEvent.OpenThread(openedTab.key, ClassicThreadOrigin.CATALOG))
+                            ), history, select = appNavigation.moves.isLatest(move)) }.await()
+                            appNavigation.moves.showIfLatest(move) {
+                                dispatch(ClassicEvent.OpenThread(openedTab.key, ClassicThreadOrigin.CATALOG))
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Throwable) {
@@ -880,7 +908,7 @@ internal fun ToshiakiThreadHost(
                     httpClient = httpClient,
                     cookieRepository = cookieRepository,
                     fileSystem = fileSystem,
-                    longRunningScope = scope,
+                    longRunningScope = com.valoser.futacha.shared.ui.rememberLastingWork(),
                     pageSaves = pageSaves,
                     store = store,
                 ),
@@ -949,7 +977,7 @@ internal fun ToshiakiPostHost(
                 dispatch(ClassicEvent.OpenHost(ClassicHost.Help(host)))
             },
             // The draft is written as the screen is left, after it is gone (L52).
-            lastingScope = scope,
+            lastingScope = com.valoser.futacha.shared.ui.rememberLastingWork(),
             // A send's failure after the screen went stays readable until closed (L157).
             onLastingNotice = { saveNotices.offer(it) },
             onBack = { dispatch(ClassicEvent.Back) }
@@ -976,6 +1004,7 @@ internal fun ToshiakiPostBuildHost(
     stateStore: AppStateStore?,
     store: ClassicStore,
 ) {
+    val postBuildLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var boards by boardsRef
     var createdThreadTokens by appNavigation.createdThreadTokensState
     var deepLinkError by appDialogs.deepLinkErrorState
@@ -1054,10 +1083,15 @@ internal fun ToshiakiPostBuildHost(
                         ?.let { createdTab.copy(scrollAnchor = it.scrollAnchor) }
                         ?: createdTab
                     state = state.copy(tabs = previousTabs.prependCompatTab(durableTab))
+                    // The thread the person made: its tab is stored whatever comes next, and it (or, when its tab
+                    // cannot be stored, the catalog) is shown only while no later move was made (ScreenMoves).
+                    val move = appNavigation.moves.ask()
                     scope.launch {
                         try {
-                            store.openTab(createdTab, entry)
-                            dispatch(ClassicEvent.OpenThread(createdTab.key, ClassicThreadOrigin.CATALOG))
+                            postBuildLastingWork.async { store.openTab(createdTab, entry, select = appNavigation.moves.isLatest(move)) }.await()
+                            appNavigation.moves.showIfLatest(move) {
+                                dispatch(ClassicEvent.OpenThread(createdTab.key, ClassicThreadOrigin.CATALOG))
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Throwable) {
@@ -1066,7 +1100,7 @@ internal fun ToshiakiPostBuildHost(
                             Logger.e("CompatibilityApp", "Failed to open created thread", failure)
                             // The thread already exists on the server: leave the post form
                             // (its text would otherwise invite a duplicate) and show the catalog.
-                            dispatch(ClassicEvent.OpenHost(ClassicHost.Catalog(board.key)))
+                            appNavigation.moves.showIfLatest(move) { dispatch(ClassicEvent.OpenHost(ClassicHost.Catalog(board.key))) }
                         }
                     }
                 }
@@ -1078,7 +1112,7 @@ internal fun ToshiakiPostBuildHost(
                 dispatch(ClassicEvent.OpenHost(ClassicHost.Help(host)))
             },
             // The draft is written as the screen is left, after it is gone (L52).
-            lastingScope = scope,
+            lastingScope = com.valoser.futacha.shared.ui.rememberLastingWork(),
             // A send's failure after the screen went stays readable until closed (L157).
             onLastingNotice = { saveNotices.offer(it) },
             onBack = { dispatch(ClassicEvent.Back) }
@@ -1153,7 +1187,7 @@ internal fun ToshiakiGalleryHost(
             onOpenHelp = {
                 dispatch(ClassicEvent.OpenHost(ClassicHost.Help(host)))
             },
-            saveCoroutineScope = scope,
+            saveCoroutineScope = com.valoser.futacha.shared.ui.rememberLastingWork(),
             onSaveNotice = { saveNotices.offer(it) },
             onBack = { dispatch(ClassicEvent.Back) }
         )
@@ -1170,7 +1204,7 @@ internal fun ToshiakiViewerHost(
     host: ClassicHost.Viewer,
     httpClient: FutachaHttp?,
     latestThreadScrollAnchors: MutableMap<String, ScrollAnchor>,
-    launchStoreSafelyFn: (String, String?, suspend () -> Unit) -> Job,
+    storeWork: ToshiakiStoreWork,
     mediaReturnState: ToshiakiMediaReturnState,
     ngRulesRef: StateRef<List<ClassicNgRule>>,
     preferencesRef: StateRef<Map<String, String>>,
@@ -1185,7 +1219,6 @@ internal fun ToshiakiViewerHost(
     var state by stateRef
     var toolbarRefreshToken by appNavigation.toolbarRefreshTokenState
     fun dispatch(requested: ClassicEvent, keepMixReturn: Boolean = false): Unit = dispatchFn(requested, keepMixReturn)
-    fun launchStoreSafely(operation: String, userMessage: String? = null, block: suspend () -> Unit): Job = launchStoreSafelyFn(operation, userMessage, block)
     val viewerTab = state.tabs.firstOrNull { it.key == host.tabKey }
     if (viewerTab == null) {
         LaunchedEffect(host.tabKey) { dispatch(ClassicEvent.Back) }
@@ -1205,7 +1238,7 @@ internal fun ToshiakiViewerHost(
             httpClient = httpClient,
             fileSystem = fileSystem,
             cookieRepository = cookieRepository,
-            saveCoroutineScope = scope,
+            saveCoroutineScope = com.valoser.futacha.shared.ui.rememberLastingWork(),
             onSaveNotice = { saveNotices.offer(it) },
             onToolbarEdit = {
                 dispatch(
@@ -1221,7 +1254,7 @@ internal fun ToshiakiViewerHost(
                         if (tab.key == host.tabKey) tab.copy(scrollAnchor = anchor) else tab
                     }
                 )
-                launchStoreSafely("viewer source-post persistence") {
+                storeWork.launchUnasked("viewer source-post persistence") {
                     store.updateScrollAnchor(host.tabKey, anchor)
                 }
                 dispatch(

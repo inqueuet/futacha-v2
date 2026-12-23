@@ -17,4 +17,11 @@ class SupportPurchaseTest {
         assertEquals("開発を応援", supportProductFallbackTitle("unknown"))
         assertEquals("任意の支援です。機能解放はありません。", supportProductFallbackDescription("unknown"))
     }
+
+    /** A purchase open when its client closes is not "cancelled": the person did not cancel, and Play may have its payment. */
+    @Test
+    fun aPurchaseOpenAtCloseIsUnconfirmed() {
+        val answer = supportPurchaseAnswerOnClose()
+        assertEquals(SupportPurchaseResult.Unconfirmed(SUPPORT_PURCHASE_CLOSED_MESSAGE), answer)
+    }
 }

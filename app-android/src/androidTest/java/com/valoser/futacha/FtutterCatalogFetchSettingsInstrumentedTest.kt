@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -40,7 +39,7 @@ class FtutterCatalogFetchSettingsInstrumentedTest {
             CompositionLocalProvider(LocalFutachaImageLoader provides images, LocalFutachaCatalogImageLoader provides images) {
                 MaterialTheme { FtutterTheme(null, FtutterBrightness.LIGHT) {
                     FtutterCatalogScreen(board, listOf(board), repository, emptyList(), preferences, holder,
-                        { _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, ngRules = rules)
+                        { _, _ -> }, { _, _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, ngRules = rules)
                 } }
             }
         }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.settings
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +15,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -62,16 +62,26 @@ internal fun GlobalSettingsAiSection(
     ) {
         // Opening this section must allow enabling an initially OFF feature.
         // Normal board/catalog startup still does not bind the optional AI service.
-        val service = rememberSelectedAiService(LocalPlatformContext.current)
+        val platformContext = LocalPlatformContext.current
+        val service = rememberSelectedAiService(platformContext)
+        // The download outlives this row: it takes a service of its own (an injected one is its provider's), not [service],
+        // which closes when the row leaves the screen.
+        val injectedService = com.valoser.futacha.shared.ui.board.LocalFutachaAiService.current
+        val appContext = platformContext?.applicationContext
         // UI-03 (owner decision 2026-12-06): the model download starts only from the button.
         val modelDownload = rememberAiModelDownload()
-        val modelDownloadState by modelDownload.state.collectAsState()
+        val modelDownloadState by modelDownload.state.collectAsStateWithLifecycle()
         val settingsAvailability = rememberAiSettingsAvailability(service, aiAvailability, modelDownloadState)
         LaunchedEffect(modelDownload, settingsAvailability) { modelDownload.onAvailability(settingsAvailability) }
         GlobalSettingsAiControls(
             aiAvailability = settingsAvailability,
             modelDownloadState = modelDownloadState,
-            onModelDownload = { modelDownload.startDownload { service.downloadModel() } },
+            onModelDownload = {
+                modelDownload.startDownload(
+                    injectedService?.let { injected -> { injected.downloadModel() } }
+                        ?: com.valoser.futacha.shared.ui.board.downloadWithItsOwnService { com.valoser.futacha.shared.ai.createOnDeviceAiService(appContext) }
+                )
+            },
             isThreadSummaryModeEnabled = isThreadSummaryModeEnabled,
             onThreadSummaryModeChanged = onThreadSummaryModeChanged,
             isAiPostFilterEnabled = isAiPostFilterEnabled,

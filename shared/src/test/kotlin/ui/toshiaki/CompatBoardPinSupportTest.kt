@@ -40,6 +40,21 @@ class CompatBoardPinSupportTest {
         assertEquals(boards[0].copy(pinned = true), pinned[0])
     }
 
+    /** The long-press menu offers the pin for every board it can keep one for, あいもげ's too: choosing it must pin. */
+    @Test
+    fun anAimogeBoardIsPinned() {
+        val availability = com.valoser.futacha.shared.site.AimogeAvailability
+        val previous = availability.sitesEnabled
+        availability.sitesEnabled = true
+        try {
+            val aimoge = summary("ai2", "https://nijiurachan.net/b/ai2/")
+            val key = compatBoardKey(requireNotNull(com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(aimoge.url)))
+            assertTrue(toggleCompatBoardPinned(listOf(aimoge), key).single().pinned)
+        } finally {
+            availability.sitesEnabled = previous
+        }
+    }
+
     @Test
     fun toggleIsANoOpForAnUnknownKey() {
         val boards = listOf(summary("may", mayUrl))

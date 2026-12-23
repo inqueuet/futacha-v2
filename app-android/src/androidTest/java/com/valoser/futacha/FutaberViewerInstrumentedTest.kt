@@ -1,7 +1,12 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import java.util.concurrent.CopyOnWriteArrayList
+import java.io.ByteArrayOutputStream
+import android.net.Uri
+import android.graphics.Bitmap
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -24,6 +29,7 @@ import com.valoser.futacha.shared.util.createFileSystem
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -37,14 +43,26 @@ class FutaberViewerInstrumentedTest {
     private lateinit var store: AndroidCompatibilityStore
     private lateinit var loader: ImageLoader
     private var shownPost: String? = null
+    private val picture = ByteArrayOutputStream().also { out ->
+        Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GREEN) }
+            .compress(Bitmap.CompressFormat.JPEG, 90, out)
+    }.toByteArray()
+    /** The addresses of the pictures the screen read for a save or a share. */
+    private val asked = CopyOnWriteArrayList<String>()
+    private val client = FakeHttp(HttpStack.OkHttp) { request ->
+        asked += request.url
+        respond(picture, headers = mapOf("Content-Type" to "image/jpeg"))
+    }
 
     @Before fun prepare() {
         rule.activity.deleteDatabase(database)
         store = AndroidCompatibilityStore(rule.activity, databaseName = database)
         runBlocking {
             store.initialize()
-            // A save place is set, so a share starts at once instead of opening the system's folder picker over the test.
-            store.savePreference("compat.storage.dummyDownloadDir", rule.activity.getExternalFilesDir(null)!!.absolutePath)
+            // A save place is set, so a share starts at once instead of opening the system's folder picker over the test:
+            // the folder the app itself saves into (one outside it is refused by the share, and rightly).
+            store.savePreference("compat.storage.dummyDownloadDir",
+                java.io.File(rule.activity.getExternalFilesDir(android.os.Environment.DIRECTORY_DOCUMENTS), "futacha").absolutePath)
         }
         loader = ImageLoader.Builder(rule.activity).memoryCache(null).diskCache(null).components {
             add(Interceptor { chain -> SuccessResult(ColorImage(android.graphics.Color.BLUE, 128, 128), chain.request) })
@@ -54,6 +72,7 @@ class FutaberViewerInstrumentedTest {
     @After fun cleanup() {
         rule.runOnUiThread { rule.activity.setContent {} }
         if (::loader.isInitialized) loader.shutdown()
+        client.close()
         if (::store.isInitialized) runBlocking { store.closeForTest() }
         rule.activity.deleteDatabase(database)
     }
@@ -65,7 +84,7 @@ class FutaberViewerInstrumentedTest {
             Post("100", author = null, subject = null, timestamp = "", messageHtml = "一行目<br>二行目<br>三行目<br>四行目", imageUrl = a, thumbnailUrl = a),
             Post("101", author = null, subject = null, timestamp = "", messageHtml = "other", imageUrl = "https://may.2chan.net/b/src/101.jpg", thumbnailUrl = "https://may.2chan.net/b/src/101.jpg")
         ))
-        val services = FutaberMediaServices(store, null, createFileSystem(rule.activity), null)
+        val services = FutaberMediaServices(store, client.http, createFileSystem(rule.activity), null)
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FutaberTheme(FutaberThemeMode.Light) {
@@ -122,8 +141,19 @@ class FutaberViewerInstrumentedTest {
 
     @Test fun aLongPressWhereTheFingerStaysStartsTheShare() {
         openViewer()
-        rule.onNodeWithTag("compat-viewer-image-page").performTouchInput { longClick(center) }
-        rule.waitUntil(5_000) { !gone("futaber-viewer-message") || !gone("futaber-viewer-save-progress") }
+        recordingStartedIntents { started ->
+            rule.onNodeWithTag("compat-viewer-image-page").performTouchInput { longClick(center) }
+            rule.waitUntil(15_000) { started.seen.isNotEmpty() || !gone("futaber-viewer-message") }
+            assertTrue("a message instead of the share sheet", gone("futaber-viewer-message"))
+            val chooser = started.seen.single()
+            assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+            @Suppress("DEPRECATION") val sent = requireNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            assertEquals(Intent.ACTION_SEND, sent.action)
+            // The picture that was pressed: fetched from its own address, and the very bytes that came.
+            assertEquals(listOf("https://may.2chan.net/b/src/100.jpg"), asked.distinct())
+            @Suppress("DEPRECATION") val file = requireNotNull(sent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            assertArrayEquals(picture, rule.activity.contentResolver.openInputStream(file)!!.use { it.readBytes() })
+        }
     }
 
     @Test fun aSlowSwipeDownIsNotALongPress() {

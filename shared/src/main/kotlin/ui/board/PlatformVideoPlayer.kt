@@ -62,11 +62,57 @@ data class VideoPlaybackOptions(
 val LocalVideoPlaybackOptions = staticCompositionLocalOf<VideoPlaybackOptions?> { null }
 
 
+/**
+ * What the player does now. A screen asks what it needs from the properties, not by comparing with one state
+ * (`PlayerStateArchitectureTest`): "anything but [Ready]" took a playing video waiting a moment for data for a stopped
+ * one, and the controls came up over it as if it had been tapped.
+ */
 enum class VideoPlayerState {
+    /** Paused or ended (or not yet asked to play). */
     Idle,
+
+    /** Opening: nothing of the video has been shown yet. */
     Buffering,
+
+    /** Waiting for data after the video was ready once: its picture stays, and it goes on by itself. */
+    Rebuffering,
+
+    /** Playing. */
     Ready,
-    Error
+    Error;
+
+    /** Nothing plays, so the controls stay up. Not while [Rebuffering]: the controls stay as they were. */
+    val holdsControls: Boolean
+        get() = when (this) {
+            Idle, Buffering, Error -> true
+            Rebuffering, Ready -> false
+        }
+
+    /** The spinner is shown. */
+    val waitsForData: Boolean
+        get() = when (this) {
+            Buffering, Rebuffering -> true
+            Idle, Ready, Error -> false
+        }
+
+    /** The still picture stands in for the video, which has none of its own to show yet. */
+    val showsPoster: Boolean
+        get() = when (this) {
+            Buffering -> true
+            Idle, Rebuffering, Ready, Error -> false
+        }
+
+    val isPlaying: Boolean
+        get() = when (this) {
+            Ready -> true
+            Idle, Buffering, Rebuffering, Error -> false
+        }
+
+    val isFailed: Boolean
+        get() = when (this) {
+            Error -> true
+            Idle, Buffering, Rebuffering, Ready -> false
+        }
 }
 
 data class VideoMediaInfo(
@@ -195,7 +241,7 @@ private fun VideoPlayerContent(
                 stateCallback(VideoPlayerState.Error)
             }
         } catch (_: OriginalMediaCacheUnavailable) {
-            // Only cache-open failures precede HTTP and permit the legacy player to fetch.
+            // The store's own files cannot be used (not opened, or full): the legacy player fetches.
             legacy = true
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
@@ -392,6 +438,7 @@ internal fun NativePlatformVideoPlayer(
     // Leaving the app must not keep the video and its sound running, as iOS
     // already pauses on didEnterBackground. ON_STOP (not ON_PAUSE) keeps
     // multi-window playback; returning does not resume automatically.
+    val appliedControls = remember { AppliedVideoControls() }
     PlatformBackgroundLifecycleEffect {
         val activePlayer = player ?: return@PlatformBackgroundLifecycleEffect
         editing?.pausePlayer?.invoke() ?: activePlayer.pause()
@@ -420,6 +467,7 @@ internal fun NativePlatformVideoPlayer(
                 }
             )
             PlayerView(context).apply {
+                appliedControls.forget()
                 targetView = this
                 useController = editing == null
                 controllerShowTimeoutMs = videoControllerShowTimeoutMillis(options.controlsAutoHideMillis)
@@ -454,11 +502,12 @@ internal fun NativePlatformVideoPlayer(
             val shown = videoAudio?.player ?: player
             if (view.player !== shown) {
                 view.player = shown
+                appliedControls.forget()
             }
-            if (areControlsVisible) {
-                view.showController()
-            } else {
-                view.hideController()
+            when (appliedControls.next(areControlsVisible)) {
+                VideoControlsCommand.SHOW -> view.showController()
+                VideoControlsCommand.HIDE -> view.hideController()
+                VideoControlsCommand.LEAVE -> Unit
             }
         },
         modifier = modifier
@@ -466,12 +515,14 @@ internal fun NativePlatformVideoPlayer(
 
     DisposableEffect(player) {
         val activePlayer = player ?: return@DisposableEffect onDispose {}
+        var wasReady = false
         val listener = object : Player.Listener {
             // The state and the playing flag are read together once a batch of changes is applied, whatever order
             // their own callbacks would come in. The player's idle comes only through an error, told by onPlayerError.
             override fun onEvents(player: Player, events: Player.Events) {
                 if (!events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)) return
-                videoPlayerStateOf(player.playbackState, player.isPlaying)?.let(currentCallback)
+                if (player.playbackState == Player.STATE_READY) wasReady = true
+                videoPlayerStateOf(player.playbackState, player.isPlaying, wasReady)?.let(currentCallback)
             }
 
             override fun onPlayerError(error: PlaybackException) {

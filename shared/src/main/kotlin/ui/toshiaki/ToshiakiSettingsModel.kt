@@ -566,6 +566,8 @@ internal fun formatCompatAvailableSpace(bytes: Long): String {
     }
 }
 
+private val storedNumberRegex = Regex("""[0-9]+""")
+
 internal fun toshiakiPreferenceStoredValue(preferenceKey: String, displayedValue: String): String =
     when (preferenceKey) {
         "threadAdminDeleteShow" -> when (displayedValue) { "本文表示" -> "ON"; "レス非表示" -> "HIDE"; else -> "OFF" }
@@ -592,7 +594,8 @@ internal fun toshiakiPreferenceStoredValue(preferenceKey: String, displayedValue
         }
         "networkImageParallel", "delayFewReplies", "commonPrivacyAlpha",
         "catalogThreadSize", "catalogTitleLength" ->
-            displayedValue.filter(Char::isDigit).takeIf(String::isNotEmpty) ?: displayedValue
+            // The first number of the words: 「1本(1枚ずつ)」 joined to "11", which nothing reads, and the default was used.
+            storedNumberRegex.find(displayedValue)?.value ?: displayedValue
         "controlCatalogVolumeKey" -> when (displayedValue) {
             "何もしない" -> "none"
             "スクロール" -> "screen"
@@ -702,7 +705,8 @@ internal fun toshiakiPreferenceDisplayValue(preferenceKey: String, storedValue: 
             else -> storedValue
         }
         "networkImageParallel" -> when (storedValue.filter(Char::isDigit).toIntOrNull()) {
-            1 -> "1本(1枚ずつ)"
+            // 11: what 「1本(1枚ずつ)」 was stored as before 2026-12-22.
+            1, 11 -> "1本(1枚ずつ)"
             2, 3, 4, 5, 8 -> "${storedValue.filter(Char::isDigit)}本"
             6 -> "6本(既定)"
             else -> storedValue
@@ -830,7 +834,7 @@ internal fun toshiakiPreferenceSummaryValue(preferenceKey: String, storedValue: 
             numeric.isNotEmpty() -> "${numeric}MB"
             else -> displayed
         }
-        "networkImageParallel" -> numeric.takeIf(String::isNotEmpty)?.let { "${it}本" } ?: displayed
+        "networkImageParallel" -> numeric.takeIf(String::isNotEmpty)?.let { if (it == "11") "1本" else "${it}本" } ?: displayed
         "delayFewReplies" -> numeric.takeIf(String::isNotEmpty)?.let { "${it}レス以上" } ?: displayed
         "commonPrivacyAlpha" -> numeric.takeIf(String::isNotEmpty)?.let { "$it%" } ?: displayed
         "catalogGridViewTitleLength", "catalogListViewTitleLength", "catalogTitleLength" ->
@@ -884,8 +888,29 @@ internal fun toshiakiPtmtMutationNotice(existingValue: String?, requestedValue: 
 // as an Int; a hand-entered ptmt lasts the 400 days meant.
 internal const val TOSHIAKI_PTMT_COOKIE_LIFETIME_MILLIS = 400L * 24 * 60 * 60 * 1000
 
+/** Every `ptmt` cookie of 2chan.net the jar holds: one for the whole site and one for a single host can both be there. */
+internal suspend fun ptmtCookies(repository: CookieRepository?): List<com.valoser.futacha.shared.network.StoredCookie> =
+    repository?.listCookies().orEmpty().filter { it.name == "ptmt" && it.domain.trimStart('.').endsWith("2chan.net") }
+
+/**
+ * Makes [value] the one ptmt every host of the site is sent (a blank one takes every one away), and says what was done.
+ * One kept for a single host went on being sent beside the new one, and the board could read the old.
+ */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
+internal suspend fun changeCompatPtmt(repository: CookieRepository?, value: String, nowMillis: Long): String {
+    fun ofTheSite(cookie: com.valoser.futacha.shared.network.StoredCookie) = cookie.domain.trimStart('.') == "2chan.net" && cookie.path == "/"
+    val stored = ptmtCookies(repository)
+    val asAsked = value.isNotBlank() && stored.isNotEmpty() && stored.all { it.value == value }
+    if (asAsked) return toshiakiPtmtMutationNotice(value, value)
+    // The new one first: a failure leaves one that is sent, and the rest go only after it reached the disk.
+    if (value.isNotBlank() && repository != null) saveCompatPtmtCookie(repository, value, nowMillis)
+    stored.filterNot { value.isNotBlank() && ofTheSite(it) }.forEach { repository?.deleteCookie(it.domain, it.path, it.name) }
+    return toshiakiPtmtMutationNotice(null, value)
+}
+
+/** Stores the ptmt the person typed; fails when it does not reach the disk (the editor then says so and stays open). */
 internal suspend fun saveCompatPtmtCookie(repository: CookieRepository, value: String, nowMillis: Long) {
-    repository.setCookie(
+    repository.setCookieAsAsked(
         requestUrl = "https://www.2chan.net/",
         name = "ptmt",
         value = value,

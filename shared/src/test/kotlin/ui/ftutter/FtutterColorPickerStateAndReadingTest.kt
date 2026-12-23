@@ -38,11 +38,11 @@ class FtutterColorPickerStateAndReadingTest {
     @Test fun theOpenPickerItsTabAndItsColourSurviveTheScreenBeingMadeAgain() {
         var saved: String? = null
         val restoration = StateRestorationTester(compose)
-        restoration.setContent {
+        restoration.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF123456))) {
                 FtutterColorSetting("文字", "text", Color(0xFF808080)) { _, value -> saved = value }
             }
-        }
+        }}
         compose.onNodeWithTag("ftutter-color-text").performClick()
         compose.onNodeWithTag("ftutter-color-tab-theme").performClick()
         compose.onNodeWithTag("ftutter-theme-color-0").performClick()
@@ -65,7 +65,7 @@ class FtutterColorPickerStateAndReadingTest {
         val restoration = StateRestorationTester(compose)
         val first = FTUTTER_SEED_COLORS.toList()[0]
         val other = FTUTTER_SEED_COLORS.toList()[5]
-        restoration.setContent { MaterialTheme { FtutterMainColorSetting(first) { _, value -> saved = value } } }
+        restoration.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { FtutterMainColorSetting(first) { _, value -> saved = value } } }}
         compose.onNodeWithTag("ftutter-setting-main-color").performClick()
         compose.waitForIdle()
         restoration.emulateSavedInstanceStateRestore()
@@ -78,11 +78,11 @@ class FtutterColorPickerStateAndReadingTest {
     /** Each theme colour says its role and value, two roles of one colour are told apart, and the picked one is selected. */
     @Test fun everyThemeColourIsReadByItsRoleAndValue() {
         val same = Color(0xFF4CAF50)
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme(colorScheme = lightColorScheme(primary = same, secondary = same)) {
                 FtutterColorPickerDialog("文字色", same, onReset = {}, onOk = {}, onDismiss = {})
             }
-        }
+        }}
         compose.onNodeWithTag("ftutter-color-tab-theme").performClick()
         compose.waitForIdle()
         val read = descriptions("テーマカラー ")
@@ -96,7 +96,7 @@ class FtutterColorPickerStateAndReadingTest {
 
     @Test fun everyMainColourIsReadByItsValueAndThePickedOneIsSelected() {
         val current = FTUTTER_SEED_COLORS.toList()[3]
-        compose.setContent { MaterialTheme { FtutterMainColorCircles(current, size = 40) {} } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { FtutterMainColorCircles(current, size = 40) {} } }}
         val read = descriptions("メインカラー ")
         assertEquals(FTUTTER_SEED_COLORS.toList().size, read.size)
         assertEquals(read.size, read.map { it.first }.toSet().size)

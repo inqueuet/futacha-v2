@@ -61,6 +61,8 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -156,6 +158,8 @@ internal fun futaberDrawingPalette(colors: FutaberColors): ToshiakiPalette =
 @OptIn(ExperimentalTime::class)
 @Composable
 internal fun FutaberPostToolsHost(
+    /** Which writing this is (its thread or new thread): two of one board are two forms. */
+    formKey: Any?,
     state: FutaberPostToolsState,
     tools: FutaberPostTools,
     handwritingOnly: Boolean,
@@ -163,8 +167,12 @@ internal fun FutaberPostToolsHost(
     onCommentChange: (String) -> Unit,
     deleteKey: String,
     onPickFile: () -> Unit,
-    /** True when the form took the picture (G13). */
-    onAttach: (ImageData) -> Boolean,
+    /** The writing's attachment work: the several-picture and あぷ小 picks ask their changes through it (PostFormWork). */
+    work: com.valoser.futacha.shared.ui.picker.PostFormWork,
+    /** Takes the first picture of a several-picture pick inside its change: true only once it is the attachment. */
+    takePicture: suspend (ImageData, AttachmentRequest) -> Boolean,
+    /** A saved drawing, handed to the writing as a new change of the attachment. */
+    onDrawingSaved: suspend (ImageData) -> com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved,
     /** The board's address, for the Cookie guidance (whether this board's posting Cookies are kept). */
     boardUrl: String = "",
     /** The camera menu's 最近の画像・ライブラリ (the OS photo picker, L-B8 M37). */
@@ -174,6 +182,8 @@ internal fun FutaberPostToolsHost(
     /** P12-12: what the attachment does to its first picture, for the あいもげ 2nd and 3rd pictures. */
     prepareExtra: suspend (ImageData) -> Result<SanitizedAttachment> = { SanitizedAttachment.picked(it) }
 ) {
+    com.valoser.futacha.shared.ui.ReportPostingInFlight(state.busy)
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val colors = LocalFutaberColors.current
     val scope = rememberCoroutineScope()
     val appTasks = LocalFutaberAppTasks.current
@@ -198,50 +208,69 @@ internal fun FutaberPostToolsHost(
         onResult = { latestOnCommentChange(appendCompatPostText(latestComment, normalizeCompatSpeechResult(it))) },
         onError = { state.message = it }
     )
-    val pickUps = rememberAttachmentPickerLauncher(
+    val pickUps = com.valoser.futacha.shared.ui.board.rememberPostAttachmentPickerLauncher(
+        work = work,
+        piece = com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD,
         preference = tools.pickerPreference,
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         preferredFileManagerPackage = tools.preferredFileManagerPackage,
         onSelectionError = { state.message = it },
-        // Within the pick's own read: picking again cancels this preparation, so an older picture never lands last.
-        onImageSelected = { picked ->
+        // Within the pick's own change: picking again cancels this preparation, so an older picture never lands last.
+        onImageSelected = { picked, request ->
             // S-1: the location is removed as from the attachment (always in this mode); never uploaded as picked.
             when (val pick = com.valoser.futacha.shared.ui.toshiaki.prepareCompatUpsPick(picked, FUTABER_UPS_STRIP)) {
                 com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.StripFailed -> state.message = "画像の位置情報を削除できませんでした"
                 com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.TooLarge -> state.message = "あぷ小は3000KBまでです"
                 is com.valoser.futacha.shared.ui.toshiaki.ToshiakiUpsPick.Ready -> {
                     val prepared = pick.prepared
-                    if (prepared.shrunk) state.message = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_SHRUNK_NOTICE
-                    state.upsComment = ""
-                    state.upsDeleteKey = deleteKey
-                    state.upsImage = prepared.image
+                    val _ = work.commitNow(request) {
+                        if (prepared.shrunk) state.message = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_SHRUNK_NOTICE
+                        state.upsComment = ""
+                        state.upsDeleteKey = deleteKey
+                        state.upsImage = prepared.image
+                    }
                 }
             }
         }
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
     val latestAttachment by rememberUpdatedState(currentAttachment)
-    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(currentAttachment, boardUrl)
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(currentAttachment, boardUrl, formKey) { state.message = it }
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = com.valoser.futacha.shared.ui.toshiaki.toshiakiMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
+        work = work,
         onSelectionError = { state.message = it },
-        onImagesSelected = { picked, notice ->
+        // Runs as the pick's change, asked for as the picker opened: what the writing had then decides where they go.
+        onImagesSelected = { picked, notice, request ->
             // A pick that arrives while another tool runs is dropped, as before; its temp files go with it.
-            if (state.busy) picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard)
-            perform {
+            if (state.busy) {
+                withContext(Dispatchers.IO) { picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard) }
+                return@rememberMultipleImagePickerLauncher
+            }
+            state.busy = true
+            try {
                 val client = tools.httpClient
-                state.message = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
+                val told = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
                     picked, latestAttachment, !handwritingOnly, isAimogeBoard, boardUrl,
-                    setAttachment = onAttach,
+                    setAttachment = { image -> takePicture(image, request) },
                     upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", deleteKey, tools.appVersion).getOrThrow() } },
-                    appendName = { latestOnCommentChange(appendCompatPostText(latestComment, it)) },
+                    appendName = { name -> work.commitNow(request) { latestOnCommentChange(appendCompatPostText(latestComment, name)) } },
+                    isLatest = { work.isLatest(request) },
                     owner = aimogeExtrasOwner,
                     prepareExtra = prepareExtra,
                     // S-1: the pictures going to あぷ小 lose their location as the attachment does.
                     prepareUpload = FUTABER_UPS_STRIP,
                     notice = notice
                 ).ifEmpty { null }
+                if (told != null) state.message = told
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // any tool's failure is told; a cancel goes on
+                Logger.e(FUTABER_POST_TOOLS_PANEL_TAG, "A posting tool failed", failure)
+                state.message = failure.message ?: "操作に失敗しました"
+            } finally {
+                state.busy = false
             }
         }
     )
@@ -286,18 +315,20 @@ internal fun FutaberPostToolsHost(
                     Surface(Modifier.fillMaxSize().testTag("futaber-post-drawing"), color = colors.background) {
                         ToshiakiPostDrawingScreen(
                             onSaved = { image ->
-                                val _ = onAttach(image)
+                                val saved = onDrawingSaved(image)
+                                if (saved is com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.NotAttached) return@ToshiakiPostDrawingScreen saved
                                 state.drawing = false
                                 // A copy for the person, only when "手書きファイルの保存先" is set; a failure keeps the attachment.
                                 // Written afterwards on the app's scope (L39: the drawing screen waited for it).
                                 tools.fileSystem?.let { fs ->
-                                    launchCompatDrawingCopy(appTasks?.scope ?: scope, fs, tools.drawingCopyLocation, image,
+                                    launchCompatDrawingCopy(appTasks?.scope ?: compositionLastingWork, fs, tools.drawingCopyLocation, image,
                                         Clock.System.now().toEpochMilliseconds()) {
                                         Logger.w(FUTABER_POST_TOOLS_PANEL_TAG, "Failed to keep a copy of the drawing")
                                         val text = "手書き画像のコピーを保存できませんでした（添付はそのままです）"
                                         if (shown.value) state.message = text else appTasks?.notify?.invoke(text)
                                     }
                                 }
+                                saved
                             },
                             onBack = { state.drawing = false },
                             // The reference help's 手書き section, not としあき(仮)'s whole help (L70).
@@ -324,13 +355,29 @@ internal fun FutaberPostToolsHost(
                     if (client == null) {
                         state.upsImage = null
                         state.message = "通信機能を利用できません"
-                    } else perform {
+                    } else if (!state.busy) {
                         val uploadComment = state.upsComment
                         val uploadKey = state.upsDeleteKey
                         state.upsImage = null
-                        val fileName = uploadCompatUps(client, image, uploadComment, uploadKey, tools.appVersion).getOrThrow()
-                        latestOnCommentChange(appendCompatPostText(latestComment, fileName))
-                        state.message = "$fileName をアップロードしました"
+                        // The upload is the newest change of what あぷ小 adds to the text: a clear since keeps it empty.
+                        val request = work.ask(com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD)
+                        val job = work.start(scope, request) {
+                            try {
+                                val fileName = uploadCompatUps(client, image, uploadComment, uploadKey, tools.appVersion).getOrThrow()
+                                state.message = if (work.commitNow(request) { latestOnCommentChange(appendCompatPostText(latestComment, fileName)) }) {
+                                    "$fileName をアップロードしました"
+                                } else "$fileName をあぷ小へ上げましたが、入力を消したので本文には足していません"
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Throwable) {
+                                Logger.e(FUTABER_POST_TOOLS_PANEL_TAG, "A posting tool failed", failure)
+                                state.message = failure.message ?: "操作に失敗しました"
+                            }
+                        }
+                        if (job != null) {
+                            state.busy = true
+                            job.invokeOnCompletion { state.busy = false }
+                        }
                     }
                 }
             )

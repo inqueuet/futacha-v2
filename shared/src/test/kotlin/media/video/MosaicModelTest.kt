@@ -61,4 +61,35 @@ class MosaicModelTest {
         assertEquals(true, edited.reviewConfirmed(edited.regions)?.review?.confirmed)
         assertNull(MosaicDocument(drawn.regions).reviewConfirmed(drawn.regions))
     }
+
+    /**
+     * A new region's id is one no region holds, also in a document brought back after the process ended (a counter kept
+     * beside it started at 1 again, and adding to a document holding "1" failed the ids' check: the editor crashed).
+     */
+    @Test fun aNewRegionTakesAnIdNoRegionHolds() {
+        val restored = MosaicDocument(listOf(MosaicRegion("1", endUs = 1_000), MosaicRegion("3", endUs = 1_000)))
+        val (added, id) = restored.withNewRegion(1_000)!!
+        assertEquals("2", id)
+        assertEquals("4", added.withNewRegion(1_000)!!.second)
+        assertEquals("1", MosaicDocument().withNewRegion(1_000)!!.second)
+    }
+
+    /** Presses before the next frame: each adds to the newest document, and a full one takes no more. */
+    @Test fun aFullDocumentTakesNoMoreRegions() {
+        var document = MosaicDocument()
+        val ids = (1..20).map { document.withNewRegion(1_000)?.let { (next, id) -> document = next; id } }
+        assertEquals((1..16).map(Int::toString) + List(4) { null }, ids)
+        assertEquals(16, document.regions.size)
+    }
+
+    @Test fun undoAndRedoEndADragBegunBefore() {
+        val history = MosaicHistory()
+        history.commit(MosaicDocument(listOf(MosaicRegion("1", endUs = 1_000))))
+        val begun = history.turns
+        val _ = history.undo()
+        assertTrue(begun != history.turns)
+        val after = history.turns
+        val _ = history.redo()
+        assertTrue(after != history.turns)
+    }
 }

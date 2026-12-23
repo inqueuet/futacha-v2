@@ -1,12 +1,12 @@
 package com.valoser.futacha.shared.ui.picker
 
 import com.valoser.futacha.shared.util.OutsideCall
+import com.valoser.futacha.shared.util.OutsideWait
 import com.valoser.futacha.shared.util.outsideCall
 import com.valoser.futacha.shared.util.readBytesWithin
 import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withTimeoutOrNull
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.MAX_PICKED_IMAGE_BYTES
@@ -26,13 +26,8 @@ suspend fun readImageDataFromUri(
     }
     // The limit holds for the whole read, the other app's answers included: the queries and the open used to run on
     // the waiting coroutine, where the timeout could not stop them (OutsideDocuments).
-    return withTimeoutOrNull(timeoutMillis) {
-        outsideCall { runInterruptible { readPickedImage(context, uri, maxBytes) } }.getOrElse {
-            Logger.w("ImagePicker", "Could not read the picked image: ${it.javaClass.simpleName}")
-            null
-        }
-    } ?: run {
-        Logger.w("ImagePicker", "Timed out reading image data from URI: $uri")
+    return outsideCall(OutsideWait.Within(timeoutMillis)) { runInterruptible { readPickedImage(context, uri, maxBytes) } }.getOrElse {
+        Logger.w("ImagePicker", "Could not read the picked image: ${it.javaClass.simpleName}")
         null
     }
 }
@@ -101,7 +96,7 @@ private fun OutsideCall.readPickedImage(
         Logger.d("ImagePicker", "Successfully read image: $fileName (${bytes.size / 1024}KB)")
         // Extension-less display names (e.g. "1000012345") would otherwise be rejected as
         // an unsupported format even when the content is a JPEG/PNG/GIF/WebP.
-        com.valoser.futacha.shared.ui.toshiaki.toshiakiPostAttachmentWithDetectedExtension(ImageData(bytes, fileName))
+        com.valoser.futacha.shared.ui.toshiaki.toshiakiPostAttachmentWithDetectedExtension(ImageData(bytes, fileName, isHandwriting = false))
     } catch (e: InterruptedException) {
         throw e
     } catch (e: android.os.OperationCanceledException) {

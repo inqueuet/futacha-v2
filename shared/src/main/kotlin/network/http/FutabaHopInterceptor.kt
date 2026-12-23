@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.network.http
 
 import com.valoser.futacha.shared.network.AmbiguousRequestUrlException
+import com.valoser.futacha.shared.network.RefusedRedirectException
 import com.valoser.futacha.shared.network.CLIENT_AUTOMATIC_MAX_RETRIES
 import com.valoser.futacha.shared.network.FUTABA_BROWSER_ACCEPT_LANGUAGE
 import com.valoser.futacha.shared.network.FutabaBrowserIdentity
@@ -31,6 +32,9 @@ import kotlin.random.Random
 
 /** The cookie transaction a request belongs to, as an OkHttp request tag (10-4). */
 class CookieTransactionTag(val id: Long)
+
+/** The cookies a request carries for itself ([com.valoser.futacha.shared.network.RequestCookie]), as an OkHttp request tag. */
+class RequestCookiesTag(val cookies: List<com.valoser.futacha.shared.network.RequestCookie>)
 
 /** Per-request overrides the hop interceptor reads from the request (tags, or headers from the Ktor facade). */
 class HopRequestOptions(
@@ -117,7 +121,7 @@ class FutabaHopInterceptor(
         var redirected = resume?.redirected ?: false
         var firstAttempt = resume?.attempt ?: 0
         while (true) {
-            checkHop(request)
+            checkHop(request, redirected)
             val hop = request
             val wasRedirected = redirected
             val response = sendWithRetry(chain, prepare(request, transaction), callerRetries, hopTimeout, sends, firstAttempt) { attempt, cause ->
@@ -127,13 +131,11 @@ class FutabaHopInterceptor(
                 }
                 pause(chain, millis)
             }
-            firstAttempt = 0
-            storeCookies(response, transaction)
-            val next = try {
+            val next = response.closingOnFailure {
+                firstAttempt = 0
+                // Inside: a cookie save that fails (or is interrupted) closes the response it read them from.
+                storeCookies(response, transaction)
                 nextHop(request, response)
-            } catch (e: Throwable) {
-                response.close()
-                throw e
             } ?: return if (!redirected) response else
                 response.newBuilder().header(HOP_FINAL_URL_HEADER, response.request.url.toString()).build()
             response.close()
@@ -144,10 +146,11 @@ class FutabaHopInterceptor(
 
     private class SendCounter { var count = 0 }
 
-    private fun checkHop(request: Request) {
+    private fun checkHop(request: Request, redirected: Boolean) {
         val url = request.url.toString()
         if (isAmbiguousRedirectTarget(URLBuilder(url))) {
-            throw AmbiguousRequestUrlException("Refused an ambiguous redirect hop URL")
+            throw if (redirected) RefusedRedirectException("Refused an ambiguous redirect hop URL")
+            else AmbiguousRequestUrlException("Refused an ambiguous request URL")
         }
         if (images && !isAllowedImageRequest(request.method, request.url)) {
             throw ImageRedirectRejectedException()
@@ -163,15 +166,23 @@ class FutabaHopInterceptor(
                 if (request.header("Accept-Language") == null) builder.header("Accept-Language", FUTABA_BROWSER_ACCEPT_LANGUAGE)
             }
         }
+        // The request's own cookies, for this hop's host and path only, in place of the jar's of the same name.
+        val own = request.tag(RequestCookiesTag::class.java)?.cookies.orEmpty()
+            .filter { it.appliesTo(request.url.host, request.url.encodedPath) }
         val store = cookies
-        if (store != null) {
+        val fromJar = if (store != null) {
             val url = request.url.toString()
             // SEC-01: OkHttp refuses a header value with control or non-ASCII characters; a cookie stored before the
             // jar checked for them is skipped rather than failing every request to its host.
-            val sent = runBlocking { store.cookiesFor(url, transaction) }
+            runBlocking { store.cookiesFor(url, transaction) }
                 .filter { isPersistentCookieNameAllowed(it.name) && isPersistentCookieValueAllowed(it.value) }
-            if (sent.isNotEmpty()) builder.header("Cookie", sent.joinToString("; ") { "${it.name}=${it.value}" })
+                .filter { stored -> own.none { it.name == stored.name } }
+                .map { it.name to it.value }
+        } else {
+            emptyList()
         }
+        val sent = fromJar + own.map { it.name to it.value }
+        if (sent.isNotEmpty()) builder.header("Cookie", sent.joinToString("; ") { (name, value) -> "$name=$value" })
         return builder.build()
     }
 
@@ -237,13 +248,14 @@ class FutabaHopInterceptor(
     /** The wait for a caller that cannot suspend (OkHttp used directly): the OkHttp thread sleeps. */
     private fun pause(chain: Interceptor.Chain, millis: Long) {
         if (millis <= 0L) return
-        try {
-            Thread.sleep(millis)
+        // The call's cancel is seen during the wait (it does not interrupt the thread): it slept on up to 61 s.
+        val slept = try {
+            com.valoser.futacha.shared.util.sleepUnlessStopped(millis) { chain.call().isCanceled() }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             throw InterruptedIOException("Canceled").apply { initCause(e) }
         }
-        if (chain.call().isCanceled()) throw IOException("Canceled")
+        if (!slept || chain.call().isCanceled()) throw IOException("Canceled")
     }
 
     /** The redirect to follow after [response], or null to return it (the rules of HttpPostRedirectSupport). */
@@ -257,14 +269,14 @@ class FutabaHopInterceptor(
         val from = request.url.toString()
         // Location resolved against the hop answered: its query and fragment are Location's own (as the guard below).
         val nextUrl = runCatching { resolveUrlReference(from, location) }.getOrElse {
-            throw AmbiguousRequestUrlException("Refused an ambiguous redirect hop URL")
+            throw RefusedRedirectException("Refused an ambiguous redirect hop URL")
         }
         if (request.url.isHttps && nextUrl.protocol.name != "https") return null
         if (shouldRefuseRedirectHop(from, location)) {
-            throw AmbiguousRequestUrlException("Refused an ambiguous redirect hop URL")
+            throw RefusedRedirectException("Refused an ambiguous redirect hop URL")
         }
         val target = runCatching { nextUrl.buildString().toHttpUrl() }.getOrElse {
-            throw AmbiguousRequestUrlException("Refused an ambiguous redirect hop URL")
+            throw RefusedRedirectException("Refused an ambiguous redirect hop URL")
         }
         val builder = request.newBuilder().url(target)
         if (toGet) {

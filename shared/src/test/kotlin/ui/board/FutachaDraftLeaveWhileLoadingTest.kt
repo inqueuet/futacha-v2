@@ -54,14 +54,14 @@ class FutachaDraftLeaveWhileLoadingTest {
 
             var fields by mutableStateOf(FutachaDraftFields())
             var shown by mutableStateOf(true)
-            val form = FutachaDraftFormBinding(read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { null })
-            compose.setContent {
+            val form = FutachaDraftFormBinding(sendRecord = FutachaSendRecord(), read = { fields }, isOpen = { true }, restore = { fields = it }, sending = { null })
+            compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
                 if (shown) {
                     FutachaDraftPersistenceEffect(
                         store, fileSystem, FutachaDraftOwner.Reply(tabKey), enabled = true, form = form, onMessage = {}
                     )
                 }
-            }
+            }}
             compose.waitForIdle()
             fields = FutachaDraftFields(comment = "入力中")
             compose.waitForIdle()
@@ -69,7 +69,7 @@ class FutachaDraftLeaveWhileLoadingTest {
             compose.waitForIdle()
 
             queueHeld.complete(Unit)
-            runBlocking { FutachaDraftWriter.run { } }
+            runBlocking { FutachaDraftWriter.answer { } }
 
             assertEquals("保存済み\n入力中", runBlocking { store.loadDraft(tabKey)?.comment })
         } finally {

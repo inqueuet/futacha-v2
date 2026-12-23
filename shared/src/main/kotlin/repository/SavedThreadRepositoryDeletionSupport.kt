@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.finallyCleaning
 import com.valoser.futacha.shared.util.writeNewFile
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.model.SavedThread
@@ -108,6 +109,7 @@ internal fun buildSavedThreadDeletionErrorMessage(
 internal suspend fun SavedThreadRepository.executeSavedThreadDeleteOperation(
     request: SavedThreadDeleteOperationRequest
 ): SavedThreadIndex {
+    beforeIndexUse()
     return deleteMutex.withLock {
         executeSavedThreadDeleteOperationLocked(request)
     }
@@ -121,7 +123,7 @@ private suspend fun SavedThreadRepository.executeSavedThreadDeleteOperationLocke
         val plan: SavedThreadDeletePlan?
     )
 
-    val planState = withIndexLock {
+    val planState = withIndexLockAfterCheck {
         // Under the index lock the index commit checks it under: a save that commits after this is refused, one that
         // committed before is in the index read below and deleted with it.
         recordCutoffForDelete(request.savesBefore)
@@ -146,14 +148,26 @@ private suspend fun SavedThreadRepository.executeSavedThreadDeleteOperationLocke
     // CON-02: the folders deleted before a cancellation, so the recovery index leaves them out too.
     val deletedSoFar = mutableSetOf<String>()
     var latestIndex = planState.currentIndex
-    try {
+    // The backup is settled however the delete ends; a failure of that is kept with the delete's own, not in its place.
+    val finished = finallyCleaning<SavedThreadStorageDeletionResult>({
+        if (deletionResult?.deletionErrors?.isNotEmpty() == true) {
+            keepBackup = true
+        }
+        finalizeDeleteBackup(
+            backupPath = plan.backupIndexPath,
+            backupIndexJson = plan.backupIndexJson,
+            keepBackup = keepBackup,
+            successfullyDeletedStorageIds = deletionResult?.successfullyDeletedStorageIds ?: deletedSoFar,
+            cutoffSavedAtByStorageId = plan.cutoffSavedAtByStorageId
+        )
+    }) { try {
         deletionResult = executeSavedThreadDeletePlan(
             plan = plan,
             storageLockWaitTimeoutMillis = STORAGE_LOCK_WAIT_TIMEOUT_MILLIS,
             successfullyDeletedStorageIds = deletedSoFar
         )
         if (deletionResult.successfullyDeletedStorageIds.isNotEmpty()) {
-            withIndexLock {
+            withIndexLockAfterCheck {
                 val updatedIndex = buildUpdatedIndexUnlocked { threads ->
                     filterThreadsAfterSavedThreadDeletion(
                         threads = threads,
@@ -170,27 +184,17 @@ private suspend fun SavedThreadRepository.executeSavedThreadDeleteOperationLocke
                 }
             }
         }
+        deletionResult
     } catch (e: CancellationException) {
         keepBackup = true
         throw e
     } catch (e: Throwable) {
         keepBackup = true
         throw e
-    } finally {
-        if (deletionResult?.deletionErrors?.isNotEmpty() == true) {
-            keepBackup = true
-        }
-        finalizeDeleteBackup(
-            backupPath = plan.backupIndexPath,
-            backupIndexJson = plan.backupIndexJson,
-            keepBackup = keepBackup,
-            successfullyDeletedStorageIds = deletionResult?.successfullyDeletedStorageIds ?: deletedSoFar,
-            cutoffSavedAtByStorageId = plan.cutoffSavedAtByStorageId
-        )
-    }
+    } }
 
     buildSavedThreadDeletionErrorMessage(
-        deletionErrors = deletionResult.deletionErrors,
+        deletionErrors = finished.deletionErrors,
         subjectLabel = request.deletionErrorSubjectLabel
     )?.let { throw Exception(it) }
     return latestIndex
@@ -208,7 +212,7 @@ internal suspend fun SavedThreadRepository.finalizeDeleteBackup(
         // tables, or index.json itself, kept rows for folders that are gone. They go now, whatever cancelled the delete.
         withContext(NonCancellable) {
             runSuspendCatchingPreservingCancellation {
-                withIndexLock {
+                withIndexLockAfterCheck {
                     val updatedIndex = buildUpdatedIndexUnlocked { threads ->
                         filterThreadsAfterSavedThreadDeletion(threads, successfullyDeletedStorageIds, cutoffSavedAtByStorageId)
                     }
@@ -237,20 +241,37 @@ internal suspend fun SavedThreadRepository.finalizeDeleteBackup(
             )
         }
         val canonicalBackupPath = "$indexRelativePath.backup"
-        withIndexLock {
-        val recoveryIndex = buildUpdatedIndexUnlocked { threads ->
-            filterThreadsAfterSavedThreadDeletion(threads, successfullyDeletedStorageIds, cutoffSavedAtByStorageId)
-        }
-        writeStringAt(canonicalBackupPath, json.encodeToString(SavedThreadIndex.serializer(), recoveryIndex)).onFailure { copyError ->
+        // Caught: a failure to read the index here is logged, never in place of the delete's own failure.
+        runSuspendCatchingPreservingCancellation {
+            withIndexLockAfterCheck {
+                val recoveryIndex = buildUpdatedIndexUnlocked { threads ->
+                    filterThreadsAfterSavedThreadDeletion(threads, successfullyDeletedStorageIds, cutoffSavedAtByStorageId)
+                }
+                writeStringAt(canonicalBackupPath, json.encodeToString(SavedThreadIndex.serializer(), recoveryIndex)).getOrThrow()
+            }
+        }.onFailure { copyError ->
             Logger.w(
                 "SavedThreadRepository",
                 "Failed to promote delete backup to $canonicalBackupPath: ${copyError.message}"
             )
         }
-        } }
+        }
         return
     }
     cleanupStaleOperationBackups()
+}
+
+private enum class FolderDeletion {
+    REMOVED,
+    /** The thread was saved into it again after the plan was made: neither the folder nor its row goes. */
+    KEPT_LATER_SAVE,
+}
+
+/** Whether the list names the folder [storageId] for a save made after [plannedSavedAt] (the newest one planned to go). */
+private suspend fun SavedThreadRepository.savedAgainSince(storageId: String, plannedSavedAt: Long?): Boolean = withIndexLock {
+    readSavedThreadIndexUnlocked().threads.any { row ->
+        resolveSavedThreadStorageId(row) == storageId && (plannedSavedAt == null || row.savedAt > plannedSavedAt)
+    }
 }
 
 internal suspend fun SavedThreadRepository.executeSavedThreadDeletePlan(
@@ -263,15 +284,21 @@ internal suspend fun SavedThreadRepository.executeSavedThreadDeletePlan(
     plan.targetStorageIds.forEach { threadPath ->
         coroutineContext.ensureActive()
         yield()
-        val deleteResult = withTimeoutOrNull(storageLockWaitTimeoutMillis) {
-            ThreadStorageLockRegistry.withStorageLock(storageLockKey(threadPath)) {
-                deletePath(threadPath)
+        // Only the wait for the lock is timed: a delete that started runs to its end (timed as a whole, a slow delete was
+        // cut half way and the index kept a row for a half-deleted folder).
+        // Looked at again under the lock: a thread saved again after the plan was made uses the same folder, and the plan
+        // deleted what the list names as saved.
+        val deleteResult = ThreadStorageLockRegistry.withStorageLockOrNull(storageLockKey(threadPath), storageLockWaitTimeoutMillis) {
+            runSuspendCatchingPreservingCancellation {
+                if (savedAgainSince(threadPath, plan.cutoffSavedAtByStorageId[threadPath])) FolderDeletion.KEPT_LATER_SAVE
+                else FolderDeletion.REMOVED.also { deletePath(threadPath).getOrThrow() }
             }
         } ?: Result.failure(
             IllegalStateException("Timed out waiting for storage lock: $threadPath")
         )
+        if (deleteResult.getOrNull() == FolderDeletion.KEPT_LATER_SAVE) return@forEach
         val deleteError = deleteResult.exceptionOrNull()
-        if (deleteResult.isSuccess || isPathAlreadyDeleted(deleteError)) {
+        if (deleteResult.isSuccess || isKnownMissingAt(threadPath)) {
             successfullyDeletedStorageIds.add(threadPath)
         } else {
             deletionErrors.add(
@@ -344,7 +371,7 @@ internal suspend fun SavedThreadRepository.cleanupStaleOperationBackups() {
         }
         val newestSelectedTimestamp = targets.lastOrNull()?.second ?: return@forEach
         if (timestamp >= newestSelectedTimestamp) return@forEach
-        targets.removeAt(targets.lastIndex)
+        targets.removeLastOrNull()
         insertByTimestampAscending(candidate)
     }
     if (staleBackupCount == 0 || targets.isEmpty()) return
@@ -406,12 +433,3 @@ internal suspend fun SavedThreadRepository.writeNewDeleteBackup(backupPath: Stri
     }
 
 private const val DELETE_BACKUP_NAME_TRIES = 8
-
-internal fun isPathAlreadyDeleted(error: Throwable?): Boolean {
-    val message = error?.message?.lowercase().orEmpty()
-    if (message.isBlank()) return false
-    return message.contains("not found") ||
-        message.contains("no such file") ||
-        message.contains("does not exist") ||
-        message.contains("cannot find")
-}

@@ -3,6 +3,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
 
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.util.cutText
 import kotlinx.datetime.format
@@ -123,6 +124,24 @@ internal fun toshiakiPostAttachmentToolbarLabel(hasAttachment: Boolean): String 
 
 
 internal data class ToshiakiDrawingPoint(val x: Float, val y: Float)
+
+/**
+ * A stroke's points as plain numbers (x, y, x, y, …). A drawing may hold 2,000,000 points: as objects in a list they took
+ * several times the memory of their file, and a large kept drawing could not be opened again.
+ */
+internal class ToshiakiStrokePoints(private val xy: FloatArray) : AbstractList<ToshiakiDrawingPoint>(), RandomAccess {
+    override val size: Int get() = xy.size / 2
+    override fun get(index: Int): ToshiakiDrawingPoint = ToshiakiDrawingPoint(xy[index * 2], xy[index * 2 + 1])
+    override fun equals(other: Any?): Boolean = if (other is ToshiakiStrokePoints) xy.contentEquals(other.xy) else super.equals(other)
+    override fun hashCode(): Int = super.hashCode()
+
+    companion object {
+        fun of(points: List<ToshiakiDrawingPoint>): ToshiakiStrokePoints = ToshiakiStrokePoints(FloatArray(points.size * 2).also { xy ->
+            points.forEachIndexed { index, point -> xy[index * 2] = point.x; xy[index * 2 + 1] = point.y }
+        })
+    }
+}
+
 internal data class ToshiakiDrawingStroke(
     val colorArgb: Int,
     val widthPx: Float,
@@ -183,9 +202,9 @@ internal fun scaleCompatDrawingStrokesForReferencePng(
     return strokes.map { stroke ->
         stroke.copy(
             widthPx = (stroke.widthPx * widthScale).coerceAtLeast(1f),
-            points = stroke.points.map { point ->
-                ToshiakiDrawingPoint(point.x * scaleX, point.y * scaleY)
-            }
+            // The screen's strokes are in the picture's own space already: their points are not copied.
+            points = if (scaleX == 1f && scaleY == 1f) stroke.points
+            else stroke.points.map { point -> ToshiakiDrawingPoint(point.x * scaleX, point.y * scaleY) }
         )
     }
 }
@@ -208,6 +227,11 @@ internal fun toshiakiDrawingStrokeFits(strokes: List<ToshiakiDrawingStroke>, new
     }
     return points <= TOSHIAKI_DRAWING_MAX_POINTS
 }
+
+/** How many points one more stroke may have; none left when the strokes are at their limit. */
+internal fun toshiakiDrawingPointsLeft(strokes: List<ToshiakiDrawingStroke>): Long =
+    if (strokes.size >= TOSHIAKI_DRAWING_MAX_STROKES) 0L
+    else (TOSHIAKI_DRAWING_MAX_POINTS - strokes.sumOf { it.points.size.toLong() }).coerceAtLeast(0L)
 
 internal const val TOSHIAKI_DRAWING_FULL_MESSAGE = "これ以上は描けません（線の数・点の数の上限です）"
 
@@ -388,7 +412,7 @@ internal fun rememberCompatSpeechRecognizer(
             .orEmpty()
         if (candidate.isNotBlank()) currentOnResult(candidate)
     }
-    return {
+    return rememberNewestCall { ->
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.JAPAN.toLanguageTag())
@@ -550,7 +574,8 @@ internal suspend fun renderCompatDrawingPng(
             val encoded = output.toByteArrayOrNull() ?: error("手書き画像が大きすぎます")
             ImageData(
                 bytes = encoded,
-                fileName = "tegaki-${System.currentTimeMillis()}.png"
+                fileName = "tegaki-${System.currentTimeMillis()}.png",
+                isHandwriting = true
             )
         } finally {
             if (!bitmap.isRecycled) {
@@ -578,7 +603,7 @@ internal fun rememberCompatVideoAttachmentPreviewLauncher(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentOnError by rememberUpdatedState(onError)
-    return { attachment ->
+    return rememberNewestCall { attachment ->
         scope.launch {
             runSuspendCatchingPreservingCancellation {
                 val target = withContext(Dispatchers.IO) {

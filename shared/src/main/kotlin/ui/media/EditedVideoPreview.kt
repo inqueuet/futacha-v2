@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.media
 
+import com.valoser.futacha.shared.util.cleanUpBestEffort
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -19,7 +20,7 @@ internal fun EditedVideoPreview(source: VideoEditSource, playback: VideoEditPlay
             source.useFile {
                 ready = true
                 try { awaitCancellation() }
-                finally { withContext(NonCancellable) { playback.close(); playback.awaitReleased() } }
+                finally { cleanUpBestEffort("the preview player") { playback.close(); playback.awaitReleased() } }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error(failure.message ?: "編集プレビューを開けません") }
@@ -28,7 +29,7 @@ internal fun EditedVideoPreview(source: VideoEditSource, playback: VideoEditPlay
     if (!ready) Box(modifier) else NativePlatformVideoPlayer(
         videoUrl = com.valoser.futacha.shared.media.localMediaFileUri(source.path), playback = null, modifier = modifier,
         onStateChanged = { if (playback.isActive) {
-            if (it == VideoPlayerState.Error) error("編集プレビューを再生できません。コマ表示へ戻ります。") else onState(it)
+            if (it.isFailed) error("編集プレビューを再生できません。コマ表示へ戻ります。") else onState(it)
         } },
         onVideoSizeKnown = { _, _ -> }, areControlsVisible = false, onControlsVisibilityChanged = {},
         volume = 1f, isMuted = false, onMediaInfoKnown = {},

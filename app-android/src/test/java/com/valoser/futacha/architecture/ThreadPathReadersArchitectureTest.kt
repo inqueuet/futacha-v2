@@ -14,9 +14,10 @@ import org.junit.Test
  */
 class ThreadPathReadersArchitectureTest {
     private val earlier = mapOf(
+        "AiThreadUrlBoard.kt" to 1,
         "ArchiveReportProtocol.kt" to 1, "ArchiveSearch.kt" to 1, "BoardUtils.kt" to 1, "CatalogHtmlParserCore.kt" to 1,
-        "FtutterCatalogSupport.kt" to 1, "FtutterThreadUrls.kt" to 1, "FutaberAiRouter.kt" to 1, "FutaberMhtThread.kt" to 1,
-        "FutachaAiCommandCoalescingSupport.kt" to 1, "FutachaAiCommandRouter.kt" to 2, "FutachaAppBoardUrlSupport.kt" to 1,
+        "FtutterCatalogSupport.kt" to 1, "FtutterThreadUrls.kt" to 1, "FutaberMhtThread.kt" to 1,
+        "FutachaAiCommandCoalescingSupport.kt" to 1, "FutachaAppBoardUrlSupport.kt" to 1,
         "FutachaAppNavigationResolutionSupport.kt" to 1, "FutachaSharedBoardRepository.kt" to 1, "HttpBoardApiSupport.kt" to 1,
         "InAppThreadLinks.kt" to 1, "MainActivity.kt" to 1, "ThirdPartyArchiveSearch.kt" to 1, "ThreadHtmlParserCore.kt" to 1,
         "ThreadLoadSupport.kt" to 1, "ToshiakiCacheServer.kt" to 1, "ToshiakiCatalogCacheSearchDialog.kt" to 1,
@@ -45,8 +46,10 @@ class ThreadPathReadersArchitectureTest {
      * cuts written before are listed, as candidates for it (the frozen modes keep theirs); the list only shrinks.
      */
     private val earlierCuts = mapOf(
-        "FtutterBoardUrls.kt" to 1, "FtutterBoards.kt" to 1, "FtutterNgSupport.kt" to 1, "FutaberAiRouter.kt" to 1,
+        "AiThreadUrlBoard.kt" to 1, "FtutterBoardUrls.kt" to 1, "FtutterBoards.kt" to 1, "FtutterNgSupport.kt" to 1,
         "FutaberMhtSupport.kt" to 1, "FutachaAiCommandRouter.kt" to 1, "SharedKeys.kt" to 1,
+        // Only a key to remember by: the board itself is read by the shared reader from it.
+        "BoardOfRow.kt" to 1,
     )
 
     private val cut = Regex("""substringBefore(Last)?\("/?res/"""")

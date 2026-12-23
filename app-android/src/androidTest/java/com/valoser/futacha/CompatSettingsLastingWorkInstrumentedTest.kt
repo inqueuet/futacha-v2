@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -56,7 +55,7 @@ class CompatSettingsLastingWorkInstrumentedTest {
             val lasting = rememberCoroutineScope()
             MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 if (shown.value) ToshiakiSettingsScreen("storage", store, emptyMap(), null, onNavigate = {}, onBack = {},
-                    lastingScope = lasting, onLastingNotice = { notices += it })
+                    lastingScope = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(lasting), onLastingNotice = { notices += it })
             } }
         }
     }

@@ -94,6 +94,27 @@ class ArchiveReportOutboxCapacityTest {
         }
     }
 
+    @Test
+    fun aBatchStillBeingSentIsNotTakenBackBeforeItsTime() = runBlocking<Unit> {
+        val root = Files.createTempDirectory("futacha-outbox-sending").toFile()
+        val store = androidCompatibilityStore(JvmFileSystem(root))
+        try {
+            store.initialize()
+            val now = 1_000_000L
+            store.noteViewed("https://may.2chan.net/b/res/1.htm", now)
+            val sentAt = now + ARCHIVE_REPORT_SEND_DELAY_MILLIS
+            requireNotNull(store.claimArchiveReportBatch(sentAt, "12345678-sending"))
+            val stale = generateSequence(sentAt) { it + 1_000L }
+                .first { com.valoser.futacha.shared.classic.archiveReportStaleCutoffEpochMillis(it) >= sentAt }
+            assertEquals(0, store.recoverStaleArchiveReports(sentAt))
+            assertEquals(0, store.recoverStaleArchiveReports(stale - 1_000L))
+            assertEquals(1, store.recoverStaleArchiveReports(stale))
+        } finally {
+            store.close()
+            root.deleteRecursively()
+        }
+    }
+
     // Audit 60: a sending row without a start time was never taken back by the stale recovery.
     @Test
     fun aSendingRowWithoutAStartTimeIsTakenBack() = runBlocking<Unit> {

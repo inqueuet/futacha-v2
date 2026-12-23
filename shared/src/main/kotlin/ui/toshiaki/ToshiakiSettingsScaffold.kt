@@ -55,6 +55,22 @@ import com.valoser.futacha.shared.mode.ExperienceProfileUiController
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.util.StateRef
 
+/**
+ * The settings screens' saves: both run on the settings screen's lasting work, so a setting the person changed is written
+ * also when the screen is left meanwhile. An interface rather than function values, so the blocks carry the mark Lint
+ * reads (`WorkOutlivingTheScreen`).
+ */
+internal interface ToshiakiSettingsSaves {
+    fun launchSave(running: androidx.compose.runtime.MutableState<Boolean>?, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit)
+    fun saveShown(
+        keys: Set<String>,
+        shown: ToshiakiShownSetting,
+        running: androidx.compose.runtime.MutableState<Boolean>?,
+        tellFailure: ((Throwable) -> Unit)?,
+        @com.valoser.futacha.shared.util.OutlivesTheScreen save: suspend () -> Unit,
+    )
+}
+
 @Composable
 internal fun ToshiakiSettingsScaffold(
     settingsDialogs: ToshiakiSettingsDialogState,
@@ -76,8 +92,7 @@ internal fun ToshiakiSettingsScaffold(
     groups: List<Pair<String, List<ToshiakiSettingEntry>>>,
     imageCacheClearInProgressRef: StateRef<Boolean>,
     isUpdateCheckEnabled: Boolean,
-    launchSettingsSafelyFn: (androidx.compose.runtime.MutableState<Boolean>?, suspend () -> Unit) -> Unit,
-    saveShownSettingFn: (Set<String>, ToshiakiShownSetting, androidx.compose.runtime.MutableState<Boolean>?, ((Throwable) -> Unit)?, suspend () -> Unit) -> Unit,
+    saves: ToshiakiSettingsSaves,
     modeDialogRef: StateRef<Boolean>,
     modernPresentation: Boolean,
     onArchiveReportEnabledChanged: (Boolean) -> Unit,
@@ -141,15 +156,15 @@ internal fun ToshiakiSettingsScaffold(
     val threadCacheClearInProgress by threadCacheClearInProgressRef
     var threadCacheUsageBytes by settingsStorage.threadCacheUsageBytesState
     var transientNotice by settingsStorage.transientNoticeState
-    fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, block: suspend () -> Unit): Unit = launchSettingsSafelyFn(running, block)
+    fun launchSettingsSafely(running: androidx.compose.runtime.MutableState<Boolean>? = null, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit): Unit = saves.launchSave(running, block)
     /** Saves a setting the person changed; [shown] says how the screen shows it (see the settings screen). */
     fun saveShownSetting(
         keys: Set<String>,
         shown: ToshiakiShownSetting,
         running: androidx.compose.runtime.MutableState<Boolean>? = null,
         tellFailure: ((Throwable) -> Unit)? = null,
-        save: suspend () -> Unit,
-    ): Unit = saveShownSettingFn(keys, shown, running, tellFailure, save)
+        @com.valoser.futacha.shared.util.OutlivesTheScreen save: suspend () -> Unit,
+    ): Unit = saves.saveShown(keys, shown, running, tellFailure, save)
     Scaffold(
         containerColor = SecondaryBackground,
         topBar = {
@@ -237,6 +252,19 @@ internal fun ToshiakiSettingsScaffold(
                     androidx.compose.material3.Switch(preferences[key] == "ON", onCheckedChange = { enabled ->
                         saveShownSetting(setOf(key), ToshiakiShownSetting.FromStore) { store.savePreference(key, if (enabled) "ON" else "OFF") }
                     }, Modifier.toshiakiControlLabel(label))
+                }
+            }
+            if (!modernPresentation && path == "thread") item(key = "ng-chain") {
+                Row(Modifier.fillMaxWidth().padding(16.dp).testTag("compat-setting-ng-chain"), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("連鎖NG", Modifier.toshiakiLabelReadByControl())
+                        Text("NGで隠したレスを引用しているレスも、続けて隠します。")
+                    }
+                    androidx.compose.material3.Switch(toshiakiNgChainEnabled(preferences), onCheckedChange = { enabled ->
+                        saveShownSetting(setOf(TOSHIAKI_NG_CHAIN_KEY), ToshiakiShownSetting.FromStore) {
+                            store.savePreference(TOSHIAKI_NG_CHAIN_KEY, if (enabled) "ON" else "OFF")
+                        }
+                    }, Modifier.toshiakiControlLabel("連鎖NG"))
                 }
             }
             if (path == "control") item(key = "boards-from-bottom") {
@@ -384,7 +412,9 @@ internal fun ToshiakiSettingsScaffold(
                         when {
                             isMode -> modeDialog = true
                             isUpdateCheckToggle -> onUpdateCheckChanged(next)
-                            isArchiveReportToggle && !archiveReportSettingInProgress -> {
+                            // A tap while the last change is still saved is let go: with the guard in this branch's
+                            // condition it fell to the general branch below and wrote an unrelated key.
+                            isArchiveReportToggle -> if (!archiveReportSettingInProgress) {
                                 saveShownSetting(
                                     setOf(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY),
                                     ToshiakiShownSetting.AfterSave,
@@ -572,14 +602,16 @@ internal fun ToshiakiSettingsScaffold(
                             else if (isCustomImageSearch) {
                                 applyCustomImageSearch(!customImageSearchChecked)
                             }
-                            else if ((isSettingsRestore || isNgRestore) && !backupInProgress) {
-                                backupFilePicker(if (isSettingsRestore) ToshiakiFileBackupPurpose.SETTINGS else ToshiakiFileBackupPurpose.NG)
+                            else if (isSettingsRestore || isNgRestore) {
+                                // The guard is inside each branch: in its condition, a tap while one runs fell to the last
+                                // branch and opened an empty dialog.
+                                if (!backupInProgress) backupFilePicker(if (isSettingsRestore) ToshiakiFileBackupPurpose.SETTINGS else ToshiakiFileBackupPurpose.NG)
                             }
-                            else if (isLegacyRestore && !backupInProgress) {
-                                backupDirectoryPicker(ToshiakiFolderBackupPurpose.LEGACY)
+                            else if (isLegacyRestore) {
+                                if (!backupInProgress) backupDirectoryPicker(ToshiakiFolderBackupPurpose.LEGACY)
                             }
-                            else if ((isSettingsSave || isNgSave) && !backupInProgress) {
-                                backupDirectoryPicker(
+                            else if (isSettingsSave || isNgSave) {
+                                if (!backupInProgress) backupDirectoryPicker(
                                     if (isSettingsSave) ToshiakiFolderBackupPurpose.SAVE_SETTINGS else ToshiakiFolderBackupPurpose.SAVE_NG
                                 )
                             }

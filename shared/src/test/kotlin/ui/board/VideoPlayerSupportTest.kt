@@ -150,8 +150,8 @@ class VideoPlayerSupportTest {
 
     @Test
     fun resolveReadyVideoPlayerState_and_normalizeVolume_match_expected_behavior() {
-        assertEquals(VideoPlayerState.Ready, videoPlayerStateOf(androidx.media3.common.Player.STATE_READY, true))
-        assertEquals(VideoPlayerState.Idle, videoPlayerStateOf(androidx.media3.common.Player.STATE_READY, false))
+        assertEquals(VideoPlayerState.Ready, videoPlayerStateOf(androidx.media3.common.Player.STATE_READY, true, wasReady = false))
+        assertEquals(VideoPlayerState.Idle, videoPlayerStateOf(androidx.media3.common.Player.STATE_READY, false, wasReady = false))
 
         assertEquals(0f, normalizeVideoPlayerVolume(0.8f, isMuted = true))
         assertEquals(0f, normalizeVideoPlayerVolume(-1f, isMuted = false))
@@ -244,16 +244,56 @@ class VideoPlayerSupportTest {
     fun aStateReadTogetherDoesNotDependOnTheOrderOfItsChanges() {
         val player = androidx.media3.common.Player::class.java
         val states = listOf("STATE_IDLE", "STATE_BUFFERING", "STATE_READY", "STATE_ENDED").map { player.getField(it).getInt(null) }
-        for (state in states) for (playing in listOf(true, false)) {
+        for (state in states) for (playing in listOf(true, false)) for (wasReady in listOf(true, false)) {
             val expected = when (state) {
-                androidx.media3.common.Player.STATE_BUFFERING -> VideoPlayerState.Buffering
+                androidx.media3.common.Player.STATE_BUFFERING -> if (wasReady) VideoPlayerState.Rebuffering else VideoPlayerState.Buffering
                 androidx.media3.common.Player.STATE_READY -> if (playing) VideoPlayerState.Ready else VideoPlayerState.Idle
                 androidx.media3.common.Player.STATE_ENDED -> VideoPlayerState.Idle
                 else -> null
             }
-            assertEquals(expected, videoPlayerStateOf(state, playing), "$state $playing")
+            assertEquals(expected, videoPlayerStateOf(state, playing, wasReady), "$state $playing $wasReady")
         }
         // Playing, then out of buffer: the batch is BUFFERING with isPlaying false, in either order.
-        assertEquals(VideoPlayerState.Buffering, videoPlayerStateOf(androidx.media3.common.Player.STATE_BUFFERING, false))
+        assertEquals(VideoPlayerState.Rebuffering, videoPlayerStateOf(androidx.media3.common.Player.STATE_BUFFERING, false, wasReady = true))
+    }
+
+    /**
+     * Reported: the controls came up during a video as if it had been tapped. Every order of up to four states told
+     * after playing began, with the controls hidden or opened by the person at any point: only a stop (paused, ended,
+     * failed, opening another) brings them up, and only playing begun after a stop hides them.
+     */
+    @Test
+    fun aWaitForDataNeitherBringsUpNorHidesTheControls() {
+        fun sweep(left: Int, visible: Boolean, settled: VideoPlayerState) {
+            if (left == 0) return
+            for (opened in setOf(visible, true)) for (next in VideoPlayerState.entries) {
+                val after = videoControlsAfter(opened, settled, next)
+                val expected = when {
+                    next.holdsControls -> true
+                    next == VideoPlayerState.Rebuffering || settled == VideoPlayerState.Ready -> opened
+                    else -> false
+                }
+                assertEquals(expected, after, "$opened, $settled, then $next")
+                sweep(left - 1, after, if (next == VideoPlayerState.Rebuffering) settled else next)
+            }
+        }
+        sweep(4, visible = false, settled = VideoPlayerState.Ready)
+        val waiting = resolveVideoPreviewChromeState(VideoPlayerState.Rebuffering)
+        assertTrue(waiting.isBuffering)
+        assertFalse(waiting.showsControlPanel)
+        assertFalse(waiting.showsCloseButton)
+        assertTrue(resolveVideoPreviewChromeState(VideoPlayerState.Rebuffering, controlsVisible = true).showsControlPanel)
+    }
+
+    /** A screen drawn again for another reason leaves the panel alone: it may have hidden itself or been opened since. */
+    @Test
+    fun thePanelIsShownOrHiddenOncePerChange() {
+        val controls = AppliedVideoControls()
+        assertEquals(
+            listOf(VideoControlsCommand.SHOW, VideoControlsCommand.LEAVE, VideoControlsCommand.HIDE, VideoControlsCommand.LEAVE, VideoControlsCommand.SHOW),
+            listOf(true, true, false, false, true).map(controls::next)
+        )
+        controls.forget() // another player on the panel
+        assertEquals(listOf(VideoControlsCommand.SHOW, VideoControlsCommand.LEAVE), listOf(true, true).map(controls::next))
     }
 }

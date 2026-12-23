@@ -12,9 +12,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
+import com.valoser.futacha.shared.state.orSettingNotSaved
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.site.CanonicalThreadUrl
 import com.valoser.futacha.shared.classic.ClassicHistoryEntry
+import com.valoser.futacha.shared.ai.confirmTargetKind
 import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.classic.ClassicHost
@@ -41,6 +43,7 @@ import com.valoser.futacha.shared.ai.requiresConfirmation
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
 import com.valoser.futacha.shared.ai.wordParameter
+import com.valoser.futacha.shared.ui.withAddressesFor
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
@@ -50,21 +53,20 @@ import com.valoser.futacha.shared.ui.FutachaAppLockHolder
 import com.valoser.futacha.shared.util.StateRef
 
 internal fun runToshiakiPlatformAiCommand(
-    command: FutachaAiCommand, confirmed: Boolean,
+    command: FutachaAiCommand, confirmedBy: com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest?,
     appLock: FutachaAppLockHolder,
     boardsRef: StateRef<List<ClassicBoard>>,
     catalogAiSlot: ToshiakiAiScreenCommandSlot,
     compatibilityHistoryRefresh: (suspend () -> Result<String>)?,
-    currentPlatformAiTab: () -> ClassicTab?,
     appDialogs: ToshiakiAppDialogState,
     deliverPlatformAiThreadCommand: (FutachaAiCommand, FutachaAiAction) -> Unit,
     dispatchFn: (ClassicEvent, Boolean) -> Unit,
     historiesRef: StateRef<List<ClassicHistoryEntry>>,
     historyAutoSavedThreadRepository: SavedThreadRepository?,
     importedHistoryRepository: SavedThreadRepository?,
-    launchStoreSafelyFn: (String, String?, suspend () -> Unit) -> Job,
+    storeWork: ToshiakiStoreWork,
     mixOverlayIdRef: StateRef<String?>,
-    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, (() -> Unit)?) -> Unit,
+    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, ((ToshiakiOpenEnd) -> Unit)?) -> Unit,
     platformAiHistoryRefresh: ToshiakiJobSlot,
     preferencesRef: StateRef<Map<String, String>>,
     savedThreadRepository: SavedThreadRepository?,
@@ -77,9 +79,8 @@ internal fun runToshiakiPlatformAiCommand(
     var deepLinkError by appDialogs.deepLinkErrorState
     fun dispatch(requested: ClassicEvent, keepMixReturn: Boolean = false) = dispatchFn(requested, keepMixReturn)
     var histories by historiesRef
-    fun launchStoreSafely(operation: String, userMessage: String? = null, block: suspend () -> Unit): Job = launchStoreSafelyFn(operation, userMessage, block)
     var mixOverlayId by mixOverlayIdRef
-    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onOpened: (() -> Unit)? = null) = openCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onOpened)
+    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onEnded: ((ToshiakiOpenEnd) -> Unit)? = null) = openCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onEnded)
     var pendingPlatformAiConfirmation by appDialogs.pendingPlatformAiConfirmationState
     var pendingUnregisteredDeepLink by appDialogs.pendingUnregisteredDeepLinkState
     var platformAiFeedback by appDialogs.platformAiFeedbackState
@@ -92,9 +93,54 @@ internal fun runToshiakiPlatformAiCommand(
         deepLinkError = com.valoser.futacha.shared.mix.MIX_AI_REFUSED
         return
     }
-    if (command.requiresConfirmation() && !confirmed) {
-        if (shouldShowCompatPlatformAiConfirmation(pendingPlatformAiConfirmation)) {
-            pendingPlatformAiConfirmation = command
+    if (confirmedBy != null && confirmedBy.command != command) {
+        deepLinkError = com.valoser.futacha.shared.ui.AI_DELETE_TARGET_CHANGED_MESSAGE
+        return
+    }
+    // Goes on only on what the question showed: a screen moved meanwhile would have it act on what is open now. A delete
+    // checks its one row itself (AiDeleteTarget).
+    if (confirmedBy != null &&
+        command.action.confirmTargetKind() != com.valoser.futacha.shared.ai.AiConfirmTargetKind.DeleteOne &&
+        confirmedBy.target != toshiakiPlatformAiConfirmTarget(command, state, boards)
+    ) {
+        deepLinkError = com.valoser.futacha.shared.ui.AI_DELETE_TARGET_CHANGED_MESSAGE
+        return
+    }
+    if (command.requiresConfirmation() && confirmedBy == null) {
+        if (!shouldShowCompatPlatformAiConfirmation(pendingPlatformAiConfirmation)) return
+        fun ask(found: com.valoser.futacha.shared.ui.AiDeleteFound?) {
+            if (!shouldShowCompatPlatformAiConfirmation(pendingPlatformAiConfirmation)) return
+            pendingPlatformAiConfirmation = com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest(
+                command = command,
+                title = "AI操作の確認",
+                message = found?.let { com.valoser.futacha.shared.ai.buildFutachaAiConfirmationMessage(command, it.lines()) }
+                    ?: toshiakiPlatformAiConfirmationMessage(command),
+                confirmLabel = "続行",
+                target = found?.key?.encode() ?: toshiakiPlatformAiConfirmTarget(command, state, boards)
+            )
+        }
+        // A delete shows the one target it found, and after OK deletes only that one (AiDeleteTarget); one that cannot
+        // name a single target is refused before anything is asked.
+        when (command.action) {
+            FutachaAiAction.DeleteHistoryEntry -> when (val pick = toshiakiHistoryToDelete(command, histories, boards)) {
+                is com.valoser.futacha.shared.ui.AiDeletePick.Refused -> deepLinkError = pick.message
+                is com.valoser.futacha.shared.ui.AiDeletePick.Found -> ask(pick.found)
+            }
+            FutachaAiAction.DeleteBoard -> when (val pick = toshiakiBoardToDelete(command, state, boards)) {
+                is com.valoser.futacha.shared.ui.AiDeletePick.Refused -> deepLinkError = pick.message
+                is com.valoser.futacha.shared.ui.AiDeletePick.Found -> ask(pick.found)
+            }
+            FutachaAiAction.DeleteSavedThread -> {
+                val repository = savedThreadRepository
+                if (repository == null) deepLinkError = "保存済みスレの保存先を利用できません"
+                else storeWork.launchTold("AI command", "操作に失敗しました") {
+                    when (val pick = toshiakiSavedToDelete(command, repository.withAddressesFor(command, toshiakiAiShownThread(state)), state, boards)) {
+                        is com.valoser.futacha.shared.ui.AiDeletePick.Refused -> deepLinkError = pick.message
+                        is com.valoser.futacha.shared.ui.AiDeletePick.Found -> ask(pick.found)
+                    }
+                }
+            }
+            else -> ask(null)
         }
         return
     }
@@ -123,7 +169,7 @@ internal fun runToshiakiPlatformAiCommand(
                 deepLinkError = "履歴更新サービスを利用できません"
             } else if (!platformAiHistoryRefresh.isActive) {
                 // Coalesced like FutachaApp: a repeated command while one runs is dropped.
-                platformAiHistoryRefresh.job = launchStoreSafely("AI command", "操作に失敗しました") {
+                platformAiHistoryRefresh.job = storeWork.launchTold("AI command", "操作に失敗しました") {
                     refresh()
                         .onSuccess { message -> platformAiFeedback = message }
                         .onFailure { failure ->
@@ -176,33 +222,38 @@ internal fun runToshiakiPlatformAiCommand(
                 dispatch(ClassicEvent.OpenCatalog(board.key))
             }
         }
-        FutachaAiAction.EnablePrivacyFilter -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setPrivacyFilterEnabled(true) }
-        FutachaAiAction.DisablePrivacyFilter -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setPrivacyFilterEnabled(false) }
-        FutachaAiAction.EnableBackgroundRefresh -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setBackgroundRefreshEnabled(true) }
-        FutachaAiAction.DisableBackgroundRefresh -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setBackgroundRefreshEnabled(false) }
-        FutachaAiAction.EnableThreadSummaryMode -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setThreadSummaryModeEnabled(true) }
-        FutachaAiAction.DisableThreadSummaryMode -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setThreadSummaryModeEnabled(false) }
-        FutachaAiAction.EnableAiPostFilter -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setAiPostFilterEnabled(true) }
-        FutachaAiAction.DisableAiPostFilter -> launchStoreSafely("AI command", "操作に失敗しました") { stateStore?.setAiPostFilterEnabled(false) }
+        FutachaAiAction.EnablePrivacyFilter -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setPrivacyFilterEnabled(true)?.orSettingNotSaved() }
+        FutachaAiAction.DisablePrivacyFilter -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setPrivacyFilterEnabled(false)?.orSettingNotSaved() }
+        FutachaAiAction.EnableBackgroundRefresh -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setBackgroundRefreshEnabled(true)?.orSettingNotSaved() }
+        FutachaAiAction.DisableBackgroundRefresh -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setBackgroundRefreshEnabled(false)?.orSettingNotSaved() }
+        FutachaAiAction.EnableThreadSummaryMode -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setThreadSummaryModeEnabled(true)?.orSettingNotSaved() }
+        FutachaAiAction.DisableThreadSummaryMode -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setThreadSummaryModeEnabled(false)?.orSettingNotSaved() }
+        FutachaAiAction.EnableAiPostFilter -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setAiPostFilterEnabled(true)?.orSettingNotSaved() }
+        FutachaAiAction.DisableAiPostFilter -> storeWork.launchTold("AI command", "操作に失敗しました") { stateStore?.setAiPostFilterEnabled(false)?.orSettingNotSaved() }
         FutachaAiAction.SetCatalogMode -> {
             val board = resolvePlatformAiBoard(command, state, boards)
             val sort = resolvePlatformAiCatalogSort(command)
             when {
                 board == null -> deepLinkError = "対象板を特定できませんでした"
                 sort == null -> deepLinkError = "カタログモードを特定できませんでした"
-                else -> launchStoreSafely("AI command", "操作に失敗しました") {
-                    saveCompatCatalogSortChoice(store, board.key, sort)
-                    // The catalog on screen already read its order: it is told to change and read again, as when
-                    // the order is chosen there (re-audit L15: the order was stored and the screen stayed as it was).
-                    if (state.catalogHostBoardKey == board.key) catalogAiSlot.forward(command)
-                    dispatch(ClassicEvent.OpenCatalog(board.key))
+                else -> {
+                    // The command is the person's move: the order is stored whatever comes next, and the catalog opens
+                    // only while no later move was made (ScreenMoves).
+                    val move = appNavigation.moves.ask()
+                    storeWork.launchTold("AI command", "操作に失敗しました") {
+                        saveCompatCatalogSortChoice(store, board.key, sort)
+                        // The catalog on screen already read its order: it is told to change and read again, as when
+                        // the order is chosen there (re-audit L15: the order was stored and the screen stayed as it was).
+                        if (state.catalogHostBoardKey == board.key) catalogAiSlot.forward(command)
+                        appNavigation.moves.showIfLatest(move) { dispatch(ClassicEvent.OpenCatalog(board.key)) }
+                    }
                 }
             }
         }
         FutachaAiAction.AddWatchWord -> {
             val word = command.wordParameter()
             if (word.isNullOrBlank()) deepLinkError = "追加する監視ワードを指定してください"
-            else launchStoreSafely("AI command", "操作に失敗しました") {
+            else storeWork.launchTold("AI command", "操作に失敗しました") {
                 ClassicWatcherRepository(store).editRules { existing ->
                     (existing + com.valoser.futacha.shared.classic.ClassicWatchRule(word.trim())).distinct()
                 }
@@ -227,7 +278,7 @@ internal fun runToshiakiPlatformAiCommand(
                 } else {
                     ClassicNgKind.THREAD_WORD
                 }
-                launchStoreSafely("AI command", "操作に失敗しました") {
+                storeWork.launchTold("AI command", "操作に失敗しました") {
                     val added = store.upsertNgRule(
                         ClassicNgRule(
                             id = classicNgRuleId(kind, "*", value),
@@ -241,7 +292,7 @@ internal fun runToshiakiPlatformAiCommand(
                 }
             }
         }
-        FutachaAiAction.ClearHistory -> launchStoreSafely("AI command", "操作に失敗しました") {
+        FutachaAiAction.ClearHistory -> storeWork.launchTold("AI command", "操作に失敗しました") {
             val modernStore = stateStore
             if (modernStore != null) {
                 clearHistory(
@@ -250,36 +301,25 @@ internal fun runToshiakiPlatformAiCommand(
                     importedHistoryRepository = importedHistoryRepository,
                     compatibilityStore = store,
                     onSkippedThreadsCleared = {},
-                    onAutoSavedThreadDeleteFailure = { failure ->
-                        Logger.e("CompatibilityApp", "AI history payload purge failed", failure)
-                    }
-                )
+                ).toldWhenNotDone()
             } else {
                 store.clearHistory()
-                listOfNotNull(historyAutoSavedThreadRepository, importedHistoryRepository)
+                val failures = listOfNotNull(historyAutoSavedThreadRepository, importedHistoryRepository)
                     .distinct()
-                    .forEach { repository ->
-                        repository.purgeAllStorage().exceptionOrNull()?.let { failure ->
-                            Logger.e("CompatibilityApp", "AI history payload purge failed", failure)
-                        }
-                    }
+                    .mapNotNull { repository -> repository.purgeAllStorage().exceptionOrNull() }
+                (if (failures.isEmpty()) com.valoser.futacha.shared.ui.HistoryDeletion.Done
+                else com.valoser.futacha.shared.ui.HistoryDeletion.SavedCopiesLeft(failures)).toldWhenNotDone()
             }
         }
         FutachaAiAction.DeleteHistoryEntry -> {
-            val target = resolvePlatformAiThread(command, state, boards)
-            if (target == null) deepLinkError = "削除する履歴を特定できませんでした"
-            else launchStoreSafely("AI command", "操作に失敗しました") {
-                val compatibilityEntry = histories.firstOrNull { entry ->
-                    entry.canonicalUrl == target.first.canonicalUrl
-                }
-                if (compatibilityEntry == null) {
-                    deepLinkError = "削除する履歴を特定できませんでした"
-                    return@launchStoreSafely
-                }
+            val target = toshiakiHistoryToDelete(command, histories, boards).confirmedBy(confirmedBy)
+            if (target is com.valoser.futacha.shared.ui.AiDeletePick.Refused) deepLinkError = target.message
+            else if (target is com.valoser.futacha.shared.ui.AiDeletePick.Found) storeWork.launchTold("AI command", "操作に失敗しました") {
+                val compatibilityEntry = target.row
                 val modernStore = stateStore
                 // Searched off the main thread (L44).
                 // Every AppState row of that thread (audit F7): the AppState history can hold it under two board ids.
-                val modernEntries = modernStore?.history?.first()
+                val modernEntries = modernStore?.readHistory()
                     ?.let { history -> findModernHistoryEntriesFor(history, compatibilityEntry.canonicalUrl) }
                     .orEmpty().ifEmpty { listOfNotNull(compatibilityEntry.toModernThreadHistoryEntry()) }
                 if (modernStore != null && modernEntries.isNotEmpty()) {
@@ -289,22 +329,19 @@ internal fun runToshiakiPlatformAiCommand(
                         importedHistoryRepository = importedHistoryRepository,
                         compatibilityStore = store,
                         entries = modernEntries,
-                        onAutoSavedThreadDeleteFailure = { failure ->
-                            Logger.e("CompatibilityApp", "AI history payload deletion failed", failure)
-                        }
-                    )
+                    ).toldWhenNotDone()
                 } else {
                     store.deleteHistory(compatibilityEntry.canonicalUrl)
-                    listOfNotNull(historyAutoSavedThreadRepository, importedHistoryRepository)
+                    val failures = listOfNotNull(historyAutoSavedThreadRepository, importedHistoryRepository)
                         .distinct()
-                        .forEach { repository ->
+                        .mapNotNull { repository ->
                             repository.purgeThreadStorage(
                                 threadId = compatibilityEntry.threadNo,
                                 boardId = compatibilityEntry.boardKey
-                            ).exceptionOrNull()?.let { failure ->
-                                Logger.e("CompatibilityApp", "AI history payload deletion failed", failure)
-                            }
+                            ).exceptionOrNull()
                         }
+                    (if (failures.isEmpty()) com.valoser.futacha.shared.ui.HistoryDeletion.Done
+                    else com.valoser.futacha.shared.ui.HistoryDeletion.SavedCopiesLeft(failures)).toldWhenNotDone()
                 }
             }
         }
@@ -313,21 +350,13 @@ internal fun runToshiakiPlatformAiCommand(
             if (repository == null) {
                 deepLinkError = "保存済みスレの保存先を利用できません"
             } else {
-                val active = currentPlatformAiTab()
-                val requestedThread = command.threadIdParameter() ?: active?.threadNo
-                val requestedBoard = resolvePlatformAiBoard(command, state, boards)?.key ?: active?.boardKey
-                launchStoreSafely("AI command", "操作に失敗しました") {
-                    val matches = repository.getAllThreads().filter { saved ->
-                        (requestedThread == null || saved.threadId == requestedThread) &&
-                            (requestedBoard == null || saved.boardId.equals(requestedBoard, ignoreCase = true))
-                    }
-                    when (matches.size) {
-                        0 -> deepLinkError = "削除する保存済みスレを特定できませんでした"
-                        1 -> repository.deleteThread(matches.single().threadId, matches.single().boardId)
+                storeWork.launchTold("AI command", "操作に失敗しました") {
+                    when (val target = toshiakiSavedToDelete(command, repository.withAddressesFor(command, toshiakiAiShownThread(state)), state, boards).confirmedBy(confirmedBy)) {
+                        is com.valoser.futacha.shared.ui.AiDeletePick.Refused -> deepLinkError = target.message
+                        is com.valoser.futacha.shared.ui.AiDeletePick.Found -> repository.deleteThread(target.row.threadId, target.row.boardId)
                             .onFailure { failure ->
                                 deepLinkError = "保存済みスレを削除できませんでした: ${failure.message.orEmpty()}"
                             }
-                        else -> deepLinkError = "同じ条件の保存済みスレが複数あります。板も指定してください"
                     }
                 }
             }
@@ -335,7 +364,7 @@ internal fun runToshiakiPlatformAiCommand(
         FutachaAiAction.ClearSavedThreads -> {
             val repository = savedThreadRepository
             if (repository == null) deepLinkError = "保存済みスレの保存先を利用できません"
-            else launchStoreSafely("AI command", "操作に失敗しました") {
+            else storeWork.launchTold("AI command", "操作に失敗しました") {
                 repository.deleteAllThreads().onFailure { failure ->
                     deepLinkError = "保存済みスレを全削除できませんでした: ${failure.message.orEmpty()}"
                 }
@@ -353,7 +382,7 @@ internal fun runToshiakiPlatformAiCommand(
                     ?.takeIf { it.isNotBlank() }
                     // The canonical URL ends with '/', which left the name empty.
                     ?: toshiakiPlatformAiDefaultBoardName(canonical)
-                launchStoreSafely("AI command", "操作に失敗しました") {
+                storeWork.launchTold("AI command", "操作に失敗しました") {
                     store.upsertBoard(
                         ClassicBoard(
                             key = compatBoardKey(canonical),
@@ -367,10 +396,13 @@ internal fun runToshiakiPlatformAiCommand(
             }
         }
         FutachaAiAction.DeleteBoard -> {
-            val board = resolvePlatformAiBoard(command, state, boards)
-            if (board == null) deepLinkError = "削除する板を特定できませんでした"
-            else launchStoreSafely("AI command", "操作に失敗しました") {
+            val picked = toshiakiBoardToDelete(command, state, boards).confirmedBy(confirmedBy)
+            val board = (picked as? com.valoser.futacha.shared.ui.AiDeletePick.Found)?.row
+            if (board == null) deepLinkError = (picked as? com.valoser.futacha.shared.ui.AiDeletePick.Refused)?.message ?: "削除する板を特定できませんでした"
+            else storeWork.launchTold("AI command", "操作に失敗しました") {
                 store.deleteBoard(board.key)
+                // The deleted board's catalog is left for the board list whenever it is still shown, after any move:
+                // the catalog of a board that is gone cannot stay on screen. No ticket: this follows the screen as it is.
                 if ((state.host as? ClassicHost.Catalog)?.boardKey == board.key) {
                     dispatch(ClassicEvent.OpenHost(ClassicHost.Main))
                 }
@@ -386,3 +418,6 @@ internal fun runToshiakiPlatformAiCommand(
     }
 
 }
+
+private fun <T> com.valoser.futacha.shared.ui.AiDeletePick<T>.confirmedBy(request: com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest?): com.valoser.futacha.shared.ui.AiDeletePick<T> =
+    if (request == null) this else com.valoser.futacha.shared.ui.confirmedAiDelete(this, request)

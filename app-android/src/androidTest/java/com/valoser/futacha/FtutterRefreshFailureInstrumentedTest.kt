@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
@@ -149,7 +149,7 @@ class FtutterRefreshFailureInstrumentedTest {
         failure = NetworkException("gone fixture", statusCode = 404)
         openNeverLoaded(emptyMap())
         rule.waitUntil(15_000) { archiveAsks >= 1 }
-        repeat(3) { rule.waitForIdle(); Thread.sleep(300) }
+        rule.letTimePass(900)
         assertTrue("自動の時は知らせない: $notices", notices.isEmpty())
     }
 }

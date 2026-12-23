@@ -245,15 +245,17 @@ class AppStateScrollPersistenceSupportTest {
 
     @Test
     fun historyScrollPersistenceCoordinator_canCancelPendingWriteBeforeNavigation() {
-        runBlocking {
-            val scope = CoroutineScope(SupervisorJob())
+        // The test's own clock runs past the debounce: an earlier form waited 10 ms of a 60 s one, and passed whether
+        // or not the write was cancelled.
+        kotlinx.coroutines.test.runTest {
+            val job = SupervisorJob()
             val requests = mutableListOf<AppStateHistoryScrollUpdateRequest>()
             val coordinator = AppStateHistoryScrollPersistenceCoordinator(
                 debounceDelayMillis = 60_000L,
                 buildScrollKey = { request -> request.threadId },
                 performImmediateUpdate = { request -> requests += request }
             )
-            coordinator.setScope(scope)
+            coordinator.setScope(CoroutineScope(coroutineContext + job))
             val request = AppStateHistoryScrollUpdateRequest(
                 threadId = "123",
                 index = 9,
@@ -267,11 +269,17 @@ class AppStateScrollPersistenceSupportTest {
             )
 
             coordinator.schedule(request)
+            val pending = job.children.single()
             coordinator.cancelPending(request)
-            kotlinx.coroutines.delay(10L)
+            assertTrue(pending.isCancelled, "the pending write is cancelled")
+            kotlinx.coroutines.delay(120_000L)
+            assertEquals(emptyList(), requests, "written though it was cancelled")
 
-            assertTrue(requests.isEmpty())
-            scope.coroutineContext[Job]?.cancel()
+            // The clock does reach the write of one that is not cancelled.
+            coordinator.schedule(request)
+            kotlinx.coroutines.delay(120_000L)
+            assertEquals(listOf(request), requests)
+            job.cancel()
         }
     }
 }

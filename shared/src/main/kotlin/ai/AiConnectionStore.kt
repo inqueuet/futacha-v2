@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.util.finishOnceAsked
 import com.valoser.futacha.shared.util.cutTextEnd
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.StoredRead
@@ -263,7 +264,7 @@ class AiConnectionStore internal constructor(
      * and their caches are kept), so moderation paused by the failed key follows this instead.
      */
     val keyRetries: StateFlow<Int> = mutableKeyRetries.asStateFlow()
-    suspend fun retryApiKey(id: String) {
+    suspend fun retryApiKey(id: String): Unit = finishOnceAsked {
         usage.clearKeyBlock(id)
         mutableKeyRetries.update { it + 1 }
     }

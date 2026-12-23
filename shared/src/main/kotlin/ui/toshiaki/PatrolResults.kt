@@ -64,25 +64,34 @@ internal class PatrolResults(
         }
     }
 
-    /** Deletes [shown] (a row of [snapshot]) and reads the list again. Its answer is [notice], which the screen shows. */
-    suspend fun delete(shown: ShownPatrolResult) = deleting { watcher.delete(shown) }
+    /**
+     * Deletes [shown] (a row of [snapshot]) and reads the list again. Its answer is [notice], which the screen shows, and
+     * whether the row was deleted (a row swiped away is put back when it was not).
+     */
+    suspend fun delete(shown: ShownPatrolResult): Boolean = deleting { watcher.delete(shown) }
 
     /** "すべて削除" of [shown], the rows a list showed that can be named, and no more. Its answer is [notice]. */
-    suspend fun deleteShown(shown: List<ShownPatrolResult>) = deleting { watcher.deleteShown(shown) }
+    suspend fun deleteShown(shown: List<ShownPatrolResult>) {
+        // Told by [notice]; the list is read again, and no row waits on the answer.
+        val _ = deleting { watcher.deleteShown(shown) }
+    }
 
-    private suspend fun deleting(block: suspend () -> Result<PatrolDeleteOutcome>) {
+    private suspend fun deleting(block: suspend () -> Result<PatrolDeleteOutcome>): Boolean {
         val queued = deletes.run(WorkQueue.CallerCancel.FreeAtOnce) {
             // From here the source is asked, so its answer is told and the list read again whatever the screen does.
             commit {
                 notice = null
-                notice = patrolDeleteNotice(block())
+                val answer = block()
+                notice = patrolDeleteNotice(answer)
                 reload()
+                answer.getOrNull() == PatrolDeleteOutcome.Deleted
             }
         }
         // Refused before it was sent (too many waiting), or the work itself failed: told, as a failed delete is.
         queued.exceptionOrNull()?.let { failure ->
             notice = if (failure is WorkQueueFull) PATROL_DELETES_BUSY else patrolDeleteNotice(Result.failure(failure))
         }
+        return queued.getOrNull() == true
     }
 
     private companion object {

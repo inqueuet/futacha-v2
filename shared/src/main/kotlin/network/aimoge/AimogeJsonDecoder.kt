@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_MARK
 import com.valoser.futacha.shared.site.AIMOGE_NEWS_BOARD_SLUG
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
@@ -215,7 +216,28 @@ fun aimogeBodyText(body: String): AimogeBodyText {
 
 /** The thread title: the first non-blank line of the OP body without markup, not cut. Null when there is none. */
 fun aimogeThreadTitle(opBody: String?): String? =
-    opBody?.let { aimogeBodyText(it).plain }?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
+    opBody?.let(::aimogeTextLeavingTheScreen)?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
+
+/**
+ * The text of [body] for a place that does not cover hidden text itself (a title, a search result): each hidden run
+ * becomes [POST_HIDDEN_TEXT_MARK], and no private-use character of the markup is left.
+ */
+internal fun aimogeTextLeavingTheScreen(body: String): String {
+    val runs = aimogeWholeBodyRuns(body)
+    if (runs == null) {
+        // An excerpt cut inside hidden text has no end mark: where it ends is not known, so all from its start is covered.
+        val hiddenOpens = "$PUA_OPEN$PUA_HIDDEN"
+        val shown = body.substringBefore(hiddenOpens).filterNot { it in '\uE000'..'\uF8FF' }
+        return if (hiddenOpens in body) shown + POST_HIDDEN_TEXT_MARK else shown
+    }
+    return buildString(body.length) {
+        var hiddenBefore = false
+        runs.forEach { run ->
+            if (!run.hidden) append(run.text) else if (!hiddenBefore) append(POST_HIDDEN_TEXT_MARK)
+            hiddenBefore = run.hidden
+        }
+    }
+}
 
 private fun escapeHtml(text: String): String = buildString(text.length + 16) {
     for (c in text) when (c) {
@@ -237,7 +259,11 @@ internal data class AimogeBodyRun(val text: String, val dice: Boolean, val hidde
  * [body] cut into runs by its decorations. A broken body (see [aimogeBodyText]) is one plain run without any
  * private-use character, so it is shown undecorated.
  */
-internal fun aimogeBodyRuns(body: String): List<AimogeBodyRun> {
+internal fun aimogeBodyRuns(body: String): List<AimogeBodyRun> =
+    aimogeWholeBodyRuns(body) ?: listOf(AimogeBodyRun(body.filterNot { it in '\uE000'..'\uF8FF' }, dice = false, hidden = false))
+
+/** The runs of [body], or null when its marks do not close (broken, or an excerpt cut inside a decoration). */
+private fun aimogeWholeBodyRuns(body: String): List<AimogeBodyRun>? {
     if (body.none { it in '\uE000'..'\uF8FF' }) return listOf(AimogeBodyRun(body, dice = false, hidden = false))
     val runs = mutableListOf<AimogeBodyRun>()
     val kinds = ArrayDeque<Char>()
@@ -251,17 +277,17 @@ internal fun aimogeBodyRuns(body: String): List<AimogeBodyRun> {
         val c = body[i]
         if (c == PUA_OPEN || c == PUA_CLOSE) {
             val kind = body.getOrNull(i + 1)
-            if (kind == null || kind !in '\uE000'..'\uF8FF' || (c != PUA_OPEN && kinds.lastOrNull() != kind)) return listOf(AimogeBodyRun(body.filterNot { it in '\uE000'..'\uF8FF' }, dice = false, hidden = false))
+            if (kind == null || kind !in '\uE000'..'\uF8FF' || (c != PUA_OPEN && kinds.lastOrNull() != kind)) return null
             flush()
             if (c == PUA_OPEN) kinds.addLast(kind) else kinds.removeLast()
             i += 2
             continue
         }
-        if (c in '\uE000'..'\uF8FF') return listOf(AimogeBodyRun(body.filterNot { it in '\uE000'..'\uF8FF' }, dice = false, hidden = false))
+        if (c in '\uE000'..'\uF8FF') return null
         current.append(c)
         i += 1
     }
-    if (kinds.isNotEmpty()) return listOf(AimogeBodyRun(body.filterNot { it in '\uE000'..'\uF8FF' }, dice = false, hidden = false))
+    if (kinds.isNotEmpty()) return null
     flush()
     return runs
 }

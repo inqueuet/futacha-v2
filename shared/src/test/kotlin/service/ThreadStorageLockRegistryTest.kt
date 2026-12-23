@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.service
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -81,6 +82,39 @@ class ThreadStorageLockRegistryTest {
         }
 
         assertEquals("acquired", acquiredAfterRelease)
+    }
+
+    /** A save's commit writes the index, and a save refused there removes its own folder: both ask for the lock it holds. */
+    @Test
+    fun aSaveGoesOnUnderItsOwnLockAndEveryoneElseWaits() = runBlocking {
+        val answer = withTimeout(5_000) {
+            ThreadStorageLockRegistry.withFolderOfASave("a-save", 1_000) { coroutineScope {
+                val other = async(kotlinx.coroutines.Dispatchers.Default) {
+                    ThreadStorageLockRegistry.withStorageLockOrNull("a-save", 20) { "another's" }
+                }
+                val another = ThreadStorageLockRegistry.withFolderOfASave("another-folder", 20) {
+                    ThreadStorageLockRegistry.withStorageLock("a-save") { "both held" }
+                }
+                listOf(
+                    ThreadStorageLockRegistry.withStorageLock("a-save") { "its own" },
+                    ThreadStorageLockRegistry.withStorageLockOrNull("a-save", 20) { "its own" },
+                    ThreadStorageLockRegistry.withFolderOfAnAutoSave("a-save") { "its own" },
+                    another, other.await()
+                )
+            } }
+        }
+        // A child of the save works for it, and goes on as the save does.
+        assertEquals(listOf("its own", "its own", "its own", "both held", "another's"), answer)
+        val outside = async { ThreadStorageLockRegistry.withStorageLockOrNull("a-save", 200) { "free again" } }
+        assertEquals("free again", outside.await())
+        ThreadStorageLockRegistry.withFolderOfASave("a-save", 200) {
+            val refused = CompletableDeferred<String?>()
+            val _ = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async {
+                refused.complete(ThreadStorageLockRegistry.withStorageLockOrNull("a-save", 20) { "taken" })
+            }
+            assertNull(withTimeout(5_000) { refused.await() }, "someone else's work waits, and gives up")
+        }
+        Unit
     }
 
     @Test

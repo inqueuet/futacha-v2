@@ -135,7 +135,7 @@ class CompatWatchResultRowsTest {
             val watcher = ClassicWatcherRepository(store)
             watcher.recordAll(listOf(match(20), match(4, now = NOW)))
             watcher.deleteShown(match(5).history.canonicalUrl, shownAt = NOW)
-            watcher.markCheckedAll(mapOf(watcher.load(NOW).first() to true), NOW)
+            watcher.markCheckedAll(mapOf(watcher.load(NOW).first() to com.valoser.futacha.shared.model.ThreadPresence.GONE), NOW)
             // A row expired seven days after its first detection is deleted by the next load.
             watcher.recordAll(listOf(match(30, now = NOW - CLASSIC_WATCH_RETENTION_MILLIS - 10)))
             watcher.load(NOW)

@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,7 +26,7 @@ internal fun rememberBodyUrlMenu(onOpen: (String) -> Unit): (String) -> Unit {
                 modifier = Modifier.testTag("body-url-menu"),
                 onDismissRequest = { selected = null },
                 title = { Text("リンク") },
-                text = { Column {
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(url)
                     TextButton(onClick = { selected = null; open(url) }) { Text("リンクを開く") }
                     TextButton(onClick = { clipboard.setText(url); selected = null }) { Text("URLをコピー") }

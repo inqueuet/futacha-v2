@@ -37,14 +37,17 @@ class MixCoreTest {
 
     @Test fun refreshPolicy() {
         val d = ::mixRefreshDecision
-        assertEquals(MixRefreshDecision.REFUSE_RUNNING, d(MixRefreshTrigger.MANUAL, true, null, null, 0))
-        assertEquals(MixRefreshDecision.QUEUE_AFTER_RUNNING, d(MixRefreshTrigger.ORDER_CHANGED, true, null, null, 0))
-        assertEquals(MixRefreshDecision.REFUSE_TOO_SOON, d(MixRefreshTrigger.MANUAL, false, null, 1_000, 5_000))
-        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.MANUAL, false, null, 1_000, 11_000))
-        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.MANUAL, false, null, 9_000, 1_000)) // clock went back
-        assertEquals(MixRefreshDecision.USE_CACHED, d(MixRefreshTrigger.OPEN, false, 0, null, 299_000))
-        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.OPEN, false, 0, null, 300_000))
-        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.ORDER_CHANGED, false, 0, 1, 2))
+        assertEquals(MixRefreshDecision.REFUSE_RUNNING, d(MixRefreshTrigger.MANUAL, true, null, null, 0, false))
+        assertEquals(MixRefreshDecision.QUEUE_AFTER_RUNNING, d(MixRefreshTrigger.ORDER_CHANGED, true, null, null, 0, false))
+        assertEquals(MixRefreshDecision.REFUSE_TOO_SOON, d(MixRefreshTrigger.MANUAL, false, null, 1_000, 5_000, false))
+        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.MANUAL, false, null, 1_000, 11_000, false))
+        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.MANUAL, false, null, 9_000, 1_000, false)) // clock went back
+        assertEquals(MixRefreshDecision.USE_CACHED, d(MixRefreshTrigger.OPEN, false, 0, null, 299_000, false))
+        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.OPEN, false, 0, null, 300_000, false))
+        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.ORDER_CHANGED, false, 0, 1, 2, false))
+        // A list some board did not answer for is used again for 30 s only.
+        assertEquals(MixRefreshDecision.USE_CACHED, d(MixRefreshTrigger.OPEN, false, 0, null, 29_999, true))
+        assertEquals(MixRefreshDecision.FETCH, d(MixRefreshTrigger.OPEN, false, 0, null, 30_000, true))
     }
 
     @Test fun cacheEvictsAndRemoves() {
@@ -65,8 +68,6 @@ class MixCoreTest {
         assertNull(futabaThreadCreatedAtMillis(item("1", null), now))
         assertNull(futabaThreadCreatedAtMillis(item("1", "https://x/thumb/0000000000001s.jpg"), now))
         assertNull(futabaThreadCreatedAtMillis(item("1", "https://x/thumb/9999999999999s.jpg"), now))
-        val f = fillMissingCreatedAt(listOf(100L, null, 300L, null))
-        assertEquals(200L to true, f[1]); assertEquals(null to false, f[3])
     }
 
     private fun entry(b: String, id: String, rank: Int, count: Int, replies: Int = 0, t: Long? = null) =

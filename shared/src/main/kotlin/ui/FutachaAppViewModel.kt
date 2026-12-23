@@ -49,7 +49,9 @@ internal class FutachaAppViewModel(
     },
     createAnalysisModels: (com.valoser.futacha.shared.media.MediaFeatureGate) -> com.valoser.futacha.shared.media.analysis.ModelStore = {
         error("This host gives the app no analysis model store")
-    }
+    },
+    /** Where the saves a person's tries make run: they end even when the activity goes (the ViewModel's scope ends then). */
+    private val lastingWork: com.valoser.futacha.shared.ui.LastingWork,
 ) : ViewModel() {
     /**
      * 12-6: the gate of the image and video features (editors, prompts), kept with the model store it guards. Before,
@@ -148,10 +150,14 @@ internal class FutachaAppViewModel(
         AppLockAttemptsUi(loaded = appLockAttemptsStorage == null, state = AppLockAttemptState())
     )
 
-    /** Saved in the ViewModel's scope: leaving the lock screen does not cut a save short. */
+    /**
+     * Saved on the lasting work: neither leaving the lock screen nor backing out of the activity (which ends the
+     * ViewModel's scope) cuts a save short, so a wrong password's count is never lost by leaving quickly.
+     */
     fun saveAppLockAttempts(state: AppLockAttemptState) {
         val storage = appLockAttemptsStorage ?: return
-        viewModelScope.launch { storage.save(state) }
+        // The answer (written or not) is for the storage's own bookkeeping; the state on the screen is the one shown.
+        lastingWork.launch { val _ = storage.save(state) }
     }
 
     init {

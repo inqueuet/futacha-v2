@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.material3.DrawerState
@@ -66,6 +68,13 @@ internal fun rememberCatalogScreenLifecycleBindings(
     setSearchActive: (Boolean) -> Unit,
     setSearchQuery: (String) -> Unit
 ): CatalogScreenLifecycleBindings {
+    // The bindings are kept until a key changes: the steps they run are always the newest composition's.
+    val latestSetSearchActive by rememberUpdatedState(setSearchActive)
+    val latestSetSearchQuery by rememberUpdatedState(setSearchQuery)
+    val latestCurrentCatalogLoadJob by rememberUpdatedState(currentCatalogLoadJob)
+    val latestSetCatalogLoadJob by rememberUpdatedState(setCatalogLoadJob)
+    val latestCurrentPastSearchRuntimeState by rememberUpdatedState(currentPastSearchRuntimeState)
+    val latestSetPastSearchRuntimeState by rememberUpdatedState(setPastSearchRuntimeState)
     return remember(
         coroutineScope,
         drawerState,
@@ -79,14 +88,14 @@ internal fun rememberCatalogScreenLifecycleBindings(
             drawerState = drawerState,
             isDrawerOpen = isDrawerOpen,
             isSearchActive = isSearchActive,
-            setSearchActive = setSearchActive,
-            setSearchQuery = setSearchQuery,
+            setSearchActive = { latestSetSearchActive(it) },
+            setSearchQuery = { latestSetSearchQuery(it) },
             onBack = onBack,
             onInitialLoad = onInitialLoad,
-            currentCatalogLoadJob = currentCatalogLoadJob,
-            setCatalogLoadJob = setCatalogLoadJob,
-            currentPastSearchRuntimeState = currentPastSearchRuntimeState,
-            setPastSearchRuntimeState = setPastSearchRuntimeState
+            currentCatalogLoadJob = { latestCurrentCatalogLoadJob() },
+            setCatalogLoadJob = { latestSetCatalogLoadJob(it) },
+            currentPastSearchRuntimeState = { latestCurrentPastSearchRuntimeState() },
+            setPastSearchRuntimeState = { latestSetPastSearchRuntimeState(it) }
         )
     }
 }

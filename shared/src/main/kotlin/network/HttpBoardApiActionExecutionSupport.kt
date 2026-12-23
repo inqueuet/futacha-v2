@@ -32,8 +32,30 @@ internal const val HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED = "の結果を確�
  * A deletion, del request or vote got a 2xx whose body could not be read: the server may
  * or may not have applied it, so it is neither a success nor a plain failure (L83).
  */
-internal fun unconfirmedHttpBoardApiActionResult(action: String, note: String, cause: Exception): NetworkException =
-    NetworkException("$action$HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED$note: ${cause.message}", cause = cause)
+internal fun unconfirmedHttpBoardApiActionResult(action: String, note: String, cause: Exception): ActionResultUnknownException =
+    ActionResultUnknownException("$action$HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED$note: ${cause.message}", cause = cause)
+
+/**
+ * Whether an action (a deletion, a del request, a vote) answered with [status] may have been applied: a redirect not
+ * followed is how a board answers one it took, and a 5xx can come from the server in front after the board did the work
+ * (a gateway's time-out). Told as a plain failure, the person sent it again. A 4xx is the site's refusal.
+ */
+internal fun httpActionResultIsUnknown(status: Int): Boolean = status in 300..399 || status >= 500
+
+/**
+ * Whether [failure] of an action that got no answer proves the server never had it: refused before it was sent, no
+ * address found, or no connection made. Anything else (a read that timed out, a connection cut) may have been applied.
+ */
+internal fun provesTheActionWasNotSent(failure: Throwable): Boolean =
+    generateSequence(failure) { it.cause }.take(MAX_CAUSES_LOOKED_AT).any { cause ->
+        cause is RequestNotSentException || cause is java.net.UnknownHostException || cause is java.net.ConnectException ||
+            (cause is java.net.SocketTimeoutException && cause.message.orEmpty().contains("connect", ignoreCase = true))
+    }
+
+private const val MAX_CAUSES_LOOKED_AT = 8
+
+/** What a deletion or a del request whose result is not known asks of the person. */
+private const val CHECK_THE_THREAD_NOTE = "。スレッドを再読み込みして確認してください"
 
 private const val FORM_URL_ENCODE_SAFE = "-._~"
 
@@ -116,11 +138,19 @@ internal suspend fun executeHttpBoardApiShortFormRequest(
                 val detail = if (readRefusedResponseBody != null) raw?.let(::summarizeSmallHttpBoardApiResponseBody)
                     else readSmallResponseSummary(response)
                 val suffix = detail?.let { ": $it" }.orEmpty()
-                NetworkException(
-                    "${request.responseFailureMessage} (HTTP ${response.status}$suffix)",
-                    statusCode = response.status,
-                    serverBody = raw
-                )
+                if (httpActionResultIsUnknown(response.status)) {
+                    ActionResultUnknownException(
+                        "${request.actionLabel}$HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED$CHECK_THE_THREAD_NOTE (HTTP ${response.status}$suffix)",
+                        statusCode = response.status,
+                        serverBody = raw
+                    )
+                } else {
+                    NetworkException(
+                        "${request.responseFailureMessage} (HTTP ${response.status}$suffix)",
+                        statusCode = response.status,
+                        serverBody = raw
+                    )
+                }
             } else {
                 // A body that could not be read is not an empty (successful) one:
                 // the deletion may or may not have happened (L83). Not resent.
@@ -129,11 +159,7 @@ internal suspend fun executeHttpBoardApiShortFormRequest(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    throw unconfirmedHttpBoardApiActionResult(
-                        request.actionLabel,
-                        "。スレッドを再読み込みして確認してください",
-                        e
-                    )
+                    throw unconfirmedHttpBoardApiActionResult(request.actionLabel, CHECK_THE_THREAD_NOTE, e)
                 }
                 // Futaba answers a rejected deletion (wrong key, missing post,
                 // duplicate request...) with HTTP 200 and the reason as text.
@@ -147,6 +173,7 @@ internal suspend fun executeHttpBoardApiShortFormRequest(
     } catch (e: NetworkException) {
         throw e
     } catch (e: Exception) {
+        if (!provesTheActionWasNotSent(e)) throw unconfirmedHttpBoardApiActionResult(request.actionLabel, CHECK_THE_THREAD_NOTE, e)
         throw NetworkException("${request.failureMessage}: ${e.message}", cause = e)
     }
     failure?.let { throw it }

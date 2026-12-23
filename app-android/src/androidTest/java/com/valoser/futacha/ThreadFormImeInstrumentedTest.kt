@@ -1,12 +1,11 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import coil3.ImageLoader
 import com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog
@@ -44,9 +43,8 @@ class ThreadFormImeInstrumentedTest {
             } }
         }
         rule.onNode(hasSetTextAction() and hasText("行1", substring = true)).performClick()
-        rule.waitUntil(10_000) { imeVisible() }
-        Thread.sleep(800) // the keyboard's animation and any pan of the window
-        rule.waitForIdle()
+        rule.awaitKeyboard()
+        rule.letTimePass(800) // the keyboard's animation and any pan of the window
         val screenHeight = rule.activity.resources.displayMetrics.heightPixels
         val bar = rule.onNodeWithText("返信").fetchSemanticsNode()
         val field = rule.onNode(hasSetTextAction() and hasText("行1", substring = true)).fetchSemanticsNode()
@@ -59,24 +57,5 @@ class ThreadFormImeInstrumentedTest {
         }
         assertTrue("the form's title is on the screen (top $barTop)", barTop >= 0f)
         assertTrue("the comment's first line is on the screen (top $fieldTop of $screenHeight)", fieldTop >= 0f && fieldTop < screenHeight)
-    }
-
-    private fun imeVisible(): Boolean {
-        var visible = false
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            // The dialog has its own window; any window of the app that sees the keyboard is enough.
-            visible = rule.activity.window.decorView.rootWindowInsets?.let {
-                WindowInsetsCompat.toWindowInsetsCompat(it).isVisible(WindowInsetsCompat.Type.ime())
-            } ?: false
-        }
-        return visible || isImeShownBySystem()
-    }
-
-    private fun isImeShownBySystem(): Boolean {
-        val out = InstrumentationRegistry.getInstrumentation().uiAutomation
-            .executeShellCommand("dumpsys input_method").let { fd ->
-                android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
-            }
-        return Regex("mInputShown=true|isInputViewShown=true").containsMatchIn(out)
     }
 }

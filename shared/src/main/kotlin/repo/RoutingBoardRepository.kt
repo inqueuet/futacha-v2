@@ -12,11 +12,6 @@ import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.network.HttpConditionalValidators
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 /**
  * Sends each call to [futaba] or [aimoge] by the board or thread address ([boardSiteOf]; while あいもげ is off every
@@ -120,7 +115,7 @@ class RoutingBoardRepository(
 
     override fun closeAsync(): Job {
         val jobs = listOf(futaba.closeAsync(), aimoge.closeAsync())
-        return CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { jobs.joinAll() }
+        return com.valoser.futacha.shared.util.allEnded(jobs)
     }
 
     override suspend fun clearOpImageCache(board: String?, threadId: String?) {

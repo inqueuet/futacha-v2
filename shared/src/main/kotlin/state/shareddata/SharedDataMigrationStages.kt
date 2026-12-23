@@ -40,7 +40,7 @@ internal class BoardKeyedMapsStage(private val stateStore: AppStateStore) : Shar
         val catalogModes = stateStore.catalogModes.first()
         val boardWatchWords = stateStore.boardWatchWords.first()
         return buildMap {
-            stateStore.boards.first().forEach { board ->
+            stateStore.readBoards().forEach { board ->
                 val keys = boardSettingKeys(board) ?: return@forEach
                 val legacy = keys.legacy ?: return@forEach
                 if (legacy in catalogModes || legacy in boardWatchWords) {
@@ -81,7 +81,7 @@ internal class FtutterTabsStage(
             .takeIf { it.isNotBlank() }.orEmpty()
 
     override suspend fun migrate(legacy: String) {
-        migrateFtutterLegacyTabs(compat, stateStore.boards.first(), stateStore.readHistory(), Clock.System.now().toEpochMilliseconds())
+        migrateFtutterLegacyTabs(compat, stateStore.readBoards(), stateStore.readHistory(), Clock.System.now().toEpochMilliseconds())
     }
 }
 
@@ -99,7 +99,7 @@ internal class FutaberTabsStage(
     override suspend fun readLegacy(): String = compat.loadPreference(FutaberPreferenceKeys.TABS).orEmpty()
 
     override suspend fun migrate(legacy: String) {
-        migrateFutaberLegacyTabs(compat, stateStore.boards.first(), stateStore.readHistory(), Clock.System.now().toEpochMilliseconds())
+        migrateFutaberLegacyTabs(compat, stateStore.readBoards(), stateStore.readHistory(), Clock.System.now().toEpochMilliseconds())
     }
 }
 

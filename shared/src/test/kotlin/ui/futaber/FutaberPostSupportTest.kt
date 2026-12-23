@@ -1,12 +1,14 @@
 package com.valoser.futacha.shared.ui.futaber
 
 import com.valoser.futacha.shared.model.Post
+import kotlinx.coroutines.launch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import com.valoser.futacha.shared.classic.futaber.FutaberPreferenceKeys
+import com.valoser.futacha.shared.util.cutText
 
 class FutaberPostSupportTest {
     private fun post(id: String, html: String) = Post(
@@ -101,15 +103,15 @@ class FutaberPostSupportTest {
     @Test
     fun takingCharactersNeverCutsASurrogatePairInHalf() {
         val emoji = "\uD83D\uDE00" // one character outside the BMP, two UTF-16 units
-        assertEquals("abc", "abcdef".futaberTakeChars(3))
-        assertEquals("ab", "ab".futaberTakeChars(5))
-        assertEquals("", "abc".futaberTakeChars(0))
+        assertEquals("abc", "abcdef".cutText(3))
+        assertEquals("ab", "ab".cutText(5))
+        assertEquals("", "abc".cutText(0))
         // The cut would fall between the two halves: it stops one unit earlier.
-        assertEquals("a", ("a" + emoji + "b").futaberTakeChars(2))
-        assertEquals("a$emoji", ("a" + emoji + "b").futaberTakeChars(3))
-        assertEquals("", (emoji + emoji).futaberTakeChars(1))
+        assertEquals("a", ("a" + emoji + "b").cutText(2))
+        assertEquals("a$emoji", ("a" + emoji + "b").cutText(3))
+        assertEquals("", (emoji + emoji).cutText(1))
         // A lone high surrogate followed by a normal character is not a pair and is left as it is.
-        assertEquals("\uD83Dx", "\uD83Dxyz".futaberTakeChars(2))
+        assertEquals("\uD83Dx", "\uD83Dxyz".cutText(2))
     }
 
     @Test
@@ -129,14 +131,42 @@ class FutaberPostSupportTest {
         assertFalse(futaberPostRefusedWhileSending(null, other))
     }
 
-    /** Re-audit L1: a post that went through after its write screen closed clears the text held for it, not another's. */
+    /** A post that went after its write screen was left takes the text and the picture it was sent with, nothing written since. */
     @Test
-    fun theHeldTextIsClearedOnlyForThePostThatWasSent() {
-        val sent = FutaberPostTarget.Reply("may-b", "123", "題名")
+    fun aPostThatWentTakesOnlyWhatItWasSentWith() {
+        val target = FutaberPostTarget.Reply("may-b", "123", "題名")
         val other = FutaberPostTarget.Reply("may-b", "124", "題名")
-        assertTrue(futaberHeldTextBelongsTo(sent.draftKey, sent))
-        assertFalse(futaberHeldTextBelongsTo(other.draftKey, sent))
-        assertFalse(futaberHeldTextBelongsTo(null, sent))
+        val sent = com.valoser.futacha.shared.ui.picker.SentText(" 題 ", "本文", 10L)
+        val picture = Any()
+        fun left(owner: String?, subject: String, comment: String, held: Any?, went: Any? = picture) =
+            futaberSentLeftovers(owner, target, sent, went, subject, comment, held)
+        for ((text, picks) in listOf(" 題 " to "本文", " 題 " to "本文と続き", "別の題" to "本文").flatMap { t -> listOf(picture, Any(), null).map { t to it } }) {
+            val mine = left(target.draftKey, text.first, text.second, picks)
+            assertEquals(FutaberHeldLeftovers(text = text == (" 題 " to "本文"), picture = picks === picture), mine, "$text $picks")
+            for (owner in listOf(other.draftKey, null)) {
+                assertEquals(FutaberHeldLeftovers(text = false, picture = false), left(owner, text.first, text.second, picks), "$owner $text")
+            }
+        }
+        assertFalse(left(target.draftKey, " 題 ", "本文", held = Any(), went = null).picture, "sent without a picture, one picked since")
+    }
+
+    /** A second send that ends at once (the record refused it) leaves the first one's mark on; so do its failure and its cancel. */
+    @Test
+    fun theMarkOfASendLastsUntilThatSendEnds() = kotlinx.coroutines.runBlocking {
+        val target = FutaberPostTarget.Reply("may-b", "123", "題名")
+        val flight = FutaberPostsInFlight()
+        val goOn = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val first = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { flight.whileSending(target) { goOn.await() } }
+        assertEquals(target.draftKey, flight.draftKey)
+        assertEquals("refused", flight.whileSending(target) { "refused" })
+        assertEquals(target.draftKey, flight.draftKey)
+        assertTrue(runCatching { flight.whileSending(target) { throw java.io.IOException("the site is gone") } }.isFailure)
+        assertEquals(target.draftKey, flight.draftKey)
+        val second = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { flight.whileSending(target) { kotlinx.coroutines.awaitCancellation() } }
+        second.cancel(); second.join()
+        assertEquals(target.draftKey, flight.draftKey)
+        goOn.complete(Unit); first.join()
+        assertEquals(null, flight.draftKey)
     }
 
     /** L111: an AI draft is refused while any post is sent, even to the same target a person could still open. */

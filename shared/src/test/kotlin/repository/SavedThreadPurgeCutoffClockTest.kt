@@ -31,6 +31,27 @@ class SavedThreadPurgeCutoffClockTest {
         assertEquals(true, now > effective)
     }
 
+    /**
+     * A second delete-all after the clock was set back records itself: compared with the first one's raw time it was
+     * skipped, and a save started between the two was indexed again after the second.
+     */
+    @Test
+    fun aDeleteAllAfterTheClockWasSetBackRecordsItsCutoff() {
+        val source = TestTimeSource()
+        val mark = source.markNow()
+        source += 10.seconds
+        val setBack = purgedAt + 10_000L - 3_600_000L
+        assertEquals(true, aDeleteAllRecordsItsCutoff(purgedAt, mark, setBack))
+        // A save started between the two delete-alls (on the set-back clock) is covered by the cutoff now recorded.
+        val savedBetween = setBack - 1_000L
+        assertEquals(true, savedBetween <= setBack)
+        // As before: a later clock records; a clock behind by jitter only keeps the earlier, larger one.
+        assertEquals(true, aDeleteAllRecordsItsCutoff(purgedAt, mark, purgedAt + 10_000L + 3_600_000L))
+        val justNow = TestTimeSource().markNow()
+        assertEquals(false, aDeleteAllRecordsItsCutoff(purgedAt, justNow, purgedAt - 1_500L))
+        assertEquals(true, aDeleteAllRecordsItsCutoff(Long.MIN_VALUE, null, setBack))
+    }
+
     @Test
     fun forwardClockStepsAndJitterKeepTheRecordedCutoff() {
         val source = TestTimeSource()

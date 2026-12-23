@@ -4,6 +4,8 @@ import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_MATCH_LIMIT
 import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_STEP_LIMIT
 import com.valoser.futacha.shared.classic.ftutter.FtutterDeadlineCharSequence
+import com.valoser.futacha.shared.classic.ftutter.NgRegexVerdict
+import com.valoser.futacha.shared.classic.ftutter.takes
 import com.valoser.futacha.shared.classic.ftutter.ftutterIsSlowNgPattern
 import com.valoser.futacha.shared.classic.ftutter.ftutterMarkSlowNgPattern
 import com.valoser.futacha.shared.classic.ftutter.ftutterRegexIsSafe
@@ -52,7 +54,8 @@ fun classicNgRegexInputError(pattern: String): String? = when {
 /**
  * The longest part of a text a regular expression is matched against. A post longer than this is
  * matched on its beginning only: Android cannot stop a running match, so the pattern is probed up
- * to this length before it meets a long text ([classicRegexIsSafeForLongText]).
+ * to this length before it meets a long text ([classicRegexIsSafeForLongText]). A match there counts
+ * only when the engine never reached the cut (`hitEnd`); otherwise the answer is undetermined.
  */
 const val CLASSIC_NG_REGEX_MAX_TEXT_CHARS = 4096
 
@@ -65,29 +68,42 @@ class ClassicNgRegexWord(val pattern: String, val regex: Regex) {
     override fun hashCode(): Int = pattern.hashCode()
     override fun toString(): String = "CompatNgRegexWord($pattern)"
 
-    /** True when the pattern is found in [text] within the time limit. */
-    fun matches(text: String): Boolean = search(text) { regex.containsMatchIn(it) } == true
+    /** What the pattern says about [text]: found, not there, or undetermined (see [NgRegexVerdict]). */
+    internal fun verdict(text: String): NgRegexVerdict = search(text).first
 
-    /** The part of [text] the pattern found, or null (also for a slow pattern). */
-    fun find(text: String): String? = search(text) { regex.find(it)?.value }
+    /** Whether a screen takes [text] by this rule: a match only ([NgRegexVerdict.takes]). */
+    fun takes(text: String): Boolean = verdict(text).takes()
 
-    private inline fun <T> search(text: String, match: (CharSequence) -> T): T? {
-        if (ftutterIsSlowNgPattern(pattern)) return null
+    /** The part of [text] the pattern found, or null when it is not there or undetermined. */
+    fun find(text: String): String? = search(text).second
+
+    private fun search(text: String): Pair<NgRegexVerdict, String?> {
+        val undetermined = NgRegexVerdict.Undetermined to null
+        if (ftutterIsSlowNgPattern(pattern)) return undetermined
         // Android cannot stop a running match, so every pattern is probed once before use.
-        if (!ftutterRegexIsSafe(pattern, regex)) return null
-        val target = if (text.length > CLASSIC_NG_REGEX_MAX_TEXT_CHARS) text.cutText(CLASSIC_NG_REGEX_MAX_TEXT_CHARS) else text
-        if (target.length > CLASSIC_NG_REGEX_SHORT_PROBE_CHARS && !classicRegexIsSafeForLongText(pattern, regex)) return null
+        if (!ftutterRegexIsSafe(pattern, regex)) return undetermined
+        val cut = text.length > CLASSIC_NG_REGEX_MAX_TEXT_CHARS
+        val target = if (cut) text.cutText(CLASSIC_NG_REGEX_MAX_TEXT_CHARS) else text
+        if (target.length > CLASSIC_NG_REGEX_SHORT_PROBE_CHARS && !classicRegexIsSafeForLongText(pattern, regex)) return undetermined
         val started = TimeSource.Monotonic.markNow()
         return try {
-            match(FtutterDeadlineCharSequence(target, started + FTUTTER_NG_REGEX_MATCH_LIMIT)).also {
-                // A match that ran over the limit without being stopped (Android) is not tried again.
-                if (started.elapsedNow() > FTUTTER_NG_REGEX_MATCH_LIMIT) ftutterMarkSlowNgPattern(pattern)
+            val matcher = regex.toPattern().matcher(FtutterDeadlineCharSequence(target, started + FTUTTER_NG_REGEX_MATCH_LIMIT))
+            val found = matcher.find()
+            // On a cut text, an answer holds for the whole post only when the engine never reached the cut: one that
+            // did read the cut as the post's end (`…$`), or would have read on to a match past it.
+            val answer = when {
+                found && !(cut && matcher.hitEnd()) -> NgRegexVerdict.Match to matcher.group()
+                !found && !cut -> NgRegexVerdict.NoMatch to null
+                else -> undetermined
             }
+            // A match that ran over the limit without being stopped (Android) is not tried again.
+            if (started.elapsedNow() > FTUTTER_NG_REGEX_MATCH_LIMIT) ftutterMarkSlowNgPattern(pattern)
+            answer
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
             ftutterMarkSlowNgPattern(pattern)
-            null
+            undetermined
         }
     }
 }

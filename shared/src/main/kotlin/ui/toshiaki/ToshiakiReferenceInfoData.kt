@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+
 /**
  * User-facing Futacha release history derived from the private release-note source.
  * The embedded view intentionally shows only version headings and changes.
@@ -31,6 +33,45 @@ internal val FUTACHA_CHANGE_LOG_HTML: String = """
         </style>
     </head>
     <body>
+    <h2>15.1</h2>
+    <ul>
+        <li>Android 8・9で、15.0が起動しない問題を修正しました。</li>
+        <li>動画の編集で「動画を保存」が必ず失敗する問題を修正しました。</li>
+        <li>同じスレッドをMHTやZIPでもう一度保存した時、板から消えたレスや画像が、前に保存したファイルからも無くなることがある問題を修正しました。前のファイルにしか無い物がある時は、前のファイルを残して別の名前で保存します。</li>
+        <li>フォルダーへの保存で、前のファイルの中身を確かめてから使い回すようにしました。更新後の最初の保存だけは、画像を全部取り直します。</li>
+        <li>「AIアプリ操作」での削除で、確認の画面に出た物とは別の履歴・保存したスレッド・板が消えることがある問題を修正しました。</li>
+        <li>書き込みの送信中にアプリが終わった時、次に書き込み画面を開くと、送信できたか分からないことを知らせるようにしました（4モード）。同じ内容を2回書き込みにくくなります。</li>
+        <li>書き込みに付ける画像を続けて選び直したり外したりした時、前に選んだ画像が付くことがある問題を修正しました（4モード）。</li>
+        <li>ふたちゃの返信・スレッド作成に付けた画像と、画像・動画の編集の途中の内容が、アプリが裏で終了しても戻るようにしました。</li>
+        <li>起動ロックが掛かっている間も、スマートウォッチなどにスレッドの題名が残ることがある問題を修正しました。</li>
+        <li>スマートウォッチの監視の一覧から、落ちたスレッドが外れるようにしました。</li>
+        <li>動画の再生中に、触っていないのに操作ボタンが出てくることがある問題を修正しました。</li>
+        <li>カタログなどのサムネイルが、表示する大きさより小さく読み込まれてぼやけることがある問題を修正しました。</li>
+        <li>「サムネイルの高画質表示」で、サムネイルの読み込みが遅いと元画像に変わらないことがある問題と、Wi-Fiからモバイル回線に変わった後も元画像を取り続けることがある問題を修正しました。</li>
+        <li>似た画像のNGを、スレッドの全部の画像と、1つのレスの2枚目・3枚目の画像でも調べるようにしました。調べ終わっていない画像のレスは、読み上げとAIの要約に入れません。</li>
+        <li>ふたったー風の動画に、音量の調整と消音を追加しました。</li>
+        <li>ふたったー風のカタログで、スレッドの長押しから画像をNGに登録できるようにしました（設定の拡張機能「画像の長押しメニュー」をONにした時）。似た画像のスレッドもカタログから隠します。</li>
+        <li>ふたったーのバックアップ（.ftt）の取り込みで、取り込めなかった物を知らせるようにしました。</li>
+        <li>としあき(仮)のスレッドの設定に「連鎖NG」を追加しました（最初はOFF）。NGで隠したレスを引用しているレスも隠します。</li>
+        <li>としあき(仮)のビューアで、2回目のタップのまま指を動かす拡大縮小の向きを、下で拡大・上で縮小に変えました。</li>
+        <li>としあき(仮)のスレッドの「URL → ブラウザ」で、登録した板のスレッドがブラウザで開かない問題と、NG登録で「No.」を選んでも隠れない問題を修正しました。</li>
+        <li>ふたちゃの自動スクロール中に画像や動画を大きく開いていると、裏で更新されて、動画が最初に戻ったり拡大が元に戻ったりする問題を修正しました。</li>
+        <li>他のアプリからのファイルの読み込みが、相手のアプリが答えない時にいつまでも終わらない問題を修正しました。</li>
+        <li>設定を保存できなかった時に、保存できなかったことを知らせるようにしました（4モード）。</li>
+        <li>ヘルプの全部の項目を見直し、今の画面と違う説明を直して、足りない説明を足しました。</li>
+        <li>保存・更新・通知まわりの細かい不具合を多数修正しました。</li>
+    </ul>
+    <h2>15.0</h2>
+    <ul>
+        <li>中身を大きく作り直し、v2になりました。AndroidとWear OSに合わせてメモリの使用を減らし、動作を軽くしました。使い方・設定・保存したデータはそのまま引き継がれます。</li>
+        <li>タブの大きさを設定で選べるようにしました（4モード）。</li>
+        <li>スマートウォッチで、監視ワードに当たったスレッドと巡回で見つけたスレッドを一覧で見て、消せるようにしました。</li>
+        <li>添付する画像と動画から、位置情報をいつも取り除くようにしました（4モード）。</li>
+        <li>起動ロックが掛かっている間は、通知とスマートウォッチにスレッドの題名を出さず、開いているページも止めるようにしました。</li>
+        <li>「位置情報・EXIFを削除」「生体認証でも解除する」「匿名の品質改善データ」のスイッチを無くしました。</li>
+        <li>保存の途中でアプリが終わっても、前のファイルや設定が壊れにくいようにしました。</li>
+        <li>共有された画像を添付するボタンにファイル名を表示し、TalkBackでの読み上げも改善しました。</li>
+    </ul>
     <h2>14.9</h2>
     <ul>
         <li>Android・Wear OS専用の作りに改めました。使い方・設定・保存したデータはそのまま引き継がれます。</li>
@@ -1190,7 +1231,7 @@ internal data class FutachaChangeLogEntry(
 )
 
 private val futachaChangeLogSectionRegex = Regex(
-    pattern = """(?s)<h2>([^<]+)</h2>\p{IsWhite_Space}*<ul>(.*?)</ul>"""
+    pattern = """(?s)<h2>([^<]+)</h2>[${REGEX_SPACE}]*<ul>(.*?)</ul>"""
 )
 private val futachaChangeLogItemRegex = Regex(
     pattern = """(?s)<li>(.*?)</li>"""
@@ -1206,11 +1247,14 @@ internal fun parseFutachaChangeLogEntries(html: String): List<FutachaChangeLogEn
         FutachaChangeLogEntry(
             version = section.groupValues[1].trim(),
             changes = futachaChangeLogItemRegex.findAll(section.groupValues[2])
-                .map { item -> item.groupValues[1].trim() }
+                .map { item -> changeLogPlainText(item.groupValues[1].trim()) }
                 .toList()
         )
     }.filter { it.version.isNotEmpty() && it.changes.isNotEmpty() }
         .toList()
+
+/** The source is HTML and the list draws plain text: the references the notes use are read back. */
+private fun changeLogPlainText(html: String): String = com.valoser.futacha.shared.parser.HtmlEntityDecoder.decode(html)
 
 internal val FUTACHA_CHANGE_LOG_ENTRIES: List<FutachaChangeLogEntry> =
     parseFutachaChangeLogEntries(FUTACHA_CHANGE_LOG_HTML)

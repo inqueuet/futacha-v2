@@ -17,6 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.valoser.futacha.shared.ui.image.gridCellSide
+import com.valoser.futacha.shared.ui.image.pictureBoxPx
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.EmbeddedHtmlContent
@@ -60,57 +62,67 @@ internal fun CatalogGrid(
         isAtBottom = { !gridState.canScrollForward },
         modifier = modifier.fillMaxSize()
     ) {
-        LazyVerticalGrid(
-            state = gridState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp),
-            columns = GridCells.Fixed(catalogGridColumnsShown(gridColumns, mix = mixEntries != null)),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
-        ) {
-            if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Header }) {
-                item(
-                    key = "catalog-embedded-html-header",
-                    span = { GridItemSpan(maxLineSpan) }
-                ) {
-                    EmbeddedHtmlSection(
-                        snippets = embeddedHtml,
-                        placement = EmbeddedHtmlPlacement.Header,
-                        modifier = Modifier.fillMaxWidth()
+        val columns = catalogGridColumnsShown(gridColumns, mix = mixEntries != null)
+        // Measured once for the grid, not in each cell: the cell's own size is what its picture is asked for.
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cellPx = pictureBoxPx(gridCellSide(maxWidth, columns, GRID_GAP, (GRID_SIDE + GRID_INSET) * 2))
+            LazyVerticalGrid(
+                state = gridState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = GRID_SIDE),
+                columns = GridCells.Fixed(columns),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(GRID_GAP),
+                contentPadding = PaddingValues(start = GRID_INSET, end = GRID_INSET, top = 8.dp, bottom = 8.dp)
+            ) {
+                if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Header }) {
+                    item(
+                        key = "catalog-embedded-html-header",
+                        span = { GridItemSpan(maxLineSpan) }
+                    ) {
+                        EmbeddedHtmlSection(
+                            snippets = embeddedHtml,
+                            placement = EmbeddedHtmlPlacement.Header,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                gridItemsIndexed(items = items, key = { index, _ -> lazyItemKeys[index] }) { index, catalogItem ->
+                    val mixEntry = mixEntries?.getOrNull(index)
+                    val rowWords = if (mixEntry != null) mixWatchWordsOf(mixEntry) else watchWords
+                    CatalogCard(
+                        item = catalogItem,
+                        boardUrl = mixEntry?.board?.url ?: board?.url,
+                        resolvedDisplayTitle = resolvedHeadTitles[mixEntry?.key?.asString() ?: catalogItem.id],
+                        resolveHeadMetadata = resolveHeadMetadata,
+                        matchedWatchWords = remember(catalogItem.title, rowWords) { catalogItem.matchedWatchWords(rowWords) },
+                        pictureSizePx = cellPx,
+                        onClick = { stableSelection(catalogItem) },
+                        cellLabel = mixEntry?.let { com.valoser.futacha.shared.mix.mixCellLabel(it, mixNowMillis) },
+                        countOverride = mixEntry?.let { com.valoser.futacha.shared.mix.mixCountOverride(it) }
                     )
                 }
-            }
-            gridItemsIndexed(items = items, key = { index, _ -> lazyItemKeys[index] }) { index, catalogItem ->
-                val mixEntry = mixEntries?.getOrNull(index)
-                val rowWords = if (mixEntry != null) mixWatchWordsOf(mixEntry) else watchWords
-                CatalogCard(
-                    item = catalogItem,
-                    boardUrl = mixEntry?.board?.url ?: board?.url,
-                    resolvedDisplayTitle = resolvedHeadTitles[mixEntry?.key?.asString() ?: catalogItem.id],
-                    resolveHeadMetadata = resolveHeadMetadata,
-                    matchedWatchWords = remember(catalogItem.title, rowWords) { catalogItem.matchedWatchWords(rowWords) },
-                    onClick = { stableSelection(catalogItem) },
-                    cellLabel = mixEntry?.let { com.valoser.futacha.shared.mix.mixCellLabel(it, mixNowMillis) },
-                    countOverride = mixEntry?.let { com.valoser.futacha.shared.mix.mixCountOverride(it) }
-                )
-            }
-            if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Footer }) {
-                item(
-                    key = "catalog-embedded-html-footer",
-                    span = { GridItemSpan(maxLineSpan) }
-                ) {
-                    EmbeddedHtmlSection(
-                        snippets = embeddedHtml,
-                        placement = EmbeddedHtmlPlacement.Footer,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                if (embeddedHtml.any { it.placement == EmbeddedHtmlPlacement.Footer }) {
+                    item(
+                        key = "catalog-embedded-html-footer",
+                        span = { GridItemSpan(maxLineSpan) }
+                    ) {
+                        EmbeddedHtmlSection(
+                            snippets = embeddedHtml,
+                            placement = EmbeddedHtmlPlacement.Footer,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+private val GRID_SIDE = 8.dp
+private val GRID_INSET = 4.dp
+private val GRID_GAP = 4.dp
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable

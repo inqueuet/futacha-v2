@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.classic.TabUpdate
@@ -52,7 +51,7 @@ class FutachaGoneTabPersistenceInstrumentedTest {
     private val opened = mutableListOf<String>()
     private val page = ThreadPage("100", null, null, null, listOf(Post("100", author = null, subject = null, timestamp = "",
         messageHtml = "retained body", imageUrl = null, thumbnailUrl = null)))
-    private var current: ThreadUiState by mutableStateOf(ThreadUiState.Success(page))
+    private var current: ThreadUiState by mutableStateOf(ThreadUiState.Success(isRestoredSnapshot = false, page))
     @Before fun prepare() {
         rule.activity.deleteDatabase(db); store = AndroidCompatibilityStore(rule.activity, databaseName = db)
         runBlocking {
@@ -88,7 +87,9 @@ class FutachaGoneTabPersistenceInstrumentedTest {
             ProvideFutachaSharedFeatures(failing, null, repository, null, null, "test", catalogImageLoader = loader) {
                 FutachaThreadFeatureHost(board, "100", tab.title, current,
                     listState = rememberLazyListState(), repository = repository, onRestore = {}, onRefresh = {},
-                    onOpenThread = { opened += it.threadId }, onShowPost = {}, onOpenDrawer = {}, onReply = {}, onClose = {}, replySending = { null }) {
+                    onOpenThread = { opened += it.threadId }, onShowPost = {}, onOpenDrawer = {}, onReply = {}, onClose = {}, replySending = { null },
+                    replySendRecord = com.valoser.futacha.shared.ui.board.FutachaSendRecord(),
+                ) {
                     val tools = LocalFutachaThreadTools.current
                     Column {
                         Text("retained body")

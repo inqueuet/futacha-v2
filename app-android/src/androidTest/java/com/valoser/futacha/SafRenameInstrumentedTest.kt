@@ -76,7 +76,7 @@ class SafRenameInstrumentedTest {
                 context.contentResolver.call(control, "resetCounts", null, null)
                 counted.packageManagerLookups.set(0)
                 val saved = saver.saveMedia("https://example.invalid/new.jpg", "b", "1", baseSaveLocation = location,
-                    storageDirectoryOverride = "", useTypeSubdirectory = false).getOrThrow()
+                    storageDirectoryOverride = "", useTypeSubdirectory = false, whenWritten = {}).getOrThrow()
                 val queries = requireNotNull(context.contentResolver.call(control, "stats", null, null)).getInt("queries")
                 val lookups = counted.packageManagerLookups.get()
                 assertArrayEquals(payload, fs.readBytes(location, saved.relativePath).getOrThrow())

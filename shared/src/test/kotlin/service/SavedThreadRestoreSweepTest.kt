@@ -74,7 +74,7 @@ class SavedThreadRestoreSweepTest {
         val fs = InMemoryFileSystem()
         try {
             val saved = ThreadSaveService(client.http, fs).saveThread("1", "b", "may/b", "$web/", "T", null, shapes.map { it.post },
-                baseDirectory = "manual", writeMetadata = true, rawHtmlOptions = RawHtmlSaveOptions(enable = false),
+                isTruncated = false, baseDirectory = "manual", writeMetadata = true, rawHtmlOptions = RawHtmlSaveOptions(enable = false),
                 limits = ThreadSaveLimits(downloadFullMedia = downloadFullMedia)).getOrThrow()
             Saved(fs, saved)
         } finally { client.close() }

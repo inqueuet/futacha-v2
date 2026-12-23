@@ -133,7 +133,7 @@ internal fun ToshiakiCatalogScaffold(
     var catalogRefreshGeneration by catalogLoad.catalogRefreshGenerationState
     var catalogReplyDeltas by catalogLoad.catalogReplyDeltasState
     var error by catalogLoad.errorState
-    var items by catalogLoad.itemsState
+    val items by catalogLoad.itemsState
     var lastUpdatedAtEpochMillis by catalogLoad.lastUpdatedAtEpochMillisState
     var layoutSwitchLoading by catalogLoad.layoutSwitchLoadingState
     var loading by catalogLoad.loadingState
@@ -188,7 +188,8 @@ internal fun ToshiakiCatalogScaffold(
                     onCheckUpdates = onCheckUpdates,
                     onReload = { scope.launch { refresh(manual = true) } },
                     scale = selectorScale,
-                    longTapAction = selectorLongTapAction
+                    longTapAction = selectorLongTapAction,
+                    privacyAlpha = if (catalogPrivacyEnabled) toshiakiPrivacyContentAlpha(privacyAlpha) else 1f
                 )
                 ToshiakiToolbar(
                     surface = ClassicToolbarSurface.CATALOG,

@@ -1,13 +1,46 @@
+@file:MustUseReturnValues
+
 package com.valoser.futacha.shared.ui.board
 
 import android.content.Intent
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.GrantHold
 import com.valoser.futacha.shared.util.OutsideAppNotAnsweringException
+import com.valoser.futacha.shared.util.OutsideAppSilentException
+import com.valoser.futacha.shared.util.OutsideWait
 import com.valoser.futacha.shared.util.outsideCall
-import kotlinx.coroutines.withTimeoutOrNull
 import com.valoser.futacha.shared.util.GrantSystem
 import com.valoser.futacha.shared.util.PersistedGrants
+
+private const val FOLDER_PICK_RECORDS_MAX = 32
+
+/**
+ * The one queue of the folder picks that become settings, as long as the app, on the main thread (the record answers on
+ * the screen, as it did when it ran in the pick's own read).
+ */
+internal val folderPickRecords by lazy {
+    com.valoser.futacha.shared.util.WorkQueue("folder-pick-records", FOLDER_PICK_RECORDS_MAX, kotlinx.coroutines.Dispatchers.Main)
+}
+
+/**
+ * [record] of a picked folder as a setting, on [lastingWork] in its turn on [queue]. Leaving the screen meanwhile never cuts
+ * it (the folder is a setting the person asked for). [stillWanted] is asked again in the turn, right before the record: a
+ * newer pick (or a mode left) asked before the turn came makes it record nothing, so an older folder never lands after a
+ * newer one. The answer says whether it recorded; a failure (the queue full, the record's own) comes back failed.
+ */
+internal suspend fun recordFolderPickInTurn(
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
+    queue: com.valoser.futacha.shared.util.WorkQueue,
+    stillWanted: () -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen record: suspend () -> Unit,
+): Result<Boolean> = lastingWork.async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+    queue.run(com.valoser.futacha.shared.util.WorkQueue.CallerCancel.FreeAtOnce) {
+        if (stillWanted()) {
+            record()
+            true
+        } else false
+    }
+}.await()
 
 /** How a picked folder ended: taken as the setting, or why not. */
 internal sealed interface FolderPick {
@@ -117,9 +150,8 @@ internal suspend fun acceptPickedFolder(
  * now that came with the picker's answer lasts as long as the screen, so a late check can still remove its probe.
  */
 internal suspend fun boundedFolderProbe(waitMillis: Long = FOLDER_PROBE_WAIT_MILLIS, check: () -> Boolean): Boolean? =
-    withTimeoutOrNull(waitMillis) {
-        outsideCall { check() }.fold({ it }, { error -> if (error is OutsideAppNotAnsweringException) null else false })
-    }
+    outsideCall(OutsideWait.Within(waitMillis)) { check() }
+        .fold({ it }, { error -> if (error is OutsideAppNotAnsweringException || error is OutsideAppSilentException) null else false })
 
 /** What the person is told; null when nothing is said. */
 internal fun folderPickMessage(pick: FolderPick): String? = when (pick) {

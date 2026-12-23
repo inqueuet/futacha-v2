@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -27,7 +27,6 @@ import com.valoser.futacha.shared.network.defaultBoardPostingCapabilities
 import com.valoser.futacha.shared.ui.futaber.*
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.util.AttachmentPickerPreference
-import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.*
 import org.junit.Assert.*
@@ -93,7 +92,7 @@ class FutaberPostScreenInstrumentedTest {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalActivityResultRegistryOwner provides owner) {
                 FutaberTheme(FutaberThemeMode.Light) {
                     val scope = rememberCoroutineScope()
-                    attachment = remember { FutaberAttachment(scope) }
+                    attachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post")) }
                     FutaberPostScreen(
                         target = this.target.value, boardAddress = "may.2chan.net/b", subject = subject.value, comment = comment.value,
                         onSubjectChange = { subject.value = it }, onCommentChange = { comment.value = it },
@@ -121,22 +120,8 @@ class FutaberPostScreenInstrumentedTest {
      * keyboard's show). Wait until the system shows the keyboard and [tag] has stayed in place for 300 ms, as
      * Phase 11 did for the compat drawing tests (0c19128).
      */
-    private fun waitForTheKeyboardToSettle(tag: String) {
-        val device = androidx.test.uiautomator.UiDevice.getInstance(
-            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-        )
-        rule.waitUntil(10_000) {
-            device.executeShellCommand("dumpsys input_method").lineSequence().any { it.trim() == "mInputShown=true" }
-        }
-        var last: androidx.compose.ui.geometry.Rect? = null
-        var since = 0L
-        rule.waitUntil(10_000) {
-            val bounds = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInWindow
-            val now = android.os.SystemClock.uptimeMillis()
-            if (bounds != last) { last = bounds; since = now }
-            now - since >= 300
-        }
-    }
+    private fun waitForTheKeyboardToSettle(tag: String) =
+        rule.awaitKeyboardAndStillness { rule.onNodeWithTag(tag) }
     private fun bounds(tag: String): Rect = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
     /** Where a node starts and ends without the clip of the scrolling tools (an item off screen keeps its place). */
     private fun left(tag: String): Float = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().positionInRoot.x
@@ -369,8 +354,7 @@ class FutaberPostScreenInstrumentedTest {
     // ---- pictures for the side-by-side with futaber (no assertions beyond reaching each state) ----
 
     private fun screencap(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(800)
+        rule.letTimePass(800)
         val pfd = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
             .executeShellCommand("screencap -p /data/local/tmp/futaber-lb8-$name.png")
         java.io.FileInputStream(pfd.fileDescriptor).use { it.readBytes() }

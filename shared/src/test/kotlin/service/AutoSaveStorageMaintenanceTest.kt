@@ -20,6 +20,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.util.MANUAL_SAVE_DIRECTORY
+import com.valoser.futacha.shared.repository.AutoSaveHistoryRegistry
 import com.valoser.futacha.shared.repository.AutoSaveRetentionRegistry
 import com.valoser.futacha.shared.repository.buildThreadStorageId
 import com.valoser.futacha.shared.state.buildTrimmedHistoryAutoSavePurger
@@ -65,6 +66,7 @@ abstract class AutoSaveStorageMaintenanceCases {
     @Test
     fun autoSaveOverItsSizeCapEvictsTheLeastRecentlySavedThreads() = runBlocking {
         val files = InMemoryFileSystem()
+        AutoSaveHistoryRegistry.publish(files, emptyList(), everyEntryRead = true) // none is in the history
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         repository.autoSaveTotalByteLimit = 25L
         val oldest = thread("1", savedAt = 100L)
@@ -81,6 +83,7 @@ abstract class AutoSaveStorageMaintenanceCases {
     @Test
     fun sizeCapNeverEvictsTheSavedThreadOrOneBeingSaved() = runBlocking {
         val files = InMemoryFileSystem()
+        AutoSaveHistoryRegistry.publish(files, emptyList(), everyEntryRead = true) // none is in the history
         val repository = SavedThreadRepository(files, baseDirectory = AUTO_SAVE_DIRECTORY)
         repository.addWithFolder(files, AUTO_SAVE_DIRECTORY, thread("1", savedAt = 100L))
         repository.addWithFolder(files, AUTO_SAVE_DIRECTORY, thread("2", savedAt = 200L))

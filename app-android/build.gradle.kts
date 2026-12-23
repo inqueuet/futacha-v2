@@ -151,8 +151,8 @@ android {
         applicationId = "com.valoser.futacha"
         minSdk = 26
         targetSdk = 37
-        versionCode = 278
-        versionName = "15.0"
+        versionCode = 279
+        versionName = "15.1"
 
         // H-5: the @HiltAndroidTest tests need HiltTestApplication, the others the real
         // FutachaApplication, and the runner fixes the Application for the whole run. So
@@ -232,6 +232,7 @@ android {
         kotlin.directories.add(rootProject.file("shared/src/videoTestFixtures/kotlin").absolutePath)
         kotlin.directories.add(rootProject.file("shared/src/inferenceTestFixtures/kotlin").absolutePath)
         kotlin.directories.add(rootProject.file("shared/src/httpTestFixtures/kotlin").absolutePath)
+        kotlin.directories.add(rootProject.file("shared/src/composeTestFixtures/kotlin").absolutePath)
         // 12-S1: the seeded compatibility databases (schema/<n>.sql, rows/<n>.sql) for the device's backup measurement.
         assets.directories.add(rootProject.file("shared/src/test/resources/compat-db").absolutePath)
     }
@@ -275,8 +276,8 @@ val testNativeSymbolPackaging = tasks.register<Exec>("testNativeSymbolPackaging"
     // The scripts the tests run are inputs too (tools/dev, tools/*.py): with only the tests counted, an edit of a script
     // left this "up to date" and its tests unrun.
     inputs.dir(rootProject.file("tools")).withPathSensitivity(PathSensitivity.RELATIVE)
-    // test_ci_workflow.py reads the CI workflow and every module's test folder.
-    inputs.dir(rootProject.file(".github")).withPathSensitivity(PathSensitivity.RELATIVE)
+    // test_ci_workflow.py reads the CI workflow and every module's test folder. The public source has no .github.
+    rootProject.file(".github").takeIf { it.isDirectory }?.let { inputs.dir(it).withPathSensitivity(PathSensitivity.RELATIVE) }
     commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
         "-m", "unittest", "discover", "-s", rootProject.file("tools/tests"), "-p", "test_*.py", "-v")
 }
@@ -284,29 +285,8 @@ tasks.matching { it.name == "testDebugUnitTest" }.configureEach { dependsOn(test
 // Konsist reads the whole project; with the Phase 14 readability splits the architecture tests ran out of Gradle's default
 // 512 MB worker heap (2026-12-12). Same value as the shared module's tests.
 tasks.withType<Test>().configureEach { maxHeapSize = "2g" }
-// The architecture tests read source text Gradle did not count as an input: the device tests and the shared module's
-// tests are compiled by nothing this task depends on, so a change there left the rules "up to date" and unrun (14-F:
-// a rule checked against an old test file passed because it never ran). Every folder a rule reads is an input.
-// The rules read every module's sources (ProductionCode, the watch's and the wearable core's tests), CLAUDE.md and the table
-// of its rules' checks (RuleCheckTableArchitectureTest), so all of them are inputs: a table edited alone was "up to date".
-tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
-    rootDir.listFiles().orEmpty().filter { File(it, "build.gradle.kts").isFile && File(it, "src").isDirectory }.sortedBy { it.name }
-        .forEach { module ->
-            inputs.dir(File(module, "src")).withPropertyName("architectureSources-" + module.name)
-                .withPathSensitivity(PathSensitivity.RELATIVE)
-        }
-    // The build files too (DeviceTestClasspathArchitectureTest reads which classpath each library goes on).
-    (rootDir.listFiles().orEmpty().map { File(it, "build.gradle.kts") }.filter { it.isFile } + File(rootDir, "build.gradle.kts"))
-        .sortedBy { it.path }
-        .forEach { file ->
-            inputs.file(file).withPropertyName("architectureBuildFile-" + file.parentFile.name)
-                .withPathSensitivity(PathSensitivity.RELATIVE)
-        }
-    listOf("CLAUDE.md", "docs/claude-md-rule-checks.md", "docs/feature-guarantees.md").forEach { path ->
-        inputs.file(rootProject.file(path)).withPropertyName("architectureRules-" + path.replace('/', '-'))
-            .withPathSensitivity(PathSensitivity.RELATIVE)
-    }
-}
+// What the architecture tests read (every module's sources and build files, CLAUDE.md, the tables of docs/ and quality/) is
+// declared as inputs by futacha.android.base from gradle/test-reads.tsv, with every other module's.
 tasks.matching { it.name.startsWith("configureCMake") || it.name == "preBuild" }.configureEach {
     dependsOn(prepareAndroidTracking)
 }
@@ -359,7 +339,7 @@ val releaseBundleFile = objects.fileProperty()
 androidComponents {
     onVariants(selector().all()) { variant ->
         if (variant.name == "release") {
-            releaseApkFolder.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.reference app))
+            releaseApkFolder.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK))
             // The AAB only when it can be signed (an unsigned release AAB is refused).
             if (hasReleaseSigningConfig || hasInjectedSigningConfig) {
                 releaseBundleFile.set(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.BUNDLE))
@@ -458,6 +438,14 @@ if (injectedApkLocation.isPresent) {
             )
         }
     }
+}
+
+// The device tests see :shared's internal declarations as its own tests do. They used to switch the compiler's
+// "invisible" error off instead, and with it every other error of the same call: a lambda giving a Boolean for a type
+// of ours compiled, and five handwriting tests failed for that alone (DeviceTestVisibilityArchitectureTest).
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name.endsWith("AndroidTestKotlin") }.configureEach {
+    val ours = listOf("shared", "core-wearable").map { rootDir.resolve(it) }
+    friendPaths.from(libraries.filter { file -> ours.any(file::startsWith) })
 }
 
 dependencies {
@@ -569,7 +557,6 @@ tasks.withType<Test>().configureEach {
     if (name == "testDebugUnitTest") {
         val fieldsOut = layout.buildDirectory.file("identifiers/fields.txt")
         outputs.file(fieldsOut)
-        inputs.file(rootProject.file("quality/identifiers/serializers.txt"))
         systemProperty("futacha.serialFieldsOut", fieldsOut.get().asFile.absolutePath)
     }
 }

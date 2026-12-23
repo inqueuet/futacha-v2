@@ -76,43 +76,39 @@ internal class AppStateBoardsCoordinator(
         saved
     }
 
-    /** Whether the change was saved, or [transform] changed nothing (a failure is recorded, not thrown). */
-    suspend fun updateBoards(transform: (List<BoardSummary>) -> List<BoardSummary>): Boolean {
-        boardsMutex.withLock {
+    /**
+     * Whether the change was saved, or [transform] changed nothing (a failure is recorded, not thrown). The read, the
+     * decode, [transform] and the write are all inside the one recorded step: a read that fails is recorded too.
+     */
+    suspend fun updateBoards(transform: (List<BoardSummary>) -> List<BoardSummary>): Boolean = boardsMutex.withLock {
+        var answer = false
+        var unreadable = false
+        var count = 0
+        runStorageMutation(
+            "updateBoards",
+            {
+                if (unreadable) "Refusing to update boards: the stored board list could not be read"
+                else "Failed to update $count boards"
+            },
+            {},
+            false
+        ) {
             val stored = storage.boardsJson.first()
             val currentBoards = if (stored == null) {
                 emptyList()
             } else {
-                decodeAppStateBoardsResult(stored, json).getOrElse { error ->
+                kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { decodeAppStateBoardsResult(stored, json) }.getOrElse { error ->
                     // An unreadable list is not an empty one: transforming it would save
                     // only the new change and wipe every stored board. Keep the raw value.
-                    runStorageMutation(
-                        "updateBoards",
-                        { "Refusing to update boards: the stored board list could not be read" },
-                        {},
-                        false
-                    ) {
-                        throw IllegalStateException("Stored board list is unreadable", error)
-                    }
-                    return false
+                    unreadable = true
+                    throw IllegalStateException("Stored board list is unreadable", error)
                 }
             }
             val updatedBoards = transform(currentBoards)
-            if (updatedBoards == currentBoards) {
-                return true
-            }
-            var saved = false
-            runStorageMutation(
-                "updateBoards",
-                { "Failed to update ${updatedBoards.size} boards" },
-                {},
-                false
-            ) {
-                val encoded = encodeAppStateBoards(updatedBoards, json)
-                storage.updateBoardsJson(encoded)
-                saved = true
-            }
-            return saved
+            count = updatedBoards.size
+            if (updatedBoards != currentBoards) storage.updateBoardsJson(encodeAppStateBoards(updatedBoards, json))
+            answer = true
         }
+        answer
     }
 }

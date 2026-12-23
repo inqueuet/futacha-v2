@@ -40,7 +40,10 @@ internal sealed interface FutachaCatalogGeneration {
  * Before 2026-12-15 the revision was the device time, and a catalog dated before the stored one was refused without
  * anyone reading the answer: with the clock set back the history and the marks stayed old until the clock caught up. The
  * marks and the list's differences were also computed on the main thread (thousands of items, several generations).
+ *
+ * The list is marked as taken before this ends, so it is not cut by leaving the catalog (the list was then in no history).
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun saveFutachaCatalogGeneration(
     store: ClassicStore,
     boardKey: String,

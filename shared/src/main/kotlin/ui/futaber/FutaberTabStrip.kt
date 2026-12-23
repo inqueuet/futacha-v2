@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed
 import com.valoser.futacha.shared.ui.ScaledTabCell
 import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.foundation.background
@@ -63,7 +64,7 @@ internal fun FutaberTabStrip(
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = FUTABER_TAB_STRIP_HEIGHT_DP.dp)) {
             val tabWidth = maxWidth / minOf(tabs.size, futaberTabStripVisible(scale))
             LazyRow {
-                itemsIndexed(tabs, key = { _, tab -> "${tab.key.boardId}:${tab.key.threadId}" }) { index, tab ->
+                uniqueItemsIndexed(tabs, key = { _, tab -> "${tab.key.boardId}:${tab.key.threadId}" }) { index, tab ->
                     val selected = tab.key == current
                     Row(
                         Modifier.width(tabWidth).heightIn(min = FUTABER_TAB_STRIP_HEIGHT_DP.dp)
@@ -91,7 +92,7 @@ internal fun FutaberTabStrip(
                         CatalogPreviewImage(
                             thumbnailUrl = tab.thumbnailUrl.ifBlank { null },
                             fullImageUrl = null,
-                            targetSizePx = 100,
+                            targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(34.dp),
                             contentDescription = "",
                             modifier = Modifier.size(34.dp).background(colors.fill),
                             fallbackTint = colors.meta
@@ -141,7 +142,7 @@ internal fun FutaberTabSheetHost(
             CatalogPreviewImage(
                 thumbnailUrl = tab.thumbnailUrl.ifBlank { null },
                 fullImageUrl = null,
-                targetSizePx = 120,
+                targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(FUTABER_TAB_SHEET_THUMBNAIL_DP.dp),
                 contentDescription = "",
                 modifier = Modifier.size(FUTABER_TAB_SHEET_THUMBNAIL_DP.dp).background(colors.fill)
                     .testTag("futaber-sheet-title-thumbnail"),

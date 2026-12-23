@@ -23,6 +23,8 @@ import com.valoser.futacha.shared.classic.ftutter.FtutterDeadlineCharSequence
 import com.valoser.futacha.shared.classic.ftutter.ftutterIsSlowNgPattern
 import com.valoser.futacha.shared.classic.ftutter.ftutterMarkSlowNgPattern
 import com.valoser.futacha.shared.classic.ftutter.ftutterRegexIsSafe
+import com.valoser.futacha.shared.classic.ftutter.NgRegexVerdict
+import com.valoser.futacha.shared.classic.ftutter.takes
 import com.valoser.futacha.shared.classic.ftutter.encodeFtutterList
 import com.valoser.futacha.shared.classic.ftutter.decodeFtutterList
 import com.valoser.futacha.shared.classic.ftutter.ftutterBoardBaseUrl
@@ -170,28 +172,47 @@ internal class FtutterNgMatcher(
         }
     }
 
-    private fun matches(c: Compiled, text: String, ensureActive: () -> Unit, normalizedText: () -> String): Boolean {
-        val regex = c.regex ?: return normalizedText().contains(c.normalized)
-        if (ftutterIsSlowNgPattern(c.rule.text)) return false
+    /** Whether the screen takes [text] by [c]: a match only ([NgRegexVerdict.takes]). */
+    private fun matches(c: Compiled, text: String, ensureActive: () -> Unit, normalizedText: () -> String): Boolean =
+        verdict(c, text, ensureActive, normalizedText).takes()
+
+    /**
+     * What [c] says about [text]. A rule that ran out of its time, or is too slow to use, is undetermined, not "not
+     * there": it was read as "not there", so a post after the rule's time ran out was shown as if it had no NG word.
+     */
+    private fun verdict(c: Compiled, text: String, ensureActive: () -> Unit, normalizedText: () -> String): NgRegexVerdict {
+        val regex = c.regex
+            ?: return if (normalizedText().contains(c.normalized)) NgRegexVerdict.Match else NgRegexVerdict.NoMatch
+        if (ftutterIsSlowNgPattern(c.rule.text)) return NgRegexVerdict.Undetermined
         // 照合を途中で止められない環境（Android）でも固まらないよう、使う前に試す（H1）。
-        if (!ftutterRegexIsSafe(c.rule.text, regex)) return false
+        if (!ftutterRegexIsSafe(c.rule.text, regex)) return NgRegexVerdict.Undetermined
         val left = ruleBudget - c.spentNanos.load().nanoseconds
         if (!left.isPositive()) {
             ftutterMarkSlowNgPattern(c.rule.text)
-            return false
+            return NgRegexVerdict.Undetermined
         }
         val started = timeSource.markNow()
         return try {
-            regex.containsMatchIn(FtutterDeadlineCharSequence(text, started + minOf(matchLimit, left), ensureActive))
+            if (regex.containsMatchIn(FtutterDeadlineCharSequence(text, started + minOf(matchLimit, left), ensureActive))) {
+                NgRegexVerdict.Match
+            } else {
+                NgRegexVerdict.NoMatch
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
-            // 時間切れ（と JVM の深い再帰の StackOverflowError など）：当たらなかったものとし、以後は使わない。
+            // 時間切れ（と JVM の深い再帰の StackOverflowError など）：判定できなかったものとし、以後は使わない。
             ftutterMarkSlowNgPattern(c.rule.text)
-            false
+            NgRegexVerdict.Undetermined
         } finally {
             val _ = c.spentNanos.fetchAndAdd(started.elapsedNow().inWholeNanoseconds)
         }
+    }
+
+    /** What every rule of [type] says about [text], in order (for the checks of the rules themselves). */
+    internal fun verdicts(type: FtutterNgType, text: String): List<NgRegexVerdict> {
+        val normalized by lazy { canonicalThreadSearchText(text.lowercase()) }
+        return ofType(type).map { verdict(it, text, {}) { normalized } }
     }
 
     /** 照合のまとまりを始める：ルールごとの時間の合計を数え直す。 */
@@ -235,11 +256,17 @@ internal class FtutterNgMatcher(
     fun hidesPost(post: Post, ensureActive: () -> Unit = {}): Boolean {
         if (ids.isNotEmpty() && ftutterPosterIdentities(post).any { identity -> ids.any { it.rule.text == identity.display } }) return true
         if (words.isEmpty()) return false
-        val body = messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN))
+        val body = ftutterNgWordText(post)
         val normalized by lazy { canonicalThreadSearchText(body.lowercase()) }
         return words.any { matches(it, body, ensureActive) { normalized } }
     }
 }
+
+/**
+ * The text of [post] the NG words look in, and the text a rule made from the post starts with: one text, or the rule
+ * hides everything but its own post (the menu's rule held the mark of a hidden run and the spaces at the line ends).
+ */
+internal fun ftutterNgWordText(post: Post): String = messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN))
 
 /** 照合の時に時間切れで使わなくなったルールを知らせる文。無ければ null。 */
 internal fun ftutterSlowNgNotice(rules: List<FtutterNgRule>): String? =
@@ -331,8 +358,10 @@ internal data class FtutterCatalogNgResult(
     val items: List<CatalogItem>,
     /** スレURL → ピックアップの一致語（印に出す）。 */
     val pickupWords: Map<String, String>,
-    /** NGタイトルで消えたスレ（「非表示・NG」の画面に出す）。 */
-    val ngRemoved: List<CatalogItem>
+    /** NGで消えたスレ（「非表示・NG」の画面に出す）。 */
+    val ngRemoved: List<CatalogItem>,
+    /** そのうち、画像NGで消えたスレのURL（理由を出す）。 */
+    val pictureRemoved: Set<String> = emptySet()
 )
 
 /**

@@ -4,6 +4,9 @@ import com.valoser.futacha.shared.classic.androidCompatibilityStore
 import com.valoser.futacha.shared.classic.close
 import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE
 import com.valoser.futacha.shared.classic.CLASSIC_WATCH_RULES_KEY
+import com.valoser.futacha.shared.classic.CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE
+import com.valoser.futacha.shared.classic.PATROL_RETRY_MILLIS
+import com.valoser.futacha.shared.classic.PatrolCheck
 import com.valoser.futacha.shared.classic.ClassicBoard
 import com.valoser.futacha.shared.classic.ClassicWatchRule
 import com.valoser.futacha.shared.classic.encodeValidCompatWatchRules
@@ -105,7 +108,6 @@ class CompatForegroundWatchDoneTest {
             val tickEnded = CompletableDeferred<Unit>()
             var saves = 0
             val progress = ToshiakiForegroundPassProgress()
-            val startedAt = kotlin.time.Clock.System.now().toEpochMilliseconds()
             val loop = launch {
                 runCompatForegroundRefreshLoop(store, repository, null,
                     preferences = { rules("猫") + ("compat.background.backgroundThreadUpdateCheck" to "usually") },
@@ -115,19 +117,27 @@ class CompatForegroundWatchDoneTest {
                         // From the second save of matches on, every save fails (so a retry in the same tick fails too).
                         val failSave = miss == Miss.ONE_SAVE_FAILED && operation == "foreground watch history refresh" && saves++ >= 1
                         if (!failSave) runCatching { block() }
-                        if (operation == "foreground check timestamps") tickEnded.complete(Unit)
+                        if (operation == "foreground watch timestamp") tickEnded.complete(Unit)
                     }, progress = progress)
             }
-            withTimeout(10_000) { tickEnded.await() }
+            // A tick whose every check missed stores no time: its end is the retry it noted.
+            withTimeout(10_000) { while (!tickEnded.isCompleted && progress.retries.mayTry(PatrolCheck.WATCH, kotlin.time.Clock.System.now().toEpochMilliseconds())) yield() }
+            val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+            if (withTabs) withTimeout(10_000) {
+                while (store.loadPreference(CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE) == null && progress.retries.mayTry(PatrolCheck.UPDATE, now)) yield()
+            }
             loop.cancelAndJoin()
+            // The reply counts: their time only when every board's catalog was read (a save of matches is not theirs).
+            val countsMissed = withTabs && miss in setOf(Miss.ONE_BOARD_NOT_READ, Miss.EVERY_BOARD_NOT_READ)
+            if (withTabs) assertEquals(countsMissed, store.loadPreference(CLASSIC_BACKGROUND_UPDATE_TIME_PREFERENCE) == null, "$case: counts")
             val written = store.preferences.first()[CLASSIC_BACKGROUND_WATCH_TIME_PREFERENCE]
             if (miss == Miss.NONE) assertTrue(written != null, case) else assertNull(written, case)
             // Without tabs each board is read once; with tabs a board the tab loop could not finish is read once more.
             val again = when (miss) { Miss.NONE -> 0; Miss.ONE_BOARD_NOT_READ -> 1; Miss.EVERY_BOARD_NOT_READ -> 3; Miss.ONE_SAVE_FAILED -> 2 }
             assertEquals(3 + if (withTabs) again else 0, fetched.size, case)
-            // A missed try is tried again one interval later (as when it was stored as done), not at the next tick.
-            if (miss == Miss.NONE) assertEquals(Long.MIN_VALUE, progress.watchRetryAtMillis)
-            else assertTrue(progress.watchRetryAtMillis >= startedAt + com.valoser.futacha.shared.classic.CLASSIC_WATCH_INTERVAL_MILLIS, case)
+            // A missed try is tried again a little later, not at the next tick.
+            assertEquals(miss == Miss.NONE, progress.retries.mayTry(PatrolCheck.WATCH, now + 60_000), case)
+            assertTrue(progress.retries.mayTry(PatrolCheck.WATCH, now + PATROL_RETRY_MILLIS + 1_000), case)
         }
     }
 }

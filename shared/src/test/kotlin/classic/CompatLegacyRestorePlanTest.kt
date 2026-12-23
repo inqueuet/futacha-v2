@@ -65,5 +65,32 @@ class CompatLegacyRestorePlanTest {
         val plan = buildCompatLegacyRestorePlan(listOf(backup), listOf(board), emptyList(), existing, 1L)
         assertEquals(listOf(existingId), plan.backup.ngRules.map(ClassicNgRule::id))
         assertEquals(1, plan.threadNgCount)
+        assertEquals(1, plan.notTaken.pastLimit, "the one left out is told")
+        assertTrue("上限を超えた物1件" in plan.notTaken.told(), plan.notTaken.told())
+    }
+
+    @Test
+    fun everyKindOfLegacyItemLeftOutIsCounted() {
+        val all = ClassicLegacyBoardScope.AllBoards
+        val backup = ClassicLegacyBackupData(
+            fileType = "keyword",
+            catalogNgWords = listOf(ClassicLegacyScopedWord(all, "(", isRegex = true), ClassicLegacyScopedWord(all, "x".repeat(10_001))),
+            threadNgWords = listOf(ClassicLegacyScopedWord(all, "[", isRegex = true), ClassicLegacyScopedWord(all, "ok")),
+            toolbars = mapOf(ClassicToolbarSurface.THREAD to listOf(ClassicToolbarItem("not-a-button", 0, active = true))),
+        )
+        val plan = buildCompatLegacyRestorePlan(listOf(backup), listOf(board), emptyList(), emptySet(), 1L)
+        assertEquals(3, plan.notTaken.unusableWords)
+        assertEquals(1, plan.notTaken.toolbars)
+        assertEquals(1, plan.backup.ngRules.size)
+        assertTrue(plan.backup.toolbars.isEmpty())
+    }
+
+    @Test
+    fun aBoardAddressTheOldFileHoldsUnreadableIsToldNotDropped() {
+        val decoded = decodeCompatLegacyBackup(
+            """{"strFileType":"setting","arrBoardList":[["虹裏","https://may.2chan.net/b/",0,0,"1"],["壊れ","not an address",0,0,"2"]]}"""
+        )
+        assertEquals(1, decoded.boards.size)
+        assertEquals(listOf("arrBoardList"), decoded.refusedSettings)
     }
 }

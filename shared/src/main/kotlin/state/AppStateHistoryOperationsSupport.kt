@@ -157,7 +157,8 @@ internal class AppStateHistoryOperations(
         val ask = Ask(needsDeletions, plan)
         synchronized(asksLock) { asks.addLast(ask) }
         val ran = try {
-            changes.run(WorkQueue.CallerCancel.FreeAtOnce) { commit { runAsks() } }
+            betweenAskAndRunForTest?.invoke()
+            changes.run(WorkQueue.CallerCancel.FreeAtOnce) { commit { do runAsks() while (isWaiting(ask)) } }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             // Not taken yet: nothing of it happens. Taken: it is past its commit point and goes to its end. Either way the
             // cancel goes on.
@@ -168,6 +169,16 @@ internal class AppStateHistoryOperations(
         // Taken by this run or an earlier one, which answered it before it ended.
         return ask.answer.await()
     }
+
+    /**
+     * Whether no run took [ask] yet. A run goes on until its own change is taken: an ask and its run are added in two steps,
+     * so a run may find another change at the front, and the run of that one may be gone (its caller was cancelled). A run
+     * that then ended left its own change with no run, waited for until another change came.
+     */
+    private fun isWaiting(ask: Ask<*>): Boolean = synchronized(asksLock) { ask in asks }
+
+    /** Tests: runs between adding a change and adding its run, the two steps other changes may come between. */
+    @Volatile internal var betweenAskAndRunForTest: (suspend () -> Unit)? = null
 
     /** Takes [ask] back if no run took it yet; whether it did. */
     private fun withdraw(ask: Ask<*>): Boolean = synchronized(asksLock) { asks.remove(ask) }
@@ -517,14 +528,37 @@ internal class AppStateHistoryOperations(
         }
 
     /**
+     * The rows here under the board they now belong to ([move] names each row's new board; the same row when it does
+     * not move). Every row stays: [updateHistory] takes a row under a new key for one brought in, and refused it when
+     * its last visit was before the last clear or an old deletion. Two rows that become one thread are one row, the
+     * later visit's, at the first one's place.
+     */
+    suspend fun rekeyHistory(move: (ThreadHistoryEntry) -> ThreadHistoryEntry): HistoryChange<Unit> =
+        change(needsDeletions = true) { current ->
+            val moved = LinkedHashMap<String, ThreadHistoryEntry>()
+            current.map(move).forEach { row ->
+                val key = historyEntryIdentity(row)
+                val held = moved[key]
+                if (held == null || held.lastVisitedEpochMillis < row.lastVisitedEpochMillis) moved[key] = row
+            }
+            val updated = moved.values.toList()
+            if (updated == current) null else Plan(rows = updated, result = Unit)
+        }
+
+    /**
      * A restore the person chose (a settings backup): like [updateHistory], but a row [transform] adds comes in whatever
-     * its time, and its deletion is forgotten once it is written.
+     * its time, and its deletion is forgotten once it is written. Rows that do not fit in the history's limit stay out,
+     * the oldest visited first; the restore counts what is there afterwards. The rows already here are not pushed out.
      */
     suspend fun restoreHistory(transform: (List<ThreadHistoryEntry>) -> List<ThreadHistoryEntry>): HistoryChange<Unit> =
         change(needsDeletions = true) { currentHistory ->
             val currentKeys = currentHistory.mapTo(mutableSetOf(), ::historyEntryIdentity)
-            val updated = transform(currentHistory)
-            val added = updated.filter { historyEntryIdentity(it) !in currentKeys }
+            val asked = transform(currentHistory)
+            val added = asked.filter { historyEntryIdentity(it) !in currentKeys }
+                .sortedByDescending { it.lastVisitedEpochMillis }
+                .take((historyCoordinator.maxEntries - currentKeys.size).coerceAtLeast(0))
+            val comesIn = added.mapTo(HashSet(), ::historyEntryIdentity)
+            val updated = asked.filter { row -> historyEntryIdentity(row).let { it in currentKeys || it in comesIn } }
             if (updated == currentHistory) null else Plan(rows = updated, result = Unit, broughtIn = added)
         }
 
@@ -778,8 +812,9 @@ internal class AppStateHistoryOperations(
                     imported.filter { entry -> deletionsOf(HistoryThreadIdentity(entry)).all { it.sequence <= ticket.sequence } }
                 }
                 acceptedCount = accepted.size
-                merge = resolveHistoryArchiveImportMergeEntries(current, accepted)
-                Plan(merge.updatedHistory.takeIf { it != current }, Unit, broughtIn = accepted)
+                merge = resolveHistoryArchiveImportMergeEntries(current, accepted, historyCoordinator.maxEntries)
+                val inHistory = merge.updatedHistory.mapTo(HashSet(), ::historyEntryIdentity)
+                Plan(merge.updatedHistory.takeIf { it != current }, Unit, broughtIn = accepted.filter { historyEntryIdentity(it) in inHistory })
             }
             val skipped = imported.size - acceptedCount
             when (change) {

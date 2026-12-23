@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import kotlinx.coroutines.flow.emitAll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -147,7 +148,7 @@ internal fun aiModelDownloadProgressText(state: AiModelDownloadState.Downloading
     val total = state.totalBytes?.takeIf { it > 0L }
     return when {
         done != null && total != null ->
-            "モデルをダウンロード中… ${formatAiModelDownloadBytes(done)} / ${formatAiModelDownloadBytes(total)}（${((state.progress ?: 0f) * 100).toInt()}%）"
+            "モデルをダウンロード中… ${formatAiModelDownloadBytes(done)} / ${formatAiModelDownloadBytes(total)}（${com.valoser.futacha.shared.util.wholePercent((state.progress ?: 0f).toDouble())}%）"
         else -> "モデルをダウンロード中…"
     }
 }
@@ -193,6 +194,24 @@ internal fun AiModelDownloadStatus(state: AiModelDownloadState, onDownload: () -
                 }
             }
             AiModelDownloadState.Completed -> Text(AI_MODEL_DOWNLOAD_COMPLETED_TEXT, style = textStyle, color = textColor)
+        }
+    }
+}
+
+/**
+ * A download that makes its own service and closes it when the download ends (its answer, a failure or a cancel): the
+ * download outlives the settings row, so it must not use the row's service, which the row closes when it leaves the
+ * screen (scrolled away, rotated, the settings left) and stopped the download half way.
+ */
+internal fun downloadWithItsOwnService(
+    makeService: () -> com.valoser.futacha.shared.ai.OnDeviceAiService,
+): () -> kotlinx.coroutines.flow.Flow<com.valoser.futacha.shared.ai.AiAvailability> = {
+    kotlinx.coroutines.flow.flow {
+        val owned = makeService()
+        try {
+            emitAll(owned.downloadModel())
+        } finally {
+            owned.close()
         }
     }
 }

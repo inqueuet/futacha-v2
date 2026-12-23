@@ -25,6 +25,10 @@ import com.valoser.futacha.shared.classic.ClassicThreadOrigin
 import com.valoser.futacha.shared.classic.ClassicEvent
 import com.valoser.futacha.shared.classic.ClassicEffect
 import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.classic.ClosedTabBatch
+import com.valoser.futacha.shared.classic.classicClosedTabHistoryCloseOf
+import com.valoser.futacha.shared.classic.classicClosedTabHistoryKey
+import com.valoser.futacha.shared.util.hex16
 import com.valoser.futacha.shared.classic.ClassicWorkspaceState
 import com.valoser.futacha.shared.classic.distinctCompatTabs
 import com.valoser.futacha.shared.classic.prependCompatTab
@@ -38,6 +42,7 @@ import com.valoser.futacha.shared.classic.reduceCompatibilityWorkspace
 import com.valoser.futacha.shared.classic.ScrollAnchor
 import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.classic.message
+import com.valoser.futacha.shared.classic.noticeDeadlineEpochMillis
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.service.toThreadPage
 import com.valoser.futacha.shared.repository.SavedThreadRepository
@@ -60,22 +65,22 @@ internal fun dispatchToshiakiEvent(
     appNavigation: ToshiakiAppNavigationState,
     catalogSelectorOpenRef: StateRef<Boolean>,
     appDialogs: ToshiakiAppDialogState,
-    deleteCompatHistoryRows: suspend (List<ClassicHistoryEntry>) -> Unit,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen deleteCompatHistoryRows: suspend (List<ClassicHistoryEntry>) -> Unit,
     latestThreadScrollAnchors: MutableMap<String, ScrollAnchor>,
-    launchStoreSafelyFn: (String, String?, suspend () -> Unit) -> Job,
+    storeWork: ToshiakiStoreWork,
     mixOverlayIdRef: StateRef<String?>,
     onExitApplication: () -> Unit,
     preferencesRef: StateRef<Map<String, String>>,
-    scope: CoroutineScope,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
     stateRef: StateRef<ClassicWorkspaceState>,
     store: ClassicStore,
     threadSelectorOpenRef: StateRef<Boolean>,
     undoneCloseBatchIds: MutableSet<String>,
+    closedTabHistory: ToshiakiClosedTabHistoryDeletes,
 ) {
     var catalogExplicitOpen by appNavigation.catalogExplicitOpenState
     var catalogSelectorOpen by catalogSelectorOpenRef
     var deepLinkError by appDialogs.deepLinkErrorState
-    fun launchStoreSafely(operation: String, userMessage: String? = null, block: suspend () -> Unit): Job = launchStoreSafelyFn(operation, userMessage, block)
     var mixOverlayId by mixOverlayIdRef
     var preferences by preferencesRef
     var scrollToBottomRequest by appNavigation.scrollToBottomRequestState
@@ -130,10 +135,12 @@ internal fun dispatchToshiakiEvent(
         scope.launch {
             try {
                 store.restoreClosedTabs(batch)
+                val _ = storeWork.launchUnasked("closed tab history undo") { closedTabHistory.undo(batch.id) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                state = state.copy(pendingClose = batch)
+                // Tabs closed meanwhile have their own notice: this one is not put over it.
+                if (state.pendingClose == null) state = state.copy(pendingClose = batch)
                 deepLinkError = "タブを元に戻せませんでした: ${failure.message.orEmpty()}"
             }
         }
@@ -153,6 +160,9 @@ internal fun dispatchToshiakiEvent(
     }
     val closingTabUrls = state.tabs.filter { it.key in closingTabKeys }.map { it.canonicalUrl }.toSet()
     val reduction = reduceCompatibilityWorkspace(state, event)
+    // A change of what the workspace shows is a move: an open still loading, or a ticket taken before it, shows nothing
+    // after it (ScreenMoves).
+    if (reduction.state.host != state.host || reduction.state.activeTabKey != state.activeTabKey) appNavigation.moves.moved()
     if (reduction.state.host is ClassicHost.Catalog &&
         (state.host != reduction.state.host || event is ClassicEvent.OpenCatalog)) {
         catalogExplicitOpen = event is ClassicEvent.OpenCatalog
@@ -161,10 +171,10 @@ internal fun dispatchToshiakiEvent(
     closingTabKeys.forEach(latestThreadScrollAnchors::remove)
     reduction.effects.forEach { effect ->
         when (effect) {
-            is ClassicEffect.PersistActiveTab -> launchStoreSafely("active tab persistence") {
+            is ClassicEffect.PersistActiveTab -> storeWork.launchUnasked("active tab persistence") {
                 store.selectTab(effect.tabKey)
             }
-            is ClassicEffect.PersistCatalogHost -> launchStoreSafely("catalog host persistence") {
+            is ClassicEffect.PersistCatalogHost -> storeWork.launchUnasked("catalog host persistence") {
                 val next = workspaceRecord.copy(
                     activeTabKey = state.activeTabKey,
                     catalogHostBoardKey = effect.boardKey,
@@ -178,15 +188,16 @@ internal fun dispatchToshiakiEvent(
                 // restore) before this write returns; the durable batch must then
                 // not bring the Undo notice back for a second restore.
                 val provisionalCloseId = state.pendingClose?.id
-                launchStoreSafely("closed tab persistence", "タブの保存に失敗しました") {
+                storeWork.launchTold("closed tab persistence", "タブの保存に失敗しました") {
                     val persisted = store.closeTabs(
                         effect.tabKeys,
                         effect.nowEpochMillis,
                         effect.finalScrollAnchors,
                         closedBy = com.valoser.futacha.shared.mode.ExperienceProfile.TOSHIAKI_COMPAT.persistedValue
                     )
-                    if (persisted == null) return@launchStoreSafely
-                    if (provisionalCloseId != null && undoneCloseBatchIds.remove(provisionalCloseId)) {
+                    if (persisted == null) return@launchTold
+                    val undone = provisionalCloseId != null && undoneCloseBatchIds.remove(provisionalCloseId)
+                    if (undone) {
                         // Undo wins even when its restore reached the store first.
                         if (store.tabs.first().none { it.key in effect.tabKeys }) {
                             store.restoreClosedTabs(persisted)
@@ -194,13 +205,17 @@ internal fun dispatchToshiakiEvent(
                     } else if (state.pendingClose?.id == provisionalCloseId) {
                         state = state.copy(pendingClose = persisted)
                     }
-                    // Optional link (review 2026-11-11, off by default): closing a tab also deletes its history.
-                    if (toshiakiTabCloseDeletesHistory(store.preferences.first()) && closingTabUrls.isNotEmpty()) {
-                        deleteCompatHistoryRows(toshiakiHistoryRowsForClosedTabs(closingTabUrls, store.history.first()))
+                    // Optional link (review 2026-11-11, off by default): closing a tab also deletes its history, once the
+                    // close is final. It was deleted here, as the close was written, so 元に戻す brought the tab back
+                    // without its history and its auto-saved copy. A close is final when its notice ends or another close
+                    // takes the notice's place; an undo before that deletes nothing.
+                    if (!undone) {
+                        closedTabHistory.awaitFinal(persisted, closingTabUrls)
+                        closedTabHistory.deleteFinal(showing = persisted.id, deleteCompatHistoryRows)
                     }
                 }
             }
-            is ClassicEffect.RestoreClosedTabs -> launchStoreSafely("closed tab restore") {
+            is ClassicEffect.RestoreClosedTabs -> storeWork.launchTold("closed tab restore") {
                 store.restoreClosedTabs(effect.batch)
             }
             is ClassicEffect.FinishApplication -> onExitApplication()
@@ -220,7 +235,7 @@ internal fun openToshiakiHistory(
     dispatchFn: (ClassicEvent, Boolean) -> Unit,
     optimisticOpenTabs: LinkedHashMap<String, ClassicTab>,
     restoreOptimisticTab: (String, List<ClassicTab>) -> Unit,
-    scope: CoroutineScope,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
     stateRef: StateRef<ClassicWorkspaceState>,
     store: ClassicStore,
 ) {
@@ -266,7 +281,8 @@ internal fun openToshiakiHistory(
         try {
             // Merge onto the stored tab at write time: the UI copy can lag.
             val stored = store.tabs.first().firstOrNull { it.key == tab.key }
-            store.openTab(mergeCompatReopenedTab(stored, tab), entry)
+            // Selected while the screen still shows it; a thread chosen since keeps its place.
+            store.openTab(mergeCompatReopenedTab(stored, tab), entry, select = state.activeTabKey == tab.key)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -280,18 +296,33 @@ internal fun openToshiakiHistory(
 
 }
 
+/** How an open of a thread ended; told once for each open that was not cancelled. */
+internal enum class ToshiakiOpenEnd {
+    SHOWN,
+
+    /** Its tab is made, and the person went elsewhere meanwhile: it is not shown. */
+    OVERTAKEN,
+
+    /** It could not be opened, and that was told. */
+    FAILED,
+}
+
 internal fun openToshiakiCanonicalThread(
-    parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin, title: String?, keepMixReturn: Boolean, onOpened: (() -> Unit)?,
+    parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin, title: String?, keepMixReturn: Boolean, onEnded: ((ToshiakiOpenEnd) -> Unit)?,
     appDialogs: ToshiakiAppDialogState,
     dispatchFn: (ClassicEvent, Boolean) -> Unit,
     restoreOptimisticTab: (String, List<ClassicTab>) -> Unit,
-    scope: CoroutineScope,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
+    moves: com.valoser.futacha.shared.ui.ScreenMoves,
     stateRef: StateRef<ClassicWorkspaceState>,
     store: ClassicStore,
 ) {
     var deepLinkError by appDialogs.deepLinkErrorState
     fun dispatch(requested: ClassicEvent, keepMixReturn: Boolean = false) = dispatchFn(requested, keepMixReturn)
     var state by stateRef
+    // The person's open: the tab and its store writes run to their end, and the thread is shown only while no later
+    // move was made (ScreenMoves).
+    val move = moves.ask()
 
     val now = Clock.System.now().toEpochMilliseconds()
     val tab = ClassicTab(
@@ -326,15 +357,20 @@ internal fun openToshiakiCanonicalThread(
         try {
             store.upsertBoard(board)
             val stored = store.tabs.first().firstOrNull { it.key == tab.key }
-            store.openTab(mergeCompatReopenedTab(stored, tab), entry)
-            dispatch(ClassicEvent.OpenThread(tab.key, origin), keepMixReturn = keepMixReturn)
-            onOpened?.invoke()
+            store.openTab(mergeCompatReopenedTab(stored, tab), entry, select = moves.isLatest(move))
+            var end = ToshiakiOpenEnd.OVERTAKEN
+            moves.showIfLatest(move) {
+                dispatch(ClassicEvent.OpenThread(tab.key, origin), keepMixReturn = keepMixReturn)
+                end = ToshiakiOpenEnd.SHOWN
+            }
+            onEnded?.invoke(end)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
             restoreOptimisticTab(tab.key, previousTabs)
             deepLinkError = "スレッドを開けませんでした: ${failure.message.orEmpty()}"
             Logger.e("CompatibilityApp", "Failed to open deep-linked thread", failure)
+            onEnded?.invoke(ToshiakiOpenEnd.FAILED)
         }
     }
 
@@ -347,7 +383,8 @@ internal fun openToshiakiSavedThread(
     dispatchFn: (ClassicEvent, Boolean) -> Unit,
     fileSystem: FileSystem?,
     savedThreadRepository: SavedThreadRepository?,
-    scope: CoroutineScope,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
+    moves: com.valoser.futacha.shared.ui.ScreenMoves,
     stateRef: StateRef<ClassicWorkspaceState>,
     store: ClassicStore,
 ) {
@@ -355,6 +392,9 @@ internal fun openToshiakiSavedThread(
     var deepLinkError by appDialogs.deepLinkErrorState
     fun dispatch(requested: ClassicEvent, keepMixReturn: Boolean = false) = dispatchFn(requested, keepMixReturn)
     var state by stateRef
+    // The person's open: the tab and its store writes run to their end, and the thread is shown only while no later
+    // move was made (ScreenMoves).
+    val move = moves.ask()
 
     val repositoryForSavedThread = savedThreadRepository
     val fs = fileSystem
@@ -417,7 +457,8 @@ internal fun openToshiakiSavedThread(
                     title = tab.title,
                     replyCount = tab.replyCount,
                     contentUpdatedAtEpochMillis = now
-                )
+                ),
+                select = moves.isLatest(move),
             )
             // The Android store validates snapshot ownership against the
             // tab table. Persist the tab first; saving the snapshot before
@@ -433,7 +474,7 @@ internal fun openToshiakiSavedThread(
                 state.tabs.firstOrNull { it.key == tab.key }, mergedTab
             )
             state = state.copy(tabs = state.tabs.prependCompatTab(durableTab))
-            dispatch(ClassicEvent.OpenThread(tab.key, ClassicThreadOrigin.MAIN))
+            moves.showIfLatest(move) { dispatch(ClassicEvent.OpenThread(tab.key, ClassicThreadOrigin.MAIN)) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -448,7 +489,8 @@ internal fun openToshiakiMhtThread(
     boardsRef: StateRef<List<ClassicBoard>>,
     appDialogs: ToshiakiAppDialogState,
     dispatchFn: (ClassicEvent, Boolean) -> Unit,
-    scope: CoroutineScope,
+    scope: com.valoser.futacha.shared.ui.LastingWork,
+    moves: com.valoser.futacha.shared.ui.ScreenMoves,
     stateRef: StateRef<ClassicWorkspaceState>,
     store: ClassicStore,
 ) {
@@ -456,6 +498,9 @@ internal fun openToshiakiMhtThread(
     var deepLinkError by appDialogs.deepLinkErrorState
     fun dispatch(requested: ClassicEvent, keepMixReturn: Boolean = false) = dispatchFn(requested, keepMixReturn)
     var state by stateRef
+    // The person's open: the tab and its store writes run to their end, and the thread is shown only while no later
+    // move was made (ScreenMoves).
+    val move = moves.ask()
 
     scope.launch {
         try {
@@ -511,7 +556,8 @@ internal fun openToshiakiMhtThread(
                     title = tab.title,
                     replyCount = tab.replyCount,
                     contentUpdatedAtEpochMillis = now
-                )
+                ),
+                select = moves.isLatest(move),
             )
             // The tab must exist before its snapshot (see openSavedThread); it keeps the replies it was opened with.
             if (snapshotChoice.needsSave) when (store.saveThreadSnapshot(snapshotChoice.snapshot, TabReplyCount.Kept)) {
@@ -523,7 +569,7 @@ internal fun openToshiakiMhtThread(
                 state.tabs.firstOrNull { it.key == tab.key }, mergedTab
             )
             state = state.copy(tabs = state.tabs.prependCompatTab(durableTab))
-            dispatch(ClassicEvent.OpenThread(tab.key, ClassicThreadOrigin.MAIN))
+            moves.showIfLatest(move) { dispatch(ClassicEvent.OpenThread(tab.key, ClassicThreadOrigin.MAIN)) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -531,4 +577,68 @@ internal fun openToshiakiMhtThread(
         }
     }
 
+}
+
+/**
+ * The history to delete with closed tabs (「タブを閉じたら履歴も消す」), kept in the store until the close is final: when its
+ * undo notice ended, another close took the notice's place, or the app starts again after it ended in between (kept only in
+ * memory, the deletion the person asked for was lost with the app). An undo before that deletes nothing.
+ *
+ * Each close has keys of its own ([classicClosedTabHistoryKey]), so closes never write over each other. They go only once
+ * the deletion went through: one that failed, or was cut short, is done at the next final close or start. A thread open as
+ * a tab again, or visited after the notice's end (another mode, meanwhile), keeps its history.
+ */
+internal class ToshiakiClosedTabHistoryDeletes(private val store: ClassicStore) {
+    /** Keeps [urls] for the close [batch]. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun awaitFinal(batch: ClosedTabBatch, urls: Set<String>) {
+        if (urls.isEmpty() || !toshiakiTabCloseDeletesHistory(store.preferences.first())) return
+        store.savePreferences(
+            urls.chunked(URLS_PER_KEY).withIndex().associate { (part, some) ->
+                classicClosedTabHistoryKey(idOf(batch.id), part) to (listOf(batch.noticeDeadlineEpochMillis.toString()) + some).joinToString("\n")
+            }
+        )
+    }
+
+    /** The close [batchId] was undone: nothing of it is deleted. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun undo(batchId: String) = remove(waiting().filter { it.close == idOf(batchId) })
+
+    /** Deletes the history of every kept close but [showing] (the one whose notice still offers the undo). */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun deleteFinal(showing: String?, deleteHistory: suspend (List<ClassicHistoryEntry>) -> Unit) {
+        val final = waiting().filter { showing == null || it.close != idOf(showing) }
+        if (final.isEmpty()) return
+        if (toshiakiTabCloseDeletesHistory(store.preferences.first())) {
+            val open = store.tabs.first().mapTo(HashSet()) { it.canonicalUrl }
+            val history = store.history.first()
+            val rows = final.flatMap { kept ->
+                toshiakiHistoryRowsForClosedTabs(kept.urls - open, history).filter { it.lastVisitedEpochMillis <= kept.noticeEnd }
+            }.distinctBy { it.canonicalUrl }
+            if (rows.isNotEmpty()) deleteHistory(rows)
+        }
+        remove(final)
+    }
+
+    private class Waiting(val key: String, val close: String, val noticeEnd: Long, val urls: Set<String>)
+
+    private suspend fun waiting(): List<Waiting> = store.preferences.first().mapNotNull { (key, value) ->
+        val close = classicClosedTabHistoryCloseOf(key) ?: return@mapNotNull null
+        val lines = value.split('\n').filter(String::isNotEmpty)
+        // One that names no time deletes nothing: which visits came after the close is not known.
+        Waiting(key, close, lines.firstOrNull()?.toLongOrNull() ?: Long.MIN_VALUE, lines.drop(1).toSet())
+    }
+
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    private suspend fun remove(done: List<Waiting>) {
+        if (done.isNotEmpty()) store.savePreferences(done.associate { it.key to null })
+    }
+
+    /** A batch's id holds every tab's key: too long for a setting's key. */
+    private fun idOf(batchId: String): String = com.valoser.futacha.shared.util.fnv1a64OfUtf16Units(batchId).hex16()
+
+    private companion object {
+        /** An address is a few dozen characters; a hundred stay well under a setting's 20,000. */
+        const val URLS_PER_KEY = 100
+    }
 }

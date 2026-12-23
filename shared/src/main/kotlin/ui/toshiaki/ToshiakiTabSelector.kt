@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.ScaledTabCell
 import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.ui.unit.Density
@@ -353,6 +354,7 @@ import com.valoser.futacha.shared.classic.extractCompatPosts
 import com.valoser.futacha.shared.classic.extractCompatHeaderPosts
 import com.valoser.futacha.shared.classic.buildCompatThreadNgRuleIndex
 import com.valoser.futacha.shared.classic.filterCompatThreadPosts
+import com.valoser.futacha.shared.classic.withoutNgChain
 import com.valoser.futacha.shared.classic.classicHeaderExtractionKinds
 import com.valoser.futacha.shared.classic.classicHeaderTapTarget
 import com.valoser.futacha.shared.classic.classicHeaderText
@@ -410,7 +412,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -473,6 +475,7 @@ import kotlin.time.Instant
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import com.valoser.futacha.shared.util.takeCharacters
 
 /**
  * Applies the active page's deleted-post presentation and NG filtering to the
@@ -484,9 +487,10 @@ internal suspend fun toshiakiNeighborPreviewVisiblePosts(
     boardKey: String,
     showDeletedPosts: Boolean,
     ngEnabled: Boolean,
+    ngChain: Boolean,
     ngRules: List<ClassicNgRule>,
     hiddenPostNos: Set<String> = emptySet(),
-    imagePhashes: Map<String, String> = emptyMap(),
+    imagePhashes: Map<String, List<String>> = emptyMap(),
     imageNgPhashThreshold: Int = ClassicImagePhash.DEFAULT_THRESHOLD
 ): List<ClassicPostSnapshot> {
     val presented = presentCompatPostsForDeletedVisibilityOffMain(
@@ -496,14 +500,14 @@ internal suspend fun toshiakiNeighborPreviewVisiblePosts(
     if (!ngEnabled) return presented
     val index = buildCompatThreadNgRuleIndex(ngRules, scopeKey = tabKey, boardKey = boardKey)
     val filter = {
-        filterCompatThreadPosts(
+        // What the AI hides is taken away after the chain, as the thread itself does: it starts no chain.
+        withoutNgChain(presented, filterCompatThreadPosts(
             posts = presented,
             ngEnabled = true,
             index = index,
-            aiHiddenPostNos = hiddenPostNos,
             imagePhashes = imagePhashes,
             imagePhashThreshold = imageNgPhashThreshold
-        )
+        ), ngChain).filter { it.postNo !in hiddenPostNos }
     }
     return try {
         if (presented.size <= TOSHIAKI_MAIN_THREAD_ANALYSIS_POST_LIMIT && !index.hasRegex) {
@@ -531,8 +535,9 @@ internal data class ToshiakiNeighborFilter(
     val revision: Long?,
     val showDeletedPosts: Boolean,
     val ngEnabled: Boolean,
+    val ngChain: Boolean,
     val ngRules: List<ClassicNgRule>,
-    val imagePhashes: Map<String, String>?,
+    val imagePhashes: Map<String, List<String>>?,
     val aiHiddenPostNos: Set<String>,
     val imageNgPhashThreshold: Int,
 )
@@ -566,8 +571,9 @@ internal fun ToshiakiThreadPagerNeighborPreview(
     modifier: Modifier = Modifier,
     showDeletedPosts: Boolean = true,
     ngEnabled: Boolean = false,
+    ngChain: Boolean = false,
     ngRules: List<ClassicNgRule> = emptyList(),
-    imagePhashes: Map<String, String>? = emptyMap(),
+    imagePhashes: Map<String, List<String>>? = emptyMap(),
     imageNgPhashThreshold: Int = ClassicImagePhash.DEFAULT_THRESHOLD,
     aiHiddenPostNos: Set<String> = emptySet()
 ) {
@@ -578,7 +584,7 @@ internal fun ToshiakiThreadPagerNeighborPreview(
         mutableStateOf<ToshiakiNeighborVisiblePosts?>(null)
     }
     val filter = ToshiakiNeighborFilter(
-        tab.key, snapshot?.revision, showDeletedPosts, ngEnabled, ngRules, imagePhashes, aiHiddenPostNos, imageNgPhashThreshold
+        tab.key, snapshot?.revision, showDeletedPosts, ngEnabled, ngChain, ngRules, imagePhashes, aiHiddenPostNos, imageNgPhashThreshold
     )
     LaunchedEffect(filter) {
         val posts = snapshot?.posts ?: return@LaunchedEffect
@@ -591,6 +597,7 @@ internal fun ToshiakiThreadPagerNeighborPreview(
                 boardKey = tab.boardKey,
                 showDeletedPosts = showDeletedPosts,
                 ngEnabled = ngEnabled,
+                ngChain = ngChain,
                 ngRules = ngRules,
                 imagePhashes = readyHashes,
                 hiddenPostNos = aiHiddenPostNos,
@@ -643,7 +650,7 @@ internal fun ToshiakiThreadPagerNeighborPreview(
                 // from postNo crashes during the catalog -> thread transition
                 // (#29); position keeps each rendered row unique while the
                 // post number remains the semantic identity everywhere else.
-                items(visible, key = { "${it.postNo}:${it.position}" }) { post ->
+                uniqueItems(visible, key = { "${it.postNo}:${it.position}" }) { post ->
                     ToshiakiPostRow(
                         post = post,
                         fontSize = fontSize,
@@ -679,7 +686,7 @@ internal fun ToshiakiTabSelector(
     onReload: () -> Unit = {},
     longTapAction: String = "選択メニュー",
     /** プライバシーモードの画像の見え方（カタログ・スレッドの画像と同じ）。1 = そのまま。 */
-    privacyAlpha: Float = 1f
+    privacyAlpha: Float
 ) {
     // State can briefly contain a tab restored by Undo while a concurrent
     // history/catalog open is being committed. LazyRow keys must still be
@@ -751,7 +758,7 @@ internal fun ToshiakiTabSelector(
             .onGloballyPositioned { selectorWidthPx = it.size.width.toFloat() }
             .testTag("compat-tab-selector")
     ) {
-        items(uniqueTabs, key = { it.key }) { tab ->
+        uniqueItems(uniqueTabs, key = { it.key }) { tab ->
             var itemRootOffset by remember(tab.key) { mutableStateOf(Offset.Zero) }
             val closing = closingTabKey == tab.key
             val closeProgress by animateFloatAsState(
@@ -927,7 +934,7 @@ private val ToshiakiAccelerateDecelerateEasing = Easing { fraction ->
 
 @Composable
 private fun ToshiakiTabSelectorCell(
-    tab: ClassicTab, active: Boolean, threadContext: Boolean, scale: TabStripScale, privacyAlpha: Float = 1f
+    tab: ClassicTab, active: Boolean, threadContext: Boolean, scale: TabStripScale, privacyAlpha: Float
 ) {
     // The cell is a 60x40dp picture with a 16dp title band, drawn at the chosen tab size as a whole.  With the
     // system text size at its largest the labels outgrew the band and were
@@ -973,7 +980,7 @@ private fun ToshiakiTabSelectorCellContent(tab: ClassicTab, active: Boolean, thr
             contentAlignment = Alignment.Center
         ) {
             Text(
-                toshiakiTakeCharacters(tab.title, 4),
+                takeCharacters(tab.title, 4),
                 color = Color.White,
                 fontSize = 12.sp,
                 // The selector label must not inherit the screen's 24sp body

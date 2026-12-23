@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.classic.isFallenSitePage
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.NetworkException
@@ -15,7 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS = 4_000L
-private val toshiakiThreadGoneHttpRegex = Regex("HTTP(?: error)?\\p{IsWhite_Space}+(?:404|410)(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
+private val toshiakiThreadGoneHttpRegex = Regex("HTTP(?: error)?[${REGEX_SPACE}]+(?:404|410)(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
 private val toshiakiSourceThreadIdRegex = Regex("""/res/(\p{Nd}+)\.html?""", RegexOption.IGNORE_CASE)
 
 /** Identifies which network tier supplied a compatibility thread page. */

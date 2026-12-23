@@ -34,7 +34,7 @@ open class SharedDeletionCancellationTest {
                 }
             }
             screenJob = launch(start = CoroutineStart.LAZY) {
-                clearHistory(modern, null, compatibilityStore = compat, onSkippedThreadsCleared = {})
+                val _ = clearHistory(modern, null, compatibilityStore = compat, onSkippedThreadsCleared = {}) // reason: the stores are checked
             }
             screenJob.start()
             screenJob.join()
@@ -66,7 +66,7 @@ class SharedDismissCancellationTest {
                 }
             }
             screenJob = launch(start = CoroutineStart.LAZY) {
-                com.valoser.futacha.shared.ui.dismissHistoryEntry(modern, null, compatibilityStore = compat, entry = entry)
+                val _ = com.valoser.futacha.shared.ui.dismissHistoryEntry(modern, null, compatibilityStore = compat, entry = entry) // reason: the stores are checked
             }
             screenJob.start()
             screenJob.join()

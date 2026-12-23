@@ -19,7 +19,6 @@ class HighQualityThumbnailTest {
         height: Int? = 249,
         box: Int = 875,
         sizeBytes: Long? = 78_559,
-        unmetered: Boolean = false,
         crop: Boolean = false
     ) = planHighQualityThumbnail(
         mode = mode,
@@ -30,7 +29,6 @@ class HighQualityThumbnailTest {
         boxWidthPx = box,
         boxHeightPx = box,
         originalSizeBytes = sizeBytes,
-        isUnmeteredConnection = unmetered,
         crop = crop
     )
 
@@ -49,7 +47,7 @@ class HighQualityThumbnailTest {
     fun stretchedThumbnailIsUpgradedToTheDisplayedSizeWithoutTraffic() {
         val result = assertNotNull(plan())
         assertEquals(original, result.url)
-        assertFalse(result.allowNetwork)
+        assertEquals(OriginalNetwork.NEVER, result.network)
         assertEquals(875, result.widthPx)
         assertEquals(872, result.heightPx)
         assertFalse(result.allowAnimation)
@@ -78,21 +76,21 @@ class HighQualityThumbnailTest {
 
     @Test
     fun networkNeedsPermissionAndAStatedSizeWithinTheLimit() {
-        assertFalse(assertNotNull(plan(mode = HighQualityThumbnailMode.UNMETERED)).allowNetwork)
-        assertTrue(assertNotNull(plan(mode = HighQualityThumbnailMode.UNMETERED, unmetered = true)).allowNetwork)
-        assertTrue(assertNotNull(plan(mode = HighQualityThumbnailMode.ALWAYS)).allowNetwork)
-        assertTrue(
-            assertNotNull(
-                plan(mode = HighQualityThumbnailMode.ALWAYS, sizeBytes = HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES)
-            ).allowNetwork
-        )
+        fun network(mode: HighQualityThumbnailMode, sizeBytes: Long?) = assertNotNull(plan(mode = mode, sizeBytes = sizeBytes)).network
+        assertEquals(OriginalNetwork.UNMETERED, network(HighQualityThumbnailMode.UNMETERED, 78_559))
+        assertEquals(OriginalNetwork.ALWAYS, network(HighQualityThumbnailMode.ALWAYS, HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES))
         // Unknown or large files still use a cached original, never a download.
-        assertFalse(assertNotNull(plan(mode = HighQualityThumbnailMode.ALWAYS, sizeBytes = null)).allowNetwork)
-        assertFalse(
-            assertNotNull(
-                plan(mode = HighQualityThumbnailMode.ALWAYS, sizeBytes = HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES + 1)
-            ).allowNetwork
-        )
+        for (mode in listOf(HighQualityThumbnailMode.UNMETERED, HighQualityThumbnailMode.ALWAYS)) {
+            assertEquals(OriginalNetwork.NEVER, network(mode, null))
+            assertEquals(OriginalNetwork.NEVER, network(mode, HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES + 1))
+        }
+    }
+
+    /** The line is asked at the request, so a plan made on Wi-Fi does not download after the change to a metered line. */
+    @Test
+    fun theLineIsTheOneOfTheMomentOfTheRequest() {
+        assertEquals(listOf(false, false, true), OriginalNetwork.entries.map { it.mayUse(unmeteredNow = false) })
+        assertEquals(listOf(false, true, true), OriginalNetwork.entries.map { it.mayUse(unmeteredNow = true) })
     }
 
     @Test

@@ -84,25 +84,32 @@ interface ClassicStore {
     suspend fun importModernHistory(
         modernHistory: List<com.valoser.futacha.shared.model.ThreadHistoryEntry>
     ): Int = 0
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun upsertBoard(board: ClassicBoard)
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun upsertBoards(boards: List<ClassicBoard>) {
         boards.forEach { board -> upsertBoard(board) }
     }
     suspend fun reorderBoards(orderedKeys: List<String>)
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteBoard(boardKey: String)
 
     /**
      * Stores [tab] (and [historyEntry]) and, when [select], makes it the selected tab. 「タブに追加する」 passes
      * select = false: the tab the person is on stays selected (audit2 S17A-02).
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun openTab(tab: ClassicTab, historyEntry: ClassicHistoryEntry? = null, select: Boolean = true)
     /**
      * D-B4: adds the tabs not yet present, as one change, without selecting one, trimming or touching the history.
      * For a mode that keeps its own tab strip and shows those tabs to the others. Returns how many were added.
      */
     @IgnorableReturnValue // the count is for reports; a failure throws
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun addTabsIfAbsent(tabs: List<ClassicTab>, expectedPreferences: Map<String, String?> = emptyMap()): Int = 0
+
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
 
     suspend fun updateTab(tab: ClassicTab)
 
@@ -117,6 +124,7 @@ interface ClassicStore {
      * Stores override this to run inside their write lock; this default is for
      * test doubles only.
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun updateTabIfPresent(tabKey: String, transform: (ClassicTab) -> ClassicTab?): TabUpdate {
         val current = tabs.first().firstOrNull { it.key == tabKey } ?: return TabUpdate.Gone
         val next = transform(current)?.pinnedTo(current) ?: return TabUpdate.Unchanged
@@ -129,6 +137,7 @@ interface ClassicStore {
      * kept 24 hours; the undo notice is [ClosedTabBatch.noticeDeadlineEpochMillis]). [closedBy] is the mode closing them.
      */
     @IgnorableReturnValue // the batch is for the undo notice; a failure throws
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun closeTabs(
         tabKeys: Set<String>,
         nowEpochMillis: Long,
@@ -141,6 +150,7 @@ interface ClassicStore {
      * (or gone) does nothing: ふたちゃ's undo and another mode's restore may name the same record. A tab open again
      * meanwhile is not overwritten ([classicRestoredTab]).
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun restoreClosedTabs(batch: ClosedTabBatch)
 
     /** The newest record whose undo notice still shows; expired records are dropped. */
@@ -148,9 +158,12 @@ interface ClassicStore {
 
     /**
      * Plan B6 (§1-4): brings back the newest record [profile] closed or showed a tab of, and removes it, in one
-     * change. Null when there is none. Stores that do not keep the record return null.
+     * change. Null when there is none, or when it was closed before [closedSinceEpochMillis] (it stays: something else
+     * was closed after it). Stores that do not keep the record return null.
      */
-    suspend fun popClosedTabBatch(profile: String, nowEpochMillis: Long): ClosedTabBatch? = null
+    suspend fun popClosedTabBatch(
+        profile: String, nowEpochMillis: Long, closedSinceEpochMillis: Long = Long.MIN_VALUE
+    ): ClosedTabBatch? = null
 
     /** The number of records [profile] could bring back with [popClosedTabBatch]. */
     suspend fun countClosedTabBatches(profile: String, nowEpochMillis: Long): Int = 0
@@ -161,6 +174,7 @@ interface ClassicStore {
      * is added when the store does not have it yet (G2: an official board reached other than by the mirror).
      * Returns false when the tab could not be stored (no board).
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun openSharedTab(
         tab: ClassicTab,
         profile: String?,
@@ -214,12 +228,14 @@ interface ClassicStore {
     /** Called on thread activation, before any network request completes. */
     suspend fun recordHistoryVisit(entry: ClassicHistoryEntry)
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteHistory(canonicalUrl: String)
     /**
      * Several rows in one change (re-audit M27: one by one, each row re-read and published the whole history). Stores
      * override it with one write; this default keeps other stores working.
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteHistories(canonicalUrls: Collection<String>) {
         canonicalUrls.forEach { deleteHistory(it) }
     }
@@ -236,12 +252,39 @@ interface ClassicStore {
      */
     fun setScreenHeldTabs(profile: ExperienceProfile, keys: Set<String>) {}
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun clearHistory()
+
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
 
     suspend fun saveDraft(draft: ClassicReplyDraft)
     suspend fun loadDraft(tabKey: String): ClassicReplyDraft?
+
+    /**
+     * Changes the reply draft of [tabKey] from what is stored, read and written in one change: [edit] gets the stored
+     * draft (null: none) and returns the one to store (null: leave it). Answers what was stored. A change made from a
+     * draft read before (loadDraft, then saveDraft) put back that older copy over what the form wrote in between.
+     */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun editDraft(tabKey: String, edit: (ClassicReplyDraft?) -> ClassicReplyDraft?): ClassicReplyDraft?
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteDraft(tabKey: String)
+
+    /**
+     * As [editDraft], where [change] may also remove the draft: it sees the stored row (null: none) and answers what
+     * becomes of it, in the same change as the write. A store of the app does it in one transaction; this default (for
+     * the tests' stores) reads and then writes. Answers what was done.
+     */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun changeDraft(tabKey: String, change: (ClassicReplyDraft?) -> DraftChange<ClassicReplyDraft>): DraftChange<ClassicReplyDraft> =
+        change(loadDraft(tabKey)).also { done ->
+            when (done) {
+                is DraftChange.Store -> saveDraft(done.row)
+                DraftChange.Remove -> deleteDraft(tabKey)
+                DraftChange.Leave -> Unit
+            }
+        }
 
     /**
      * Copies the own drafts of [profile] (ふたばー風) into the shared reply drafts, deciding each tab from the store's
@@ -257,14 +300,42 @@ interface ClassicStore {
         claims: List<DraftMirrorClaim> = emptyList()
     ) {}
 
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+
     suspend fun saveBuildDraft(draft: ClassicBuildDraft)
     suspend fun loadBuildDraft(boardKey: String): ClassicBuildDraft?
+
+    /** As [editDraft], for the new-thread draft of [boardKey]. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun editBuildDraft(boardKey: String, edit: (ClassicBuildDraft?) -> ClassicBuildDraft?): ClassicBuildDraft?
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteBuildDraft(boardKey: String)
+
+    /** As [changeDraft], for the new-thread draft of [boardKey]. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
+    suspend fun changeBuildDraft(boardKey: String, change: (ClassicBuildDraft?) -> DraftChange<ClassicBuildDraft>): DraftChange<ClassicBuildDraft> =
+        change(loadBuildDraft(boardKey)).also { done ->
+            when (done) {
+                is DraftChange.Store -> saveBuildDraft(done.row)
+                DraftChange.Remove -> deleteBuildDraft(boardKey)
+                DraftChange.Leave -> Unit
+            }
+        }
 
     /** Saves the body unless an equal or newer revision is stored; the tab gets the revision kept and [replyCount]. */
     suspend fun saveThreadSnapshot(snapshot: ClassicThreadSnapshot, replyCount: TabReplyCount): ThreadSnapshotSave
     suspend fun loadThreadSnapshot(tabKey: String): ClassicThreadSnapshot?
+
+    /**
+     * Marks [postNo] of the body stored for [tabKey] as deleted by its poster (only its picture when [imageOnly]), read
+     * and written in one step, one revision after the stored one: the screen's copy may be older than the body stored (a
+     * 「リロード前に戻す」, a screen left behind), and saving it with the clock's time as its revision replaced the newer
+     * posts. A newer body saved later (the board's own) still replaces this one. Gives the body as stored after, or null
+     * when no stored body holds the post.
+     */
+    suspend fun markOwnPostDeleted(tabKey: String, postNo: String, imageOnly: Boolean): ClassicThreadSnapshot? =
+        throw UnsupportedOperationException("markOwnPostDeleted")
     /** Read a cached body by canonical Futaba URL so both UIs share it. */
     suspend fun loadThreadSnapshotByCanonicalUrl(canonicalUrl: String): ClassicThreadSnapshot? = null
     /** Store a modern-mode response in the shared compatibility body cache; an open tab gets [replyCount]. */
@@ -289,6 +360,7 @@ interface ClassicStore {
     suspend fun updateWorkspace(record: ClassicWorkspaceRecord)
 
     suspend fun loadCatalogPreference(boardKey: String): ClassicCatalogPreference
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun saveCatalogPreference(preference: ClassicCatalogPreference)
     /**
      * Stale when an equal or newer snapshot already exists for this board/sort. With [dropped] on, the threads that left
@@ -324,6 +396,7 @@ interface ClassicStore {
     /** The person's delete of the dropped threads of one class; the screen says a failure. */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     @IgnorableReturnValue // the count is for reports; a failure throws
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteDroppedCatalogItems(
         boardKey: String,
         classification: ClassicCatalogDroppedClass
@@ -362,6 +435,7 @@ interface ClassicStore {
     fun setSharedMigrationsSettled(settled: Boolean) {}
 
     suspend fun loadPreference(key: String): String?
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun savePreference(key: String, value: String)
 
     /**
@@ -369,6 +443,7 @@ interface ClassicStore {
      * Stores override this to persist once (iOS and desktop rewrite their whole
      * state per change). This default is for test doubles.
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun savePreferences(values: Map<String, String?>) {
         values.forEach { (key, value) -> savePreference(key, value ?: "") }
     }
@@ -398,11 +473,14 @@ interface ClassicStore {
      * empty both mean "not set"), checked in the same transaction as the write. Gives whether it wrote. Stores check
      * and write in one transaction; this default is for test doubles.
      */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun savePreferencesIfUnchanged(expected: Map<String, String?>, values: Map<String, String?>): Boolean {
         if (expected.any { (key, value) -> loadPreference(key).orEmpty() != value.orEmpty() }) return false
         savePreferences(values)
         return true
     }
+
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
 
     suspend fun removePreferencesIfUnchanged(expected: Map<String, String>): Set<String> {
         val same = expected.filter { (key, value) -> loadPreference(key) == value }
@@ -430,7 +508,7 @@ interface ClassicStore {
         error("互換モードのバックアップはこのプラットフォームでは利用できません")
 
     /** One of the two files the person saves on their own, read in one transaction and size-checked alone. */
-    suspend fun exportSettingsBackupPart(part: SettingsBackupPart): String =
+    suspend fun exportSettingsBackupPart(part: SettingsBackupPart): SettingsBackupFile =
         error("互換モードのバックアップはこのプラットフォームでは利用できません")
 
     suspend fun importSettingsBackup(
@@ -493,17 +571,22 @@ interface ClassicStore {
     suspend fun clearArchiveReportOutbox(): Int
 
     suspend fun loadToolbar(surface: ClassicToolbarSurface): List<ClassicToolbarItem>
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun saveToolbar(surface: ClassicToolbarSurface, items: List<ClassicToolbarItem>)
 
     /** Returns false when the board/tab scope disappeared before the write. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun upsertNgRule(rule: ClassicNgRule): Boolean
     /** Replaces one existing rule atomically, preserving it on invalid scope, collision or write failure. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun replaceNgRule(previousRuleId: String, rule: ClassicNgRule): Boolean
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteNgRule(ruleId: String)
 
     /** Deletes a set of NG rules as one logical user action. */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteNgRules(ruleIds: Collection<String>) {
         for (ruleId in ruleIds) deleteNgRule(ruleId)
     }
@@ -514,6 +597,7 @@ interface ClassicStore {
  * (L139: the old rule was deleted first). An edit into a rule that is already there makes the two that one, as the
  * delete-then-write did; the old one goes only once that one is written.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 suspend fun ClassicStore.replaceNgRuleMerging(previousRuleId: String, rule: ClassicNgRule): Boolean =
     replaceNgRule(previousRuleId, rule) ||
         (rule.id != previousRuleId && ngRules.first().any { it.id == rule.id } &&
@@ -556,4 +640,14 @@ sealed interface CatalogDroppedTracking {
      * one, never probed or probed during a 503, as deleted.
      */
     data class On(val requestedThreadCount: Int, val probedGoneThreadIds: Set<String>) : CatalogDroppedTracking
+}
+
+/** What a change of a stored draft does with its row ([ClassicStore.changeDraft]). */
+sealed interface DraftChange<out T> {
+    /** [row] is stored (written, or kept as it is when it is the stored row). */
+    data class Store<T>(val row: T) : DraftChange<T>
+    /** The draft goes. */
+    data object Remove : DraftChange<Nothing>
+    /** Nothing is written: the stored row stays as it is (none stays none). */
+    data object Leave : DraftChange<Nothing>
 }

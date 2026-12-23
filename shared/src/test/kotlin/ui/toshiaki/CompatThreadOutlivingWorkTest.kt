@@ -19,7 +19,7 @@ class CompatThreadOutlivingWorkTest {
         val workspace = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val onScreen = mutableListOf<String>()
         val notices = mutableListOf<String>()
-        val work = ToshiakiThreadOutlivingWork(workspace, { onScreen += it }, { notices += it })
+        val work = ToshiakiThreadOutlivingWork(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(workspace), { onScreen += it }, { notices += it })
         val sent = CompletableDeferred<Unit>()
         var written = false
 
@@ -43,7 +43,7 @@ class CompatThreadOutlivingWorkTest {
     @Test
     fun aStoreWriteIsNotCancelledPartWay() = runTest {
         val workspace = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val work = ToshiakiThreadOutlivingWork(workspace, {}, {})
+        val work = ToshiakiThreadOutlivingWork(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(workspace), {}, {})
         val sent = CompletableDeferred<Unit>()
         var written = false
 
@@ -65,7 +65,7 @@ class CompatThreadOutlivingWorkTest {
         val workspace = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val onScreen = mutableListOf<String>()
         val notices = mutableListOf<String>()
-        val work = ToshiakiThreadOutlivingWork(workspace, { onScreen += it }, { notices += it })
+        val work = ToshiakiThreadOutlivingWork(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(workspace), { onScreen += it }, { notices += it })
 
         work.launch { work.report("そうだねx2") }
         work.launchStore("thread image pHash NG registration", "画像NGの保存に失敗しました") {

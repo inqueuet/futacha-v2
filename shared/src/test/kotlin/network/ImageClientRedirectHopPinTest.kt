@@ -30,7 +30,7 @@ class ImageClientRedirectHopPinTest {
     // 10-1 (decision 4): an ambiguous redirect hop of an image request is refused, not followed.
     @Test fun ambiguousImageRedirectHopIsRefused() {
         val c = client("https://user@evil.example/b/src/1.jpg")
-        assertFailsWith<AmbiguousRequestUrlException> { runBlocking { c.http.get("https://may.2chan.net/b/src/1.jpg") { it.status } } }
+        assertFailsWith<RefusedRedirectException> { runBlocking { c.http.get("https://may.2chan.net/b/src/1.jpg") { it.status } } }
         assertEquals(1, seen.size)
         c.close()
     }

@@ -22,6 +22,8 @@ android {
             kotlin.directories += "src/videoTestFixtures/kotlin"
             // Phase 10: the stack-independent HTTP fake (FakeHttp, BothStacksTest), shared with app-android androidTest.
             kotlin.directories += "src/httpTestFixtures/kotlin"
+            // What Compose tests share (letTimePass, PlannedFailures), with app-android androidTest.
+            kotlin.directories += "src/composeTestFixtures/kotlin"
         }
     }
     testOptions {
@@ -125,8 +127,6 @@ dependencies {
     implementation(libs.mlkit.genai.common)
     implementation(libs.google.play.billing)
     implementation(libs.google.play.billing.ktx)
-    // 11-7: the developer model probe (AnalysisModelArtifactProbe) finds the ORT runtime by name, as the app does.
-    testRuntimeOnly(project(":ai-ort"))
 
     constraints {
         // Keep what the JetBrains Compose artifacts resolved to before the switch: Coil still pulls some of them in

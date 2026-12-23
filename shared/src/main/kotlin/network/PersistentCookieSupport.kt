@@ -63,9 +63,11 @@ internal fun isRepeatedPersistentCookie(existing: StoredCookie, received: Stored
 
 internal fun shouldDeletePersistentCookie(cookie: Cookie, now: Long): Boolean {
     val maxAgeSeconds = cookie.maxAge
-    // RFC 6265 5.2.2: a Max-Age of zero or less expires the cookie at once.
-    // Treating a negative value as "no expiry" kept a deleted cookie forever.
-    if (maxAgeSeconds != null && maxAgeSeconds <= 0) return true
+    // RFC 6265 5.3 step 3: a Max-Age decides alone, an Expires beside it is not read. A positive Max-Age with an Expires
+    // already past (a device clock ahead, a server's zone mistaken) deleted a cookie browsers keep, while
+    // resolvePersistentCookieExpiresAt gave it the Max-Age's expiry. RFC 6265 5.2.2: a Max-Age of zero or less expires it
+    // at once (treating a negative value as "no expiry" kept a deleted cookie forever).
+    if (maxAgeSeconds != null) return maxAgeSeconds <= 0
     val expiresAt = cookie.expires?.timestamp
     return expiresAt != null && expiresAt <= now
 }

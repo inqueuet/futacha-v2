@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.runtime.rememberUpdatedState
+import com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed
 import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.classic.isFallenSitePage
 import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
@@ -53,7 +55,6 @@ import com.valoser.futacha.shared.classic.toCompatThreadSnapshot
 import com.valoser.futacha.shared.ui.board.FutachaImageNgRegistration
 import com.valoser.futacha.shared.ui.board.thread.ThreadImageSearchDialog
 import com.valoser.futacha.shared.ui.toshiaki.LocalCompatibilityPalette
-import com.valoser.futacha.shared.ui.toshiaki.collectCompatImagePhashHiddenPostNos
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
@@ -66,6 +67,7 @@ import com.valoser.futacha.shared.ui.board.thread.PosterIdLabel
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtLibrary
 import com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtSaveFlow
 import com.valoser.futacha.shared.ui.board.FutachaSharedBoardRepository
+import com.valoser.futacha.shared.ui.board.fetchShownThreadPage
 import com.valoser.futacha.shared.ui.board.thread.resolveThreadLoadFallbackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -85,115 +87,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.serialization.json.Json
-
-// Inline: it runs in the caller's group, as the code it was split from did (RecompositionCountTest counts a function of its own).
-@Suppress("NOTHING_TO_INLINE")
-@Composable
-internal inline fun FutaberThreadLoadEffect(
-    archiveHttpClient: FutachaHttp?,
-    threadLoad: FutaberThreadLoadState,
-    archiveSearchJson: Json,
-    autoSaver: FutaberThreadAutoSaver,
-    board: BoardSummary,
-    noinline loadOfflineCopy: (suspend () -> ThreadPage?)?,
-    newCount: FutaberNewCountNotice,
-    nextReloadAutomatic: BooleanArray,
-    offlineNotice: String?,
-    noinline onConfirmedGone: () -> Unit,
-    noinline onLivePageConfirmed: () -> Unit,
-    noinline onPageLoaded: (List<Post>) -> Unit,
-    prefetched: Array<Result<ThreadPageContent>?>,
-    ref: FutaberThreadRef,
-    refreshSignal: Int,
-    repository: BoardRepository,
-) {
-    var archiveNotice by threadLoad.archiveNoticeState
-    var confirmedGone by threadLoad.confirmedGoneState
-    var liveConfirmed by threadLoad.liveConfirmedState
-    var load by threadLoad.loadState
-    var offlineCopyNotice by threadLoad.offlineCopyNoticeState
-    var previousPage by threadLoad.previousPageState
-    var refreshTick by threadLoad.refreshTickState
-    LaunchedEffect(board.id, board.url, ref.threadId, refreshTick, refreshSignal) {
-        load = load.copy(isLoading = true, errorMessage = null)
-        try {
-            val handed = prefetched[0].also { prefetched[0] = null }
-            val automatic = nextReloadAutomatic[0].also { nextReloadAutomatic[0] = false }
-            val fetched = handed?.getOrThrow() ?: if (automatic) {
-                withAimogeAutomaticFetch { repository.getThreadContent(board.url, ref.threadId) }
-            } else {
-                repository.getThreadContent(board.url, ref.threadId)
-            }
-            // A page the parser cut short, or one with fewer posts than the tabs of the other modes expect, is filled in
-            // from the archives (only the shared repository does; others return it as it is).
-            val content = (repository as? FutachaSharedBoardRepository)?.let { shared ->
-                try {
-                    shared.supplement(futaberCompatThreadUrl(board, ref.threadId), fetched)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    fetched
-                }
-            } ?: fetched
-            // あいもげ answers a fallen thread with its posts (ThreadPage.archived): shown as fallen, replies closed.
-            val siteFallen = content.page.isFallenSitePage()
-            liveConfirmed = !siteFallen
-            confirmedGone = siteFallen
-            archiveNotice = if (siteFallen) "スレッドは落ちました" else null
-            offlineCopyNotice = null
-            val shown = load.page
-            // Only a reload that changed the posts leaves something to go back to.
-            previousPage = if (shown != null && shown.posts.size != content.page.posts.size) shown else previousPage
-            load = FutaberThreadLoad(page = content.page, isLoading = false)
-            newCount.onLivePage(content.page.posts.size)
-            onPageLoaded(content.page.posts)
-            if (siteFallen) {
-                newCount.disarm()
-                onConfirmedGone()
-            } else {
-                onLivePageConfirmed()
-                autoSaver.onLivePage(content.page)
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Throwable) {
-            // A thread that has fallen off the board (404/410) is looked up in the archives ふたちゃ and としあき(仮)
-            // use; the page on screen, if any, is kept when none has it.
-            val fallback = resolveThreadLoadFallbackState(error, allowOfflineFallback = true)
-            newCount.disarm()
-            liveConfirmed = false
-            confirmedGone = fallback.shouldTryArchiveFallback
-            if (fallback.shouldTryArchiveFallback && offlineNotice == null) onConfirmedGone()
-            val archived = if (fallback.shouldTryArchiveFallback) {
-                futaberArchivedThread(archiveHttpClient, repository, ref.threadId, board.url, archiveSearchJson)
-            } else null
-            if (archived != null) {
-                archiveNotice = "スレッドは落ちました（過去ログから表示中）"
-                offlineCopyNotice = null
-                load = FutaberThreadLoad(page = archived, isLoading = false)
-                onPageLoaded(archived.posts)
-            } else {
-                // No connection, a timeout or a server error: with nothing on screen yet, the auto-saved copy is shown
-                // (as in ふたちゃ); a page already on screen is kept as it is.
-                val copy = if (load.page == null && fallback.shouldTryOfflineFallback && loadOfflineCopy != null) {
-                    try {
-                        withTimeoutOrNull(FUTABER_OFFLINE_COPY_TIMEOUT_MILLIS) { loadOfflineCopy() }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Throwable) {
-                        null
-                    }
-                } else null
-                if (copy != null && copy.posts.isNotEmpty()) {
-                    offlineCopyNotice = FUTABER_AUTO_SAVED_COPY_NOTICE
-                    load = FutaberThreadLoad(page = copy, isLoading = false)
-                } else {
-                    load = load.copy(isLoading = false, errorMessage = futaberFriendlyLoadError(error, "スレッド"))
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun FutaberThreadMainColumn(
@@ -297,7 +190,7 @@ internal fun FutaberThreadMainColumn(
                 posts.isNotEmpty() -> if (rows.isEmpty()) {
                     FutaberMessage("条件に合うレスはありません")
                 } else LazyColumn(Modifier.fillMaxSize().then(tapScroll?.listModifier ?: Modifier).then(if (display.extPostDetailOps) postDetailOps.anchor.modifier else Modifier).then(scrollIndicator).then(endPull).testTag("futaber-thread-list"), state = listState) {
-                    itemsIndexed(rows, key = { _, row -> "${row.ordinal}:${row.post.id}" }) { _, row ->
+                    uniqueItemsIndexed(rows, key = { _, row -> "${row.ordinal}:${row.post.id}" }) { _, row ->
                         val post = row.post
                         if (row.ordinal == firstNewOrdinal) {
                             Text(
@@ -542,9 +435,8 @@ internal fun FutaberThreadOverlays(
     launchImageEditor: (() -> Unit)?,
     launchVideoEditor: (() -> Unit)?,
     listState: LazyListState,
-    liveNgDisabledRef: StateRef<Boolean>,
-    liveNgPreparedRef: StateRef<FutaberNgPrepared>,
-    livePhashRulesRef: StateRef<List<ClassicNgRule>>,
+    loadNewPosts: suspend () -> List<Post>?,
+    shownNow: suspend (postId: String) -> Post?,
     markContext: PostMarkContext?,
     mediaServices: FutaberMediaServices?,
     mhtLibrary: FutaberMhtLibrary?,
@@ -557,14 +449,12 @@ internal fun FutaberThreadOverlays(
     onOpenCacheSearch: (() -> Unit)?,
     onOpenNgSettings: (() -> Unit)?,
     onOpenPost: (String) -> Unit,
-    onPageLoaded: (List<Post>) -> Unit,
     onToggleFavorite: (afterSaved: () -> Unit) -> Unit,
     onToggleTab: () -> Unit,
     onVolumeKeyThread: ((Boolean) -> Unit)?,
     onWritePreference: ((String, String) -> Unit)?,
     openInBrowser: (String) -> Unit,
     openQuote: (FutaberQuoteKind, List<Post>, FutaberAnchor) -> Unit,
-    phashThreshold: Int,
     postDetailOps: FutaberPostDetailOps,
     postTextsRef: StateRef<FutaberPostTexts?>,
     posts: List<Post>,
@@ -579,11 +469,11 @@ internal fun FutaberThreadOverlays(
     sharedFeatures: FutachaSharedFeatures?,
     sharedPreferencesRef: StateRef<Map<String, String>>,
     sheets: FutaberThreadSheetState,
-    tabKeyForNg: String,
     threadScreenShownRef: StateRef<Boolean>,
     urlSchemeOpener: FutaberUrlSchemeOpener,
     visibleReplyIndex: Map<String, List<Post>>,
 ) {
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var actionPost by threadMenus.actionPostState
     var archiveNotice by threadLoad.archiveNoticeState
     var archiveOpen by threadMenus.archiveOpenState
@@ -596,9 +486,6 @@ internal fun FutaberThreadOverlays(
     var imagePost by threadMenus.imagePostState
     var imageSearchUrl by threadMenus.imageSearchUrlState
     val latestRows by latestRowsRef
-    val liveNgDisabled by liveNgDisabledRef
-    val liveNgPrepared by liveNgPreparedRef
-    val livePhashRules by livePhashRulesRef
     var load by threadLoad.loadState
     var markTarget by threadMenus.markTargetState
     var mediaInitialPostNo by threadMenus.mediaInitialPostNoState
@@ -668,7 +555,7 @@ internal fun FutaberThreadOverlays(
                         else {
                             // The reader numbers the posts as they were listed when it started; the list may change while
                             // it reads (a search, NG), so each post is looked up in the rows of the moment.
-                            futaberStartReadAloudFollowing(reader, rows, listState.firstVisibleItemIndex, { latestRows }) {
+                            futaberStartReadAloudFollowing(reader, rows, listState.firstVisibleItemIndex, { latestRows }, shownNow) {
                                 listState.animateScrollToItem(it)
                             }
                         }
@@ -731,37 +618,9 @@ internal fun FutaberThreadOverlays(
                     liveReadAloudEnabled = !reader.isReading && !filter.isActive && rows.isNotEmpty() && offlineNotice == null &&
                         offlineCopyNotice == null && archiveNotice == null,
                     onLiveReadAloud = {
-                        reader.start(rows.map { it.post }, listState.firstVisibleItemIndex, loadNewPosts = {
-                            if (repository.probeThread(futaberHistoryThreadUrl(board, ref.threadId)) == ThreadPresence.GONE) null else {
-                                val fetched = repository.getThreadContent(board.url, ref.threadId)
-                                // As a refresh does: the posts the parser cut short are filled in from the archives,
-                                // and 「更新前に戻す」 gets the page before (audit A3).
-                                val content = (repository as? FutachaSharedBoardRepository)?.let { shared ->
-                                    try {
-                                        shared.supplement(futaberCompatThreadUrl(board, ref.threadId), fetched)
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Throwable) {
-                                        fetched
-                                    }
-                                } ?: fetched
-                                val shown = load.page
-                                previousPage = if (shown != null && shown.posts.size != content.page.posts.size) shown else previousPage
-                                load = FutaberThreadLoad(page = content.page, isLoading = false)
-                                onPageLoaded(content.page.posts)
-                                val newPosts = content.page.posts
-                                val hiddenNow = if (liveNgDisabled) emptySet() else withContext(AppDispatchers.parsing) {
-                                    futaberNgEvaluate(newPosts, liveNgPrepared)
-                                }
-                                var imageHidden = emptySet<String>()
-                                if (!liveNgDisabled && livePhashRules.isNotEmpty()) collectCompatImagePhashHiddenPostNos(
-                                    mediaServices?.httpClient, mediaServices?.store,
-                                    withContext(AppDispatchers.parsing) { content.page.toCompatThreadSnapshot(tabKeyForNg, 0).posts },
-                                    livePhashRules, phashThreshold) { imageHidden = it }
-                                newPosts.filterNot { it.id in hiddenNow || it.id in imageHidden }
-                            }
-                        }) {
-                            futaberRowPositionOfPost(latestRows, reader.currentPostId)?.let { index -> listState.animateScrollToItem(index) }
+                        futaberStartReadAloudFollowing(reader, rows, listState.firstVisibleItemIndex, { latestRows }, shownNow,
+                            receivedPostIds = load.page?.posts.orEmpty().map { it.id }, loadNewPosts = loadNewPosts) {
+                            listState.animateScrollToItem(it)
                         }
                     },
                     saveEnabled = mediaServices != null && offlineNotice == null && offlineCopyNotice == null && posts.isNotEmpty(),
@@ -893,7 +752,7 @@ internal fun FutaberThreadOverlays(
         val sentFrom = board.id to ref.threadId
         FutaberArchiveMenuSheet(
             futaberCompatThreadUrl(board, ref.threadId), ref.title, mediaServices?.httpClient,
-            scope = appTasks?.scope ?: scope,
+            scope = (appTasks?.scope ?: compositionLastingWork).asScope,
             openUrl = { url -> if (threadScreenShown && currentThreadKey == sentFrom) openInBrowser(url) else Unit },
             onNotice = { deliverThreadResult(sentFrom, it) }, onDismiss = { archiveOpen = false }
         )
@@ -967,7 +826,8 @@ internal fun FutaberThreadOverlays(
                     markEnabled = markContext != null,
                     onMark = { markTarget = target.id },
                     detail = futaberPostDetailActions(
-                        display.extPostDetailOps, postDetailOps, target, posts, close = close, onOpenPost = onOpenPost, openQuote = openQuote
+                        display.extPostDetailOps, postDetailOps, target, posts, close = close, onOpenPost = onOpenPost, openQuote = openQuote,
+                        onNotice = { remoteNotice = it },
                     )
                 )
             ).map { action -> action.copy(onClick = { close(); action.onClick() }) },

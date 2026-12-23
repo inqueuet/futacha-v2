@@ -38,9 +38,12 @@ internal data class FtutterAppActions(
     val onArchiveReportEnqueued: ((Int) -> Unit)?,
     val onArchiveReportEnabledChanged: (Boolean) -> Unit,
     val onRefreshHistory: suspend () -> Unit,
-    val savePreference: (String, String) -> Unit,
-    /** 保存されている値に変更を当てる（監査M2）。変換が null なら書かない。 */
-    val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
+    /** Writes a setting and answers whether it was written ([FtutterPreferenceWriter.save]). */
+    val savePreference: (String, String, (FtutterStoredWrite) -> Unit) -> Unit,
+    /** 保存されている値に変更を当てる（監査M2）。変換が null なら書かない。書けたかどうかを答える。 */
+    val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit, (FtutterStoredWrite) -> Unit) -> Unit,
+    /** As [editPreference], answering once written or not (the post sheet's draft: it closes only once kept). */
+    val editPreferenceNow: suspend (String, com.valoser.futacha.shared.classic.StoredEdit) -> FtutterStoredWrite,
     /** Writes an import's settings in turn with the other writes (re-audit L28); null writes them directly as before. */
     val importPreferences: (suspend (Map<String, com.valoser.futacha.shared.classic.StoredEdit>) -> Unit)? = null,
 )

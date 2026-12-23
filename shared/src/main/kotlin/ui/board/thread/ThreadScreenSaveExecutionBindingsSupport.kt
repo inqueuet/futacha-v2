@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.cleanUpAfter
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.state.room.StoreFactory
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SaveLocation
@@ -48,6 +50,7 @@ internal data class ThreadScreenAutoSaveDependencies(
     val performAutoSave: suspend (
         ThreadAutoSaveRunnerConfig,
         ThreadAutoSaveRunnerCallbacks,
+        suspend (SavedThread) -> Unit,
         suspend (SavedThread) -> Unit
     ) -> ThreadAutoSaveRunResult = ::performThreadAutoSave,
     val indexSavedThread: suspend (SavedThreadRepository?, SavedThread?, String?) -> Result<Unit>? = { repository, savedThread, failureMessage ->
@@ -95,7 +98,11 @@ internal data class ThreadScreenManualSaveDependencies(
     val launchProgressCollector: CoroutineScope.(ThreadSaveService, (SaveProgress?) -> Unit) -> Job = { saveService, onProgress ->
         launchThreadSaveProgressCollector(saveService, onProgress)
     },
-    val performManualSave: suspend (ThreadManualSaveRunnerConfig, ThreadManualSaveRunnerCallbacks) -> ThreadManualSaveRunResult = ::performThreadManualSave,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val performManualSave: suspend (
+        ThreadManualSaveRunnerConfig,
+        ThreadManualSaveRunnerCallbacks,
+        suspend (SavedThread) -> Unit
+    ) -> ThreadManualSaveRunResult = ::performThreadManualSave,
     val indexSavedThread: suspend (SavedThreadRepository?, SavedThread?, String?) -> Result<Unit>? = { repository, savedThread, failureMessage ->
         indexSavedThreadOrLog(repository, savedThread, THREAD_AUTO_SAVE_TAG, failureMessage)
     }
@@ -114,7 +121,7 @@ internal data class ThreadScreenManualSaveBindings(
 )
 
 internal fun buildThreadScreenManualSaveBindings(
-    coroutineScope: CoroutineScope,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     stateBindings: ThreadScreenManualSaveStateBindings,
     dependencies: ThreadScreenManualSaveDependencies,
     callbacks: ThreadScreenManualSaveCallbacks
@@ -123,7 +130,7 @@ internal fun buildThreadScreenManualSaveBindings(
         saveToLocation = { location ->
             val directory = (location as? SaveLocation.Path)?.path ?: dependencies.manualSaveDirectory
             buildThreadScreenManualSaveBindings(
-                coroutineScope, stateBindings,
+                lastingWork, stateBindings,
                 dependencies.copy(
                     manualSaveLocation = location,
                     manualSaveDirectory = directory,
@@ -185,9 +192,40 @@ internal fun buildThreadScreenManualSaveBindings(
             }
 
             stateBindings.setIsManualSaveInProgress(true)
-            val nextJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
-                val runningJob = coroutineContext[Job]
+            // The save's end says once what happened. The cancel button only cancels: a save cancelled after its commit
+            // point says it saved (the button used to say 「キャンセルしました」 before the save had ended).
+            var told = false
+            fun tell(message: String) {
+                told = true
+                callbacks.showMessage(message)
+            }
+            // Indexes a written save and words its message; run where no cancel cuts it short (the save's whenWritten).
+            suspend fun indexAndDescribe(savedThread: SavedThread): String {
+                val successState = buildThreadManualSaveSuccessState(
+                    savedThread = savedThread,
+                    manualSaveDirectory = dependencies.manualSaveDirectory,
+                    manualSaveLocation = dependencies.manualSaveLocation,
+                    resolvedManualSaveDirectory = dependencies.resolvedManualSaveDirectory
+                )
+                val indexResult = dependencies.indexSavedThread(
+                    dependencies.manualSaveRepository,
+                    savedThread,
+                    buildThreadManualSaveIndexFailureMessage(dependencies.threadId)
+                )
+                return resolveThreadManualSaveCompletionMessage(successState = successState, indexResult = indexResult)
+            }
+            // The flag and the tracked job are put back however the save ends, also cancelled before it ran.
+            val nextJob = lastingWork.launchAlwaysCleaning(cleanUp = { job ->
+                stateBindings.setSaveProgress(null)
+                stateBindings.setIsManualSaveInProgress(false)
+                if (!told) tell(buildThreadSaveCancelledMessage())
+                stateBindings.setManualSaveJob(
+                    resolveTrackedJobAfterCompletion(trackedJob = stateBindings.currentManualSaveJob(), runningJob = job)
+                )
+            }) {
                 var progressJob: Job? = null
+                // The message of a save whose record was written: set where no cancel or timeout cuts it short.
+                var committedMessage: String? = null
                 try {
                     val saveRuntime = dependencies.buildSaveRuntime(client, localFileSystem)
                     progressJob = dependencies.launchProgressCollector(
@@ -211,20 +249,45 @@ internal fun buildThreadScreenManualSaveBindings(
                         baseSaveLocation = dependencies.manualSaveLocation,
                         baseDirectory = dependencies.manualSaveDirectory
                     )
-                    val saveResult = runProtectedThreadSave(
+                    val ran = runProtectedThreadSave(
                         title = resolvedTitle,
-                        progress = saveRuntime.saveService.saveProgress
+                        progress = saveRuntime.saveService.saveProgress,
+                        ended = { result ->
+                            when (result) {
+                                is ThreadManualSaveRunResult.Success -> com.valoser.futacha.shared.service.ProtectedSaveEnd.of(result.savedThread)
+                                is ThreadManualSaveRunResult.Failure -> com.valoser.futacha.shared.service.ProtectedSaveEnd.NOT_SAVED
+                                // Timed out: saved when its record was written before the time ran out.
+                                null -> if (committedMessage != null) com.valoser.futacha.shared.service.ProtectedSaveEnd.SAVED else com.valoser.futacha.shared.service.ProtectedSaveEnd.NOT_SAVED
+                            }
+                        }
                     ) {
                         withTimeoutOrNull(THREAD_MANUAL_SAVE_TIMEOUT_MS) {
                             dependencies.performManualSave(
                                 manualSaveConfig,
                                 saveRuntime.manualCallbacks
+                            ) { savedThread -> committedMessage = indexAndDescribe(savedThread) }
+                        }
+                    }
+                    val saveResult = when (ran) {
+                        is com.valoser.futacha.shared.service.ProtectedThreadSave.Ran -> ran.answer ?: run {
+                            // The time ran out after the record was written: it is saved and indexed, and says so.
+                            committedMessage?.let { message ->
+                                stateBindings.setSaveProgress(null)
+                                tell(message)
+                                return@launchAlwaysCleaning
+                            }
+                            ThreadManualSaveRunResult.Failure(
+                                error = IllegalStateException("保存がタイムアウトしました"),
+                                isUnexpected = false
                             )
                         }
-                    } ?: ThreadManualSaveRunResult.Failure(
-                        error = IllegalStateException("保存がタイムアウトしました"),
-                        isUnexpected = false
-                    )
+                        // Another save runs (one at a time across every screen): a plain notice, not an error.
+                        is com.valoser.futacha.shared.service.ProtectedThreadSave.AnotherSaveRunning -> {
+                            stateBindings.setSaveProgress(null)
+                            tell(ran.message)
+                            return@launchAlwaysCleaning
+                        }
+                    }
                     when (saveResult) {
                         is ThreadManualSaveRunResult.Success,
                         is ThreadManualSaveRunResult.Failure -> when (
@@ -237,43 +300,31 @@ internal fun buildThreadScreenManualSaveBindings(
                             )
                         ) {
                             is ThreadManualSaveUiOutcome.Success -> {
-                                val indexResult = dependencies.indexSavedThread(
-                                    dependencies.manualSaveRepository,
-                                    outcome.savedThread,
-                                    outcome.indexFailureMessage
-                                )
+                                // Indexed by the save's whenWritten; a save that did not run it (a test's) is indexed here.
+                                val message = committedMessage ?: indexAndDescribe(outcome.savedThread)
                                 stateBindings.setSaveProgress(null)
-                                callbacks.showMessage(
-                                    resolveThreadManualSaveCompletionMessage(
-                                        successState = outcome.successState,
-                                        indexResult = indexResult
-                                    )
-                                )
+                                tell(message)
                             }
                             is ThreadManualSaveUiOutcome.Failure -> {
                                 stateBindings.setSaveProgress(null)
+                                told = true
                                 callbacks.applySaveErrorState(outcome.errorState)
                             }
                         }
                     }
                 } catch (e: CancellationException) {
+                    // Cancelled after the record was written: saved and indexed, and it says so.
+                    committedMessage?.let(::tell)
                     throw e
                 } catch (failure: Throwable) {
+                    told = true
                     callbacks.applySaveErrorState(resolveThreadManualSaveErrorState(failure, isUnexpected = true))
                 } finally {
                     progressJob?.cancel()
-                    stateBindings.setSaveProgress(null)
-                    stateBindings.setIsManualSaveInProgress(false)
-                    stateBindings.setManualSaveJob(
-                        resolveTrackedJobAfterCompletion(
-                            trackedJob = stateBindings.currentManualSaveJob(),
-                            runningJob = runningJob
-                        )
-                    )
                 }
             }
+            // Dispatched, not run here: the job is the tracked one before its block (and its clean-up) runs.
             stateBindings.setManualSaveJob(nextJob)
-            nextJob.start()
         }
     )
 }
@@ -298,7 +349,7 @@ internal data class ThreadScreenSingleMediaSaveDependencies(
     val hasStorageDependencies: Boolean,
     val onOpenSaveDirectoryPicker: (() -> Unit)? = null,
     val saveTimeoutMillis: Long = THREAD_SINGLE_MEDIA_SAVE_TIMEOUT_MS,
-    val performSingleMediaSave: suspend (ThreadSingleMediaSaveRunnerConfig, ThreadSingleMediaSaveRunnerCallbacks) -> ThreadSingleMediaSaveRunResult = ::performThreadSingleMediaSave
+    @com.valoser.futacha.shared.util.OutlivesTheScreen val performSingleMediaSave: suspend (ThreadSingleMediaSaveRunnerConfig, ThreadSingleMediaSaveRunnerCallbacks) -> ThreadSingleMediaSaveRunResult = ::performThreadSingleMediaSave
 )
 
 internal data class ThreadScreenSingleMediaSaveCallbacks(
@@ -315,7 +366,7 @@ internal data class ThreadScreenSingleMediaSaveBindings(
 )
 
 internal fun buildThreadScreenSingleMediaSaveBindings(
-    coroutineScope: CoroutineScope,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     stateBindings: ThreadScreenSingleMediaSaveStateBindings,
     dependencies: ThreadScreenSingleMediaSaveDependencies,
     callbacks: ThreadScreenSingleMediaSaveCallbacks
@@ -323,7 +374,7 @@ internal fun buildThreadScreenSingleMediaSaveBindings(
     return ThreadScreenSingleMediaSaveBindings(
         saveToLocation = { entry, location ->
             buildThreadScreenSingleMediaSaveBindings(
-                coroutineScope, stateBindings,
+                lastingWork, stateBindings,
                 dependencies.copy(
                     manualSaveLocation = location,
                     manualSaveDirectory = (location as? SaveLocation.Path)?.path ?: dependencies.manualSaveDirectory,
@@ -356,9 +407,17 @@ internal fun buildThreadScreenSingleMediaSaveBindings(
             val saveRunnerCallbacks = dependencies.saveRunnerCallbacks ?: return@savePreviewMedia
             stateBindings.currentSingleMediaSaveJob()?.cancel()
             stateBindings.setIsSingleMediaSaveInProgress(true)
-            val nextJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
-                val runningJob = coroutineContext[Job]
+            // The flag and the tracked job are put back however the save ends, also cancelled before it ran.
+            val nextJob = lastingWork.launchAlwaysCleaning(cleanUp = { job ->
+                if (stateBindings.currentSingleMediaSaveJob() == job) {
+                    stateBindings.setIsSingleMediaSaveInProgress(false)
+                }
+                stateBindings.setSingleMediaSaveJob(
+                    resolveTrackedJobAfterCompletion(trackedJob = stateBindings.currentSingleMediaSaveJob(), runningJob = job)
+                )
+            }) {
                 try {
+                    val written = kotlinx.coroutines.flow.MutableStateFlow<com.valoser.futacha.shared.service.SavedMediaFile?>(null)
                     when (
                         val outcome = resolveThreadSingleMediaSaveUiOutcome(
                             saveResult = withTimeoutOrNull(dependencies.saveTimeoutMillis.coerceAtLeast(1L)) {
@@ -369,10 +428,10 @@ internal fun buildThreadScreenSingleMediaSaveBindings(
                                         threadId = dependencies.threadId,
                                         baseSaveLocation = dependencies.manualSaveLocation,
                                         baseDirectory = dependencies.manualSaveDirectory
-                                    ),
+                                    ).copy(whenWritten = { written.value = it }),
                                     saveRunnerCallbacks
                                 )
-                            } ?: ThreadSingleMediaSaveRunResult.Failure(
+                            } ?: written.value?.let { ThreadSingleMediaSaveRunResult.Success(it) } ?: ThreadSingleMediaSaveRunResult.Failure(
                                 error = IllegalStateException("メディア保存がタイムアウトしました"),
                                 isUnexpected = false
                             ),
@@ -393,20 +452,10 @@ internal fun buildThreadScreenSingleMediaSaveBindings(
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } finally {
-                    if (stateBindings.currentSingleMediaSaveJob() == runningJob) {
-                        stateBindings.setIsSingleMediaSaveInProgress(false)
-                    }
-                    stateBindings.setSingleMediaSaveJob(
-                        resolveTrackedJobAfterCompletion(
-                            trackedJob = stateBindings.currentSingleMediaSaveJob(),
-                            runningJob = runningJob
-                        )
-                    )
                 }
             }
+            // Dispatched, not run here: the job is the tracked one before its block (and its clean-up) runs.
             stateBindings.setSingleMediaSaveJob(nextJob)
-            nextJob.start()
         }
     )
 }
@@ -447,6 +496,9 @@ internal fun buildThreadScreenAutoSaveBindings(
             val nextJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
                 val runningJob = coroutineContext[Job]
                 val attemptStartedAt = dependencies.currentTimeMillis()
+                // The save written into the thread's folder (its record replaced), until it is indexed: a cancel after
+                // the record was written still indexes it (the index kept the earlier counts and size, or no row).
+                var writtenNotIndexed: SavedThread? = null
                 try {
                     val saveRuntime = dependencies.buildSaveRuntime(client, localFileSystem)
                     val resolvedTitle = resolveThreadTitle(page.posts.firstOrNull(), dependencies.threadTitle)
@@ -466,7 +518,8 @@ internal fun buildThreadScreenAutoSaveBindings(
                             completionTimestampMillis = attemptStartedAt
                         ),
                         saveRuntime.autoCallbacks,
-                        { }
+                        { },
+                        { savedThread -> writtenNotIndexed = savedThread }
                     )
                     val completedAt = dependencies.currentTimeMillis()
                     val applyState = buildThreadAutoSaveUiApplyState(
@@ -481,6 +534,7 @@ internal fun buildThreadScreenAutoSaveBindings(
                         applyState.savedThread,
                         applyState.indexFailureMessage
                     )
+                    writtenNotIndexed = null
                     if (applyState.savedThread != null && indexResult?.isSuccess != false) {
                         stateBindings.setLastAutoSavePosts(
                             threadAutoSaveMemory(
@@ -493,6 +547,9 @@ internal fun buildThreadScreenAutoSaveBindings(
                     if (applyState.failureMessage != null && applyState.failure != null) {
                         dependencies.onFailureLog(applyState.failureMessage, applyState.failure)
                     }
+                } catch (cancelled: CancellationException) {
+                    writtenNotIndexed?.let { written -> cleanUpAfter(cancelled) { dependencies.indexAfterALateCancel(repository, written) } }
+                    throw cancelled
                 } finally {
                     stateBindings.setAutoSaveJob(
                         resolveTrackedJobAfterCompletion(
@@ -508,9 +565,16 @@ internal fun buildThreadScreenAutoSaveBindings(
     )
 }
 
+/** Indexes an auto-save whose record was written when a cancel came before its index (run by `cleanUpAfter`). */
+private suspend fun ThreadScreenAutoSaveDependencies.indexAfterALateCancel(repository: SavedThreadRepository, written: SavedThread) {
+    // Failure logged by the index step; nothing else can be done for a screen being left.
+    val _ = indexSavedThread(repository, written, buildThreadAutoSaveIndexFailureMessage(threadId))
+}
+
 internal fun buildThreadScreenSaveExecutionBindingsBundle(
     coroutineScope: CoroutineScope,
-    manualSaveCoroutineScope: CoroutineScope = coroutineScope,
+    manualSaveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork = manualSaveCoroutineScope,
     minIntervalMillis: Long,
     autoSaveStateBindings: ThreadScreenAutoSaveStateBindings,
     autoSaveDependencies: ThreadScreenAutoSaveDependencies,
@@ -529,13 +593,13 @@ internal fun buildThreadScreenSaveExecutionBindingsBundle(
             dependencies = autoSaveDependencies
         ),
         manualSaveBindings = buildThreadScreenManualSaveBindings(
-            coroutineScope = manualSaveCoroutineScope,
+            lastingWork = manualSaveCoroutineScope,
             stateBindings = manualSaveStateBindings,
             dependencies = manualSaveDependencies,
             callbacks = manualSaveCallbacks
         ),
         singleMediaSaveBindings = buildThreadScreenSingleMediaSaveBindings(
-            coroutineScope = coroutineScope,
+            lastingWork = lastingWork,
             stateBindings = singleMediaSaveStateBindings,
             dependencies = singleMediaSaveDependencies,
             callbacks = singleMediaSaveCallbacks

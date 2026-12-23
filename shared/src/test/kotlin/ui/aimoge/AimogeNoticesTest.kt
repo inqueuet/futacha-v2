@@ -79,12 +79,12 @@ class AimogeNoticesTest {
 
     /** The dialog: OK on the first shows the second, and the first dialog's close never takes the second with it. */
     @Test fun theDialogClosesOnlyTheMessageItShows() {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             MaterialTheme {
                 val notices by AimogeNotices.queue.collectAsState()
                 AimogeNoticeDialog(notices.firstOrNull())
             }
-        }
+        }}
         compose.runOnIdle { AimogeNotices.show("1 つ目"); AimogeNotices.show("2 つ目") }
         compose.onNodeWithTag("aimoge-notice").assertTextEquals("1 つ目")
         compose.onNodeWithText("OK").performClick()

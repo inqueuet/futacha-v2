@@ -40,6 +40,9 @@ internal fun ftutterBackStep(drawerOpen: Boolean, catalogPaneHandlesBack: Boolea
 
 internal const val FTUTTER_SAVE_REFUSED_NOTICE = "保存できる量を超えたため、保存できませんでした"
 
+/** Said when a settings write failed (the store threw, or too many writes were waiting). */
+internal const val FTUTTER_SAVE_FAILED_NOTICE = "設定を保存できませんでした"
+
 // ---- NG ----
 
 private val ngStoreJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
@@ -166,13 +169,20 @@ internal fun ftutterImportNotice(
     droppedMarks: Int,
     supplements: FtutterBackupSupplementResult? = null,
     boardsSaved: Boolean = true,
+    /** The parts whose write failed: the parts before and after them are in, so the import is said to be partial. */
+    failedParts: List<String> = emptyList(),
+    tabs: FtutterImportedTabsResult? = null,
+    skipped: FtutterImportSkipped? = null,
 ): String {
     val parts = buildList {
         if (!boardsSaved) add("板を保存できなかったため、履歴とタブは取り込みませんでした")
+        if (failedParts.isNotEmpty()) add("保存に失敗したため、次は取り込めませんでした：${failedParts.joinToString("、")}")
+        tabs?.notice?.let(::add)
+        skipped?.notice?.let(::add)
         if (leftOut.isNotEmpty()) add("保存できる量を超えたため、次は取り込めませんでした：${leftOut.joinToString("、")}")
         com.valoser.futacha.shared.classic.manualPostMarksDroppedNotice(droppedMarks)?.let(::add)
         supplements?.notices?.let(::addAll)
     }
-    val result = if (supplements?.incomplete == true || !boardsSaved) "一部を取り込みました" else "取り込みました"
+    val result = if (supplements?.incomplete == true || !boardsSaved || failedParts.isNotEmpty() || tabs?.notice != null || skipped?.notice != null) "一部を取り込みました" else "取り込みました"
     return if (parts.isEmpty()) result else "$result（${parts.joinToString("。")}）"
 }

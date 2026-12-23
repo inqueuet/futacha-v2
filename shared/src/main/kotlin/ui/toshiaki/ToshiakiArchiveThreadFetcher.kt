@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.isSuccess
@@ -26,7 +27,7 @@ private data class ToshiakiArchiveResponse(
 )
 
 private val ftbucketContentLinkRegex = Regex(
-    """(?iu)href\p{IsWhite_Space}*=\p{IsWhite_Space}*['\"]([^'\"]*cont/[^'\"]+/index\.htm(?:[?#][^'\"]*)?)['\"]"""
+    """(?iu)href[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]([^'\"]*cont/[^'\"]+/index\.htm(?:[?#][^'\"]*)?)['\"]"""
 )
 
 /**
@@ -57,6 +58,9 @@ internal fun buildCompatArchiveThreadCandidates(sourceUrl: String): List<String>
     buildCompatFutapoUrl(sourceUrl)?.let(::add)
 }.distinct()
 
+/** An archive answered with [status] instead of a page. */
+internal class ArchiveHttpStatusException(val status: Int) : IllegalStateException("HTTP $status")
+
 /**
  * Fetches an archive URL and parses the resulting Futaba-compatible HTML.
  * FTBucket needs one extra request: the public endpoint first returns a
@@ -74,7 +78,7 @@ internal suspend fun fetchCompatArchiveThreadPage(
             // Streamed: get() buffered the whole (up to tens of MiB) page before the
             // bounded reader could apply its size limit and read timeout.
             val (bytes, contentType) = httpClient.get(currentUrl) { response ->
-                check(response.isSuccess) { "HTTP ${response.status}" }
+                if (!response.isSuccess) throw ArchiveHttpStatusException(response.status)
                 val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 require(contentLength == null || contentLength <= TOSHIAKI_ARCHIVE_MAX_HTML_BYTES) {
                     "アーカイブ本文が大きすぎます"
@@ -135,7 +139,7 @@ internal suspend fun fetchCompatArchiveThreadPage(
 }
 
 private val toshiakiArchiveCanonicalLinkRegex =
-    Regex("""(?ius)<link(?![A-Za-z0-9_])[^>]{0,1000}(?<![A-Za-z0-9_])rel\p{IsWhite_Space}*=\p{IsWhite_Space}*['\"]canonical['\"][^>]{0,1000}>""")
+    Regex("""(?ius)<link(?![A-Za-z0-9_])[^>]{0,1000}(?<![A-Za-z0-9_])rel[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]canonical['\"][^>]{0,1000}>""")
 
 /** Removes the canonical link so relative media resolves against the archive page. */
 internal fun stripCompatArchiveCanonicalLink(html: String): String =

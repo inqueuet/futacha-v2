@@ -2,6 +2,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.util.CuttableSavedText
 import com.valoser.futacha.shared.network.http.*
@@ -77,7 +80,7 @@ private const val TOSHIAKI_CACHE_SEARCH_HISTORY_MAX_STORED = 50
 private const val TOSHIAKI_CACHE_SEARCH_HISTORY_MAX_SUGGESTIONS = 10
 private const val TOSHIAKI_CACHE_SEARCH_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 private val toshiakiCatalogCacheThreadIdRegex = Regex("/res/(\\p{Nd}+)\\.html?")
-private val toshiakiCatalogCacheWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
+private val toshiakiCatalogCacheWhitespaceRegex = Regex("[${REGEX_SPACE}]+")
 
 internal enum class ToshiakiCatalogCacheSearchMode { OR, AND }
 
@@ -185,7 +188,7 @@ internal fun ToshiakiCatalogCacheSearchDialog(
         onDismissRequest = onDismiss,
         title = { Text("過去スレ検索") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextField(
                         value = query,

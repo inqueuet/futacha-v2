@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -161,9 +159,10 @@ class FrozenViewerTelephotoInstrumentedTest {
                 CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                     FtutterViewerScreen(media = media, initialIndex = 0,
                         settings = FtutterMediaSettings(showStrip = false, videoAutoPlay = false, videoLoop = false), privacyAlpha = 1f,
-                        tools = FtutterMediaSaveTools("test", {}, {}, { _, _ -> FtutterBatchSaveResult(0, 0) }, false), posts = emptyList(),
+                        tools = FtutterMediaSaveTools("test", {}, {}, { _, _, _ -> FtutterBatchSaveResult(0, emptyList()) }, false), posts = emptyList(),
+                        hiddenPosts = FtutterHiddenIds(emptySet(), emptySet()), design = FtutterDesignSettings(),
                         conversationOf = { emptyList() }, onToggleStrip = {}, onSearch = {},
-                        onOpenBrowser = {}, onBackToPost = {}, onClose = { closed = true })
+                        onOpenBrowser = {}, onBackToPost = {}, onClose = { closed = true }, onSaveNotice = {})
                 }
             }
         }
@@ -216,13 +215,21 @@ class FrozenViewerTelephotoInstrumentedTest {
                 .apply { eraseColor(android.graphics.Color.RED) }
                 .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
         }.toByteArray()
-        val decoder = ImageLoader.Builder(rule.activity).memoryCache(null).diskCache(null).build()
+        // The double tap waits for the picture: before it is decoded there is nothing to zoom, the tap after it closed the
+        // preview, and on a busy machine the test failed.
+        val shown = java.util.concurrent.atomic.AtomicBoolean()
+        val decoder = ImageLoader.Builder(rule.activity).memoryCache(null).diskCache(null)
+            .eventListener(object : coil3.EventListener() {
+                override fun onSuccess(request: coil3.request.ImageRequest, result: coil3.request.SuccessResult) = shown.set(true)
+            }).build()
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides decoder) {
                 if (!closed) com.valoser.futacha.shared.ui.board.ZoomableAttachmentPreviewDialog(png, "添付画像プレビュー") { closed = true }
             }
         }
         rule.waitUntil(5_000) { rule.onAllNodesWithContentDescription("添付画像プレビュー").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(20_000) { shown.get() }
+        rule.waitForIdle()
         val preview = rule.onNodeWithTag("attachment-zoom-preview")
         preview.performTouchInput { doubleClick(center) }
         rule.waitForIdle()

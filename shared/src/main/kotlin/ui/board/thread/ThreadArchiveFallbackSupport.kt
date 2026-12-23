@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.toshiaki.ArchiveHttpStatusException
+import com.valoser.futacha.shared.network.statusCodeOrNull
+import com.valoser.futacha.shared.classic.readSiteArchive
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.classic.siteArchivedThreadContent
 import com.valoser.futacha.shared.network.ArchiveSearchScope
@@ -53,22 +56,25 @@ internal suspend fun performThreadArchiveFallback(
     onSuccessLog: (String) -> Unit = {}
 ): ArchiveFallbackOutcome {
     // The site's own archive first (あいもげ `snapshot.json`); Futaba repositories answer null and nothing changes.
-    siteArchivedThreadContent(repository, boardUrl, threadId)?.let { content ->
+    val siteArchive = readSiteArchive(repository, boardUrl, threadId)
+    siteArchive.getOrNull()?.let { content ->
         return ArchiveFallbackOutcome.Success(content.page, threadUrl = null, embeddedHtml = content.embeddedHtml)
     }
-    if (httpClient == null) return ArchiveFallbackOutcome.NoMatch
+    // An archive that did not answer may have the thread: it is never counted as not having it.
+    var unreached = siteArchive.exceptionOrNull()?.let(::archiveDidNotAnswer) == true
+    fun nothingToAsk() = if (unreached) ArchiveFallbackOutcome.Unreached else ArchiveFallbackOutcome.NoMatch
+    if (httpClient == null) return nothingToAsk()
     val plan = buildThreadArchiveFallbackPlan(
         threadId = threadId,
         threadTitle = threadTitle,
         boardUrl = boardUrl,
         threadUrlOverride = threadUrlOverride
     )
-    val matchUrl = plan.threadUrl ?: return ArchiveFallbackOutcome.NoMatch
+    val matchUrl = plan.threadUrl ?: return nothingToAsk()
     // The plan only produces validated inqueuet URLs. Recover the original
     // thread URL also when a previous load already switched to that archive.
     val archiveUrl = Url(matchUrl)
     val sourceUrl = "https://${archiveUrl.host.substringBefore('.')}.2chan.net${archiveUrl.encodedPath}"
-    var fallbackOutcome: ArchiveFallbackOutcome = ArchiveFallbackOutcome.NoMatch
     var partialContent: ThreadPageContent? = null
     var partialUrl: String? = null
     val candidates = buildCompatArchiveThreadCandidates(sourceUrl)
@@ -76,7 +82,10 @@ internal suspend fun performThreadArchiveFallback(
     val started = TimeSource.Monotonic.markNow()
     for ((index, candidate) in candidates.withIndex()) {
         val remainingMillis = ARCHIVE_FALLBACK_TIMEOUT_MS - 500L - started.elapsedNow().inWholeMilliseconds
-        if (remainingMillis <= 0L) break
+        if (remainingMillis <= 0L) {
+            unreached = true
+            break
+        }
         // Fast misses donate their unused budget to later providers (FTBucket needs three reads).
         val providerTimeout = (remainingMillis / (candidates.size - index)).coerceIn(1L, 4_000L)
         val content = try {
@@ -90,12 +99,11 @@ internal suspend fun performThreadArchiveFallback(
                         "対象スレッドの本文を取得できませんでした"
                     }
                 }
-            }
+            }.also { if (it == null) unreached = true }
         } catch (e: CancellationException) {
             throw e
         } catch (error: Throwable) {
-            val outcome = resolveArchiveThreadFetchOutcome(null, error, candidate)
-            if (outcome == ArchiveFallbackOutcome.NotFound) fallbackOutcome = outcome
+            if (archiveDidNotAnswer(error)) unreached = true
             onSearchFailure("アーカイブ取得失敗: $candidate (${error.message})")
             null
         }
@@ -122,5 +130,16 @@ internal suspend fun performThreadArchiveFallback(
     }
     partialContent?.let { partial -> return ArchiveFallbackOutcome.Success(partial.page,
         partialUrl ?: sourceUrl, partial.embeddedHtml) }
-    return fallbackOutcome
+    return if (unreached) ArchiveFallbackOutcome.Unreached else ArchiveFallbackOutcome.NotFound
+}
+
+/**
+ * True when [error] says that an archive did not answer (no connection, a timeout, a server error or a refusal), so that
+ * whether it has the thread is not known. A 404/410, and a page that came without the thread, are answers.
+ */
+internal fun archiveDidNotAnswer(error: Throwable): Boolean {
+    val causes = generateSequence(error) { it.cause }.take(16).toList()
+    val status = causes.firstNotNullOfOrNull { (it as? ArchiveHttpStatusException)?.status } ?: error.statusCodeOrNull()
+    if (status != null) return status != 404 && status != 410
+    return causes.any { it is okio.IOException || it is com.valoser.futacha.shared.network.NetworkException }
 }

@@ -1,8 +1,9 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -84,33 +85,40 @@ private fun historyImportNotice(failure: HistoryImportStatus.Failure): DataMigra
 
 private fun formatMegabytes(bytes: Long): String = String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 
+private const val DATA_MIGRATION_RETRY_REFUSED = "\n受け付けられませんでした。もう一度お試しください"
+
 /** The notice and its "もう一度試す", for one settings row; null when there is nothing to tell. */
 internal class DataMigrationNoticeState(val notice: DataMigrationNotice, val retry: () -> Unit)
 
 @Composable
 internal fun rememberDataMigrationNotice(): DataMigrationNoticeState? {
     val context = LocalContext.current.applicationContext
-    val status by remember(context) { CompatDatabases.status(context) }.collectAsState()
-    val historyFailure by HistoryImportStatus.failure.collectAsState()
-    val autoSaveIndexFailure by SavedThreadImportStatus.failure.collectAsState()
-    val rowSetFailure by RowSetImportStatus.failure.collectAsState()
+    val status by remember(context) { CompatDatabases.status(context) }.collectAsStateWithLifecycle()
+    val historyFailure by HistoryImportStatus.failure.collectAsStateWithLifecycle()
+    val autoSaveIndexFailure by SavedThreadImportStatus.failure.collectAsStateWithLifecycle()
+    val rowSetFailure by RowSetImportStatus.failure.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    val notice = dataMigrationNotice(status, historyFailure, autoSaveIndexFailure, rowSetFailure) ?: return null
+    var refused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val state = dataMigrationNotice(status, historyFailure, autoSaveIndexFailure, rowSetFailure) ?: return null
+    val notice = if (refused && state.canRetry) state.copy(summary = state.summary + DATA_MIGRATION_RETRY_REFUSED) else state
     val sourceNotice = (status as? CompatDatabases.Status.Open)?.legacyReason == null
     val historyNotice = sourceNotice && historyFailure != null
     val autoSaveIndexNotice = sourceNotice && autoSaveIndexFailure != null
     return DataMigrationNoticeState(notice) {
         if (notice.canRetry) scope.launch {
+            refused = false
             try {
-                when {
+                val taken = when {
                     historyNotice -> HistoryImportStatus.retry()
                     autoSaveIndexNotice -> SavedThreadImportStatus.retry()
                     sourceNotice -> RowSetImportStatus.retry()
-                    else -> CompatDatabases.resetSchemaFailures(context)
+                    else -> { CompatDatabases.resetSchemaFailures(context); true }
                 }
+                refused = !taken
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                refused = true
                 com.valoser.futacha.shared.util.Logger.e("DataMigrationNotice", "Resetting the failure count failed", failure)
             }
         }

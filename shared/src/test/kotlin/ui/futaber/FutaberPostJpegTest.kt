@@ -51,8 +51,8 @@ class FutaberPostJpegTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val fixture = com.valoser.futacha.shared.ui.toshiaki.CompatPostGifMetadataStripTest()
-            val attachment = FutaberAttachment(scope)
-            attachment.offer(ImageData(fixture.animatedGif(withMetadata = true), "a.gif"), defaultBoardPostingCapabilities("https://may.2chan.net/b/"), isReply = false)
+            val attachment = FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("test"))
+            attachment.offer(ImageData(fixture.animatedGif(withMetadata = true), "a.gif"), defaultBoardPostingCapabilities("https://may.2chan.net/b/"), isReply = false, attachment.work.ask())
             withTimeout(10_000) { while (attachment.processing || attachment.image == null) delay(20) }
             val sent = attachment.image!!
             assertEquals("a.gif", sent.fileName)
@@ -67,12 +67,12 @@ class FutaberPostJpegTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val capabilities = defaultBoardPostingCapabilities("https://may.2chan.net/b/")
-            val high = FutaberAttachment(scope)
-            high.offer(ImageData(transparentPng(), "a.png"), capabilities, isReply = false)
+            val high = FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("test"))
+            high.offer(ImageData(transparentPng(), "a.png"), capabilities, isReply = false, high.work.ask())
             withTimeout(10_000) { while (high.processing || high.image == null) delay(20) }
             assertTrue(high.image!!.bytes.isPng())
-            val jpeg = FutaberAttachment(scope).apply { quality = FutaberImageQuality.Jpeg }
-            jpeg.offer(ImageData(transparentPng(), "a.png"), capabilities, isReply = false)
+            val jpeg = FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("test")).apply { quality = FutaberImageQuality.Jpeg }
+            jpeg.offer(ImageData(transparentPng(), "a.png"), capabilities, isReply = false, jpeg.work.ask())
             withTimeout(10_000) { while (jpeg.processing || jpeg.image == null) delay(20) }
             assertTrue(jpeg.image!!.bytes.isJpeg())
             assertEquals("a.jpg", jpeg.image!!.fileName)

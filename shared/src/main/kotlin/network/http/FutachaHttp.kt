@@ -114,8 +114,15 @@ interface HttpResponseView {
     /** Null when unknown. */
     val contentLength: Long?
 
-    /** Read it only inside [FutachaHttp.execute]'s block. */
+    /** Read it only inside [FutachaHttp.execute]'s block. Never closed by a reader: [cancel] ends it early. */
     val body: BufferedSource
+
+    /**
+     * Ends the response early, from any thread, at once: the call is cancelled, its connection shut, and a read blocked
+     * in [body] fails. Never blocks and never fails. A reader closed the body from its own thread instead (the main one
+     * at times, where a TLS close may write) while another thread was blocked reading it (ResponseCancelArchitectureTest).
+     */
+    fun cancel()
 }
 
 /** The body is larger than the caller allows. An [IOException], like any other failed read. */

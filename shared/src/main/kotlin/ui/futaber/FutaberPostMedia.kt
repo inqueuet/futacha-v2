@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
 
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import androidx.compose.runtime.Composable
 import com.valoser.futacha.shared.util.ImageData
 import android.net.Uri
@@ -30,30 +31,34 @@ internal const val FUTABER_PHOTO_PICKER_FAILED_MESSAGE = "写真を読み込め�
 
 private const val FUTABER_MEDIA_TAG = "FutaberPostMedia"
 
-/** Android's Photo Picker (no permission; on a device without it, androidx falls back to the document picker). */
+/**
+ * The writing's photo picker: the change of the attachment is asked for as the picker opens, the photo is read as that
+ * change (counted in [com.valoser.futacha.shared.ui.picker.PostFormWork.isWorking]), and [onPicked] runs inside it with
+ * its request. A change asked for since (a file, a paste, a removal) drops the photo.
+ */
 @Composable
-internal fun rememberFutaberPhotoPicker(
+internal fun rememberFutaberPostPhotoPicker(
+    work: com.valoser.futacha.shared.ui.picker.PostFormWork,
     maxBytes: Long,
-    onPicked: (ImageData) -> Unit,
+    onPicked: suspend (ImageData, AttachmentRequest) -> Unit,
     onFinished: () -> Unit,
     onError: (String) -> Unit
 ): () -> Unit {
     val picked by rememberUpdatedState(onPicked)
-    val picker = rememberFutaberPurposePhotoPicker(maxBytes, { image, _ -> picked(image) }, onFinished, onError)
-    return androidx.compose.runtime.remember(picker) { { picker { null } } }
+    val picker = rememberFutaberPurposePhotoPicker(maxBytes, { image, purpose ->
+        work.request(purpose, lost = {})?.let { request -> picked(image, request) }
+    }, onFinished, onError, work = work)
+    return androidx.compose.runtime.remember(picker, work) { { picker { work.purpose(work.ask()) } } }
 }
 
-/**
- * [rememberFutaberPhotoPicker] whose pick carries a purpose, kept in saved state with the launch and given back with
- * the picture: a screen made again while the picker shows still knows what the picture is for. The returned function
- * takes the purpose as a function, asked only when the picker is really opened (not while one shows already).
- */
 @Composable
 internal fun rememberFutaberPurposePhotoPicker(
     maxBytes: Long,
-    onPicked: (ImageData, purpose: String?) -> Unit,
+    onPicked: suspend (ImageData, purpose: String?) -> Unit,
     onFinished: () -> Unit,
-    onError: (String) -> Unit
+    onError: (String) -> Unit,
+    /** A post form's picker: the read runs as the change its purpose names, and is counted while it runs. */
+    work: com.valoser.futacha.shared.ui.picker.PostFormWork? = null,
 ): (purpose: () -> String?) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -68,7 +73,7 @@ internal fun rememberFutaberPurposePhotoPicker(
             finished()
             return@rememberPurposeResultLauncher
         }
-        reads.start { isLatest ->
+        val read: suspend (isLatest: () -> Boolean) -> Unit = { isLatest ->
             try {
                 val image = withContext(Dispatchers.IO) { readImageDataFromUri(context, uri, maxBytes) }
                 if (isLatest()) { if (image != null) picked(image, purpose) else failed(FUTABER_PHOTO_PICKER_FAILED_MESSAGE) }
@@ -81,8 +86,17 @@ internal fun rememberFutaberPurposePhotoPicker(
                 if (isLatest()) finished()
             }
         }
+        val form = work
+        if (form == null) {
+            val _ = reads.start(read)
+        } else {
+            // A request of an ended process, of another form, or one a newer change replaced, reads nothing.
+            val request = form.request(purpose) { failed(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST) }
+            if (request == null) finished()
+            else if (form.start(scope, request) { read { form.isLatest(request) } } == null) finished()
+        }
     }
-    return pick@{ purpose ->
+    return rememberNewestCall pick@{ purpose ->
         // The picker shows already: its pick goes on, and no purpose is asked for (it could make that pick stale).
         if (launcher.waiting) return@pick
         try {

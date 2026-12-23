@@ -18,18 +18,22 @@ import com.valoser.futacha.shared.classic.encodeCompatSettingsBackup
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.model.SavedPost
 import com.valoser.futacha.shared.model.SavedThreadMetadata
-import kotlinx.serialization.json.Json
+import com.valoser.futacha.shared.classic.saveThreadSnapshotCountingPosts
+import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.model.SaveLocation
+import com.valoser.futacha.shared.network.http.testing.FakeHttp
+import com.valoser.futacha.shared.network.http.testing.HttpStack
+import com.valoser.futacha.shared.repository.SavedThreadRepository
+import com.valoser.futacha.shared.service.ThreadSaveService
+import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
+import com.valoser.futacha.shared.util.FileSystem
 
 /**
- * Futaba-only data in every form the stores write (AM-B0): the iOS and desktop shared stores encode these models with
- * `encodeDefaults = true` (their `encodedSnapshotBytes` is the byte size of the snapshot's string), the settings backup
- * with its own encoder, and a saved thread's metadata with the saved-thread repository's. A field AM-B2 adds must not
- * change one byte of these.
+ * Data of Futaba alone in the forms the app writes: the rows of the store's database, the settings backup and a saved
+ * thread's metadata, each through the code that writes them (a copy of the encoder's settings in the test passed whatever
+ * the app wrote). A field added for another site must not change one byte of these.
  */
 internal object FutabaOnlyEncodings {
-    private val storeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
-    private val savedJson = Json { ignoreUnknownKeys = true }
-
     private const val boardUrl = "https://may.2chan.net/b/"
     private const val threadUrl = "https://may.2chan.net/b/res/1439323740.htm"
     private val boardKey = compatBoardKey(boardUrl)
@@ -80,12 +84,56 @@ internal object FutabaOnlyEncodings {
         )
     )
 
-    fun all(): Map<String, String> = linkedMapOf(
-        "board" to storeJson.encodeToString(ClassicBoard.serializer(), board),
-        "tab" to storeJson.encodeToString(ClassicTab.serializer(), tab),
-        "history" to storeJson.encodeToString(ClassicHistoryEntry.serializer(), history),
-        "snapshot" to storeJson.encodeToString(ClassicThreadSnapshot.serializer(), snapshot),
+    /** The rows the store writes for these, table by table, every column by name. */
+    suspend fun storeRows(store: AndroidCompatibilityStore): Map<String, String> {
+        store.initialize()
+        store.upsertBoard(board)
+        store.openTab(tab, history)
+        store.saveThreadSnapshotCountingPosts(snapshot)
+        return store.withSqlForTest { sql ->
+            linkedMapOf<String, String>().apply {
+                listOf("compat_board", "compat_tab", "history_entry", "history_position", "compat_thread_snapshot", "compat_post").forEach { table ->
+                    put(table, sql.rawQuery("SELECT * FROM $table ORDER BY rowid", null).use { c ->
+                        buildList { while (c.moveToNext()) add((0 until c.columnCount).joinToString("|") { "${c.getColumnName(it)}=${c.getString(it)}" }) }
+                    }.joinToString("\n"))
+                }
+            }
+        }
+    }
+
+    /** The files' texts: the backup by its own encoder, a thread's metadata by the repository's own and as a save writes it. */
+    suspend fun files(fileSystem: FileSystem): Map<String, String> = linkedMapOf(
         "backup" to encodeCompatSettingsBackup(backup),
-        "metadata" to savedJson.encodeToString(SavedThreadMetadata.serializer(), metadata),
+        "metadata" to SavedThreadRepository(fileSystem).json.encodeToString(SavedThreadMetadata.serializer(), metadata),
+        "savedMetadata" to savedMetadata(fileSystem),
+    )
+
+    /**
+     * metadata.json as saving a thread leaves it. Taken out: the time of the save, the folder's name made from it and a random
+     * end, and the size, which counts that name.
+     */
+    private suspend fun savedMetadata(fileSystem: FileSystem): String {
+        val client = FakeHttp(HttpStack.OkHttp) { respond("", 404) }
+        try {
+            val post = Post(
+                id = "1439323740", author = "としあき", subject = null, timestamp = "26/11/10(月)11:59:00", messageHtml = "本文",
+                imageUrl = null, thumbnailUrl = null
+            )
+            val saved = ThreadSaveService(client.http, fileSystem).saveThread(
+                "1439323740", "may-b", "虹裏may", boardUrl, "スレ", null, listOf(post), isTruncated = false,
+                baseDirectory = "golden", writeMetadata = true
+            ).getOrThrow()
+            val text = fileSystem.readBytes(SaveLocation.Path("golden"), "${saved.storageId}/metadata.json").getOrThrow().decodeToString()
+            return OF_THE_MOMENT.fold(text) { left, (value, constant) ->
+                check(value.containsMatchIn(left)) { "$value is not in $left" }
+                left.replace(value, constant)
+            }
+        } finally { client.close() }
+    }
+
+    private val OF_THE_MOMENT = listOf(
+        Regex("\"savedAt\":\\d+") to "\"savedAt\":0",
+        Regex("_s\\d+_[0-9a-z]+\"") to "_s0_0\"",
+        Regex("\"totalSize\":\\d+") to "\"totalSize\":0",
     )
 }

@@ -15,7 +15,7 @@ class ThumbnailGifAnimationSettingTest {
 
     @Test
     fun theAnimationIsPartOfTheCacheKey() {
-        val plan = HighQualityThumbnailPlan("https://may.2chan.net/b/src/1.gif", false, 100, 100, false)
+        val plan = HighQualityThumbnailPlan("https://may.2chan.net/b/src/1.gif", OriginalNetwork.NEVER, 100, 100, false)
         assertTrue(highQualityThumbnailMemoryKey(plan) != highQualityThumbnailMemoryKey(plan.copy(allowAnimation = true)))
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.SanitizedAttachment
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Rule
@@ -58,7 +59,7 @@ class ThreadFormStripAfterAttachTest {
         boardUrl: String = "https://may.2chan.net/b/",
         pending: androidx.compose.runtime.MutableState<ImageData?> = mutableStateOf(null),
     ) {
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             androidx.compose.runtime.CompositionLocalProvider(com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader provides imageLoader) {
             ThreadFormDialog(
                 title = "スレ立て", subtitle = null,
@@ -72,7 +73,7 @@ class ThreadFormStripAfterAttachTest {
                 boardUrl = boardUrl,
             )
             }
-        }
+        }}
     }
 
     /**
@@ -208,6 +209,46 @@ class ThreadFormStripAfterAttachTest {
         } finally {
             IncomingSharedAttachment.withdrawAfterFailedShare()
         }
+    }
+
+    /**
+     * A picture attached, then a new pick that ends in a question (compress? あぷ小?), a refusal or a failed processing:
+     * the earlier picture is never left as the attachment (a send went with the picture the person had replaced). A failed
+     * processing cannot be made here (Robolectric decodes any bytes); FormProcessing has no way left to keep the earlier
+     * picture on failure.
+     */
+    @Test fun aNewPickThatEndsInAQuestionARefusalOrAFailureTakesTheEarlierPictureOff() {
+        val picks = listOf(
+            "a picture over the board's limit (asks to compress)" to ImageData(ByteArray(9_000_000) { 1 }, "big.jpg"),
+            "a video the board does not take (asks about あぷ小)" to ImageData(ByteArray(500) { 1 }, "clip.mp4"),
+            "a video not even あぷ小 takes" to ImageData(ByteArray(3_100_000) { 1 }, "huge.mp4"),
+            "a file of no taken type" to ImageData(ByteArray(10) { 1 }, "tool.exe"),
+        )
+        val earlier = SanitizedAttachment.forTest(ImageData(byteArrayOf(1, 2, 3), "earlier.png"))
+        val selected = mutableStateOf<SanitizedAttachment?>(earlier)
+        val selections = mutableListOf<SanitizedAttachment?>()
+        showForm(selected, selections, boardUrl = "https://img.2chan.net/b/")
+        var tried = 0
+        for ((name, picked) in picks) {
+            selected.value = earlier
+            selections.clear()
+            compose.waitForIdle()
+            IncomingSharedAttachment.offer(picked)
+            try {
+                compose.onNodeWithText("共有された画像を添付").performClick()
+                idleUntil { selections.isNotEmpty() }
+                assertNull(selected.value, "$name: the earlier picture is still the attachment")
+                // Close a question it asked, as the person would, before the next pick.
+                compose.onAllNodesWithText("キャンセル").fetchSemanticsNodes().indices.forEach { _ ->
+                    compose.onAllNodesWithText("キャンセル")[0].performClick()
+                    compose.waitForIdle()
+                }
+                tried++
+            } finally {
+                IncomingSharedAttachment.withdrawAfterFailedShare()
+            }
+        }
+        kotlin.test.assertEquals(picks.size, tried)
     }
 
     @Test fun aPictureWithItsPlaceTakenHasNoneLeft() {

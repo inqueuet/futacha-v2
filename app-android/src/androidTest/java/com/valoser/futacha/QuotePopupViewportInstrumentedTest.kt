@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -63,7 +62,7 @@ class QuotePopupViewportInstrumentedTest {
                     saidaneDisplayMode = "COUNT", saidaneThreshold = 1,
                     onDismiss = {}, onQuoteClick = { _, _ -> posts = nested }, onUrlClick = {},
                     onMediaUrlClick = { _, _ -> }, onLongClick = {}, onHeaderClick = {},
-                    onHeaderLongClick = {}, onMediaClick = {}, onMediaLongClick = {})
+                    onHeaderLongClick = {}, onMediaClick = {}, onMediaLongClick = {}, privacyAlpha = 1f)
             }
         } }
         rule.onNode(hasScrollAction()).performScrollToIndex(15)

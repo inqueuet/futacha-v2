@@ -87,8 +87,10 @@ private const val WATCHER_PLAY_URL = "https://play.google.com/store/apps/details
 private const val MAX_WATCHER_ROWS = 100
 
 private class AndroidCompatExternalWatcher(
-    private val context: Context
+    context: Context
 ) : ToshiakiExternalWatcher {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     private val providerUri = WATCHER_PROVIDER.toUri()
 
     private fun isInstalled(): Boolean = runCatching {
@@ -109,7 +111,7 @@ private class AndroidCompatExternalWatcher(
             // On a worker of its own: cancelling stops the other app's query instead of waiting on it
             // (OutsideDocuments).
             try {
-                com.valoser.futacha.shared.util.outsideCall { kotlinx.coroutines.runInterruptible {
+                com.valoser.futacha.shared.util.outsideCall(com.valoser.futacha.shared.util.OUTSIDE_QUESTION_WAIT) { kotlinx.coroutines.runInterruptible {
                 query(context.contentResolver, providerUri, null, "datInsert desc") { rows ->
                     val entries = buildList {
                         // The drawer renders at most 100 rows. Do not materialize an
@@ -163,7 +165,7 @@ private class AndroidCompatExternalWatcher(
             if (keys.isEmpty()) return@resultCatching Result.success(PatrolDeleteOutcome.NothingDeleted)
             check(isInstalled()) { "にじろぐ(仮) がインストールされていません" }
             val removed = keys.chunked(MAX_WATCHER_ROWS).sumOf { chunk ->
-                com.valoser.futacha.shared.util.outsideCall {
+                com.valoser.futacha.shared.util.outsideCall(com.valoser.futacha.shared.util.OUTSIDE_QUESTION_WAIT) {
                     kotlinx.coroutines.runInterruptible {
                         context.contentResolver.delete(providerUri, nijilogKeySelection(chunk.size), chunk.toTypedArray())
                     }
@@ -174,8 +176,9 @@ private class AndroidCompatExternalWatcher(
     }
 
     override fun openManager(): Result<Unit> = runCatching {
-        val intent = context.packageManager.getLaunchIntentForPackage(WATCHER_PACKAGE)
-            ?: Intent(Intent.ACTION_VIEW, WATCHER_PLAY_URL.toUri())
+        // The other app's launcher entry, resolved by the start itself: asking the package manager first was a call to
+        // the system on the main thread. Not there, the start fails and its store page opens instead.
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(WATCHER_PACKAGE)
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(intent)

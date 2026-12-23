@@ -87,7 +87,7 @@ class BackgroundDatabaseGateTest {
     @Test fun appFunctionsAnswerUnavailableWhileTheDatabaseIsClosed() {
         val execute = source("FutachaAppFunctionService.kt").substringAfter("override fun onExecuteFunction(")
         val gate = execute.indexOf("BackgroundDatabaseGate.isOpen(applicationContext)")
-        val queue = execute.indexOf("FutachaAiCommand(")
+        val queue = execute.indexOf("queueWhenShown(command")
         assertTrue("AppFunctions check the gate before queuing a command", gate in 0 until queue)
         assertTrue(execute.contains("status = APP_FUNCTION_DATABASE_UNAVAILABLE_STATUS"))
     }

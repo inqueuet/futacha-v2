@@ -53,6 +53,19 @@ class AimogeArchiveSearchTest {
         assertEquals(0, items[1].replyCount)
     }
 
+    /** The site cuts an excerpt anywhere, inside hidden text too: its words are never shown bare in the list. */
+    @Test fun hiddenTextOfAnExcerptIsCoveredWhereverTheExcerptIsCut() {
+        val open = "\uE000"; val close = "\uE001"; val hidden = "\uE101"; val dice = "\uE100"
+        val whole = "前 $open${hidden}ひみつ$close$hidden 後 $open${dice}dice1d6=3$close$dice $open${dice}4$open${hidden}かくし$close$hidden$close$dice"
+        assertEquals("前 （隠し文字） 後 dice1d6=3 4（隠し文字）", aimogeTextLeavingTheScreen(whole))
+        for (end in 0..whole.length) for (tail in listOf("", "…", "...")) {
+            val shown = aimogeTextLeavingTheScreen(whole.take(end) + tail)
+            assertTrue(shown.none { it in '\uE000'..'\uF8FF' }, "a mark is left at $end: $shown")
+            assertTrue("ひみ" !in shown && "ひ" !in shown && "か" !in shown, "hidden text is shown at $end: $shown")
+            assertTrue(shown.startsWith("前 ".take(end)), "the plain text before it goes at $end: $shown")
+        }
+    }
+
     @Test fun archiveBodyHitsSurviveTheTitleFilter() {
         val rows = parseAimogeArchiveSearch(body, "aimg")
         assertEquals(rows, com.valoser.futacha.shared.ui.toshiaki.filterCompatArchiveSearchItems(rows, "まとめ", "OR", rows.associate { it.threadId to setOf("まとめ") }))

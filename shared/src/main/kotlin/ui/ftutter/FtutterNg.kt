@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -97,7 +101,7 @@ private fun FtutterNgOriginalDialog(
         modifier = Modifier.testTag("ftutter-ng-dialog"),
         title = { Text(ftutterNgDialogTitle(type), color = colors.text) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.material3.TextField(
                     value = text,
                     onValueChange = { text = it },
@@ -142,7 +146,7 @@ private fun FtutterNgOriginalDialog(
             TextButton(enabled = !checking, onClick = {
                 val rule = FtutterNgRule(text, type.stored, isReg && type != FtutterNgType.ID, initial.isActive, board)
                 checking = true
-                scope.launch {
+                scope.launchAlwaysCleaning(cleanUp = { checking = false }) {
                     val problem = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
                         ftutterNgValidationError(rule, existing - initial)
                     } ?: ftutterNgCapacityError((existing - initial) + rule)
@@ -181,7 +185,7 @@ private fun FtutterNgLegacyDialog(
         modifier = Modifier.testTag("ftutter-ng-dialog"),
         title = { Text(title, color = colors.text) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it; error = null },
@@ -244,7 +248,7 @@ private fun FtutterNgLegacyDialog(
             TextButton(enabled = !checking, onClick = {
                 val rule = FtutterNgRule(text, type.stored, isReg && type != FtutterNgType.ID, isActive, board)
                 checking = true
-                scope.launch {
+                scope.launchAlwaysCleaning(cleanUp = { checking = false }) {
                     // 編集では、元のルール自身は重複に数えない。
                     val problem = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
                         ftutterNgValidationError(rule, existing - initial)
@@ -384,7 +388,7 @@ internal fun FtutterNgListScreen(
                     Text("${type.label}（${ofType.size}）", color = colors.headerText, fontSize = 14.sp, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
                     HorizontalDivider(color = colors.outline)
                 }
-                itemsIndexed(ofType, key = { _, it -> "r${it.index}" }) { _, (index, rule) ->
+                uniqueItemsIndexed(ofType, key = { _, it -> "r${it.index}" }) { _, (index, rule) ->
                     Row(
                         Modifier.fillMaxWidth().clickable { editing = index to rule }.padding(start = 16.dp).testTag("ftutter-ng-row"),
                         verticalAlignment = Alignment.CenterVertically

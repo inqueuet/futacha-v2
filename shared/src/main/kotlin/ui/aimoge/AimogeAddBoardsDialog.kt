@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.aimoge
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,14 +104,14 @@ fun AimogeAddBoardsDialog(
         text = {
             Box(Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 420.dp).testTag("aimoge-add-boards")) {
                 when {
-                    error != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    error != null -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(error.orEmpty(), color = MaterialTheme.colorScheme.onSurface)
                         TextButton(onClick = { attempt++ }) { Text("再読み込み") }
                     }
                     current == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     current.isEmpty() -> Text("追加できる板はありません", color = MaterialTheme.colorScheme.onSurface)
                     else -> LazyColumn {
-                        items(current, key = { it.url }) { board ->
+                        uniqueItems(current, key = { it.url }) { board ->
                             val on = board.url in checked
                             Row(
                                 Modifier.fillMaxWidth()

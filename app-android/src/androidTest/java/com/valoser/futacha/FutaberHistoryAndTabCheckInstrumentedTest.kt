@@ -1,7 +1,8 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -163,8 +164,8 @@ class FutaberHistoryAndTabCheckInstrumentedTest {
     @Test fun byDefaultNoneOfTheNewEntriesIsThereAndTheViewedThreadIsNotNoted() {
         host(emptyMap())
         val threadId = openFirstThread()
-        rule.waitForIdle()
-        assertEquals(0, runBlocking { store.archiveReportOutboxStats() }.pendingOrRetry)
+        rule.letTimePass(NOTE_MILLIS)
+        assertEquals(0, runBlocking { store.archiveReportOutboxStats() }.total)
         assertTrue(enqueued.isEmpty())
         tabOn(threadId)
         rule.onAllNodesWithTag("futaber-tab")[0].performTouchInput { longClick() }
@@ -176,6 +177,15 @@ class FutaberHistoryAndTabCheckInstrumentedTest {
         assertTrue(absent("futaber-history-band"))
         assertTrue(absent("futaber-history-archive"))
         assertTrue(absent("futaber-history-clear-all"))
+    }
+
+    /** The switch on: the same steps, and the same time, note the thread once and tell the host. */
+    @Test fun withTheSharedSwitchOnTheViewedThreadIsNotedOnce() {
+        host(mapOf(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY to "ON"))
+        openFirstThread()
+        rule.letTimePass(NOTE_MILLIS)
+        assertEquals(1, runBlocking { store.archiveReportOutboxStats() }.pendingOrRetry)
+        assertEquals(1, enqueued.size)
     }
 
     @Test fun theArchiveChipOpensTheSharedArchiveAndClearAllEmptiesTheHistoryButKeepsTheTabs() {
@@ -240,8 +250,7 @@ class FutaberHistoryAndTabCheckInstrumentedTest {
         rule.waitUntil(5_000) { preference(ARCHIVE_REPORT_ENABLED_PREFERENCE_KEY) == "OFF" }
         rule.onNodeWithTag("futaber-settings-done").performClick()
         openFirstThread()
-        Thread.sleep(2_000)
-        rule.waitForIdle()
+        rule.letTimePass(NOTE_MILLIS)
         assertEquals(0, runBlocking { store.archiveReportOutboxStats() }.total)
         assertTrue(enqueued.isEmpty())
     }
@@ -291,3 +300,6 @@ class FutaberHistoryAndTabCheckInstrumentedTest {
         rule.waitUntil(10_000) { notice().startsWith("巡回で") }
     }
 }
+
+/** How long after the thread is shown its note is looked for, with the switch on and off alike. */
+private const val NOTE_MILLIS = 2_000L

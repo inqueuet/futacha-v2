@@ -29,8 +29,8 @@ enum class ModeAvailability {
  * Release builds keep [previewModesEnabled] false so unfinished modes are neither listed nor restored.
  */
 object ExperienceProfileAvailability {
-    private var configured: Boolean? = null
-    private var configuredMobile: Boolean? = null
+    @Volatile private var configured: Boolean? = null
+    @Volatile private var configuredMobile: Boolean? = null
 
     /** True on Android and iOS, false on the desktop. Android sets it in the Application; iOS reports it itself. */
     var mobileModesEnabled: Boolean

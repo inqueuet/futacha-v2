@@ -1,7 +1,8 @@
 package com.valoser.futacha.shared.state.room.rowset
 
+import com.valoser.futacha.shared.util.PreferencesCommit
+import com.valoser.futacha.shared.util.commitEdits
 import android.content.Context
-import androidx.core.content.edit
 import com.valoser.futacha.shared.state.WatchAlertNotificationLedger
 import com.valoser.futacha.shared.state.WatchAlertNotificationLedgerEntry
 
@@ -28,10 +29,14 @@ class SharedPreferencesWatchAlertLedgerStore(context: Context) : WatchAlertLedge
 
     override fun legacyKeys(): Set<String> = prefs.getStringSet(LEGACY_KEYS_KEY, emptySet()).orEmpty()
 
+    /**
+     * Written to the disk before this returns, and a write the disk refused fails, as the table's does: `apply()` wrote
+     * later, and a process ended meanwhile lost what was notified, so the same alerts were posted again.
+     */
     override fun write(serialized: String) {
-        prefs.edit {
-            putString(ENTRIES_KEY, serialized)
-            remove(LEGACY_KEYS_KEY)
+        when (val written = prefs.commitEdits { putString(ENTRIES_KEY, serialized); remove(LEGACY_KEYS_KEY) }) {
+            PreferencesCommit.Written -> Unit
+            is PreferencesCommit.NotWritten -> throw java.io.IOException("the notified alerts could not be written", written.cause)
         }
     }
 

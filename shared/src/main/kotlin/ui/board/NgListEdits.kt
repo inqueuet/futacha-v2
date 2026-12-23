@@ -7,13 +7,14 @@ package com.valoser.futacha.shared.ui.board
  */
 internal class AtomicStringListPersister(
     private val replace: (List<String>) -> Unit,
-    private val atomicEdit: (((List<String>) -> List<String>) -> Unit)?
+    /** Applies the edit to the stored list and tells what it did (the answer comes after the write). */
+    private val atomicEdit: (((List<String>) -> List<String>, (com.valoser.futacha.shared.state.WordListEdit) -> Unit) -> Unit)?
 ) : (List<String>) -> Unit {
     override fun invoke(updated: List<String>) = replace(updated)
 
-    fun persistEdit(updated: List<String>, edit: (List<String>) -> List<String>) {
+    fun persistEdit(updated: List<String>, edit: (List<String>) -> List<String>, told: (com.valoser.futacha.shared.state.WordListEdit) -> Unit) {
         val apply = atomicEdit
-        if (apply != null) apply(edit) else replace(updated)
+        if (apply != null) apply(edit, told) else { replace(updated); told(com.valoser.futacha.shared.state.WordListEdit.SAVED) }
     }
 }
 
@@ -24,7 +25,10 @@ internal class AtomicStringListPersister(
  */
 internal fun ((List<String>) -> Unit).persistListEdit(
     updated: List<String>,
-    edit: (List<String>) -> List<String>
+    edit: (List<String>) -> List<String>,
+    /** Told what the write did, after it: a screen says 「追加しました」 only then. */
+    told: (com.valoser.futacha.shared.state.WordListEdit) -> Unit,
 ) {
-    if (this is AtomicStringListPersister) persistEdit(updated, edit) else invoke(updated)
+    if (this is AtomicStringListPersister) persistEdit(updated, edit, told)
+    else { invoke(updated); told(com.valoser.futacha.shared.state.WordListEdit.SAVED) }
 }

@@ -22,6 +22,13 @@ fun WatchSnapshot.asAllowedNow(titlesHiddenNow: Boolean): WatchSnapshot {
     return copy(watchList = list, threads = hidden)
 }
 
+/**
+ * Whether what is read in this thread is hidden from the watch (the phone's lock): opening it shows nothing read, so it
+ * marks nothing read on its own, only by an explicit action (before, choosing the row recorded it read before anything
+ * was shown, and the replies stayed read after the lock was taken off).
+ */
+val WatchThreadSummary.whatIsReadHidden: Boolean get() = withoutWhatIsRead() == this
+
 private fun WatchThreadSummary.withoutWhatIsRead(): WatchThreadSummary =
     if (title == WATCH_LOCKED_THREAD_TITLE && thumbnailUrl == null && previewPosts.isEmpty()) this
     else copy(title = WATCH_LOCKED_THREAD_TITLE, thumbnailUrl = null, previewPosts = emptyList())

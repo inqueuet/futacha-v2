@@ -147,6 +147,20 @@ class MediaFeatureSettingsTest {
         assertEquals(PromptPlacement.LABELS_AND_INLINE, MediaFeatureSettings.decode("{\"prompt_placement\":[\"labels_only\"]}").promptPlacement)
     }
 
+    /** Until the settings are read a feature is neither on nor off, and gives no permit; then each is told apart. */
+    @Test fun notReadIsNotOff(): Unit = runBlocking {
+        val gate = MediaFeatureGate()
+        for (feature in MediaFeature.entries) {
+            assertEquals(MediaFeatureSwitch.NOT_READ, gate.switchOf(feature))
+            assertNull(gate.permit(feature))
+        }
+        gate.update(MediaFeatureSettings.Disabled)
+        for (feature in MediaFeature.entries) assertEquals(MediaFeatureSwitch.OFF, gate.switchOf(feature))
+        gate.update(MediaFeatureSettings.Disabled.copy(imageEditorEnabled = true))
+        assertEquals(MediaFeatureSwitch.ON, gate.switchOf(MediaFeature.IMAGE_EDITOR))
+        assertEquals(MediaFeatureSwitch.OFF, gate.switchOf(MediaFeature.VIDEO_EDITOR))
+    }
+
     @Test fun offThenOnDoesNotReviveOldCopyOrEditPermits() {
         val gate = MediaFeatureGate()
         assertNull(gate.permit(MediaFeature.PROMPT))

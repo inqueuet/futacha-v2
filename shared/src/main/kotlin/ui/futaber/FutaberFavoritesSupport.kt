@@ -7,6 +7,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import com.valoser.futacha.shared.classic.futaber.FutaberTabKey
 import com.valoser.futacha.shared.classic.futaber.futaberHistoryRowsFor
+import com.valoser.futacha.shared.util.cutText
 
 internal const val FUTABER_MAX_FAVORITES = 60
 private const val FAVORITE_TITLE_LIMIT = 60
@@ -41,9 +42,10 @@ internal fun futaberFavoriteFor(
 ): FutaberFavorite = FutaberFavorite(
     boardId = board.id,
     threadId = ref.threadId,
-    title = futaberSafeTake(ref.title.ifBlank { "(無題)" }.singleLine(), FAVORITE_TITLE_LIMIT),
-    thumbnailUrl = futaberSafeTake(ref.thumbnailUrl.singleLine(), FAVORITE_URL_LIMIT),
-    boardName = futaberSafeTake(board.name.singleLine(), FAVORITE_BOARD_NAME_LIMIT),
+    title = (ref.title.ifBlank { "(無題)" }.singleLine()).cutText(FAVORITE_TITLE_LIMIT),
+    // A URL is never cut (a cut one points elsewhere): one past the limit is not kept, and the favorite shows no picture.
+    thumbnailUrl = ref.thumbnailUrl.singleLine().takeIf { it.length <= FAVORITE_URL_LIMIT }.orEmpty(),
+    boardName = board.name.singleLine().cutText(FAVORITE_BOARD_NAME_LIMIT),
     replyCount = ref.replyCount.coerceAtLeast(0),
     addedAtEpochMillis = nowEpochMillis
 )
@@ -55,17 +57,12 @@ private fun FutaberFavorite.encoded(): String = listOf(
     boardId, threadId, title, thumbnailUrl, boardName, replyCount.toString(), addedAtEpochMillis.toString()
 ).joinToString(FIELD_SEPARATOR.toString())
 
-/**
- * Newest first. When the text would not fit the stored limit, the oldest favourites are
- * dropped rather than failing to save the newest one.
- */
+/** Newest first, whole: a list past the count or the stored value's size is refused ([FutaberFavoritesFullException]). */
 internal fun encodeFutaberFavorites(favorites: List<FutaberFavorite>): String {
-    var kept = favorites.take(FUTABER_MAX_FAVORITES)
-    while (true) {
-        val text = Json.encodeToString(ListSerializer(String.serializer()), kept.map { it.encoded() })
-        if (text.length <= FAVORITE_STORED_LIMIT || kept.isEmpty()) return text
-        kept = kept.dropLast(1)
-    }
+    if (favorites.size > FUTABER_MAX_FAVORITES) throw FutaberFavoritesFullException()
+    val text = Json.encodeToString(ListSerializer(String.serializer()), favorites.map { it.encoded() })
+    if (text.length > FAVORITE_STORED_LIMIT) throw FutaberFavoritesFullException()
+    return text
 }
 
 /** A damaged or unknown stored value reads as no favourites rather than failing. */
@@ -105,24 +102,21 @@ internal fun futaberIsFavorite(favorites: List<FutaberFavorite>, key: FutaberTab
 /** Stars the thread at the top, or removes the star when it is already there. */
 internal fun futaberToggleFavorite(favorites: List<FutaberFavorite>, favorite: FutaberFavorite): List<FutaberFavorite> =
     if (futaberIsFavorite(favorites, favorite.key)) favorites.filterNot { it.key == favorite.key }
-    else (listOf(favorite) + favorites).take(FUTABER_MAX_FAVORITES)
+    else listOf(favorite) + favorites
 
 internal fun futaberRemoveFavorite(favorites: List<FutaberFavorite>, key: FutaberTabKey): List<FutaberFavorite> =
     favorites.filterNot { it.key == key }
 
 /**
  * A removed board takes its favourites with it; deleting a thread from the history does not. An empty board list is not
- * taken as every board removed (L113: an unread or undecodable list emptied every favourite); a board deleted in this
- * mode drops its favourites explicitly ([futaberFavoritesWithoutBoard]), the last one included.
+ * taken as every board removed (an unread or undecodable list emptied every favourite); the caller empties them when the
+ * stored list is known to be empty (AppStateStore.boardsExplicitlyEmpty).
  */
 internal fun futaberPruneFavorites(favorites: List<FutaberFavorite>, boards: List<BoardSummary>): List<FutaberFavorite> {
     if (boards.isEmpty()) return favorites
     val boardIds = boards.mapTo(HashSet()) { it.id }
     return favorites.filter { it.boardId in boardIds }
 }
-
-internal fun futaberFavoritesWithoutBoard(favorites: List<FutaberFavorite>, boardId: String): List<FutaberFavorite> =
-    favorites.filterNot { it.boardId == boardId }
 
 /** What one favourite row shows; the count follows the history when the thread was read since. */
 internal data class FutaberFavoriteView(

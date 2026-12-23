@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogPageContent
 import com.valoser.futacha.shared.model.PageParseWarning
@@ -45,23 +46,23 @@ internal object CatalogHtmlParserCore {
     // The value quoted or not, with spaces around `=` (HTML allows both): a link written so was skipped, and its thread
     // left the list without a warning.
     private val anchorRegex = Regex(
-        pattern = "<a(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])href\\p{IsWhite_Space}*=\\p{IsWhite_Space}*(?:['\"]([^'\"]+)['\"]|([^\\p{IsWhite_Space}'\">]+))[^>]{0,700}>",
+        pattern = "<a(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])href[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(?:['\"]([^'\"]+)['\"]|([^${REGEX_SPACE}'\">]+))[^>]{0,700}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val imageRegex = Regex(
-        pattern = "<img(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])src\\p{IsWhite_Space}*=\\p{IsWhite_Space}*(?:['\"]([^'\"]+)['\"]|([^\\p{IsWhite_Space}'\">]+))[^>]{0,700}>",
+        pattern = "<img(?![A-Za-z0-9_])[^>]{0,700}?(?<![A-Za-z0-9_])src[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(?:['\"]([^'\"]+)['\"]|([^${REGEX_SPACE}'\">]+))[^>]{0,700}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val widthAttrRegex = Regex(
-        pattern = "width\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
+        pattern = "width[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val heightAttrRegex = Regex(
-        pattern = "height\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?(\\p{Nd}+)['\"]?",
+        pattern = "height[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]?(\\p{Nd}+)['\"]?",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val catalogTableRegex = Regex(
-        "<table(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])id\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"]?cattable['\"]?",
+        "<table(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])id[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]?cattable['\"]?",
         RegexOption.IGNORE_CASE
     )
     private val threadIdRegex = Regex("(?:^|/)res/(\\p{Nd}+)\\.html?", RegexOption.IGNORE_CASE)

@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import kotlin.math.roundToInt
 
 /** レスのレイアウトの6つ（行の値の名前・ダイアログの名前・保存の鍵・既定）。 */
 internal data class FtutterPostLayoutRow(val rowLabel: String, val dialogLabel: String, val key: String, val default: Int)
@@ -81,7 +82,7 @@ internal fun FtutterPostLayoutSetting(preferences: Map<String, String>, save: (S
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(row.dialogLabel, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.width(64.dp))
                         Slider(
-                            value = values[i].toFloat(), onValueChange = { values[i] = it.toInt().coerceIn(0, FTUTTER_POST_LAYOUT_MAX) },
+                            value = values[i].toFloat(), onValueChange = { values[i] = it.roundToInt().coerceIn(0, FTUTTER_POST_LAYOUT_MAX) },
                             valueRange = 0f..FTUTTER_POST_LAYOUT_MAX.toFloat(), steps = FTUTTER_POST_LAYOUT_MAX - 1,
                             modifier = Modifier.weight(1f).testTag("ftutter-post-layout-${row.key.removePrefix(FtutterKeys.PREFIX)}")
                         )

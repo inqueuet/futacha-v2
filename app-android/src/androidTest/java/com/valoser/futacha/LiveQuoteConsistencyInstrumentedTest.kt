@@ -1,6 +1,7 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import org.junit.Assume.assumeTrue
+import org.junit.Assert.assertTrue
 import android.util.Log
 import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.model.CatalogMode
@@ -19,7 +20,7 @@ import org.junit.Test
 class LiveQuoteConsistencyInstrumentedTest {
     @Test fun liveBoardsReplyCountsAreReachableAndQuotesShowTheirSource() = runBlocking {
         val args = androidx.test.platform.app.InstrumentationRegistry.getArguments()
-        if (args.getString("liveQuoteAudit") == null) return@runBlocking
+        assumeTrue("Pass -e liveQuoteAudit 1 (reads the live boards)", args.getString("liveQuoteAudit") != null)
         val perBoard = args.getString("liveThreadsPerBoard")?.toInt() ?: 60
         val repo = createRemoteBoardRepository()
         var emptyTaps = 0; var emptyQuotes = 0; var countedPosts = 0; var posts = 0; var threads = 0
@@ -54,6 +55,8 @@ class LiveQuoteConsistencyInstrumentedTest {
         } finally { repo.close() }
         problems.forEach { Log.w("LIVE_QUOTE", it) }
         Log.i("LIVE_QUOTE", "SUMMARY threads=$threads posts=$posts postsWithCount=$countedPosts emptyCountTaps=$emptyTaps emptyQuotes=$emptyQuotes")
+        assertTrue("No thread was read, so nothing was checked", threads > 0)
+        assertTrue("No post with replies was read in $threads threads, so no count was checked", countedPosts > 0)
         assertEquals(problems.joinToString("\n"), 0, emptyTaps + emptyQuotes)
     }
 }

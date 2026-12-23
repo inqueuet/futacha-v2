@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -10,111 +11,86 @@ class FutaberMhtThumbnailUriCacheTest {
     private fun jpeg(seed: Int, size: Int = 64) =
         ByteArray(size) { ((it + seed) % 251).toByte() }.also { it[0] = 0xFF.toByte(); it[1] = 0xD8.toByte(); it[2] = 0xFF.toByte() }
 
-    private fun entry(
-        fileName: String = "may-27-1.mht",
-        savedAt: Long = 1_000L,
-        thumbnail: ByteArray? = jpeg(1)
-    ) = FutaberMhtEntry(
+    private fun entry(fileName: String = "may-27-1.mht", version: String = "1") = FutaberMhtEntry(
         fileName = fileName, relativePath = "futaber_mht/$fileName", sizeBytes = 10, title = "t", boardName = "b",
-        boardKey = null, boardUrl = null, threadId = "1", savedAtMillis = savedAt, postCount = 1,
-        withFullImages = false, thumbnail = thumbnail
+        boardKey = null, boardUrl = null, threadId = "1", savedAtMillis = 1L, postCount = 1,
+        withFullImages = false, version = version, headerRead = true
     )
 
-    private class Counter {
-        var calls = 0
-        val encode: (ByteArray) -> String = { bytes -> calls++; futaberMhtEncodeThumbnailUri(bytes) }
+    /** A file's own thumbnail, by its name and version; counts how often a file is read. */
+    private inner class Files(val size: Int = 64) {
+        var reads = 0
+        val load: suspend (FutaberMhtEntry) -> ByteArray? = { reads++; bytesOf(it) }
+        fun bytesOf(entry: FutaberMhtEntry) = jpeg((entry.fileName + entry.version).hashCode() and 0xff, size)
     }
 
     @Test
-    fun sameEntryGivesTheSameTextAndEncodesOnce() {
-        val counter = Counter()
-        val cache = FutaberMhtThumbnailUriCache(encode = counter.encode)
-        val first = cache.uriOf(entry())
-        val second = cache.uriOf(entry()) // a rebuilt entry with the same content
-        assertEquals(first, second)
-        assertEquals(1, counter.calls)
+    fun theSameFileIsReadAndEncodedOnce() = runBlocking {
+        val files = Files()
+        val cache = FutaberMhtThumbnailUriCache()
+        val first = cache.uriOf(entry(), files.load)
+        assertEquals(first, cache.uriOf(entry(), files.load)) // a rebuilt entry of the same file
+        assertEquals(1, files.reads)
+        assertEquals(futaberMhtEncodeThumbnailUri(files.bytesOf(entry())), first)
         assertTrue(first!!.startsWith("data:image/jpeg;base64,"))
     }
 
+    /** A file saved again, or deleted and another taken in under its name, never gets the earlier one's picture. */
     @Test
-    fun changedContentOrSavedTimeGivesAnotherText() {
-        val counter = Counter()
-        val cache = FutaberMhtThumbnailUriCache(encode = counter.encode)
-        val base = cache.uriOf(entry())
-        val otherThumb = cache.uriOf(entry(thumbnail = jpeg(2)))
-        val otherTime = cache.uriOf(entry(savedAt = 2_000L, thumbnail = jpeg(3)))
-        assertNotEquals(base, otherThumb)
-        assertNotEquals(base, otherTime)
-        assertEquals(3, counter.calls)
-        // Same bytes, but the file was saved again: it is looked up afresh, never answered from the old file's picture.
-        cache.uriOf(entry(savedAt = 3_000L))
-        assertEquals(4, counter.calls)
+    fun anotherFileOfTheSameNameGetsItsOwnPicture() = runBlocking {
+        val files = Files()
+        val cache = FutaberMhtThumbnailUriCache()
+        val one = cache.uriOf(entry(), files.load)
+        assertNotEquals(one, cache.uriOf(entry(version = "2"), files.load))
+        assertNotEquals(one, cache.uriOf(entry("other.mht"), files.load))
+        assertEquals(3, files.reads)
+    }
+
+    /** What is kept is bounded by its size, whatever the number of files; the least recently shown go first. */
+    @Test
+    fun dropsTheLeastRecentlyUsedBeyondItsSize() = runBlocking {
+        val files = Files(size = 3_000)
+        val one = futaberMhtEncodeThumbnailUri(jpeg(1, 3_000)).length
+        val cache = FutaberMhtThumbnailUriCache(maxChars = one * 10)
+        val entries = (0 until 10).map { entry("f$it.mht") }
+        entries.forEach { val _ = cache.uriOf(it, files.load) }
+        assertEquals(10, cache.sizeForTest())
+        val _ = cache.uriOf(entries[0], files.load) // used again, so the second one is now the oldest
+        assertEquals(10, files.reads)
+        val _ = cache.uriOf(entry("extra.mht"), files.load)
+        assertEquals(10, cache.sizeForTest())
+        assertTrue(cache.charsForTest() <= one * 10L)
+        val _ = cache.uriOf(entries[0], files.load) // kept
+        assertEquals(11, files.reads)
+        val _ = cache.uriOf(entries[1], files.load) // dropped: read again
+        assertEquals(12, files.reads)
     }
 
     @Test
-    fun dropsTheLeastRecentlyUsedBeyondTheLimit() {
-        val counter = Counter()
-        val cache = FutaberMhtThumbnailUriCache(capacity = FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE, encode = counter.encode)
-        val entries = (0 until FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE).map { entry("f$it.mht", thumbnail = jpeg(it)) }
-        entries.forEach { cache.uriOf(it) }
-        assertEquals(FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE, cache.sizeForTest())
-        assertEquals(FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE, counter.calls)
-
-        cache.uriOf(entries[0]) // used again, so the second one is now the oldest
-        assertEquals(FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE, counter.calls)
-        cache.uriOf(entry("extra.mht", thumbnail = jpeg(500))) // one over the limit
-        assertEquals(FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE, cache.sizeForTest())
-        assertEquals(FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE + 1, counter.calls)
-
-        cache.uriOf(entries[0]) // kept
-        assertEquals(FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE + 1, counter.calls)
-        cache.uriOf(entries[1]) // dropped: encoded again
-        assertEquals(FUTABER_MHT_THUMBNAIL_URI_CACHE_SIZE + 2, counter.calls)
-    }
-
-    @Test
-    fun entryWithoutThumbnailStaysNull() {
-        val counter = Counter()
-        val cache = FutaberMhtThumbnailUriCache(encode = counter.encode)
-        assertNull(cache.uriOf(entry(thumbnail = null)))
-        assertEquals(0, counter.calls)
+    fun aPictureLargerThanTheWholeCacheIsShownAndNotKept() = runBlocking {
+        val cache = FutaberMhtThumbnailUriCache(maxChars = 100)
+        val files = Files(size = 3_000)
+        assertEquals(futaberMhtEncodeThumbnailUri(files.bytesOf(entry())), cache.uriOf(entry(), files.load))
         assertEquals(0, cache.sizeForTest())
-        assertEquals("", kotlinx.coroutines.runBlocking { futaberMhtThumbnailUri(entry(thumbnail = null)) })
+        assertEquals(0L, cache.charsForTest())
     }
 
     @Test
-    fun publicFunctionMatchesTheDirectEncoding() = kotlinx.coroutines.runBlocking {
-        val e = entry("direct.mht", thumbnail = jpeg(9))
-        assertEquals(futaberMhtEncodeThumbnailUri(e.thumbnail!!), futaberMhtThumbnailUri(e))
-        assertEquals(futaberMhtThumbnailUri(e), futaberMhtThumbnailUri(e))
+    fun aFileWithoutAThumbnailStaysNull() = runBlocking {
+        val cache = FutaberMhtThumbnailUriCache()
+        assertNull(cache.uriOf(entry()) { null })
+        assertEquals(0, cache.sizeForTest())
+        assertNull(futaberMhtThumbnailUri(entry("none.mht")) { null })
     }
 
-    /**
-     * Two thumbnails of the same file, time and size whose 32-bit hashes are the same ([0, 31] and [1, 0] both hash to 992):
-     * each gets the address of its own bytes. Before, the second got the first one's picture.
-     */
+    /** The file is read and the address made on a background thread, never on the caller's (a row drawn on the main thread called it). */
     @Test
-    fun thumbnailsWithTheSameHashEachGetTheirOwnPicture() {
-        val first = byteArrayOf(0, 31)
-        val second = byteArrayOf(1, 0)
-        assertEquals(first.contentHashCode(), second.contentHashCode(), "the case needs the same hash")
-        val counter = Counter()
-        val cache = FutaberMhtThumbnailUriCache(encode = counter.encode)
-        assertEquals(futaberMhtEncodeThumbnailUri(first), cache.uriOf(entry(thumbnail = first)))
-        assertEquals(futaberMhtEncodeThumbnailUri(second), cache.uriOf(entry(thumbnail = second)))
-        assertEquals(futaberMhtEncodeThumbnailUri(first), cache.uriOf(entry(thumbnail = first)))
-        assertEquals(3, counter.calls)
-        assertEquals(futaberMhtEncodeThumbnailUri(first), cache.uriOf(entry(thumbnail = first.copyOf())), "equal bytes: a hit")
-        assertEquals(3, counter.calls)
-    }
-
-    /** The address is made on a background thread, never on the caller's (a row drawn on the main thread called it). */
-    @Test
-    fun theAddressIsMadeOffTheCallersThread() = kotlinx.coroutines.runBlocking {
+    fun theAddressIsMadeOffTheCallersThread() = runBlocking {
         val caller = Thread.currentThread()
-        val madeOn = java.util.concurrent.atomic.AtomicReference<Thread>()
-        val probe = FutaberMhtThumbnailUriCache(encode = { madeOn.set(Thread.currentThread()); "data:x" })
-        assertEquals("data:x", futaberMhtThumbnailUri(entry(), probe))
-        assertNotEquals(caller, madeOn.get())
+        val on = java.util.Collections.synchronizedList(ArrayList<Thread>())
+        val probe = FutaberMhtThumbnailUriCache(encode = { on += Thread.currentThread(); "data:x" })
+        assertEquals("data:x", futaberMhtThumbnailUri(entry(), probe) { on += Thread.currentThread(); jpeg(1) })
+        assertEquals(2, on.size)
+        assertTrue(caller !in on)
     }
 }

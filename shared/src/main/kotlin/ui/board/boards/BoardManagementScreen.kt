@@ -230,7 +230,7 @@ private fun BoardManagementScreenContent(
         var didConsume = true
         when (command.action) {
             FutachaAiAction.OpenHistoryDrawer -> {
-                drawerState.open()
+                com.valoser.futacha.shared.util.moveDrawerUnlessHeld { drawerState.open() }
             }
             FutachaAiAction.OpenGlobalSettings,
             FutachaAiAction.OpenFileManagerSettings -> {

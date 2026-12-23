@@ -35,7 +35,7 @@ class LocalFunctionReferenceFreshnessTest {
 
     @Test fun aReferenceKeepsTheFirstCompositionAndALambdaIsCurrent() {
         val value = mutableIntStateOf(1)
-        compose.setContent { Holder(value.intValue) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Holder(value.intValue) }}
         compose.runOnIdle { value.intValue = 2 }
         compose.waitForIdle()
         assertEquals(1 to 2, byReference!!() to byLambda!!())
@@ -54,7 +54,7 @@ class LocalFunctionReferenceFreshnessTest {
 
     @Test fun rememberCallbackIsOneLambdaThatCallsTheNewestFunction() {
         val value = mutableIntStateOf(1)
-        compose.setContent { Stable(value.intValue) }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { Stable(value.intValue) }}
         val first = suspendCallback
         compose.runOnIdle { value.intValue = 2 }
         compose.waitForIdle()

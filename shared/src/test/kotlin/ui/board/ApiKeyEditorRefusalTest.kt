@@ -39,7 +39,7 @@ class ApiKeyEditorRefusalTest {
     private val refusal = maskedInputRefusal(1024)
 
     private fun open(store: AiConnectionStore) {
-        compose.setContent { MaterialTheme { OpenAiApiManagementScreen(store) { } } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { MaterialTheme { OpenAiApiManagementScreen(store) { } } }}
         compose.waitForIdle()
     }
 

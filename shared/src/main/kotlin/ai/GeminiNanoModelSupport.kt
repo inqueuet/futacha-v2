@@ -218,7 +218,7 @@ private fun formatGeminiNanoDownloadProgress(downloadedBytes: Long?, downloadTot
     val downloaded = downloadedBytes ?: return null
     val total = downloadTotalBytes ?: return null
     if (total <= 0L) return null
-    val percent = ((downloaded.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+    val percent = com.valoser.futacha.shared.util.wholePercent(downloaded.toDouble() / total.toDouble())
     return "$percent%"
 }
 

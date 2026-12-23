@@ -11,7 +11,6 @@ import com.valoser.futacha.shared.network.isAmbiguousRequestUrl
 import com.valoser.futacha.shared.network.url.URLBuilder
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import coil3.ImageLoader
@@ -27,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -43,10 +43,16 @@ internal class AndroidRemoteVideoFrameFetcher(
     override suspend fun fetch(): FetchResult = remoteVideoFramePermits.withPermit {
         check(options.networkCachePolicy.readEnabled) { "Network access is disabled" }
         var owned: Bitmap? = null
+        val source = RemoteVideoRangeSource(url, client)
         try {
-            val requestJob = currentCoroutineContext()[Job]
-            val bitmap = withContext(Dispatchers.IO) {
-                readFirstFrame(url, options, requestJob, client).also { owned = it }
+            val bitmap = kotlinx.coroutines.coroutineScope {
+                // A cancel closes the source at once, which cancels the range in flight; the blocking read then ends.
+                val closeOnCancel = launch { try { kotlinx.coroutines.awaitCancellation() } finally { source.close() } }
+                try {
+                    withContext(Dispatchers.IO) { readFirstFrame(source, options).also { owned = it } }
+                } finally {
+                    closeOnCancel.cancel()
+                }
             } ?: error("No frame could be read from $url")
             currentCoroutineContext().ensureActive()
             ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.NETWORK).also { owned = null }
@@ -73,9 +79,8 @@ internal fun isRemoteVideoThumbnailUrl(raw: String): Boolean {
     return path.substringAfterLast('/').substringAfterLast('.', "") in REMOTE_VIDEO_EXTENSIONS
 }
 
-private fun readFirstFrame(url: String, options: Options, job: Job?, client: OkHttpClient): Bitmap? {
+private fun readFirstFrame(source: RemoteVideoRangeSource, options: Options): Bitmap? {
     val retriever = MediaMetadataRetriever()
-    val source = RemoteVideoRangeSource(url, job, client)
     var frame: Bitmap? = null
     try {
         retriever.setDataSource(source)
@@ -107,28 +112,31 @@ private fun readFirstFrame(url: String, options: Options, job: Job?, client: OkH
  * Random-access ranges rather than a native URL connection: every network read has a deadline and byte budget. Each
  * range is a GET through [client], the app's image OkHttpClient (2026-12-09: it was an HttpURLConnection before), so
  * the URL guard, cookies, identity and the image request policy apply to the first request and to every redirect hop.
+ *
+ * No lock is held across a read: the retriever reads from one thread, and [close] (which the fetch's cancel calls) cancels the
+ * range in flight at once. The reads held the source's monitor for up to 5 s each, so a close after a cancelled
+ * thumbnail waited for the network, and its place among the two allowed stayed taken.
  */
 internal class RemoteVideoRangeSource(
     private val url: String,
-    private val job: Job?,
     private val client: OkHttpClient,
     private val nowMillis: () -> Long = SystemClock::elapsedRealtime,
 ) : MediaDataSource() {
     private val deadline = nowMillis() + 20_000
     private var totalRead = 0L
-    private var length = -1L
-    private var closed = false
+    @Volatile private var length = -1L
+    @Volatile private var closed = false
     private var cachedAt = -1L
-    private var cached = ByteArray(0)
+    @Volatile private var cached = ByteArray(0)
+    private val activeCall = java.util.concurrent.atomic.AtomicReference<okhttp3.Call?>(null)
 
     private fun remainingMillis(): Int {
-        if (closed || job?.isActive == false) throw IOException("Video thumbnail cancelled")
+        if (closed) throw IOException("Video thumbnail cancelled")
         val left = deadline - nowMillis()
         if (left <= 0) throw IOException("Video thumbnail timed out")
         return minOf(left, 5_000).toInt()
     }
 
-    @Synchronized
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
         remainingMillis()
         if (position < 0 || offset < 0 || size < 0 || offset > buffer.size - size) throw IOException("Invalid video range")
@@ -155,6 +163,17 @@ internal class RemoteVideoRangeSource(
         val call = client.newCall(request)
         // The whole range (connect, redirect hops and body) ends within this read's share of the deadline.
         call.timeout().timeout(remainingMillis().toLong(), TimeUnit.MILLISECONDS)
+        activeCall.set(call)
+        // A close between the check above and the set: the call is cancelled here, as close would have.
+        if (closed) call.cancel()
+        try {
+            readRangeOf(call, position)
+        } finally {
+            activeCall.compareAndSet(call, null)
+        }
+    }
+
+    private fun readRangeOf(call: okhttp3.Call, position: Long) {
         call.execute().use { response ->
             val status = response.code
             if (status == 206) {
@@ -183,14 +202,17 @@ internal class RemoteVideoRangeSource(
         }
     }
 
-    @Synchronized
     override fun getSize(): Long {
         if (length < 0 && cachedAt < 0) readRange(0)
         return length
     }
 
-    @Synchronized
-    override fun close() { closed = true; cached = ByteArray(0) }
+    /** Takes no lock and waits for nothing: the range in flight is cancelled, and its reader ends with an IOException. */
+    override fun close() {
+        closed = true
+        activeCall.getAndSet(null)?.cancel()
+        cached = ByteArray(0)
+    }
 }
 
 private const val RANGE_BYTES = 262_144

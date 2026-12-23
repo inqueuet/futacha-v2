@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.parser.ThreadHtmlParserCore
@@ -40,7 +41,7 @@ fun parseCompatPosterIdentity(raw: String?): ClassicPosterIdentity? {
     }.takeIf { it.value.isNotBlank() }
 }
 
-private val classicHeaderIdentityPattern = Regex("(?:ID|IP):[^\\p{IsWhite_Space}<]+", RegexOption.IGNORE_CASE)
+private val classicHeaderIdentityPattern = Regex("(?:ID|IP):[^${REGEX_SPACE}<]+", RegexOption.IGNORE_CASE)
 
 /**
  * Returns every visible ID/IP token in source order.  New parser snapshots normally keep
@@ -143,7 +144,7 @@ fun classicPosterReplyCount(
 ): Int? = classicPosterIdentity(post)?.let(counts::get)?.takeIf { it > 1 }
 
 fun classicHeaderTapTarget(text: String): ClassicHeaderTapTarget? {
-    val url = Regex("https?://[^\\p{IsWhite_Space}<>]+", RegexOption.IGNORE_CASE).find(text)?.value
+    val url = Regex("https?://[^${REGEX_SPACE}<>]+", RegexOption.IGNORE_CASE).find(text)?.value
     if (url != null) return ClassicHeaderTapTarget.Url(url.trimEnd('.', ',', ')', ']', '」', '。'))
     classicInlineLinks(text).firstOrNull()?.let { return ClassicHeaderTapTarget.Url(it.url) }
     val email = Regex("[-+.0-9a-z]+@[-a-z0-9]+(?:\\.[-a-z0-9]+)*\\.[a-z]{2,6}", RegexOption.IGNORE_CASE)

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.text.REGEX_ANY
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 
 internal data class HelpSearchSection(
@@ -11,12 +13,12 @@ internal data class HelpSearchSection(
 /** Index the displayed document, including closed accordion sections, but not CSS or images. */
 internal fun helpSearchSections(html: String): List<HelpSearchSection> {
     val body = html.substringAfter("<body>", html).substringBefore("</body>")
-        .replace(Regex("<(script|style)(?![A-Za-z0-9_])[^>]*>[\\p{IsWhite_Space}\\P{IsWhite_Space}]*?</\\1>", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("<(script|style)(?![A-Za-z0-9_])[^>]*>${REGEX_ANY}*?</\\1>", RegexOption.IGNORE_CASE), "")
     var section = "ヘルプ"
     var subsection = ""
     var title = ""
     return buildList {
-        Regex("<(label|h[1-6]|p)(?![A-Za-z0-9_])([^>]*)>([\\p{IsWhite_Space}\\P{IsWhite_Space}]*?)</\\1>", RegexOption.IGNORE_CASE)
+        Regex("<(label|h[1-6]|p)(?![A-Za-z0-9_])([^>]*)>(${REGEX_ANY}*?)</\\1>", RegexOption.IGNORE_CASE)
             .findAll(body).forEach { block ->
                 val tag = block.groupValues[1].lowercase()
                 val attributes = block.groupValues[2]
@@ -30,7 +32,7 @@ internal fun helpSearchSections(html: String): List<HelpSearchSection> {
                     "midashi" in attributes -> { subsection = text; title = "" }
                     tag.startsWith("h") || "class=\"title\"" in attributes -> title = text
                     else -> {
-                        val links = Regex("<a(?![A-Za-z0-9_])[^>]*href=[\"']([^\"']+)[\"'][^>]*>([\\p{IsWhite_Space}\\P{IsWhite_Space}]*?)</a>", RegexOption.IGNORE_CASE)
+                        val links = Regex("<a(?![A-Za-z0-9_])[^>]*href=[\"']([^\"']+)[\"'][^>]*>(${REGEX_ANY}*?)</a>", RegexOption.IGNORE_CASE)
                             .findAll(content).mapNotNull { link ->
                                 val url = HtmlEntityDecoder.decode(link.groupValues[1])
                                 if (url.startsWith("https://") || url.startsWith("http://")) {
@@ -45,7 +47,7 @@ internal fun helpSearchSections(html: String): List<HelpSearchSection> {
 }
 
 private fun helpPlainText(html: String): String = HtmlEntityDecoder.decode(
-    html.replace(Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE), "\n")
+    html.replace(Regex("<br[${REGEX_SPACE}]*/?>", RegexOption.IGNORE_CASE), "\n")
         .replace(Regex("<[^>]*>"), "")
 ).replace(Regex("[ \\t\\r]+"), " ").trim()
 
@@ -61,7 +63,7 @@ internal fun searchHelp(sections: List<HelpSearchSection>, query: String): List<
 internal fun searchedHelpHtml(html: String, query: String): String {
     val word = query.trim()
     if (word.isEmpty()) return html
-    return Regex("(<label(?![A-Za-z0-9_])[^>]*>[\\p{IsWhite_Space}\\P{IsWhite_Space}]*?</label>)\\p{IsWhite_Space}*(<input(?![A-Za-z0-9_])[^>]*>)\\p{IsWhite_Space}*(<div(?![A-Za-z0-9_])[^>]*>[\\p{IsWhite_Space}\\P{IsWhite_Space}]*?</div>)")
+    return Regex("(<label(?![A-Za-z0-9_])[^>]*>${REGEX_ANY}*?</label>)[${REGEX_SPACE}]*(<input(?![A-Za-z0-9_])[^>]*>)[${REGEX_SPACE}]*(<div(?![A-Za-z0-9_])[^>]*>${REGEX_ANY}*?</div>)")
         .replace(html) { accordion ->
             if (searchHelp(helpSearchSections(accordion.value), word).isEmpty()) ""
             else highlightHelpHtml(accordion.groupValues[1], word) +

@@ -65,7 +65,11 @@ internal suspend fun buildThreadTreeComputedData(posts: List<Post>): ThreadTreeC
     )
 }
 
-internal suspend fun buildThreadTreeNodes(posts: List<Post>): List<ThreadTreeNode> {
+/** Main-safe: the whole tree is built on [AppDispatchers.parsing], whatever thread calls. */
+internal suspend fun buildThreadTreeNodes(posts: List<Post>): List<ThreadTreeNode> =
+    kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { buildThreadTreeNodesHere(posts) }
+
+private suspend fun buildThreadTreeNodesHere(posts: List<Post>): List<ThreadTreeNode> {
     if (posts.isEmpty()) return emptyList()
     coroutineContext.ensureActive()
     val orderIndex = HashMap<String, Int>(posts.size)

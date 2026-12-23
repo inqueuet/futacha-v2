@@ -198,7 +198,7 @@ class GlobalSettingsSupportTest {
         assertTrue(warning.isHistoryWarning)
         assertFalse(warning.isHistoryDiagnosticsWarning)
         assertEquals("履歴: 100件", warning.historyText)
-        assertEquals("自動保存: 0件 / 不明", warning.autoSavedText)
+        assertEquals("自動保存: 件数不明 / 不明", warning.autoSavedText)
         assertNull(warning.historyDiagnosticsText)
         assertTrue(warning.warningText?.contains("履歴データが大きい場合") == true)
     }
@@ -329,62 +329,60 @@ class GlobalSettingsSupportTest {
 
     @Test
     fun globalSettingsBindingsSupport_catalogMenuCallbacks_updateEntries() {
-        var localEntries: List<CatalogNavEntryConfig> = defaultCatalogNavEntries()
+        val edits = com.valoser.futacha.shared.ui.board.EditsOverStored(resolveCatalogMenuConfigState(defaultCatalogNavEntries()).allEntries)
         var persistedEntries = emptyList<CatalogNavEntryConfig>()
         val callbacks = buildGlobalSettingsCatalogMenuCallbacks(
             inputs = GlobalSettingsCatalogMenuInputs(
-                currentEntries = { localEntries },
-                setLocalEntries = { localEntries = it },
-                onCatalogNavEntriesChanged = { persistedEntries = it }
+                entries = edits,
+                write = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> persistedEntries = entries; written(true) }
             )
         )
 
         callbacks.moveEntry(CatalogNavEntryId.RefreshCatalog, -1)
-        assertEquals(localEntries, persistedEntries)
+        assertEquals(edits.shown, persistedEntries)
         assertEquals(
             listOf(
                 CatalogNavEntryId.CreateThread,
                 CatalogNavEntryId.RefreshCatalog,
                 CatalogNavEntryId.ScrollToTop
             ),
-            resolveCatalogMenuConfigState(localEntries).barEntries.take(3).map { it.id }
+            resolveCatalogMenuConfigState(edits.shown).barEntries.take(3).map { it.id }
         )
 
         callbacks.setPlacement(CatalogNavEntryId.PastThreadSearch, CatalogNavEntryPlacement.HIDDEN)
-        assertTrue(resolveCatalogMenuConfigState(localEntries).hiddenEntries.any { it.id == CatalogNavEntryId.PastThreadSearch })
+        assertTrue(resolveCatalogMenuConfigState(edits.shown).hiddenEntries.any { it.id == CatalogNavEntryId.PastThreadSearch })
 
         callbacks.resetEntries()
-        assertEquals(resolveCatalogMenuConfigState(defaultCatalogNavEntries()).allEntries, localEntries)
+        assertEquals(resolveCatalogMenuConfigState(defaultCatalogNavEntries()).allEntries, edits.shown)
     }
 
     @Test
     fun globalSettingsBindingsSupport_threadMenuCallbacks_updateEntries() {
-        var localEntries: List<ThreadMenuEntryConfig> = defaultThreadMenuEntries()
+        val edits = com.valoser.futacha.shared.ui.board.EditsOverStored(resolveThreadMenuConfigState(defaultThreadMenuEntries()).allEntries)
         var persistedEntries = emptyList<ThreadMenuEntryConfig>()
         val callbacks = buildGlobalSettingsThreadMenuCallbacks(
             inputs = GlobalSettingsThreadMenuInputs(
-                currentEntries = { localEntries },
-                setLocalEntries = { localEntries = it },
-                onThreadMenuEntriesChanged = { persistedEntries = it }
+                entries = edits,
+                write = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { entries, written -> persistedEntries = entries; written(true) }
             )
         )
 
         callbacks.moveWithinPlacement(ThreadMenuEntryId.Save, -1, ThreadMenuEntryPlacement.BAR)
-        assertEquals(localEntries, persistedEntries)
+        assertEquals(edits.shown, persistedEntries)
         assertEquals(
             listOf(
                 ThreadMenuEntryId.Refresh,
                 ThreadMenuEntryId.Save,
                 ThreadMenuEntryId.Gallery
             ),
-            resolveThreadMenuConfigState(localEntries).barEntries.drop(3).take(3).map { it.id }
+            resolveThreadMenuConfigState(edits.shown).barEntries.drop(3).take(3).map { it.id }
         )
 
         callbacks.setPlacement(ThreadMenuEntryId.Settings, ThreadMenuEntryPlacement.SHEET)
-        assertTrue(resolveThreadMenuConfigState(localEntries).barEntries.any { it.id == ThreadMenuEntryId.Settings })
+        assertTrue(resolveThreadMenuConfigState(edits.shown).barEntries.any { it.id == ThreadMenuEntryId.Settings })
 
         callbacks.resetEntries()
-        assertEquals(resolveThreadMenuConfigState(defaultThreadMenuEntries()).allEntries, localEntries)
+        assertEquals(resolveThreadMenuConfigState(defaultThreadMenuEntries()).allEntries, edits.shown)
     }
 
     @Test
@@ -690,16 +688,14 @@ class GlobalSettingsSupportTest {
         )
         val catalogMenuCallbacks = buildGlobalSettingsCatalogMenuCallbacks(
             inputs = GlobalSettingsCatalogMenuInputs(
-                currentEntries = { defaultCatalogNavEntries() },
-                setLocalEntries = {},
-                onCatalogNavEntriesChanged = {}
+                entries = com.valoser.futacha.shared.ui.board.EditsOverStored(defaultCatalogNavEntries()),
+                write = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { _, written -> written(true) }
             )
         )
         val threadMenuCallbacks = buildGlobalSettingsThreadMenuCallbacks(
             inputs = GlobalSettingsThreadMenuInputs(
-                currentEntries = { defaultThreadMenuEntries() },
-                setLocalEntries = {},
-                onThreadMenuEntriesChanged = {}
+                entries = com.valoser.futacha.shared.ui.board.EditsOverStored(defaultThreadMenuEntries()),
+                write = com.valoser.futacha.shared.ui.board.MenuEntriesWrite { _, written -> written(true) }
             )
         )
         val linkCallbacks = buildGlobalSettingsLinkCallbacks(

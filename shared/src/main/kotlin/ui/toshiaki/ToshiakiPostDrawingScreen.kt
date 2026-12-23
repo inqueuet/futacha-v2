@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -59,9 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
@@ -95,11 +94,22 @@ internal const val TOSHIAKI_DRAWING_SURROUNDING_COLOR_ARGB: Long = 0xFFFFFFEE
 internal const val TOSHIAKI_DRAWING_CANVAS_COLOR_ARGB: Long = 0xFFF0E0D6
 // The reference help's 手書き section, which the drawing screens of the modes other than としあき(仮) show (L70).
 internal const val TOSHIAKI_DRAWING_HELP_SECTION = "drawing"
+private const val TOSHIAKI_DRAWING_NOT_READ_MESSAGE =
+    "前に描いた手書きを読み込めませんでした。残してあるので、今回の手書きは途中の保存をしません。"
 private const val TOSHIAKI_DRAWING_SCREEN_TAG = "CompatPostDrawingScreen"
+
+/** What the form did with a saved drawing. */
+sealed interface ToshiakiDrawingSaved {
+    data object Attached : ToshiakiDrawingSaved
+
+    /** Refused, or not made ready: the drawing screen stays with the drawing and shows [message]. */
+    data class NotAttached(val message: String?) : ToshiakiDrawingSaved
+}
 
 @Composable
 fun ToshiakiPostDrawingScreen(
-    onSaved: suspend (ImageData) -> Unit,
+    /** Attaches the drawing and says whether it is attached now: the kept drawing goes only once it is. */
+    onSaved: suspend (ImageData) -> ToshiakiDrawingSaved,
     onBack: () -> Unit,
     forceLandscape: Boolean = true,
     /**
@@ -120,6 +130,10 @@ fun ToshiakiPostDrawingScreen(
     val strokes = remember { mutableStateListOf<ToshiakiDrawingStroke>() }
     val redoStrokes = remember { mutableStateListOf<ToshiakiDrawingStroke>() }
     val currentPoints = remember { mutableStateListOf<ToshiakiDrawingPoint>() }
+    // Which stroke is under the finger, and how many points it may still have.
+    var strokeNumber by remember { mutableIntStateOf(0) }
+    var pointsLeft by remember { mutableLongStateOf(0L) }
+    val activeStrokeCache = remember { ToshiakiActiveStrokeCache() }
     var currentStrokeWidth by remember { mutableFloatStateOf(0f) }
     // Finished strokes are drawn from a bitmap; only the active one is live (E-12).
     val strokeCache = remember { ToshiakiDrawingStrokeCache() }
@@ -162,13 +176,19 @@ fun ToshiakiPostDrawingScreen(
                 throw cancelled
             } catch (failure: Throwable) {
                 Logger.e(TOSHIAKI_DRAWING_SCREEN_TAG, "Failed to read the kept drawing", failure)
-                null
+                ToshiakiDrawingKept.NotRead
             }
-            if (kept == null) {
-                keeper?.settle(drawingSnapshot())
-                recoveryPending = false
-            } else {
-                recoveryOffer = kept
+            when (kept) {
+                ToshiakiDrawingKept.Nothing -> {
+                    keeper?.settle(drawingSnapshot())
+                    recoveryPending = false
+                }
+                ToshiakiDrawingKept.NotRead -> {
+                    keeper?.leaveAlone()
+                    error = TOSHIAKI_DRAWING_NOT_READ_MESSAGE
+                    recoveryPending = false
+                }
+                is ToshiakiDrawingRecovered -> recoveryOffer = kept
             }
         }
         // Kept a moment after each change, so an app ended by the system (which closes nothing) still has it.
@@ -178,13 +198,13 @@ fun ToshiakiPostDrawingScreen(
                 delay(TOSHIAKI_DRAWING_RECOVERY_DELAY_MILLIS)
                 // Handed to the queue without waiting for it: a change cancels only this delay, never a write. After
                 // a failed write the keeper forgets it, so the next change (or the screen going) writes again.
-                keeper.keepIfChanged(current, attempts = 1)
+                val _ = keeper.keepIfChanged(current)
             }
         }
         // And as the screen goes without being left on purpose (the mode closing it, the activity ending).
         DisposableEffect(keeper) {
             onDispose {
-                if (!recoveryPending) keeper?.keepIfChanged(drawingSnapshot(), attempts = 2)
+                if (!recoveryPending) { val _ = keeper?.keepIfChanged(drawingSnapshot()) }
             }
         }
     }
@@ -214,7 +234,7 @@ fun ToshiakiPostDrawingScreen(
                         enabled = !saving && strokes.isNotEmpty(),
                         onClick = {
                             val removed = strokes.lastOrNull() ?: return@IconButton
-                            strokes.removeAt(strokes.lastIndex)
+                            strokes.removeLastOrNull()
                             redoStrokes.add(removed)
                         }
                     ) { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "元に戻す", tint = Color.White) }
@@ -222,7 +242,7 @@ fun ToshiakiPostDrawingScreen(
                         enabled = !saving && redoStrokes.isNotEmpty(),
                         onClick = {
                             val restored = redoStrokes.lastOrNull() ?: return@IconButton
-                            redoStrokes.removeAt(redoStrokes.lastIndex)
+                            redoStrokes.removeLastOrNull()
                             strokes.add(restored)
                         }
                     ) { Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "やり直す", tint = Color.White) }
@@ -279,6 +299,8 @@ fun ToshiakiPostDrawingScreen(
                         detectCompatDrawingStrokes(
                             onStart = { position ->
                                 currentPoints.clear()
+                                strokeNumber++
+                                pointsLeft = toshiakiDrawingPointsLeft(strokes)
                                 currentStrokeWidth = toshiakiDrawingReferenceWidth(activeBrush.widthPx, canvasSize.width, canvasSize.height)
                                 currentPoints.add(toshiakiDrawingReferencePoint(
                                     ToshiakiDrawingPoint(position.x, position.y), canvasSize.width, canvasSize.height))
@@ -286,7 +308,9 @@ fun ToshiakiPostDrawingScreen(
                             onPoint = { position ->
                                 val point = toshiakiDrawingReferencePoint(
                                     ToshiakiDrawingPoint(position.x, position.y), canvasSize.width, canvasSize.height)
-                                if (currentPoints.lastOrNull() != point) currentPoints.add(point)
+                                // At the limit the stroke ends where it is, and it is said now (it was refused whole at its end).
+                                if (currentPoints.size >= pointsLeft) error = TOSHIAKI_DRAWING_FULL_MESSAGE
+                                else if (currentPoints.lastOrNull() != point) currentPoints.add(point)
                             },
                             onEnd = {
                                 if (currentPoints.isNotEmpty() && !toshiakiDrawingStrokeFits(strokes, currentPoints.size)) {
@@ -297,7 +321,7 @@ fun ToshiakiPostDrawingScreen(
                                     strokes.add(ToshiakiDrawingStroke(
                                         colorArgb = Color(activeBrush.colorArgb).toArgb(),
                                         widthPx = currentStrokeWidth,
-                                        points = currentPoints.toList()
+                                        points = ToshiakiStrokePoints.of(currentPoints)
                                     ))
                                     redoStrokes.clear()
                                 }
@@ -310,15 +334,10 @@ fun ToshiakiPostDrawingScreen(
                 val logicalSize = Size(TOSHIAKI_DRAWING_OUTPUT_WIDTH_PX.toFloat(), TOSHIAKI_DRAWING_OUTPUT_HEIGHT_PX.toFloat())
                 strokeCache.draw(this, strokes, logicalSize)
                 if (currentPoints.isNotEmpty()) {
-                    withTransform({ scale(size.width / logicalSize.width, size.height / logicalSize.height, Offset.Zero) }) {
-                        drawCompatDrawingStroke(
-                            ToshiakiDrawingStroke(
-                                Color(activeBrush.colorArgb).toArgb(),
-                                currentStrokeWidth,
-                                currentPoints
-                            )
-                        )
-                    }
+                    activeStrokeCache.draw(
+                        this, strokeNumber,
+                        ToshiakiDrawingStroke(Color(activeBrush.colorArgb).toArgb(), currentStrokeWidth, currentPoints), logicalSize
+                    )
                 }
             }
             if (saving) {
@@ -382,7 +401,7 @@ fun ToshiakiPostDrawingScreen(
                     val snapshot = strokes.toList()
                     // L69: exactly this drawing is on file while it is saved, in case the save is cut off with the screen.
                     val kept = drawingSnapshot()
-                    if (!recoveryPending) keeper?.keepIfChanged(kept, attempts = 2)
+                    if (!recoveryPending) { val _ = keeper?.keepIfChanged(kept) }
                     scope.launch {
                         // saving must be released even when rendering or the save callback throws.
                         try {
@@ -395,9 +414,11 @@ fun ToshiakiPostDrawingScreen(
                                 drawing.copy(fileName = classicDrawingFileName(kotlin.time.Clock.System.now().toEpochMilliseconds()), isHandwriting = true)
                             }.getOrThrow()
                             // Completion acknowledges attachment/draft persistence, not just a launched job.
-                            onSaved(drawing)
-                            // Saved: nothing to offer back. Still the drawing on the canvas, so only a change keeps again.
-                            if (!recoveryPending) keeper?.discard(kept)
+                            when (val saved = onSaved(drawing)) {
+                                // Nothing to offer back. Still the drawing on the canvas, so only a change keeps again.
+                                ToshiakiDrawingSaved.Attached -> if (!recoveryPending) keeper?.discard(kept)
+                                is ToshiakiDrawingSaved.NotAttached -> error = saved.message ?: "手書き画像を添付できませんでした"
+                            }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (failure: Throwable) {

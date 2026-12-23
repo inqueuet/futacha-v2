@@ -49,13 +49,13 @@ class MixMainThreadWorkTest {
         val decodedOn = ConcurrentLinkedQueue<Thread>()
         var shown: List<MixDefinition>? = null
         val main = Thread.currentThread()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 shown = rememberMixDefinitionsWhileShown(loaded, prefs) { raw ->
                     decodes.incrementAndGet(); decodedOn += Thread.currentThread(); mixDefinitionsOnRead(raw)
                 }
             }
-        }
+        }}
         compose.waitUntil(5_000) { shown != null }
         assertEquals(listOf("a"), shown!!.map { it.id })
         assertEquals(1, decodes.get())
@@ -95,9 +95,9 @@ class MixMainThreadWorkTest {
         val loaded = MutableStateFlow(false)
         val prefs = MutableStateFlow(mapOf(MIX_DEFINITIONS_KEY to mixJson("a")))
         var shown: List<MixDefinition>? = emptyList()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) { shown = rememberMixDefinitionsWhileShown(loaded, prefs) }
-        }
+        }}
         compose.waitForIdle()
         assertEquals(null, shown)
         loaded.value = true
@@ -117,12 +117,12 @@ class MixMainThreadWorkTest {
         var query by androidx.compose.runtime.mutableStateOf("")
         var found: List<MixEntry> = emptyList()
         val main = Thread.currentThread()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             found = rememberMixSearch(rows, query, MixModePolicy.FUTACHA, emptyMap()) {
                 normalized.incrementAndGet(); normalizedOn += Thread.currentThread()
                 normalizeMixSearchText(it, MixModePolicy.FUTACHA)
             }
-        }
+        }}
         compose.waitUntil(5_000) { normalized.get() == 800 }
         assertEquals(rows, found)
         // Typed one keystroke after another: the titles are not normalized again, and the latest query wins.

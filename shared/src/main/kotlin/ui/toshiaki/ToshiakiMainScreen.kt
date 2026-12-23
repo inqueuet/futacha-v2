@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.lazy.uniqueKeyedItems
 import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
@@ -399,7 +400,7 @@ import com.valoser.futacha.shared.audio.JAPANESE_TTS_UNAVAILABLE_MESSAGE
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandRisk
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.boardSelector
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.ai.threadIdParameter
@@ -480,8 +481,9 @@ internal fun ToshiakiMainScreen(
     onOpenSavedThreads: () -> Unit,
     onUpdateBoards: () -> Unit,
     onBoardSelected: (ClassicBoard) -> Unit,
-    onBoardUpsert: (ClassicBoard) -> Unit,
-    onBoardDelete: (ClassicBoard) -> Unit,
+    /** Stores the boards in this order; the second argument runs only once all of them are stored (a failure is told by the caller). */
+    onBoardsUpsert: (List<ClassicBoard>, () -> Unit) -> Unit,
+    onBoardsDelete: (List<ClassicBoard>, () -> Unit) -> Unit,
     onBoardsReordered: (List<ClassicBoard>) -> Unit,
     /** Boards pinned in the shared AppState; shown as a small pin beside the name. Empty without a state store. */
     pinnedBoardKeys: Set<String> = emptySet(),
@@ -636,8 +638,8 @@ internal fun ToshiakiMainScreen(
                     .navigationBarsPadding()
                     .testTag("compat-board-list")
             ) {
-                items(localBoards, key = { it.key }) { board ->
-                    ReorderableItem(boardReorderState, key = board.key, enabled = reorderMode) { isDragging ->
+                uniqueKeyedItems(localBoards, key = { it.key }) { _, rowKey, board ->
+                    ReorderableItem(boardReorderState, key = rowKey, enabled = reorderMode) { isDragging ->
                     Column {
                     Row(
                         modifier = Modifier
@@ -742,15 +744,13 @@ internal fun ToshiakiMainScreen(
             existingBoards = localBoards,
             onDismiss = { addDialog = false },
             onConfirmBoards = { selected ->
-                selected.forEachIndexed { index, board ->
-                    onBoardUpsert(ClassicBoard(compatBoardKey(board.url), board.name, board.url, board.url, localBoards.size + index))
-                }
-                boardOperationNotice = "${selected.size}件の板を追加しました\n"
+                onBoardsUpsert(selected.mapIndexed { index, board ->
+                    ClassicBoard(compatBoardKey(board.url), board.name, board.url, board.url, localBoards.size + index)
+                }) { boardOperationNotice = "${selected.size}件の板を追加しました\n" }
                 addDialog = false
             },
             onConfirm = { name, canonical, original ->
-                boardOperationNotice = "${name}を追加しました\n"
-                onBoardUpsert(
+                onBoardsUpsert(listOf(
                     ClassicBoard(
                         key = compatBoardKey(canonical),
                         name = name,
@@ -758,7 +758,7 @@ internal fun ToshiakiMainScreen(
                         originalUrl = original,
                         sortOrder = localBoards.size
                     )
-                )
+                )) { boardOperationNotice = "${name}を追加しました\n" }
                 addDialog = false
             }
         )
@@ -772,7 +772,7 @@ internal fun ToshiakiMainScreen(
             existingBoards = localBoards,
             onDismiss = { editingBoard = null },
             onConfirm = { name, _, _ ->
-                onBoardUpsert(board.copy(name = name))
+                onBoardsUpsert(listOf(board.copy(name = name))) {}
                 editingBoard = null
             }
         )
@@ -804,8 +804,7 @@ internal fun ToshiakiMainScreen(
             text = { Text("${targets.size}件の板を削除します。本当によろしいですか？\n" + targets.joinToString("、") { it.name }) },
             confirmButton = {
                 TextButton(onClick = {
-                    boardOperationNotice = "${targets.size}件の板を削除しました\n"
-                    targets.forEach(onBoardDelete)
+                    onBoardsDelete(targets) { boardOperationNotice = "${targets.size}件の板を削除しました\n" }
                     selectedForDelete = emptySet()
                     deletingSelected = false
                 }, modifier = Modifier.testTag("compat-board-delete-selected-confirm")) { Text("削除する", color = Color.Red) }
@@ -820,8 +819,7 @@ internal fun ToshiakiMainScreen(
             text = { Text("本当によろしいですか？") },
             confirmButton = {
                 TextButton(onClick = {
-                    boardOperationNotice = "${board.name}を削除しました\n"
-                    onBoardDelete(board)
+                    onBoardsDelete(listOf(board)) { boardOperationNotice = "${board.name}を削除しました\n" }
                     deletingBoard = null
                 }) {
                     Text("削除する", color = Color.Red)
@@ -857,7 +855,8 @@ private fun ToshiakiMainOverflowPopup(
             tonalElevation = 0.dp,
             shadowElevation = 8.dp
         ) {
-            Column {
+            // On a low window (landscape, a split screen) the last entries are reached by scrolling.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
             com.valoser.futacha.shared.ui.media.DeviceImageEditorMenuItem(onDismiss)
             com.valoser.futacha.shared.ui.media.DeviceVideoEditorMenuItem(onDismiss)
             // board_menu.xml in reference app labels the update action simply
@@ -895,7 +894,7 @@ private fun ToshiakiModeDialog(
         onDismissRequest = onDismiss,
         title = { Text("モードの切り替え") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 ExperienceProfile.selectableEntries.forEach { profile ->
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable { selected = profile }.padding(vertical = 12.dp),

@@ -23,7 +23,7 @@ class LocalMediaSaveRegressionTest {
             sources.forEach { source ->
                 fs.writeBytes(localMediaSavePath(source), payload).getOrThrow()
                 val target = SaveLocation.TreeUri("content://selected/tree/destination")
-                val saved = SingleMediaSaveService(client.http, fs).saveMedia(source, "b", "1", target).getOrThrow()
+                val saved = SingleMediaSaveService(client.http, fs).saveMedia(source, "b", "1", target, whenWritten = {}).getOrThrow()
                 assertContentEquals(payload, fs.readBytes(target, saved.relativePath).getOrThrow())
                 assertContentEquals(payload, fs.readBytes(localMediaSavePath(source)).getOrThrow())
                 assertEquals(payload.size.toLong(), saved.byteSize)
@@ -52,7 +52,7 @@ class LocalMediaSaveRegressionTest {
                 }
         }
         offlineClient().use { client ->
-            val saved = SingleMediaSaveService(client.http, fs).saveMedia("/cache/a.jpg", "b", "1", baseDirectory = "manual").getOrThrow()
+            val saved = SingleMediaSaveService(client.http, fs).saveMedia("/cache/a.jpg", "b", "1", baseDirectory = "manual", whenWritten = {}).getOrThrow()
             assertEquals(200_000, backing.readBytes("manual/${saved.relativePath}").getOrThrow().size)
             assertTrue(reads > 2)
         }
@@ -67,7 +67,7 @@ class LocalMediaSaveRegressionTest {
         offlineClient().use { client ->
             val result = SingleMediaSaveService(client.http, fs).saveMedia(source, "b", "1",
                 baseDirectory = "/virtual/manual", storageDirectoryOverride = "", useTypeSubdirectory = false,
-                outputFileNameOverride = "a.jpg")
+                outputFileNameOverride = "a.jpg", whenWritten = {})
             assertTrue(result.isFailure)
             assertContentEquals(bytes, fs.readBytes(source).getOrThrow())
         }
@@ -81,7 +81,7 @@ class LocalMediaSaveRegressionTest {
             override suspend fun getFileSize(path: String) = 100L
         }
         offlineClient().use { client ->
-            val result = SingleMediaSaveService(client.http, fs).saveMedia("/cache/truncated.jpg", "b", "1", baseDirectory = "manual")
+            val result = SingleMediaSaveService(client.http, fs).saveMedia("/cache/truncated.jpg", "b", "1", baseDirectory = "manual", whenWritten = {})
             assertTrue(result.isFailure)
             assertTrue(backing.listFiles("manual/${buildThreadStorageId("b", "1")}/preview_media/images").isEmpty())
         }
@@ -94,7 +94,7 @@ class LocalMediaSaveRegressionTest {
         fs.writeBytes("/cache/b.webm", "WEBM".encodeToByteArray()).getOrThrow()
         offlineClient().use { client ->
             val saved = ImageZipSaveService(client.http, fs).save(
-                listOf("/cache/a.jpg", "file:///cache/b.webm", "/cache/missing.png"), "b", "1", baseDirectory = "manual"
+                listOf("/cache/a.jpg", "file:///cache/b.webm", "/cache/missing.png"), "b", "1", baseDirectory = "manual", whenWritten = {}
             ).getOrThrow()
             assertEquals(2, saved.savedItems)
             assertEquals(listOf("/cache/missing.png"), saved.failedUrls)
@@ -112,7 +112,7 @@ class LocalMediaSaveRegressionTest {
         offlineClient().use { client ->
             assertFailsWith<CancellationException> {
                 ImageZipSaveService(client.http, fs).save(listOf("/cache/a.jpg"), "b", "1", baseDirectory = "manual",
-                    onProgress = { _, _, _, bytes, _ -> if (bytes > 0) throw CancellationException("cancel") })
+                    onProgress = { _, _, _, bytes, _ -> if (bytes > 0) throw CancellationException("cancel") }, whenWritten = {})
             }
             assertFalse(fs.exists("manual/b_1_media.zip"))
             assertTrue(fs.exists("/cache/a.jpg"))

@@ -187,6 +187,8 @@ class CopiesQueueTest {
             assertNull(withTimeoutOrNull(300) { closing.await() }, "the store stays open while the copy runs")
             release.countDown()
             withTimeout(10_000) { closing.await() }
+            // The rows are copied: the store may close, and the copy is checked and named with nothing held.
+            withTimeout(10_000) { backup.join() }
             assertTrue(backup.isCancelled, "the cancel went on to the caller")
             assertTrue(written().any { it.name.endsWith(".db") }, "the backup ended whole: ${written()}")
         } finally {

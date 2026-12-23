@@ -112,14 +112,14 @@ class FutabaClientConfigPinTest {
     // 10-1 (decision 4): an ambiguous redirect hop is refused, not followed; only the first request is sent.
     @Test fun ambiguousRedirectHopIsRefused() {
         val c = client { r -> if (r.method == "POST") redirect(302, "https://user@evil.example/x") else respond("ok") }
-        assertFailsWith<AmbiguousRequestUrlException> { post(c, "https://may.2chan.net/b/futaba.php") }
+        assertFailsWith<RefusedRedirectException> { post(c, "https://may.2chan.net/b/futaba.php") }
         assertEquals(1, seen.size)
         c.close()
     }
 
     @Test fun ambiguousGetRedirectHopIsRefusedWithoutRetry() {
         val c = client { redirect(302, "https://evil.com%40may.2chan.net/b/res/1.htm") }
-        assertFailsWith<AmbiguousRequestUrlException> { c.get("https://may.2chan.net/b/res/1.htm") }
+        assertFailsWith<RefusedRedirectException> { c.get("https://may.2chan.net/b/res/1.htm") }
         assertEquals(1, seen.size)
         c.close()
     }

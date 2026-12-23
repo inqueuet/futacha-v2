@@ -46,22 +46,9 @@ internal fun buildThreadPostLazyListKey(index: Int, post: Post): String {
     return buildThreadPostStableLazyListKey("thread-post", post)
 }
 
-internal fun buildThreadPostLazyListKeys(posts: List<Post>, prefix: String = "thread-post"): List<String> {
-    val countsById = posts
-        .groupingBy { it.id }
-        .eachCount()
-    val ordinalsById = mutableMapOf<String, Int>()
-    return posts.map { post ->
-        val id = post.id
-        if ((countsById[id] ?: 0) <= 1) {
-            "$prefix-$id"
-        } else {
-            val ordinal = ordinalsById[id] ?: 0
-            ordinalsById[id] = ordinal + 1
-            "$prefix-$id-$ordinal"
-        }
-    }
-}
+internal fun buildThreadPostLazyListKeys(posts: List<Post>, prefix: String = "thread-post"): List<String> =
+    // The shared part: a repeat's key was the id with "-n", which another post's id could already be.
+    com.valoser.futacha.shared.util.uniqueLazyTextKeys(posts) { "$prefix-${it.id}" }
 
 private fun buildThreadPostStableLazyListKey(prefix: String, post: Post): String {
     return "$prefix-${post.id}"

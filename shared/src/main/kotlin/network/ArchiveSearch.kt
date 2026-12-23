@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
@@ -72,12 +73,12 @@ private const val ARCHIVE_RESULT_URL_MAX_CHARS = 8 * 1024
 private const val ARCHIVE_RESULT_ID_MAX_CHARS = 256
 private const val ARCHIVE_RESULT_TITLE_MAX_CHARS = 512
 private const val ARCHIVE_RESULT_STATUS_MAX_CHARS = 64
-private val ARCHIVE_THREAD_RES_ID_REGEX = Regex("""/res/(\p{Nd}+)\.html?""")
-private val ARCHIVE_THREAD_ID_REGEX = Regex("""\p{Nd}{1,20}""")
+private val ARCHIVE_THREAD_RES_ID_REGEX = Regex("""/res/([0-9]+)\.html?""")
+private val ARCHIVE_THREAD_ID_REGEX = Regex("""[0-9]{1,20}""")
 private val ARCHIVE_SERVER_REGEX = Regex("""[A-Za-z0-9-]{1,63}""")
 private val ARCHIVE_BOARD_REGEX = Regex("""[A-Za-z0-9_-]{1,80}""")
 private val ARCHIVE_THUMB_IMG_REGEX = Regex(
-    """<img(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src\p{IsWhite_Space}*=\p{IsWhite_Space}*['"]([^'"]*/thumb/[^'"]+)['"][^>]{0,700}>""",
+    """<img(?![A-Za-z0-9_])[^>]{0,700}(?<![A-Za-z0-9_])src[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['"]([^'"]*/thumb/[^'"]+)['"][^>]{0,700}>""",
     RegexOption.IGNORE_CASE
 )
 
@@ -198,6 +199,13 @@ fun buildInqueuetArchiveThreadUrl(
     return buildInqueuetArchiveUrl(sourceThreadUrl)
 }
 
+/** The thread number the person typed, in ASCII digits; null when the words are not one. */
+private fun asciiThreadNumberOf(words: String): String? {
+    if (words.length > 20 || words.any { Character.digit(it, 10) < 0 }) return null
+    return words.map { '0' + Character.digit(it, 10) }.joinToString("").takeIf(ARCHIVE_THREAD_ID_REGEX::matches)
+}
+
+/** The thread a typed number may be, not looked at yet: it can as well be a title of digits (「2024」). */
 fun buildDirectArchiveSearchItems(
     query: String,
     scope: ArchiveSearchScope?,
@@ -205,18 +213,19 @@ fun buildDirectArchiveSearchItems(
 ): List<ArchiveSearchItem> {
     val normalized = query.trim()
     if (normalized.isBlank()) return emptyList()
-    if (!ARCHIVE_THREAD_ID_REGEX.matches(normalized)) return emptyList()
+    // Typed with a Japanese keyboard (１２３) it is the same number; an address holds the ASCII digits.
+    val number = asciiThreadNumberOf(normalized) ?: return emptyList()
     val board = scope?.board ?: return emptyList()
     val base = archiveBaseUrl?.trim()?.trimEnd('/')
         ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
        ?: ("https://" + scope.server + ".inqueuet.com")
-    val scopedThreadUrl = "$base/$board/res/$normalized.htm"
+    val scopedThreadUrl = "$base/$board/res/$number.htm"
     return listOf(
         ArchiveSearchItem(
-            threadId = normalized,
+            threadId = number,
             server = scope.server,
             board = scope.board,
-            title = "No.$normalized",
+            title = "No.$number",
             htmlUrl = scopedThreadUrl
         )
     )
@@ -226,8 +235,10 @@ fun buildDirectArchiveSearchItems(
  * Past-log search: inqueuet first. When it has no hit (it keeps only threads with 100 replies or more) or
  * fails, ふたポ and ふたばフォレスト are asked for the same words, and their threads are returned the same
  * way (no mark says which site found them). A failure of inqueuet is only reported when the
- * other sites have nothing either. A thread-number search and a search against a custom [archiveBaseUrl]
- * stay with inqueuet alone.
+ * other sites have nothing either. Words that are a number are looked up as a thread's number first; when inqueuet
+ * has no such thread they are searched as words like any other (a title can be 「2024」), and the other places are asked
+ * as the screen says: a number probe alone was told as "none found" for every place. A search against a custom
+ * [archiveBaseUrl] stays with inqueuet alone.
  */
 /** Which places a past-log search asks: the usual order (the others only when inqueuet has nothing) or all of them. */
 enum class ArchiveSources { Usual, All }
@@ -319,7 +330,7 @@ internal suspend fun searchInqueuetArchiveThreads(
         require(normalized.length <= com.valoser.futacha.shared.network.aimoge.AIMOGE_SEARCH_QUERY_MAX_CHARS) { "q exceeds ${com.valoser.futacha.shared.network.aimoge.AIMOGE_SEARCH_QUERY_MAX_CHARS} characters" }
         return aimogeArchiveSearcher(slug, normalized, limit, onSourceFailure)
     }
-    if (archiveBaseUrl != null || buildDirectArchiveSearchItems(normalized, scope, archiveBaseUrl).isNotEmpty()) {
+    if (archiveBaseUrl != null) {
         return searchInqueuetArchiveThreadsOnly(httpClient, archiveSearchJson, normalized, scope, limit, archiveBaseUrl)
     }
     var failure: Throwable? = null
@@ -356,9 +367,8 @@ private suspend fun searchInqueuetArchiveThreadsOnly(
     archiveBaseUrl: String?
 ): List<ArchiveSearchItem> {
     val directItems = buildDirectArchiveSearchItems(normalized, scope, archiveBaseUrl)
-    if (directItems.isNotEmpty()) {
-        return enrichAvailableArchiveSearchItems(httpClient, directItems)
-    }
+    val threadOfThatNumber = enrichAvailableArchiveSearchItems(httpClient, directItems)
+    if (threadOfThatNumber.isNotEmpty()) return threadOfThatNumber
 
     val safeLimit = limit.coerceIn(1, MAX_ARCHIVE_SEARCH_LIMIT)
     val hostServer = scope?.server

@@ -1,6 +1,7 @@
 package com.valoser.futacha.wear.sync
 
 import com.valoser.futacha.shared.watch.WatchSnapshot
+import com.valoser.futacha.shared.watch.watchBoardNameOf
 import com.valoser.futacha.shared.watch.keepCountsOfAbsentThreads
 import com.valoser.futacha.shared.watch.watchUnreadTotal
 import com.valoser.futacha.shared.watch.WatchThreadSummary
@@ -15,7 +16,25 @@ import kotlinx.serialization.Serializable
 @Serializable
 internal data class WatchNewReplyBaseline(val replyCount: Int, val lastVisitedEpochMillis: Long)
 
-internal fun watchNewReplyKey(boardUrl: String, threadId: String) = "$boardUrl\n$threadId"
+/**
+ * One thread, one key: its board in one spelling, as the phone compares it (WatchThreadKey). The phone names a thread by
+ * its board's address while the board is listed and by the row's own otherwise, so a key of the raw address lost the
+ * count kept when the board was added, removed or edited, and unread replies became read.
+ */
+internal fun watchNewReplyKey(boardUrl: String, threadId: String) = "${watchBoardNameOf(boardUrl)}\n$threadId"
+
+/** Kept counts under keys of an earlier version (the raw address); of two that name one thread the most read stands. */
+internal fun withWatchNewReplyKeys(stored: Map<String, WatchNewReplyBaseline>): Map<String, WatchNewReplyBaseline> {
+    val result = LinkedHashMap<String, WatchNewReplyBaseline>()
+    stored.forEach { (key, kept) ->
+        val one = watchNewReplyKey(key.substringBeforeLast('\n'), key.substringAfterLast('\n', ""))
+        val other = result[one]
+        result[one] = if (other == null) kept else WatchNewReplyBaseline(
+            maxOf(kept.replyCount, other.replyCount), maxOf(kept.lastVisitedEpochMillis, other.lastVisitedEpochMillis)
+        )
+    }
+    return result
+}
 
 internal fun WatchThreadSummary.newReplyKey() = watchNewReplyKey(boardUrl, threadId)
 
@@ -31,14 +50,8 @@ internal fun applyWatchNewReplyBaselines(
     val next = mutableMapOf<String, WatchNewReplyBaseline>()
     val threads = snapshot.threads.map { thread ->
         val key = thread.newReplyKey()
-        val phoneBase = (thread.replyCount - thread.newReplyCount).coerceAtLeast(0)
         val previous = baselines[key]
-        val base = when {
-            previous == null -> phoneBase
-            thread.lastVisitedEpochMillis > previous.lastVisitedEpochMillis -> phoneBase
-            thread.replyCount < previous.replyCount -> phoneBase
-            else -> previous.replyCount
-        }
+        val base = watchReadBase(thread, previous)
         next[key] = WatchNewReplyBaseline(base, maxOf(thread.lastVisitedEpochMillis, previous?.lastVisitedEpochMillis ?: 0L))
         thread.copy(newReplyCount = (thread.replyCount - base).coerceAtLeast(0))
     }
@@ -47,6 +60,30 @@ internal fun applyWatchNewReplyBaselines(
         // A thread this snapshot left out keeps its baseline, so its replies are still new when it comes back.
         keepCountsOfAbsentThreads(baselines, next)
     )
+}
+
+/**
+ * How many of [thread]'s replies count as read on the watch, given what the watch kept before ([previous]: what it read
+ * or caught up at). The one place this is decided.
+ *
+ * - First seen: the phone's count, as before.
+ * - A phone that tells what it read ([WatchThreadSummary.phoneReadCount]): the larger of the two read counts, held at the
+ *   replies there are. A reply the watch only received is not read (the phone's previous count is the larger of the
+ *   watch's acknowledgement and its own read count, and taking it cleared unread replies); the phone's read count lower
+ *   than the watch's never makes replies read on the watch new again; and the phone's read counts without its visit time
+ *   moving on (a clock set back). A count gone down (replies removed) leaves what is left read.
+ * - An older phone (no read count): as before, the phone's count when its visit time moved on or the count went down.
+ */
+internal fun watchReadBase(thread: WatchThreadSummary, previous: WatchNewReplyBaseline?): Int {
+    val phoneBase = (thread.replyCount - thread.newReplyCount).coerceAtLeast(0)
+    val readOnPhone = thread.phoneReadCount
+    return when {
+        previous == null -> phoneBase
+        readOnPhone != null -> maxOf(previous.replyCount, readOnPhone).coerceIn(0, thread.replyCount.coerceAtLeast(0))
+        thread.lastVisitedEpochMillis > previous.lastVisitedEpochMillis -> phoneBase
+        thread.replyCount < previous.replyCount -> phoneBase
+        else -> previous.replyCount
+    }
 }
 
 /**

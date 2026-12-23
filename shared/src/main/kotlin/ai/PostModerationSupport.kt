@@ -1,9 +1,11 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.cutTextEnd
 import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.classic.WithheldPosts
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
@@ -15,9 +17,9 @@ private const val POST_MODERATION_MAX_BODY_CHARS = 800
 private const val POST_MODERATION_MAX_REASON_CHARS = 80
 private const val POST_MODERATION_MAX_SOURCE_CHARS = 3_000
 private const val TARGET_MARKER = "判定対象（投稿番号\t本人の本文）:"
-private val moderationWhitespaceRegex = Regex("\\p{IsWhite_Space}+")
-private val moderationUrlRegex = Regex("""https?://\P{IsWhite_Space}+|www\.\P{IsWhite_Space}+""", RegexOption.IGNORE_CASE)
-private val moderationResponseRegex = Regex("""^(\p{Nd}+)\p{IsWhite_Space}+(HIDE|KEEP|UNCERTAIN)(?:\p{IsWhite_Space}+(.+))?$""", RegexOption.IGNORE_CASE)
+private val moderationWhitespaceRegex = Regex("[${REGEX_SPACE}]+")
+private val moderationUrlRegex = Regex("""https?://[^${REGEX_SPACE}]+|www\.[^${REGEX_SPACE}]+""", RegexOption.IGNORE_CASE)
+private val moderationResponseRegex = Regex("""^(\p{Nd}+)[${REGEX_SPACE}]+(HIDE|KEEP|UNCERTAIN)(?:[${REGEX_SPACE}]+(.+))?$""", RegexOption.IGNORE_CASE)
 
 /**
  * Quotes are removed before inference, including escaped and full-width quote prefixes. The body may go to an outside AI,
@@ -108,7 +110,11 @@ internal fun parsePostModerationBatchResponse(response: String, source: String):
 /** Stable preceding context keeps unrelated appended replies from invalidating earlier decisions. */
 internal class LocalModerationContext(private val title: String?, private val posts: List<Post>) {
     private val indices = posts.mapIndexed { index, post -> post.id to index }.toMap()
-    fun forPosts(targets: List<Post>): String {
+
+    /** What was around [targets], for telling two situations apart (a cache key). Never given to a model: see [batches]. */
+    fun forPosts(targets: List<Post>): String = around(targets) { false }
+
+    private fun around(targets: List<Post>, withheld: (String) -> Boolean): String {
         val targetIds = targets.map { it.id }.toSet()
         val preceding = targets.flatMap { post ->
             val index = indices[post.id] ?: 0
@@ -116,19 +122,21 @@ internal class LocalModerationContext(private val title: String?, private val po
         }
         return buildList {
             title?.replace(moderationWhitespaceRegex, " ")?.cutText(120)?.let { add("スレ題: $it") }
-            (posts.take(1) + preceding).distinctBy { it.id }.filterNot { it.id in targetIds || it.isDeleted }.forEach {
+            (posts.take(1) + preceding).distinctBy { it.id }.filterNot { it.id in targetIds || it.isDeleted || withheld(it.id) }.forEach {
                 val body = buildPostModerationBody(it.messageHtml).boundedModerationText(160)
                 if (body.isNotBlank()) add("参考 No.${it.id}: $body")
             }
         }.joinToString("\n").cutText(1_000)
     }
-    fun batches(threadId: String, targets: List<Post>): List<PostModerationInput> {
+    /** The requests for [targets], none of [withheld] in them, neither as a post to judge nor as one around it. */
+    fun batches(threadId: String, targets: List<Post>, withheld: WithheldPosts): List<PostModerationInput> {
         // Reserve space for context; short replies share one request, long replies use smaller batches.
-        val chunks = buildPostModerationSourceChunks(PostModerationInput(threadId, targets), 1_800)
-        val byId = targets.associateBy { it.id }
+        val allowed = targets.filterNot { it.id in withheld }
+        val chunks = buildPostModerationSourceChunks(PostModerationInput(threadId, allowed), 1_800)
+        val byId = allowed.associateBy { it.id }
         return chunks.map { source ->
             val batch = postModerationTargetIds(source).mapNotNull(byId::get)
-            PostModerationInput(threadId, batch, forPosts(batch))
+            PostModerationInput(threadId, batch, around(batch, withheld::contains))
         }
     }
 }

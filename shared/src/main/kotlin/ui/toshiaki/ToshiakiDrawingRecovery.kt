@@ -2,15 +2,10 @@ package com.valoser.futacha.shared.ui.toshiaki
 
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.readBytesWithin
-import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.util.Logger
+import com.valoser.futacha.shared.util.NewestWriteQueue
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -27,6 +22,12 @@ internal const val TOSHIAKI_DRAWING_RECOVERY_PATH = "private/compat_drawing_reco
 
 /** How long the drawing screen waits after a change before it keeps the drawing. */
 internal const val TOSHIAKI_DRAWING_RECOVERY_DELAY_MILLIS = 500L
+
+/** How long the drawing screen waits for the kept drawing before it takes it as not read (nothing can be drawn meanwhile). */
+private const val TOSHIAKI_DRAWING_RECOVERY_READ_MILLIS = 5_000L
+
+/** A write or a delete that fails is tried again at once, this many times in all. */
+private const val TOSHIAKI_DRAWING_RECOVERY_ATTEMPTS = 2
 
 // "FDRW", the version, saved-at, the main and sub brushes (colour, size), the selected brush and the stroke count; then
 // per stroke its colour, width and point count followed by its points (x, y), big-endian, in the 344×135 reference space.
@@ -48,10 +49,18 @@ internal data class ToshiakiDrawingSnapshot(
     val selectedBrushIndex: Int
 )
 
+/** What a look for the kept drawing found. "Could not be read" is never "nothing is kept": the drawing may still be there. */
+internal sealed interface ToshiakiDrawingKept {
+    data object Nothing : ToshiakiDrawingKept
+
+    /** A drawing may be there and could not be read now: it is neither written over nor deleted ([ToshiakiDrawingKeeper.leaveAlone]). */
+    data object NotRead : ToshiakiDrawingKept
+}
+
 internal data class ToshiakiDrawingRecovered(
     val snapshot: ToshiakiDrawingSnapshot,
     val savedAtEpochMillis: Long
-)
+) : ToshiakiDrawingKept
 
 /** The question the next drawing screen asks about a kept drawing. */
 internal fun toshiakiDrawingRecoveryMessage(
@@ -127,14 +136,13 @@ internal fun decodeCompatDrawingRecovery(bytes: ByteArray): ToshiakiDrawingRecov
         if (totalPoints > TOSHIAKI_DRAWING_MAX_POINTS) return null
         val following = (strokeCount - index - 1).toLong() * TOSHIAKI_DRAWING_RECOVERY_STROKE_BYTES
         if (input.remaining < pointCount.toLong() * TOSHIAKI_DRAWING_RECOVERY_POINT_BYTES + following) return null
-        val points = ArrayList<ToshiakiDrawingPoint>(pointCount)
-        repeat(pointCount) {
-            val x = input.float()
-            val y = input.float()
-            if (!x.isFinite() || !y.isFinite()) return null
-            points += ToshiakiDrawingPoint(x, y)
+        val points = FloatArray(pointCount * 2)
+        for (place in points.indices) {
+            val value = input.float()
+            if (!value.isFinite()) return null
+            points[place] = value
         }
-        strokes += ToshiakiDrawingStroke(colour, width, points)
+        strokes += ToshiakiDrawingStroke(colour, width, ToshiakiStrokePoints(points))
     }
     if (input.remaining != 0) return null
     return ToshiakiDrawingRecovered(ToshiakiDrawingSnapshot(strokes, mainBrush, subBrush, selected), savedAt)
@@ -194,25 +202,34 @@ private class ToshiakiDrawingRecoveryReader(private val bytes: ByteArray) {
 internal class ToshiakiDrawingRecovery(
     private val fileSystem: FileSystem,
     private val path: String = TOSHIAKI_DRAWING_RECOVERY_PATH,
-    private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
+    private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val readLimitMillis: Long = TOSHIAKI_DRAWING_RECOVERY_READ_MILLIS
 ) {
+    /** The file this recovery keeps in, as the queue tells one from another. */
+    private val file: Any = path to fileSystem
+
+    /** Names a drawing thrown away whose file could not be deleted, by when it was kept: it is not offered again. */
+    private val discardedPath = "$path.discarded"
+
     /**
-     * The kept drawing, if any. A file whose bytes were read but are not a drawing (or whose size is past the limits)
-     * is deleted, and nothing is asked about it. A read that fails leaves the file alone: it may work the next time.
+     * The kept drawing, if any ([ToshiakiDrawingKept]). A file whose bytes were read but are not a drawing (or whose size is past the limits)
+     * is deleted, and nothing is asked about it. A read that fails, or does not answer in time, leaves the file alone and says so:
+     * it may work the next time.
      */
-    suspend fun load(): ToshiakiDrawingRecovered? = ToshiakiDrawingRecoveryQueue.run { read() }
+    suspend fun load(): ToshiakiDrawingKept = toshiakiDrawingRecoveryQueue.answerWithin(readLimitMillis) { read() } ?: ToshiakiDrawingKept.NotRead
 
     /**
      * Keeps [snapshot] without waiting; an empty drawing (or one past the limits) deletes what was kept instead. The
-     * write is tried [attempts] times, and [onDone] hears on the queue whether it is on disk. Nothing the caller does
-     * afterwards (its coroutine being cancelled included) stops a write once it is handed over.
+     * write is tried again when it fails, whoever asked for it: a screen that goes while a write is under way counts on
+     * that write. [onDone] hears on the queue whether it is on disk (nothing when a newer drawing or a delete took its
+     * place first). Nothing the caller does afterwards (its coroutine being cancelled included) stops a write once it is handed over.
      */
     @Suppress("TooGenericExceptionCaught") // any failure of the write is told to onDone as not kept; a cancellation is rethrown
-    fun keep(snapshot: ToshiakiDrawingSnapshot, attempts: Int = 2, onDone: (Boolean) -> Unit = {}) {
+    fun keep(snapshot: ToshiakiDrawingSnapshot, onDone: (Boolean) -> Unit = {}) {
         val savedAt = now()
-        ToshiakiDrawingRecoveryQueue.enqueue {
+        toshiakiDrawingRecoveryQueue.write(file) {
             val written = try {
-                write(snapshot, savedAt, attempts)
+                write(snapshot, savedAt)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
@@ -224,32 +241,32 @@ internal class ToshiakiDrawingRecovery(
     }
 
     fun discard() {
-        ToshiakiDrawingRecoveryQueue.enqueue { delete() }
+        toshiakiDrawingRecoveryQueue.remove(file) { val _ = delete() }
     }
 
-    private suspend fun write(snapshot: ToshiakiDrawingSnapshot, savedAt: Long, attempts: Int): Boolean {
+    private suspend fun write(snapshot: ToshiakiDrawingSnapshot, savedAt: Long): Boolean {
         val bytes = encodeCompatDrawingRecovery(snapshot, savedAt) ?: return delete()
-        repeat(attempts) { attempt ->
+        repeat(TOSHIAKI_DRAWING_RECOVERY_ATTEMPTS) { attempt ->
             val written = fileSystem.writeBytes(path, bytes)
             if (written.isSuccess) return true
-            Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "Failed to keep the drawing (try ${attempt + 1} of $attempts)", written.exceptionOrNull())
+            Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "Failed to keep the drawing (try ${attempt + 1} of $TOSHIAKI_DRAWING_RECOVERY_ATTEMPTS)", written.exceptionOrNull())
         }
         return false
     }
 
-    private suspend fun read(): ToshiakiDrawingRecovered? {
-        if (!fileSystem.exists(path)) return null
+    private suspend fun read(): ToshiakiDrawingKept {
+        if (!fileSystem.exists(path)) return ToshiakiDrawingKept.Nothing
         // Only the upper limit is judged from the size: a size that could not be read comes back as -1, and that alone
         // is no reason to delete. The lower limit is judged on the bytes actually read.
         val size = fileSystem.getFileSizeOrUnknown(path)
         if (size > TOSHIAKI_DRAWING_RECOVERY_MAX_BYTES) {
             Logger.w(TOSHIAKI_DRAWING_RECOVERY_TAG, "A kept drawing of $size bytes was deleted")
-            delete()
-            return null
+            val _ = delete()
+            return ToshiakiDrawingKept.Nothing
         }
         val bytes = fileSystem.readBytesWithin(path, TOSHIAKI_DRAWING_RECOVERY_MAX_BYTES).getOrElse { failure ->
             Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "Could not read the kept drawing; it stays for the next read", failure)
-            return null
+            return ToshiakiDrawingKept.NotRead
         }
         val recovered = if (bytes.size in TOSHIAKI_DRAWING_RECOVERY_HEADER_BYTES..TOSHIAKI_DRAWING_RECOVERY_MAX_BYTES) {
             decodeCompatDrawingRecovery(bytes)
@@ -258,15 +275,30 @@ internal class ToshiakiDrawingRecovery(
         }
         if (recovered == null) {
             Logger.w(TOSHIAKI_DRAWING_RECOVERY_TAG, "A kept drawing that is not a drawing was deleted")
-            delete()
+            val _ = delete()
+            return ToshiakiDrawingKept.Nothing
+        }
+        if (fileSystem.exists(discardedPath) &&
+            fileSystem.readBytesWithin(discardedPath, Long.SIZE_BITS.toLong()).getOrNull()?.decodeToString() == recovered.savedAtEpochMillis.toString()
+        ) {
+            val _ = delete()
+            return ToshiakiDrawingKept.Nothing
         }
         return recovered
     }
 
+    /** True when the drawing is gone, or recorded as thrown away ([discardedPath]) because its file could not be deleted. */
     private suspend fun delete(): Boolean {
-        if (!fileSystem.exists(path)) return true
-        return fileSystem.delete(path).onFailure {
-            Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "Failed to delete the kept drawing", it)
+        repeat(TOSHIAKI_DRAWING_RECOVERY_ATTEMPTS) {
+            if (!fileSystem.exists(path)) return true
+            fileSystem.delete(path).onSuccess { return true }.onFailure {
+                Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "Failed to delete the kept drawing", it)
+            }
+        }
+        val savedAt = fileSystem.readBytesWithin(path, TOSHIAKI_DRAWING_RECOVERY_MAX_BYTES).getOrNull()
+            ?.let(::decodeCompatDrawingRecovery)?.savedAtEpochMillis ?: return false
+        return fileSystem.writeBytes(discardedPath, savedAt.toString().encodeToByteArray()).onFailure {
+            Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "Failed to record the thrown away drawing", it)
         }.isSuccess
     }
 }
@@ -281,6 +313,16 @@ internal class ToshiakiDrawingRecovery(
 internal class ToshiakiDrawingKeeper(private val recovery: ToshiakiDrawingRecovery) {
     private var handed: ToshiakiDrawingSnapshot? = null
     private var generation = 0L
+    private var leftAlone = false
+
+    /**
+     * The kept drawing could not be read: from now on this keeper neither writes over it nor deletes it, whatever is
+     * drawn here, so the next opening can still offer it.
+     */
+    @Synchronized
+    fun leaveAlone() {
+        leftAlone = true
+    }
 
     /** Takes [snapshot] as the drawing on file without writing it (nothing was kept, or the kept one was restored). */
     @Synchronized
@@ -291,11 +333,11 @@ internal class ToshiakiDrawingKeeper(private val recovery: ToshiakiDrawingRecove
 
     /** Queues [snapshot] unless it is the drawing last handed over; true when it was queued. */
     @Synchronized
-    fun keepIfChanged(snapshot: ToshiakiDrawingSnapshot, attempts: Int): Boolean {
-        if (snapshot == handed) return false
+    fun keepIfChanged(snapshot: ToshiakiDrawingSnapshot): Boolean {
+        if (leftAlone || snapshot == handed) return false
         handed = snapshot
         val mine = ++generation
-        recovery.keep(snapshot, attempts) { written -> if (!written) forget(mine) }
+        recovery.keep(snapshot) { written -> if (!written) forget(mine) }
         return true
     }
 
@@ -303,7 +345,7 @@ internal class ToshiakiDrawingKeeper(private val recovery: ToshiakiDrawingRecove
     @Synchronized
     fun discard(current: ToshiakiDrawingSnapshot) {
         settle(current)
-        recovery.discard()
+        if (!leftAlone) recovery.discard()
     }
 
     @Synchronized
@@ -313,37 +355,4 @@ internal class ToshiakiDrawingKeeper(private val recovery: ToshiakiDrawingRecove
 }
 
 /** One queue for every kept-drawing read, write and delete, outliving the screens (as FutachaDraftWriter does for drafts). */
-private object ToshiakiDrawingRecoveryQueue {
-    private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
-    private val tasks = Channel<suspend () -> Unit>(Channel.UNLIMITED)
-
-    init {
-        scope.launch {
-            for (task in tasks) {
-                try {
-                    task()
-                } catch (cancelled: CancellationException) {
-                    Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "A kept-drawing task was cancelled", cancelled)
-                } catch (failure: Throwable) {
-                    Logger.e(TOSHIAKI_DRAWING_RECOVERY_TAG, "A kept-drawing task failed", failure)
-                }
-            }
-        }
-    }
-
-    fun enqueue(task: suspend () -> Unit) {
-        tasks.trySend(task)
-    }
-
-    suspend fun <T> run(block: suspend () -> T): T {
-        val result = CompletableDeferred<T>()
-        enqueue {
-            try {
-                result.complete(block())
-            } catch (failure: Throwable) {
-                result.completeExceptionally(failure)
-            }
-        }
-        return result.await()
-    }
-}
+private val toshiakiDrawingRecoveryQueue = NewestWriteQueue(TOSHIAKI_DRAWING_RECOVERY_TAG)

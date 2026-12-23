@@ -56,7 +56,7 @@ internal suspend fun <T> withOriginalMediaSaveSourceOrElse(
     val lease = try {
         originalMediaSource.acquireForExport(OriginalMediaRequest(url))
     } catch (_: OriginalMediaCacheUnavailable) {
-        // Cache opening failed BEFORE any HTTP: preserve the legacy streaming save.
+        // The store's own files cannot be used (not opened, or full): the legacy streaming save.
         return fallback()
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -68,7 +68,7 @@ internal suspend fun <T> withOriginalMediaSaveSourceOrElse(
             lease.fileSystem.openReadOnly(lease.file).use { handle ->
                 var position = 0L
                 block(MediaSaveSource(
-                    contentType = lease.info.mimeType?.let { runCatching { MimeType.parse(it) }.getOrNull() },
+                    contentType = lease.info.mimeType?.let(MimeType::parseOrNull),
                     declaredSize = lease.info.sizeBytes,
                     read = { buffer ->
                         currentCoroutineContext().ensureActive()
@@ -141,7 +141,7 @@ private suspend fun <T> withRemoteMediaSaveSource(
                 "ファイルの一部しか受け取れなかったため保存しませんでした"
             }
             block(MediaSaveSource(
-                contentType = response.headers[HttpHeaders.ContentType]?.let { runCatching { MimeType.parse(it) }.getOrNull() },
+                contentType = response.headers[HttpHeaders.ContentType]?.let(MimeType::parseOrNull),
                 declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L,
                 read = { response.readBodyChunk(it, 0, it.size) }
             ))

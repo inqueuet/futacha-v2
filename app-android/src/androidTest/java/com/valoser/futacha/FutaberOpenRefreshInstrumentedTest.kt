@@ -1,7 +1,8 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import androidx.activity.ComponentActivity
@@ -244,8 +245,7 @@ class FutaberOpenRefreshInstrumentedTest {
         rule.waitForIdle()
         assertTrue(postShown("thread-$opened row-0"))
         // The page loaded before opening stood for the thread's first fetch: no second one.
-        Thread.sleep(500)
-        rule.waitForIdle()
+        rule.letTimePass(500)
         assertEquals(listOf(opened), fetches.toList())
         assertFalse("opened from the catalog: no 「新着 N」", present("futaber-toast"))
     }
@@ -260,8 +260,7 @@ class FutaberOpenRefreshInstrumentedTest {
         waitForGone("futaber-hud")
         rule.onAllNodesWithTag("futaber-catalog-item")[0].assert(androidx.compose.ui.test.isNotSelected())
         gate.complete(Unit)
-        Thread.sleep(500)
-        rule.waitForIdle()
+        rule.letTimePass(500)
         assertFalse("a cancelled load opens nothing", present("futaber-thread-title"))
         assertTrue(present("futaber-catalog-item"))
         // Another row while one loads: the second one opens.
@@ -303,12 +302,9 @@ class FutaberOpenRefreshInstrumentedTest {
         list.performScrollToIndex(4)
         rule.waitForIdle()
         list.performTouchInput { swipe(Offset(centerX, height * 0.7f), Offset(centerX, height * 0.35f), durationMillis = 40) }
-        rule.waitForIdle()
-        Thread.sleep(800)
-        rule.waitForIdle()
+        rule.letTimePass(800)
         list.performScrollToNode(hasTestTag("futaber-thread-pull"))
-        rule.waitForIdle()
-        Thread.sleep(600)
+        rule.letTimePass(600)
         assertEquals("a fling stopping at the end does not refresh", 1, fetches.size)
         // The end: the expiry and 「引っ張って...」 on the grey footer.
         rule.onNodeWithTag("futaber-thread-expiry", useUnmergedTree = true).assertExists()
@@ -319,8 +315,7 @@ class FutaberOpenRefreshInstrumentedTest {
         shot("thread-end-light")
         // A short pull is not enough.
         list.performTouchInput { swipe(Offset(centerX, height * 0.6f), Offset(centerX, height * 0.6f - 25f * density), durationMillis = 400) }
-        rule.waitForIdle()
-        Thread.sleep(500)
+        rule.letTimePass(500)
         assertEquals(1, fetches.size)
         // Pulling up well past the end and letting go: one refresh.
         list.performTouchInput { swipe(Offset(centerX, height * 0.8f), Offset(centerX, height * 0.2f), durationMillis = 700) }
@@ -328,7 +323,7 @@ class FutaberOpenRefreshInstrumentedTest {
         waitForTag("futaber-toast")
         assertTrue(textShown("新着 2"))
         shot("new-count-light")
-        Thread.sleep(800)
+        rule.letTimePass(800)
         assertEquals("once per pull", 2, fetches.size)
         // The box goes away by itself.
         waitForGone("futaber-toast", 8_000)
@@ -351,8 +346,7 @@ class FutaberOpenRefreshInstrumentedTest {
         waitForGone("futaber-toast", 8_000)
         // Read to its end (22 posts seen), keep it as a tab, open another thread, then the tab.
         rule.onNodeWithTag("futaber-thread-bottom").performClick()
-        rule.waitForIdle()
-        Thread.sleep(1_200) // the seen count is written once the reading position settles (500 ms)
+        rule.letTimePass(1_200) // the seen count is written once the reading position settles (500 ms)
         rule.onNodeWithTag("futaber-manage").performTouchInput { longClick() }
         waitForTag("futaber-tab")
         backToCatalog()
@@ -380,11 +374,9 @@ class FutaberOpenRefreshInstrumentedTest {
         rule.waitForIdle()
         assertEquals("the middle does nothing", down, listScroll(), 1f)
         runBlocking { store.savePreference("compat.futaber.tapScroll", "OFF") }
-        rule.waitForIdle()
-        Thread.sleep(300)
+        rule.letTimePass(300)
         list.performTouchInput { click(Offset(width - 4f, height * 0.9f)) }
-        rule.waitForIdle()
-        Thread.sleep(500)
+        rule.letTimePass(500)
         assertEquals("turned off: nothing", down, listScroll(), 1f)
     }
 
@@ -418,13 +410,12 @@ class FutaberOpenRefreshInstrumentedTest {
         gate = CompletableDeferred()
         row(0).performClick()
         waitForTag("futaber-hud")
-        Thread.sleep(1_200) // the press's ripple
+        rule.letTimePass(1_200) // the press's ripple
         shot("pressed-row-hud-dark")
         gate.complete(Unit)
         waitForTag("futaber-post")
         rule.onNodeWithTag("futaber-thread-list").performScrollToNode(hasTestTag("futaber-thread-pull"))
-        rule.waitForIdle()
-        Thread.sleep(800)
+        rule.letTimePass(800)
         shot("thread-end-dark")
         rule.onNodeWithTag("futaber-thread-refresh").performClick()
         waitForTag("futaber-toast")

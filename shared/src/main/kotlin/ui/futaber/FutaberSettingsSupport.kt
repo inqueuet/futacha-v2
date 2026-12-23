@@ -464,4 +464,6 @@ internal fun futaberStep(value: Int, delta: Int, min: Int, max: Int): Int = (val
 internal val LocalFutaberDisplaySettings = staticCompositionLocalOf { FutaberDisplaySettings() }
 
 /** What the person is told when something they changed could not be written (a full or unavailable storage). */
+/** The store refused the rule: its board is gone, or there is no room for one more. */
+internal const val FUTABER_NG_NOT_SAVED_NOTICE = "NGを登録できませんでした"
 internal const val FUTABER_STORE_FAILURE_NOTICE = "保存できませんでした。端末の空き容量を確認してください"

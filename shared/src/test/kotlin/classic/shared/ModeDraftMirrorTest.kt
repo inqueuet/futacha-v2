@@ -120,28 +120,44 @@ class ModeDraftMirrorTest {
         assertEquals(changed, store.loadDraft(tab.key))
     }
 
+    /** Sent or thrown away in this mode: a picture taken over with the row, which this mode never showed, stays. */
+    @Test
+    fun aPictureTakenOverWithTheRowStaysWhenTheTextGoes() = withStore {
+        val theirs = theirs()
+        store.mirrorModeDrafts(profile, emptyMap(), complete = false, claims = listOf(DraftMirrorClaim(tab.key, theirs)))
+        mirror(ModeDraftText("題", "書き足した", 100L))
+        mirror(null)
+        assertEquals(theirs.copy(subject = "", comment = "", updatedAtEpochMillis = 100L), store.loadDraft(tab.key))
+        mirror(null, complete = true)
+        assertEquals("posts/fixed-picture.png", store.loadDraft(tab.key)?.attachmentUri, "and it is not this mode's any more")
+    }
+
     private suspend fun Fixture.restart() {
         store.close()
         store = androidCompatibilityStore(fileSystem, nowMillis = { SingleMode.FIXTURE_NOW_MILLIS }).also { it.initialize() }
     }
 }
 
-/** Every combination of the row now, the record, the mode's own draft and the tab: the rules hold in each. */
+/** Every combination of the row now, the record, the mode's own draft and the tab: no step touches a row the mode did not write. */
 class DraftMirrorStepSweepTest {
-    private val key = "tab"
-    private val written = ClassicReplyDraft(key, name = "名前", email = "sage", subject = "題", comment = "本文",
-        attachmentUri = "file", deleteKey = "k", updatedAtEpochMillis = 100L)
-    private val record = DraftMirrorRecord(written.mirrorFingerprint(), 100L)
+    @Test fun withAPictureInTheRow() = sweep(picture = "file")
+    @Test fun withNoPictureInTheRow() = sweep(picture = null)
 
-    private val rows = listOf(
+    private fun sweep(picture: String?) {
+    val key = "tab"
+    val written = ClassicReplyDraft(key, name = "名前", email = "sage", subject = "題", comment = "本文",
+        attachmentUri = picture, deleteKey = "k", updatedAtEpochMillis = 100L)
+    val record = DraftMirrorRecord(written.mirrorFingerprint(), 100L)
+
+    val rows = listOf(
         "none" to null,
         "as written" to written,
         "same text, another picture" to written.copy(attachmentUri = "other"),
         "another text" to written.copy(comment = "別", updatedAtEpochMillis = 200L),
         "same text, another time" to written.copy(updatedAtEpochMillis = 200L)
     )
-    private val records = listOf("none" to null, "written" to record, "gone" to DraftMirrorRecord(DraftMirrorRecord.GONE, 100L))
-    private val locals = listOf(
+    val records = listOf("none" to null, "written" to record, "gone" to DraftMirrorRecord(DraftMirrorRecord.GONE, 100L))
+    val locals = listOf(
         "none" to null,
         "blank" to ModeDraftText("", " ", 300L),
         "same, same time" to ModeDraftText("題", "本文", 100L),
@@ -150,16 +166,20 @@ class DraftMirrorStepSweepTest {
         "changed, earlier" to ModeDraftText("題", "変えた", 50L)
     )
 
-    @Test
-    fun noStepTouchesARowTheModeDidNotWriteNorBringsBackARemovedOne() {
         var cases = 0
+        var released = 0
         for ((rowName, row) in rows) for ((recordName, rec) in records) for ((localName, local) in locals) for (tabExists in listOf(true, false)) {
             cases++
             val what = "row=$rowName record=$recordName local=$localName tab=$tabExists"
             val step = classicDraftMirrorStep(key, row, rec, local, tabExists)
             val own = rec != null && row != null && row.mirrorFingerprint() == rec.rowFingerprint
             if (!tabExists) assertTrue(step is DraftMirrorStep.Keep, what)
-            if (step is DraftMirrorStep.Remove) assertTrue(own, "$what: removes only its own row")
+            if (step is DraftMirrorStep.Remove) assertTrue(own && row?.attachmentUri == null, "$what: removes only its own row, never with a picture")
+            if (step is DraftMirrorStep.Release) {
+                assertTrue(own, "$what: lets go only of its own row")
+                assertEquals(row!!.copy(subject = "", comment = ""), step.row, "$what: only the subject and the body go")
+                released++
+            }
             if (step is DraftMirrorStep.Write) {
                 if (row != null) {
                     assertTrue(own, "$what: writes an existing row only when it is its own")
@@ -174,5 +194,6 @@ class DraftMirrorStepSweepTest {
             if (row != null && !own) assertTrue(step is DraftMirrorStep.Keep && step.record == null, "$what: another mode's row drops the record")
         }
         assertEquals(rows.size * records.size * locals.size * 2, cases)
+        assertEquals(if (picture == null) 0 else 2, released, "the own row with no draft, and with a blank one")
     }
 }

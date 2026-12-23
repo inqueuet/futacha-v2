@@ -61,6 +61,7 @@ internal data class ThreadScreenHostRuntimeInputs(
     val lazyListState: LazyListState,
     val searchScrollRequest: ThreadPostScrollRequest?,
     val onDisplayedPostsChanged: (ThreadDisplayedPostsLayout) -> Unit,
+    val hiding: FutachaThreadHiding,
     val newPostIds: Set<String> = emptySet(),
     val saidaneOverrides: Map<String, String>,
     val selfPostIdentifierSet: Set<String>,
@@ -106,7 +107,8 @@ internal data class ThreadScreenHostRuntimeInputs(
     val onDeleteFromActionSheet: (Post) -> Unit,
     val onDismissCookieRecoveryGuide: () -> Unit,
     val onOpenCookieManagerFromRecoveryGuide: () -> Unit,
-    val onReplySubmit: (() -> Unit)? = null,
+    /** The one way a reply is sent: required, so no second way can stand in for it. */
+    val onReplySubmit: () -> Unit,
     val actionInProgress: Boolean,
     val readAloudIndicatorSegment: () -> ReadAloudSegment?,
     val isDrawerOpen: () -> Boolean,
@@ -154,6 +156,7 @@ internal data class ThreadScreenHostContentInputs(
     val lazyListState: LazyListState,
     val searchScrollRequest: ThreadPostScrollRequest?,
     val onDisplayedPostsChanged: (ThreadDisplayedPostsLayout) -> Unit,
+    val hiding: FutachaThreadHiding,
     val newPostIds: Set<String> = emptySet(),
     val saidaneOverrides: Map<String, String>,
     val selfPostIdentifierSet: Set<String>,
@@ -212,7 +215,7 @@ internal data class ThreadScreenHostOverlayInputs(
     val onDeleteFromActionSheet: (Post) -> Unit,
     val onDismissCookieRecoveryGuide: () -> Unit,
     val onOpenCookieManagerFromRecoveryGuide: () -> Unit,
-    val onReplySubmit: (() -> Unit)? = null
+    val onReplySubmit: () -> Unit
 )
 
 internal fun buildThreadScreenHostBindingsBundle(
@@ -263,6 +266,7 @@ internal fun buildThreadScreenHostBindingsBundle(
             lazyListState = contentInputs.lazyListState,
             searchScrollRequest = contentInputs.searchScrollRequest,
             onDisplayedPostsChanged = contentInputs.onDisplayedPostsChanged,
+            hiding = contentInputs.hiding,
             newPostIds = contentInputs.newPostIds,
             saidaneOverrides = contentInputs.saidaneOverrides,
             selfPostIdentifierSet = contentInputs.selfPostIdentifierSet,
@@ -326,7 +330,7 @@ internal fun buildThreadScreenHostBindingsBundle(
             onQuoteSelectionDismiss = overlayInputs.actionCallbacks.onQuoteSelectionDismiss,
             onDismissCookieRecoveryGuide = overlayInputs.onDismissCookieRecoveryGuide,
             onOpenCookieManagerFromRecoveryGuide = overlayInputs.onOpenCookieManagerFromRecoveryGuide,
-            onReplySubmit = overlayInputs.onReplySubmit ?: overlayInputs.actionCallbacks.onReplySubmit,
+            onReplySubmit = overlayInputs.onReplySubmit,
             snackbarHostState = scaffoldInputs.snackbarHostState
         )
     )
@@ -378,6 +382,7 @@ internal fun buildThreadScreenHostBindingsBundle(
             lazyListState = inputs.lazyListState,
             searchScrollRequest = inputs.searchScrollRequest,
             onDisplayedPostsChanged = inputs.onDisplayedPostsChanged,
+            hiding = inputs.hiding,
             newPostIds = inputs.newPostIds,
             saidaneOverrides = inputs.saidaneOverrides,
             selfPostIdentifierSet = inputs.selfPostIdentifierSet,

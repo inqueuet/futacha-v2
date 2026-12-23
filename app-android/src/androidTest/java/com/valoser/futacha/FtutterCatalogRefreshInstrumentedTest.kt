@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -51,7 +50,7 @@ class FtutterCatalogRefreshInstrumentedTest {
                 MaterialTheme { FtutterTheme(null, FtutterBrightness.LIGHT) {
                     if (shown) FtutterCatalogScreen(
                         board, listOf(a, b), repository, emptyList(), emptyMap(), holder,
-                        { _, _ -> }, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, columnsOverride = 3
+                        { _, _ -> }, { _, _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, columnsOverride = 3
                     )
                 } }
             }

@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.aimoge
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,8 +55,8 @@ fun AimogeWritePromptHost(store: ClassicStore) {
     // A question left open under the app lock is answered "no", so other writes are not held waiting (audit P2-L3).
     val unlocked = com.valoser.futacha.shared.ui.LocalFutachaAppUnlocked.current
     androidx.compose.runtime.LaunchedEffect(unlocked) { if (!unlocked) AimogePrompts.answerOpenQuestionsNo() }
-    val current by AimogePrompts.current.collectAsState()
-    val notices by AimogeNotices.queue.collectAsState()
+    val current by AimogePrompts.current.collectAsStateWithLifecycle()
+    val notices by AimogeNotices.queue.collectAsStateWithLifecycle()
     var settingsOpen by remember { mutableStateOf(false) }
 
     current?.let { (request, answer) ->
@@ -84,8 +86,8 @@ fun AimogeWritePromptHost(store: ClassicStore) {
                 ) }
         }
     }
-    val delChoice by AimogePrompts.delChoice.collectAsState()
-    val choice by AimogePrompts.choice.collectAsState()
+    val delChoice by AimogePrompts.delChoice.collectAsStateWithLifecycle()
+    val choice by AimogePrompts.choice.collectAsStateWithLifecycle()
     AimogeQuestionDialogs(delChoice, choice)
     AimogeNoticeDialog(notices.firstOrNull()?.takeIf { current == null && delChoice == null && choice == null })
     if (settingsOpen) AimogeSettingsDialog(store) { settingsOpen = false }
@@ -115,7 +117,7 @@ private fun AimogeDelOrReportDialog(answer: kotlinx.coroutines.CompletableDeferr
             onDismissRequest = { answer.complete(null) },
             title = { Text(if (reporting) "通報の理由" else "del・通報") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!reporting) {
                         Text("delはふたばと同じ印です。あいもげの運営へ知らせるときは「通報」を選んでください。")
                     } else {
@@ -155,7 +157,7 @@ private fun AimogeChoiceDialog(request: com.valoser.futacha.shared.network.aimog
         onDismissRequest = { answer.complete(null) },
         title = { Text(request.title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (request.text.isNotEmpty()) Text(request.text)
                 request.options.forEachIndexed { i, label ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("${request.tag}-$i").selectable(selected = selected == i, onClick = { selected = i })) {

@@ -226,6 +226,10 @@ class FtutterFreezeRegressionTest {
             val more = extra + posts.first().id
             val ngAgain = posts.indices.filterTo(common.toMutableSet()) { matcher.hidesPost(posts[it]) || posts[it].id in more }
             assertEquals(ftutterHidden(posts, settings, ngAgain, chain), work.view(posts, settings, filter, 5, matcher, words, headers, more, chain).hidden)
+            // 要約が読むレスは、AIの分だけを除いて決める（AIの分が無い時と同じ）。
+            val byRules = posts.indices.filter(hidden::isHidden).map { posts[it].id }.toSet()
+            assertEquals(byRules, view.hiddenByRules, "round $round")
+            assertEquals(byRules, work.view(posts, settings, filter, 5, matcher, words, headers, more, chain, aiHiddenIds = more - extra).hiddenByRules, "round $round")
         }
     }
 

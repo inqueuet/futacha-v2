@@ -20,7 +20,9 @@ data class HistoryArchiveImportMergeResult(
     val addedCount: Int,
     val updatedCount: Int,
     val unchangedCount: Int,
-    val skippedCount: Int
+    val skippedCount: Int,
+    /** Entries of the archive left out because the history is full: what the person has is never pushed out by an import. */
+    val leftOutByLimitCount: Int
 )
 
 const val DEFAULT_HISTORY_WARNING_ENTRY_COUNT = 500
@@ -58,9 +60,15 @@ fun resolveHistoryArchiveImportMerge(
     )
 }
 
+/**
+ * [importedHistory] joined into [currentHistory]. At most [maxEntries] rows come of it: the newest of the new ones that
+ * fit are added, the rest are counted in [HistoryArchiveImportMergeResult.leftOutByLimitCount] for the person to be told.
+ * Before, the store's own limit dropped the oldest rows the person had, with their auto-saves, without a word.
+ */
 fun resolveHistoryArchiveImportMergeEntries(
     currentHistory: List<ThreadHistoryEntry>,
-    importedHistory: Collection<ThreadHistoryEntry>
+    importedHistory: Collection<ThreadHistoryEntry>,
+    maxEntries: Int = APP_STATE_HISTORY_MAX_ENTRIES
 ): HistoryArchiveImportMergeResult {
     val importedByKey = linkedMapOf<String, ThreadHistoryEntry>()
     var skippedCount = 0
@@ -84,7 +92,8 @@ fun resolveHistoryArchiveImportMergeEntries(
             addedCount = 0,
             updatedCount = 0,
             unchangedCount = 0,
-            skippedCount = skippedCount
+            skippedCount = skippedCount,
+            leftOutByLimitCount = 0
         )
     }
 
@@ -108,11 +117,13 @@ fun resolveHistoryArchiveImportMergeEntries(
     }
     val added = remainingImports.values
         .sortedByDescending { it.lastVisitedEpochMillis }
+        .take((maxEntries - currentHistory.size).coerceAtLeast(0))
     return HistoryArchiveImportMergeResult(
         updatedHistory = mergedCurrent + added,
         addedCount = added.size,
         updatedCount = updatedCount,
         unchangedCount = unchangedCount,
-        skippedCount = skippedCount
+        skippedCount = skippedCount,
+        leftOutByLimitCount = remainingImports.size - added.size
     )
 }

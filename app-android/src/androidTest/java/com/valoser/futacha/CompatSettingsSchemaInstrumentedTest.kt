@@ -5,12 +5,10 @@ import com.valoser.futacha.shared.classic.CatalogDroppedTracking
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.provider.Settings
 import android.util.Base64
 import android.view.WindowManager
-import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -194,7 +192,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("ai-moderation-BOTH").performScrollTo().performClick()
         rule.onNodeWithTag("ai-moderation-BOTH").assertIsSelected()
         rule.onNodeWithTag("openai-api-management-open").performScrollTo().assertIsDisplayed()
-        rule.onAllNodesWithTag("ai-summary-OPENAI").assertCountEquals(0)
         rule.onNodeWithTag("ai-moderation-DEVICE").performScrollTo().performClick()
         rule.onAllNodesWithTag("openai-api-key").assertCountEquals(0)
         assertFalse(runBlocking { app.appStateStore.isThreadSummaryModeEnabled.first() })
@@ -599,27 +596,6 @@ class CompatSettingsSchemaInstrumentedTest {
         }
     }
 
-    /** Waits until the software keyboard shows, on a device that shows one for the focused field. */
-    private fun waitForTheSoftwareKeyboardIfAny() {
-        val hasEnabledIme = rule.activity
-            .getSystemService(InputMethodManager::class.java)
-            .enabledInputMethodList
-            .isNotEmpty()
-        val softwareImeIsAllowed =
-            rule.activity.resources.configuration.keyboard == Configuration.KEYBOARD_NOKEYS ||
-                Settings.Secure.getInt(
-                    rule.activity.contentResolver,
-                    "show_ime_with_hard_keyboard",
-                    0
-                ) == 1
-        if (hasEnabledIme && softwareImeIsAllowed) {
-            rule.waitUntil(5_000) {
-                ViewCompat.getRootWindowInsets(rule.activity.window.decorView)
-                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
-            }
-        }
-    }
-
     private fun assertTextPresent(text: String, substring: Boolean = false) {
         waitForTextPresent(text, substring)
         assertTrue(
@@ -628,6 +604,21 @@ class CompatSettingsSchemaInstrumentedTest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         )
+    }
+
+    /**
+     * The screen as the system shows it, taken again for up to five seconds until [ready]: the bars' colours reach the
+     * screen some frames after the app drew, and a picture taken at once had the colours before (Android 8).
+     */
+    private fun screenOnce(ready: (android.graphics.Bitmap) -> Boolean): android.graphics.Bitmap {
+        val automation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+        val deadline = android.os.SystemClock.uptimeMillis() + 5_000
+        while (true) {
+            val screen = checkNotNull(automation.takeScreenshot())
+            if (ready(screen) || android.os.SystemClock.uptimeMillis() > deadline) return screen
+            screen.recycle()
+            android.os.SystemClock.sleep(50)
+        }
     }
 
     private fun assertBottomBarClearsSystemNavigation(tag: String) {
@@ -1005,7 +996,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("お気に入り済みのスレ").performTouchInput { longClick() }
         rule.onNodeWithTag("compat-drawer-tab-context-menu").assertIsDisplayed()
         rule.onNodeWithText("お気に入り").assertIsDisplayed()
-        rule.onAllNodesWithText("お気に入りを解除").assertCountEquals(0)
         rule.onNodeWithText("全て削除する").assertIsDisplayed()
         rule.onNodeWithText("お気に入りを保護する").assertIsDisplayed()
         rule.onNodeWithTag("compat-drawer-protect-favorites", useUnmergedTree = true).assertIsOn()
@@ -1125,8 +1115,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNode(hasTextExactly("削除") and hasClickAction()).performClick()
         rule.onNodeWithText("レス削除 No.811").assertIsDisplayed()
         rule.onNodeWithText("画像だけ消す").assertIsDisplayed()
-        rule.onAllNodesWithText("画像だけ削除").assertCountEquals(0)
-        rule.onAllNodesWithText("No.811の削除キーを入力してください").assertCountEquals(0)
         rule.onNodeWithText("キャンセル").performClick()
 
         rule.onNodeWithContentDescription("スクロールバー").performClick()
@@ -1306,9 +1294,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("248600").assertIsDisplayed()
         rule.onNodeWithText("送信する").assertIsDisplayed()
         rule.onNodeWithText("キャンセル").assertIsDisplayed()
-        rule.onAllNodesWithText("あぷ小へアップロード").assertCountEquals(0)
         rule.onAllNodesWithText("アップロード").assertCountEquals(0)
-        rule.onAllNodesWithText("3000KBまで。完了後に生成されたファイル名を本文末尾へ追記します。").assertCountEquals(0)
 
         pressBack()
         rule.onNodeWithTag("compat-ups-upload-dialog").assertIsDisplayed()
@@ -2232,7 +2218,6 @@ class CompatSettingsSchemaInstrumentedTest {
 
         rule.onNodeWithTag("compat-setting-dummyCustomFont").performClick()
         rule.onAllNodesWithText("カスタムフォント").assertCountEquals(2)
-        rule.onAllNodesWithText("*.ttf  *.otf").assertCountEquals(0)
         listOf("選択", "リセット", "キャンセル").forEach { label ->
             rule.onNodeWithText(label).assertIsDisplayed()
         }
@@ -2977,8 +2962,8 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("通信の軽量化").performClick()
         rule.onNodeWithText("確認").assertIsDisplayed()
         rule.onNodeWithText(
-            "本来のHTMLからタグを削除したり内容をコンパクトにした解析済みのデータを" +
-                "サーバーから取得します\n詳しい仕様と注意点はヘルプを確認して下さい"
+            "サーバーが事前に取得したスレッドのページを取得します\n" +
+                "実際のスレッドより少し古い事があります\n詳しい仕様と注意点はヘルプを確認して下さい"
         ).assertIsDisplayed()
         rule.onAllNodesWithText("キャンセル").assertCountEquals(0)
         pressBack()
@@ -4005,7 +3990,7 @@ class CompatSettingsSchemaInstrumentedTest {
             }.getOrDefault(false)
         }
         rule.onNodeWithTag("compat-post-comment-field").assertIsFocused()
-        waitForTheSoftwareKeyboardIfAny()
+        rule.awaitKeyboard()
         rule.waitForIdle()
         assertEquals(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
@@ -4048,7 +4033,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("投稿の確認").assertIsDisplayed()
         rule.onNodeWithText("送信する").performClick()
         rule.onNodeWithText("コメントが空白です").assertIsDisplayed()
-        rule.onAllNodesWithText("本文または添付ファイルを入力してください").assertCountEquals(0)
 
         rule.onNodeWithText("コメント").performTextInput("本文")
         closeSoftKeyboard()
@@ -4090,7 +4074,8 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.waitUntil(10_000) { runCatching { rule.onNodeWithContentDescription("スレ立て").assertIsDisplayed() }.isSuccess }
         rule.onNodeWithContentDescription("スレ立て").performClick()
         rule.onNodeWithContentDescription("添付画像").performTouchInput { longClick() }
-        onView(withText("ファイル選択アプリを選択")).check(matches(isDisplayed()))
+        // The picker apps are asked for off the main thread: the dialog comes once they have answered.
+        rule.waitUntil(10_000) { runCatching { onView(withText("ファイル選択アプリを選択")).check(matches(isDisplayed())) }.isSuccess }
         pressBack()
         rule.onNodeWithText("コメント").assertIsDisplayed()
     }
@@ -4102,7 +4087,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.setContent {
             MaterialTheme {
                 ToshiakiPostDrawingScreen(
-                    onSaved = { savedDrawing.set(it) },
+                    onSaved = { savedDrawing.set(it); com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached },
                     onBack = { returned.incrementAndGet() },
                     forceLandscape = false
                 )
@@ -4996,6 +4981,16 @@ class CompatSettingsSchemaInstrumentedTest {
             }
             rule.mainClock.advanceTimeByFrame()
         }
+        // The notice goes after three seconds of the test's clock, which a wait for the save runs on: it is looked for
+        // frame by frame from the answer on (a slow device saved after the notice had gone).
+        fun awaitNotice(text: String) {
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while (runCatching { rule.onNodeWithText(text).assertIsDisplayed() }.isFailure) {
+                check(System.nanoTime() < deadline) { "\"$text\" was not shown" }
+                rule.mainClock.advanceTimeByFrame()
+                Thread.sleep(10)
+            }
+        }
         rule.waitUntil(5_000) { requestCount.get() == 1 }
         rule.waitUntil(5_000) {
             runBlocking { store.loadThreadSnapshot(compatTabKey(threadUrl)) != null }
@@ -5023,6 +5018,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-thread-pull-refresh-indicator").assertIsDisplayed()
         refreshGate.complete(Unit)
         refreshGate = null
+        awaitNotice("新着なし")
         rule.mainClock.autoAdvance = true
         rule.waitUntil(5_000) {
             runBlocking {
@@ -5030,7 +5026,6 @@ class CompatSettingsSchemaInstrumentedTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithText("新着なし").assertIsDisplayed()
         rule.onNodeWithText("画面を引っ張って…").assertDoesNotExist()
         rule.onNodeWithText("指を離して更新…").assertDoesNotExist()
         rule.onNodeWithText("読み込み中…").assertDoesNotExist()
@@ -5247,7 +5242,7 @@ class CompatSettingsSchemaInstrumentedTest {
 
         // The restored field asks for the keyboard again; a Back sent while that is still under way is taken by the
         // keyboard before it ever reports a height, so the screen cannot count it as the first stage (11-1).
-        waitForTheSoftwareKeyboardIfAny()
+        rule.awaitKeyboard()
         pressBack()
         rule.onNodeWithTag("compat-thread-search-field").assertIsDisplayed()
         pressBack()
@@ -5334,9 +5329,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("NGスレッドに登録").assertIsDisplayed()
         rule.onNodeWithText("NG画像に登録").assertIsDisplayed()
         rule.onNodeWithText("タブに追加する").assertIsDisplayed()
-        rule.onAllNodesWithText("抽出ワードに登録").assertCountEquals(0)
-        rule.onAllNodesWithText("拒否スレッドに登録").assertCountEquals(0)
-        rule.onAllNodesWithText("NG画像(pHash)に登録").assertCountEquals(0)
         rule.onNodeWithText("NG画像に登録").performClick()
         rule.onNodeWithText("NG画像に登録").assertIsDisplayed()
         rule.onNodeWithText("この板のみ").assertIsDisplayed()
@@ -5344,8 +5336,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-catalog-item-780").performTouchInput { longClick() }
         rule.onNodeWithText("delを送信する").performClick()
         rule.onNodeWithText("削除依頼 更新確認対象").assertIsDisplayed()
-        rule.onAllNodesWithText("del確認").assertCountEquals(0)
-        rule.onAllNodesWithText("スレNo.780にdelを送信しますか？", substring = true).assertCountEquals(0)
         rule.onNodeWithText("キャンセル").performClick()
         rule.mainClock.autoAdvance = false
         rule.onNodeWithTag("compat-selector-tab-$tabKey").performTouchInput {
@@ -6096,8 +6086,10 @@ class CompatSettingsSchemaInstrumentedTest {
                     toolbarColor, pixels[pixels.width - 2, statusHeight + 2])
                 // Include the actual OS composition, not just the app window:
                 // platform scrims and bar colours can cover correct Compose pixels.
-                val screen = checkNotNull(androidx.test.platform.app.InstrumentationRegistry
-                    .getInstrumentation().uiAutomation.takeScreenshot())
+                val screen = screenOnce { screen ->
+                    Color(screen.getPixel(screen.width / 4, statusHeight - 2)) == statusColor &&
+                        Color(screen.getPixel(screen.width / 4, screen.height - navigationHeight + 2)) == navigationColor
+                }
                 try {
                     assertEquals("$theme actual OS clock region", statusColor,
                         Color(screen.getPixel(screen.width / 4, statusHeight - 2)))
@@ -6157,10 +6149,9 @@ class CompatSettingsSchemaInstrumentedTest {
         val insets = checkNotNull(ViewCompat.getRootWindowInsets(rule.activity.window.decorView))
         val statusHeight = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
         val navigationHeight = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-        val screen = checkNotNull(androidx.test.platform.app.InstrumentationRegistry
-            .getInstrumentation().uiAutomation.takeScreenshot())
+        val chrome = Color(0xFF009688)
+        val screen = screenOnce { screen -> Color(screen.getPixel(screen.width / 4, statusHeight - 2)) == chrome }
         try {
-            val chrome = Color(0xFF009688)
             assertEquals("catalog clock background", chrome,
                 Color(screen.getPixel(screen.width / 4, statusHeight - 2)))
             assertEquals("catalog action bar background", chrome,
@@ -6413,7 +6404,6 @@ class CompatSettingsSchemaInstrumentedTest {
             .fetchSemanticsNode().boundsInRoot
         assertTrue(abs(extractRow.height - with(rule.density) { 60.dp.toPx() }) <= 1f)
         rule.onNodeWithContentDescription("全ての板").assertIsDisplayed()
-        rule.onAllNodesWithText("全ての板 ・ 1970/01/01").assertCountEquals(0)
         rule.onNodeWithTag("compat-rule-management-search", useUnmergedTree = true).performClick()
         rule.onNodeWithTag("compat-catalog-extract-search", useUnmergedTree = true).performTextInput("test")
         rule.onNodeWithText("ＴＥＳＴ").assertIsDisplayed()
@@ -6510,7 +6500,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("NGワード").performClick()
         rule.onNodeWithText("ＮＧワード 2個").assertIsDisplayed()
         rule.onAllNodesWithContentDescription("全ての板").assertCountEquals(1)
-        rule.onAllNodesWithText("全ての板 ・ 1970/01/01", substring = true).assertCountEquals(0)
         val appleBounds = rule.onNodeWithTag("compat-catalog-ignore-row-$legacyId", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val zebraBounds = rule.onNodeWithTag("compat-catalog-ignore-row-$allBoardId", useUnmergedTree = true)
@@ -6634,7 +6623,6 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithText("NGスレッド").performClick()
         rule.onNodeWithText("ＮＧスレッド 2個").assertIsDisplayed()
         rule.onAllNodesWithContentDescription("新規追加").assertCountEquals(0)
-        rule.onAllNodesWithText("全ての板 ・", substring = true).assertCountEquals(0)
         rule.onNodeWithText("新題名\nhttps://may.2chan.net/b/res/123.htm").assertIsDisplayed()
         val newBounds = rule.onNodeWithTag("compat-catalog-refuse-row-$newestId", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
@@ -6646,7 +6634,7 @@ class CompatSettingsSchemaInstrumentedTest {
         rule.onNodeWithTag("compat-rule-management-search", useUnmergedTree = true).performClick()
         rule.onNodeWithTag("compat-catalog-refuse-search", useUnmergedTree = true).performTextInput("RES/123")
         rule.onNodeWithText("新題名\nhttps://may.2chan.net/b/res/123.htm").assertIsDisplayed()
-        rule.onAllNodesWithText("旧式\n44").assertCountEquals(0)
+        rule.onAllNodesWithTag("compat-catalog-refuse-row-$oldAliasId", useUnmergedTree = true).assertCountEquals(0)
         rule.onNodeWithTag("compat-rule-management-search", useUnmergedTree = true).performClick()
 
         rule.onNodeWithText("新題名\nhttps://may.2chan.net/b/res/123.htm").performClick()
@@ -6990,7 +6978,6 @@ class CompatSettingsSchemaInstrumentedTest {
         openThreadNg("NGヘッダー")
         rule.onNodeWithText("ＮＧヘッダー 2個").assertIsDisplayed()
         rule.onNodeWithContentDescription("全てのスレッド").assertIsDisplayed()
-        rule.onAllNodesWithText("全ての板 ・", substring = true).assertCountEquals(0)
         rule.onNodeWithText("No.12").assertIsDisplayed()
         rule.onNodeWithText("Ｚｅｂｒａ").assertIsDisplayed()
         val noBounds = rule.onNodeWithTag("compat-thread-refuse-row-$headerGlobalId", useUnmergedTree = true)

@@ -67,7 +67,7 @@ class ToshiakiPostDraftReadFailureTest {
 
     private val loader by lazy { com.valoser.futacha.shared.ui.screenshot.ScreenFixtures.imageLoader() }
 
-    private fun show(store: ClassicStore, fileSystem: FileSystem) = compose.setContent {
+    private fun show(store: ClassicStore, fileSystem: FileSystem) = compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
         // The restored picture is shown, as in the app.
         androidx.compose.runtime.CompositionLocalProvider(
             com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader provides loader,
@@ -78,7 +78,7 @@ class ToshiakiPostDraftReadFailureTest {
                     fileSystem = fileSystem, onToolbarEdit = {}, onPostSent = {}, onOpenHelp = {}, onBack = {})
             }
         }
-    }
+    }}
 
     @Test
     fun aPictureThatCouldNotBeReadStaysInTheDraft() = withDraft { store, fileSystem, locator ->

@@ -65,7 +65,8 @@ internal data class ToshiakiCatalogScreenActions(
     val onToolbarEdit: () -> Unit,
     val onOpenBuild: () -> Unit,
     val onOpenThread: (CatalogItem) -> Unit,
-    val onAddTab: (CatalogItem) -> Unit,
+    /** `onAdded` runs once the tab is stored, and only then (a failure is told by the app). */
+    val onAddTab: (item: CatalogItem, onAdded: () -> Unit) -> Unit,
     val onSelectTab: (ClassicTab) -> Unit,
     val onCloseTab: (ClassicTab) -> Unit,
     val onUndoClose: () -> Unit,

@@ -1,4 +1,4 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 
 package com.valoser.futacha
 
@@ -95,8 +95,8 @@ class FutachaWatcherCatalogGalleryInstrumentedTest {
         var clipboard: androidx.compose.ui.platform.ClipboardManager? = null
         host {
             clipboard = LocalClipboardManager.current
-            FutachaCatalogFeatureHost(board, CatalogMode.Catalog, CatalogUiState.Success(CatalogPageContent(listOf(item))),
-                FakeBoardRepository(), {}, {}, {}, {}, {}, {}) { _ ->
+            FutachaCatalogFeatureHost(board, CatalogMode.Catalog, CatalogUiState.Success(CatalogPageContent(listOf(item)), loadedFor = com.valoser.futacha.shared.model.CatalogMode.Catalog),
+                FakeBoardRepository(), {}, {}, remember { com.valoser.futacha.shared.ui.board.catalog.CatalogShownMarks() }, {}, {}, {}, {}) { _ ->
                 val longPress = LocalFutachaCatalogLongPress.current
                 TextButton(onClick = { longPress?.invoke(item) }) { Text("長押しを開く") }
             }

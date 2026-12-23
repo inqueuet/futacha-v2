@@ -79,6 +79,13 @@ internal interface PlatformStateStorage {
      * [updateBoardsJson] existed; without the key, `seedFrom` and `seedIfEmpty` treat the device as new again.
      */
     suspend fun clearBoardsJson()
+
+    /**
+     * Writes [replacement] over the stored board list [unreadable], which does not decode, keeping [unreadable] beside it
+     * in the same write ([unreadableBoardsAsideKeys]). False, with nothing written, when another list is stored by now or
+     * every place to keep one holds another value: a list of the person's is never written over with no copy left.
+     */
+    suspend fun replaceUnreadableBoardsJson(unreadable: String, replacement: String): Boolean
     suspend fun updateHistoryJson(value: String)
     suspend fun updatePrivacyFilterEnabled(enabled: Boolean)
     suspend fun updateBackgroundRefreshEnabled(enabled: Boolean)
@@ -130,6 +137,10 @@ internal interface PlatformStateStorage {
 
 private const val DATASTORE_NAME = "futacha_state"
 private const val MAX_DATASTORE_READ_RETRIES = 5L
+/** Where a stored board list that did not decode is kept, the first free one taken; four different ones at most. */
+internal fun unreadableBoardsAsideKeys(boardsKey: String): List<String> =
+    listOf("$boardsKey.unreadable") + (2..4).map { "$boardsKey.unreadable.$it" }
+
 /** Set before the first DataStore read so the corruption handler can find the damaged file. */
 private val dataStoreRecoveryContext = AtomicReference<Context?>(null)
 private val Context.dataStore by preferencesDataStore(
@@ -156,8 +167,10 @@ internal fun createPlatformStateStorage(platformContext: Context? = null): Platf
 private val dataStoreWrites = Dispatchers.IO.limitedParallelism(1, "app-state-writes")
 
 private class AndroidPlatformStateStorage(
-    private val context: Context
+    context: Context
 ) : PlatformStateStorage {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     init {
         dataStoreRecoveryContext.compareAndSet(null, context)
     }
@@ -504,6 +517,25 @@ private class AndroidPlatformStateStorage(
             Logger.e("AndroidPlatformStateStorage", "Failed to clear boards: ${e.message}")
             throw StorageException("Failed to clear boards data", e)
         }
+    }
+
+    override suspend fun replaceUnreadableBoardsJson(unreadable: String, replacement: String): Boolean {
+        var replaced = false
+        try {
+            withContext(dataStoreWrites) { context.dataStore.edit { prefs ->
+                replaced = false
+                if (prefs[boardsKey] != unreadable) return@edit
+                val keys = unreadableBoardsAsideKeys("boards_json").map(::stringPreferencesKey)
+                if (keys.none { prefs[it] == unreadable }) prefs[keys.firstOrNull { prefs[it] == null } ?: return@edit] = unreadable
+                prefs[boardsKey] = replacement
+                replaced = true
+            } }
+        } catch (e: Exception) {
+            rethrowIfCancellation(e)
+            Logger.e("AndroidPlatformStateStorage", "Failed to replace the unreadable boards: ${e.message}")
+            throw StorageException("Failed to save boards data", e)
+        }
+        return replaced
     }
 
     override suspend fun updateHistoryJson(value: String) {

@@ -35,7 +35,7 @@ class DefaultBoardRepositoryPermitRaceTest {
             ) { "fetched" }
         }
 
-        assertTrue(result.timedOut)
+        assertTrue(result.unfinished)
         assertEquals(2, real.availablePermits)
     }
 

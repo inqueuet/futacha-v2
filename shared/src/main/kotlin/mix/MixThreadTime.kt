@@ -1,8 +1,9 @@
 package com.valoser.futacha.shared.mix
 
+import com.valoser.futacha.shared.text.REGEX_WORD
 import com.valoser.futacha.shared.model.CatalogItem
 
-private val FUTABA_IMAGE_TIME = Regex("/(?:thumb|cat|src)/(\\p{Nd}{13})s?\\.[\\p{IsAlphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{IsJoin_Control}]+$")
+private val FUTABA_IMAGE_TIME = Regex("/(?:thumb|cat|src)/(\\p{Nd}{13})s?\\.[${REGEX_WORD}]+$")
 private const val MIN_VALID_MILLIS = 1_104_537_600_000L // 2005-01-01
 private const val ONE_DAY_MILLIS = 86_400_000L
 
@@ -35,26 +36,4 @@ internal fun mixCreatedTimesByThreadNumber(items: List<CatalogItem>, nowMillis: 
         val fraction = (number - before.first).toDouble() / (after.first - before.first).toDouble()
         (before.second + ((after.second - before.second) * fraction).toLong()) to true
     }
-}
-
-/** 同じ板の中で、時刻のある前後の行から線で補う。両側に有る時だけ。戻りは (時刻, 推定か)。 */
-fun fillMissingCreatedAt(times: List<Long?>): List<Pair<Long?, Boolean>> {
-    val out = times.map { it to false }.toMutableList()
-    var i = 0
-    while (i < times.size) {
-        if (times[i] != null) { i++; continue }
-        var j = i
-        while (j < times.size && times[j] == null) j++
-        val before = (i - 1 downTo 0).firstOrNull { times[it] != null }
-        val after = if (j < times.size) j else null
-        if (before != null && after != null) {
-            val a = times[before]!!; val b = times[after]!!
-            for (k in i until j) {
-                val t = a + (b - a) * (k - before) / (after - before)
-                out[k] = t to true
-            }
-        }
-        i = j
-    }
-    return out
 }

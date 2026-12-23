@@ -2,8 +2,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.BodyStatuses
-import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.network.RequestNotSentException
 import com.valoser.futacha.shared.network.http.*
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.site.stableCompatHash
@@ -22,13 +23,15 @@ import kotlin.time.Clock
 import com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES
 
 private const val TOSHIAKI_UPS_MAX_BYTES = 3_000_000
+/** The most an あぷ小 comment sends; the field takes no more, and a longer one is refused, never cut. */
+internal const val TOSHIAKI_UPS_COMMENT_MAX_CHARS = 1000
 private const val TOSHIAKI_UPS_ENDPOINT = "https://dec.2chan.net/up2/up.php"
 private const val TOSHIAKI_UPS_INDEX = "https://dec.2chan.net/up2/up.htm"
 private const val TOSHIAKI_UPS_RESPONSE_MAX_BYTES = 2 * 1024 * 1024
 private val toshiakiUpsErrorRegex = Regex("<font[^>]*color=red[^>]*><b>(.*?)<br><br>", RegexOption.IGNORE_CASE)
 private val toshiakiUpsHtmlTagRegex = Regex("<[^>]+>")
 private val toshiakiUpsUploadedFileRegex = Regex(
-    "(?:href|src)\\p{IsWhite_Space}*=\\p{IsWhite_Space}*['\"][^'\"]*/(fu\\p{Nd}{5,10}\\.[0-9a-z]{2,4})['\"]",
+    "(?:href|src)[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"][^'\"]*/(fu\\p{Nd}{5,10}\\.[0-9a-z]{2,4})['\"]",
     RegexOption.IGNORE_CASE
 )
 private val toshiakiUpsUnsafeFileNameRegex = Regex("[^A-Za-z0-9._-]")
@@ -46,10 +49,16 @@ internal suspend fun uploadCompatUps(
     require(attachment.bytes.isNotEmpty()) { "ファイルの準備に失敗しました" }
     require(attachment.bytes.size <= TOSHIAKI_UPS_MAX_BYTES) { "ファイルサイズ超過です\n3000KBまで" }
     require(deleteKey.isNotBlank()) { "削除キーがありません" }
+    // Refused whole before anything is sent: the comment was cut to its first 1000 characters, unseen.
+    require(comment.length <= TOSHIAKI_UPS_COMMENT_MAX_CHARS) { "コメントは${TOSHIAKI_UPS_COMMENT_MAX_CHARS}文字までです" }
     // A per-upload random part, so another person's same-named file in the same millisecond never matches
     // (audit 50). The same token is used for every index read of this upload.
     val token = stableCompatHash("${attachment.fileName}:$nowEpochMillis:$tokenNonce")
-    val responseBody = readResponseBody { client.execute(HttpRequestSpec(
+    // Whether the uploader answered: a failure before its answer (the connection cut, no answer in time) leaves the file
+    // perhaps taken, and is told so ([UpsUploadResultUnknown]); only one refused before sending is a plain failure.
+    var answered = false
+    val responseBody = try {
+        readResponseBody { client.execute(HttpRequestSpec(
         HttpMethodName.POST,
         TOSHIAKI_UPS_ENDPOINT,
         headers = listOf(
@@ -64,7 +73,7 @@ internal suspend fun uploadCompatUps(
             // and the comment was garbled. Encode it like the board forms do.
             MultipartPart.Binary(
                 "com",
-                toshiakiUpsShiftJisCommentBytes("${comment.cutText(1000)} $token$appVersion"),
+                toshiakiUpsShiftJisCommentBytes("$comment $token$appVersion"),
                 listOf(HttpHeaders.ContentType to "text/plain; charset=Shift_JIS"),
             ),
             MultipartPart.Text("pass", deleteKey),
@@ -78,9 +87,21 @@ internal suspend fun uploadCompatUps(
             ),
         )),
     )) { response ->
+        answered = true
+        // Only a definite refusal is told as one.
+        if (!response.isSuccess && !com.valoser.futacha.shared.network.isDefiniteWriteRefusal(response.status)) throw UpsUploadResultUnknown("Http ${response.status} Error")
         if (!response.isSuccess) error("Http ${response.status} Error")
-        readBoundedHttpResponseText(response, BodyStatuses.SuccessOnly, TOSHIAKI_UPS_RESPONSE_MAX_BYTES)
+        try {
+            readBoundedHttpResponseText(response, BodyStatuses.SuccessOnly, TOSHIAKI_UPS_RESPONSE_MAX_BYTES)
+        } catch (unread: java.io.IOException) {
+            throw UpsUploadResultUnknown(unread.message ?: "応答を読めませんでした", unread)
+        }
     } }
+    } catch (failure: java.io.IOException) {
+        // The connection cut, no answer in time: the file may be there. Refused before sending is a plain failure.
+        if (answered || failure is RequestNotSentException) throw failure
+        throw UpsUploadResultUnknown(failure.message ?: "応答がありませんでした", failure)
+    }
     val errorMessage = toshiakiUpsErrorRegex
         .find(responseBody.replace('\n', ' '))?.groupValues?.getOrNull(1)
     if (!errorMessage.isNullOrBlank()) {
@@ -113,8 +134,17 @@ internal suspend fun uploadCompatUps(
         findCompatUpsUploadedFileName(indexBody, token)?.let { return@upload it }
         failure = "アップロードしたファイルが見つかりません"
     }
-    error("$failure\n$TOSHIAKI_UPS_MAY_HAVE_BEEN_ACCEPTED")
+    throw UpsUploadResultUnknown(failure)
 }
+
+/**
+ * An upload to あぷ小 that was sent, or may have been, whose result is not known: no answer came, the connection was cut,
+ * the answer could not be read, the server failed, or the file was not found in the index afterwards. Its message ends
+ * with [TOSHIAKI_UPS_MAY_HAVE_BEEN_ACCEPTED], which every mode shows, so a resend that would make a second file is never
+ * invited as if nothing had been sent. Before, a lost answer to the POST was told as a plain failure.
+ */
+internal class UpsUploadResultUnknown(detail: String, cause: Throwable? = null) :
+    IllegalStateException("$detail\n$TOSHIAKI_UPS_MAY_HAVE_BEEN_ACCEPTED", cause)
 
 /** The index reads after an accepted POST: 1 s, 2 s and 3 s apart with the default delay. */
 private const val TOSHIAKI_UPS_INDEX_ATTEMPTS = 3

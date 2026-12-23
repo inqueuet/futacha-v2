@@ -91,7 +91,7 @@ internal class AppStateHistoryFileStore(
         set(value) {
             snapshotState.value = value
             // R-2b: the auto-save size limit keeps the text of the threads in the history.
-            AutoSaveHistoryRegistry.publish(fileSystem, value)
+            AutoSaveHistoryRegistry.publish(fileSystem, value, unreadableEntries.isEmpty() && undecodableEntries.isEmpty())
         }
     private var cachedManifest: AppStateHistoryFileManifest? = null
     private val cachedEntriesByKey = HashMap<String, ThreadHistoryEntry>()
@@ -107,6 +107,13 @@ internal class AppStateHistoryFileStore(
      * failed once lost the entry for good. They are tried again at the next start.
      */
     private val unreadableEntries = LinkedHashMap<String, AppStateHistoryFileManifestEntry>()
+
+    /**
+     * Manifest entries whose file was read but does not decode, or is over the size limit. Kept in the manifest and on
+     * disk like [unreadableEntries] (the next change of any other thread deleted the file, the only copy), but counted
+     * apart: the move into the database takes their bytes along as skipped rows, and does not wait for a better read.
+     */
+    private val undecodableEntries = LinkedHashMap<String, AppStateHistoryFileManifestEntry>()
 
     override suspend fun readHistorySnapshot(
         clearLegacyHistoryJson: (suspend () -> Unit)?,
@@ -234,13 +241,23 @@ internal class AppStateHistoryFileStore(
         }
     }
 
+    /**
+     * The history the legacy preference holds. One that cannot be decoded is kept first as a private file of its own,
+     * named by its content (a second read writes nothing new), and only then read as empty: it was read as an empty history,
+     * and the migration then cleared the preference with no copy kept (CLAUDE.md, failures 6). When the copy cannot be
+     * written, the read fails, so nothing is written over the history.
+     */
     private suspend fun readLegacyHistory(
         readLegacyHistoryJson: suspend () -> String?
     ): List<ThreadHistoryEntry>? {
         val raw = readLegacyHistoryJson() ?: return null
-        return withContext(AppDispatchers.io) {
-            decodeAppStateHistory(raw, json, tag)
-        }
+        if (raw.isBlank()) return emptyList()
+        val decoded = withContext(AppDispatchers.io) { decodeAppStateHistoryOrNull(raw, json, tag) }
+        if (decoded != null) return decoded
+        val rescued = "$HISTORY_RESCUE_DIRECTORY/history-${historyRescueName(raw)}.json"
+        if (!fileSystem.exists(rescued)) fileSystem.writeString(rescued, raw).getOrThrow()
+        Logger.w(tag, "Kept an unreadable legacy history aside: $rescued")
+        return emptyList()
     }
 
     private suspend fun readHistoryFromManifest(
@@ -253,6 +270,7 @@ internal class AppStateHistoryFileStore(
         }
         val entriesByKey = mutableMapOf<String, ThreadHistoryEntry>()
         unreadableEntries.clear()
+        undecodableEntries.clear()
         // Up to 20,000 entry files were read one after another at every start. The files are read
         // and decoded a few at a time; the results are applied below in manifest order, and
         // the caches and the unreadable set are only touched there, from this one coroutine.
@@ -268,12 +286,17 @@ internal class AppStateHistoryFileStore(
             val entry = load.manifestEntry
             if (load.readError != null) {
                 Logger.w(tag, "Invalid split history entry '${entry.key}': ${load.readError.message}")
-                if (load.retainAsUnreadable) unreadableEntries[entry.key] = entry
+                when (load.keep) {
+                    KeptEntry.NONE -> Unit
+                    KeptEntry.UNREADABLE -> unreadableEntries[entry.key] = entry
+                    KeptEntry.UNDECODABLE -> undecodableEntries[entry.key] = entry
+                }
                 return@mapNotNull null
             }
             cachedEntryContentHashes[entry.key] = load.contentHash.orEmpty()
             load.decodeError?.let { error ->
                 Logger.e(tag, "Failed to decode split history entry '${entry.key}'", error)
+                undecodableEntries[entry.key] = entry
             }
             load.decoded?.also { entriesByKey[entry.key] = it }
         }
@@ -282,11 +305,14 @@ internal class AppStateHistoryFileStore(
         return snapshot
     }
 
+    /** Not kept: its file is not there. See [unreadableEntries] and [undecodableEntries]. */
+    private enum class KeptEntry { NONE, UNREADABLE, UNDECODABLE }
+
     private class HistoryEntryLoad(
         val manifestEntry: AppStateHistoryFileManifestEntry,
         val readError: Throwable? = null,
-        /** The file exists but could not be read: kept rather than dropped (see [unreadableEntries]). */
-        val retainAsUnreadable: Boolean = false,
+        /** How an entry not shown is kept. */
+        val keep: KeptEntry = KeptEntry.NONE,
         val contentHash: String? = null,
         val decoded: ThreadHistoryEntry? = null,
         val decodeError: Throwable? = null
@@ -296,11 +322,14 @@ internal class AppStateHistoryFileStore(
     private suspend fun loadHistoryEntryFile(entry: AppStateHistoryFileManifestEntry, budget: DecodeBudget): HistoryEntryLoad {
         val path = historyEntryPath(entry.key)
         val raw = readBoundedString(path, HISTORY_FILE_STORE_MAX_ENTRY_BYTES, budget).getOrElse { error ->
-            // An oversized or missing file is permanently unusable; anything else that
-            // fails on an existing file may succeed on a later read.
+            // A file that is there is kept: an oversized one as it is, anything else for a later read that may succeed.
             // A lookup that fails keeps it too: dropped, the next write would remove a file that may be there.
-            val retain = error !is IllegalArgumentException && fileSystem.presence(path) != FilePresence.Missing
-            return HistoryEntryLoad(entry, readError = error, retainAsUnreadable = retain)
+            val keep = when {
+                fileSystem.presence(path) == FilePresence.Missing -> KeptEntry.NONE
+                error is IllegalArgumentException -> KeptEntry.UNDECODABLE
+                else -> KeptEntry.UNREADABLE
+            }
+            return HistoryEntryLoad(entry, readError = error, keep = keep)
         }
         val decoded = withContext(AppDispatchers.io) {
             runCatching { json.decodeFromString(ThreadHistoryEntry.serializer(), raw) }
@@ -347,11 +376,13 @@ internal class AppStateHistoryFileStore(
         }
         if (history.isEmpty()) {
             unreadableEntries.clear()
-        } else if (unreadableEntries.isNotEmpty()) {
+            undecodableEntries.clear()
+        } else if (unreadableEntries.isNotEmpty() || undecodableEntries.isNotEmpty()) {
             // An entry that is active again was rewritten; the rest stay in the manifest (and
             // so are never treated as stale) behind the readable history.
             unreadableEntries.keys.removeAll(activeKeys)
-            for (descriptor in unreadableEntries.values) {
+            undecodableEntries.keys.removeAll(activeKeys)
+            for (descriptor in unreadableEntries.values + undecodableEntries.values) {
                 if (manifestEntries.size >= HISTORY_FILE_STORE_MAX_ENTRIES) break
                 if (activeKeys.add(descriptor.key)) {
                     if (orderUnchanged && previousEntries.getOrNull(manifestEntries.size)?.key != descriptor.key) {
@@ -704,3 +735,9 @@ private sealed interface RebuiltEntry {
 
 /** How many entry files the rebuild of the manifest reads in one go. */
 private const val HISTORY_FILE_STORE_REBUILD_SLICE = 64
+
+/** Where an unreadable legacy history is kept, as private files the person's data rescue can find. */
+internal const val HISTORY_RESCUE_DIRECTORY = "private/history_rescue"
+
+/** The name of a kept history: its content's hash, so the same text is kept once. */
+internal fun historyRescueName(raw: String): String = com.valoser.futacha.shared.util.fnv1a64OfUtf16Units(raw).toString(16).padStart(16, '0')

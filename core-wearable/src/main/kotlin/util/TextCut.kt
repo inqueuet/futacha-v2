@@ -32,8 +32,12 @@ fun CharSequence.cutText(maxUnits: Int): String {
  * and a check made afterwards saw only the cut text (two passwords alike in their first 256 units were "the same").
  * The Lint check CutFieldEdit fails a cut inside an input field's change handler; a search word, which may be lost, is
  * cut with [searchWordEdit] instead.
+ *
+ * A text already longer than the limit (a draft kept whole, never cut to fit) takes every edit that makes it shorter:
+ * refusing them left the person unable to delete down to the limit.
  */
-fun fieldEdit(previous: String, edited: String, maxUnits: Int): String = if (edited.length <= maxUnits) edited else previous
+fun fieldEdit(previous: String, edited: String, maxUnits: Int): String =
+    if (edited.length <= maxUnits || edited.length < previous.length) edited else previous
 
 /**
  * [fieldEdit] for a field whose text is shown, in a file that also masks one: the name says the person sees a refused

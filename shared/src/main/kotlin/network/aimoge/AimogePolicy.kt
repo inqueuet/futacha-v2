@@ -98,9 +98,12 @@ fun aimogePolicyRefusal(
 
 fun aimogeWaitMessage(seconds: Long): String = "あいもげの決まりで、あと${seconds}秒待ってから送ってください"
 
-/** The cooldown left: [cooldownSeconds] after [lastAtMillis] (null = never sent). */
+/**
+ * The cooldown left: [cooldownSeconds] after [lastAtMillis] (null = never sent). A last send in the future is another
+ * clock's (it was set back since): no wait is known, and the server decides. The wait lasted until the clock caught up.
+ */
 fun aimogeWaitSeconds(lastAtMillis: Long?, cooldownSeconds: Long, nowMillis: Long): Long {
-    if (lastAtMillis == null || cooldownSeconds <= 0) return 0
+    if (lastAtMillis == null || cooldownSeconds <= 0 || nowMillis < lastAtMillis) return 0
     val left = lastAtMillis + cooldownSeconds * 1000 - nowMillis
     return if (left <= 0) 0 else (left + 999) / 1000
 }

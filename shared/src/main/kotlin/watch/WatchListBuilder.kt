@@ -6,13 +6,15 @@ import com.valoser.futacha.shared.classic.ClassicWatchResult
 import com.valoser.futacha.shared.classic.shared.SharedKeys
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.network.BoardUrlResolver
+import com.valoser.futacha.shared.network.registeredBoardOf
 import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
 import com.valoser.futacha.shared.util.cutText
 import kotlinx.coroutines.flow.update
 
 /**
  * The list the watch shows ([WatchList]), made from what the phone keeps: ふたちゃ's watch-word matches and the patrol's
- * results ([ClassicWatchResult]s, newest first). [boards] is ふたちゃ's board list: an item opens on its board there
+ * results ([ClassicWatchResult]s, newest first). Only the threads not known to have fallen are listed and counted (asked for
+ * by the people using it): a thread found gone leaves the list, and comes back if a catalog shows it again. [boards] is ふたちゃ's board list: an item opens on its board there
  * (by its id), or by the board's address when it is not registered.
  *
  * While [titlesHidden] (the app lock is set) no item leaves the phone, only how many there are (a list without its titles
@@ -29,17 +31,19 @@ fun buildWatchList(
     removeAnswers: List<WatchListRemoveAnswer>,
     encode: (WatchList) -> String,
 ): WatchList {
+    val liveMatches = watchWordMatches.filter { it.active }
+    val livePatrol = patrol.filter { it.active }
     fun items(results: List<ClassicWatchResult>, kind: WatchListKind): List<WatchListItem> = if (titlesHidden) emptyList() else results.asSequence()
         .mapNotNull { watchListItemOf(it, kind, boards) }
         .take(WATCH_LIST_MAX_ITEMS)
         .toList()
-    var words = items(watchWordMatches, WatchListKind.WatchWordMatch)
-    var found = items(patrol, WatchListKind.Patrol)
+    var words = items(liveMatches, WatchListKind.WatchWordMatch)
+    var found = items(livePatrol, WatchListKind.Patrol)
     fun list() = WatchList(
         watchWordMatches = words,
         patrol = found,
-        watchWordMatchTotal = watchWordMatches.size,
-        patrolTotal = patrol.size,
+        watchWordMatchTotal = liveMatches.size,
+        patrolTotal = livePatrol.size,
         titlesHidden = titlesHidden,
         removeAnswers = removeAnswers.takeLast(WATCH_LIST_MAX_ANSWERS),
     )
@@ -63,8 +67,9 @@ private fun watchListItemOf(
 ): WatchListItem? {
     val history = result.history
     val board = when (kind) {
-        // A watch-word match keeps ふたちゃ's board id ([watchWordMatchOf]); a patrol result the compatibility key.
-        WatchListKind.WatchWordMatch -> boards.firstOrNull { it.id == history.boardKey }
+        // A watch-word match keeps ふたちゃ's board id ([watchWordMatchOf]); a patrol result the compatibility key. The
+        // thread's own address decides: an id is given out again after its board is deleted.
+        WatchListKind.WatchWordMatch -> registeredBoardOf(history.boardKey, "", history.canonicalUrl, boards)
         WatchListKind.Patrol -> boards.firstOrNull { SharedKeys.board(it).compatBoardKey == history.boardKey }
     }
     // Not registered (a board taken off since): the board the shared reader gives for the thread's address, for an あいもげ

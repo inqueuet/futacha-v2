@@ -34,7 +34,7 @@ class CompatDrawingOrientationInstrumentedTest {
             activity.setContent {
                 MaterialTheme {
                     ToshiakiPostDrawingScreen(
-                        onSaved = {},
+                        onSaved = { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached },
                         onBack = {},
                         forceLandscape = true
                     )

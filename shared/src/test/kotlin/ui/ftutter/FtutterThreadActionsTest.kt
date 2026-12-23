@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
 import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.ui.board.thread.ArchivedThreadCopy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -22,10 +23,12 @@ import kotlin.test.assertTrue
  * 以前は画面のスコープで送っていたので、タブを切り替えると取り消されて結果が出なかった。
  */
 class FtutterThreadActionsTest {
+    private val ArchivedThreadCopy.shownId get() = over(visible = null, visibleIsLocalCopy = false).threadId
+
     @Test
     fun aSendGoesOnAfterTheScreenThatStartedItIsGone() = runBlocking<Unit> {
         val appJob = Job(coroutineContext.job)
-        val actions = FtutterThreadActions(CoroutineScope(coroutineContext + appJob))
+        val actions = FtutterThreadActions(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(coroutineContext + appJob)))
         val gate = CompletableDeferred<Unit>()
         var done = false
         val screen = launch {
@@ -47,19 +50,19 @@ class FtutterThreadActionsTest {
 
     @Test
     fun anArchiveFetchedAfterLeavingIsKeptForTheReopenedScreenWithinALimit() {
-        val actions = FtutterThreadActions(CoroutineScope(Job()))
-        fun page(id: String) = ThreadPage(id, null, null, null, emptyList())
+        val actions = FtutterThreadActions(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(Job())))
+        fun page(id: String) = ArchivedThreadCopy(ThreadPage(id, null, null, null, emptyList()), id)
         (1..9).forEach { actions.putArchived("b/$it", page("$it")) }
         assertNull(actions.archived("b/1"))
-        assertEquals("9", actions.archived("b/9")?.threadId)
-        assertEquals("2", actions.archived("b/2")?.threadId)
+        assertEquals("9", actions.archived("b/9")?.shownId)
+        assertEquals("2", actions.archived("b/2")?.shownId)
     }
 
     /** L16：送信中に押された2回目は送らずに false を返す（呼び出し側が知らせを出す）。 */
     @Test
     fun aSecondSendWhileOneIsRunningIsRefusedVisibly() = runBlocking<Unit> {
         val appJob = Job(coroutineContext.job)
-        val actions = FtutterThreadActions(CoroutineScope(coroutineContext + appJob))
+        val actions = FtutterThreadActions(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(coroutineContext + appJob)))
         val gate = CompletableDeferred<Unit>()
         assertTrue(actions.run("b/1:remote") { gate.await() })
         var ran = false
@@ -75,23 +78,23 @@ class FtutterThreadActionsTest {
     /** L133：持ち越しが溢れた時は、最も前に取った過去ログを捨てる（状態の Map の並びは入れた順ではない）。 */
     @Test
     fun theOldestHeldArchiveIsDroppedWhateverTheMapOrder() {
-        fun page(id: String) = ThreadPage(id, null, null, null, emptyList())
+        fun page(id: String) = ArchivedThreadCopy(ThreadPage(id, null, null, null, emptyList()), id)
         val candidates = listOf("may/b/1442001717", "img/b/1474754356", "may/b/1439396540", "img/b/1474732998",
             "may/b/1439384684", "img/b/1474737500", "may/b/1440876980", "img/b/1474738814")
         // 修正前の捨て方（Map の先頭）が、最初に入れた1件と違う並びにする。
         val hashFirst = androidx.compose.runtime.mutableStateMapOf<String, Int>().apply { candidates.forEach { put(it, 0) } }.keys.first()
         val inserted = candidates.filter { it != hashFirst } + hashFirst
         assertTrue(inserted.first() != hashFirst)
-        val actions = FtutterThreadActions(CoroutineScope(Job()))
+        val actions = FtutterThreadActions(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(Job())))
         inserted.forEach { actions.putArchived(it, page(it)) }
         actions.putArchived("may/b/1443000000", page("new"))
         assertNull(actions.archived(inserted.first()), "The first archive taken is the one to drop")
-        inserted.drop(1).forEach { assertEquals(it, actions.archived(it)?.threadId, it) }
-        assertEquals("new", actions.archived("may/b/1443000000")?.threadId)
+        inserted.drop(1).forEach { assertEquals(it, actions.archived(it)?.shownId, it) }
+        assertEquals("new", actions.archived("may/b/1443000000")?.shownId)
         // 取り直した過去ログは新しい側へ移る。
         actions.putArchived(inserted[1], page(inserted[1]))
         actions.putArchived("may/b/1443000001", page("newer"))
-        assertEquals(inserted[1], actions.archived(inserted[1])?.threadId)
+        assertEquals(inserted[1], actions.archived(inserted[1])?.shownId)
         assertNull(actions.archived(inserted[2]))
     }
 }

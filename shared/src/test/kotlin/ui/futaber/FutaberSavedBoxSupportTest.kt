@@ -67,11 +67,14 @@ class FutaberSavedBoxSupportTest {
 
     private suspend fun offlineRepositoryChecks() {
         val saved = page("123")
-        val repository = FutaberOfflineRepository(FakeBoardRepository(), "123", saved)
+        var asked = 0
+        val repository = FutaberOfflineRepository(FakeBoardRepository(onAccess = { asked++ }), "123", saved)
         assertSame(saved, repository.getThread("https://may.2chan.net/b/futaba.php", "123"))
         assertSame(saved, repository.getThreadContent("https://may.2chan.net/b/futaba.php", "123").page)
-        // Another thread number is not answered from the saved copy.
+        assertEquals(0, asked, "the saved copy answers without the real one")
+        // Another thread number is not answered from the saved copy: the real one is asked, whatever it answers.
         val other = runCatching { repository.getThread("https://example.com/t/futaba.php", "999") }
-        other.getOrNull()?.let { assertNotSame(saved, it) }
+        assertEquals(1, asked, "the real one was asked for another thread")
+        assertNotSame(saved, other.getOrNull())
     }
 }

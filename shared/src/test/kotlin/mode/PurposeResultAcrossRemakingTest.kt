@@ -45,14 +45,14 @@ class PurposeResultAcrossRemakingTest {
 
     private fun setUp(results: MutableList<String?>, launches: MutableList<ExperienceProfileActivityResultLauncher<Intent>>): StateRestorationTester {
         val tester = StateRestorationTester(compose)
-        tester.setContent {
+        tester.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner, LocalExperienceProfileUiController provides controller) {
                 val launcher = rememberPurposeResultLauncher(ActivityResultContracts.StartActivityForResult()) { _, _, purpose ->
                     results += purpose
                 }
                 launches += launcher
             }
-        }
+        }}
         return tester
     }
 

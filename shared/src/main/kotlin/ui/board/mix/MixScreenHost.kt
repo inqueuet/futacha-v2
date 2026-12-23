@@ -57,9 +57,11 @@ internal fun rememberMixDefinitionsWhileShown(
     decode: (String?) -> List<MixDefinition> = ::mixDefinitionsOnRead,
 ): List<MixDefinition>? {
     val shown by com.valoser.futacha.shared.ui.rememberScreenShown()
-    val decoded = remember(isLoaded, preferences) { MixDefinitionsDecoded(decode) }
+    // Keyed on the decoding too (a reference to the same function is equal each composition): a new one decodes anew.
+    val decoded = remember(isLoaded, preferences, decode) { MixDefinitionsDecoded(decode) }
     val definitions by produceState<List<MixDefinition>?>(null, isLoaded, preferences, shown, decoded) {
         if (!shown) return@produceState
+        @Suppress("CollectWhileStopped") // runs only while shown: it returns above when not
         kotlinx.coroutines.flow.combine(isLoaded, preferences.map { it[MIX_DEFINITIONS_KEY] }) { loaded, raw -> MixListRead(loaded, raw) }
             .distinctUntilChanged()
             .collectLatest { read -> value = if (read.loaded) decoded.of(read.raw) else null }
@@ -79,7 +81,10 @@ internal sealed interface MixOpenResult {
     }
 }
 
-internal suspend fun firstMixIdOrCreate(store: ClassicStore, boardUrls: List<String>, nowMillis: Long, confirmMembers: suspend (List<String>) -> Boolean): MixOpenResult {
+/** Opens the first MIX, or makes it. A double tap makes one: the later tap opens what the earlier one made ([MixStore.createOnce]). */
+internal suspend fun firstMixIdOrCreate(
+    store: ClassicStore, boardUrls: List<String>, nowMillis: Long, confirmMembers: suspend (List<String>) -> Boolean,
+): MixOpenResult {
     val mixStore = MixStore(store)
     val loaded = mixStore.load()
     val mixes = when (loaded) {
@@ -91,7 +96,7 @@ internal suspend fun firstMixIdOrCreate(store: ClassicStore, boardUrls: List<Str
     val members = boardUrls.filter { !it.contains("example.com") }.take(MAX_MIX_MEMBERS)
     if (members.size < 2) return MixOpenResult.Refused("板を2つ以上登録してください")
     if (!confirmMembers(members)) return MixOpenResult.Cancelled
-    return when (val created = mixStore.create("まとめ", members, MixOrderKind.ALTERNATE, nowMillis)) {
+    return when (val created = mixStore.createOnce("まとめ", members, MixOrderKind.ALTERNATE, nowMillis)) {
         is MixCreateResult.Refused -> MixOpenResult.Refused(created.message)
         is MixCreateResult.Created -> MixOpenResult.Opened(created.id)
     }

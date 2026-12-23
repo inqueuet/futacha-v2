@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.state
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -21,6 +23,23 @@ class AppLockPasswordStoreTest {
         assertEquals(false, storage.appLockBiometricEnabledState.value)
         assertNull(store.appLockPasswordHash.first())
         assertEquals("", storage.appLockPasswordHashState.value)
+    }
+
+    /** The hash of a new password takes a while: a 解除 pressed during it is the newer, and the lock stays off. */
+    @Test
+    fun aClearAskedForWhileAPasswordIsBeingHashedStands() = runBlocking {
+        val storage = BaseInMemoryPlatformStateStorage()
+        val store = AppStateStore(storage)
+        assertTrue(store.setAppLockPassword("1234"))
+        val change = async(start = CoroutineStart.UNDISPATCHED) { store.setAppLockPassword("5678") }
+        val clear = async(start = CoroutineStart.UNDISPATCHED) { store.clearAppLockPassword() }
+        assertTrue(change.await() && clear.await())
+        assertEquals("", storage.appLockPasswordHashState.value)
+        // And of two passwords the later one is kept, whichever is hashed first.
+        val first = async(start = CoroutineStart.UNDISPATCHED) { store.setAppLockPassword("1111") }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { store.setAppLockPassword("2222") }
+        assertTrue(first.await() && second.await())
+        assertTrue(verifyAppLockPassword("2222", storage.appLockPasswordHashState.value!!))
     }
 
     private val legacy =
@@ -48,6 +67,19 @@ class AppLockPasswordStoreTest {
         // An already migrated hash is left alone.
         assertEquals(com.valoser.futacha.shared.ui.AppLockSubmitOutcome.Unlocked, submitter.submit("1234", migrated, tracker))
         assertEquals(migrated, storage.appLockPasswordHashState.value)
+    }
+
+    /** What the lock screen, the notifications and the watch read: a damaged value locks, and a new password ends it. */
+    @Test
+    fun aDamagedStoredValueIsStillALockForEveryReader() = runBlocking {
+        val storage = BaseInMemoryPlatformStateStorage()
+        val store = AppStateStore(storage)
+        for (damaged in listOf(legacy.dropLast(1), "pbkdf2-v1:1:2:3", "later-v9:abc")) {
+            storage.appLockPasswordHashState.value = damaged
+            assertTrue(isAppLockDeviceCredentialMarker(store.appLockPasswordHash.first()), damaged)
+        }
+        assertTrue(store.setAppLockPassword("1234"))
+        assertTrue(verifyAppLockPassword("1234", store.appLockPasswordHash.first()))
     }
 
     @Test

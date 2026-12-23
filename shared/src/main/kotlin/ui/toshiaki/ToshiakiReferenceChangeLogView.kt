@@ -42,7 +42,7 @@ internal fun ToshiakiReferenceChangeLogView(
         factory = { context ->
             runCatching {
                 check(generation <= MAX_RENDER_PROCESS_REBUILDS) { "WebView renderer keeps dying" }
-                com.valoser.futacha.shared.web.FutachaWebViews.create(context).apply {
+                checkNotNull(com.valoser.futacha.shared.web.FutachaWebViews.createOrNull(context)) { "no WebView" }.apply {
                     setInitialScale(100)
                     isVerticalScrollBarEnabled = true
                     settings.javaScriptEnabled = false

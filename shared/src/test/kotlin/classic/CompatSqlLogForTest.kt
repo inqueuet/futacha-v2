@@ -7,6 +7,7 @@ import com.valoser.futacha.shared.state.classicstore.RecordingCompatSql
 import com.valoser.futacha.shared.state.classicstore.SupportCompatSql
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Job
 
 /**
  * 12-S1 (design part 2, 2-3): the statement log of the compatibility store's unit tests.
@@ -17,15 +18,15 @@ import java.util.concurrent.ConcurrentHashMap
  *  - `b`: on Room ([SupportCompatSql] over `FutachaDatabase.openHelper.writableDatabase`), the file opened by the
  *    app's own opening sequence (CompatDatabaseOpener; since 12-S1 the product path, so nothing is set for it).
  * Each store's log goes to `<futacha.compatSqlLogDir>/<test class>#<test method>#<n>.log` when the JVM exits (n counts
- * the stores one test made, in order). One line per call, normalized ([normalize]) so that two runs of the same code
- * write the same files.
+ * the stores one test made, in order). One line per call, normalized ([normalize]) and put in order
+ * ([StatementLog]) so that two runs of the same code write the same files.
  */
 internal object CompatSqlLogForTest {
     private val mode: String? = System.getProperty("futacha.compatSqlLog")
     private val directory: File? = System.getProperty("futacha.compatSqlLogDir")?.let(::File)
 
     /** Store logs by file name; written once, when the JVM exits. */
-    private val logs = ConcurrentHashMap<String, MutableList<String>>()
+    private val logs = ConcurrentHashMap<String, StatementLog>()
     private val storesPerTest = ConcurrentHashMap<String, Int>()
 
     /** Epoch milliseconds read from the clock during the run fall in this window (see [normalize]). */
@@ -47,17 +48,54 @@ internal object CompatSqlLogForTest {
         if (mode == null) return
         val ordinal = storesPerTest.merge(test, 1, Int::plus)!!
         val fileName = "$test#$ordinal.log"
-        val log = mutableListOf<String>()
+        val log = StatementLog()
         check(logs.putIfAbsent(fileName, log) == null) { "Two logs named $fileName" }
-        val uuids = mutableMapOf<String, String>()
-        store.compatSqlWrapperForTest = { sql ->
-            RecordingCompatSql(sql) { statement ->
-                synchronized(log) { log += normalize(statement.toString(), uuids) }
-            }
-        }
+        withoutTheExpiryJob(store)
+        store.compatSqlWrapperForTest = { sql -> RecordingCompatSql(sql, log::add) }
         if (mode == "a") store.openWithHelperForTest = true
         // 12-S7 (design 6-1): the log keeps today's history route in both modes.
         store.historyImportOffForTest = true
+    }
+
+    /**
+     * The job that expires closed tabs starts by itself after a close, and never runs in a recorded store. Most tests close
+     * at a small fixed time while the store's clock is the real one, so the job ran at once: whether it had taken the
+     * record away before the test's next read, and where its own statements stood, changed from run to run. The same reads
+     * and deletes are recorded where a test asks for them (the load of the closed tabs).
+     */
+    fun withoutTheExpiryJob(store: AndroidCompatibilityStore) {
+        store.closedBatchExpiryContextForTest = Job().apply { cancel() }
+    }
+
+    /**
+     * One store's log. A read outside any transaction has no place in the order: a screen makes it at a moment of its own,
+     * and a test that waits for an answer repeats it until the answer comes. Those reads are kept once each, sorted, after
+     * the rest, so a read added, lost or made for each row (its arguments differ) still changes the log. Transactions, and
+     * writes anywhere, keep their order and their number.
+     */
+    internal class StatementLog {
+        private val uuids = mutableMapOf<String, String>()
+        private val ordered = mutableListOf<String>()
+        private val looseReads = sortedSetOf<String>()
+        /** Threads inside a transaction, with its depth: a transaction belongs to its thread. */
+        private val transactions = mutableMapOf<Thread, Int>()
+
+        @Synchronized fun add(statement: RecordingCompatSql.Statement) {
+            val thread = Thread.currentThread()
+            val line = normalize(statement.toString(), uuids)
+            if (statement.method in READS && thread !in transactions) looseReads += line else ordered += line
+            when (statement.method) {
+                "beginTransaction" -> transactions.merge(thread, 1, Int::plus)
+                "endTransaction" -> transactions.computeIfPresent(thread) { _, depth -> (depth - 1).takeIf { it > 0 } }
+            }
+        }
+
+        @Synchronized fun lines(): List<String> =
+            if (looseReads.isEmpty()) ordered.toList() else ordered + "Reads outside a transaction, each once:" + looseReads
+
+        private companion object {
+            val READS = setOf("query", "rawQuery", "longForQuery", "queryNumEntries", "simpleQueryForLong")
+        }
     }
 
     /**
@@ -166,7 +204,7 @@ internal object CompatSqlLogForTest {
         val target = directory ?: return
         target.mkdirs()
         logs.forEach { (fileName, log) ->
-            val lines = synchronized(log) { log.toList() }
+            val lines = log.lines()
             File(target, fileName.replace(Regex("[^A-Za-z0-9._#$-]"), "_"))
                 .writeText(lines.joinToString("\n", postfix = if (lines.isEmpty()) "" else "\n"))
         }

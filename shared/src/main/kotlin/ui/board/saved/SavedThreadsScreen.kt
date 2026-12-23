@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.saved
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.util.cutText
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
@@ -71,7 +73,9 @@ fun SavedThreadsScreen(
     var deleteConfirmTarget by remember(repository) { mutableStateOf<SavedThread?>(null) }
     var deletingThread by remember(repository) { mutableStateOf<SavedThread?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val notices = com.valoser.futacha.shared.ui.board.rememberFutachaNotices(snackbarHostState)
     val coroutineScope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
 
     suspend fun reloadSavedThreads(showLoadingState: Boolean, showAsScreenError: Boolean): Boolean {
         if (showLoadingState) {
@@ -81,7 +85,11 @@ fun SavedThreadsScreen(
             loadError = null
         }
         try {
-            if (recoverUnindexedThreads) { val _ = repository.recoverUnindexedThreads().getOrThrow() }
+            // Also once the index came from an older backup after a damaged index.json: saves indexed since are on disk
+            // but were no longer listed (the auto-save repository says no; it is never recovered).
+            if (recoverUnindexedThreads || repository.needsRecoveryAfterADamagedIndex()) {
+                val _ = repository.recoverUnindexedThreads().getOrThrow()
+            }
             loadSavedThreadsSnapshot(repository).getOrThrow().let { snapshot ->
                 threads = snapshot.threads
                 totalSize = snapshot.totalSize
@@ -214,7 +222,7 @@ fun SavedThreadsScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(contentState.threads, key = { it.storageId ?: "${it.boardId}:${it.threadId}" }) { thread ->
+                        uniqueItems(contentState.threads, key = { it.storageId ?: "${it.boardId}:${it.threadId}" }) { thread ->
                             SavedThreadCard(
                                 thread = thread,
                                 onClick = {
@@ -250,22 +258,21 @@ fun SavedThreadsScreen(
                             if (deletingThread != null) return@TextButton
                             deletingThread = thread
                             deleteConfirmTarget = null
-                            coroutineScope.launch {
-                                val deleteOutcome = try {
-                                    resolveSavedThreadsDeleteUiOutcome(
-                                        deleteSavedThreadAndReload(
-                                            repository = repository,
-                                            thread = thread
-                                        )
+                            // The delete runs on lasting work (leaving the screen does not stop it half way); what it
+                            // tells goes to the app's notices, seen on whatever screen is up then.
+                            lastingWork.asScope.launchAlwaysCleaning(cleanUp = { deletingThread = null }) {
+                                val deleteOutcome = resolveSavedThreadsDeleteUiOutcome(
+                                    deleteSavedThreadAndReload(
+                                        repository = repository,
+                                        thread = thread
                                     )
-                                } finally {
-                                    deletingThread = null
-                                }
+                                )
+                                deletingThread = null
                                 deleteOutcome.updatedSnapshot?.let { snapshot ->
                                     threads = snapshot.threads
                                     totalSize = snapshot.totalSize
                                 }
-                                snackbarHostState.showSnackbar(deleteOutcome.message)
+                                notices(deleteOutcome.message)
                             }
                         }
                     ) {

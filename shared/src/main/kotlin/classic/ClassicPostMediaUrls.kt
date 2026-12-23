@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.media.FutabaMediaKind
@@ -186,7 +187,7 @@ internal val classicApuSmallBareFileRegex = Regex(
     RegexOption.IGNORE_CASE
 )
 
-internal val classicHtmlBreakRegex = Regex("<br\\p{IsWhite_Space}*/?>", RegexOption.IGNORE_CASE)
+internal val classicHtmlBreakRegex = Regex("<br[${REGEX_SPACE}]*/?>", RegexOption.IGNORE_CASE)
 
 internal val classicBoundedHtmlTagRegex = Regex("<[^>]{0,500}>", RegexOption.IGNORE_CASE)
 

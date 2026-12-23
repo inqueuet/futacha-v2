@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -278,12 +279,13 @@ internal fun ThreadMediaPreviewPager(
         val closeDragState = androidx.compose.foundation.gestures.rememberDraggableState { delta ->
             if (!startGuard.blocked) closeOffset = (closeOffset + delta).coerceAtLeast(0f)
         }
-        val closeFraction = if (previewSize.height > 0) (closeOffset / previewSize.height).coerceIn(0f, 1f) else 0f
+        // Read only while drawing: the close drag changes it every frame, and read while composing it composed the viewer.
+        fun closeFraction() = if (previewSize.height > 0) (closeOffset / previewSize.height).coerceIn(0f, 1f) else 0f
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .privacyWindowFilter()
-                .background(Color.Black.copy(alpha = 1f - closeFraction * 0.8f))
+                .drawBehind { drawRect(Color.Black.copy(alpha = 1f - closeFraction() * 0.8f)) }
                 .onSizeChanged { previewSize = it }
                 .semantics {
                     if (canNavigate) {
@@ -338,7 +340,7 @@ internal fun ThreadMediaPreviewPager(
                     .fillMaxSize()
                     .graphicsLayer {
                         translationY = closeOffset
-                        alpha = 1f - closeFraction * 0.5f
+                        alpha = 1f - closeFraction() * 0.5f
                     }
                     .nestedScroll(startGuard),
                 userScrollEnabled = canNavigate && shownPage?.isZoomed != true,
@@ -354,8 +356,11 @@ internal fun ThreadMediaPreviewPager(
                     onDispose { if (pages[virtualPage] === page) pages.remove(virtualPage) }
                 }
                 val settledPage = pagerState.settledPage
-                val isVisible = virtualPage == settledPage ||
-                    pagerState.layoutInfo.visiblePagesInfo.any { it.index == virtualPage }
+                // Derived: the pager's layout changes every frame of a swipe, and read here it composed every page again.
+                val shownByLayout by remember(pagerState, virtualPage) {
+                    androidx.compose.runtime.derivedStateOf { pagerState.layoutInfo.visiblePagesInfo.any { it.index == virtualPage } }
+                }
+                val isVisible = virtualPage == settledPage || shownByLayout
                 Box(
                     Modifier
                         .fillMaxSize()

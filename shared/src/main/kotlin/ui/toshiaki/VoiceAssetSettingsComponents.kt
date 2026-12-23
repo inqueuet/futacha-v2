@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,6 +12,7 @@ import com.valoser.futacha.shared.ui.media.mediaEditorDialogProperties
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.audio.*
 import com.valoser.futacha.shared.audio.voicevox.*
+import kotlin.math.roundToInt
 
 @Composable
 internal fun VoiceAssetSettings(runtime: SpeechRuntime?, settings: SpeechSettings,
@@ -26,15 +28,15 @@ internal fun VoiceAssetSettings(runtime: SpeechRuntime?, settings: SpeechSetting
         Text(runtime?.platform?.unavailableReason ?: "この環境ではずんだもんを利用できません")
         return
     }
-    val state by runtime.assets.state.collectAsState()
+    val state by runtime.assets.state.collectAsStateWithLifecycle()
     // The deletion and its result belong to the runtime, so they are shown again after returning (L10).
-    val deletion by runtime.deletion.collectAsState()
+    val deletion by runtime.deletion.collectAsStateWithLifecycle()
     val removing = deletion.removing
     var confirmDelete by remember { mutableStateOf(false) }
     var licenses by remember { mutableStateOf(false) }
     // Checked again after each change of the data, also one by a runtime of an earlier screen, which this store's own
     // state does not see.
-    val changes by runtime.assets.changes.collectAsState()
+    val changes by runtime.assets.changes.collectAsStateWithLifecycle()
     LaunchedEffect(runtime, changes) { runtime.assets.refresh() }
     Row {
         RadioButton(settings.engine == SpeechEngineKind.VOICEVOX_ZUNDAMON,
@@ -45,14 +47,14 @@ internal fun VoiceAssetSettings(runtime: SpeechRuntime?, settings: SpeechSetting
         }
     }
     Text("VOICEVOX:ずんだもん")
-    Text("初回に約82MBをダウンロードし、端末に約166MB保存します。準備には約256MiBの空き容量が必要です。取得後はオフラインで読み上げます。読み上げる文章は送信しません。")
+    Text("初回に約${VOICE_DOWNLOAD_MB}MBをダウンロードし、端末に約${VOICE_INSTALLED_MB}MB保存します。準備には約256MiBの空き容量が必要です。取得後はオフラインで読み上げます。読み上げる文章は送信しません。")
     Text("取得はこの画面を離れても続きます。アプリ終了などで中断した場合は、ここから再開・削除できます。")
     if (state.busy) {
         LinearProgressIndicator(progress = { (state.bytes.toFloat() / VoiceAssetManifest.DOWNLOAD_BYTES).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
         Text(when (state.stage) {
             VoiceAssetStage.EXTRACTING -> "辞書を準備しています"
             VoiceAssetStage.VERIFYING -> "音声データを確認しています"
-            else -> "ダウンロード中：${state.bytes / 1_000_000} / 82MB"
+            else -> "ダウンロード中：${state.bytes / 1_000_000} / ${VOICE_DOWNLOAD_MB}MB"
         })
         TextButton(onClick = { runtime.cancelVoiceAssetDownload() }) { Text("中断") }
     } else if (state.ready) {
@@ -94,7 +96,7 @@ internal fun VoiceAssetSettings(runtime: SpeechRuntime?, settings: SpeechSetting
 @Composable
 internal fun VoicePitchSlider(saved: Float, onSave: (Float) -> Unit) {
     var value by remember(saved) { mutableFloatStateOf(saved) }
-    Text("ずんだもんの声の高さ：${(value * 100).toInt()}")
+    Text("ずんだもんの声の高さ：${(value * 100).roundToInt()}")
     Slider(value, { value = it }, valueRange = -0.15f..0.15f, steps = 29,
         onValueChangeFinished = { onSave(value) }, modifier = Modifier.testTag("speech-zundamon-pitch"))
     TextButton(onClick = { value = 0f; onSave(0f) }) { Text("声の高さを標準に戻す") }

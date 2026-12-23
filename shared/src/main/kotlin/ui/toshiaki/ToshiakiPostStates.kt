@@ -34,8 +34,18 @@ internal class ToshiakiPostDraftState(
     val deleteKeyRefusal: String?
         get() = if (deleteKeyRefusedState.value) com.valoser.futacha.shared.ui.maskedInputRefusal(TOSHIAKI_POST_DELETE_KEY_MAX_LENGTH) else null
 
-    /** Why the post cannot be sent now: a refused delete key first (the field holds what was there before), then [other]. */
-    fun whyNotSendable(other: () -> String?): String? = deleteKeyRefusal ?: other()
+    /**
+     * Why the post cannot be sent now: a refused delete key first (the field holds what was there before), then a picture
+     * the form names but does not hold, then [other].
+     *
+     * A draft's picture that could not be read stays named in the form (its locator) with nothing to send. Sent as it was,
+     * the post went as text only, and the accepted post's clean-up then deleted the draft with the picture's file.
+     */
+    fun whyNotSendable(other: () -> String?): String? = deleteKeyRefusal ?: namedPictureNotHeld ?: other()
+
+    /** The refusal while the form names a picture it could not read ([attachmentLocator] without [attachment]). */
+    val namedPictureNotHeld: String?
+        get() = if (attachmentLocator != null && attachment == null) TOSHIAKI_DRAFT_ATTACHMENT_NOT_HELD_REFUSAL else null
     val attachmentState = mutableStateOf<SanitizedAttachment?>(null)
     var attachment by attachmentState
     val attachmentLocatorState = mutableStateOf<String?>(null)

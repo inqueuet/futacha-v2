@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
 import androidx.activity.ComponentActivity
@@ -31,7 +30,7 @@ class BoardDragReorderInstrumentedTest {
         rule.setContent {
             MaterialTheme { Box(Modifier.fillMaxWidth().height(700.dp)) { ToshiakiProfileTheme(null) {
                 ToshiakiMainScreen(boards, onOpenDrawer = {}, onCloseDrawer = {}, onOpenSettings = {}, onOpenHelp = {}, onOpenSavedThreads = {},
-                    onUpdateBoards = {}, onBoardSelected = {}, onBoardUpsert = {}, onBoardDelete = {},
+                    onUpdateBoards = {}, onBoardSelected = {}, onBoardsUpsert = { _, _ -> }, onBoardsDelete = { _, _ -> },
                     onBoardsReordered = { saved = it.map { b -> b.name } })
             } } }
         }
@@ -60,7 +59,7 @@ class BoardDragReorderInstrumentedTest {
         rule.setContent {
             MaterialTheme { Box(Modifier.fillMaxWidth().height(700.dp)) { ToshiakiProfileTheme(null) {
                 ToshiakiMainScreen(boards, onOpenDrawer = {}, onCloseDrawer = {}, onOpenSettings = {}, onOpenHelp = {}, onOpenSavedThreads = {},
-                    onUpdateBoards = {}, onBoardSelected = {}, onBoardUpsert = {}, onBoardDelete = {},
+                    onUpdateBoards = {}, onBoardSelected = {}, onBoardsUpsert = { _, _ -> }, onBoardsDelete = { _, _ -> },
                     onBoardsReordered = { saved = it.map { b -> b.name } })
             } } }
         }
@@ -85,7 +84,7 @@ class BoardDragReorderInstrumentedTest {
         rule.setContent {
             MaterialTheme { Box(Modifier.fillMaxWidth().height(700.dp)) { ToshiakiProfileTheme(null) {
                 ToshiakiMainScreen(boards, onOpenDrawer = {}, onCloseDrawer = {}, onOpenSettings = {}, onOpenHelp = {}, onOpenSavedThreads = {},
-                    onUpdateBoards = {}, onBoardSelected = {}, onBoardUpsert = {}, onBoardDelete = {},
+                    onUpdateBoards = {}, onBoardSelected = {}, onBoardsUpsert = { _, _ -> }, onBoardsDelete = { _, _ -> },
                     onBoardsReordered = { saved = it.map { b -> b.name } })
             } } }
         }
@@ -108,7 +107,7 @@ class BoardDragReorderInstrumentedTest {
         rule.setContent {
             MaterialTheme { Box(Modifier.fillMaxWidth().height(700.dp)) { ToshiakiProfileTheme(null) {
                 ToshiakiMainScreen(boards, onOpenDrawer = {}, onCloseDrawer = {}, onOpenSettings = {}, onOpenHelp = {}, onOpenSavedThreads = {},
-                    onUpdateBoards = {}, onBoardSelected = {}, onBoardUpsert = {}, onBoardDelete = { deleted += it.name },
+                    onUpdateBoards = {}, onBoardSelected = {}, onBoardsUpsert = { _, _ -> }, onBoardsDelete = { boards, _ -> boards.forEach { deleted += it.name } },
                     onBoardsReordered = {})
             } } }
         }
@@ -127,7 +126,7 @@ class BoardDragReorderInstrumentedTest {
         rule.setContent {
             MaterialTheme { Box(Modifier.fillMaxWidth().height(700.dp)) {
                 BoardManagementBoardList(boards, false, true,
-                    BoardManagementBoardListCallbacks({}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, onReorder = { boards = it }),
+                    BoardManagementBoardListCallbacks({}, {}, { _, _ -> }, { _, _ -> }, { _, _ -> }, onReorder = { order, _ -> boards = order }),
                     modifier = Modifier.fillMaxSize().testTag("board-list"))
             } }
         }

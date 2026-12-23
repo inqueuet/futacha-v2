@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.analytics
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.describeFailureForLog
@@ -91,6 +92,6 @@ private fun sanitizeCrashValue(raw: String): String {
     return raw
         .cutText(MAX_CRASH_SOURCE_CHARS)
         .trim()
-        .replace(Regex("\\p{IsWhite_Space}+"), "_")
+        .replace(Regex("[${REGEX_SPACE}]+"), "_")
         .cutText(MAX_VALUE_LENGTH)
 }

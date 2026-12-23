@@ -1,11 +1,15 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.repository.buildThreadSaveMetadataPayloadWithStableSize
+import com.valoser.futacha.shared.repository.measureThreadSaveUtf8ByteLength
+import com.valoser.futacha.shared.repository.checkedThreadSaveSizeAdd
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.SaveStatus
 import com.valoser.futacha.shared.repository.InMemoryFileSystem
 import com.valoser.futacha.shared.network.http.MimeType
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlin.test.Test
@@ -14,8 +18,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 class ThreadSaveSupportTest {
+    @get:Rule val never = NeverCalled()
+
     @Test
     fun threadSaveExecutionSupport_buildsDeduplicatedMediaPlanWithCap() {
         val posts = listOf(
@@ -480,8 +487,7 @@ class ThreadSaveSupportTest {
             threadId = "123",
             fetchOriginalHtml = { Result.success("<html>ok</html>") },
             rewriteHtml = { "$it<!-- saved -->" },
-            measureAbsolutePathSize = fileSystem::getFileSize,
-            logWarning = { error("unexpected warning: $it") }
+            logWarning = { never("unexpected warning: $it") }
         )
 
         assertEquals("123.htm", rawHtmlResult.relativePath)

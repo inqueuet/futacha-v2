@@ -84,7 +84,7 @@ class FutaberHistoryAndTabCheckTest {
 
     @Test fun theBandShowsOnlyTheChipsWhoseSwitchIsOn() = runBlocking {
         coroutineScope {
-            val controller = FutaberHistoryController(this, AppStateStore(FakePlatformStateStorage()))
+            val controller = FutaberHistoryController(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), AppStateStore(FakePlatformStateStorage()))
             val none = futaberHistoryTools(controller, clearEnabled = false, archiveEnabled = false)
             assertNull(none.onClearAll)
             assertNull(none.onOpenArchive)
@@ -104,7 +104,7 @@ class FutaberHistoryAndTabCheckTest {
         store.addSelfPostIdentifier("100", "101", may.id)
         val messages = mutableListOf<String>()
         coroutineScope {
-            val controller = FutaberHistoryController(this, store)
+            val controller = FutaberHistoryController(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), store)
             controller.onMessage = { messages += it }
             controller.openClear()
             controller.clearAll()
@@ -133,10 +133,13 @@ class FutaberHistoryAndTabCheckTest {
     @Test fun theOutcomeCountsTheThreadsTheCheckFoundFallen() {
         val targets = listOf(history(may, "1"), history(may, "2"), history(img, "3"))
         val after = listOf(history(may, "1", fallen = true), history(may, "2"), history(img, "3", fallen = true))
-        val outcome = futaberTabCheckOutcome(targets, after, failed = 1)
-        assertEquals(FutaberTabCheckOutcome(checked = 3, newlyFallen = 2, failed = 1), outcome)
+        val outcome = futaberTabCheckOutcome(targets, after, com.valoser.futacha.shared.service.HistoryRefresher.RefreshResult(3, 1, 0))
+        assertEquals(FutaberTabCheckOutcome(checked = 3, newlyFallen = 2, failed = 1, notReached = 0), outcome)
         assertEquals("タブを3件確認しました（落ちたスレ 2件）。1件は確認できませんでした", futaberTabCheckMessage(outcome))
-        assertEquals("タブを1件確認しました（落ちたスレはありません）", futaberTabCheckMessage(FutaberTabCheckOutcome(1, 0, 0)))
+        assertEquals("タブを1件確認しました（落ちたスレはありません）", futaberTabCheckMessage(FutaberTabCheckOutcome(1, 0, 0, 0)))
+        // The time ran out before two of them: they were counted as checked and not fallen.
+        assertEquals("タブを1件確認しました（落ちたスレはありません）。2件は確認できませんでした", futaberTabCheckMessage(
+            futaberTabCheckOutcome(targets, targets, com.valoser.futacha.shared.service.HistoryRefresher.RefreshResult(3, 0, 2))))
     }
 
     @Test fun theTabCheckMarksAFallenThreadInTheSharedHistoryWithItsOwnRefresher() = runBlocking {
@@ -229,7 +232,7 @@ class FutaberHistoryAndTabCheckTest {
     @Test
     fun aSecondHistoryRequestWhileOneRunsIsAnswered() = kotlinx.coroutines.runBlocking<Unit> {
         val store = com.valoser.futacha.shared.state.AppStateStore(com.valoser.futacha.shared.state.FakePlatformStateStorage())
-        val controller = FutaberHistoryController(this, store)
+        val controller = FutaberHistoryController(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(this), store)
         val messages = mutableListOf<String>()
         controller.onMessage = { messages += it }
         // The first clear has not run yet (this test's single thread) when the second comes.

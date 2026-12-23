@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
 package com.valoser.futacha.shared.media.analysis
 
 import com.valoser.futacha.shared.media.*
@@ -89,7 +88,7 @@ object VideoAutomaticEditContract {
         try {
             fs.writeBytes("$root/original.mp4", VideoEditFixtures.bytes("variable")).getOrThrow()
             val source = fs.readByteStream("$root/original.mp4") {
-                VideoEditSource.import(fs, fs.resolveAbsolutePath("$root/work"), "selected.mp4", it, gate, permit)
+                VideoEditSource.import(fs, fs.resolveAbsolutePath("$root/work"), "selected.mp4", it, gate, permit, null)
             }.getOrThrow()
             try {
                 val info = source.useFile { inspectDeviceVideo(it) }

@@ -29,7 +29,8 @@ internal fun GlobalSettingsScreen(
     historyEntries: List<ThreadHistoryEntry>,
     fileSystem: com.valoser.futacha.shared.util.FileSystem? = null,
     autoSavedThreadRepository: SavedThreadRepository? = null,
-    openFileManagerPickerRequest: Int = 0
+    openFileManagerPickerRequest: Int = 0,
+    onFileManagerPickerRequestTaken: () -> Unit = {}
 ) {
     val runtime = rememberGlobalSettingsScreenRuntime(
         onBack = onBack,
@@ -39,7 +40,8 @@ internal fun GlobalSettingsScreen(
         historyEntries = historyEntries,
         fileSystem = fileSystem,
         autoSavedThreadRepository = autoSavedThreadRepository,
-        openFileManagerPickerRequest = openFileManagerPickerRequest
+        openFileManagerPickerRequest = openFileManagerPickerRequest,
+        onFileManagerPickerRequestTaken = onFileManagerPickerRequestTaken
     )
 
     BackHandler(onBack = onBack)

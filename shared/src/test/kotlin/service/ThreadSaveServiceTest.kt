@@ -48,7 +48,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = "soon",
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true
         ).getOrThrow()
 
@@ -106,7 +106,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = posts,
-            baseDirectory = "auto",
+            isTruncated = false, baseDirectory = "auto",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             limits = ThreadSaveLimits(downloadFullMedia = downloadFullMedia),
@@ -154,7 +154,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             limits = ThreadSaveLimits(maxMediaItems = maxMediaItems),
@@ -198,7 +198,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "auto",
+            isTruncated = false, baseDirectory = "auto",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             storageOptions = ThreadSaveStorageOptions(
@@ -234,7 +234,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             storageOptions = ThreadSaveStorageOptions(
@@ -286,7 +286,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true
         )
 
@@ -310,7 +310,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false, stripExternalResources = false)
         ).getOrThrow()
@@ -345,7 +345,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "auto",
+            isTruncated = false, baseDirectory = "auto",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             storageOptions = storageOptions
@@ -363,7 +363,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "auto",
+            isTruncated = false, baseDirectory = "auto",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             storageOptions = storageOptions
@@ -396,7 +396,7 @@ class ThreadSaveServiceTest {
                 title = "title",
                 expiresAtLabel = null,
                 posts = listOf(samplePost()),
-                baseDirectory = "auto",
+                isTruncated = false, baseDirectory = "auto",
                 writeMetadata = true,
                 rawHtmlOptions = RawHtmlSaveOptions(enable = false),
                 storageOptions = storageOptions
@@ -454,9 +454,9 @@ class ThreadSaveServiceTest {
         )
         suspend fun save(http: FutachaHttp) = ThreadSaveService(httpClient = http, fileSystem = fileSystem).saveThread(
             threadId = "459", boardId = "b", boardName = "may/b", boardUrl = "https://may.2chan.net/b/futaba.php",
-            title = "title", expiresAtLabel = null, posts = posts, baseDirectory = "manual", writeMetadata = true,
+            title = "title", expiresAtLabel = null, posts = posts, isTruncated = false, baseDirectory = "manual", writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
-            storageOptions = com.valoser.futacha.shared.ui.board.buildManualThreadSaveStorageOptions("b", "459")
+            storageOptions = com.valoser.futacha.shared.ui.board.buildManualThreadSaveStorageOptions(fileSystem, "b", "459", null, "manual")
         )
 
         val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { save(client(blockSecond = true)) }
@@ -499,7 +499,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "auto",
+            isTruncated = false, baseDirectory = "auto",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             storageOptions = ThreadSaveStorageOptions(
@@ -526,7 +526,7 @@ class ThreadSaveServiceTest {
                 title = "title",
                 expiresAtLabel = null,
                 posts = listOf(samplePost()),
-                baseDirectory = "auto",
+                isTruncated = false, baseDirectory = "auto",
                 writeMetadata = true,
                 rawHtmlOptions = RawHtmlSaveOptions(enable = false),
                 storageOptions = options
@@ -608,7 +608,7 @@ class ThreadSaveServiceTest {
             title = "title",
             expiresAtLabel = null,
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false, stripExternalResources = false),
             writeInitialMetadataBeforeMedia = true,
@@ -658,7 +658,7 @@ class ThreadSaveServiceTest {
                     thumbnailUrl = "https://may.2chan.net/b/thumb/2s.jpg"
                 )
             ),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true,
             rawHtmlOptions = RawHtmlSaveOptions(enable = false),
             limits = ThreadSaveLimits(maxMediaItems = 1)
@@ -699,7 +699,7 @@ class ThreadSaveServiceTest {
                     thumbnailUrl = "https://may.2chan.net/b/thumb/2s.jpg"
                 )
             ),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true
         ).getOrThrow()
 
@@ -739,7 +739,7 @@ class ThreadSaveServiceTest {
             title = "no raw html",
             expiresAtLabel = "soon",
             posts = listOf(samplePost()),
-            baseDirectory = "manual",
+            isTruncated = false, baseDirectory = "manual",
             writeMetadata = true
         ).getOrThrow()
 
@@ -757,6 +757,82 @@ class ThreadSaveServiceTest {
     }
 
     private val fakes = mutableListOf<FakeHttp>()
+
+    /** A disk that calls [onWrite] after each whole-file write, with the file's path. */
+    private class WatchedDisk(val inner: InMemoryFileSystem) : com.valoser.futacha.shared.util.FileSystem by inner {
+        var onWrite: (String) -> Unit = {}
+        override suspend fun writeString(path: String, content: String): Result<Unit> =
+            inner.writeString(path, content).also { onWrite(path) }
+    }
+
+    private suspend fun saveTitled(
+        service: ThreadSaveService,
+        title: String,
+        limits: ThreadSaveLimits = ThreadSaveLimits(),
+        whenWritten: suspend (com.valoser.futacha.shared.model.SavedThread) -> Unit = {}
+    ) = service.saveThread(
+        threadId = "777", boardId = "b", boardName = "may/b", boardUrl = "https://may.2chan.net/b/futaba.php",
+        title = title, expiresAtLabel = null, posts = listOf(samplePost()), isTruncated = false, baseDirectory = "manual", writeMetadata = true,
+        rawHtmlOptions = RawHtmlSaveOptions(enable = false), limits = limits,
+        storageOptions = com.valoser.futacha.shared.ui.board.buildManualThreadSaveStorageOptions(service.fileSystem, "b", "777", null, "manual"),
+        whenWritten = whenWritten
+    )
+
+    private val committedRecord = "manual/${buildThreadStorageId("b", "777")}/metadata.json"
+
+    /**
+     * A cancel that comes as a save's record is written (its commit point) does not cut short what follows it: the
+     * record is the new one and [ThreadSaveService.saveThread]'s whenWritten runs once (the index and the message used to
+     * be skipped, and the person was told the save was cancelled).
+     */
+    @Test
+    fun aCancelAsTheRecordIsWrittenStillRunsWhatFollowsTheCommitOnce() = runBlocking {
+        val disk = WatchedDisk(InMemoryFileSystem())
+        val service = ThreadSaveService(httpClient = createClient(), fileSystem = disk)
+        saveTitled(service, "first").getOrThrow()
+        var followed = 0
+        lateinit var job: kotlinx.coroutines.Job
+        disk.onWrite = { path -> if (path.endsWith("/metadata.json")) job.cancel() }
+        // It suspends, as the index does: a cancel that reached it would end it there.
+        job = launch { val _ = saveTitled(service, "second", whenWritten = { kotlinx.coroutines.yield(); followed++ }) }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertEquals(1, followed)
+        assertEquals("second", readMetadata(disk.inner, committedRecord).title)
+    }
+
+    /** A cancel before the commit point leaves the earlier record, and nothing that follows a commit runs. */
+    @Test
+    fun aCancelBeforeTheRecordLeavesTheEarlierOneAndRunsNothingAfter() = runBlocking {
+        val disk = WatchedDisk(InMemoryFileSystem())
+        val service = ThreadSaveService(httpClient = createClient(), fileSystem = disk)
+        saveTitled(service, "first").getOrThrow()
+        var followed = 0
+        lateinit var job: kotlinx.coroutines.Job
+        disk.onWrite = { path -> if (path.endsWith("/metadata.json.backup")) job.cancel() }
+        job = launch { val _ = saveTitled(service, "second", whenWritten = { followed++ }) }
+        job.join()
+        assertEquals(0, followed)
+        assertEquals("first", readMetadata(disk.inner, committedRecord).title)
+    }
+
+    /**
+     * A save over its time fails with the earlier record in place: the time was checked after the record was written,
+     * and the person was told the save failed with the record already replaced.
+     */
+    @Test
+    fun aSaveOverItsTimeFailsWithTheEarlierRecordInPlace() = runBlocking {
+        val disk = WatchedDisk(InMemoryFileSystem())
+        val service = ThreadSaveService(httpClient = createClient(), fileSystem = disk)
+        saveTitled(service, "first").getOrThrow()
+        var followed = 0
+        // The last step before the record: it runs past the save's time.
+        disk.onWrite = { path -> if (path.endsWith("/metadata.json.backup")) Thread.sleep(2_500) }
+        val second = saveTitled(service, "second", ThreadSaveLimits(maxSaveDurationMs = 2_000), whenWritten = { followed++ })
+        assertTrue(second.isFailure)
+        assertEquals(0, followed)
+        assertEquals("first", readMetadata(disk.inner, committedRecord).title)
+    }
 
     @kotlin.test.AfterTest
     fun closeFakes() { fakes.forEach { it.close() } }

@@ -9,7 +9,13 @@ import com.valoser.futacha.shared.model.HistoryArchivePayloadStatus
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
+import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.FilePresence
+import com.valoser.futacha.shared.util.decodeStored
+import com.valoser.futacha.shared.util.mapSuspendCatching
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
 data class SavedThreadArchivePayloadPlan(
     val archiveEntry: HistoryArchiveEntry,
@@ -69,7 +75,8 @@ suspend fun SavedThreadRepository.planHistoryArchivePayload(
             },
             payloadStatus = payloadStatus
         ),
-        sourceFiles = sourceFiles
+        sourceFiles = sourceFiles,
+        unreadableSavedThreadCount = sourceFileResult.uncheckedFileCount
     )
 }
 
@@ -148,11 +155,33 @@ private suspend fun SavedThreadRepository.buildSavedThreadArchiveSourceFiles(
         }
     }
     var missingExpectedFileCount = 0
+    var uncheckedFileCount = 0
+    // The record that reads: its backup when the record itself is damaged or gone. The damaged one used to be copied, and
+    // the thread was then cleared although the archive could not give it back.
+    val recordPath = listOf("metadata.json", "metadata.json.backup").firstOrNull { holdsRecordAt("$storageId/$it") }
     val sourceFiles = files.mapNotNull { (relativePath, kind) ->
-        val sourceRelativePath = "$storageId/$relativePath"
-        if (!isSafeHistoryArchiveRelativePath(relativePath) || !existsAt(sourceRelativePath)) {
+        val sourceRelativePath = if (kind == HistoryArchiveFileKind.METADATA) {
+            if (recordPath == null) {
+                uncheckedFileCount += 1
+                return@mapNotNull null
+            }
+            "$storageId/$recordPath"
+        } else "$storageId/$relativePath"
+        if (!isSafeHistoryArchiveRelativePath(relativePath)) {
             missingExpectedFileCount += 1
             return@mapNotNull null
+        }
+        when (presenceAt(sourceRelativePath)) {
+            FilePresence.Exists -> Unit
+            FilePresence.Missing -> {
+                missingExpectedFileCount += 1
+                return@mapNotNull null
+            }
+            // It may be there: the archive is told as lacking it, and nothing is cleared.
+            is FilePresence.Unknown -> {
+                uncheckedFileCount += 1
+                return@mapNotNull null
+            }
         }
         SavedThreadArchiveSourceFile(
             sourceRelativePath = sourceRelativePath,
@@ -163,11 +192,22 @@ private suspend fun SavedThreadRepository.buildSavedThreadArchiveSourceFiles(
     }
     return SavedThreadArchiveSourceFileResult(
         files = sourceFiles,
-        missingExpectedFileCount = missingExpectedFileCount
+        missingExpectedFileCount = missingExpectedFileCount,
+        uncheckedFileCount = uncheckedFileCount
     )
 }
 
+/** Whether [relativePath] holds a record that reads as one. */
+private suspend fun SavedThreadRepository.holdsRecordAt(relativePath: String): Boolean =
+    readStringAtWithLimit(relativePath, MAX_SAVED_THREAD_METADATA_BYTES).mapSuspendCatching {
+        withContext(AppDispatchers.parsing) { requireSavedThreadMetadataWithinLimits(ArchiveRecordJson.decodeStored<SavedThreadMetadata>(it)) }
+    }.isSuccess
+
+private val ArchiveRecordJson = Json { ignoreUnknownKeys = true }
+
 private data class SavedThreadArchiveSourceFileResult(
     val files: List<SavedThreadArchiveSourceFile>,
-    val missingExpectedFileCount: Int
+    val missingExpectedFileCount: Int,
+    /** Files that are there, or may be, and are not in the archive. */
+    val uncheckedFileCount: Int
 )

@@ -4,6 +4,7 @@ import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import com.valoser.futacha.shared.state.classicstore.ClassicSql
+import com.valoser.futacha.shared.util.LocalNewFile
 import com.valoser.futacha.shared.util.Logger
 import java.io.File
 import java.text.SimpleDateFormat
@@ -24,6 +25,11 @@ import java.util.Locale
  * tables' DAO writes wait meanwhile, so the backup is one consistent moment (tabs and drafts, history and its deletion
  * marks agree). A second connection that ATTACHes the user's file is never used: under TRUNCATE its read lock would
  * make the app's writes fail with SQLITE_BUSY.
+ *
+ * The backup is made in three steps: [copyRows] under the store's Mutex, then [checkCopy] with no lock held (the
+ * indexes and the check take seconds on a large database, and every read and write of the store waited for them), then
+ * [publish] on the copies' queue. A "clear all history" in between erases the folder, the copy with it: [checkCopy] and
+ * [publish] then find it gone and make nothing, so no copy from before a clear lands after it.
  *
  * The tables are made on the new file by a connection of its own before the ATTACH, and the indexes after the
  * DETACH (they are derived from the rows). `PRAGMA integrity_check` runs on the copy; only a passing copy is renamed
@@ -55,10 +61,7 @@ object CompatUserDataBackup {
         return age < 0 || age >= INTERVAL_MILLIS
     }
 
-    /**
-     * Copies the database [sql] is connected to into [directory]. The caller holds the compatibility store's Mutex and
-     * no transaction is open on [sql]. Returns null when the copy failed its integrity check (it is not kept).
-     */
+    /** The three steps in one, for a caller that holds nothing (tests). Null as [checkCopy] and [publish]. */
     internal fun copy(
         sql: ClassicSql,
         directory: File,
@@ -66,6 +69,31 @@ object CompatUserDataBackup {
         withoutRows: Set<String> = CompatDatabaseOpener.CACHE_TABLES,
         checkpoint: (Point) -> Unit = {},
     ): Result? {
+        val rows = copyRows(sql, directory, nowMillis, withoutRows, checkpoint)
+        return if (checkCopy(rows, checkpoint)) publish(rows, checkpoint) else null
+    }
+
+    /** The rows of one moment in a temporary file, not yet indexed or checked: no backup yet. */
+    internal class CopiedRows(
+        val partial: File,
+        val final: File,
+        val rows: Long,
+        val nowMillis: Long,
+        val startedNanos: Long,
+        val afterTheRows: List<String>,
+    )
+
+    /**
+     * Copies the rows of the database [sql] is connected to into a temporary file in [directory]. The caller holds the
+     * compatibility store's Mutex and no transaction is open on [sql].
+     */
+    internal fun copyRows(
+        sql: ClassicSql,
+        directory: File,
+        nowMillis: Long,
+        withoutRows: Set<String> = CompatDatabaseOpener.CACHE_TABLES,
+        checkpoint: (Point) -> Unit = {},
+    ): CopiedRows {
         val started = System.nanoTime()
         check(directory.isDirectory || directory.mkdirs()) { "could not make $directory" }
         removePartials(directory)
@@ -141,29 +169,55 @@ object CompatUserDataBackup {
             if (foreignKeys) sql.execSQL("PRAGMA foreign_keys=ON")
         }
         checkpoint(Point.DETACHED)
+        return CopiedRows(partial, final, rows, nowMillis, started, schema.filter { it.type != "table" }.map { it.sql })
+    }
 
-        // Indexes and triggers after the rows, then the check, on the new file's own connection.
-        val passed = separateConnection(partial, create = false).use { db ->
-            schema.filter { it.type != "table" }.forEach { db.execSQL(it.sql) }
+    /**
+     * Indexes and triggers after the rows, then the check, on the new file's own connection; no lock is held. False when
+     * the copy failed its check (it is removed), or was erased meanwhile.
+     */
+    internal fun checkCopy(copied: CopiedRows, checkpoint: (Point) -> Unit = {}): Boolean {
+        val partial = copied.partial
+        val passed = try {
+            indexAndCheck(copied)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // thrown on unless the copy itself was erased
+            if (partial.exists()) throw failure
+            Logger.i(TAG, "The copy was erased before it was checked")
+            return false
+        }
+        dropEmptyCompanions(partial)
+        if (!passed) deleteWithCompanions(partial) else checkpoint(Point.CHECKED)
+        return passed
+    }
+
+    private fun indexAndCheck(copied: CopiedRows): Boolean = separateConnection(copied.partial, create = false).use { db ->
+            copied.afterTheRows.forEach { db.execSQL(it) }
             db.rawQuery("PRAGMA integrity_check", null).use { c ->
                 val lines = buildList { while (c.moveToNext()) add(c.getString(0)) }
                 (lines == listOf("ok")).also { ok -> if (!ok) Logger.e(TAG, "The backup failed its integrity check: ${lines.take(5)}") }
             }
         }
-        dropEmptyCompanions(partial)
-        if (!passed) {
-            deleteWithCompanions(partial)
+
+    /**
+     * Gives a checked copy its final name and drops the older ones; on the copies' queue, so it is wholly before or after
+     * a clear. Null when the copy was erased meanwhile.
+     */
+    internal fun publish(copied: CopiedRows, checkpoint: (Point) -> Unit = {}): Result? {
+        val partial = copied.partial
+        val final = copied.final
+        val nowMillis = copied.nowMillis
+        if (!partial.exists()) {
+            Logger.i(TAG, "The copy was erased before it was named")
             return null
         }
-        checkpoint(Point.CHECKED)
-        check(partial.renameTo(final)) { "could not rename the backup" }
+        check(LocalNewFile.moveIfAbsent(partial, final)) { "could not rename the backup" }
         checkpoint(Point.RENAMED)
         // P12-04: stamped with the same clock as its name and the due check.
         final.setLastModified(nowMillis)
-        prune(directory, keep = final, nowMillis = nowMillis)
-        val millis = (System.nanoTime() - started) / 1_000_000
-        Logger.i(TAG, "Backed up $rows rows (${final.length()} bytes) in $millis ms")
-        return Result(final, millis, rows)
+        prune(checkNotNull(final.parentFile), keep = final, nowMillis = nowMillis)
+        val millis = (System.nanoTime() - copied.startedNanos) / 1_000_000
+        Logger.i(TAG, "Backed up ${copied.rows} rows (${final.length()} bytes) in $millis ms")
+        return Result(final, millis, copied.rows)
     }
 
     /**

@@ -150,7 +150,7 @@ class PostModerationSupportTest {
     @Test fun boundedBatchesRetainEveryTargetAndLongBodyTailWithContext() {
         val posts = (1..25).map { post("$it", "先頭$it " + "長い本文".repeat(250) + " 末尾$it") }
         val context = LocalModerationContext("修理相談", posts)
-        val batches = context.batches("thread", posts.drop(1))
+        val batches = context.batches("thread", posts.drop(1), com.valoser.futacha.shared.classic.withheldIds())
         assertEquals((2..25).map(Int::toString), batches.flatMap { it.posts.map(Post::id) })
         assertTrue(batches.all { it.posts.size in 1..2 })
         val sources = batches.flatMap { buildPostModerationSourceChunks(it) }
@@ -159,7 +159,19 @@ class PostModerationSupportTest {
         assertTrue(sources.first().contains("末尾2"))
         assertTrue(sources.first().contains("［中略］"))
         val short = (1..25).map { post("$it", "短い正常な回答$it") }
-        assertEquals(listOf(8, 8, 8, 1), LocalModerationContext(null, short).batches("t", short).map { it.posts.size })
+        assertEquals(listOf(8, 8, 8, 1), LocalModerationContext(null, short).batches("t", short, com.valoser.futacha.shared.classic.withheldIds()).map { it.posts.size })
+    }
+
+    /** What the person hid goes to no model: neither judged, nor as the first post or a neighbour around one that is. */
+    @Test fun aWithheldPostIsInNoRequestInAnyPlace() {
+        val posts = (1..12).map { post("$it", "本文その$it。") }
+        val context = LocalModerationContext("題", posts)
+        for (hidden in listOf(setOf("1"), setOf("4"), setOf("1", "2", "3"), posts.map { it.id }.toSet() - "9")) {
+            val sent = context.batches("t", posts, com.valoser.futacha.shared.classic.withheldIds(hidden))
+            assertEquals(posts.map { it.id } - hidden, sent.flatMap { batch -> batch.posts.map(Post::id) })
+            val texts = sent.flatMap { batch -> batch.posts.map { it.messageHtml } + batch.contextText + buildPostModerationSourceChunks(batch) }
+            for (id in hidden) assertTrue(texts.none { "本文その$id。" in it }, "No.$id is sent while $hidden are hidden")
+        }
     }
 
     @Test fun quotesDeletedPostsAndContextCannotBecomeHideTargets() {

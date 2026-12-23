@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.finallyCleaning
 import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.Waited
 import com.valoser.futacha.shared.util.withLockWithin
@@ -90,16 +91,33 @@ class SavedThreadRepository(
     internal var autoSaveTotalByteLimit = AUTO_SAVE_MAX_TOTAL_BYTES
     /** Parsed index reused while nothing has rewritten index.json; guarded by the index lock. */
     internal var cachedIndexEntry: SavedThreadIndexCacheEntry? = null
+    /**
+     * The index was last read from index.json.backup because index.json could not be decoded. The backup is refreshed at
+     * most every 10 minutes, so saves indexed since are on disk but no longer listed; the next index write makes that
+     * the primary. Cleared by a [recoverUnindexedThreads] that went through.
+     */
+    @Volatile
+    private var readFromABackupAfterADamagedPrimary = false
+
+    internal fun markReadFromABackupAfterADamagedPrimary() {
+        readFromABackupAfterADamagedPrimary = true
+    }
+
+    /**
+     * Whether a manual-save list should run [recoverUnindexedThreads] now: the index came from an older backup (see
+     * [markReadFromABackupAfterADamagedPrimary]). Never true for an auto-save repository, which is never recovered.
+     */
+    fun needsRecoveryAfterADamagedIndex(): Boolean = readFromABackupAfterADamagedPrimary && !isAutoSaveRepository
+
     /** When this instance last refreshed index.json.backup; 0 until its first index write. */
     internal var lastIndexBackupWriteMillis = 0L
     internal var replacedStorageCleanupWaitMillis = 15_000L
-    private val droppedEntryCleanupScope = CoroutineScope(SupervisorJob() + AppDispatchers.io)
-    private val droppedEntryCleanupMutex = Mutex()
-    private val scheduledDroppedEntryStorageIds = mutableSetOf<String>()
+    /** The clean-ups that outlast their call run on the process's one scope ([SavedThreadCleanups]). */
+    private val droppedEntryCleanupScope get() = SavedThreadCleanups.scope
     // storageId -> purge identity of the thread its metadata.json describes. Reading every saved
     // thread's metadata (up to 20,000 files of up to 8 MB) on each history swipe made deleting
     // one entry take seconds; a folder's identity never changes, so each is read once.
-    private val storageIdentityCache = HashMap<String, String>()
+    private val storageIdentityCache = HashMap<String, KnownFolderIdentity>()
     private val orphanScanMutex = Mutex()
     /** 12-S2 (design 4-5): the identities kept in the tables, once this instance's index is on them; under [orphanScanMutex]. */
     private var folderIdentities: SavedThreadFolderIdentityTable? = null
@@ -133,27 +151,37 @@ class SavedThreadRepository(
             .map { (thread, folder) -> thread to folder.storageId }
             .toList()
         droppedEntryCleanupScope.launch {
-            val fresh = droppedEntryCleanupMutex.withLock {
-                candidates.filter { (_, storageId) -> scheduledDroppedEntryStorageIds.add(storageId) }
+            // Queued once in the process, and given back when its clean-up ends, however it ends.
+            val fresh = candidates.filter { (_, storageId) -> SavedThreadCleanups.queue(storageId) }
+            fresh.forEachIndexed { index, (thread, storageId) ->
+                try {
+                    yield()
+                    val retained = AutoSaveRetentionRegistry.snapshot()
+                    if (purgeIdentityKey(thread.threadId, thread.boardId) !in retained) deleteDroppedEntryFolder(storageId)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    // The ones not reached are given back too.
+                    fresh.drop(index + 1).forEach { (_, left) -> SavedThreadCleanups.done(left) }
+                    throw cancelled
+                } finally {
+                    SavedThreadCleanups.done(storageId)
+                }
             }
-            fresh.forEach { (thread, storageId) ->
-                yield()
-                val retained = AutoSaveRetentionRegistry.snapshot()
-                if (purgeIdentityKey(thread.threadId, thread.boardId) in retained) return@forEach
-                withTimeoutOrNull(DROPPED_ENTRY_CLEANUP_LOCK_TIMEOUT_MILLIS) {
-                    ThreadStorageLockRegistry.withStorageLock(storageLockKey(storageId)) {
-                        val stillIndexed = runSuspendCatchingNonCancellation {
-                            withIndexLock {
-                                readSavedThreadIndexUnlocked().threads.any { resolveSavedThreadStorageId(it) == storageId }
-                            }
-                        }.getOrDefault(true)
-                        if (!stillIndexed) {
-                            deletePath(storageId).exceptionOrNull()?.let { error ->
-                                if (!isPathAlreadyDeleted(error)) {
-                                    Logger.w("SavedThreadRepository", "Failed to delete dropped auto-save $storageId: ${error.message}")
-                                }
-                            }
-                        }
+        }
+    }
+
+    /** Deletes a dropped entry's folder unless the index lists it again by now (under its storage lock). */
+    private suspend fun deleteDroppedEntryFolder(storageId: String) {
+        // Only the wait for the lock is timed: a delete that started runs to its end.
+        ThreadStorageLockRegistry.withStorageLockOrNull(storageLockKey(storageId), DROPPED_ENTRY_CLEANUP_LOCK_TIMEOUT_MILLIS) {
+            val stillIndexed = runSuspendCatchingNonCancellation {
+                withIndexLock {
+                    readSavedThreadIndexUnlocked().threads.any { resolveSavedThreadStorageId(it) == storageId }
+                }
+            }.getOrDefault(true)
+            if (!stillIndexed) {
+                deletePath(storageId).exceptionOrNull()?.let { error ->
+                    if (!isKnownMissingAt(storageId)) {
+                        Logger.w("SavedThreadRepository", "Failed to delete dropped auto-save $storageId: ${error.message}")
                     }
                 }
             }
@@ -167,8 +195,15 @@ class SavedThreadRepository(
         this@SavedThreadRepository.readSavedThreadIndexUnlocked()
     }
 
-    /** Explicit manual-save recovery; never run this for history auto-save repositories. */
-    suspend fun recoverUnindexedThreads(): Result<Int> = runSuspendCatchingNonCancellation {
+    /**
+     * Explicit manual-save recovery; never run this for history auto-save repositories. One that went through clears the
+     * damaged-index mark ([needsRecoveryAfterADamagedIndex]); a failure or a cancel leaves it for the next try.
+     */
+    suspend fun recoverUnindexedThreads(): Result<Int> =
+        // Cleared after, not before: the recovery's own first read of a still-damaged index.json marks it again.
+        recoverUnindexedThreadsOnce().onSuccess { readFromABackupAfterADamagedPrimary = false }
+
+    private suspend fun recoverUnindexedThreadsOnce(): Result<Int> = runSuspendCatchingNonCancellation {
         withContext(AppDispatchers.io) {
             resumeInterruptedPurgeIfNeeded()
             // Scan without holding the mutation locks: on a SAF folder the scan costs one
@@ -194,6 +229,7 @@ class SavedThreadRepository(
                 found
             }
             if (candidates.isEmpty()) return@withContext 0
+            beforeIndexUse()
             deleteMutex.withLock {
                 mutationMutex.withLock {
                     // Re-check only the few candidates under the locks, without cached
@@ -205,12 +241,16 @@ class SavedThreadRepository(
                     // A purge interrupted by a failure or a kill leaves folders behind
                     // with an empty index; its persisted cutoff keeps them deleted.
                     val rootCutoff = maxOf(rootPurgeCutoffMillis(), readPersistedPurgeCutoffMillis())
-                    withIndexLock {
+                    withIndexLockAfterCheck {
+                        // A leftover of an interrupted purge is a deleted thread until a save indexes it again, whatever
+                        // time its metadata says (lock order: the index lock, then the purge state's Mutex).
+                        val purgedLeftovers = purgeState().let { state -> state.mutex.withLock { state.pendingLeftovers.toSet() } }
                         val current = readSavedThreadIndexUnlocked()
                         val currentStorageIds = current.threads.map(::resolveSavedThreadStorageId).toSet()
                         val identities = current.threads.map { purgeIdentityKey(it.threadId, it.boardId) }.toMutableSet()
                         val additions = recovered.sortedByDescending { it.savedAt }.filter { saved ->
                             if (resolveSavedThreadStorageId(saved) in currentStorageIds) return@filter false
+                            if (resolveSavedThreadStorageId(saved) in purgedLeftovers) return@filter false
                             val identity = purgeIdentityKey(saved.threadId, saved.boardId)
                             val cutoff = maxOf(rootCutoff, purgeCutoffMillis(identity))
                             saved.savedAt > cutoff && identities.add(identity)
@@ -232,9 +272,11 @@ class SavedThreadRepository(
      * インデックスを保存
      */
     suspend fun saveIndex(index: SavedThreadIndex): Result<Unit> = runSuspendCatchingNonCancellation {
+        beforeIndexUse()
         mutationMutex.withLock {
-            withIndexLock {
-                this@SavedThreadRepository.saveSavedThreadIndexUnlocked(index)
+            withIndexLockAfterCheck {
+                // Cut to what the list reads back, as every change of the list is (mutateIndexThreadsReturningEvictedUnlocked).
+                this@SavedThreadRepository.saveSavedThreadIndexUnlocked(index.copy(threads = index.threads.map(::fitSavedThreadIndexText)))
             }
         }
     }
@@ -268,16 +310,19 @@ class SavedThreadRepository(
                 } else {
                     emptySet()
                 }
-                val historyIdentities = if (isAutoSaveRepository) AutoSaveHistoryRegistry.identities(fileSystem) else emptySet()
+                val savedHistory = AutoSaveHistoryRegistry.historyOf(fileSystem)
+                beforeIndexUse()
                 mutationMutex.withLock {
                     val storageId = resolveSavedThreadStorageId(thread)
                     val identityKey = purgeIdentityKey(thread.threadId, thread.boardId)
                     // Checked under the index lock every instance of this root shares, so a
                     // purge through another instance is either seen here or deletes the
                     // entry after it is written.
-                    val discarded = withIndexLock {
+                    // From here on no cancel cuts it short (the commit point): cut after the row was written, it was taken for
+                    // "not indexed" and the folder the row names was removed, with the earlier one removed as replaced.
+                    val discarded = withContext(NonCancellable) { withIndexLockAfterCheck {
                         // 12-S2 (design 4-3): on the tables the check is made inside the add's transaction instead.
-                        if (roomIndex == null && knownSince <= purgeCutoffMillis(identityKey)) return@withIndexLock true
+                        if (roomIndex == null && knownSince <= purgeCutoffMillis(identityKey)) return@withIndexLockAfterCheck true
                         replacedStorageIds.clear()
                         mediaEvictedStorageIds.clear()
                         val evicted = withPurgeCheckInIndexTransaction({ cutoff -> knownSince <= cutoff(identityKey) }) {
@@ -307,7 +352,11 @@ class SavedThreadRepository(
                                             (nowMillis - AUTO_SAVE_EVICTION_RECENT_GRACE_MILLIS)..nowMillis
                                     },
                                     isInHistory = { candidate ->
-                                        purgeIdentityKey(candidate.threadId, candidate.boardId) in historyIdentities
+                                        when (savedHistory) {
+                                            is AutoSaveHistory.Known ->
+                                                purgeIdentityKey(candidate.threadId, candidate.boardId) in savedHistory.identities
+                                            AutoSaveHistory.Unknown -> null
+                                        }
                                     }
                                 )
                                 if (!overLimit.isEmpty()) {
@@ -325,11 +374,11 @@ class SavedThreadRepository(
                                     .map { if (it in overLimit.mediaOnly) it.withMediaEvicted() else it }
                             }
                             }
-                        } ?: return@withIndexLock true
+                        } ?: return@withIndexLockAfterCheck true
                         evicted.mapTo(replacedStorageIds) { resolveSavedThreadStorageId(it) }
                         replacedStorageIds.remove(resolveSavedThreadStorageId(thread))
                         false
-                    }
+                    } }
                     if (discarded) {
                         ThreadStorageLockRegistry.withStorageLock(storageLockKey(storageId)) {
                             deletePath(storageId).getOrThrow()
@@ -337,9 +386,13 @@ class SavedThreadRepository(
                         error("Discarded an auto-save that started before history deletion")
                     }
                 }
-                cleanupReplacedSavedThreadStorage(replacedStorageIds)
-                evictSavedThreadMedia(mediaEvictedStorageIds)
-                scheduleLeftoverMediaEviction()
+                // The row is written: whatever comes of the clean-up, and of the caller, the save is indexed.
+                val cleanup = droppedEntryCleanupScope.launch {
+                    cleanupReplacedSavedThreadStorage(replacedStorageIds)
+                    evictSavedThreadMedia(mediaEvictedStorageIds)
+                    scheduleLeftoverMediaEviction()
+                }
+                try { cleanup.join() } catch (_: CancellationException) { /* The caller goes; the clean-up goes on. */ }
                 return@runSuspendCatchingNonCancellation
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
@@ -379,13 +432,14 @@ class SavedThreadRepository(
         keepCompleteRevision: Boolean,
     ): Result<Boolean> = runSuspendCatchingNonCancellation {
         var keptComplete = false
+        beforeIndexUse()
         mutationMutex.withLock {
             val storageId = resolveSavedThreadStorageId(thread)
             val identityKey = purgeIdentityKey(thread.threadId, thread.boardId)
             // Under the shared index lock, as in addThreadToIndex.
-            val evictedStorageIds = withIndexLock {
+            val evictedStorageIds = withIndexLockAfterCheck {
                 // 12-S2 (design 4-3): on the tables the check is made inside the add's transaction instead.
-                if (roomIndex == null && mutationStartedAtMillis <= purgeCutoffMillis(identityKey)) return@withIndexLock null
+                if (roomIndex == null && mutationStartedAtMillis <= purgeCutoffMillis(identityKey)) return@withIndexLockAfterCheck null
                 val newStorageId = storageId
                 val superseded = linkedSetOf<String>()
                 withPurgeCheckInIndexTransaction({ cutoff -> mutationStartedAtMillis <= cutoff(identityKey) }) {
@@ -431,8 +485,9 @@ class SavedThreadRepository(
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun removeThreadFromIndex(threadId: String, boardId: String? = null): Result<Unit> = runSuspendCatchingNonCancellation {
+        beforeIndexUse()
         mutationMutex.withLock {
-            withIndexLock {
+            withIndexLockAfterCheck {
                 this@SavedThreadRepository.mutateIndexThreadsUnlocked { threads ->
                     threads.filterNot {
                         isSameSavedThreadIdentity(it, threadId, boardId)
@@ -501,6 +556,7 @@ class SavedThreadRepository(
                 return metadata
             }
 
+            // Without a row (an index that cannot be read, a save not indexed yet): the names the thread's folder can have.
             val fastCandidates = buildList {
                 add("${resolveSavedThreadStorageId(normalizedThreadId, normalizedBoardId)}/metadata.json")
                 val legacyStorageId = resolveLegacySavedThreadStorageId(normalizedThreadId, normalizedBoardId)
@@ -511,20 +567,23 @@ class SavedThreadRepository(
             }
 
             suspend fun tryLoadLiveMetadataAt(path: String): SavedThreadMetadata? =
-                tryLoadMetadataAt(path)?.takeUnless { metadata ->
-                    isInterruptedPurgeLeftover(path, metadata).also { leftover ->
+                tryLoadMetadataAt(path)?.takeUnless {
+                    isInterruptedPurgeLeftover(path).also { leftover ->
                         if (leftover) lastError = IllegalStateException("Saved thread was deleted")
                     }
                 }
 
-            fastCandidates.forEach { path ->
-                tryLoadLiveMetadataAt(path)?.let { return@withContext it }
+            // The index decides: the folder its row names first. The folder named by the thread was tried first, and one a
+            // killed clean-up had left there (an older save the row no longer names) was then opened every time.
+            val indexed = runSuspendCatchingNonCancellation {
+                withIndexLock {
+                    this@SavedThreadRepository.resolveMetadataCandidatesUnlocked(normalizedThreadId, normalizedBoardId)
+                }
+            }.getOrElse { error ->
+                lastError = error
+                emptyList()
             }
-
-            val metadataCandidates = withIndexLock {
-                this@SavedThreadRepository.resolveMetadataCandidatesUnlocked(normalizedThreadId, normalizedBoardId)
-            }
-            metadataCandidates.forEach { path ->
+            (indexed + fastCandidates).forEach { path ->
                 tryLoadLiveMetadataAt(path)?.let { return@withContext it }
             }
 
@@ -536,6 +595,7 @@ class SavedThreadRepository(
      * スレッドを削除
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteThread(threadId: String, boardId: String? = null): Result<Unit> = runSuspendCatchingNonCancellation {
         withContext(AppDispatchers.io) {
             this@SavedThreadRepository.executeSavedThreadDeleteOperation(
@@ -547,25 +607,7 @@ class SavedThreadRepository(
     /** Deletes indexed data plus legacy/orphan paths for one history identity. */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun purgeThreadStorage(threadId: String, boardId: String? = null): Result<Unit> =
-        runSuspendCatchingNonCancellation {
-            val currentStorageId = resolveSavedThreadStorageId(threadId, boardId)
-            mutationMutex.withLock { recordThreadPurgeCutoff(purgeIdentityKey(threadId, boardId)) }
-            deleteThread(threadId, boardId).getOrThrow()
-            val candidates = linkedSetOf(
-                currentStorageId,
-                resolveLegacySavedThreadStorageId(threadId, boardId),
-                threadId.trim()
-            ).apply {
-                addAll(findOrphanStorageIdsForHistoryIdentity(threadId, boardId))
-            }.filter(String::isNotBlank)
-            candidates.forEach { storageId ->
-                ThreadStorageLockRegistry.withStorageLock(storageLockKey(storageId)) {
-                    deletePath(storageId).exceptionOrNull()?.let { error ->
-                        if (!isPathAlreadyDeleted(error)) throw error
-                    }
-                }
-            }
-        }
+        purgeThreads(listOf(threadId to boardId), lookForCopies = true)
 
     /**
      * [purgeThreadStorage] without scanning every folder's metadata for orphans. Used for
@@ -573,22 +615,7 @@ class SavedThreadRepository(
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun purgeIndexedThreadStorage(threadId: String, boardId: String? = null): Result<Unit> =
-        runSuspendCatchingNonCancellation {
-            withContext(AppDispatchers.io) {
-                mutationMutex.withLock { recordThreadPurgeCutoff(purgeIdentityKey(threadId, boardId)) }
-                deleteThread(threadId, boardId).getOrThrow()
-                linkedSetOf(
-                    resolveSavedThreadStorageId(threadId, boardId),
-                    resolveLegacySavedThreadStorageId(threadId, boardId)
-                ).filter(String::isNotBlank).forEach { storageId ->
-                    ThreadStorageLockRegistry.withStorageLock(storageLockKey(storageId)) {
-                        deletePath(storageId).exceptionOrNull()?.let { error ->
-                            if (!isPathAlreadyDeleted(error)) throw error
-                        }
-                    }
-                }
-            }
-        }
+        purgeThreads(listOf(threadId to boardId), lookForCopies = false)
 
     /**
      * [purgeIndexedThreadStorage] for many threads at once: one delete operation and one index
@@ -597,16 +624,32 @@ class SavedThreadRepository(
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     suspend fun purgeIndexedThreadsStorage(identities: List<Pair<String, String?>>): Result<Unit> =
+        purgeThreads(identities, lookForCopies = false)
+
+    /**
+     * [purgeThreadStorage] for many threads at once (the person's deletion of several history rows): one delete
+     * operation, one index rewrite and one scan of the folders for all of them, so the copies a deletion of one row
+     * finds are found for each of them too.
+     */
+    @com.valoser.futacha.shared.util.OutcomeOfARequest
+    suspend fun purgeThreadsStorage(identities: List<Pair<String, String?>>): Result<Unit> =
+        purgeThreads(identities, lookForCopies = true)
+
+    /**
+     * Deletes [identities]: their index rows and folders (the delete operation), then every other folder found for them
+     * by name (the current and the older name; with [lookForCopies] also a folder named by the number alone and every
+     * folder whose metadata names one of them), each through [removeFolderOfDeletedThread]. Fails when a folder could
+     * not be checked or deleted: the rows are gone, some copy is left.
+     */
+    private suspend fun purgeThreads(identities: List<Pair<String, String?>>, lookForCopies: Boolean): Result<Unit> =
         runSuspendCatchingNonCancellation {
             if (identities.isEmpty()) return@runSuspendCatchingNonCancellation
             withContext(AppDispatchers.io) {
                 mutationMutex.withLock {
-                    identities.forEach { (threadId, boardId) ->
-                        recordThreadPurgeCutoff(purgeIdentityKey(threadId, boardId))
-                    }
+                    identities.forEach { (threadId, boardId) -> recordThreadPurgeCutoff(purgeIdentityKey(threadId, boardId)) }
                 }
                 val identitiesByKey = identities.groupBy { (threadId, boardId) -> purgeIdentityKey(threadId, boardId) }
-                // A failure throws (and fails the purge); the index it returns is not needed, the folders below are removed by id.
+                // A failure throws (and fails the purge); the index it returns is not needed.
                 val _ = this@SavedThreadRepository.executeSavedThreadDeleteOperation(
                     SavedThreadDeleteOperationRequest(
                         backupIndexPath =
@@ -625,22 +668,34 @@ class SavedThreadRepository(
                         savesBefore = SavesBeforeTheDelete.Of(identitiesByKey.keys),
                     )
                 )
-                identities
-                    .flatMap { (threadId, boardId) ->
-                        listOf(
-                            resolveSavedThreadStorageId(threadId, boardId),
-                            resolveLegacySavedThreadStorageId(threadId, boardId)
-                        )
+                val folders = LinkedHashMap<String, Set<String>>()
+                val provenByName = HashSet<String>()
+                identities.forEach { (threadId, boardId) ->
+                    val key = purgeIdentityKey(threadId, boardId)
+                    listOf(resolveSavedThreadStorageId(threadId, boardId), resolveLegacySavedThreadStorageId(threadId, boardId))
+                        .filter(String::isNotBlank)
+                        .forEach { storageId -> folders.putIfAbsent(storageId, setOf(key)); provenByName += storageId }
+                }
+                if (lookForCopies) {
+                    // Named by the number alone (older builds): any board's thread of that number, so only its metadata
+                    // says whose it is.
+                    identities.groupBy({ (threadId, _) -> threadId.trim() }, { (threadId, boardId) -> purgeIdentityKey(threadId, boardId) })
+                        .filterKeys(String::isNotBlank)
+                        .forEach { (numberOnly, keys) -> folders.putIfAbsent(numberOnly, keys.toSet()) }
+                    val scan = findOrphanStorageIdsForHistoryIdentity(identitiesByKey.keys)
+                    (scan.found + scan.unreadable).forEach { folders.putIfAbsent(it, identitiesByKey.keys) }
+                }
+                var unchecked = 0
+                folders.forEach { (storageId, owners) ->
+                    val proof = if (storageId in provenByName) FolderOwnerProof.NAME else FolderOwnerProof.METADATA
+                    when (removeFolderOfDeletedThread(storageId, owners, proof)) {
+                        DeletedThreadFolder.REMOVED, DeletedThreadFolder.NOT_THERE, DeletedThreadFolder.KEPT_INDEXED,
+                        DeletedThreadFolder.KEPT_LATER_SAVE,
+                        DeletedThreadFolder.ANOTHER_THREADS -> Unit
+                        DeletedThreadFolder.UNCHECKED -> unchecked++
                     }
-                    .filter(String::isNotBlank)
-                    .distinct()
-                    .forEach { storageId ->
-                        ThreadStorageLockRegistry.withStorageLock(storageLockKey(storageId)) {
-                            deletePath(storageId).exceptionOrNull()?.let { error ->
-                                if (!isPathAlreadyDeleted(error)) throw error
-                            }
-                        }
-                    }
+                }
+                if (unchecked > 0) throw java.io.IOException("$unchecked saved folder(s) of the deleted thread(s) could not be checked and were left")
             }
         }
 
@@ -648,6 +703,7 @@ class SavedThreadRepository(
      * スレッドを削除し、削除後のインデックスを返す。
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteThreadAndLoadIndex(threadId: String, boardId: String? = null): Result<SavedThreadIndex> =
         runSuspendCatchingNonCancellation {
             withContext(AppDispatchers.io) {
@@ -661,6 +717,7 @@ class SavedThreadRepository(
      * すべてのスレッドを削除
      */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteAllThreads(): Result<Unit> = runSuspendCatchingNonCancellation {
         withContext(AppDispatchers.io) {
             this@SavedThreadRepository.executeSavedThreadDeleteOperation(
@@ -687,6 +744,7 @@ class SavedThreadRepository(
             "Whole-root purge is only supported for app-owned path repositories"
         }
         withContext(AppDispatchers.io) {
+            beforeIndexUse()
             deleteMutex.withLock {
                 mutationMutex.withLock {
                     val cutoffMillis = Clock.System.now().toEpochMilliseconds()
@@ -694,38 +752,69 @@ class SavedThreadRepository(
                     // the root until the whole root is gone, so a purge cut short by a
                     // failure or a kill is finished later instead of its threads coming back.
                     val leftovers = listRootChildrenForPurge()
+                    val encodedMarker = encodeSavedThreadPurgeMarker(SavedThreadPurgeMarker(cutoffMillis, leftovers, indexCleared = false))
+                    // The whole list or nothing: a list cut at a count left the folders past it neither hidden nor
+                    // deleted after a kill. One too long to be read back is refused before anything goes.
+                    if (encodedMarker.encodeToByteArray().size > indexByteLimit) {
+                        throw java.io.IOException("Too many saved folders (${leftovers.size}) to record the deletion of")
+                    }
                     val state = purgeState()
                     // Under the marker lock, so a resume of an older purge finishing now
                     // cannot write over or delete this purge's marker (G4-3).
                     val generation = state.markerMutex.withLock {
-                        val generation = state.mutex.withLock {
+                        // The record first, and nothing destroyed without it: a purge that went on after a failed write
+                        // and was killed once the index was emptied left nothing to finish it, and its threads came back.
+                        fileSystem.writeString(purgeMarkerPath, encodedMarker).getOrThrow()
+                        deleteLegacyPurgeMarker()
+                        // Only what a save writes from now on is a later save to the resume of this purge.
+                        FoldersWrittenSincePurge.purgeBegins(storageLockKey(STORAGE_LOCK_KEY_PROBE).removeSuffix(STORAGE_LOCK_KEY_PROBE))
+                        state.mutex.withLock {
                             state.rootCutoffMillis = cutoffMillis
                             state.rootCutoffMark = kotlin.time.TimeSource.Monotonic.markNow()
                             state.pendingLeftovers.clear()
                             state.pendingLeftovers.addAll(leftovers)
                             state.pendingLeftoverCutoffMillis = cutoffMillis
+                            state.pendingLeftoversIndexCleared = false
                             state.interruptedPurgeResumeChecked = true
                             ++state.markerGeneration
                         }
-                        fileSystem.writeString(
-                            purgeMarkerPath,
-                            encodeSavedThreadPurgeMarker(SavedThreadPurgeMarker(cutoffMillis, leftovers))
-                        )
-                            .onSuccess { deleteLegacyPurgeMarker() }
-                            .exceptionOrNull()
-                            ?.let { Logger.w("SavedThreadRepository", "Failed to record purge cutoff: ${it.message}") }
-                        generation
                     }
                     suspend fun clearIndex() {
                         isBaseDirectoryPrepared = false
-                        withIndexLock {
+                        withIndexLockAfterCheck {
                             saveSavedThreadIndexUnlocked(SavedThreadIndex(emptyList(), 0L,
                                 Clock.System.now().toEpochMilliseconds()), forceBackup = true)
                         }
                     }
-                    clearIndex()
                     var purged = false
-                    try {
+                    // The index is cleared again however the purge ends; a failure of that is kept with the purge's own.
+                    finallyCleaning({
+                        // Emptied before the resume is let in: its first use of the index would otherwise start it here.
+                        finallyCleaning({
+                            // The next metadata read or recovery tries the rest once more.
+                            if (!purged) {
+                                state.mutex.withLock {
+                                    if (state.markerGeneration == generation) state.interruptedPurgeResumeChecked = false
+                                }
+                            }
+                        }) { clearIndex() }
+                    }) {
+                        clearIndex()
+                        // From here on a row of the index names a save made after this purge: recorded in this process,
+                        // then in the marker for the next one (a failure fails the purge; this process still knows).
+                        state.markerMutex.withLock {
+                            val current = state.mutex.withLock {
+                                (state.markerGeneration == generation).also { current ->
+                                    if (current) state.pendingLeftoversIndexCleared = true
+                                }
+                            }
+                            if (current) {
+                                fileSystem.writeString(
+                                    purgeMarkerPath,
+                                    encodeSavedThreadPurgeMarker(SavedThreadPurgeMarker(cutoffMillis, leftovers, indexCleared = true))
+                                ).getOrThrow()
+                            }
+                        }
                         val started = kotlin.time.TimeSource.Monotonic.markNow()
                         var attempts = 0
                         while (true) {
@@ -734,7 +823,7 @@ class SavedThreadRepository(
                                 state.markerMutex.withLock {
                                     // A newer purge through another instance keeps its own marker.
                                     // The leftovers stay hidden in this process: a read may have
-                                    // loaded one just before the delete. A later save has a newer savedAt.
+                                    // loaded one just before the delete. A later save shows once it is indexed.
                                     if (state.mutex.withLock { state.markerGeneration } == generation) {
                                         // A marker left behind only makes the next start purge the same older
                                         // leftovers again.
@@ -752,16 +841,6 @@ class SavedThreadRepository(
                                 throw failure
                             }
                             yield()
-                        }
-                    } finally {
-                        withContext(NonCancellable) {
-                            // The next metadata read or recovery tries the rest once more.
-                            if (!purged) {
-                                state.mutex.withLock {
-                                    if (state.markerGeneration == generation) state.interruptedPurgeResumeChecked = false
-                                }
-                            }
-                            clearIndex()
                         }
                     }
                 }
@@ -832,6 +911,11 @@ class SavedThreadRepository(
     /** Storage id of the newest indexed save of this thread, or null when none is indexed. */
     suspend fun resolveIndexedStorageId(threadId: String, boardId: String? = null): String? =
         resolveIndexedAutoSave(threadId, boardId)?.storageId
+
+    /** Whether a row of the index names the folder [storageId]: such a folder is not removed as "never indexed". */
+    internal suspend fun namesStorage(storageId: String): Boolean = withIndexLock {
+        readSavedThreadIndexUnlocked().threads.any { resolveSavedThreadStorageId(it) == storageId }
+    }
 
     /** The newest indexed save of this thread (its folder and post count), or null when none is indexed. */
     internal suspend fun resolveIndexedAutoSave(
@@ -931,7 +1015,7 @@ class SavedThreadRepository(
                 (folders + leftoverMediaFolders(storageId)).forEach { folder ->
                     val deleted = deletePath("$storageId/$folder")
                     val error = deleted.exceptionOrNull()
-                    if (error != null && !isPathAlreadyDeleted(error)) throw error
+                    if (error != null && !isKnownMissingAt("$storageId/$folder")) throw error
                 }
             }
         }
@@ -992,7 +1076,7 @@ class SavedThreadRepository(
                 }
             }
             val error = cleanupResult.exceptionOrNull()
-            if (error != null && !isPathAlreadyDeleted(error)) {
+            if (error != null && !isKnownMissingAt(storageId)) {
                 Logger.w(
                     "SavedThreadRepository",
                     "Failed to clean replaced saved thread storage $storageId: ${error.message}"
@@ -1005,8 +1089,9 @@ class SavedThreadRepository(
      * スレッド情報を更新
      */
     suspend fun updateThread(thread: SavedThread): Result<Unit> = runSuspendCatchingNonCancellation {
+        beforeIndexUse()
         mutationMutex.withLock {
-            withIndexLock {
+            withIndexLockAfterCheck {
                 this@SavedThreadRepository.mutateIndexThreadsUnlocked { threads ->
                     threads.map {
                         if (isSameSavedThreadIdentity(it, thread.threadId, thread.boardId)) thread else it
@@ -1017,6 +1102,23 @@ class SavedThreadRepository(
     }
 
     internal suspend fun <T> withIndexLock(block: suspend () -> T): T {
+        beforeIndexUse()
+        return withIndexLockUnrouted(block)
+    }
+
+    /**
+     * What every use of the index runs first: a purge cut short before it emptied the index left the deleted list
+     * there, and a row of it must not be read, nor a save added beside it, before it is emptied (it may read the
+     * purge's record and write the index once in a process, so a caller that takes the repository's Mutexes runs it
+     * before taking them, and then uses [withIndexLockAfterCheck]).
+     */
+    internal suspend fun beforeIndexUse() {
+        resolveIndexRoute()
+        resumeInterruptedPurgeIfNeeded(indexMustBeCurrent = true)
+    }
+
+    /** [withIndexLock] for a caller that ran [beforeIndexUse] before it took the repository's Mutexes. */
+    internal suspend fun <T> withIndexLockAfterCheck(block: suspend () -> T): T {
         resolveIndexRoute()
         return withIndexLockUnrouted(block)
     }
@@ -1115,29 +1217,40 @@ class SavedThreadRepository(
      * into the private location first; the old copy is removed once the new one is
      * written. Callers hold the state's marker lock.
      */
-    private suspend fun readPurgeMarkerUnlocked(): SavedThreadPurgeMarker? {
-        if (useSaveLocationApi) return null
+    private suspend fun readPurgeMarkerUnlocked(): PurgeMarkerRead {
+        if (useSaveLocationApi) return PurgeMarkerRead.None
         if (fileSystem.exists(purgeMarkerPath)) {
             // A marker at the new location supersedes an old one: it lists everything left then.
             deleteLegacyPurgeMarker()
-            return fileSystem.readStringWithin(purgeMarkerPath, indexByteLimit).getOrNull()?.let(::decodeSavedThreadPurgeMarker)
+            val encoded = fileSystem.readStringWithin(purgeMarkerPath, indexByteLimit).getOrElse { failure ->
+                return PurgeMarkerRead.Unreadable(failure, lasting = false)
+            }
+            return decodeSavedThreadPurgeMarker(encoded)?.let(PurgeMarkerRead::Present)
+                ?: PurgeMarkerRead.Unreadable(IllegalStateException("The purge marker cannot be decoded"), lasting = true)
         }
-        if (legacyPurgeMarkerPath == purgeMarkerPath || !fileSystem.exists(legacyPurgeMarkerPath)) return null
-        val encoded = fileSystem.readStringWithin(legacyPurgeMarkerPath, indexByteLimit).getOrNull() ?: return null
+        if (legacyPurgeMarkerPath == purgeMarkerPath || !fileSystem.exists(legacyPurgeMarkerPath)) return PurgeMarkerRead.None
+        val encoded = fileSystem.readStringWithin(legacyPurgeMarkerPath, indexByteLimit).getOrElse { failure ->
+            return PurgeMarkerRead.Unreadable(failure, lasting = false)
+        }
         val legacy = decodeSavedThreadPurgeMarker(encoded)
         if (legacy == null) {
             deleteLegacyPurgeMarker()
-            return null
+            return PurgeMarkerRead.None
         }
         fileSystem.writeString(purgeMarkerPath, encodeSavedThreadPurgeMarker(legacy))
             .onSuccess { deleteLegacyPurgeMarker() }
             .onFailure { Logger.w("SavedThreadRepository", "Failed to move the purge marker: ${it.message}") }
-        return legacy
+        return PurgeMarkerRead.Present(legacy)
     }
 
     private suspend fun readPersistedPurgeCutoffMillis(): Long {
         val state = purgeState()
-        return state.markerMutex.withLock { readPurgeMarkerUnlocked() }?.cutoffMillis ?: Long.MIN_VALUE
+        return when (val read = state.markerMutex.withLock { readPurgeMarkerUnlocked() }) {
+            PurgeMarkerRead.None -> Long.MIN_VALUE
+            is PurgeMarkerRead.Present -> read.marker.cutoffMillis
+            // Not known: the recovery that asks fails rather than index again what a delete-all removed.
+            is PurgeMarkerRead.Unreadable -> throw java.io.IOException("The purge marker cannot be read", read.cause)
+        }
     }
 
     private suspend fun purgeState(): SavedThreadPurgeState =
@@ -1180,7 +1293,7 @@ class SavedThreadRepository(
             SavesBeforeTheDelete.OfEverything -> purgeState().let { state ->
                 state.mutex.withLock {
                     val nowMillis = Clock.System.now().toEpochMilliseconds()
-                    if (nowMillis >= state.rootCutoffMillis) {
+                    if (aDeleteAllRecordsItsCutoff(state.rootCutoffMillis, state.rootCutoffMark, nowMillis)) {
                         state.rootCutoffMillis = nowMillis
                         state.rootCutoffMark = kotlin.time.TimeSource.Monotonic.markNow()
                     }
@@ -1218,7 +1331,6 @@ class SavedThreadRepository(
             .map { it.removePrefix(prefix) }
             .filter(::isRecoverableSavedThreadDirectory)
             .distinct()
-            .take(MAX_ORPHAN_METADATA_SCAN_ENTRIES)
             .toList()
     }
 
@@ -1228,37 +1340,94 @@ class SavedThreadRepository(
      * [loadThreadMetadata] at once (concurrent reads wait for that load, not for the
      * deletes); the leftovers are then deleted in the background (G4-2). Runs once per
      * process, and once more after a purge fails.
+     *
+     * A marker that does not say the index was emptied leaves the index the purge began with: every row of it was
+     * deleted, so it is emptied here first, before any row is read or added (every use of the index comes through
+     * here, [withIndexLock]). Until it is emptied, the leftovers stay hidden whatever the index says, and with
+     * [indexMustBeCurrent] the use of the index that asked fails.
      */
-    private suspend fun resumeInterruptedPurgeIfNeeded() {
+    private suspend fun resumeInterruptedPurgeIfNeeded(indexMustBeCurrent: Boolean = false) {
         if (useSaveLocationApi) return
         val state = purgeState()
         if (state.mutex.withLock { state.interruptedPurgeResumeChecked }) return
         state.markerMutex.withLock {
             if (state.mutex.withLock { state.interruptedPurgeResumeChecked }) return
             // Best effort: a failure here must not fail the read that triggered it.
-            val persisted = runSuspendCatchingNonCancellation { readPurgeMarkerUnlocked() }
-                .onFailure { Logger.w("SavedThreadRepository", "Failed to read the purge marker: ${it.message}") }
-                .getOrNull()
-            val (marker, generation) = state.mutex.withLock {
-                state.interruptedPurgeResumeChecked = true
-                // Without a readable marker, what a failed purge of this process listed is still finished.
-                val marker = persisted ?: state.pendingLeftovers.takeIf { it.isNotEmpty() }?.let { pending ->
-                    SavedThreadPurgeMarker(state.pendingLeftoverCutoffMillis, pending.toList())
+            val read = runSuspendCatchingNonCancellation { readPurgeMarkerUnlocked() }
+                .getOrElse { failure -> PurgeMarkerRead.Unreadable(failure, lasting = false) }
+            val persisted = when (read) {
+                PurgeMarkerRead.None -> null
+                is PurgeMarkerRead.Present -> read.marker
+                is PurgeMarkerRead.Unreadable -> {
+                    Logger.w("SavedThreadRepository", "Failed to read the purge marker: ${read.cause.message}")
+                    // A failed read is tried again by the next read; what this process listed stays hidden meanwhile.
+                    if (!read.lasting) return
+                    null
                 }
+            }
+            // An undecodable marker stays on disk (it cannot be proven finished): only this process's list is finished.
+            val markerOnDisk = persisted != null || read is PurgeMarkerRead.Unreadable
+            val (marker, generation) = state.mutex.withLock {
+                // Without a readable marker, what a failed purge of this process listed is still finished.
+                val inMemory = state.pendingLeftovers.takeIf { it.isNotEmpty() }?.let { pending ->
+                    SavedThreadPurgeMarker(
+                        state.pendingLeftoverCutoffMillis,
+                        pending.toList(),
+                        indexCleared = state.pendingLeftoversIndexCleared,
+                    )
+                }
+                // This process may know that its own purge emptied the index although its marker could not say so.
+                val marker = persisted?.let { onDisk ->
+                    val sameAsOurs = inMemory != null && inMemory.cutoffMillis == onDisk.cutoffMillis
+                    onDisk.copy(indexCleared = onDisk.indexCleared || (sameAsOurs && inMemory.indexCleared))
+                } ?: inMemory
                 state.pendingLeftovers.clear()
                 if (marker != null) {
                     state.pendingLeftovers.addAll(marker.leftovers)
                     state.pendingLeftoverCutoffMillis = marker.cutoffMillis
+                    state.pendingLeftoversIndexCleared = marker.indexCleared
+                } else {
+                    state.interruptedPurgeResumeChecked = true
                 }
                 marker to state.markerGeneration
             }
-            if (marker != null) {
-                state.resumeJob = droppedEntryCleanupScope.launch {
-                    runSuspendCatchingNonCancellation {
-                        finishInterruptedPurge(state, marker, generation, markerPersisted = persisted != null)
-                    }.onFailure {
-                        Logger.w("SavedThreadRepository", "Failed to finish an interrupted purge: ${it.message}")
+            if (marker == null) return
+            val cleared = if (marker.indexCleared) {
+                marker
+            } else {
+                val emptied = runSuspendCatchingNonCancellation {
+                    resolveIndexRoute()
+                    withIndexLockUnrouted {
+                        saveSavedThreadIndexUnlocked(
+                            SavedThreadIndex(emptyList(), 0L, Clock.System.now().toEpochMilliseconds()),
+                            forceBackup = true
+                        )
                     }
+                }
+                emptied.exceptionOrNull()?.let { failure ->
+                    // Tried again by the next use; the leftovers stay hidden meanwhile.
+                    Logger.w("SavedThreadRepository", "Failed to empty the index of an interrupted purge: ${failure.message}")
+                    if (indexMustBeCurrent) throw failure
+                    return
+                }
+                state.mutex.withLock {
+                    if (state.markerGeneration == generation) state.pendingLeftoversIndexCleared = true
+                }
+                marker.copy(indexCleared = true).also { done ->
+                    if (persisted != null) {
+                        // Not written: this process knows, and the resume writes it with what is left.
+                        fileSystem.writeString(purgeMarkerPath, encodeSavedThreadPurgeMarker(done)).exceptionOrNull()?.let {
+                            Logger.w("SavedThreadRepository", "Failed to record the emptied index of a purge: ${it.message}")
+                        }
+                    }
+                }
+            }
+            state.mutex.withLock { state.interruptedPurgeResumeChecked = true }
+            state.resumeJob = droppedEntryCleanupScope.launch {
+                runSuspendCatchingNonCancellation {
+                    finishInterruptedPurge(state, cleared, generation, markerPersisted = markerOnDisk)
+                }.onFailure {
+                    Logger.w("SavedThreadRepository", "Failed to finish an interrupted purge: ${it.message}")
                 }
             }
         }
@@ -1271,7 +1440,8 @@ class SavedThreadRepository(
 
     /**
      * Deletes what [marker] listed, except the current index files and folders that a
-     * save made after it re-used (indexed, busy, or with newer metadata). Holds no
+     * save made after it re-used (indexed in the index the purge emptied) or that are busy. Only the index proves a
+     * later save: a newer time in a folder's metadata does not (the clock may have been set back before the purge). Holds no
      * repository-wide lock across the deletes: each item takes only its storage lock and
      * briefly the index lock. Stops when a newer purge ([SavedThreadPurgeState.markerGeneration])
      * took over. What still cannot be deleted stays listed and hidden.
@@ -1308,16 +1478,20 @@ class SavedThreadRepository(
                     storageId = storageLockKey(name),
                     waitTimeoutMillis = 1_000L
                 ) {
-                    val indexed = withIndexLock {
+                    // The resume starts only once the index was emptied after the purge began, so an index row is a
+                    // later save; so is a folder a save of this process wrote whole and has not indexed yet (it indexes
+                    // after letting the lock go). Metadata times prove nothing (the clock can be set back).
+                    val reusedAfterPurge = FoldersWrittenSincePurge.wasWritten(storageLockKey(name)) || withIndexLock {
                         readSavedThreadIndexUnlocked().threads.any { resolveSavedThreadStorageId(it) == name }
                     }
-                    val reusedAfterPurge = indexed || readMetadataSavedAtOrNull(name)
-                        ?.let { savedAt -> savedAt > marker.cutoffMillis } == true
                     if (reusedAfterPurge) {
                         PurgeLeftoverOutcome.KEPT
+                    } else if (hasUnreadableMetadata(name)) {
+                        // Not known to be what the purge listed: left as it is, still hidden, and tried again later.
+                        PurgeLeftoverOutcome.UNDELETED
                     } else {
                         val error = deletePath(name).exceptionOrNull()
-                        if (error != null && !isPathAlreadyDeleted(error)) {
+                        if (error != null && !isKnownMissingAt(name)) {
                             PurgeLeftoverOutcome.UNDELETED
                         } else {
                             PurgeLeftoverOutcome.DELETED
@@ -1335,8 +1509,12 @@ class SavedThreadRepository(
         state.markerMutex.withLock {
             if (!isCurrent()) return
             // Another process may have finished or replaced this marker meanwhile.
-            val onDisk = readPurgeMarkerUnlocked()
-            val unchanged = if (onDisk != null) onDisk.cutoffMillis == marker.cutoffMillis else !markerPersisted
+            val unchanged = when (val onDisk = readPurgeMarkerUnlocked()) {
+                is PurgeMarkerRead.Present -> onDisk.marker.cutoffMillis == marker.cutoffMillis
+                PurgeMarkerRead.None -> !markerPersisted
+                // Not known what it says now: neither removed nor written over.
+                is PurgeMarkerRead.Unreadable -> false
+            }
             if (!unchanged) return
             if (remaining.isEmpty()) {
                 fileSystem.delete(purgeMarkerPath)
@@ -1344,32 +1522,22 @@ class SavedThreadRepository(
                 Logger.w("SavedThreadRepository", "Interrupted purge left ${remaining.size} item(s) undeleted")
                 fileSystem.writeString(
                     purgeMarkerPath,
-                    encodeSavedThreadPurgeMarker(SavedThreadPurgeMarker(marker.cutoffMillis, remaining))
+                    encodeSavedThreadPurgeMarker(SavedThreadPurgeMarker(marker.cutoffMillis, remaining, marker.indexCleared))
                 )
             }
         }
     }
 
-    private suspend fun readMetadataSavedAtOrNull(storageId: String): Long? {
-        if (!existsAt("$storageId/metadata.json")) return null
-        return runSuspendCatchingNonCancellation {
-            val encoded = readStringAtWithLimit("$storageId/metadata.json", MAX_SAVED_THREAD_METADATA_BYTES).getOrThrow()
-            json.decodeStored<SavedThreadMetadata>(encoded).savedAt
-        }.getOrNull()
-    }
-
     /**
-     * Whether [metadata] read from [path] belongs to a not yet deleted leftover of an
-     * interrupted purge, and so to a thread the user already deleted.
+     * Whether what was read from [path] belongs to a not yet deleted leftover of an interrupted purge, and so to a
+     * thread the user already deleted: listed by the purge, and not indexed since the purge emptied the index. A newer
+     * time in its metadata proves nothing (the clock may have been set back).
      */
-    private suspend fun isInterruptedPurgeLeftover(path: String, metadata: SavedThreadMetadata): Boolean {
+    private suspend fun isInterruptedPurgeLeftover(path: String): Boolean {
         val storageId = path.substringBefore('/')
         val state = purgeState()
-        val cutoff = state.mutex.withLock {
-            if (storageId !in state.pendingLeftovers) return false
-            state.pendingLeftoverCutoffMillis
-        }
-        if (metadata.savedAt > cutoff) return false
+        if (state.mutex.withLock { storageId !in state.pendingLeftovers }) return false
+        // A use of the index fails while the index the purge began with cannot be emptied ([withIndexLock]).
         return withIndexLock {
             readSavedThreadIndexUnlocked().threads.none { resolveSavedThreadStorageId(it) == storageId }
         }
@@ -1380,15 +1548,17 @@ class SavedThreadRepository(
     }
 
 
-    private suspend fun findOrphanStorageIdsForHistoryIdentity(
-        threadId: String,
-        boardId: String?
-    ): Set<String> {
-        val targetIdentity = purgeIdentityKey(threadId, boardId)
+    /**
+     * The folders whose metadata names one of [targetIdentities], and those whose metadata could not be read now (they
+     * may be one of them: a failed read is not "someone else's"). A folder without metadata, or with metadata that does
+     * not decode, names no one.
+     */
+    private suspend fun findOrphanStorageIdsForHistoryIdentity(targetIdentities: Set<String>): OrphanFolderScan {
         // Callers run on the UI scope when a history entry is swiped away, and
         // this may read thousands of metadata files. Only the identity is needed,
         // so skip decoding every post of every saved thread, and read each folder's
-        // metadata once: later scans (and scans queued behind this one) use the cache.
+        // metadata once: later scans (and scans queued behind this one) use the cache
+        // while the metadata keeps the time it had when it was read.
         return orphanScanMutex.withLock {
             withContext(AppDispatchers.io + fileSystem.saveBatchContext()) {
                 val children = listFilesAt("")
@@ -1400,39 +1570,110 @@ class SavedThreadRepository(
                 // 12-S2 (design 4-5): on the tables, a folder read by an earlier process is not read again while its
                 // metadata.json keeps the time it had then.
                 val kept = roomIndex?.let { room -> folderIdentities ?: room.folderIdentities().also { folderIdentities = it } }
+                val unreadable = linkedSetOf<String>()
                 val found = children.mapNotNullTo(linkedSetOf()) { storageId ->
-                    val identity = storageIdentityCache[storageId] ?: run {
-                        val metadataMtime = kept?.let { lastModifiedAt("$storageId/metadata.json") }
+                    val metadataMtime = lastModifiedAt("$storageId/metadata.json")
+                    // A folder's name can be taken again by another thread's save: what was learnt holds only while
+                    // its metadata has the same time (where the time cannot be read, as before, what was learnt).
+                    val identity = storageIdentityCache[storageId]?.takeIf { it.metadataMtime == metadataMtime }?.identity ?: run {
                         kept?.identityIfUnchanged(storageId, metadataMtime)?.let { known ->
-                            if (storageIdentityCache.size < MAX_ORPHAN_METADATA_SCAN_ENTRIES) storageIdentityCache[storageId] = known
+                            if (storageIdentityCache.size < MAX_ORPHAN_METADATA_SCAN_ENTRIES) {
+                                storageIdentityCache[storageId] = KnownFolderIdentity(known, metadataMtime)
+                            }
                             return@run known
                         }
-                        val probed = readStringAtWithLimit(
-                            "$storageId/metadata.json",
-                            MAX_SAVED_THREAD_METADATA_BYTES
-                        )
-                            .getOrNull()
-                            ?.let { encoded ->
-                                runCatching {
-                                    json.decodeFromString(SavedThreadIdentityProbe.serializer(), encoded)
-                                }.getOrNull()
+                        val encoded = readStringAtWithLimit("$storageId/metadata.json", MAX_SAVED_THREAD_METADATA_BYTES)
+                            .getOrElse {
+                                storageIdentityCache.remove(storageId)
+                                // Not there names no one; a read that failed may be one of the threads asked for.
+                                if (!isKnownMissingAt("$storageId/metadata.json")) unreadable += storageId
+                                return@mapNotNullTo null
                             }
+                        val probed = runCatching { json.decodeFromString(SavedThreadIdentityProbe.serializer(), encoded) }
+                            .getOrNull()
                             ?.takeIf { it.threadId.isNotBlank() }
                             ?: return@mapNotNullTo null
                         purgeIdentityKey(probed.threadId, probed.boardId).also {
                             if (storageIdentityCache.size < MAX_ORPHAN_METADATA_SCAN_ENTRIES) {
-                                storageIdentityCache[storageId] = it
+                                storageIdentityCache[storageId] = KnownFolderIdentity(it, metadataMtime)
                             }
                             kept?.learnt(storageId, it, metadataMtime)
                         }
                     }
-                    storageId.takeIf { identity == targetIdentity }
+                    storageId.takeIf { identity in targetIdentities }
                 }
                 kept?.finishScan(children.toSet(), complete = children.size < MAX_ORPHAN_METADATA_SCAN_ENTRIES)
-                found
+                OrphanFolderScan(found, unreadable)
             }
         }
     }
+
+    /**
+     * Removes one folder found for deleted threads ([owners], their identities), looked at under its storage lock first:
+     * kept when the index lists it now (a save after the deletion, or another thread's), when its metadata names
+     * another thread, or names one of [owners] saved after the deletion (the time the index commit judges a save by: it
+     * refuses the save, and removes the folder, when the save began before). A folder whose owner cannot be read is
+     * left and told ([DeletedThreadFolder.UNCHECKED]); one known only by its name ([FolderOwnerProof.NAME], which holds the
+     * board and the number) needs no metadata.
+     */
+    private suspend fun removeFolderOfDeletedThread(
+        storageId: String,
+        owners: Set<String>,
+        proof: FolderOwnerProof,
+    ): DeletedThreadFolder = ThreadStorageLockRegistry.withStorageLockOrNull(storageLockKey(storageId), STORAGE_LOCK_WAIT_TIMEOUT_MILLIS) {
+        if (!existsAt(storageId)) return@withStorageLockOrNull DeletedThreadFolder.NOT_THERE
+        val listed = withIndexLock { readSavedThreadIndexUnlocked().threads.any { resolveSavedThreadStorageId(it) == storageId } }
+        if (listed) return@withStorageLockOrNull DeletedThreadFolder.KEPT_INDEXED
+        val kept = when (val owner = readFolderOwner(storageId)) {
+            // The thread's own name proves whose it is; a later save writes whole metadata, so an unreadable one is not it.
+            FolderOwner.NoMetadata -> if (proof == FolderOwnerProof.NAME) null else DeletedThreadFolder.UNCHECKED
+            FolderOwner.Unreadable -> if (proof == FolderOwnerProof.NAME) null else DeletedThreadFolder.UNCHECKED
+            is FolderOwner.Of -> when {
+                owner.identityKey !in owners -> DeletedThreadFolder.ANOTHER_THREADS
+                savedAfterItsDeletion(owner.identityKey, owner.savedAt) -> DeletedThreadFolder.KEPT_LATER_SAVE
+                else -> null
+            }
+        }
+        kept ?: run {
+            val error = deletePath(storageId).exceptionOrNull()
+            when {
+                error == null -> DeletedThreadFolder.REMOVED
+                isKnownMissingAt(storageId) -> DeletedThreadFolder.NOT_THERE
+                else -> throw error
+            }
+        }
+    } ?: DeletedThreadFolder.UNCHECKED // a save (perhaps a long one) is writing into it: left and told, not waited for
+
+    /** Whether [storageId] holds a metadata.json that cannot be read whole (one that is not there is not unreadable). */
+    private suspend fun hasUnreadableMetadata(storageId: String): Boolean {
+        if (isKnownMissingAt("$storageId/metadata.json")) return false
+        val encoded = readStringAtWithLimit("$storageId/metadata.json", MAX_SAVED_THREAD_METADATA_BYTES).getOrElse {
+            return !isKnownMissingAt("$storageId/metadata.json")
+        }
+        return runCatching { json.decodeFromString(SavedThreadIdentityProbe.serializer(), encoded) }.getOrNull()
+            ?.threadId.isNullOrBlank()
+    }
+
+    /** Whose thread the metadata of [storageId] names, read now. */
+    private suspend fun readFolderOwner(storageId: String): FolderOwner {
+        if (!existsAt("$storageId/metadata.json")) return FolderOwner.NoMetadata
+        val encoded = readStringAtWithLimit("$storageId/metadata.json", MAX_SAVED_THREAD_METADATA_BYTES)
+            .getOrElse { return FolderOwner.Unreadable }
+        val probed = runCatching { json.decodeFromString(SavedThreadIdentityProbe.serializer(), encoded) }.getOrNull()
+            ?.takeIf { it.threadId.isNotBlank() }
+            ?: return FolderOwner.Unreadable
+        // A thread with no board (an older build's) is not known to be any board's.
+        if (probed.boardId.isNullOrBlank()) return FolderOwner.Unreadable
+        return FolderOwner.Of(purgeIdentityKey(probed.threadId, probed.boardId), probed.savedAt)
+    }
+
+    /**
+     * Whether a save of [identityKey] stamped [savedAt] began after its deletion: after the cutoff the deletion recorded
+     * (on today's clock), and not later than now (a time ahead of the clock is an older save's, from before the clock was
+     * set back).
+     */
+    private suspend fun savedAfterItsDeletion(identityKey: String, savedAt: Long): Boolean =
+        savedAt > purgeCutoffMillis(identityKey) && savedAt <= Clock.System.now().toEpochMilliseconds()
 
     private fun buildDeleteThreadOperationRequest(
         threadId: String,
@@ -1469,12 +1710,36 @@ class SavedThreadRepository(
     }
 }
 
-/** The two metadata fields the orphan scan compares; the rest is ignored. */
+/** The metadata fields the orphan scan and the removal compare; the rest is ignored. */
 @kotlinx.serialization.Serializable
 private data class SavedThreadIdentityProbe(
     val threadId: String = "",
-    val boardId: String? = null
+    val boardId: String? = null,
+    val savedAt: Long = Long.MIN_VALUE,
 )
+
+/** A storage id whose lock key, with it taken off, leaves the prefix of the root's keys. */
+private const val STORAGE_LOCK_KEY_PROBE = "thread"
+
+/** A folder's identity as read, with the time its metadata had then (null: the time cannot be read). */
+private data class KnownFolderIdentity(val identity: String, val metadataMtime: Long?)
+
+/** What a scan of the folders found for deleted threads: theirs, and those that could not be read now. */
+private data class OrphanFolderScan(val found: Set<String>, val unreadable: Set<String>)
+
+/** How a folder is known to be a deleted thread's: by its name (which holds the board and the number), or only by its metadata. */
+private enum class FolderOwnerProof { NAME, METADATA }
+
+/** Whose thread a folder's metadata names. */
+private sealed interface FolderOwner {
+    data object NoMetadata : FolderOwner
+    /** Not read now, not decoded, or naming no board: not known to be anyone's. */
+    data object Unreadable : FolderOwner
+    data class Of(val identityKey: String, val savedAt: Long) : FolderOwner
+}
+
+/** What the clean-up after a deletion did with one folder found for the deleted threads. */
+private enum class DeletedThreadFolder { REMOVED, NOT_THERE, KEPT_INDEXED, KEPT_LATER_SAVE, ANOTHER_THREADS, UNCHECKED }
 
 private enum class PurgeLeftoverOutcome { DELETED, KEPT, UNDELETED }
 

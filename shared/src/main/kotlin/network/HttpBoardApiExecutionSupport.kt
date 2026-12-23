@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
@@ -243,7 +244,7 @@ private suspend fun readHttpBoardApiPostingConfigResponse(
 }
 
 private val HTTP_BOARD_API_ATTACHMENT_LINE_REGEX = Regex(
-    pattern = "添付可能[：:]?\\p{IsWhite_Space}*([^<\\r\\n]{1,160})",
+    pattern = "添付可能[：:]?[${REGEX_SPACE}]*([^<\\r\\n]{1,160})",
     options = setOf(RegexOption.IGNORE_CASE)
 )
 private val HTTP_BOARD_API_ATTACHMENT_EXTENSION_REGEX = Regex(
@@ -270,12 +271,12 @@ private fun nextHttpBoardApiRetryDelayMillis(delayMillis: Long): Long {
 }
 
 internal fun extractHttpBoardApiPostingForm(html: String): String {
-    val forms = Regex("<form(?![A-Za-z0-9_])[^>]*>.*?</form\\p{IsWhite_Space}*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    val forms = Regex("<form(?![A-Za-z0-9_])[^>]*>.*?</form[${REGEX_SPACE}]*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     return forms.findAll(html).map { it.value }.firstOrNull {
         parseHttpBoardApiInputValue(it, "mode") == "regist"
     } ?: throw NetworkException("投稿フォームが見つからないため送信していません")
 }
 
 internal fun parseHttpBoardApiPostingFieldNames(html: String): Set<String> =
-    Regex("""<(?:input|textarea|select)(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])name\p{IsWhite_Space}*=\p{IsWhite_Space}*(?:"([^"]+)"|'([^']+)'|([^\p{IsWhite_Space}>]+))""", RegexOption.IGNORE_CASE)
+    Regex("""<(?:input|textarea|select)(?![A-Za-z0-9_])[^>]*(?<![A-Za-z0-9_])name[${REGEX_SPACE}]*=[${REGEX_SPACE}]*(?:"([^"]+)"|'([^']+)'|([^${REGEX_SPACE}>]+))""", RegexOption.IGNORE_CASE)
         .findAll(html).map { match -> match.groupValues.drop(1).first { it.isNotEmpty() } }.toSet()

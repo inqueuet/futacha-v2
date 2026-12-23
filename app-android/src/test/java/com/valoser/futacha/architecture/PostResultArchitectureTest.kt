@@ -26,7 +26,9 @@ class PostResultArchitectureTest {
     /** Each post entry, with where its failure is shown (empty for a passage only, with why). */
     private val entries = mapOf(
         "ThreadScreenReplyExecutionSupport.kt" to listOf("ThreadScreenReplyExecutionSupport.kt"),
-        "ThreadScreenOverlayActionBindingsSupport.kt" to listOf("ThreadScreenOverlayActionBindingsSupport.kt"),
+        // futacha's thread screen sends a reply only through its own submit above: a second way in the overlay's bindings
+        // skipped the sending flag, the posting notice and the あいもげ extras, and put a dialog state computed before the
+        // send over the draft.
         "CatalogScreenExecutionSupport.kt" to listOf("CatalogScreenExecutionSupport.kt", "CatalogScreenRuntimeBindingsSupport.kt"),
         "ToshiakiPostActions.kt" to listOf("ToshiakiPostActions.kt"),
         "FtutterAppActions.kt" to listOf("FtutterPost.kt"),
@@ -44,7 +46,7 @@ class PostResultArchitectureTest {
     private val belowTheScreens = Regex("""/(network|repo)/""")
 
     private val code by lazy {
-        ProductionCode.files.associate { it.nameWithExtension to blankCommentsAndStrings(it.text) }
+        ProductionCode.files.byName { blankCommentsAndStrings(it) }
     }
 
     @Test fun everyPostEntryIsListed() {

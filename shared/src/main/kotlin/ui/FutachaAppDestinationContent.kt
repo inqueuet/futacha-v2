@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,6 +27,7 @@ import com.valoser.futacha.shared.ui.futaber.mht.futaberBoardForMht
 import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
 import com.valoser.futacha.shared.ui.board.stateStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
@@ -53,9 +55,22 @@ internal fun FutachaSavedThreadsDestination(
             )
             return
         }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val notices = com.valoser.futacha.shared.ui.board.LocalFutachaSharedSnackbar.current
+        val latestProps by rememberUpdatedState(props)
+        // A tap after another: only the last one asked for opens.
+        var opening by remember(props.repository) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         SavedThreadsScreen(
             repository = props.repository,
-            onThreadClick = props.onThreadClick,
+            onThreadClick = { thread ->
+                opening?.cancel()
+                opening = scope.launch {
+                    // The list's row holds only the board's id and name; the address, which alone tells the board, is in the save.
+                    props.repository.loadThreadMetadata(thread.threadId, thread.boardId)
+                        .onSuccess { latestProps.onThreadClick(thread, it.boardUrl) }
+                        .onFailure { notices?.tell("保存したスレッドを読み込めませんでした") }
+                }
+            },
             onBack = props.onBack,
             bodyTextSize = props.preferencesState.threadBodyTextSize,
             extraContent = mht?.let { { FutachaMhtSection(it.library, onOpened = { file -> viewing = file }) } },
@@ -105,13 +120,14 @@ internal fun FutachaMissingBoardDestination(
     boards: List<BoardSummary>,
     onRecovered: (FutachaNavigationState) -> Unit
 ) {
+    val latestOnRecovered by rememberUpdatedState(onRecovered)
     LaunchedEffect(missingBoardId, navigationState.selectedThreadId, boards) {
         delay(2_000L)
         resolveMissingBoardRecoveryState(
             state = navigationState,
             missingBoardId = missingBoardId,
             boards = boards
-        )?.let(onRecovered)
+        )?.let(latestOnRecovered)
     }
     Box(
         modifier = Modifier.fillMaxSize(),

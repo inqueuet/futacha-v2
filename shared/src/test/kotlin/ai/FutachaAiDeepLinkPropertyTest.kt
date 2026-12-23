@@ -32,7 +32,8 @@ class FutachaAiDeepLinkPropertyTest {
             val pairs = (0 until others).map { "p$it=v$it" }.toMutableList()
             pairs.add(at.coerceAtMost(pairs.size), "$idName=$id")
             val command = parseFutachaAiDeepLink("futacha://ai?action=open_board&" + pairs.joinToString("&"))
-            if (pairs.size + 1 > 64) {
+            // The action is no parameter: past the gate's count the whole link is refused, never cut.
+            if (pairs.size + 1 > 64 || pairs.size > FUTACHA_AI_COMMAND_MAX_PARAMETER_COUNT) {
                 assertNull(command, "${pairs.size + 1} pairs are refused, not cut")
             } else {
                 assertEquals(FutachaAiCommandId.Id(id), command?.id(), "$idName at $at of ${pairs.size + 1}")
@@ -47,6 +48,19 @@ class FutachaAiDeepLinkPropertyTest {
             val link = "futacha://ai?action=open_board&" + pairs.shuffled(kotlin.random.Random(order)).joinToString("&")
             assertNull(parseFutachaAiDeepLink(link), link)
         }
+    }
+
+    /** "text=a&b" with its "&" not escaped: the text ran as "a". A piece that is no pair refuses the link, wherever it is. */
+    @Test fun aPieceThatIsNoPairRefusesTheLink() = runBlocking<Unit> {
+        checkAll(config, Arb.stringPattern("[a-zA-Z0-9]{1,12}"), Arb.element(listOf("&", ";")), Arb.int(0..2)) { piece, separator, at ->
+            for (broken in listOf(piece, "=$piece")) {
+                val pairs = mutableListOf("action=open_board", "board=b", "query=猫").apply { add(at + 1, broken) }
+                val link = "futacha://ai?" + pairs.joinToString(separator)
+                assertNull(parseFutachaAiDeepLink(link), link)
+            }
+        }
+        // An empty piece (a separator at the end, two in a row) holds nothing to lose.
+        assertEquals(mapOf("board" to "b"), parseFutachaAiDeepLink("futacha://ai?action=open_board&&board=b&")?.parameters)
     }
 
     @Test fun anIdThatCannotBeRememberedIsUnusableNeverNone() = runBlocking<Unit> {

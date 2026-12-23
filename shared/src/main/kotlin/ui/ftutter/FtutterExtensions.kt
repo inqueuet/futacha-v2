@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.heldOnFailure
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
+import androidx.lifecycle.flowWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
@@ -42,7 +45,6 @@ import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.classic.ClassicWatchResult
 import com.valoser.futacha.shared.classic.ClassicWatcherRepository
 import com.valoser.futacha.shared.classic.found
-import kotlinx.coroutines.flow.catch
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
@@ -89,7 +91,7 @@ internal enum class FtutterExtension(val stored: String, val title: String, val 
     ),
     IMAGE_MENU(
         "imageMenu", "画像の長押しメニュー",
-        "レスの画像を長押しすると、画像検索・画像NGへの登録を出します。登録した画像に似た画像のレスを隠します（画像NGは他のモードと共有）"
+        "レスの画像を長押しすると、画像検索・画像NGへの登録を出します。登録した画像に似た画像のレスを隠します。カタログの長押しにも「画像NGに登録」を出し、似た画像のスレを隠します（画像NGは他のモードと共有）"
     ),
     READ_ALOUD("readAloud", "読み上げ", "スレッドのメニューに「読み上げ」を出します（声・速さは他のモードと共有の設定）"),
     AUTO_SCROLL("autoScroll", "オートスクロール", "スレッドのメニューに「オートスクロール」を出します（量・間隔は他のモードと共有の設定）"),
@@ -125,7 +127,7 @@ internal fun parseFtutterExtensions(preferences: Map<String, String>): FtutterEx
     FtutterExtensions(FtutterExtension.entries.filterTo(mutableSetOf()) { preferences.ftutterBool(it.key, it.enabledByDefault) })
 
 /** 拡張機能の画面の冒頭の説明。 */
-internal const val FTUTTER_EXTRAS_INTRO = "原作のふたったーに無い機能です。「履歴の選択削除・すべて削除」と「共通のNGを使う」は最初からONです。他の機能は最初はOFFで、必要なものをONにできます。"
+internal const val FTUTTER_EXTRAS_INTRO = "原作のふたったーに無い機能です。「履歴の選択削除・すべて削除」「共通のNGを使う」「自分へのレスに色を付ける」は最初からONです。他の機能は最初はOFFで、必要なものをONにできます。"
 
 /**
  * 設定→拡張機能。スイッチの下に、オンの時だけ開ける画面（巡回・起動ロック・AIの設定）の行を出す。
@@ -281,9 +283,13 @@ internal fun FtutterWatcherScreen(
     }
     // The shown results on every change, and again when one passes its 7 days (before, read again only when the result
     // rows changed, so a result past its days stayed listed).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val latestOnNotice by androidx.compose.runtime.rememberUpdatedState(onNotice)
     LaunchedEffect(watcher) {
+        // Only while the app is started: the list is read again on each change and when a result passes its days.
         watcher.observeShown { kotlin.time.Clock.System.now().toEpochMilliseconds() }
-            .catch { emit(emptyList()) }
+            .heldOnFailure { latestOnNotice("巡回の結果を読み込めませんでした") }
+            .flowWithLifecycle(lifecycle)
             .collect { shown -> results = shown.sortedByDescending { it.insertedAtEpochMillis } }
     }
     FtutterSettingsPage("キーワード巡回", "ftutter-watcher", onBack) {
@@ -312,7 +318,7 @@ internal fun FtutterWatcherScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CatalogPreviewImage(
-                        thumbnailUrl = result.history.thumbnailUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
+                        thumbnailUrl = result.history.thumbnailUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(48.dp),
                         contentDescription = "", modifier = Modifier.size(48.dp), fallbackTint = colors.headerText
                     )
                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
@@ -451,7 +457,7 @@ internal fun FtutterArchiveSearchSheet(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("ftutter-archive-note"))
                         }
                         LazyColumn(Modifier.fillMaxWidth().testTag("ftutter-archive-list")) {
-                            items(current.items, key = ::futaberArchiveItemKey) { item ->
+                            uniqueItems(current.items, key = ::futaberArchiveItemKey) { item ->
                                 Row(
                                     Modifier.fillMaxWidth().heightIn(min = 58.dp)
                                         .clickable(onClickLabel = "スレッドを開く") { onOpen(archiveSearchItemToCatalogItem(item)) }
@@ -459,7 +465,7 @@ internal fun FtutterArchiveSearchSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     CatalogPreviewImage(
-                                        thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = 150,
+                                        thumbnailUrl = item.thumbUrl?.takeIf { it.isNotBlank() }, fullImageUrl = null, targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(46.dp),
                                         contentDescription = "", modifier = Modifier.size(46.dp), fallbackTint = colors.headerText,
                                         rewriteThumbnailPath = !com.valoser.futacha.shared.site.isAimogeNewsBoard(item.htmlUrl)
                                     )

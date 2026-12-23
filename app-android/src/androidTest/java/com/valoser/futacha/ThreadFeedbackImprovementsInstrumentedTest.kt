@@ -1,4 +1,4 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATION")
+@file:Suppress("DEPRECATION")
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
@@ -93,7 +93,7 @@ class ThreadFeedbackImprovementsInstrumentedTest {
         val board = BoardSummary("feedback-catalog", "テスト", "test", "https://may.2chan.net/b/", "")
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ProvideFutachaSharedFeatures(store, client?.http, FakeBoardRepository(), null, null, "test") {
-                FutachaCatalogFeatureHost(board, CatalogMode.Catalog, CatalogUiState.Loading, FakeBoardRepository(), {}, {}, {}, {}, {}, {}) {
+                FutachaCatalogFeatureHost(board, CatalogMode.Catalog, CatalogUiState.Loading, FakeBoardRepository(), {}, {}, remember { com.valoser.futacha.shared.ui.board.catalog.CatalogShownMarks() }, {}, {}, {}, {}) {
                     val search = LocalFutachaCatalogTools.current.first { it.label == "過去スレ検索" }
                     TextButton(onClick = search.action) { Text("履歴テスト検索") }
                 }

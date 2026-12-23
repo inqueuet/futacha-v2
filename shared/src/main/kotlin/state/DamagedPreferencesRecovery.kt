@@ -84,6 +84,12 @@ internal fun recoverDamagedPreferences(bytes: ByteArray): DamagedPreferencesReco
     return DamagedPreferencesRecovery(values, appLockPasswordLost = lockLost, stoppedAtBudget = values.full)
 }
 
+/** The recovery of a damaged file that could not be read: nothing, and a lock that may have been set is kept as one. */
+internal fun unreadDamagedPreferences(): DamagedPreferencesRecovery = DamagedPreferencesRecovery(
+    mapOf(APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY to RecoveredPreference.StringValue(APP_LOCK_DEVICE_CREDENTIAL_MARKER)),
+    appLockPasswordLost = true,
+)
+
 /**
  * The recovered entries, up to [MAX_RECOVERED_ENTRIES] entries and [MAX_RECOVERED_UNITS] units for the whole file. Every
  * key, string, string-set item and byte value is charged before it is decoded: its encoded length (never fewer than its

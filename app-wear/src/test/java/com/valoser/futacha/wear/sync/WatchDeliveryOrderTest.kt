@@ -79,6 +79,29 @@ class WatchDeliveryOrderTest {
         assertFalse("a put outside the hand-over", Regex("""putDataItem\(request\)\s*\n""").containsMatchIn(listener.substringBefore("handOverAck(")))
     }
 
+    /**
+     * The phone's version is recorded only through [takeSnapshotItem], after the store took the snapshot. The start-up
+     * read-back recorded the newest Data Layer item's version before its save, which could then refuse it; the earlier
+     * check looked at the listener only.
+     */
+    @Test fun noWatchCodeRecordsThePhonesVersionOutsideTheStep() {
+        val found = directRecords(
+            java.io.File("src/main/java").walkTopDown().filter { it.extension == "kt" && it.name != "WatchPhoneStatusStore.kt" }
+                .associate { it.name to it.readText() }
+        )
+        assertEquals(emptyList<String>(), found)
+        val earlier = """
+            latestVersion?.let { version ->
+                WatchPhoneModeStore.recordReadBackPhoneProtocolVersion(version, latestSourceNodeId, connected)
+            }
+        """
+        assertEquals(listOf("WatchSnapshotStore.kt"), directRecords(mapOf("WatchSnapshotStore.kt" to earlier)))
+        assertEquals(emptyList<String>(), directRecords(mapOf("X.kt" to "record = WatchPhoneModeStore::recordReadBackPhoneProtocolVersion,")))
+    }
+
+    private fun directRecords(sources: Map<String, String>): List<String> =
+        sources.filter { (_, text) -> Regex("""\brecord(ReadBack)?PhoneProtocolVersion\s*\(""").containsMatchIn(text) }.keys.sorted()
+
     @Test fun everyWayAnAckEndsIsAnAnswerAndTheNextOneIsStillHandled() = runBlocking {
         val failures = mutableListOf<Exception>()
         val failed: (Exception) -> Unit = { failures += it }

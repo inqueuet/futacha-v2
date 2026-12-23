@@ -1,5 +1,10 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.valoser.futacha.shared.util.postBodyHtmlFor
+import com.valoser.futacha.shared.util.PostTextUse
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.EndsAfter
 import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.layout.*
@@ -68,7 +73,7 @@ internal fun ManualPostMarkDialog(context: PostMarkContext, currentPostNo: Strin
     val next = context.posts.drop((currentIndex + 1).coerceAtLeast(0)).firstOrNull { it.first in marked }
     fun jump(no: String) { onDismiss(); context.onShowPost(no) }
     FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("レスマーク（${marked.size}件）") }, text = {
-        Column {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
             Text("この端末の3モードで共有します。他の端末とは同期しません。")
             Row {
                 TextButton(enabled = previous != null, onClick = { previous?.let { jump(it.first) } }) { Text("前のマーク") }
@@ -76,8 +81,8 @@ internal fun ManualPostMarkDialog(context: PostMarkContext, currentPostNo: Strin
             }
             if (posts.isEmpty()) Text("この表示にマークしたレスはありません")
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                items(posts, key = { it.first }) { (no, body) ->
-                    TextButton(onClick = { jump(no) }) { Text("★ No.$no  ${body.toCompatPlainText().cutText(100)}", maxLines = 3) }
+                uniqueItems(posts, key = { it.first }) { (no, body) ->
+                    TextButton(onClick = { jump(no) }) { Text("★ No.$no  ${postBodyHtmlFor(body, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText().cutText(100)}", maxLines = 3) }
                 }
             }
         }

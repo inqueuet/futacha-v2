@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
 import android.graphics.Color
@@ -58,8 +56,8 @@ class FtutterMediaThumbnailSafetyInstrumentedTest {
                     FtutterGalleryScreen(media = listOf(post), columns = 1,
                         settings = FtutterMediaSettings(reduceThumbnail = reduce, thumbnailPixels = 200),
                         privacyAlpha = 1f,
-                        tools = FtutterMediaSaveTools("test", {}, {}, { _, _ -> FtutterBatchSaveResult(0, 0) }, false),
-                        onColumns = {}, onOpenViewer = {}, onBackToPost = {}, onClose = {})
+                        tools = FtutterMediaSaveTools("test", {}, {}, { _, _, _ -> FtutterBatchSaveResult(0, emptyList()) }, false),
+                        onColumns = {}, onOpenViewer = {}, onBackToPost = {}, onClose = {}, onSaveNotice = {})
                 }
             }
         }

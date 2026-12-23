@@ -72,7 +72,7 @@ class FutachaAppViewModelSpeechRuntimeTest {
     private fun viewModel() = FutachaAppViewModel(
         AppStateStore(BaseInMemoryPlatformStateStorage()),
         compatibilityStore = null,
-        createSpeechRuntime = { made++; SpeechRuntime(null, platform, assets) }
+        createSpeechRuntime = { made++; SpeechRuntime(null, platform, assets) }, lastingWork = com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()))
     )
 
     /** Held in a store as the Activity holds it, so clearing the store ends the ViewModel as finishing does. */

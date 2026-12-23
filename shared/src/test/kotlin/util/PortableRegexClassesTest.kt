@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.text.REGEX_WORD
 import com.valoser.futacha.shared.network.extractHttpBoardApiPostingWaitSeconds
 import com.valoser.futacha.shared.ui.board.thread.stripUrlsForReadAloud
 import com.valoser.futacha.shared.ui.toshiaki.filterCompatArchiveSearchItems
@@ -17,11 +19,11 @@ import kotlin.test.assertTrue
 class PortableRegexClassesTest {
     @Test fun eachClassMatchesTheUnicodeMeaningOnTheJvmToo() {
         val pairs = listOf(
-            "\\p{IsWhite_Space}" to "(?U)\\s",
-            "\\P{IsWhite_Space}" to "(?U)\\S",
+            "[$REGEX_SPACE]" to "(?U)\\s",
+            "[^$REGEX_SPACE]" to "(?U)\\S",
             "\\p{Nd}" to "(?U)\\d",
             "\\P{Nd}" to "(?U)\\D",
-            "[\\p{IsAlphabetic}\\p{M}\\p{Nd}\\p{Pc}\\p{IsJoin_Control}]" to "(?U)\\w",
+            "[$REGEX_WORD]" to "(?U)\\w",
             "(?iu)k" to "(?U)(?i)k",
         )
         pairs.forEach { (used, unicode) ->

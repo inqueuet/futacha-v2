@@ -95,6 +95,16 @@ val lintEveryModule by tasks.registering(Exec::class) {
     doFirst { commandLine(listOf("python3", "-I", script.absolutePath) + moduleDirs.get()) }
 }
 
+// detekt on every module with main sources, the list taken from the build itself: a module that does not apply
+// futacha.detekt has no detekt task, and Gradle fails here by its name (:core-wearable, :ai-ort, :lint-rules and
+// :baselineprofile were outside it while the gate and the CI named three modules by hand).
+val detektEveryModule by tasks.registering {
+    group = "verification"
+    description = "Runs detekt in every module with main sources, failing for a module without it."
+    dependsOn(subprojects.filter { module -> listOf("kotlin", "java").any { module.file("src/main/$it").isDirectory } }
+        .map { "${it.path}:detekt" })
+}
+
 tasks.register("qualityGate") {
     group = "verification"
     description = "Runs contract validation, deterministic tests, Android lint, and the debug build."
@@ -105,9 +115,7 @@ tasks.register("qualityGate") {
         ":shared:check",
         ":app-android:testDebugUnitTest",
         ":app-android:lintDebug",
-        // Phase 13: detekt on the apps' main sources (:shared's runs through :shared:check).
-        ":app-android:detekt",
-        ":app-wear:detekt",
+        detektEveryModule,
         ":app-android:assembleDebug",
         checkLatestVersions,
         // The watch and the shared watch protocol were outside the gate (P0-8).

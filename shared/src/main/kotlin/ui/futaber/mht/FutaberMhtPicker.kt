@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.ui.rememberNewestCall
 import com.valoser.futacha.shared.util.closeOffTheCallersThread
 import com.valoser.futacha.shared.util.keepOpened
 import com.valoser.futacha.shared.util.readBytesWithin
@@ -41,8 +42,9 @@ internal fun rememberFutaberMhtPickerLauncher(
         reads.start { isLatest ->
             try {
                 // On a worker of its own: a newer pick or a screen closing stops the other app's query and read
-                // instead of waiting on them (OutsideDocuments).
-                val picked = com.valoser.futacha.shared.util.outsideCall {
+                // instead of waiting on them (OutsideDocuments). An app that gives nothing any more is told as a failure:
+                // nothing on the screen says a file is being read, so nobody would stop it.
+                val picked = com.valoser.futacha.shared.util.outsideCall(com.valoser.futacha.shared.util.OUTSIDE_DOCUMENT_WAIT) {
                     var name: String? = null
                     var declaredSize = -1L
                     runInterruptible { query(context.contentResolver, uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)) { cursor ->
@@ -58,7 +60,7 @@ internal fun rememberFutaberMhtPickerLauncher(
                     if (declaredSize == 0L) error("ファイルが空です")
                     val bytes = keepOpened<java.io.InputStream>(::closeOffTheCallersThread) { runInterruptible { open(context.contentResolver, uri)?.let(::keep) } }?.use { input -> readMhtLimited(input, declaredSize, context.cacheDir) }
                         ?: error("ファイルを読み込めませんでした")
-                    ImageData(bytes, name.orEmpty().ifBlank { "thread.mht" })
+                    ImageData(bytes, name.orEmpty().ifBlank { "thread.mht" }, isHandwriting = false)
                 }.getOrThrow()
                 if (isLatest()) currentOnSelected.value(picked)
             } catch (cancelled: CancellationException) {
@@ -71,7 +73,7 @@ internal fun rememberFutaberMhtPickerLauncher(
         }
     }
     // A .mht is reported under several types (or none) depending on the files app, so any file is offered.
-    return {
+    return rememberNewestCall { ->
         com.valoser.futacha.shared.mode.launchPickerOrReport(currentOnError.value) {
             // ALREADY_WAITING: the picker shows already; nothing of this screen was set.
             val _ = launcher.launch(arrayOf("*/*"))
@@ -83,6 +85,7 @@ internal fun rememberFutaberMhtPickerLauncher(
 internal const val MHT_MAX_ZERO_READS = 64
 private const val MHT_ZERO_READ_BACKOFF_MILLIS = 20L
 internal const val MHT_READ_STALLED_MESSAGE = "ファイルの読み込みが止まりました"
+internal const val MHT_READ_CUT_MESSAGE = "ファイルの途中までしか読み込めませんでした。もう一度選んでください"
 
 /** Counts reads that returned nothing in a row; waits a little after each, and gives up after [MHT_MAX_ZERO_READS]. */
 private class ZeroReads {
@@ -101,6 +104,9 @@ private class ZeroReads {
  * reported is read straight into an array of that size. When the size was not known, or the file turns out longer, it is
  * copied to a file in [spoolDirectory] first and read back at its exact size, so a growing buffer and its copies (up to
  * twice the file) are never held.
+ *
+ * A stream that ends before the size the provider reported is a read that was cut off, not a file: it fails, and nothing
+ * of it is handed on.
  */
 internal suspend fun readMhtLimited(
     input: InputStream,
@@ -123,11 +129,7 @@ internal suspend fun readMhtLimited(
             total += count
         }
         if (total == 0) error("ファイルが空です")
-        // Shorter than reported: the trimmed copy is made beside the array already held, so it is asked for too.
-        if (total < buffer.size) {
-            com.valoser.futacha.shared.util.HeapHeadroom.require(total.toLong())
-            return buffer.copyOf(total)
-        }
+        if (total < buffer.size) error(MHT_READ_CUT_MESSAGE)
         extra = runInterruptible { input.read() }
         if (extra == -1) return buffer
         if (buffer.size.toLong() >= limit) error(FUTABER_MHT_TOO_LARGE_MESSAGE)

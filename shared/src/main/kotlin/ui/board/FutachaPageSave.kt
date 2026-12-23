@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -48,12 +50,14 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
         return
     }
     val saver = remember(client, fs) { ThreadSaveService(client, fs) }
-    val progress by saver.saveProgress.collectAsState()
-    val scope = rememberCoroutineScope()
+    val progress by saver.saveProgress.collectAsStateWithLifecycle()
+    // The saves run on lasting work: closing the dialog or leaving the thread does not stop one half way.
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     var job by remember { mutableStateOf<Job?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val messages = com.valoser.futacha.shared.ui.rememberScreenMessage()
+    var message by messages.state
     val mediaOnlyProgressFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<com.valoser.futacha.shared.model.SaveProgress?>(null) }
-    val mediaOnlyProgress by mediaOnlyProgressFlow.collectAsState()
+    val mediaOnlyProgress by mediaOnlyProgressFlow.collectAsStateWithLifecycle()
     var mediaOnlyRunning by remember { mutableStateOf(false) }
     val destination = rememberCompatManualSaveDestinationLauncher(features.store, features.preferences) {
         message = it.message ?: "保存先を記録できませんでした"
@@ -62,34 +66,44 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
     var mediaOnlyRetry by remember { mutableStateOf<FutachaMediaOnlyRetry?>(null) }
     fun startMediaOnly(kind: FutachaMediaOnlySaveKind, location: com.valoser.futacha.shared.model.SaveLocation?,
         retry: FutachaMediaOnlyRetry?) {
+        if (job?.isActive == true) return // a second press while one save runs starts nothing
         mediaOnlyProgressFlow.value = null
         mediaOnlyRunning = true
         mediaOnlyRetry = null
         var savedSoFar = 0
-        job = scope.launch {
+        // The outcome of a ZIP that took its name, told where no cancel cuts it short.
+        var committedZip: FutachaMediaOnlySaveOutcome? = null
+        fun show(outcome: FutachaMediaOnlySaveOutcome) {
+            messages.tell(outcome.message)
+            mediaOnlyRetry = outcome.failedUrls.takeIf { it.isNotEmpty() }?.let {
+                FutachaMediaOnlyRetry(kind, location, it, (retry?.attempt ?: 0) + 1)
+            }
+        }
+        job = lastingWork.asScope.launchAlwaysCleaning(cleanUp = { job = null; mediaOnlyRunning = false }) {
             try {
-                val outcome = runFutachaMediaOnlySave(kind, page, boardKey, boardName, title, location,
+                show(runFutachaMediaOnlySave(kind, page, boardKey, boardName, title, location,
                     client, fs, mediaOnlyProgressFlow, onSaved = { savedSoFar = it },
                     includeNewsImages = com.valoser.futacha.shared.site.isAimogeNewsBoard(boardUrl),
-                    onlyUrls = retry?.urls, retryAttempt = retry?.attempt)
-                message = outcome.message
-                mediaOnlyRetry = outcome.failedUrls.takeIf { it.isNotEmpty() }?.let {
-                    FutachaMediaOnlyRetry(kind, location, it, (retry?.attempt ?: 0) + 1)
-                }
+                    onlyUrls = retry?.urls, retryAttempt = retry?.attempt, whenZipWritten = { committedZip = it }))
             } catch (cancelled: CancellationException) {
-                // As としあき(仮) says it: what was saved before the cancel stays, and is counted (L74).
-                message = com.valoser.futacha.shared.ui.toshiaki.toshiakiThreadSaveCancellationMessage(savedSoFar)
+                // A ZIP cancelled after it took its name says it saved. Else, as としあき(仮) says it: what was saved
+                // before the cancel stays, and is counted (L74).
+                committedZip?.let { show(it) }
+                    ?: run { messages.tell(com.valoser.futacha.shared.ui.toshiaki.toshiakiThreadSaveCancellationMessage(savedSoFar)) }
                 throw cancelled
             }
-            catch (failure: Exception) { message = failure.message ?: "保存できませんでした" }
-            finally { job = null; mediaOnlyRunning = false }
+            catch (failure: Exception) { messages.tell(failure.message ?: "保存できませんでした") }
         }
     }
     if (job == null && message == null) FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = onDismiss, title = { Text("保存形式") }, text = {
-        Column { FutachaPageSaveMode.entries.forEach { mode -> TextButton(onClick = {
-            destination { location -> job = scope.launch {
+        Column(Modifier.verticalScroll(rememberScrollState())) { FutachaPageSaveMode.entries.forEach { mode -> TextButton(onClick = {
+            destination { location -> if (job?.isActive != true) job = lastingWork.asScope.launchAlwaysCleaning(cleanUp = { job = null }) {
+                // The message of a save whose record was written (indexed where no cancel cuts it short).
+                var committed: String? = null
                 try {
-                    val result = runProtectedThreadSave(title, saver.saveProgress) {
+                    val ran = runProtectedThreadSave(title, saver.saveProgress, ended = { result ->
+                        result.fold({ com.valoser.futacha.shared.service.ProtectedSaveEnd.of(it) }, { com.valoser.futacha.shared.service.ProtectedSaveEnd.NOT_SAVED })
+                    }) {
                         saver.saveThread(page.threadId, boardKey, boardName, boardUrl, title, page.expiresAtLabel,
                             page.postsForFutachaSave(mode), isTruncated = page.isTruncated,
                             truncationReason = page.truncationReason, baseSaveLocation = location,
@@ -99,15 +113,18 @@ internal fun FutachaPageSaveDialog(features: FutachaSharedFeatures, page: Thread
                                 maxMediaItems = if (mode == FutachaPageSaveMode.HTML) 0 else ThreadSaveService.DEFAULT_MAX_MEDIA_ITEMS,
                                 downloadFullMedia = mode == FutachaPageSaveMode.ALL
                             ),
-                            storageOptions = buildManualThreadSaveStorageOptions(boardKey, page.threadId))
+                            storageOptions = buildManualThreadSaveStorageOptions(fs, boardKey, page.threadId, location),
+                            whenWritten = { committed = completeCompatThreadSave(it, fs, location) })
                     }
-                    message = result.fold({ completeCompatThreadSave(it, fs, location) }, { it.message ?: "保存できませんでした" })
+                    messages.tell(when (ran) {
+                        is com.valoser.futacha.shared.service.ProtectedThreadSave.Ran -> ran.answer.fold({ committed ?: completeCompatThreadSave(it, fs, location) }, { it.message ?: "保存できませんでした" })
+                        is com.valoser.futacha.shared.service.ProtectedThreadSave.AnotherSaveRunning -> ran.message
+                    })
                 } catch (cancelled: CancellationException) {
-                    // The wording of としあき(仮) (L74).
-                    message = com.valoser.futacha.shared.ui.toshiaki.toshiakiThreadSaveCancellationMessage(); throw cancelled
+                    // The wording of としあき(仮) (L74); a save cancelled after its record was written says it saved.
+                    messages.tell(committed ?: com.valoser.futacha.shared.ui.toshiaki.toshiakiThreadSaveCancellationMessage()); throw cancelled
                 }
-                catch (failure: Exception) { message = failure.message ?: "保存できませんでした" }
-                finally { job = null }
+                catch (failure: Exception) { messages.tell(failure.message ?: "保存できませんでした") }
             } }
         }) { Text(mode.label) } }
             if (offerMediaOnly) FutachaMediaOnlySaveKind.entries.forEach { kind -> TextButton(onClick = {

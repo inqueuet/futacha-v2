@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.repository
 
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.listFilesOrNothing
 import com.valoser.futacha.shared.util.FilePresence
@@ -209,7 +210,7 @@ suspend fun exportHistoryArchive(
             )
         )
     } catch (e: CancellationException) {
-        cleanupIncompleteHistoryArchive(fileSystem, incompleteArchiveDirectory)
+        cleanUpAfter(e) { cleanupIncompleteHistoryArchive(fileSystem, incompleteArchiveDirectory) }
         throw e
     } catch (t: Throwable) {
         cleanupIncompleteHistoryArchive(fileSystem, incompleteArchiveDirectory)

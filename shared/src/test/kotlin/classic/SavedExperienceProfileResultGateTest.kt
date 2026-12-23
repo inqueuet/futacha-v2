@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.classic
 import com.valoser.futacha.shared.mode.launchThroughResultGate
 import com.valoser.futacha.shared.mode.ResultLaunch
 import androidx.compose.runtime.mutableStateOf
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -13,8 +14,11 @@ import com.valoser.futacha.shared.mode.ExperienceProfileUiController
 import com.valoser.futacha.shared.mode.SavedExperienceProfileResultGate
 import com.valoser.futacha.shared.mode.decodeExperienceProfileSessionToken
 import com.valoser.futacha.shared.mode.encodeExperienceProfileSessionToken
+import org.junit.Rule
 
 class SavedExperienceProfileResultGateTest {
+    @get:Rule val never = NeverCalled()
+
     private val controller = ExperienceProfileUiController(
         isAvailable = true,
         activeProfile = ExperienceProfile.TOSHIAKI_COMPAT,
@@ -83,7 +87,7 @@ class SavedExperienceProfileResultGateTest {
         assertEquals(firstToken, token.value)
         assertEquals("first", gate.purpose())
         // A second launch that throws does not take the first one's token away either.
-        assertEquals(ResultLaunch.ALREADY_WAITING, launchThroughResultGate(gate, controller, "third") { error("never runs") })
+        assertEquals(ResultLaunch.ALREADY_WAITING, launchThroughResultGate(gate, controller, "third") { never("never runs") })
         assertEquals("first", gate.purpose())
         assertEquals(ExperienceProfileSessionToken(ExperienceProfile.TOSHIAKI_COMPAT, 12L), gate.consumeIfCurrent(controller))
         // Answered once: the next launch starts.

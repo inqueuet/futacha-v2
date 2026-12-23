@@ -80,7 +80,7 @@ class FutaberMhtLibraryTest {
         assertEquals(2, entry.postCount)
         assertTrue(entry.withFullImages)
         assertEquals(1_790_000_000_000L, entry.savedAtMillis)
-        assertContentEquals(thumb, entry.thumbnail)
+        assertContentEquals(thumb, library.thumbnail(entry))
         assertTrue(entry.sizeBytes > 1000)
 
         val opened = library.open(entry).getOrThrow()
@@ -131,12 +131,12 @@ class FutaberMhtLibraryTest {
         val bytes = fs.readBytes(saved.entry.relativePath).getOrThrow()
 
         val other = FutaberMhtLibrary(MhtTestFileSystem())
-        val imported = other.import(bytes, "shared copy.mht", nowMillis = 9L).getOrThrow()
+        val imported = other.import(bytes, "shared copy.mht", nowMillis = 9L).getOrThrow().entry
         assertEquals("shared_copy.mht", imported.fileName)
         assertEquals("うちの子です チョビたん：1歳", imported.title)
         assertEquals(1, other.list().size)
         // A second file of the same name does not overwrite the first.
-        assertEquals("shared_copy-2.mht", other.import(bytes, "shared copy.mht", nowMillis = 9L).getOrThrow().fileName)
+        assertEquals("shared_copy-2.mht", other.import(bytes, "shared copy.mht", nowMillis = 9L).getOrThrow().entry.fileName)
 
         val refused = other.import("not an mht".encodeToByteArray(), "x.mht", nowMillis = 9L)
         assertTrue(refused.isFailure)
@@ -217,7 +217,7 @@ class FutaberMhtLibraryTest {
             assertEquals(6, recent.size, recent.toString())
             assertEquals(recent.toSet(), fs.listFiles(FUTABER_MHT_CACHE_DIRECTORY)
                 .map { it.trimEnd('/').substringAfterLast('/') }.filter { !it.startsWith(".") }.toSet())
-            opened.filter { (entry, _) -> entry.fileName.removeSuffix(".mht") in recent }.forEach { (entry, result) ->
+            opened.filter { (entry, _) -> recent.any { it.startsWith(entry.fileName.removeSuffix(".mht") + "-v2-") } }.forEach { (entry, result) ->
                 val shown = relative(assertNotNull(result.page.posts[0].thumbnailUrl, entry.fileName))
                 assertContentEquals(thumb, fs.readBytes(shown).getOrThrow(), entry.fileName)
             }

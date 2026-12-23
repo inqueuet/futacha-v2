@@ -2,11 +2,23 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.network.registeredBoardOf
+import com.valoser.futacha.shared.network.RowsOfBoard
+import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
+import com.valoser.futacha.shared.ui.AI_THREAD_BOARD_MISMATCH_MESSAGE
+import com.valoser.futacha.shared.ui.aiUrlContainsAtPathEnd
+import com.valoser.futacha.shared.ui.aiBoardUrlKey
+import com.valoser.futacha.shared.ui.aiThreadUrlBoard
+import com.valoser.futacha.shared.ui.AiThreadUrlBoard
 import com.valoser.futacha.shared.ai.catalogModeParameter
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
-import com.valoser.futacha.shared.ai.boardSelectorParameter
+import com.valoser.futacha.shared.ai.AiBoardSelector
+import com.valoser.futacha.shared.ai.boardSelector
+import com.valoser.futacha.shared.ai.AiNamedBoard
+import com.valoser.futacha.shared.ai.namedBoard
+import com.valoser.futacha.shared.ai.orShown
 import com.valoser.futacha.shared.ai.boardUrlParameter
 import com.valoser.futacha.shared.ai.buildFutachaAiConfirmationMessage
 import com.valoser.futacha.shared.ai.confirmationDetailLines
@@ -19,7 +31,16 @@ import com.valoser.futacha.shared.ai.threadUrlParameter
 import com.valoser.futacha.shared.ai.titleParameter
 import com.valoser.futacha.shared.ai.toConfirmationValue
 import com.valoser.futacha.shared.ai.wordParameter
-import com.valoser.futacha.shared.site.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.storeCanonicalThreadOf
+import com.valoser.futacha.shared.ui.AiNamedThread
+import com.valoser.futacha.shared.ui.namedThread
+import com.valoser.futacha.shared.ui.AiDeleteBoard
+import com.valoser.futacha.shared.ui.AiDeletePick
+import com.valoser.futacha.shared.ui.AiDeleteRow
+import com.valoser.futacha.shared.ui.AiShownThread
+import com.valoser.futacha.shared.ui.confirmedAiDelete
+import com.valoser.futacha.shared.ui.pickAiBoardToDelete
+import com.valoser.futacha.shared.ui.pickAiDeleteTarget
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.ui.AI_UNTRUSTED_THREAD_URL_MESSAGE
@@ -45,7 +66,9 @@ internal data class FutaberAiContext(
     val cookiesAvailable: Boolean = false,
     val savedThreadsAvailable: Boolean = false,
     val appVersion: String = "",
-    val mixVisible: Boolean = false
+    val mixVisible: Boolean = false,
+    /** The saved threads, read by the host before a saved-thread delete is planned; null when not read. */
+    val savedThreads: com.valoser.futacha.shared.ui.AddressedSaves? = null
 )
 
 /** The shared switches a command may turn on or off (the same stored values every mode reads). */
@@ -86,7 +109,7 @@ internal sealed interface FutaberAiEffect {
     data class DeleteHistory(val entry: ThreadHistoryEntry) : FutaberAiEffect
     data object ClearHistory : FutaberAiEffect
     /** Deletes the one saved thread (保存箱) matching [threadId] (and one of [boardKeys], when given). */
-    data class DeleteSaved(val threadId: String?, val boardKeys: Set<String>?) : FutaberAiEffect
+    data class DeleteSaved(val thread: com.valoser.futacha.shared.model.SavedThread) : FutaberAiEffect
     data object ClearSaved : FutaberAiEffect
     data class AddBoard(val name: String, val url: String) : FutaberAiEffect
     data class DeleteBoard(val board: BoardSummary) : FutaberAiEffect
@@ -96,9 +119,23 @@ internal sealed interface FutaberAiEffect {
 
 internal sealed interface FutaberAiPlan {
     /** Carry out [effect]; [message] is told to the person right away (null: the effect tells its own result). */
-    data class Run(val effect: FutaberAiEffect, val message: String?) : FutaberAiPlan
-    /** Ask first (X10-2), with the wording ふたちゃ uses; OK plans the command again as confirmed. */
-    data class Confirm(val command: FutachaAiCommand, val title: String, val message: String, val confirmLabel: String = "続行") : FutaberAiPlan
+    data class Run(
+        val effect: FutaberAiEffect,
+        val message: String?,
+        /** For a delete, the one target it found (AiDeleteTarget): shown by the confirmation, compared after OK. */
+        val deleting: com.valoser.futacha.shared.ui.AiDeleteFound? = null
+    ) : FutaberAiPlan
+    /**
+     * Ask first (X10-2), with the wording ふたちゃ uses; OK plans the command again with this confirmation, and a delete
+     * goes on only on the [target] it showed.
+     */
+    data class Confirm(
+        val command: FutachaAiCommand,
+        val title: String,
+        val message: String,
+        val confirmLabel: String = "続行",
+        val target: String? = null
+    ) : FutaberAiPlan
     /** Not run: the reason is told and the command is consumed. */
     data class Fail(val message: String) : FutaberAiPlan
 }
@@ -193,25 +230,52 @@ internal val FUTABER_AI_THREAD_SCREEN_ACTIONS: Set<FutachaAiAction> = setOf(
 )
 
 /**
- * The plan for [command]. [enabled] is the shared "AIアプリ操作" setting read now; [confirmed] is true once the person
- * said OK to the confirmation of the same command.
+ * The plan for [command]. [enabled] is the shared "AIアプリ操作" setting read now; [confirmedBy] is the confirmation of
+ * the same command the person said OK to (null: not asked yet).
  */
 internal fun futaberAiPlan(
     command: FutachaAiCommand,
     context: FutaberAiContext,
     enabled: Boolean,
-    confirmed: Boolean = false
+    confirmedBy: FutaberAiPlan.Confirm? = null
 ): FutaberAiPlan {
+    if (confirmedBy != null && confirmedBy.command != command) {
+        return FutaberAiPlan.Fail(com.valoser.futacha.shared.ui.AI_DELETE_TARGET_CHANGED_MESSAGE)
+    }
     if (context.mixVisible) return FutaberAiPlan.Fail(com.valoser.futacha.shared.mix.MIX_AI_REFUSED)
     if (!enabled && !command.isAllowedWhenAiCommandsDisabled()) return FutaberAiPlan.Fail(FUTABER_AI_COMMANDS_DISABLED_MESSAGE)
     if (command.action !in FUTABER_AI_SUPPORTED_ACTIONS) return FutaberAiPlan.Fail(futaberAiUnsupportedNotice(command))
-    val plan = futaberAiResolve(command, context)
-    if (plan !is FutaberAiPlan.Run || confirmed || !command.requiresConfirmation()) return plan
+    val plan = futaberAiResolve(command, context, confirmedBy)
+    // Goes on only on what the question showed: a screen moved meanwhile would have it act on what is open now. A delete
+    // checks its one row itself (AiDeleteTarget).
+    if (confirmedBy != null && plan is FutaberAiPlan.Run && plan.deleting == null &&
+        confirmedBy.target != plan.effect.futaberAiConfirmTarget()
+    ) {
+        return FutaberAiPlan.Fail(com.valoser.futacha.shared.ui.AI_DELETE_TARGET_CHANGED_MESSAGE)
+    }
+    if (plan !is FutaberAiPlan.Run || confirmedBy != null || !command.requiresConfirmation()) return plan
     return FutaberAiPlan.Confirm(
         command = command,
         title = "AI操作の確認",
-        message = buildFutachaAiConfirmationMessage(command, futaberAiConfirmationDetails(command, plan.effect))
+        message = buildFutachaAiConfirmationMessage(
+            command,
+            plan.deleting?.lines() ?: futaberAiConfirmationDetails(command, plan.effect)
+        ),
+        target = plan.deleting?.key?.encode() ?: plan.effect.futaberAiConfirmTarget()
     )
+}
+
+/** What a confirmed effect (not a delete) acts on, by board and thread id: the question carries it, the run after OK checks it. */
+private fun FutaberAiEffect.futaberAiConfirmTarget(): String = when (this) {
+    is FutaberAiEffect.ThreadCommand -> "thread:${board.id}/${ref.threadId}"
+    is FutaberAiEffect.OpenThread -> "thread:${board.id}/${ref.threadId}"
+    is FutaberAiEffect.Draft -> "draft:${board.id}/${ref?.threadId ?: "-"}"
+    is FutaberAiEffect.SetCatalogMode -> "board:${board.id}"
+    is FutaberAiEffect.AddWatchWord -> "board:${board?.id ?: "-"}"
+    is FutaberAiEffect.CatalogCommand -> "board:${board.id}"
+    is FutaberAiEffect.RefreshCatalog -> "board:${board.id}"
+    is FutaberAiEffect.OpenBoard -> "board:${board.id}"
+    else -> "everything"
 }
 
 /** The values the confirmation shows, resolved the way the confirmed run resolves them. */
@@ -235,14 +299,14 @@ private fun futaberAiConfirmationDetails(command: FutachaAiCommand, effect: Futa
     else -> command.confirmationDetailLines()
 }
 
-private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContext): FutaberAiPlan {
+private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContext, confirmedBy: FutaberAiPlan.Confirm?): FutaberAiPlan {
     val action = command.action
     fun run(effect: FutaberAiEffect, message: String? = null) = FutaberAiPlan.Run(effect, message)
     fun missingBoard() = FutaberAiPlan.Fail("対象板を特定できませんでした: ${action.label}")
     return when (action) {
         FutachaAiAction.OpenBoardList -> run(FutaberAiEffect.OpenDrawer, "板一覧を開きました")
         FutachaAiAction.OpenBoard, FutachaAiAction.SearchAndOpenBoard -> {
-            val board = futaberAiBoard(command.boardSelectorParameter(), context)
+            val board = futaberAiBoard(command, context)
             when {
                 board != null -> run(FutaberAiEffect.OpenBoard(board), "${board.name} を開きました")
                 else -> command.boardUrlParameter()?.let { futaberBoardAddRequest(it) }
@@ -251,15 +315,15 @@ private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContex
             }
         }
         FutachaAiAction.RefreshCurrentBoard, FutachaAiAction.RefreshCatalog -> {
-            val board = futaberAiNamedBoard(command, context) ?: context.currentBoard ?: return missingBoard()
+            val board = futaberAiNamedBoard(command, context).orShown { context.currentBoard } ?: return missingBoard()
             run(FutaberAiEffect.RefreshCatalog(board), "${board.name} のカタログを更新します")
         }
         FutachaAiAction.ScrollCatalogToTop, FutachaAiAction.StartCatalogSearch, FutachaAiAction.SearchCatalog -> {
-            val board = futaberAiNamedBoard(command, context) ?: context.currentBoard ?: return missingBoard()
+            val board = futaberAiNamedBoard(command, context).orShown { context.currentBoard } ?: return missingBoard()
             run(FutaberAiEffect.CatalogCommand(board, command.withFutaberTarget(board.id, null)))
         }
         FutachaAiAction.OpenBoardExternally -> {
-            val board = futaberAiNamedBoard(command, context) ?: context.currentBoard ?: return missingBoard()
+            val board = futaberAiNamedBoard(command, context).orShown { context.currentBoard } ?: return missingBoard()
             run(FutaberAiEffect.OpenUrl(board.url), "${board.name} をブラウザで開きます")
         }
         FutachaAiAction.OpenHistoryDrawer -> run(FutaberAiEffect.OpenManage, "履歴を開きました")
@@ -267,7 +331,8 @@ private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContex
         FutachaAiAction.OpenWatchWords -> run(FutaberAiEffect.OpenManageAt(FutaberManageCategory.Notifications), "通知（キーワード管理）を開きました")
         FutachaAiAction.OpenNgManagement -> run(FutaberAiEffect.OpenNgSettings, "NG設定を開きました")
         FutachaAiAction.SetCatalogMode -> {
-            val board = futaberAiBoard(command.boardSelectorParameter(), context) ?: return missingBoard()
+            // A word, an author or a link of this command never names its board: only the board keys do.
+            val board = futaberAiNamedBoard(command, context).orShown { context.currentBoard } ?: return missingBoard()
             val mode = futaberAiCatalogMode(command) ?: return FutaberAiPlan.Fail("カタログモードを特定できませんでした")
             run(FutaberAiEffect.SetCatalogMode(board, mode))
         }
@@ -312,7 +377,13 @@ private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContex
         FutachaAiAction.AddWatchWord -> {
             val word = command.wordParameter()?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return FutaberAiPlan.Fail("追加する監視ワードがありません")
-            run(FutaberAiEffect.AddWatchWord(word, futaberAiNamedBoard(command, context) ?: context.currentBoard), "監視ワードに「$word」を追加しました")
+            // A board no one has fails (it added the word to the board on screen).
+            val board = when (val named = futaberAiNamedBoard(command, context)) {
+                is AiNamedBoard.Named -> named.board
+                is AiNamedBoard.Unknown -> return missingBoard()
+                AiNamedBoard.None -> context.currentBoard
+            }
+            run(FutaberAiEffect.AddWatchWord(word, board), "監視ワードに「$word」を追加しました")
         }
         FutachaAiAction.AddNgWord -> {
             val word = command.wordParameter()?.trim()?.takeIf { it.isNotEmpty() }
@@ -324,20 +395,20 @@ private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContex
                 ?: return FutaberAiPlan.Fail("追加するNGヘッダーがありません")
             run(FutaberAiEffect.AddNgHeader(header), "NGヘッダーに「$header」を追加しました")
         }
-        FutachaAiAction.DeleteHistoryEntry -> when (val found = futaberAiHistoryEntry(command, context)) {
-            is FutaberAiHistoryMatch.Found -> run(FutaberAiEffect.DeleteHistory(found.entry), "履歴から ${found.entry.threadId} を削除しました")
-            FutaberAiHistoryMatch.Ambiguous -> FutaberAiPlan.Fail("同じ条件の履歴が複数あります。板も指定してください")
-            FutaberAiHistoryMatch.Missing -> FutaberAiPlan.Fail("削除する履歴を特定できませんでした")
+        FutachaAiAction.DeleteHistoryEntry -> when (val found = futaberAiHistoryToDelete(command, context).confirmedBy(confirmedBy)) {
+            is AiDeletePick.Found ->
+                FutaberAiPlan.Run(FutaberAiEffect.DeleteHistory(found.row), "履歴から ${found.row.threadId} を削除しました", found.found)
+            is AiDeletePick.Refused -> FutaberAiPlan.Fail(found.message)
         }
         // The history band's "全件削除" tells its own result.
         FutachaAiAction.ClearHistory -> run(FutaberAiEffect.ClearHistory)
         FutachaAiAction.DeleteSavedThread -> {
-            if (!context.savedThreadsAvailable) return FutaberAiPlan.Fail("保存済みスレの保存先を利用できません")
-            val threadId = futaberAiExplicitThreadId(command) ?: context.currentThread?.threadId
-                ?: return FutaberAiPlan.Fail("削除する保存済みスレを特定できませんでした")
-            val board = futaberAiNamedBoard(command, context)
-                ?: context.currentBoard?.takeIf { futaberAiExplicitThreadId(command) == null }
-            run(FutaberAiEffect.DeleteSaved(threadId, board?.let { futaberAiSavedBoardKeys(it) }))
+            val saved = context.savedThreads?.takeIf { context.savedThreadsAvailable }
+                ?: return FutaberAiPlan.Fail("保存済みスレの保存先を利用できません")
+            when (val found = futaberAiSavedToDelete(command, context, saved).confirmedBy(confirmedBy)) {
+                is AiDeletePick.Found -> FutaberAiPlan.Run(FutaberAiEffect.DeleteSaved(found.row), null, found.found)
+                is AiDeletePick.Refused -> FutaberAiPlan.Fail(found.message)
+            }
         }
         FutachaAiAction.ClearSavedThreads ->
             if (context.savedThreadsAvailable) run(FutaberAiEffect.ClearSaved)
@@ -350,8 +421,18 @@ private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContex
             run(FutaberAiEffect.AddBoard(state.resolvedName, url), "板「${state.resolvedName}」を追加しました")
         }
         FutachaAiAction.DeleteBoard -> {
-            val board = futaberAiBoard(command.boardSelectorParameter(), context) ?: return missingBoard()
-            run(FutaberAiEffect.DeleteBoard(board), "板「${board.name}」を削除しました")
+            val picked = pickAiBoardToDelete(
+                command.boardSelector()?.value,
+                context.boards.map { it.toFutaberAiDeleteBoard() },
+                context.currentBoard?.toFutaberAiDeleteBoard()
+            ).confirmedBy(confirmedBy)
+            when (picked) {
+                is AiDeletePick.Refused -> FutaberAiPlan.Fail(picked.message)
+                is AiDeletePick.Found -> {
+                    val board = context.boards.firstOrNull { it.id in picked.row.ids } ?: return missingBoard()
+                    FutaberAiPlan.Run(FutaberAiEffect.DeleteBoard(board), "板「${board.name}」を削除しました", picked.found)
+                }
+            }
         }
         FutachaAiAction.DraftReply -> {
             val (board, ref) = futaberAiThreadOrCurrent(command, context).getOrElse { return FutaberAiPlan.Fail(it.message.orEmpty()) }
@@ -364,7 +445,7 @@ private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContex
             )
         }
         FutachaAiAction.DraftThread -> {
-            val board = futaberAiNamedBoard(command, context) ?: context.currentBoard ?: return missingBoard()
+            val board = futaberAiNamedBoard(command, context).orShown { context.currentBoard } ?: return missingBoard()
             run(
                 FutaberAiEffect.Draft(
                     FutaberPostTarget.CreateThread(board.id), null, board,
@@ -377,19 +458,60 @@ private fun futaberAiResolve(command: FutachaAiCommand, context: FutaberAiContex
     }
 }
 
+// ---- deletes (AiDeleteTarget) ----
+
+private fun <T> AiDeletePick<T>.confirmedBy(request: FutaberAiPlan.Confirm?): AiDeletePick<T> =
+    if (request == null) this else confirmedAiDelete(
+        this,
+        com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest(request.command, request.title, request.message, target = request.target)
+    )
+
+private fun BoardSummary.toFutaberAiDeleteBoard() = AiDeleteBoard(futaberAiSavedBoardKeys(this), name, url)
+
+internal fun futaberAiShownThread(context: FutaberAiContext): AiShownThread? {
+    val board = context.currentBoard ?: return null
+    val thread = context.currentThread ?: return null
+    return AiShownThread(futaberAiSavedBoardKeys(board), board.url, thread.threadId)
+}
+
+internal fun futaberAiHistoryToDelete(command: FutachaAiCommand, context: FutaberAiContext): AiDeletePick<ThreadHistoryEntry> =
+    pickAiDeleteTarget(
+        command = command,
+        rows = context.history,
+        rowOf = { AiDeleteRow(setOf(it.boardId), it.boardUrl, it.boardName, it.threadId, it.title) },
+        boards = context.boards.map { it.toFutaberAiDeleteBoard() },
+        shown = futaberAiShownThread(context),
+        missing = "削除する履歴を特定できませんでした",
+        ambiguous = "同じ条件の履歴が複数あります。板やスレのURLも指定してください"
+    )
+
+private fun futaberAiSavedToDelete(
+    command: FutachaAiCommand,
+    context: FutaberAiContext,
+    saved: com.valoser.futacha.shared.ui.AddressedSaves
+): AiDeletePick<com.valoser.futacha.shared.model.SavedThread> =
+    pickAiDeleteTarget(
+        command = command,
+        rows = saved.saves,
+        rowOf = saved::rowOf,
+        boards = context.boards.map { it.toFutaberAiDeleteBoard() },
+        shown = futaberAiShownThread(context),
+        missing = "削除する保存済みスレを特定できませんでした",
+        ambiguous = "同じ条件の保存済みスレが複数あります。板やスレのURLも指定してください"
+    )
+
 // ---- boards ----
 
 /**
- * The board [selector] names (its id, name or address; an exact match first, then a partial one, as ふたちゃ does), or
- * the board on screen when nothing is named.
+ * The board a board action names (its id, name or address; an exact match first, then a partial one, as ふたちゃ does),
+ * or the board on screen when nothing is named; null for a name no board has.
  */
-internal fun futaberAiBoard(selector: String?, context: FutaberAiContext): BoardSummary? {
-    if (selector.isNullOrBlank()) return context.currentBoard
-    return futaberAiMatchBoard(selector, context.boards)
-}
+internal fun futaberAiBoard(command: FutachaAiCommand, context: FutaberAiContext): BoardSummary? =
+    futaberAiNamedBoard(command, context).orShown { context.currentBoard }
 
-private fun futaberAiMatchBoard(selector: String, boards: List<BoardSummary>): BoardSummary? {
-    val requested = selector.trim()
+/** The board [selector] names: exactly, and by part of a name or address only for a board action's selector. */
+private fun futaberAiMatchBoard(selector: AiBoardSelector, boards: List<BoardSummary>): BoardSummary? {
+    val requested = selector.value.trim()
     val normalized = requested.lowercase()
     val normalizedUrl = futaberAiBoardUrlKey(requested)
     return boards.firstOrNull { board ->
@@ -397,25 +519,23 @@ private fun futaberAiMatchBoard(selector: String, boards: List<BoardSummary>): B
             board.name.equals(requested, ignoreCase = true) ||
             board.url.equals(requested, ignoreCase = true) ||
             (normalizedUrl.isNotBlank() && futaberAiBoardUrlKey(board.url) == normalizedUrl)
-    } ?: boards.firstOrNull { board ->
+    } ?: if (selector !is AiBoardSelector.Loose) null else boards.firstOrNull { board ->
         val boardUrl = futaberAiBoardUrlKey(board.url)
         board.name.lowercase().contains(normalized) ||
             board.id.lowercase().contains(normalized) ||
-            (normalizedUrl.contains("/") && boardUrl.isNotBlank() && (boardUrl.contains(normalizedUrl) || normalizedUrl.contains(boardUrl)))
+            (normalizedUrl.contains("/") && boardUrl.isNotBlank() &&
+                (aiUrlContainsAtPathEnd(boardUrl, normalizedUrl) || aiUrlContainsAtPathEnd(normalizedUrl, boardUrl)))
     }
 }
 
-private fun futaberAiBoardUrlKey(value: String): String = value.trim().lowercase()
-    .substringBefore('#').substringBefore('?').removeSuffix("futaba.php").trimEnd('/')
+private fun futaberAiBoardUrlKey(value: String): String = aiBoardUrlKey(value)
 
 /**
- * The board a command that is about something else (a word, a search, a thread) names explicitly. Only the board keys
- * are read, so a search word in "query" is never taken for a board name (ふたちゃ's selector also reads "query").
+ * What a command says about its board ([AiNamedBoard]): a command about something else (a word, a search, a thread)
+ * reads only the board keys, matched exactly, so a search word in "query" is never taken for a board name.
  */
-internal fun futaberAiNamedBoard(command: FutachaAiCommand, context: FutaberAiContext): BoardSummary? {
-    val selector = command.parameter("board", "boardId", "board_id", "boardName", "board_name") ?: return null
-    return futaberAiMatchBoard(selector, context.boards)
-}
+internal fun futaberAiNamedBoard(command: FutachaAiCommand, context: FutaberAiContext): AiNamedBoard<BoardSummary> =
+    command.namedBoard { futaberAiMatchBoard(it, context.boards) }
 
 /** The keys a saved thread of [board] may be indexed under (the shared board key, or this app's board id). */
 internal fun futaberAiSavedBoardKeys(board: BoardSummary): Set<String> = setOf(board.id, futaberCompatBoardKey(board))
@@ -432,15 +552,6 @@ internal sealed interface FutaberAiThreadTarget {
     data object Missing : FutaberAiThreadTarget
 }
 
-private val FUTABER_AI_RES_URL_REGEX = Regex("""/res/(\p{Nd}+)(?:\.html?)?(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
-
-/** The thread number a command names (its thread keys, or its URL); null when it names none. */
-internal fun futaberAiExplicitThreadId(command: FutachaAiCommand): String? =
-    command.parameter("thread", "threadId", "thread_id", "threadNo", "thread_no")?.trim()?.takeIf { it.isNotEmpty() }
-        ?: command.threadUrlParameter()?.let { url ->
-            canonicalizeThreadUrl(url)?.threadNo ?: FUTABER_AI_RES_URL_REGEX.find(url)?.groupValues?.getOrNull(1)
-        }
-
 /**
  * The thread [command] names. Only a Futaba address, or one of a registered board, is followed (S-1); a thread of an
  * official board that is not registered becomes the "追加して開く" question when [allowAdd].
@@ -448,22 +559,34 @@ internal fun futaberAiExplicitThreadId(command: FutachaAiCommand): String? =
 internal fun futaberAiThreadTarget(command: FutachaAiCommand, context: FutaberAiContext, allowAdd: Boolean): FutaberAiThreadTarget {
     val url = command.threadUrlParameter()
     if (url != null && !isAiThreadUrlAllowed(url, context.boards)) return FutaberAiThreadTarget.Rejected(AI_UNTRUSTED_THREAD_URL_MESSAGE)
-    val threadId = futaberAiExplicitThreadId(command) ?: return FutaberAiThreadTarget.None
-    val canonical = url?.let(::canonicalizeThreadUrl)
-    val urlBoard = when {
-        canonical != null -> futaberBoardByCanonicalUrl(context.boards, canonical.canonicalBoardUrl)
-        url != null && url.contains("://") -> url.substringBefore("/res/").let { base ->
-            context.boards.firstOrNull { futaberAiBoardUrlKey(it.url) == futaberAiBoardUrlKey(base) }
-        }
-        else -> null
+    val threadId = when (val named = command.namedThread()) {
+        is AiNamedThread.Named -> named.threadId
+        is AiNamedThread.Refused -> return FutaberAiThreadTarget.Rejected(named.message)
+        AiNamedThread.None -> return FutaberAiThreadTarget.None
     }
-    val board = futaberAiNamedBoard(command, context)
-        ?: urlBoard
-        ?: (if (url == null || !url.contains("://")) context.currentBoard?.takeIf { current ->
-            // The board on screen, unless the history knows the thread on another board only.
-            context.currentThread?.threadId == threadId || context.history.none { it.threadId == threadId && it.boardId != current.id }
-        } else null)
-        ?: context.history.firstOrNull { it.threadId == threadId }?.let { entry -> context.boards.firstOrNull { it.id == entry.boardId } }
+    val canonical = url?.let(::storeCanonicalThreadOf)
+    // A thread URL decides its board: a board named apart from it must agree, and an unregistered one is never the board
+    // on screen nor one the history knows the number on (see AiThreadUrlBoard).
+    val fromUrl = aiThreadUrlBoard(url, context.boards)
+    val named = when (val board = futaberAiNamedBoard(command, context)) {
+        is AiNamedBoard.Named -> board.board
+        // A board no one has is never the board on screen, nor the link's board.
+        is AiNamedBoard.Unknown ->
+            return if (fromUrl is AiThreadUrlBoard.Registered) FutaberAiThreadTarget.Rejected(AI_THREAD_BOARD_MISMATCH_MESSAGE)
+            else FutaberAiThreadTarget.Missing
+        AiNamedBoard.None -> null
+    }
+    if (!fromUrl.agreesWith(named)) return FutaberAiThreadTarget.Rejected(AI_THREAD_BOARD_MISMATCH_MESSAGE)
+    val board = when (fromUrl) {
+        is AiThreadUrlBoard.Registered -> fromUrl.board
+        is AiThreadUrlBoard.Unregistered -> null
+        AiThreadUrlBoard.NotNamed -> named
+            ?: context.currentBoard?.takeIf { current ->
+                // The board on screen, unless the history knows the thread on another board only.
+                context.currentThread?.threadId == threadId || context.history.none { it.threadId == threadId && !RowsOfBoard(current).has(it) }
+            }
+            ?: context.history.firstOrNull { it.threadId == threadId }?.let { entry -> registeredBoardOf(entry.boardId, entry.boardName, entry.boardUrl, context.boards) }
+    }
     if (board == null) {
         if (allowAdd && canonical != null) {
             futaberBoardAddRequest(url, threadId = threadId, title = command.titleParameter().orEmpty())
@@ -473,7 +596,7 @@ internal fun futaberAiThreadTarget(command: FutachaAiCommand, context: FutaberAi
     }
     val current = context.currentThread?.takeIf { it.boardId == board.id && it.threadId == threadId }
     val ref = current
-        ?: context.history.firstOrNull { it.threadId == threadId && (it.boardId == board.id || it.boardId.isBlank()) }
+        ?: findFutaberHistoryEntry(context.history, board, threadId)
             ?.let { futaberRefForHistory(it, context.boards)?.takeIf { ref -> ref.boardId == board.id } }
         ?: FutaberThreadRef(board.id, threadId, command.parameter("title", "subject").orEmpty(), "", 0)
     return FutaberAiThreadTarget.Found(board, ref)
@@ -497,29 +620,6 @@ internal fun FutachaAiCommand.withFutaberTarget(boardId: String, threadId: Strin
     copy(parameters = parameters + listOfNotNull("boardId" to boardId, threadId?.let { "threadId" to it }))
 
 // ---- history ----
-
-internal sealed interface FutaberAiHistoryMatch {
-    data class Found(val entry: ThreadHistoryEntry) : FutaberAiHistoryMatch
-    data object Ambiguous : FutaberAiHistoryMatch
-    data object Missing : FutaberAiHistoryMatch
-}
-
-/** The one history row [command] names (the thread on screen when it names none). */
-internal fun futaberAiHistoryEntry(command: FutachaAiCommand, context: FutaberAiContext): FutaberAiHistoryMatch {
-    val url = command.threadUrlParameter()
-    if (url != null && !isAiThreadUrlAllowed(url, context.boards)) return FutaberAiHistoryMatch.Missing
-    val threadId = futaberAiExplicitThreadId(command) ?: command.threadIdParameter() ?: context.currentThread?.threadId
-        ?: return FutaberAiHistoryMatch.Missing
-    val board = futaberAiNamedBoard(command, context)
-        ?: url?.let(::canonicalizeThreadUrl)?.let { futaberBoardByCanonicalUrl(context.boards, it.canonicalBoardUrl) }
-        ?: context.currentBoard?.takeIf { futaberAiExplicitThreadId(command) == null && command.threadIdParameter() == null }
-    val matches = context.history.filter { it.threadId == threadId && (board == null || it.boardId == board.id) }
-    return when (matches.size) {
-        0 -> FutaberAiHistoryMatch.Missing
-        1 -> FutaberAiHistoryMatch.Found(matches.single())
-        else -> FutaberAiHistoryMatch.Ambiguous
-    }
-}
 
 /** Appends [value] unless the list already has it (ignoring case), as ふたちゃ's command does. */
 internal fun List<String>.futaberAppendDistinct(value: String): List<String> {

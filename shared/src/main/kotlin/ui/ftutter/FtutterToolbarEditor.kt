@@ -61,6 +61,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import kotlin.math.roundToInt
 
 /** スレッドのツールバーの項目のアイコン（ツールバーと編集画面で同じもの）。 */
 internal fun ftutterThreadToolIcon(tool: FtutterThreadTool, active: Boolean = false): ImageVector = when (tool) {
@@ -228,7 +229,7 @@ internal fun <T> FtutterToolbarEditorBottom(
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, color = colors.text, fontSize = 14.sp, modifier = Modifier.width(112.dp))
                 Slider(
-                    value = value.toFloat(), onValueChange = { set(it.toInt().coerceIn(min, max)) },
+                    value = value.toFloat(), onValueChange = { set(it.roundToInt().coerceIn(min, max)) },
                     valueRange = min.toFloat()..max.toFloat(), steps = steps,
                     modifier = Modifier.weight(1f).testTag("ftutter-toolbar-$tag")
                 )
@@ -294,18 +295,24 @@ internal fun FtutterPostMenuEditorBottom(entries: List<FtutterToolbarEntry<Ftutt
 }
 
 /**
+ * Writes the settings one OK chose as one write: all of them hold, or none does (an order stored without its on/off list
+ * turned the wrong buttons off). `onSaved` runs once they are stored; a failure is told by the app.
+ */
+internal typealias FtutterSaveTogether = (values: Map<String, String>, onSaved: () -> Unit) -> Unit
+
+/**
  * 3つの編集画面をまとめて開く。レス長押しメニュー編集は原作どおり並べ替えだけで、隠した項目（その他の機能で選ぶ）はそのまま残す。
  */
 @Composable
 internal fun FtutterOrderEditorHost(
     kind: FtutterOrderEditorKind,
     preferences: Map<String, String>,
-    save: (String, String) -> Unit,
+    saveTogether: FtutterSaveTogether,
     onClose: () -> Unit
 ) {
-    fun <T> saveOrder(orderKey: String, enabledKey: String, entries: List<FtutterToolbarEntry<T>>, name: (T) -> String) {
+    fun <T> orderOf(orderKey: String, enabledKey: String, entries: List<FtutterToolbarEntry<T>>, name: (T) -> String): Map<String, String> {
         val (names, flags) = encodeFtutterToolbar(entries, name)
-        save(orderKey, names); save(enabledKey, flags)
+        return mapOf(orderKey to names, enabledKey to flags)
     }
     when (kind) {
         FtutterOrderEditorKind.POST_MENU -> {
@@ -316,7 +323,7 @@ internal fun FtutterOrderEditorHost(
                 title = "レス長押しメニュー編集", tag = "ftutter-post-menu-editor", entries = entries,
                 defaults = FTUTTER_POST_MENU_DEFAULT.map { it.copy(enabled = it.tool !in hidden) },
                 label = { it.label }, icon = { it.icon() }, toggles = false, onCancel = onClose,
-                onOk = { onClose(); saveOrder(FtutterKeys.POST_MENU_ORDER, FtutterKeys.POST_MENU_ENABLED, it) { tool -> tool.stored } }
+                onOk = { onClose(); saveTogether(orderOf(FtutterKeys.POST_MENU_ORDER, FtutterKeys.POST_MENU_ENABLED, it) { tool -> tool.stored }) {} }
             ) { FtutterPostMenuEditorBottom(it) }
         }
         FtutterOrderEditorKind.CATALOG -> {
@@ -327,8 +334,8 @@ internal fun FtutterOrderEditorHost(
                 toggles = true, onCancel = onClose, onReset = { metrics = FtutterToolbarMetrics() },
                 onOk = {
                     onClose()
-                    saveOrder(FtutterKeys.CATALOG_TOOLBAR_ORDER, FtutterKeys.CATALOG_TOOLBAR_ENABLED, it) { tool -> tool.stored }
-                    saveToolbarMetrics(save, metrics, FtutterKeys.CATALOG_ICON_WIDTH, FtutterKeys.CATALOG_ICON_HEIGHT, FtutterKeys.CATALOG_TOOLBAR_LEFT, FtutterKeys.CATALOG_TOOLBAR_RIGHT)
+                    saveTogether(orderOf(FtutterKeys.CATALOG_TOOLBAR_ORDER, FtutterKeys.CATALOG_TOOLBAR_ENABLED, it) { tool -> tool.stored } +
+                        metricsOf(metrics, FtutterKeys.CATALOG_ICON_WIDTH, FtutterKeys.CATALOG_ICON_HEIGHT, FtutterKeys.CATALOG_TOOLBAR_LEFT, FtutterKeys.CATALOG_TOOLBAR_RIGHT)) {}
                 }
             ) { current ->
                 FtutterToolbarEditorBottom(current, metrics, { metrics = it }, { it == FtutterCatalogTool.SPACE }, { it == FtutterCatalogTool.ORDER },
@@ -344,8 +351,8 @@ internal fun FtutterOrderEditorHost(
                 toggles = true, onCancel = onClose, onReset = { metrics = FtutterToolbarMetrics() },
                 onOk = {
                     onClose()
-                    saveOrder(FtutterKeys.THREAD_TOOLBAR_ORDER, FtutterKeys.THREAD_TOOLBAR_ENABLED, it) { tool -> tool.stored }
-                    saveToolbarMetrics(save, metrics, FtutterKeys.THREAD_ICON_WIDTH, FtutterKeys.THREAD_ICON_HEIGHT, FtutterKeys.THREAD_TOOLBAR_LEFT, FtutterKeys.THREAD_TOOLBAR_RIGHT)
+                    saveTogether(orderOf(FtutterKeys.THREAD_TOOLBAR_ORDER, FtutterKeys.THREAD_TOOLBAR_ENABLED, it) { tool -> tool.stored } +
+                        metricsOf(metrics, FtutterKeys.THREAD_ICON_WIDTH, FtutterKeys.THREAD_ICON_HEIGHT, FtutterKeys.THREAD_TOOLBAR_LEFT, FtutterKeys.THREAD_TOOLBAR_RIGHT)) {}
                 }
             ) { current ->
                 FtutterToolbarEditorBottom(current, metrics, { metrics = it }, { it == FtutterThreadTool.SPACE }, { false },
@@ -355,7 +362,7 @@ internal fun FtutterOrderEditorHost(
     }
 }
 
-private fun saveToolbarMetrics(save: (String, String) -> Unit, m: FtutterToolbarMetrics, width: String, height: String, left: String, right: String) {
-    save(width, m.iconWidth.toString()); save(height, m.iconHeight.toString())
-    save(left, m.leftSpace.toString()); save(right, m.rightSpace.toString())
-}
+private fun metricsOf(m: FtutterToolbarMetrics, width: String, height: String, left: String, right: String): Map<String, String> = mapOf(
+    width to m.iconWidth.toString(), height to m.iconHeight.toString(),
+    left to m.leftSpace.toString(), right to m.rightSpace.toString()
+)

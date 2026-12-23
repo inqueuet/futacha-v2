@@ -19,12 +19,12 @@ class FileReplaceCopyFallbackTest {
     private val old = ByteArray(25) { 1 }
     private val new = ByteArray(90_000) { 2 }
 
-    private fun noRename(disk: FaultyFileSystem, reads: (FileReadSource) -> FileReadSource = { it }, writes: ((String) -> Unit)? = null) =
+    private fun noRename(disk: FaultyFileSystem, reads: (String, FileReadSource) -> FileReadSource = { _, it -> it }, writes: ((String) -> Unit)? = null) =
         object : FileSystem by disk {
             override suspend fun renameIfAbsent(base: SaveLocation, fromRelative: String, toRelative: String) =
                 Result.success<RenameOutcome>(RenameOutcome.Unsupported)
             override suspend fun <T> readByteStream(base: SaveLocation, relativePath: String, block: suspend (FileReadSource) -> T) =
-                disk.readByteStream(base, relativePath) { block(reads(it)) }
+                disk.readByteStream(base, relativePath) { block(reads(relativePath, it)) }
             override suspend fun writeByteStream(base: SaveLocation, relativePath: String, block: suspend (FileWriteSink) -> Unit) =
                 disk.writeByteStream(base, relativePath) { sink -> writes?.invoke(relativePath); block(sink) }
         }
@@ -59,22 +59,40 @@ class FileReplaceCopyFallbackTest {
         assertTrue(left.size == 1 && left.single().endsWith("/$path"), "only the saved file is left: $left")
     }
 
+    private fun cutAt(size: Int, input: FileReadSource) = object : FileReadSource {
+        var once = false
+        override suspend fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+            if (once) return -1
+            once = true
+            return input.read(bytes, offset, minOf(length, size))
+        }
+    }
+
+    /** A new file that reads short is not known to be whole: the earlier file is not touched, now or at the next start. */
+    @Test
+    fun aNewFileThatReadsShortLeavesTheEarlierOne() = runBlocking {
+        val disk = FaultyFileSystem()
+        disk.writeBytes(base, path, old).getOrThrow()
+        val saved = noRename(disk, { name, input -> if (".partial-" in name) cutAt(100, input) else input })
+            .writeByteStreamReplacing(base, path) { it.write(new) }
+        assertTrue(saved.isFailure, "$saved")
+        val (now, afterNextStart) = readNowAndAfterTheNextStart(disk)
+        assertTrue(now?.contentEquals(old) == true && afterNextStart?.contentEquals(old) == true, "the earlier file stays")
+        assertEquals(1, wholeFiles(disk).size)
+    }
+
     @Test
     fun aCopyTheProviderEndsEarlyKeepsTheWholeNewFile() = runBlocking {
         val disk = FaultyFileSystem()
         disk.writeBytes(base, path, old).getOrThrow()
-        val shortReads: (FileReadSource) -> FileReadSource = { input ->
-            object : FileReadSource {
-                var once = false
-                override suspend fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-                    if (once) return -1
-                    once = true
-                    return input.read(bytes, offset, minOf(length, 100))
-                }
-            }
+        // The new file is read whole when it is looked at before the earlier one goes, and short when it is copied.
+        var readsOfTheNew = 0
+        val shortCopy: (String, FileReadSource) -> FileReadSource = { name, input ->
+            if (".partial-" in name && ++readsOfTheNew > 1) cutAt(100, input) else input
         }
-        val saved = noRename(disk, shortReads).writeByteStreamReplacing(base, path) { it.write(new) }
+        val saved = noRename(disk, shortCopy).writeByteStreamReplacing(base, path) { it.write(new) }
         assertTrue(saved.isFailure, "a short copy is not taken for the file: $saved")
+        assertTrue(readsOfTheNew > 1, "the copy was read")
         val files = wholeFiles(disk).values.map { it.size }
         assertTrue(files.none { it in 1 until new.size && it != old.size }, "a cut file is left: $files")
         val (now, afterNextStart) = readNowAndAfterTheNextStart(disk)

@@ -28,7 +28,7 @@ internal fun saveToshiakiViewerMediaNow(
     messageRef: StateRef<String?>,
     messageState: ToshiakiResultMessageState,
     onSaveNotice: (String) -> Unit,
-    saveCoroutineScope: CoroutineScope?,
+    saveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork,
     savingUrls: SnapshotStateList<String>,
     scope: CoroutineScope,
     screenPresent: BooleanArray,
@@ -40,7 +40,7 @@ internal fun saveToshiakiViewerMediaNow(
     if (mediaUrl in savingUrls) return
     // Claim the guard before the coroutine is dispatched (E-13).
     savingUrls += mediaUrl
-    (if (shareAfterSave) scope else saveCoroutineScope ?: scope).launchCompatScreenAction("CompatViewerSave", { failure ->
+    (if (shareAfterSave) scope else saveCoroutineScope.asScope).launchCompatScreenAction("CompatViewerSave", { failure ->
         val text = failure.toCompatUserMessage("画像を保存できませんでした")
         if (screenPresent[0]) message = text else onSaveNotice(text)
     }) {
@@ -56,7 +56,8 @@ internal fun saveToshiakiViewerMediaNow(
                     tab.threadNo,
                     baseSaveLocation = selectedLocation,
                     storageDirectoryOverride = if (shareAfterSave) null else "",
-                    useTypeSubdirectory = shareAfterSave
+                    useTypeSubdirectory = shareAfterSave,
+                    whenWritten = {}
                 )
                     .onSuccess { saved ->
                         if (shareAfterSave) {

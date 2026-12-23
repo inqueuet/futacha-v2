@@ -74,10 +74,12 @@ internal data class ThreadScreenControllerInteractionInputs(
 )
 
 internal fun buildThreadScreenControllerBindingsBundle(
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     actionInputs: ThreadScreenControllerActionInputs,
     interactionInputs: ThreadScreenControllerInteractionInputs
 ): ThreadScreenControllerBindingsBundle {
     val actionExecutionBindings = buildThreadScreenActionExecutionBindingsBundle(
+        lastingWork = lastingWork,
         coroutineScope = actionInputs.coroutineScope,
         actionStateBindings = actionInputs.actionStateBindings,
         actionDependencies = actionInputs.actionDependencies,

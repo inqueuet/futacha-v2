@@ -1,7 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
-
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -36,11 +35,11 @@ class FtutterPostSheetInstrumentedTest {
                     initial, null, "TEST1234", false, BoardPostingCapabilities(1_000_000, setOf("png")),
                     AttachmentPickerPreference.ALWAYS_ASK, null, { "ふたちゃ ver1.0/Android/検証機/15" }, null,
                     onDeleteKeyChange = {},
-                    onSaveDraft = { draft, announce -> savedDrafts.add(draft); announced.add(announce) },
+                    onSaveDraft = { draft, announce -> savedDrafts.add(draft); announced.add(announce); com.valoser.futacha.shared.ui.ftutter.FtutterDraftSave.Saved },
                     onSend = { answer.await() },
                     onSent = { visible = false },
                     onDismiss = { dismisses++; visible = false },
-                    onFailed = { toast, _ -> failed = toast; visible = false }
+                    onFailed = { toast, _, _ -> failed = toast; visible = false },
                 )
             }
         }
@@ -49,8 +48,7 @@ class FtutterPostSheetInstrumentedTest {
     }
 
     private fun shot(name: String) {
-        rule.waitForIdle()
-        Thread.sleep(800)
+        rule.letTimePass(800)
         val dir = java.io.File(rule.activity.getExternalFilesDir(null), "ftutter-shots").apply { mkdirs() }
         val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         java.io.File(dir, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }

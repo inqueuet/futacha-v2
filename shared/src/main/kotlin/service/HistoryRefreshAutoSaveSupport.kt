@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.OnlyCancelFails
+import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.repository.IndexedAutoSave
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.Post
@@ -133,8 +135,10 @@ internal class HistoryRefreshContinuationSlots {
     /** Removes [job] before its commit; false when its slot was already taken. */
     suspend fun claimCommit(job: Job): Boolean = mutex.withLock { preemptible.remove(job) || job !in preempted }
 
+    @OnlyCancelFails
     suspend fun wasPreempted(job: Job): Boolean = mutex.withLock { job in preempted }
 
+    @OnlyCancelFails
     suspend fun release(job: Job) = mutex.withLock {
         preemptible.remove(job)
         preempted.remove(job)
@@ -220,6 +224,10 @@ internal class HistoryRefreshAutoSaveLauncher(
                 savedAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
                 nonce = Random.nextInt(0, Int.MAX_VALUE).toString(36)
             )
+            // The folder a finished save wrote, until it is indexed (the commit point) or removed: any ending before the
+            // commit removes it (CLAUDE.md, failures 11). A cancel while the save's locks were let go, after it returned,
+            // left the whole folder unindexed, with nothing to find it.
+            var uncommitted: String? = null
             try {
                 val stableStorageId = buildThreadStorageId(resolvedBoardId, entry.threadId)
                 val seeded = autoSaveSemaphore.withPermit {
@@ -236,7 +244,7 @@ internal class HistoryRefreshAutoSaveLauncher(
                     AutoSaveRetentionRegistry.retain(entry.threadId, resolvedBoardId) {
                         val timeoutStartedAt = Clock.System.now().toEpochMilliseconds()
                         withTimeoutOrNull(autoSaveThreadTimeoutMillis) {
-                            ThreadStorageLockRegistry.withStorageLock(
+                            ThreadStorageLockRegistry.withFolderOfAnAutoSave(
                                 buildThreadStorageLockKey(
                                     storageId = stableStorageId,
                                     baseDirectory = AUTO_SAVE_DIRECTORY
@@ -278,7 +286,10 @@ internal class HistoryRefreshAutoSaveLauncher(
                                             reuseExistingMedia = false,
                                             pruneUnreferencedExistingMedia = false,
                                             seedFromStorageId = seedStorageId
-                                        )
+                                        ),
+                                        // Noted once the staging folder is whole, where no cancel cuts it short: a cancel
+                                        // as the save returns removes it too (it was left, whole and not indexed).
+                                        whenWritten = { written -> uncommitted = written.storageId ?: stagingStorageId }
                                     ).getOrThrow()
                                 }
                             }
@@ -298,8 +309,9 @@ internal class HistoryRefreshAutoSaveLauncher(
                 if (saved != null && isContinuation && !continuationSlots.claimCommit(job)) {
                     // Its slot went to a save for new replies; nothing was indexed.
                     withContext(NonCancellable) {
-                        cleanupRejectedHistoryAutoSave(fileSystem, saved.storageId ?: stagingStorageId, tag)
+                        cleanupRejectedHistoryAutoSave(fileSystem, autoSavedThreadRepository, saved.storageId ?: stagingStorageId, tag)
                     }
+                    uncommitted = null
                     return@launch
                 }
                 if (saved != null) {
@@ -317,9 +329,11 @@ internal class HistoryRefreshAutoSaveLauncher(
                             autoSavedThreadRepository.addThreadToIndex(indexed, startedAtMillis = historyKnownSince).getOrThrow()
                         }
                     } catch (error: Throwable) {
-                        cleanupRejectedHistoryAutoSave(fileSystem, savedStorageId, tag)
+                        uncommitted = null
+                        cleanUpAfter(error) { cleanupRejectedHistoryAutoSave(fileSystem, autoSavedThreadRepository, savedStorageId, tag) }
                         throw error
                     }
+                    uncommitted = null
                     if (committed) {
                         // The page is saved: a later 304 for it owes nothing (a continuation never asks with validators).
                         plan.donePageOnceIndexed?.let { rememberDonePage(plan.resolvedEntry.key, it) }
@@ -335,23 +349,28 @@ internal class HistoryRefreshAutoSaveLauncher(
                             )
                         }
                     } else {
-                        cleanupRejectedHistoryAutoSave(fileSystem, savedStorageId, tag)
+                        cleanupRejectedHistoryAutoSave(fileSystem, autoSavedThreadRepository, savedStorageId, tag)
                         Logger.d(tag, "Discarded stale auto-save for ${entry.threadId}")
                     }
                 } else {
+                    // The limit may pass once the folder is whole: it is removed, never left with nothing naming it.
+                    uncommitted?.let { written -> withContext(NonCancellable) { cleanupRejectedHistoryAutoSave(fileSystem, autoSavedThreadRepository, written, tag) } }
+                    uncommitted = null
                     Logger.w(tag, "Auto-save timed out for ${entry.threadId}")
                 }
             } catch (e: CancellationException) {
-                if (isContinuation) {
-                    withContext(NonCancellable) {
+                uncommitted?.let { written -> cleanUpAfter(e) { cleanupRejectedHistoryAutoSave(fileSystem, autoSavedThreadRepository, written, tag) } }
+                if (isContinuation && uncommitted == null) {
+                    cleanUpAfter(e) {
                         // Cancelled before its commit for a save with new replies: drop what it wrote.
                         if (continuationSlots.wasPreempted(job)) {
-                            cleanupRejectedHistoryAutoSave(fileSystem, stagingStorageId, tag)
+                            cleanupRejectedHistoryAutoSave(fileSystem, autoSavedThreadRepository, stagingStorageId, tag)
                         }
                     }
                 }
                 throw e
             } catch (error: Throwable) {
+                uncommitted?.let { written -> withContext(NonCancellable) { cleanupRejectedHistoryAutoSave(fileSystem, autoSavedThreadRepository, written, tag) } }
                 Logger.e(tag, "Auto-save during background refresh failed for ${entry.threadId}", error)
             } finally {
                 if (isContinuation) withContext(NonCancellable) { continuationSlots.release(job) }
@@ -362,11 +381,15 @@ internal class HistoryRefreshAutoSaveLauncher(
 
 private suspend fun cleanupRejectedHistoryAutoSave(
     fileSystem: FileSystem?,
+    repository: SavedThreadRepository,
     storageId: String,
     tag: String
 ) {
     fileSystem ?: return
     runSuspendCatchingPreservingCancellation {
+        // Asked of the index, not guessed from how the add ended: a failure told after the row was written (a time limit,
+        // a cancel) removed the folder the row names. An index that cannot be read removes nothing.
+        if (repository.namesStorage(storageId)) return@runSuspendCatchingPreservingCancellation
         cleanupThreadSaveStorageTarget(
             fileSystem = fileSystem,
             target = buildThreadSaveStorageTarget(

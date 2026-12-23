@@ -7,6 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.valoser.futacha.shared.util.cutText
 
 class CompatAppStateSettingsTest {
     @Test
@@ -54,10 +55,10 @@ class CompatAppStateSettingsTest {
 
     @Test
     fun takeCharsNeverCutsASurrogatePair() {
-        assertEquals("abc", "abcdef".toshiakiTakeChars(3))
-        assertEquals("ab", "ab😀".toshiakiTakeChars(3))
-        assertEquals("ab😀", "ab😀".toshiakiTakeChars(4))
-        assertEquals("", "abc".toshiakiTakeChars(0))
+        assertEquals("abc", "abcdef".cutText(3))
+        assertEquals("ab", "ab😀".cutText(3))
+        assertEquals("ab😀", "ab😀".cutText(4))
+        assertEquals("", "abc".cutText(0))
     }
 
     @Test

@@ -2,6 +2,6 @@
 <!-- Resources read only by name, which resource shrinking cannot see in the code. Only a keep file under res/raw is read
      (a tools:keep in a values file was not: the 15.0 release dropped the Data Layer capability). ResourceKeepArchitectureTest
      checks every by-name use is here; verifyReleaseKeptResources checks the release APK and AAB still have each one.
-     - array/android_wear_capabilities: read by Play services (Data Layer capability futacha_watch_v2) -->
+     - array/android_wear_capabilities: read by Play services (Data Layer capabilities futacha_watch_v2 and futacha_watch_lock_order) -->
 <resources xmlns:tools="http://schemas.android.com/tools"
     tools:keep="@array/android_wear_capabilities" />

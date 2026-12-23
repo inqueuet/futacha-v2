@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.service.HistoryRefresher
 import kotlinx.coroutines.CancellationException
@@ -25,8 +26,12 @@ internal data class ThreadScreenActionDependencies(
     val onErrorLog: (String, Throwable) -> Unit
 )
 
+/**
+ * Runs the thread's sends and deletes (a reply, a deletion, そうだね, del) on [lastingWork]: they go on to their end when the
+ * screen goes, and what they tell after it has gone is dropped with it.
+ */
 internal class ThreadScreenActionBindings(
-    private val coroutineScope: CoroutineScope,
+    private val lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     private val stateBindings: ThreadScreenActionStateBindings,
     private val dependencies: ThreadScreenActionDependencies
 ) {
@@ -36,9 +41,9 @@ internal class ThreadScreenActionBindings(
         onSuccess: (T) -> Unit = {},
         onFailure: (suspend (Throwable) -> Unit)? = null,
         successMessageOf: (T) -> String = { successMessage },
-        block: suspend () -> ThreadActionRunResult<T>
+        @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> ThreadActionRunResult<T>
     ): Job? {
-        val launchResult = coroutineScope.launchManagedThreadAction(
+        val launchResult = lastingWork.asScope.launchManagedThreadAction(
             actionInProgress = stateBindings.currentActionInProgress(),
             lastBusyActionNoticeAtMillis = stateBindings.currentLastBusyNoticeAtMillis(),
             nowMillis = dependencies.currentTimeMillis(),
@@ -63,12 +68,12 @@ internal class ThreadScreenActionBindings(
 }
 
 internal fun buildThreadScreenActionBindings(
-    coroutineScope: CoroutineScope,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     stateBindings: ThreadScreenActionStateBindings,
     dependencies: ThreadScreenActionDependencies
 ): ThreadScreenActionBindings {
     return ThreadScreenActionBindings(
-        coroutineScope = coroutineScope,
+        lastingWork = lastingWork,
         stateBindings = stateBindings,
         dependencies = dependencies
     )
@@ -179,7 +184,8 @@ internal fun buildThreadScreenHistoryRefreshBindings(
                 ThreadHistoryRefreshAvailability.Ready -> Unit
             }
             stateBindings.setIsHistoryRefreshing(true)
-            coroutineScope.launch {
+            // Cleared early below (before the snackbar, which waits until dismissed), and here however the job ends.
+            coroutineScope.launchAlwaysCleaning(cleanUp = { stateBindings.setIsHistoryRefreshing(false) }) {
                 // Cleared before showing: the snackbar suspends until dismissed.
                 val message = try {
                     run {
@@ -210,11 +216,12 @@ internal fun buildThreadScreenActionExecutionBindingsBundle(
     showHistoryRefreshMessage: suspend (String) -> Unit,
     readAloudStateBindings: ThreadScreenReadAloudStateBindings,
     readAloudCallbacks: ThreadScreenReadAloudCallbacks,
-    readAloudDependencies: ThreadScreenReadAloudDependencies
+    readAloudDependencies: ThreadScreenReadAloudDependencies,
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
 ): ThreadScreenActionExecutionBindingsBundle {
     return ThreadScreenActionExecutionBindingsBundle(
         actionBindings = buildThreadScreenActionBindings(
-            coroutineScope = coroutineScope,
+            lastingWork = lastingWork,
             stateBindings = actionStateBindings,
             dependencies = actionDependencies
         ),

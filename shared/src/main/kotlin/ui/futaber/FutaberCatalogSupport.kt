@@ -1,8 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
-import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.network.RowsOfBoard
 import com.valoser.futacha.shared.classic.ClassicCatalogRuleIndex
-import com.valoser.futacha.shared.classic.ClassicImagePhash
 import com.valoser.futacha.shared.classic.ClassicNgKind
 import com.valoser.futacha.shared.classic.ClassicNgRule
 import com.valoser.futacha.shared.classic.classicCatalogManagementDisplayValue
@@ -81,12 +80,6 @@ internal fun futaberApplyCatalogNg(items: List<CatalogItem>, words: List<String>
         needles.any { title.contains(it) }
     }
 }
-
-/**
- * [text] cut to at most [max] chars without leaving half of a surrogate pair at the end (an emoji or a rare
- * kanji would otherwise be split into a lone surrogate, which shows as a broken glyph and cannot be encoded).
- */
-internal fun futaberSafeTake(text: String, max: Int): String = text.cutText(max)
 
 /**
  * The catalog as shown: the catalog NG words of ふたちゃ, the NG threads / words / images of the other modes
@@ -215,16 +208,6 @@ internal fun futaberCatalogPhashCandidates(items: List<CatalogItem>): List<Pair<
         com.valoser.futacha.shared.ui.toshiaki.toshiakiCatalogPhashRequestUrl(item)?.let { item.id to it }
     }
 
-/** The ids of the threads whose hash is close to the hash of one of the [rules] (their value is the 16-digit hash). */
-internal fun futaberPhashHiddenIds(
-    hashes: Map<String, String>,
-    rules: List<ClassicNgRule>,
-    threshold: Int
-): Set<String> {
-    if (rules.isEmpty() || hashes.isEmpty()) return emptySet()
-    return hashes.filterValues { hash -> rules.any { ClassicImagePhash.isSimilar(hash, it.normalizedValue, threshold) } }.keys
-}
-
 /** The rules the other modes made that hide catalog threads by a word of the title (and are not shown as ふたちゃ NG words). */
 internal fun futaberCatalogWordRules(rules: List<ClassicNgRule>): List<ClassicNgRule> =
     rules.filter { it.kind == ClassicNgKind.CATALOG_WORD || it.kind == ClassicNgKind.CATALOG_IGNORE }
@@ -276,9 +259,9 @@ internal fun futaberCatalogItemDescription(title: String, replyCount: Int, read:
 
 /**
  * V12: the threads of [board] that are in the shared history, whichever mode read them (the history is shared, so a
- * thread read in ふたちゃ or としあき(仮) is grey here too). A row is of the board when its board id is the board's, or
- * when its address (the thread's own, or the board's) is of the same official board: としあき(仮)'s rows carry the shared
- * board key as their id. The address is only parsed for rows that name the board's host and path.
+ * thread read in ふたちゃ or としあき(仮) is grey here too). A row is of the board as [RowsOfBoard]
+ * decides, or when its address (the thread's own, or the board's) is of the same official board: としあき(仮)'s rows carry
+ * the shared board key as their id. The address is only parsed for rows that name the board's host and path.
  */
 internal fun futaberReadThreadIds(
     history: List<com.valoser.futacha.shared.model.ThreadHistoryEntry>,
@@ -288,9 +271,10 @@ internal fun futaberReadThreadIds(
     // "may.2chan.net/27/": a row of another board cannot contain it.
     val needle = boardUrl?.substringAfter("://")
     val read = HashSet<String>()
+    val rows = RowsOfBoard(board)
     history.forEach { entry ->
         if (entry.threadId.isBlank()) return@forEach
-        val same = entry.boardId == board.id ||
+        val same = rows.has(entry) ||
             (needle != null && entry.boardUrl.contains(needle, ignoreCase = true) && futaberHistoryBoardUrl(entry.boardUrl) == boardUrl)
         if (same) read += entry.threadId
     }

@@ -36,7 +36,7 @@ class OutsideTitlesArchitectureTest {
             "the read-aloud media controls: the item is made again when the flag changes, on the player's own thread",
         ),
         "futacha/ReadAloudContinueShortcuts.kt" to Place(
-            "setTitleHidden", "futacha/FutachaApplication.kt" to "ReadAloudContinueShortcuts.setTitleHidden(",
+            "TitlesOutsideTheApp", "futacha/FutachaApplication.kt" to "ReadAloudContinueShortcuts.titlesChanged(",
             "futacha/ReadAloudContinueShortcuts.kt" to "worker.execute",
             "the continue-reading shortcut: set again at each start and each change of the lock, on one worker in order",
         ),
@@ -50,10 +50,10 @@ class OutsideTitlesArchitectureTest {
             "setPublicVersion", null, null, "the watch's own reading: the watch's lock screen shows the public version, applied by the system as it shows it",
         ),
         "live/WatchAlertNotifier.kt" to Place(
-            "titlesHiddenFor(", "live/WatchAlertNotifier.kt" to "fun hideShownTitles(",
+            "WatchTitlesHiddenUpTo.hidden(", "live/WatchAlertNotifier.kt" to "fun hideShownTitles(",
             "live/WatchAlertNotifier.kt" to "titles(appContext).posted(",
             "the watch's alert: the phone sends none under the app lock, and tells the watch when it is set; the shown " +
-                "alerts become count-only, as does one detected before and arriving later",
+                "alerts become count-only, as does one detected before and arriving later, also in a later process (the cutoff on disk)",
         ),
     )
 
@@ -119,12 +119,39 @@ class OutsideTitlesArchitectureTest {
      */
     @Test fun theWatchIsToldWhenTheLockIsSetAndWhenItComesBack() {
         val app = fileEndingWith("futacha/FutachaApplication.kt").text
-        org.junit.Assert.assertTrue(app.contains("watchSyncManager.tellWatchesTitlesHiddenInBackground {"))
+        // Once the network services are built: the lock is often set before they are on a cold start.
+        org.junit.Assert.assertTrue(app.contains("awaitWatchSyncManagerOrNull()\n                        ?.tellWatchesTitlesHiddenInBackground {"))
         val listener = fileEndingWith("futacha/PhoneWatchDataLayerListenerService.kt").text
         val start = listener.substringAfter("PhoneWatchCapabilityAction.Start -> {").substringBefore("PhoneWatchCapabilityAction.Stop")
         // Told whenever the app read that the lock is set, and only then (not merely hidden until known).
         val told = start.indexOf(".tellWatchesTitlesHiddenInBackground {")
         val guard = start.lastIndexOf("if (com.valoser.futacha.shared.service.TitlesOutsideTheApp.lockKnownSet) {", told)
         org.junit.Assert.assertTrue("told under the known lock", told > 0 && guard >= 0 && !start.substring(guard, told).contains("}"))
+    }
+
+    /**
+     * Whether titles are hidden comes from one answer, hidden until known (TitlesOutsideTheApp): no place outside keeps a
+     * flag of its own that starts shown. The continue-reading shortcut kept one starting false, so a start whose read of
+     * the lock failed showed the title under the lock.
+     */
+    private val ownFlagStartingShown = Regex("""\bvar\s+\w*(?:[tT]itles?|[dD]etails)Hidden\w*\s*(?::\s*Boolean)?\s*=\s*false\b""")
+
+    @Test fun noPlaceKeepsAFlagOfItsOwnThatStartsShown() {
+        val found = ProductionCode.files.filter { ownFlagStartingShown.containsMatchIn(it.text) }.map { it.nameWithExtension }
+        assertEquals("own title flags starting shown", emptyList<String>(), found)
+        assertEquals(true, ownFlagStartingShown.containsMatchIn("    private var titleHidden = false"))
+        assertEquals(false, ownFlagStartingShown.containsMatchIn("    var barsHidden by remember { mutableStateOf(false) }"))
+    }
+
+    /**
+     * The app lock setting reaches TitlesOutsideTheApp only through its follower, which keeps trying through failed
+     * reads: the app collected it once, and a read that failed at the start ended it for good.
+     */
+    @Test fun onlyTheFollowerTellsTheLockSetting() {
+        val found = ProductionCode.files
+            .filter { it.text.contains("setLockSet(") && it.nameWithExtension != "TitlesOutsideTheApp.kt" }
+            .map { it.nameWithExtension }
+        assertEquals("told outside the follower", emptyList<String>(), found)
+        assertEquals(1, ProductionCode.files.count { it.text.contains("TitlesOutsideTheApp.followLockSetting(") })
     }
 }

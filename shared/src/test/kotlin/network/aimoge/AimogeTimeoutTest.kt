@@ -31,7 +31,7 @@ class AimogeTimeoutTest {
     @Test fun aWriteThatTimesOutIsReportedAsATimeoutOnBothStacks() = runTest {
         for (make in timeouts) {
             FakeHttp(stack) { fail(make()) }.use { fake ->
-                val e = assertFailsWith<AimogeNoAnswerException> { AimogeWriteApi(fake.http).altcha("aimg", "t") }
+                val e = assertFailsWith<AimogeNoAnswerException.Lost> { AimogeWriteApi(fake.http).altcha("aimg", "t") }
                 assertTrue(e.timedOut, "$stack ${make()}")
             }
         }
@@ -50,9 +50,16 @@ class AimogeTimeoutTest {
         }
     }
 
+    /** A request refused before it left the phone is told apart from one that may have reached the server. */
+    @Test fun aWriteRefusedBeforeItIsSentIsNotSent() = runTest {
+        FakeHttp(stack) { fail(com.valoser.futacha.shared.network.RequestNotSentException("refused")) }.use { fake ->
+            assertFailsWith<AimogeNoAnswerException.NotSent> { AimogeWriteApi(fake.http).altcha("aimg", "t") }
+        }
+    }
+
     @Test fun aWriteWithoutAConnectionIsNotATimeout() = runTest {
         FakeHttp(stack) { fail(IOException("connection refused")) }.use { fake ->
-            val e = assertFailsWith<AimogeNoAnswerException> { AimogeWriteApi(fake.http).altcha("aimg", "t") }
+            val e = assertFailsWith<AimogeNoAnswerException.Lost> { AimogeWriteApi(fake.http).altcha("aimg", "t") }
             assertFalse(e.timedOut, "$stack")
         }
     }

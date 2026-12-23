@@ -72,9 +72,13 @@ internal data class ThreadAutoSaveRunResult(
 )
 
 internal data class ThreadAutoSaveRunnerCallbacks(
-    val saveThread: suspend (ThreadAutoSaveRunnerConfig, suspend (SavedThread) -> Unit) -> Result<SavedThread>
+    /** Saves; the second argument gets the first record, the third runs once the final record is written (whenWritten). */
+    val saveThread: suspend (ThreadAutoSaveRunnerConfig, suspend (SavedThread) -> Unit, suspend (SavedThread) -> Unit) -> Result<SavedThread>
 )
 
+// The auto-save is no request of the person: it runs while the thread is open and the screen stops it when left (a stop
+// before the save's commit point leaves the earlier copy, as the save keeps a record). So it stays on the screen's scope.
+@Suppress("WorkOutlivingTheScreen")
 internal fun buildThreadAutoSaveRunnerCallbacks(
     saveService: ThreadSaveService,
     /**
@@ -87,11 +91,11 @@ internal fun buildThreadAutoSaveRunnerCallbacks(
     allowsFullMediaDownloads: () -> Boolean = AutoSaveNetworkPolicy::allowsFullMediaDownloads
 ): ThreadAutoSaveRunnerCallbacks {
     return ThreadAutoSaveRunnerCallbacks(
-        saveThread = { config, onInitialSavedThread ->
+        saveThread = { config, onInitialSavedThread, whenWritten ->
             val stableStorageId = buildThreadStorageId(config.boardId, config.threadId)
             // The auto-save size cap must not evict the thread being saved (and shown).
             AutoSaveRetentionRegistry.retain(config.threadId, config.boardId) {
-                ThreadStorageLockRegistry.withStorageLock(
+                ThreadStorageLockRegistry.withFolderOfAnAutoSave(
                     buildThreadStorageLockKey(
                         storageId = stableStorageId,
                         baseDirectory = AUTO_SAVE_DIRECTORY
@@ -132,7 +136,10 @@ internal fun buildThreadAutoSaveRunnerCallbacks(
                                 seedFromStorageId = seedStorageId
                             ),
                             writeInitialMetadataBeforeMedia = false,
-                            onInitialSavedThread = onInitialSavedThread
+                            onInitialSavedThread = onInitialSavedThread,
+                            // Only noted here: the index is written after the folder's storage lock is let go (it can
+                            // take other folders' locks to make room).
+                            whenWritten = whenWritten
                         )
                     }.let { seeded ->
                         when (seeded) {
@@ -167,14 +174,15 @@ internal class ThreadAutoSaveLocalCopyException :
 internal suspend fun performThreadAutoSave(
     config: ThreadAutoSaveRunnerConfig,
     callbacks: ThreadAutoSaveRunnerCallbacks,
-    onInitialSavedThread: suspend (SavedThread) -> Unit = {}
+    onInitialSavedThread: suspend (SavedThread) -> Unit = {},
+    whenWritten: suspend (SavedThread) -> Unit = {}
 ): ThreadAutoSaveRunResult {
     // A page built from a local copy lists saved file paths as its media. Saving
     // it would request those paths as URLs, fail, and prune the saved files.
     val saveResult = if (threadPostsReferenceLocalMedia(config.posts)) {
         Result.failure(ThreadAutoSaveLocalCopyException())
     } else try {
-        callbacks.saveThread(config, onInitialSavedThread)
+        callbacks.saveThread(config, onInitialSavedThread, whenWritten)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Throwable) {

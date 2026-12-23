@@ -38,16 +38,13 @@ internal fun futaberWatchSubtitle(result: ClassicWatchResult, openable: Boolean)
  * keep every displayed row without letting that become a duplicate LazyColumn key. The ID still governs deletion.
  */
 internal fun futaberNotificationRowKeys(results: List<ClassicWatchResult>): List<String> {
-    val occurrences = mutableMapOf<String, Int>()
-    return results.mapIndexed { index, result ->
+    var index = 0
+    return com.valoser.futacha.shared.util.uniqueLazyTextKeys(results) { result ->
         val external = result.externalEntryKey
-        val base = when {
+        when {
             external == null -> "internal:url:${result.history.canonicalUrl}"
             external.isBlank() -> "external:missing:$index"
             else -> "external:id:${external.length}:$external"
-        }
-        val occurrence = occurrences[base] ?: 0
-        occurrences[base] = occurrence + 1
-        "$base:$occurrence"
+        }.also { index += 1 }
     }
 }

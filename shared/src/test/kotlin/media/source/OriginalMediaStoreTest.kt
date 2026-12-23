@@ -43,6 +43,39 @@ class OriginalMediaStoreTest {
         mimeType = "image/png", sizeBytes = size.toLong(), resolvedUrl = request.url, cacheable = cacheable
     )
 
+    /** A full disk: every write from the [failAt]-th on fails. */
+    private class FullFileSystem(private val failAt: Int) : ForwardingFileSystem(FileSystem.SYSTEM) {
+        val writes = AtomicInteger()
+        override fun sink(file: Path, mustCreate: Boolean): okio.Sink = object : okio.ForwardingSink(super.sink(file, mustCreate)) {
+            override fun write(source: okio.Buffer, byteCount: Long) {
+                if (writes.incrementAndGet() >= failAt) throw IOException("No space left on device")
+                super.write(source, byteCount)
+            }
+        }
+    }
+
+    @Test fun aDiskThatIsFullAtAnyStepIsToldAsTheCacheAndTheNetworkIsNotAskedAgain(): Unit = runBlocking {
+        // How many writes one download makes, then full at each of them.
+        val counting = FullFileSystem(Int.MAX_VALUE)
+        Fixture(fileSystem = counting, downloader = { _, sink -> sink.writeUtf8("data"); info(4) }).let { fixture ->
+            fixture.store.acquire(request).close()
+            fixture.finish()
+        }
+        val writes = counting.writes.get()
+        assertTrue(writes >= 4, "the body, its record and the index: $writes")
+        for (step in 1..writes) {
+            val calls = AtomicInteger()
+            val fixture = Fixture(fileSystem = FullFileSystem(step), downloader = { _, sink ->
+                calls.incrementAndGet(); sink.writeUtf8("data"); info(4)
+            })
+            val answer = runCatching { withTimeout(5_000) { fixture.store.acquire(request).close() } }
+            val failure = answer.exceptionOrNull()
+            assertTrue(failure == null || failure is OriginalMediaCacheUnavailable, "full at write $step: $failure")
+            assertTrue(calls.get() <= 1, "full at write $step: asked ${calls.get()} times")
+            fixture.finish()
+        }
+    }
+
     private class CloseFailingFileSystem : ForwardingFileSystem(FileSystem.SYSTEM) {
         val closeAttempts = AtomicInteger()
 
@@ -179,8 +212,8 @@ class OriginalMediaStoreTest {
         try {
             val failure = assertFailsWith<IOException> { fixture.store.acquire(request) }
             // Coroutine stack-trace recovery may copy the exception, keeping the original as its cause.
-            assertEquals(indexFailure.message, failure.message)
-            assertSame(indexFailure, failure.cause ?: failure)
+            assertIs<OriginalMediaCacheUnavailable>(failure)
+            assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it === indexFailure }, "the reason goes with it")
             withTimeout(5000) { fixture.store.closeAndAwait() }
             assertEquals(1, closes.get(), "A failed close must not be attempted again in finally")
             assertEquals(1, removals.get(), "Discard must continue after snapshot close fails")
@@ -336,10 +369,10 @@ class OriginalMediaStoreTest {
         }
         try {
             withTimeout(5000) {
-                val first = async { fixture.store.acquire(request) }
+                val first = async { runCatching { fixture.store.acquire(request) } }
                 started.await()
                 fixture.store.clear()
-                assertFailsWith<CancellationException> { first.await() }
+                assertIs<OriginalMediaInvalidated>(first.await().exceptionOrNull())
                 fixture.store.acquire(request).use { assertEquals("fresh", it.readAt(0, 5).decodeToString()) }
                 assertEquals(2, calls.get())
             }
@@ -475,6 +508,22 @@ class OriginalMediaStoreTest {
                 assertContentEquals(byteArrayOf(), it.readAt(0, 0))
             }
         } finally { fixture.finish() }
+    }
+
+    /** A whole original is read at every size a reader accepts, also past what one positional read takes (2 MiB). */
+    @Test fun aWholeOriginalIsReadOnBothSidesOfOneReadsLimitAndRefusedOverTheReadersOwn(): Unit = runBlocking {
+        val one = 2 * 1024 * 1024
+        for (size in listOf(1, one - 1, one, one + 1, 2 * one + 3)) {
+            val bytes = ByteArray(size) { (it * 31 + it / 251).toByte() }
+            val fixture = Fixture { _, sink -> sink.write(bytes); info(size) }
+            try {
+                fixture.store.acquire(request).use { lease ->
+                    assertContentEquals(bytes, lease.readWhole(size), "whole at $size")
+                    assertContentEquals(bytes, lease.readWhole(Int.MAX_VALUE), "whole under a higher limit at $size")
+                    assertNull(lease.readWhole(size - 1), "over the reader's limit at $size")
+                }
+            } finally { fixture.finish() }
+        }
     }
 
     @Test fun failedStreamingAttemptIsDiscardedBeforeSharedRetry(): Unit = runBlocking {

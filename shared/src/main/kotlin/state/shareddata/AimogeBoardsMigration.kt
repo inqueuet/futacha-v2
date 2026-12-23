@@ -6,7 +6,6 @@ import com.valoser.futacha.shared.site.compatBoardKey
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.state.AppStateStore
-import kotlinx.coroutines.flow.first
 const val AIMOGE_BOARDS_STAGE_ID: String = "aimoge-boards-v1"
 
 private const val AIMOGE_HOST = "nijiurachan.net"
@@ -32,13 +31,13 @@ internal data class AimogeBoardsMove(
     val idMoves: Map<String, Pair<String, String>>
 )
 
-/** [history] with the rows of a moved board (by its old id, or by an earlier-form board address) pointed at the new one. */
-internal fun moveAimogeHistory(history: List<ThreadHistoryEntry>, idMoves: Map<String, Pair<String, String>>): List<ThreadHistoryEntry> =
-    history.map { entry ->
-        val move = idMoves[entry.boardId]
-            ?: aimogeLegacyBoardTarget(entry.boardUrl)?.let { canonical -> aimogeBoardIdForCanonical(canonical) to canonical }
-        if (move == null) entry else entry.copy(boardId = move.first, boardUrl = move.second)
-    }
+/** [entry] pointed at the new board when its own moved (by its old id, or by an earlier-form board address). */
+internal fun moveAimogeHistoryRow(entry: ThreadHistoryEntry, idMoves: Map<String, Pair<String, String>>): ThreadHistoryEntry {
+    val move = idMoves[entry.boardId]
+        ?: aimogeLegacyBoardTarget(entry.boardUrl)?.let { canonical -> aimogeBoardIdForCanonical(canonical) to canonical }
+        ?: return entry
+    return entry.copy(boardId = move.first, boardUrl = move.second)
+}
 
 /**
  * Moves each earlier あいもげ board (kept by the old "add board" as `…/b/{slug}/futaba.php`, or with http) to the canonical
@@ -68,7 +67,7 @@ internal fun planAimogeBoardsMove(boards: List<BoardSummary>, history: List<Thre
         }
     }
     val settingMoves = idMoves.mapValues { (_, target) -> compatBoardKey(target.second) }
-    return AimogeBoardsMove(result, moveAimogeHistory(history, idMoves), settingMoves, idMoves)
+    return AimogeBoardsMove(result, history.map { moveAimogeHistoryRow(it, idMoves) }, settingMoves, idMoves)
 }
 
 /**
@@ -80,7 +79,7 @@ internal class AimogeBoardsStage(private val stateStore: AppStateStore) : Shared
     override val id: String = AIMOGE_BOARDS_STAGE_ID
 
     override suspend fun readLegacy(): String =
-        stateStore.boards.first()
+        stateStore.readBoards()
             .filter { board ->
                 aimogeLegacyBoardTarget(board.url) != null ||
                     aimogeBoardOnlyShapeOf(board.url)?.let { it == board.url.trim() && board.id != aimogeBoardIdForCanonical(it) } == true
@@ -89,9 +88,10 @@ internal class AimogeBoardsStage(private val stateStore: AppStateStore) : Shared
 
     override suspend fun migrate(legacy: String) {
         if (!AimogeAvailability.sitesEnabled) return
-        val move = planAimogeBoardsMove(stateStore.boards.first(), stateStore.readHistory())
+        val move = planAimogeBoardsMove(stateStore.readBoards(), stateStore.readHistory())
         stateStore.moveBoardKeyedSettings(move.settingMoves)
-        stateStore.updateHistory { current -> moveAimogeHistory(current, move.idMoves) }
+        // Before the boards: a history that cannot be read now throws, and the whole stage runs again.
+        stateStore.rekeyHistory { row -> moveAimogeHistoryRow(row, move.idMoves) }
         // Not saved: thrown, so the migration is not counted as done and runs again.
         check(stateStore.updateBoards { current -> planAimogeBoardsMove(current, emptyList()).boards }) {
             "the moved boards were not saved"

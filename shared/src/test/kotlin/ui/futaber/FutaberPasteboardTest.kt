@@ -17,7 +17,18 @@ class FutaberPasteboardTest {
         val again = futaberPasteboardWithText(two, "定型１", "c")
         assertEquals(listOf("a", "b"), again.map { it.id })
         assertEquals(two, futaberPasteboardWithText(two, "  \n", "d"))
-        assertEquals(FUTABER_PASTEBOARD_MAX_TEXT_CHARS, futaberPasteboardWithText(emptyList(), "あ".repeat(5_000), "e").single().text.length)
+    }
+
+    /** Longer than a row holds: refused with a message, never cut; up to it, kept whole. */
+    @Test fun aTextIsKeptWholeOrRefused() {
+        for (length in listOf(1, FUTABER_PASTEBOARD_MAX_TEXT_CHARS - 1, FUTABER_PASTEBOARD_MAX_TEXT_CHARS)) {
+            val text = "あ".repeat(length)
+            assertEquals(text, futaberPasteboardWithText(emptyList(), text, "e").single().text)
+        }
+        for (length in listOf(FUTABER_PASTEBOARD_MAX_TEXT_CHARS + 1, 5_000)) {
+            val refused = kotlin.test.assertFailsWith<FutaberListFullException> { futaberPasteboardWithText(emptyList(), "あ".repeat(length), "e") }
+            assertEquals(FUTABER_PASTE_TEXT_TOO_LONG_NOTICE, refused.notice)
+        }
     }
 
     @Test fun theListSurvivesItsStoredFormAndDropsRowsItCannotUse() {
@@ -25,8 +36,7 @@ class FutaberPasteboardTest {
             futaberPasteboardWithText(emptyList(), "テンプレ", "t1"),
             futaberPasteboardImageLocator("i1", "res.png"), "res.png", "i1"
         )
-        val (encoded, pushedOut) = encodeFutaberPasteboard(items)
-        assertTrue(pushedOut.isEmpty())
+        val encoded = encodeFutaberPasteboard(items)
         assertEquals(items, decodeFutaberPasteboard(encoded))
         // A picture outside this mode's folder (an edited value, another mode's draft file) is never read through the list.
         val foreign = """[{"id":"x","imageLocator":"private/compat_post_attachments/abc-def/a.png"},{"id":"y","text":"ok"}]"""
@@ -35,15 +45,21 @@ class FutaberPasteboardTest {
         assertTrue(decodeFutaberPasteboard(null).isEmpty())
     }
 
-    @Test fun theOldestRowsGoWhenTheListWouldNotFitTheStoredValue() {
-        var items = emptyList<FutaberPasteItem>()
-        repeat(FUTABER_PASTEBOARD_MAX_ITEMS + 5) { index -> items = futaberPasteboardWithText(items, "長い定型文$index" + "あ".repeat(900), "id$index") }
-        val (encoded, pushedOut) = encodeFutaberPasteboard(items)
-        val kept = decodeFutaberPasteboard(encoded)
-        assertTrue(encoded.length <= 18_000)
-        assertEquals("id${FUTABER_PASTEBOARD_MAX_ITEMS + 4}", kept.first().id)
-        assertEquals(items.size, kept.size + pushedOut.size)
-        assertTrue(pushedOut.all { out -> kept.none { it.id == out.id } })
+    /** Past the count, and past the stored size: refused, and what is stored stays; up to them every row is kept. */
+    @Test fun aRowThatDoesNotFitIsRefusedAndNoOlderRowGoes() {
+        for (textChars in listOf(1, 900)) {
+            var items = emptyList<FutaberPasteItem>()
+            var refused = false
+            for (index in 0..FUTABER_PASTEBOARD_MAX_ITEMS) {
+                val next = futaberPasteboardWithText(items, "定型文$index" + "あ".repeat(textChars), "id$index")
+                val encoded = try { encodeFutaberPasteboard(next) } catch (_: FutaberPasteboardFullException) { refused = true; break }
+                assertTrue(encoded.length <= 18_000)
+                assertEquals(next, decodeFutaberPasteboard(encoded))
+                items = next
+            }
+            assertTrue(refused, "$textChars characters each: never full")
+            if (textChars == 1) assertEquals(FUTABER_PASTEBOARD_MAX_ITEMS, items.size)
+        }
     }
 
     @Test fun picturesLiveInTheModesOwnFolderOnly() {

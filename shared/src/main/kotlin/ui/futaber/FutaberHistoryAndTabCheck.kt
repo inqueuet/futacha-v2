@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.util.BoundedSavedText
 import com.valoser.futacha.shared.repo.aimoge.withAimogeAutomaticFetch
 import androidx.compose.foundation.layout.Arrangement
@@ -130,7 +132,7 @@ internal const val FUTABER_HISTORY_BUSY_NOTICE = "履歴の処理中です。終
  * scope; each result is one line for [onMessage]. Only one of them runs at a time.
  */
 @Stable
-internal class FutaberHistoryController(private val scope: CoroutineScope, private val stateStore: AppStateStore) {
+internal class FutaberHistoryController(private val scope: com.valoser.futacha.shared.ui.LastingWork, private val stateStore: AppStateStore) {
     /** The open dialog and the load it waits for, owned together (see [DialogWithLoad]). */
     private val dialogs = com.valoser.futacha.shared.ui.board.boards.DialogWithLoad<FutaberHistoryDialog>()
     val dialog: FutaberHistoryDialog? get() = dialogs.shown
@@ -144,9 +146,9 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     internal var appVersion: String? = null
     internal var onMessage: (String) -> Unit = {}
 
-    /** Where the exported rows' saved bodies are copied from: ふたちゃ's auto-saved copies and the saved threads. */
-    private val sourceRepositories: List<SavedThreadRepository>
-        get() = listOfNotNull(autoSavedThreadRepository, savedRepository).distinct()
+    /** Where the exported rows' saved bodies are copied from: every place "全件削除" purges, and the saved threads. */
+    private val sources: com.valoser.futacha.shared.ui.HistoryArchiveSources
+        get() = com.valoser.futacha.shared.ui.HistoryArchiveSources.of(autoSavedThreadRepository, savedRepository, importedHistoryRepository)
 
     fun openArchive() { if (!running) dialogs.show(FutaberHistoryDialog.ArchiveChooser) }
     fun openClear() { if (!running) dialogs.show(FutaberHistoryDialog.ConfirmClear) }
@@ -154,13 +156,13 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     fun dismiss() = dialogs.dismiss()
 
     fun exportAll() = run("エクスポート") {
-        exportAllFutachaHistoryArchive(stateStore, fileSystem, sourceRepositories, appVersion)
+        exportAllFutachaHistoryArchive(stateStore, fileSystem, sources, appVersion)
     }
 
     fun openExportSelection() {
         // The dialog pressed stays while the history is read.
         dialogs.showAfter(
-            scope = scope,
+            scope = scope.asScope,
             waiting = dialogs.shown,
             load = { com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { stateStore.readHistory() } },
             result = { read ->
@@ -176,14 +178,14 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
     }
 
     fun exportSelected(entries: List<ThreadHistoryEntry>) = run("エクスポート") {
-        exportSelectedFutachaHistoryArchive(stateStore, fileSystem, sourceRepositories, appVersion, entries)
+        exportSelectedFutachaHistoryArchive(stateStore, fileSystem, sources, appVersion, entries)
     }
 
     fun importAll() = run("インポート") { futaberHistoryImportMessage(importLatest(null)) }
 
     fun openImportSelection() {
         dialogs.showAfter(
-            scope = scope,
+            scope = scope.asScope,
             waiting = FutaberHistoryDialog.Import(HistoryImportSelectionState.Loading),
             load = { loadHistoryImportSelectionState { loadLatestFutachaHistoryArchivePreview(stateStore, fileSystem, importPick) } },
             result = { FutaberHistoryDialog.Import(it) }
@@ -205,22 +207,27 @@ internal class FutaberHistoryController(private val scope: CoroutineScope, priva
 
     /** "全件削除": what ふたちゃ's "全て削除する" does (the other modes' rows, the own-post records, the saved copies). */
     fun clearAll() = run("削除") {
-        var partial = false
-        clearHistory(
-            stateStore = stateStore,
-            autoSavedThreadRepository = autoSavedThreadRepository,
-            importedHistoryRepository = importedHistoryRepository,
-            compatibilityStore = compatibilityStore,
-            onSkippedThreadsCleared = {},
-            onAutoSavedThreadDeleteFailure = {
-                Logger.e(FUTABER_HISTORY_AND_TAB_CHECK_TAG, "Failed to delete an auto-saved copy while clearing the history", it)
-                partial = true
+        when (
+            val cleared = clearHistory(
+                stateStore = stateStore,
+                autoSavedThreadRepository = autoSavedThreadRepository,
+                importedHistoryRepository = importedHistoryRepository,
+                compatibilityStore = compatibilityStore,
+                onSkippedThreadsCleared = {},
+            )
+        ) {
+            com.valoser.futacha.shared.ui.HistoryDeletion.Done -> FUTABER_HISTORY_CLEARED_NOTICE
+            com.valoser.futacha.shared.ui.HistoryDeletion.NotWritten -> com.valoser.futacha.shared.ui.HISTORY_DELETION_NOT_WRITTEN_MESSAGE
+            is com.valoser.futacha.shared.ui.HistoryDeletion.SavedCopiesLeft -> {
+                cleared.failures.forEach {
+                    Logger.e(FUTABER_HISTORY_AND_TAB_CHECK_TAG, "Failed to delete an auto-saved copy while clearing the history", it)
+                }
+                FUTABER_HISTORY_CLEARED_PARTIAL_NOTICE
             }
-        )
-        if (partial) FUTABER_HISTORY_CLEARED_PARTIAL_NOTICE else FUTABER_HISTORY_CLEARED_NOTICE
+        }
     }
 
-    private fun run(actionLabel: String, block: suspend () -> String) {
+    private fun run(actionLabel: String, @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> String) {
         dialogs.dismiss()
         // Said, not dropped without a word (re-audit L7: "全件削除" and the AI's command did nothing while an export or an
         // import ran).
@@ -253,7 +260,8 @@ internal fun rememberFutaberHistoryController(
     appVersion: String,
     onMessage: (String) -> Unit
 ): FutaberHistoryController {
-    val scope = rememberCoroutineScope()
+    // Its exports, imports and deletes are asked by the person: they run on lasting work, not the page's scope.
+    val scope = com.valoser.futacha.shared.ui.rememberLastingWork()
     val controller = remember(stateStore, scope) { FutaberHistoryController(scope, stateStore) }
     val imported = remember(fileSystem) { com.valoser.futacha.shared.ui.buildImportedHistoryRepository(fileSystem) }
     SideEffect {
@@ -307,7 +315,7 @@ internal fun FutaberHistoryDialogs(controller: FutaberHistoryController) {
             textContentColor = colors.body,
             title = { Text("履歴のエクスポート／インポート") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("ふたちゃと同じ履歴アーカイブを、アプリ内の決まった場所に書き出し・読み込みます。")
                     Text(FUTABER_HISTORY_IMPORT_NOTICE)
                     TextButton(
@@ -380,25 +388,27 @@ internal fun futaberTabCheckTargets(
     findFutaberHistoryEntry(history, board, key.threadId)?.takeUnless { it.isAutoRefreshDisabled }
 }.distinctBy { it.boardId to it.threadId }
 
-internal data class FutaberTabCheckOutcome(val checked: Int, val newlyFallen: Int, val failed: Int)
+internal data class FutaberTabCheckOutcome(val checked: Int, val newlyFallen: Int, val failed: Int, val notReached: Int)
 
 /** How many of [targets] were found fallen in [after] (the history once the check wrote it). */
 internal fun futaberTabCheckOutcome(
     targets: List<ThreadHistoryEntry>,
     after: List<ThreadHistoryEntry>,
-    failed: Int
+    result: HistoryRefresher.RefreshResult
 ): FutaberTabCheckOutcome = FutaberTabCheckOutcome(
-    checked = targets.size,
+    checked = (targets.size - result.notReached).coerceAtLeast(0),
     newlyFallen = targets.count { target ->
         after.any { it.boardId == target.boardId && it.threadId == target.threadId && it.isAutoRefreshDisabled }
     },
-    failed = failed.coerceIn(0, targets.size)
+    failed = result.failedThreads.coerceIn(0, targets.size),
+    notReached = result.notReached.coerceIn(0, targets.size)
 )
 
 internal fun futaberTabCheckMessage(outcome: FutaberTabCheckOutcome): String = buildString {
     append("タブを${outcome.checked}件確認しました")
     append(if (outcome.newlyFallen > 0) "（落ちたスレ ${outcome.newlyFallen}件）" else "（落ちたスレはありません）")
-    if (outcome.failed > 0) append("。${outcome.failed}件は確認できませんでした")
+    val unknown = outcome.failed + outcome.notReached
+    if (unknown > 0) append("。${unknown}件は確認できませんでした")
 }
 
 /**
@@ -433,7 +443,6 @@ internal class FutaberTabChecker(
         running = true
         onMessage(FUTABER_TAB_CHECK_RUNNING_NOTICE)
         scope.launchAlwaysCleaning(cleanUp = { running = false }) {
-            val startedAt = Clock.System.now().toEpochMilliseconds()
             val message = try {
                 val completed = withTimeoutOrNull(FUTABER_TAB_CHECK_TIMEOUT_MILLIS) {
                     refresher.refresh(
@@ -448,10 +457,9 @@ internal class FutaberTabChecker(
                 if (completed == null) {
                     FUTABER_TAB_CHECK_TIMEOUT_NOTICE
                 } else {
-                    val failed = refresher.lastRefreshError.value?.takeIf { it.timestamp >= startedAt }?.errorCount ?: 0
                     val after = stateStore.readHistory()
                     onChecked?.invoke(after)
-                    futaberTabCheckMessage(futaberTabCheckOutcome(targets, after, failed))
+                    futaberTabCheckMessage(futaberTabCheckOutcome(targets, after, completed))
                 }
             } catch (busy: HistoryRefresher.RefreshAlreadyRunningException) {
                 FUTABER_TAB_CHECK_BUSY_NOTICE
@@ -537,7 +545,7 @@ internal fun FutaberForegroundPatrol(
                 store.importModernBoards(latestBoards)
                 withAimogeAutomaticFetch {
                     refreshSharedFeatures(store, repository, isCompatWifiConnected(context),
-                        onNewMatches = { latestNotify(futaberPatrolMatchNotice(it.size)) })
+                        onNewMatches = { latestNotify(futaberPatrolMatchNotice(it.size)); true })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -611,7 +619,8 @@ internal class FutaberExternalWatcher(private val watcher: ToshiakiExternalWatch
             patrol.cannotName()
             return
         }
-        scope.launch { patrol.delete(ShownPatrolResult.InNijilog(key)) }
+        // Its answer is shown from the patrol's notice; the row is the list's, read again after it.
+        scope.launch { val _ = patrol.delete(ShownPatrolResult.InNijilog(key)) }
     }
 
     /** "すべて削除" of the rows shown, by their keys (rows without one are left). */

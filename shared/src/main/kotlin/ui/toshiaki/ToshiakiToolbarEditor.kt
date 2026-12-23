@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.lazy.uniqueKeyedItems
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
@@ -108,12 +109,14 @@ fun ToshiakiToolbarEditorScreen(
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val palette = LocalCompatibilityPalette.current
     val listState = rememberLazyListState()
     val masterByKey = remember(master) { master.associateBy { it.key } }
     var items by remember(surface) { mutableStateOf<List<ClassicToolbarItem>>(emptyList()) }
     var loaded by remember(surface) { mutableStateOf(false) }
-    var operationError by remember(surface) { mutableStateOf<String?>(null) }
+    val operationErrors = com.valoser.futacha.shared.ui.rememberScreenMessage(surface)
+    var operationError by operationErrors.state
     // Phase 14 stage 4 (11-4): the drag (follow, auto-scroll at the list's edges) is Reorderable's; the order is saved
     // once, when the finger is lifted, as before.
     var dragging by remember { mutableStateOf(false) }
@@ -126,12 +129,12 @@ fun ToshiakiToolbarEditorScreen(
         val normalized = next.mapIndexed { index, item -> item.copy(position = index) }
         items = normalized
         val previous = pendingPersist
-        pendingPersist = scope.launchCompatScreenAction("CompatToolbar", {
-            operationError = "ツールバーを保存できませんでした"
+        pendingPersist = lastingWork.asScope.launchCompatScreenAction("CompatToolbar", {
+            operationErrors.tell("ツールバーを保存できませんでした")
         }) {
             previous?.join()
             store.saveToolbar(surface, normalized)
-            operationError = null
+            operationErrors.clear()
         }
     }
 
@@ -153,7 +156,11 @@ fun ToshiakiToolbarEditorScreen(
         val lastWrite = pendingPersist
         scope.launch {
             lastWrite?.join()
-            onBack()
+            // A write that failed is told here once (the screen stays); the next back leaves.
+            if (operationError != null && lastWrite != null) {
+                pendingPersist = null
+                leaving = false
+            } else onBack()
         }
     }
 
@@ -201,8 +208,8 @@ fun ToshiakiToolbarEditorScreen(
                     state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("compat-toolbar-editor-list")
                 ) {
-                    items(items, key = { it.key }) { item ->
-                      ReorderableItem(reorderState, key = item.key) { isDragged ->
+                    uniqueKeyedItems(items, key = { it.key }) { _, rowKey, item ->
+                      ReorderableItem(reorderState, key = rowKey) { isDragged ->
                        Column {
                         Row(
                             // reference app's catalog/thread/viewer toolbar

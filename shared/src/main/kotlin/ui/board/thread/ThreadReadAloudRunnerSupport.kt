@@ -1,14 +1,17 @@
 package com.valoser.futacha.shared.ui.board.thread
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 internal data class ThreadReadAloudRunnerCallbacks(
     val onSegmentStart: (ReadAloudSegment, Int) -> Unit = { _, _ -> },
     val scrollToSegment: suspend (ReadAloudSegment) -> Unit = {},
     val speakSegment: suspend (ReadAloudSegment) -> Unit,
-    /** The segment read after the one about to be spoken (null at the end), told before it is spoken. */
+    /** The segment read after the one about to be spoken (null at the end, or while it is not known whether it may be). */
     val hintNextSegment: (ReadAloudSegment?) -> Unit = {},
     val onFailure: suspend (Throwable) -> Unit = {}
 )
@@ -64,6 +67,12 @@ internal suspend fun runThreadReadAloudSession(
     wasCancelledByUser: () -> Boolean,
     callbacks: ThreadReadAloudRunnerCallbacks,
     /**
+     * The segment as it may be spoken now, or null when its post is no longer shown (hidden, deleted, gone). Asked before
+     * the reading moves to a post and again right before its text is spoken: scrolling there takes time, and a post hidden
+     * meanwhile was read. No default: every reading says what is shown.
+     */
+    segmentNow: suspend (ReadAloudSegment) -> ReadAloudSegment?,
+    /**
      * The segments as they are now, read again after each one is spoken (re-audit L39: the list of the start was read to
      * the end, posts hidden by NG since were read, and posts that came in were not). Null keeps [segments].
      */
@@ -73,7 +82,18 @@ internal suspend fun runThreadReadAloudSession(
     var segments = segments
     try {
         while (index < segments.size && isRunnerActive()) {
-            val segment = segments[index]
+            val planned = segments[index]
+            fun advance() {
+                val refreshed = latestSegments?.invoke()
+                if (refreshed == null || refreshed === segments) {
+                    index += 1
+                } else {
+                    index = nextReadAloudIndexAfter(segments, index, refreshed)
+                    segments = refreshed
+                }
+            }
+            val segment = segmentNow(planned)
+            if (segment == null) { advance(); continue }
             callbacks.onSegmentStart(segment, index)
             try {
                 callbacks.scrollToSegment(segment)
@@ -84,15 +104,17 @@ internal suspend fun runThreadReadAloudSession(
                 currentCoroutineContext().ensureActive()
                 if (error is TimeoutCancellationException) throw error
             }
-            callbacks.hintNextSegment(segments.getOrNull(index + 1))
-            callbacks.speakSegment(segment)
-            val refreshed = latestSegments?.invoke()
-            if (refreshed == null || refreshed === segments) {
-                index += 1
-            } else {
-                index = nextReadAloudIndexAfter(segments, index, refreshed)
-                segments = refreshed
+            coroutineScope {
+                // The next text is told ahead only once it may be spoken itself; an answer still awaited comes while this
+                // one is spoken, and holds nothing up.
+                val next = segments.getOrNull(index + 1)
+                val hint = launch(start = CoroutineStart.UNDISPATCHED) { callbacks.hintNextSegment(next?.let { segmentNow(it) }) }
+                if (hint.isActive) callbacks.hintNextSegment(null)
+                // Nothing comes between this and the speaking.
+                segmentNow(planned)?.let { callbacks.speakSegment(it) }
+                hint.cancel()
             }
+            advance()
         }
         return if (index >= segments.size && isRunnerActive()) {
             ThreadReadAloudRunResult(

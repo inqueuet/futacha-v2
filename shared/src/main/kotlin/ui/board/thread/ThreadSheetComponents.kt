@@ -268,7 +268,7 @@ internal fun ReadAloudControlSheet(
      * B-3 (b): the screen's message host. Its messages (「読み上げに失敗しました」 when the device has no speech engine)
      * appeared behind this sheet, so 再生 seemed to do nothing; they are shown inside it as well.
      */
-    snackbarHostState: androidx.compose.material3.SnackbarHostState? = null
+    snackbarHostState: androidx.compose.material3.SnackbarHostState?
 ) {
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     val controlState = remember(segments, currentIndex, visibleSegmentIndex, status) {
@@ -302,12 +302,7 @@ internal fun ReadAloudControlSheet(
                 text = "読み上げプレーヤー",
                 style = MaterialTheme.typography.titleMedium
             )
-            snackbarHostState?.currentSnackbarData?.let { data ->
-                Text(
-                    text = data.visuals.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            com.valoser.futacha.shared.ui.board.SheetNotice(snackbarHostState)
             if (controlState.totalSegments > 0) {
                 Text(
                     text = "進捗 ${controlState.completedSegments} / ${controlState.totalSegments}",

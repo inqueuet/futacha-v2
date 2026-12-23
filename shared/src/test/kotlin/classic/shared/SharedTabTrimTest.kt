@@ -68,6 +68,30 @@ class SharedTabTrimTest {
         assertTrue(kept.any { it.threadNo == "1" } && kept.any { it.threadNo == "600" })
     }
 
+    /**
+     * The trim decides over every row or not at all. The rows are read newest first: with more than the trim reads, the
+     * oldest were never read, and a trim of the rows read took tabs the rule keeps while older ones stayed. Just below and
+     * at the read limit it trims the oldest first; one row past it, nothing goes.
+     */
+    @Test fun theTrimDecidesOverEveryRowOrNotAtAll() {
+        val readRows = 300
+        for (rows in listOf(readRows - 1, readRows, readRows + 1)) SingleMode.withStores { compat, _ ->
+            compat.setTabTrimReadRowsForTest(readRows)
+            val before = (1 until rows).map { SingleMode.tab(may, "$it", insertedAt = it.toLong()) }
+            assertEquals(rows - 1, compat.addTabsIfAbsent(before, emptyMap()))
+            val opened = SingleMode.tab(may, "new", insertedAt = 100_000)
+            compat.openTab(opened)
+            val kept = compat.tabs.first().map(ClassicTab::key).toSet()
+            assertTrue(opened.key in kept, "$rows rows: the tab just opened stays")
+            if (rows <= readRows) {
+                assertTrue(kept.size <= 200, "$rows rows: trimmed within the shared limit (${kept.size})")
+                assertTrue(before.first().key !in kept, "$rows rows: the oldest goes first")
+            } else {
+                assertEquals((before + opened).map(ClassicTab::key).toSet(), kept, "$rows rows: more than the trim reads, nothing goes")
+            }
+        }
+    }
+
     @Test fun theSourcesUseTheOneRuleAndKeepAnExistingTabWhenItIsAddedAgain() {
         val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "settings.gradle.kts").exists() }
         fun read(path: String) = File(root, path).readText()

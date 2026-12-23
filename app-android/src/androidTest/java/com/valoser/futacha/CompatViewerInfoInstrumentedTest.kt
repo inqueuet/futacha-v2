@@ -1,4 +1,3 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 @file:OptIn(coil3.annotation.ExperimentalCoilApi::class)
 package com.valoser.futacha
 
@@ -81,7 +80,7 @@ class CompatViewerInfoInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ToshiakiViewerScreen(tab, 0, store = store, preferences = emptyMap(), ngRules = emptyList(),
                 httpClient = client?.http, fileSystem = null, onToolbarEdit = {}, onShowSourcePost = {}, onOpenGallery = { _, _ -> },
-                onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {})
+                onOpenSettings = {}, onOpenCommonSettings = {}, onBack = {}, onSaveNotice = {})
         } } }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("compat-viewer-toolbar-icon-info", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("compat-viewer-toolbar-icon-info", useUnmergedTree = true).performClick()

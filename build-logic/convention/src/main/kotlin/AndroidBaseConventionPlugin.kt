@@ -6,9 +6,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 /**
- * The Android settings every module had written out the same way: compileSdk 37.2, Java/Kotlin 11 and the project's
- * own Lint checks. Apply it
- * after the Android plugin. minSdk, targetSdk and the rest stay in each module (minSdk is a frozen identifier, and
+ * The Android settings every module had written out the same way: compileSdk 37.2, Java/Kotlin 11, the project's own Lint
+ * checks and the inputs of its unit tests. Apply it after the Android plugin. minSdk, targetSdk and the rest stay in each module (minSdk is a frozen identifier, and
  * the phone, the watch and the profile module differ).
  */
 class AndroidBaseConventionPlugin : Plugin<Project> {
@@ -22,6 +21,9 @@ class AndroidBaseConventionPlugin : Plugin<Project> {
         }
         // The project's own Lint checks (:lint-rules) in every Android module, a new one included, without a line of its own.
         target.dependencies.add("lintChecks", target.project(":lint-rules"))
+        // What the module's tests read outside its compiled code is an input of its test tasks (gradle/test-reads.tsv).
+        quality.TestReads.declare(target)
+        quality.TestLimit.declare(target)
         // Every app's release bundle says the commit it was built from (see StampBuildSourceTask), a new app included.
         target.plugins.withId("com.android.application") { stampReleaseBundles(target) }
         target.tasks.withType(KotlinJvmCompile::class.java).configureEach {

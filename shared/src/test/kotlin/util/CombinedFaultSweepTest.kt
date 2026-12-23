@@ -27,19 +27,23 @@ class CombinedFaultSweepTest {
     private val old = ByteArray(300) { 1 }
     private val new = ByteArray(500) { 2 }
 
-    private enum class Fault { Fail, Take, CancelBefore, CancelWhile, Die }
+    /**
+     * [FailAgain] is the second failure of a run, in the clean-up the first one started; [FailAfter] is a call that did
+     * its work and answers a failure.
+     */
+    private enum class Fault { Fail, Take, CancelBefore, CancelWhile, Die, FailAgain, FailAfter }
 
-    private class Form(val what: String, val save: suspend (FileSystem, SaveLocation) -> Unit)
+    private class Form(val what: String, val replaces: Boolean, val save: suspend (FileSystem, SaveLocation) -> Unit)
 
     private val forms = listOf(
-        Form("a replace") { fs, location -> val _ = fs.writeByteStreamReplacing(location, "d/kept.zip") { it.write(new) }.getOrThrow() },
-        Form("a replace of a file not there yet") { fs, location ->
+        Form("a replace", replaces = true) { fs, location -> val _ = fs.writeByteStreamReplacing(location, "d/kept.zip") { it.write(new) }.getOrThrow() },
+        Form("a replace of a file not there yet", replaces = true) { fs, location ->
             val _ = fs.writeByteStreamReplacing(location, "d/first.zip") { it.write(new) }.getOrThrow()
         },
-        Form("a new file under the first free name") { fs, location ->
+        Form("a new file under the first free name", replaces = false) { fs, location ->
             val _ = fs.writeNewFile(location, "d", "name", "bin", listOf("name.bin", "name-2.bin", "name-3.bin")) { it.write(new) }
         },
-        Form("a new file in place") { fs, location -> fs.writeNewInPlace(location, "d/new.jpg") { it.write(new) }.getOrThrow() },
+        Form("a new file in place", replaces = false) { fs, location -> fs.writeNewInPlace(location, "d/new.jpg") { it.write(new) }.getOrThrow() },
         // Not here: writeNewByteStream keeps no record and is only a step of the forms above (this sweep found a kill
         // in it leaves a cut file under the final name; FileSystemArchitectureTest.aMadeFileIsWrittenOnlyUnderAWriteRecord).
     )
@@ -53,7 +57,7 @@ class CombinedFaultSweepTest {
     /** Partial files of a killed write are ours by name; their bytes are still checked to be whole. */
     private fun ourTemp(path: String) = path.contains(".partial-")
 
-    private class Run(val fs: FaultyFileSystem, val reported: Boolean, val met: Set<Fault>, val diedBeforeTheCopyWasSaid: Boolean)
+    private class Run(val fs: FaultyFileSystem, val reported: Boolean, val met: Set<Fault>)
 
     private fun FaultyFileSystem.set(fault: Fault, at: Int) {
         when (fault) {
@@ -62,6 +66,8 @@ class CombinedFaultSweepTest {
             Fault.CancelBefore -> { cancelAt = at; cancelLosesAnswer = false }
             Fault.CancelWhile -> { cancelAt = at; cancelLosesAnswer = true }
             Fault.Die -> dieAt = at
+            Fault.FailAgain -> failAlsoAt = at
+            Fault.FailAfter -> failAfterAt = at
         }
     }
 
@@ -70,6 +76,9 @@ class CombinedFaultSweepTest {
         fs.writeBytes(location, "d/kept.zip", old).getOrThrow()
         fs.resetCounting()
         faults.forEach { (fault, at) -> fs.set(fault, at) }
+        // Each way a write can be cut and a tree half removed, in turn over the pairs of steps.
+        fs.cut = FaultyFileSystem.Cut.entries[faults.values.sum() % FaultyFileSystem.Cut.entries.size]
+        fs.cutDelete = FaultyFileSystem.CutDelete.entries[faults.values.sum() % FaultyFileSystem.CutDelete.entries.size]
         val on: FileSystem = if (renames) fs else noRename(fs)
         // What the save itself said: a cancelled job's await throws even when its body ended well, so it is kept here.
         var reported = false
@@ -96,18 +105,54 @@ class CombinedFaultSweepTest {
             if (fs.takenByAnother != null) add(Fault.Take)
             if (fs.cancelled) add(if (fs.cancelLosesAnswer) Fault.CancelWhile else Fault.CancelBefore)
             if (fs.dead) add(Fault.Die)
+            if (fs.failedAgain) add(Fault.FailAgain)
+            if (FaultyFileSystem.Kind.FailedAfter in fs.faultsMade) add(Fault.FailAfter)
         }
-        // The made file's write is its own step: the record is written inside it, before the first byte.
-        val calls = fs.log.filter { " another app " !in it && " the save was cancelled " !in it }.takeLast(2)
-        val diedBeforeTheCopyWasSaid = fs.dead && calls.size == 2 && "write-journal" in calls[1] &&
-            (" createNewFile " in " ${calls[0]} " || (" writeByteStream " in " ${calls[0]} " && ".partial-" !in calls[0]))
-        return Run(fs, reported, met, diedBeforeTheCopyWasSaid)
+        return Run(fs, reported, met)
     }
 
     @Test
-    fun everyPairOfFaultsInEveryFormOfSaveLosesNothing() = runBlocking {
-        val pairs = Fault.entries.flatMap { a -> Fault.entries.filter { it.ordinal > a.ordinal }.map { a to it } }
-            .filter { it != Fault.CancelBefore to Fault.CancelWhile }
+    fun everyPairOfFaultsInEveryFormOfSaveLosesNothing() {
+        val single = Fault.entries - setOf(Fault.FailAgain, Fault.FailAfter)
+        sweepPairs(single.flatMap { a -> single.filter { it.ordinal > a.ordinal }.map { a to it } }
+            .filter { it != Fault.CancelBefore to Fault.CancelWhile })
+    }
+
+    /**
+     * A failure, then a failure of the clean-up it started (the storage is full or gone for a while, so both fail):
+     * what the clean-up could not remove is still said by its record, and the next start removes it. A record ended
+     * after a failed removal left the hidden file, or a cut one under its usual name, for good.
+     */
+    @Test
+    fun aFailureThenAFailureOfItsCleanUpLeavesNothingWithoutARecord() = sweepPairs(listOf(Fault.Fail to Fault.FailAgain))
+
+    /** A call that worked and answered a failure (a provider that timed out after it did the work), with every other fault. */
+    @Test
+    fun aCallThatWorkedAndAnsweredAFailureLosesNothingWithAnyOtherFault() =
+        sweepPairs((Fault.entries - setOf(Fault.FailAgain, Fault.FailAfter)).map { it to Fault.FailAfter })
+
+    /**
+     * The empty files a run made whose identity no record holds: killed after the making and before it was said (a write
+     * of the record that failed there, and a removal that then met the kill, too), or cancelled there with the removal
+     * failing. Nothing proves an empty file under a usual name to be ours, so it is left.
+     */
+    private suspend fun emptyAndUnsaid(fs: FaultyFileSystem, location: SaveLocation, log: List<String>): Set<String> {
+        val said = fs.writeJournalEntries().flatMap { listOfNotNull(it.entry.ownIdentity, it.entry.copyIdentity) }
+        val made = log.map { it.substringAfter(' ') }.filter { it.startsWith("createNewFile ") }.map { it.substringAfter(' ') }
+        return made.filter { fs.fileIdentity(location, it) !in said }.flatMapTo(HashSet()) { name ->
+            fs.snapshot().filter { (path, bytes) -> path.endsWith("/$name") && bytes.isEmpty() }.keys
+        }
+    }
+
+    /** The hidden files of ours that no record names: no next start removes them. */
+    private suspend fun hiddenWithoutARecord(fs: FaultyFileSystem): List<String> {
+        val recorded = fs.writeJournalEntries().map { it.entry.own }
+        // One another app put under the hidden name before we made ours is not ours to name or remove.
+        return fs.snapshot().filter { (path, bytes) -> ourTemp(path) && bytes != fs.theirs.toList() }.keys
+            .map { "d/" + it.substringAfter("/d/") }.filter { it !in recorded }
+    }
+
+    private fun sweepPairs(pairs: List<Pair<Fault, Fault>>) = runBlocking {
         val metPerForm = forms.associate { it.what to HashMap<Pair<Fault, Fault>, Int>() }
         val problems = ArrayList<String>()
         for (form in forms) for (location in locations) for (renames in listOf(true, false)) {
@@ -124,11 +169,16 @@ class CombinedFaultSweepTest {
                     val log = fs.log.toList()
                     // The next start, or this run going on: either way the faults are off (a kill the save never
                     // reached too). The files stay as the run left them.
+                    val killed = fs.dead
                     fs.restart()
+                    // Cancelled before the made file's first byte, no one was told who it is; its removal then failed.
+                    val neverSaid = log.any { "removeMade " in it } &&
+                        log.dropWhile { " createNewFile " !in it }.none { " writeBytes write-journal" in it }
+                    val unsaidFiles = if (killed || neverSaid) emptyAndUnsaid(fs, location, log) else emptySet()
                     // A cancel with nothing failing and the process alive: the clean-up ran to its end (it is not cut
                     // short by the cancel), so no hidden file and no record wait for a next start.
                     val cancelledOnly = (Fault.CancelBefore in result.met || Fault.CancelWhile in result.met) &&
-                        Fault.Fail !in result.met && Fault.Die !in result.met
+                        listOf(Fault.Fail, Fault.FailAfter, Fault.Die).none { it in result.met }
                     if (cancelledOnly) {
                         val leftovers = fs.snapshot().keys.filter { ourTemp(it) } + fs.writeJournalEntries().map { "record of ${it.entry.target}" }
                         if (leftovers.isNotEmpty()) {
@@ -142,12 +192,22 @@ class CombinedFaultSweepTest {
                                 "reported cancelled but changed the files; steps: $log"
                         }
                     }
+                    // A replace where the storage swaps keeps no record: its next save of the file removes what an
+                    // earlier one left (sweepStalePartialFiles). Every other hidden file is named by a record, whatever
+                    // failed, and gone once a start could finish.
+                    if (!(form.replaces && fs.supportsAtomicReplace(location))) {
+                        val unsaid = hiddenWithoutARecord(fs)
+                        if (unsaid.isNotEmpty()) {
+                            problems += "${form.what} in $location (renames $renames), $first at $a and $second at $b: " +
+                                "hidden files without a record $unsaid; steps: $log"
+                        }
+                    }
                     on(fs, renames).finishInterruptedWrites()
                     val both = first in result.met && second in result.met
                     if (both) metPerForm.getValue(form.what).merge(first to second, 1, Int::plus)
                     val found = fs.snapshot()
                     val taken = fs.takenByAnotherOrNull(log)
-                    val emptyUnsaid = { path: String -> result.diedBeforeTheCopyWasSaid && found[path]?.isEmpty() == true }
+                    val emptyUnsaid = { path: String -> path in unsaidFiles && found[path]?.isEmpty() == true }
                     // The one weak spot the other sweeps allow (SaveFaultSweepTest.aReplacedFileReadsAsOldOrWholeNewAfterAnyCut):
                     // killed after the copy made its empty file and before the record said who it is, the usual name
                     // holds that empty file, and what the save wrote is whole beside it (read through readBytesOfReplaced).
@@ -184,6 +244,97 @@ class CombinedFaultSweepTest {
         // Zero is not a pass: each form met each pair of faults together in some run.
         val unmet = metPerForm.flatMap { (what, met) -> pairs.filter { (met[it] ?: 0) == 0 }.map { "$what: ${it.first}+${it.second}" } }
         assertTrue(unmet.isEmpty(), "pairs of faults no run of the form met: $unmet")
+    }
+
+    /** Each fault the fake can make is made, says it was, and leaves what the devices leave. */
+    @Test
+    fun everyFaultOfTheFakeIsMadeAndCounted() = runBlocking {
+        val tree = SaveLocation.TreeUri("content://tree/x")
+        suspend fun fresh() = FaultyFileSystem().also { fs ->
+            fs.writeBytes(tree, "d/a.zip", new).getOrThrow()
+            fs.writeBytes(tree, "d/b.zip", old).getOrThrow()
+            fs.resetCounting()
+        }
+        fun FaultyFileSystem.names() = snapshot().keys.map { it.substringAfter("/d/") }.toSet()
+
+        for ((cut, kept) in mapOf(FaultyFileSystem.Cut.OneByte to 1, FaultyFileSystem.Cut.Half to 250, FaultyFileSystem.Cut.AllButOne to 499)) {
+            for (dies in listOf(false, true)) {
+                val fs = fresh()
+                if (dies) fs.dieAt = 1 else fs.failAt = 1
+                fs.cut = cut
+                runUntilDeath { assertTrue(fs.writeBytes(tree, "d/c.zip", new).isFailure) }
+                assertEquals(kept, fs.snapshot().entries.single { it.key.endsWith("/d/c.zip") }.value.size, "$cut, dies $dies")
+                assertEquals(dies, fs.dead)
+            }
+        }
+        for ((cutDelete, left) in mapOf(FaultyFileSystem.CutDelete.TheFirst to "b.zip", FaultyFileSystem.CutDelete.TheLast to "a.zip")) {
+            for (dies in listOf(false, true)) {
+                val fs = fresh()
+                if (dies) fs.dieAt = 1 else fs.failAt = 1
+                fs.cutDelete = cutDelete
+                runUntilDeath { assertTrue(fs.delete(tree, "d").isFailure) }
+                assertEquals(setOf(left), fs.names(), "$cutDelete, dies $dies")
+                assertEquals(dies, fs.dead)
+            }
+        }
+        // A call that worked and answered a failure.
+        fresh().let { fs ->
+            fs.failAfterAt = 1
+            assertTrue(fs.delete(tree, "d/a.zip").isFailure)
+            assertEquals(setOf("b.zip"), fs.names())
+            assertEquals(1, fs.faultsMade[FaultyFileSystem.Kind.FailedAfter])
+        }
+        fresh().let { fs ->
+            fs.failAfterAt = 1
+            assertTrue(fs.renameIfAbsent(tree, "d/a.zip", "d/c.zip").isFailure)
+            assertEquals(setOf("b.zip", "c.zip"), fs.names())
+        }
+        // A rename the provider ends under another name, and says which.
+        fresh().let { fs ->
+            fs.otherNameAt = 1
+            assertEquals(RenameOutcome.Renamed("d/c (1).zip"), fs.renameIfAbsent(tree, "d/a.zip", "d/c.zip").getOrThrow())
+            assertEquals(setOf("b.zip", "c (1).zip"), fs.names())
+            assertEquals(1, fs.faultsMade[FaultyFileSystem.Kind.OtherName])
+        }
+        // Two failures in one run.
+        fresh().let { fs ->
+            fs.failAt = 1
+            fs.failAlsoAt = 2
+            assertTrue(fs.delete(tree, "d/a.zip").isFailure)
+            assertTrue(fs.delete(tree, "d/a.zip").isFailure)
+            assertTrue(fs.failedOwnStep && fs.failedAgain)
+            assertTrue(fs.delete(tree, "d/a.zip").isSuccess)
+        }
+        // The file a failed write made stays when its removal fails too.
+        fresh().let { fs ->
+            fs.failAt = 1
+            fs.failAlsoAt = 2
+            assertTrue(fs.writeIntoNewFile(tree, "d/c.zip") { it.write(new) }.isFailure)
+            assertEquals(setOf("a.zip", "b.zip"), fs.names(), "nothing was made at the failing first step")
+            fs.resetCounting(failAt = 2)
+            fs.failAlsoAt = 3
+            assertTrue(fs.writeIntoNewFile(tree, "d/c.zip") { it.write(new) }.isFailure)
+            assertEquals(setOf("a.zip", "b.zip", "c.zip"), fs.names())
+        }
+    }
+
+    /**
+     * Eight deletes side by side, one of which does its work and answers a failure: that one, and only that one. The
+     * fault was asked of the count the calls share, which another call had moved on by then: it hit another call, or none.
+     */
+    @Test
+    fun aFaultHitsTheCallItWasPutOnAlsoWhenCallsRunSideBySide() = runBlocking {
+        repeat(300) { round ->
+            val fs = FaultyFileSystem()
+            repeat(8) { fs.writeString("f/$it", "x").getOrThrow() }
+            fs.resetCounting()
+            fs.failAfterAt = 1 + round % 8
+            val answers = kotlinx.coroutines.coroutineScope {
+                (0 until 8).map { n -> async(kotlinx.coroutines.Dispatchers.IO) { "f/$n" to fs.delete("f/$n") } }.map { it.await() }
+            }
+            val told = answers.single { it.second.isFailure }.first
+            assertTrue("${fs.failAfterAt} delete $told" in fs.log, "$told failed; the steps: ${fs.log}")
+        }
     }
 
     /**

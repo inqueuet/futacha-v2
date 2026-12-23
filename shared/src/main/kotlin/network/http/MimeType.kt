@@ -41,6 +41,14 @@ class MimeType private constructor(val type: String, val subtype: String) {
         val Gif = MimeType("image", "gif")
         val Mp4 = MimeType("video", "mp4")
 
+        /**
+         * The type a server or another app wrote; null when it does not read as `type/subtype` (`Content-Type: jpeg`): the
+         * caller goes on without one. It threw, and a picture with such a type was left out of a thread's save.
+         */
+        fun parseOrNull(value: String): MimeType? =
+            try { parse(value) } catch (_: BadContentTypeFormatException) { null }
+
+        /** A type the app itself writes: one that does not read as `type/subtype` is its own mistake. */
         fun parse(value: String): MimeType {
             if (value.isBlank()) return Any
             val parts = lastHeaderItemValue(value)

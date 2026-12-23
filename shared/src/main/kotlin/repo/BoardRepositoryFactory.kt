@@ -40,6 +40,7 @@ fun withAimogeRouting(
     AimogeBoardRepository.sharedClient(
         makeAimogeClient,
         pausedNow = com.valoser.futacha.shared.repo.SiteRefreshPause::sitePausedNow,
-        onReadError = com.valoser.futacha.shared.repo.SiteRefreshPause::recordError
+        onReadError = com.valoser.futacha.shared.repo.SiteRefreshPause::recordError,
+        boardPause = com.valoser.futacha.shared.repo.SiteRefreshPause
     )
 )

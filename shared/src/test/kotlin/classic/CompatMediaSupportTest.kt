@@ -9,6 +9,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.assertNull
@@ -16,6 +17,7 @@ import com.valoser.futacha.shared.media.FutabaMediaKind
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_VIDEO_EXTENSIONS
 import com.valoser.futacha.shared.media.classifyFutabaMedia
+import com.valoser.futacha.shared.ui.image.futabaExtensionFallbackPolicy
 import com.valoser.futacha.shared.ui.image.suppressFutabaExtensionFallbackForUrl
 import com.valoser.futacha.shared.classic.normalizeCompatPostMedia
 import com.valoser.futacha.shared.classic.classicApuSmallThumbnailUrl
@@ -37,7 +39,12 @@ class CompatMediaSupportTest {
         assertEquals(listOf(news), toshiakiBatchMediaUrls(listOf(preview), includeNewsImages = true))
         assertEquals(0, toshiakiBatchMediaUrls(listOf(preview)).size)
         val second = preview.copy(postNo = "2", imageUrl = news.replace("id=1", "id=2"))
-        assertEquals(1, toshiakiViewerMediaIndex(listOf(preview, second), second.imageUrl.orEmpty()))
+        assertEquals(1, toshiakiViewerMediaIndex(listOf(preview, second), second.imageUrl.orEmpty(), "2"))
+        // The same picture in two posts: the one of the post it was pressed in, and the other's only when that has none.
+        val twice = listOf(preview, second, preview.copy(postNo = "3"))
+        assertEquals(2, toshiakiViewerMediaIndex(twice, preview.imageUrl.orEmpty(), "3"))
+        assertEquals(0, toshiakiViewerMediaIndex(twice, preview.imageUrl.orEmpty(), "1"))
+        assertEquals(1, toshiakiViewerMediaIndex(twice, second.imageUrl.orEmpty(), "3"))
     }
 
     @Test
@@ -195,18 +202,6 @@ class CompatMediaSupportTest {
         assertEquals(FutabaMediaKind.IMAGE, classifyFutabaMedia("https://img.2chan.net/b/src/1.PNG"))
         assertEquals(FutabaMediaKind.IMAGE, classifyFutabaMedia("https://img.2chan.net/b/src/1", "image/png"))
         assertEquals(FutabaMediaKind.VIDEO, classifyFutabaMedia("https://may.2chan.net/b/src/1", "video/mp4"))
-    }
-
-    @Test
-    fun compatibilityImageRequestFallbackPolicy_neverFallsBackToVideo() {
-        val policy = com.valoser.futacha.shared.ui.image.FutabaExtensionFallbackPolicy(
-            maxAttempts = 5,
-            allowVideoFallback = false,
-            preferStaticCandidates = true,
-            maxVideoAttempts = 0
-        )
-        assertFalse(policy.allowVideoFallback)
-        assertEquals(0, policy.maxVideoAttempts)
     }
 
     @Test
@@ -1021,6 +1016,25 @@ class CompatMediaSupportTest {
         client.close()
     }
 
+    /** The download shared by the callers of one address stops once the last of them gave up: nothing runs for nobody. */
+    @Test
+    fun aSharedImageHashDownloadStopsOnceEveryCallerGaveUp() = runBlocking {
+        val client = FakeHttp(HttpStack.OkHttp) {
+            kotlinx.coroutines.delay(10_000)
+            respond("", 200)
+        }
+        val url = "https://may.2chan.net/b/src/phash-shared-stop-test.jpg"
+        val before = toshiakiPhashFetchesRunningForTest()
+        List(3) {
+            async { kotlinx.coroutines.withTimeoutOrNull(100) { fetchCompatImagePhash(client.http, url) } }
+        }.forEach { it.await() }
+        // Well before the download's own 8 s limit.
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (toshiakiPhashFetchesRunningForTest() > before && System.nanoTime() < deadline) kotlinx.coroutines.delay(20)
+        assertEquals(before, toshiakiPhashFetchesRunningForTest(), "the download was stopped")
+        client.close()
+    }
+
     @Test
     fun viewerImageHashHidingPublishesKnownHashesBeforeSlowFetches() = runBlocking {
         val client = FakeHttp(HttpStack.OkHttp) {
@@ -1043,23 +1057,43 @@ class CompatMediaSupportTest {
             normalizedValue = "0123456789abcdef",
             createdAtEpochMillis = 0L
         )
-        val updates = mutableListOf<Set<String>>()
-        collectCompatImagePhashHiddenPostNos(
+        val updates = mutableListOf<com.valoser.futacha.shared.classic.PictureVerdicts>()
+        judgeCompatPictures(
             httpClient = client.http,
             store = null,
             posts = posts,
             rules = listOf(rule),
             threshold = 10,
-            batchTimeoutMillis = 200,
-            requestTimeoutMillis = 100
+            fetch = ImagePhashFetch(200, 100)
         ) { updates += it }
         // The list is released immediately with no hidden posts; the slow
         // original never blocks it.
-        assertEquals(listOf(emptySet<String>()), updates)
+        assertEquals(setOf(emptySet<String>()), updates.map { it.hidden }.toSet())
+        // Not looked at, and in the end not readable: never "may be shown".
+        assertEquals(setOf(com.valoser.futacha.shared.classic.PictureVerdict.NOT_DECIDED), updates.map { it["1"] }.toSet())
+        assertEquals(false, updates.first().ended)
+        assertEquals(true, updates.last().ended)
 
-        val noRules = mutableListOf<Set<String>>()
-        collectCompatImagePhashHiddenPostNos(client.http, null, posts, emptyList(), 10) { noRules += it }
-        assertEquals(listOf(emptySet<String>()), noRules)
+        val noRules = mutableListOf<com.valoser.futacha.shared.classic.PictureVerdicts>()
+        judgeCompatPictures(client.http, null, posts, emptyList(), 10) { noRules += it }
+        assertEquals(listOf(true), noRules.map { it.ended && it.withheld.isEmpty() })
         client.close()
+    }
+}
+
+/** The policy としあき's image requests really carry (read back from a built request), and what the loader tries by it. */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+class ToshiakiImageFallbackPolicyTest {
+    @Test fun aBrokenPictureIsNeverLookedForAsAVideo() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val policy = coil3.request.ImageRequest.Builder(context).data("https://img.2chan.net/b/src/1.jpg")
+            .toshiakiImageFallbackPolicy().build().futabaExtensionFallbackPolicy()
+        for (extension in FUTABA_COMPAT_IMAGE_EXTENSIONS.map { it as String? } + null) {
+            val tried = com.valoser.futacha.shared.ui.image.resolveFutabaExtensionFallbackCandidates(extension, policy)
+            assertTrue(tried.isNotEmpty(), "another picture is tried for $extension")
+            assertEquals(emptyList(), tried.filter { it in FUTABA_COMPAT_VIDEO_EXTENSIONS }, "videos tried for $extension")
+        }
+        // Without the policy a video is tried, so the check above can fail.
+        assertTrue(com.valoser.futacha.shared.ui.image.resolveFutabaExtensionFallbackCandidates("jpg").any { it in FUTABA_COMPAT_VIDEO_EXTENSIONS })
     }
 }

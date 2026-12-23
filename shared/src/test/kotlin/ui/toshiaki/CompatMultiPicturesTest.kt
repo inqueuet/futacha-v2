@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.testing.NeverCalled
 import com.valoser.futacha.shared.util.staged
 import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
 import com.valoser.futacha.shared.util.ImageData
@@ -9,8 +10,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 class CompatMultiPicturesTest {
+    @get:Rule val never = NeverCalled()
+
     private fun img(n: Int) = ImageData(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), n.toByte()), "p$n.jpg")
     /** The split is what these tests look at: the pictures go through as they are. */
     private val asIs: suspend (ImageData) -> Result<com.valoser.futacha.shared.util.SanitizedAttachment> =
@@ -28,7 +32,7 @@ class CompatMultiPicturesTest {
         val message = applyCompatPickedPictures(
             listOf(img(1), img(2), img(3)).staged(), current = null, attachmentAllowed = true, isAimoge = false, boardUrl = "",
             setAttachment = { attached = it; true }, upload = { uploaded += it.fileName; "fu${uploaded.size}.jpg" },
-            appendName = { body = appendCompatPostText(body, it) }, prepareExtra = asIs, prepareUpload = asIs
+            appendName = { body = appendCompatPostText(body, it); true }, prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
         )
         assertEquals("p1.jpg", attached?.fileName)
         assertEquals(listOf("p2.jpg", "p3.jpg"), uploaded)
@@ -48,12 +52,34 @@ class CompatMultiPicturesTest {
         assertEquals(2, over.dropped)
     }
 
+    /**
+     * The form started over while the pictures went up: the names of those that went up after it are not added to the
+     * new body, are told by name (the pictures are on あぷ小), and nothing more goes up.
+     */
+    @Test
+    fun namesTheFormNoLongerTakesAreToldAndNothingMoreGoesUp() = runTest {
+        var body = "本文"
+        var latest = true
+        val uploaded = mutableListOf<String>()
+        val message = applyCompatPickedPictures(
+            listOf(img(1), img(2), img(3), img(4)).staged(), current = com.valoser.futacha.shared.util.SanitizedAttachment.forTest(img(9)),
+            attachmentAllowed = true, isAimoge = false, boardUrl = "", setAttachment = { true },
+            upload = { uploaded += it.fileName; "fu${uploaded.size}.jpg".also { name -> if (name == "fu2.jpg") latest = false } },
+            appendName = { name -> latest.also { added -> if (added) body = appendCompatPostText(body, name) } },
+            prepareExtra = asIs, prepareUpload = asIs, isLatest = { latest }
+        )
+        assertEquals("本文\nfu1.jpg", body)
+        assertEquals(listOf("p1.jpg", "p2.jpg"), uploaded, "nothing more went up")
+        assertTrue(toshiakiUploadedButNotAddedMessage(listOf("fu2.jpg")) in message, message)
+        assertTrue("1枚をあぷ小" in message, message)
+    }
+
     @Test
     fun aFailedUploadKeepsTheOthers() = runTest {
         var body = ""
         val message = applyCompatPickedPictures(
             listOf(img(1), img(2), img(3)).staged(), null, true, false, "", { true }, upload = { if (it.fileName == "p2.jpg") error("x") else "fu.jpg" },
-            appendName = { body = appendCompatPostText(body, it) }, prepareExtra = asIs, prepareUpload = asIs
+            appendName = { body = appendCompatPostText(body, it); true }, prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
         )
         assertEquals("fu.jpg", body)
         assertTrue("1枚はあぷ小へ上げられません" in message, message)
@@ -71,7 +97,7 @@ class CompatMultiPicturesTest {
                     else -> error("送れませんでした")
                 }
             },
-            appendName = {}, prepareExtra = asIs, prepareUpload = asIs
+            appendName = { true }, prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
         )
         assertTrue("1枚は受け付けられた可能性があります。あぷ小の一覧を確認してください" in message, message)
         assertTrue("1枚はあぷ小へ上げられませんでした" in message, message)
@@ -84,24 +110,26 @@ class CompatMultiPicturesTest {
         val uploaded = mutableListOf<String>()
         val withRest = applyCompatPickedPictures(
             listOf(img(1), img(2)).staged(), null, true, false, "",
-            setAttachment = { false }, upload = { uploaded += it.fileName; "fu.jpg" }, appendName = {},
-            prepareExtra = asIs, prepareUpload = asIs
+            setAttachment = { false }, upload = { uploaded += it.fileName; "fu.jpg" }, appendName = { true },
+            prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
         )
         assertTrue("1枚目を添付しました" !in withRest, withRest)
-        assertTrue("1枚をあぷ小" in withRest, withRest)
-        assertEquals(listOf("p2.jpg"), uploaded)
+        // The form did not take the first one (refused, or asks about a compression): the rest stay in the phone. An
+        // upload made then stayed on あぷ小 with no post, its name in the body of a post without the picture.
+        assertTrue(uploaded.isEmpty(), "$uploaded")
+        assertTrue("2枚目からは使いません" in withRest, withRest)
 
         val alone = applyCompatPickedPictures(
             listOf(img(1)).staged(), null, true, false, "",
-            setAttachment = { false }, upload = { error("never") }, appendName = {},
-            prepareExtra = asIs, prepareUpload = asIs
+            setAttachment = { false }, upload = { never("never") }, appendName = { true },
+            prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
         )
         assertEquals("", alone, "the form tells its own refusal or question; no 「画像を使えませんでした」 either")
 
         val taken = applyCompatPickedPictures(
             listOf(img(1)).staged(), null, true, false, "",
-            setAttachment = { true }, upload = { error("never") }, appendName = {},
-            prepareExtra = asIs, prepareUpload = asIs
+            setAttachment = { true }, upload = { never("never") }, appendName = { true },
+            prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
         )
         assertEquals("1枚目を添付しました", taken)
     }
@@ -111,8 +139,8 @@ class CompatMultiPicturesTest {
         var attached: ImageData? = null
         val message = applyCompatPickedPictures(
             listOf(img(1), img(2), img(3), img(4)).staged(), null, true, isAimoge = true, boardUrl = AIMOGE,
-            setAttachment = { attached = it; true }, upload = { error("never") }, appendName = { error("never") },
-            prepareExtra = asIs, prepareUpload = asIs
+            setAttachment = { attached = it; true }, upload = { never("never") }, appendName = { never("never") },
+            prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
         )
         assertEquals("p1.jpg", attached?.fileName)
         assertEquals(listOf("p2.jpg", "p3.jpg"), AimogePendingExtras.of(AIMOGE).map { it.fileName })
@@ -127,22 +155,67 @@ class CompatMultiPicturesTest {
         val notice = "添付ファイルが読み込めません。1枚目を読めなかったので、2枚目を1枚目として使います"
         val taken = applyCompatPickedPictures(
             listOf(img(2)).staged(), null, true, false, "",
-            setAttachment = { true }, upload = { error("never") }, appendName = {},
-            prepareExtra = asIs, prepareUpload = asIs, notice = notice
+            setAttachment = { true }, upload = { never("never") }, appendName = { true },
+            prepareExtra = asIs, prepareUpload = asIs, notice = notice, isLatest = { true }
         )
         assertEquals("$notice。1枚目を添付しました", taken)
 
         val refused = applyCompatPickedPictures(
             listOf(img(2)).staged(), null, true, false, "",
-            setAttachment = { false }, upload = { error("never") }, appendName = {},
-            prepareExtra = asIs, prepareUpload = asIs, notice = notice
+            setAttachment = { false }, upload = { never("never") }, appendName = { true },
+            prepareExtra = asIs, prepareUpload = asIs, notice = notice, isLatest = { true }
         )
         assertEquals(notice, refused)
 
         val prepared = applyCompatPreparedPictures(
             emptyList(), null, true, false, "",
-            setAttachment = { true }, upload = null, appendName = {}, notice = notice
+            setAttachment = { true }, upload = null, appendName = { true }, notice = notice, isLatest = { true }
         )
         assertTrue(prepared.startsWith(notice), prepared)
+    }
+
+    /**
+     * A several-picture pick runs as the form's change asked for as the picker opened. A change asked for since (another
+     * pick, a paste, a removal, a reset) makes it stale at whatever point it has reached: before the first picture, after
+     * it, or between two uploads. From then on nothing more goes out and nothing more is held; what already went up is
+     * kept and told. Every point is tried.
+     */
+    @Test
+    fun aPickReplacedAtAnyPointSendsAndHoldsNothingMore() = runTest {
+        for (isAimoge in listOf(false, true)) for (replacedAt in 0..4) {
+            AimogePendingExtras.clearAll()
+            var steps = 0
+            var stale = false
+            fun step() { if (steps++ == replacedAt) stale = true }
+            val uploaded = mutableListOf<String>()
+            val board = if (isAimoge) AIMOGE else ""
+            val message = applyCompatPickedPictures(
+                listOf(img(1), img(2), img(3), img(4)).staged(), null, true, isAimoge, board,
+                setAttachment = { step(); !stale },
+                upload = { step(); uploaded += it.fileName; "fu${uploaded.size}.jpg" }, appendName = { true },
+                prepareExtra = asIs, prepareUpload = asIs, isLatest = { step(); !stale }
+            )
+            val case = "aimoge=$isAimoge replacedAt=$replacedAt: $message"
+            if (stale) {
+                if (isAimoge) assertTrue(AimogePendingExtras.of(AIMOGE).isEmpty(), case)
+                assertTrue(uploaded.size < 3, case)
+            } else {
+                assertEquals(if (isAimoge) 0 else 3, uploaded.size, case)
+            }
+        }
+    }
+
+    @Test
+    fun aPickReplacedWhileItsFirstPictureWasTakenUploadsNothing() = runTest {
+        var latest = true
+        val uploaded = mutableListOf<String>()
+        val message = applyCompatPickedPictures(
+            listOf(img(1), img(2), img(3)).staged(), null, true, false, "",
+            // The person chose another picture while this one was being made ready: the form drops it.
+            setAttachment = { latest = false; false },
+            upload = { uploaded += it.fileName; "fu.jpg" }, appendName = { true },
+            prepareExtra = asIs, prepareUpload = asIs, isLatest = { latest }
+        )
+        assertTrue(uploaded.isEmpty(), "$uploaded / $message")
     }
 }

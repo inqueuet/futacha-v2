@@ -99,7 +99,7 @@ class ChosenDocumentRecordsTest {
             }
         }
         val write = async(Dispatchers.IO) {
-            runCatching { replaceChosenDocument(document, "content://doc", "file.txt", keep, source = { source }, addedGrant = 3) }
+            runCatching { replaceChosenDocument(document, { document }, "content://doc", "file.txt", keep, source = { source }, addedGrant = 3) }
         }
         // The write's earlier copy is there and its new copy is being made: the sweep lists now.
         val deadline = System.currentTimeMillis() + 10_000
@@ -130,7 +130,7 @@ class ChosenDocumentRecordsTest {
             val name = if (wide) "あ".repeat(room / 3) + "x".repeat(room % 3) else "x".repeat(room)
             assertEquals(total, "${FileChosenDocumentKeep.RECORD_HEADER}\n3\n$key\n$name".encodeToByteArray().size)
             val document = Document("earlier".encodeToByteArray())
-            val result = runCatching { replaceChosenDocument(document, key, name, keep, source = { ByteArrayInputStream("new".encodeToByteArray()) }, addedGrant = 3) }
+            val result = runCatching { replaceChosenDocument(document, { document }, key, name, keep, source = { ByteArrayInputStream("new".encodeToByteArray()) }, addedGrant = 3) }
             if (total <= FileChosenDocumentKeep.MAX_RECORD_BYTES) {
                 assertTrue(result.isSuccess, "$total bytes, wide=$wide: $result")
                 assertContentEquals("new".encodeToByteArray(), document.bytes)
@@ -173,7 +173,7 @@ class ChosenDocumentRecordsTest {
         assertEquals(listOf("b"), records.unreadable.filter { it.why == UnreadableWhy.NotReadNow }.map { it.id })
         assertTrue(grantStillNeeded(real, "content://doc/c"), "a record that cannot be read may name it")
         val document = Document("earlier".encodeToByteArray())
-        assertTrue(runCatching { replaceChosenDocument(document, "content://doc/c", "c.txt", keep, source = { ByteArrayInputStream(byteArrayOf(1)) }, addedGrant = 3) }.isFailure)
+        assertTrue(runCatching { replaceChosenDocument(document, { document }, "content://doc/c", "c.txt", keep, source = { ByteArrayInputStream(byteArrayOf(1)) }, addedGrant = 3) }.isFailure)
         assertContentEquals("earlier".encodeToByteArray(), document.bytes)
         // The others are settled at a start all the same.
         val settled = mutableListOf<ChosenDocumentRecord>()
@@ -216,7 +216,7 @@ class ChosenDocumentRecordsTest {
             rescued.clear()
             val document = Document("earlier".encodeToByteArray())
             val result = runCatching {
-                replaceChosenDocument(document, "content://doc", "f.txt", keep, source = { ByteArrayInputStream("new".encodeToByteArray()) },
+                replaceChosenDocument(document, { document }, "content://doc", "f.txt", keep, source = { ByteArrayInputStream("new".encodeToByteArray()) },
                     addedGrant = 3, step = { if (it == ChosenDocumentStep.RECORDED) document.bytes = edit.encodeToByteArray() })
             }
             assertTrue(result.exceptionOrNull() is ChosenDocumentChangedException, "edit '$edit': $result")
@@ -224,5 +224,22 @@ class ChosenDocumentRecordsTest {
             assertEquals(listOf("earlier"), rescued.map { it.decodeToString() }, "edit '$edit'")
             assertTrue(directory.listFiles().orEmpty().isEmpty(), "edit '$edit': left aside")
         }
+    }
+
+    /** A damaged record whose copy cannot be opened now keeps its copy, and the next start rescues it. */
+    @Test fun aCopyThatCannotBeOpenedNowIsNotTakenForNoEarlierContent() {
+        directory.mkdirs()
+        java.io.File(directory, "bad.record").writeText("${FileChosenDocumentKeep.RECORD_HEADER_PREFIX}")
+        java.io.File(directory, "bad.$EARLIER.keep").writeText("the person's file")
+        var opens = 0
+        val failsOnce = object : ChosenDocumentKeep by keep {
+            override fun openKept(id: String, part: String): InputStream =
+                if (opens++ == 0) throw IOException("no file could be opened now") else keep.openKept(id, part)
+        }
+        recoverChosenDocuments(failsOnce, reopen = { null })
+        assertTrue(java.io.File(directory, "bad.$EARLIER.keep").exists(), "the only copy was dropped after one failed open")
+        recoverChosenDocuments(failsOnce, reopen = { null })
+        assertEquals(listOf("the person's file"), rescued.map { it.decodeToString() })
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
     }
 }

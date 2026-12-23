@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -75,19 +75,21 @@ class ToshiakiTabHistoryLinkInstrumentedTest {
 
     @Test fun byDefaultClosingATabKeepsItsHistory() {
         show(); closeTabFromDrawer()
-        Thread.sleep(1_000); rule.waitForIdle()
+        rule.letTimePass(1_000)
         assertTrue(hasHistory())
     }
 
     @Test fun withTheSwitchClosingATabDeletesItsHistory() {
         runBlocking { store.savePreference(TOSHIAKI_TAB_CLOSE_DELETES_HISTORY_STORAGE_KEY, "ON") }
         show(); closeTabFromDrawer()
-        rule.waitUntil(5_000) { !hasHistory() }
+        // The history goes only when the close can no longer be undone (the notice stays 7 seconds).
+        assertTrue("While the undo is offered the history stays", hasHistory())
+        rule.waitUntil(20_000) { !hasHistory() }
     }
 
     @Test fun byDefaultDeletingHistoryKeepsTheTab() {
         show(); deleteHistoryFromDrawer()
-        Thread.sleep(1_000); rule.waitForIdle()
+        rule.letTimePass(1_000)
         assertTrue(hasTab())
     }
 

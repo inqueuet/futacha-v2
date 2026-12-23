@@ -25,13 +25,13 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
 import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
-import com.valoser.futacha.shared.util.isCompatWifiConnected
 import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.ui.image.FutabaExtensionFallbackPolicy
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailPlan
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.LocalHighQualityThumbnailMode
+import com.valoser.futacha.shared.ui.image.OriginalNetwork
 import com.valoser.futacha.shared.ui.image.PromptAiBadge
 import com.valoser.futacha.shared.ui.image.boundedOriginalDecoding
 import com.valoser.futacha.shared.ui.image.buildHighQualityThumbnailRequest
@@ -48,8 +48,7 @@ internal fun ftutterMediaThumbnailPlan(
     mode: HighQualityThumbnailMode,
     box: IntSize,
     decodedThumbnailWidth: Int?,
-    decodedThumbnailHeight: Int?,
-    unmetered: Boolean
+    decodedThumbnailHeight: Int?
 ): HighQualityThumbnailPlan? = planHighQualityThumbnail(
     mode = mode,
     originalUrl = resolveCompatViewerMediaUrl(post)?.let(::ftutterNetworkUrl),
@@ -59,7 +58,6 @@ internal fun ftutterMediaThumbnailPlan(
     boxWidthPx = box.width,
     boxHeightPx = box.height,
     originalSizeBytes = post.imageFileSizeBytes,
-    isUnmeteredConnection = unmetered,
     crop = true
 )
 
@@ -70,7 +68,6 @@ internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, modifie
     // Reuse the app's loader, original store and low-memory concurrency/cache policy.
     val imageLoader = LocalFutachaImageLoader.current
     val mode = LocalHighQualityThumbnailMode.current
-    val unmetered = mode == HighQualityThumbnailMode.UNMETERED && isCompatWifiConnected(context)
     val original = resolveCompatViewerMediaUrl(post)?.let(::ftutterNetworkUrl)
     val thumbnail = post.thumbnailUrl?.takeIf(String::isNotBlank)?.takeUnless(::isCompatVideoMediaUrl)?.let(::ftutterNetworkUrl)
     val source = thumbnail ?: original?.takeUnless(::isCompatVideoMediaUrl)
@@ -78,12 +75,12 @@ internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, modifie
     val request = remember(context, source, original, box) {
         if (source != null && source == original) {
             // An absent thumbnail must not become an unrestricted original download.
-            buildHighQualityThumbnailRequest(context, HighQualityThumbnailPlan(source, allowNetwork = false,
-                widthPx = box.width.coerceAtLeast(1), heightPx = box.height.coerceAtLeast(1), allowAnimation = false))
+            buildHighQualityThumbnailRequest(context, HighQualityThumbnailPlan(source, OriginalNetwork.NEVER,
+                widthPx = box.width.coerceAtLeast(1), heightPx = box.height.coerceAtLeast(1), allowAnimation = false), useNetwork = false)
         } else {
             ImageRequest.Builder(context)
                 .data(source)
-                .size(box.width.coerceAtLeast(1), box.height.coerceAtLeast(1))
+                .size(box.width.coerceAtLeast(1), box.height.coerceAtLeast(1)).scale(coil3.size.Scale.FILL)
                 .precision(Precision.INEXACT)
                 .futabaExtensionFallbackPolicy(FutabaExtensionFallbackPolicy(maxAttempts = 0, allowVideoFallback = false, maxVideoAttempts = 0))
                 .skipArchiveImageFallback()
@@ -98,8 +95,8 @@ internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, modifie
             val state by painter.state.collectAsStateWithLifecycle()
             val decodedWidth = painter.intrinsicSize.width.takeIf { it.isFinite() }?.toInt()
             val decodedHeight = painter.intrinsicSize.height.takeIf { it.isFinite() }?.toInt()
-            val plan = remember(post, mode, box, decodedWidth, decodedHeight, unmetered) {
-                ftutterMediaThumbnailPlan(post, mode, box, decodedWidth, decodedHeight, unmetered)
+            val plan = remember(post, mode, box, decodedWidth, decodedHeight) {
+                ftutterMediaThumbnailPlan(post, mode, box, decodedWidth, decodedHeight)
             }
             val upgraded = rememberHighQualityThumbnailOverride(plan,
                 thumbnailReady = state is AsyncImagePainter.State.Success, imageLoader = imageLoader)

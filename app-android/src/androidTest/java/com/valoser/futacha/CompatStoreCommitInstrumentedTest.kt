@@ -1,6 +1,6 @@
-@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 package com.valoser.futacha
 
+import kotlinx.coroutines.withTimeout
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import androidx.test.core.app.ApplicationProvider
@@ -34,9 +34,12 @@ class CompatStoreCommitInstrumentedTest {
     private val board = ClassicBoard(boardKey, "may", boardUrl, boardUrl, 0)
     private val fileSystem = createFileSystem(context)
     private lateinit var store: AndroidCompatibilityStore
+    /** The store's clock: it moves only when a test moves it, so no expiry runs beside a check. */
+    @Volatile private var now = 1_000_000L
 
     @Before fun prepare() = runBlocking {
-        store = AndroidCompatibilityStore(context, attachmentFileSystem = fileSystem, databaseName = databaseName)
+        store = AndroidCompatibilityStore(context, attachmentFileSystem = fileSystem, databaseName = databaseName,
+            currentTimeMillis = { now })
         store.initialize()
     }
 
@@ -74,17 +77,27 @@ class CompatStoreCommitInstrumentedTest {
         assertTrue("The deletion committed", store.boards.first().none { it.key == boardKey })
         assertTrue("Its draft's attachment is gone with it", fileSystem.readBytes(locator).isFailure)
     }
-    @Test fun closingModeTabCleansReplyAttachmentAfterCommit() = runBlocking {
+
+    /**
+     * A closed tab's draft and its picture stay in the closed record for the undo, and go with the record once it is over.
+     * The test closed at a time long past by the store's own clock, so the expiry ran beside its check: it could fail on
+     * right code, and it would have passed had the close thrown the picture away at once.
+     */
+    @Test fun aClosedTabsReplyAttachmentStaysForTheUndoAndGoesWithItsExpiredRecord() = runBlocking {
         val url = "${boardUrl}res/123.htm"
         val tabKey = com.valoser.futacha.shared.site.compatTabKey(url)
         store.upsertBoard(board)
         store.openTab(com.valoser.futacha.shared.classic.ClassicTab(tabKey, url, url, boardKey, "may", "123", "題", insertedAtEpochMillis=1, contentUpdatedAtEpochMillis=1))
         val locator = persistCompatPostAttachment(fileSystem, tabKey, ImageData(byteArrayOf(1,2,3), "reply.png")).getOrThrow()
         store.saveDraft(com.valoser.futacha.shared.classic.ClassicReplyDraft(tabKey, attachmentUri=locator, updatedAtEpochMillis=1))
-        store.closeTabs(setOf(tabKey), 100, closedBy = "futaber")
+        val batch = checkNotNull(store.closeTabs(setOf(tabKey), now, closedBy = "futaber"))
         assertTrue(store.tabs.first().isEmpty())
         assertTrue(store.loadDraft(tabKey) == null)
-        assertTrue("Closed reply attachment is cleaned", fileSystem.readBytes(locator).isFailure)
+        assertTrue("The picture is there for the undo", fileSystem.readBytes(locator).isSuccess)
+
+        now = batch.expiresAtEpochMillis
+        withTimeout(30_000) { checkNotNull(store.closedBatchExpiryJobForTest) { "nothing waits for the record to end" }.join() }
+        assertTrue("The expired record took its picture", fileSystem.readBytes(locator).isFailure)
     }
 
     @Test fun failedModeTabDeletionKeepsReplyAttachmentAndTab() = runBlocking {

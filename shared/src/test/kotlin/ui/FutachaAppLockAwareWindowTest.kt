@@ -49,7 +49,7 @@ class FutachaAppLockAwareWindowTest {
             override fun onClear() {}
         }, recomposer)
         try {
-            composition.setContent(content)
+            composition.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork(content) }
             block(clock)
         } finally {
             composition.dispose()

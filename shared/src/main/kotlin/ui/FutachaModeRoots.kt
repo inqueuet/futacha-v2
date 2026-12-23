@@ -1,11 +1,11 @@
 package com.valoser.futacha.shared.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.ui.toshiaki.toshiakiManualSaveLocation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,9 +103,9 @@ internal fun FutaberFtutterModeRoot(
     // was released, ...) must not be lost in this mode. The host owns the
     // theme and system bars, so a plain Material theme is used only while a
     // notice is showing.
-    val futaberRecoveryNotice by SettingsRecoveryNotices.notice.collectAsState()
+    val futaberRecoveryNotice by SettingsRecoveryNotices.notice.collectAsStateWithLifecycle()
     // These modes edit the same NG / watch word lists, so an unreadable one is offered 「初期化する」 here too (L87).
-    val futaberUnreadableWordLists by stateStore.unreadableWordLists.collectAsState(emptySet())
+    val futaberUnreadableWordLists by stateStore.unreadableWordLists.collectAsStateWithLifecycle(emptySet())
     if (futaberRecoveryNotice != null || futaberUnreadableWordLists.isNotEmpty()) {
         val dark = androidx.compose.foundation.isSystemInDarkTheme()
         androidx.compose.material3.MaterialTheme(
@@ -258,7 +258,7 @@ internal fun ToshiakiModeRoot(
             compatibilityStore.isLoaded.first { it }
             compatibilityStore.preferences.collect { emit(it) }
         }
-    }.collectAsState<Map<String, String>, Map<String, String>?>(null)
+    }.collectAsStateWithLifecycle<Map<String, String>?>(null)
     val compatibilityPreferences = loadedCompatibilityPreferences ?: return
     val compatibilitySaveLocation = compatibilityPreferences.toshiakiManualSaveLocation()
     val compatibilitySavedThreadRepository = remember(fileSystem, compatibilitySaveLocation) {
@@ -344,7 +344,7 @@ internal fun ToshiakiModeRoot(
     // Received only while unlocked; each keeps its arrival time so one that
     // waited behind a relock is dropped like in the modern branch (C-1).
     // The queue is the Activity's ViewModel's (11-4 (a)).
-    val compatBridgeQueue by appViewModel.compatBridgeQueue.collectAsState()
+    val compatBridgeQueue by appViewModel.compatBridgeQueue.collectAsStateWithLifecycle()
     if (consumeAiCommandBridge) {
         LaunchedEffect(appViewModel) { appViewModel.startCompatBridge() }
     }
@@ -363,15 +363,13 @@ internal fun ToshiakiModeRoot(
             appViewModel.consumeCompatBridge(head)
         }
     }
-    val compatPlatformAiCommand = platformAiCommand ?: compatBridgeHead
-        ?.takeIf {
-            resolveAiCommandHoldDecision(
-                ageMillis = it.ageMillis(),
-                maxAgeMillis = it.maxAgeMillis,
-                wasHeldByLock = appLock.wasHeldByLock(it.enqueuedAt)
-            ) == AiCommandHoldDecision.Run
-        }
-        ?.command
+    val compatPlatformAiCommand = platformAiCommand ?: rememberAiHeadToRun(compatBridgeHead) {
+        resolveAiCommandHoldDecision(
+            ageMillis = it.ageMillis(),
+            maxAgeMillis = it.maxAgeMillis,
+            wasHeldByLock = appLock.wasHeldByLock(it.enqueuedAt)
+        )
+    }?.command
     CompositionLocalProvider(
         LocalFutachaImageLoader provides compatibilityImageLoader,
         com.valoser.futacha.shared.ui.image.LocalHighQualityThumbnailMode provides highQualityThumbnailMode,

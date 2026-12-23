@@ -35,7 +35,7 @@ room = "2.8.5"
 kotlinxSerializationJson = "1.13.0"
 kotlinxCoroutines = "1.11.0"
 kotlinxDatetime = "0.8.0"
-media3 = "1.11.1"
+media3 = "1.11.2"
 firebase = "35.3.0"
 # Phase 14 stage 6: ML Kit GenAI prompt and genai-common on their stable 1.0.0; summarization has no stable
 # release yet and stays on beta.

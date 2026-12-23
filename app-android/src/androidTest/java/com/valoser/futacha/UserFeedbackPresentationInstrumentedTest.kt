@@ -1,5 +1,3 @@
-@file:Suppress("INVISIBLE_REFERENCE", "INVISIBLE_MEMBER")
-
 package com.valoser.futacha
 
 import com.valoser.futacha.shared.network.http.testing.FakeHttp

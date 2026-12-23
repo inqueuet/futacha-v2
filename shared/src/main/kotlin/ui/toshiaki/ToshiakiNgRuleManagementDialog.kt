@@ -63,11 +63,13 @@ import com.valoser.futacha.shared.util.StateRef
 
 @Composable
 fun ToshiakiNgRuleManagementDialog(
+    /** What the host has to say (a refused or failed change), drawn in this window; null while there is nothing. */
+    notice: String?,
     title: String,
     rules: List<ClassicNgRule>,
     imageReferenceBoardName: String? = null,
     phashThreshold: Int? = null,
-    onPhashThresholdChange: ((Int) -> Unit)? = null,
+    onPhashThresholdChange: ((Int, saved: () -> Unit) -> Unit)? = null,
     onDelete: (ClassicNgRule) -> Unit,
     onDeleteAll: (List<ClassicNgRule>) -> Unit,
     addScopeLabel: String? = null,
@@ -186,6 +188,7 @@ fun ToshiakiNgRuleManagementDialog(
     val searchColors = toshiakiSearchBarColors(LocalCompatibilityPalette.current)
     val barContent = if (searchOpen) searchColors.content else Color.White
     ToshiakiNgRuleListWindow(
+        notice = notice,
         addOpenRef = StateRef({ addOpen }, { addOpen = it }),
         addValidationMessageRef = StateRef({ addValidationMessage }, { addValidationMessage = it }),
         barContent = barContent,

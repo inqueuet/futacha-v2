@@ -54,6 +54,13 @@ class AndroidApiPlacesArchitectureTest {
             Regex("""\bWebView\b"""),
         ),
         Place(
+            "window insets listener",
+            Regex("""\bsetOnApplyWindowInsetsListener\b"""),
+            setOf("FutachaWebViews.kt"),
+            "a view is kept clear of the system bars by the frame of FutachaWebViews.insideSystemBars: a WebView of Android 8 ignores its own padding",
+            null,
+        ),
+        Place(
             "FutachaWebViews.hold",
             Regex("""\bhold\s*\(\s*\)"""),
             setOf("FutachaWebViews.kt"),
@@ -88,12 +95,24 @@ class AndroidApiPlacesArchitectureTest {
         ),
         Place(
             "package queries",
-            Regex("""\b(getPackageInfo|getInstallSourceInfo|getInstallerPackageName)\s*\("""),
-            setOf("VersionChecker.kt", "FileManagerPickerDialog.kt", "OnDeviceAiService.kt", "WatchDataLayerAvailability.kt"),
+            Regex(
+                """\b(getPackageInfo|getInstallSourceInfo|getInstallerPackageName|queryIntentActivities|queryIntentServices|""" +
+                    """resolveActivity|resolveService|getApplicationInfo|getLaunchIntentForPackage|getInstalledPackages|""" +
+                    """getInstalledApplications|loadLabel|loadIcon|getApplicationLabel|getApplicationIcon|getActivityInfo|""" +
+                    """getServiceInfo|getComponentEnabledSetting|getPackagesForUid)\s*\("""
+            ),
+            setOf(
+                "VersionChecker.kt", "FileManagerPickerDialog.kt", "FileManagerPicker.kt", "OnDeviceAiService.kt",
+                "WatchDataLayerAvailability.kt", "ImagePickerButton.kt", "ToshiakiExternalWatcher.kt", "AimogeAuth.kt",
+                "LauncherAliases.kt",
+            ),
             "the system is asked about packages (a binder call) only off the main thread: the update check on the IO " +
-                "threads, the file manager's icon on Default, the AI worker service and the watch sync on their IO scopes; " +
-                "this app's own version is BuildConfig.VERSION_NAME (the start and the screens asked PackageManager on the " +
-                "main thread)",
+                "threads, the file managers and their icons on Default, the AI worker service and the watch sync on their IO " +
+                "scopes, the picker's apps and its remembered app, the patrol app's presence and the browsers for the " +
+                "あいもげ approval on the IO threads, the launcher entries on the icon thread, the mode switch's IO work and the " +
+                "benchmark receiver's thread; this app's own version is BuildConfig.VERSION_NAME and it opens itself with " +
+                "appOpenIntent (the start, the screens, the read-aloud notification and the picker's 「毎回選ぶ」 asked " +
+                "PackageManager on the main thread)",
             null,
         ),
         Place(
@@ -200,6 +219,11 @@ class AndroidApiPlacesArchitectureTest {
             }
         """.trimIndent()
         assertEquals(setOf("FutachaApplication.kt: package queries"), findings("FutachaApplication.kt", earlierStart).toSet())
+        val earlierNotification = """
+            val launch = packageManager.getLaunchIntentForPackage(packageName)?.let { PendingIntent.getActivity(this, 0, it, 0) }
+            val candidates = context.packageManager.queryIntentActivities(getContentIntent, 0)
+        """.trimIndent()
+        assertEquals(setOf("AndroidSpeechPlaybackService.kt: package queries"), findings("AndroidSpeechPlaybackService.kt", earlierNotification).toSet())
         val earlierWatch = """
             import android.util.Log
             fun f() = runCatching { decode() }.onFailure { Log.w(TAG, "Failed to decode watch alert", it) }
@@ -222,6 +246,10 @@ class AndroidApiPlacesArchitectureTest {
             }
         """.trimIndent()
         assertEquals(setOf("AndroidPostingBrowser.kt: WebView.destroy"), findings("AndroidPostingBrowser.kt", earlierDestroy).toSet())
+        val earlierInsets = """
+            ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets -> view.setPadding(0, 1, 0, 0); insets }
+        """.trimIndent()
+        assertEquals(setOf("SavedHtmlViewerActivity.kt: window insets listener"), findings("SavedHtmlViewerActivity.kt", earlierInsets).toSet())
         val earlierHold = """
             val running = FutachaWebViews.hold()
             val view = FutachaWebViews.create(context)

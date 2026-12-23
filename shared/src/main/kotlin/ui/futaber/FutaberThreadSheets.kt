@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -130,13 +131,15 @@ private fun FutaberDirectImageSearchHost(
     val colors = LocalFutaberColors.current
     var result by remember(search) { mutableStateOf<ToshiakiImageSearchResult?>(null) }
     // Leaving (Back, or the thread closing) cancels the search with this effect.
+    val latestOnDone by rememberUpdatedState(onDone)
+    val latestOnNotice by rememberUpdatedState(onNotice)
     LaunchedEffect(search) {
         futaberRunDirectImageSearch(mediaServices?.httpClient, search, preferences)
             .onSuccess { result = it }
             .onFailure { failure ->
                 if (failure is CancellationException) throw failure
-                onNotice(failure.message ?: "画像検索に失敗しました")
-                onDone()
+                latestOnNotice(failure.message ?: "画像検索に失敗しました")
+                latestOnDone()
             }
     }
     val shown = result

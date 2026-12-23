@@ -44,7 +44,7 @@ class Ascii2dRegisterDialogTest {
         var registered = 0
         val failures = mutableListOf<String>()
         var open = true
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             if (open) ToshiakiAscii2dRegisterDialog(
                 store = store,
                 initialEndpoint = "",
@@ -54,7 +54,7 @@ class Ascii2dRegisterDialogTest {
                 onInvalid = {},
                 save = { _, _ -> saves.incrementAndGet(); val answer = answers.removeFirst(); current += answer; answer.await() },
             )
-        }
+        }}
         compose.onNodeWithTag("compat-ascii2d-address").performTextReplacement("https://ascii2d.net/search/uri")
         compose.onNodeWithText("登録する").performClick()
         compose.waitUntil(5_000) { saves.get() == 1 }

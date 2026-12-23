@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.state
 
+import com.valoser.futacha.shared.util.mapSuspendCatching
+import com.valoser.futacha.shared.util.cleanUpBestEffort
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.repository.HistoryArchiveExportRequest
 import com.valoser.futacha.shared.repository.HistoryArchiveExportResult
@@ -85,7 +87,7 @@ suspend fun importAppHistoryArchive(
                 selectedSnapshotIds = selectedSnapshotIds
             ),
             onEntryRestored = { restoredEntries += it }
-        ).mapCatching { archiveImport ->
+        ).mapSuspendCatching { archiveImport ->
             // Merged against the latest history in one mutation, so reading
             // positions and entries changed during the import are kept.
             val merge = withContext(NonCancellable) {
@@ -106,7 +108,8 @@ suspend fun importAppHistoryArchive(
                     val _ = com.valoser.futacha.shared.util.resultCatching { Result.success(stateStore.mergeImportedHistory(restoredEntries, ticket)) }
                 }
             } finally {
-                stateStore.endHistoryImport(ticket)
+                // Left behind, the ticket only keeps deletions longer, the safe side.
+                cleanUpBestEffort("the history import's ticket") { stateStore.endHistoryImport(ticket) }
             }
         }
     }

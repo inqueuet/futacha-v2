@@ -296,7 +296,7 @@ class HistoryArchiveImportSupportTest {
         val importedEntries = importHistoryArchive(fileSystem, imported, HistoryArchiveImportRequest(first.archiveDirectory))
             .getOrThrow().importedHistoryEntries
         // Only the imported copy is left (the original auto-save was cleared earlier).
-        val sources = com.valoser.futacha.shared.ui.futachaHistoryArchiveSources(null, null, imported)
+        val sources = com.valoser.futacha.shared.ui.HistoryArchiveSources.of(null, null, imported).repositories
         assertEquals(listOf(imported), sources)
         val second = exportHistoryArchive(
             fileSystem = fileSystem,

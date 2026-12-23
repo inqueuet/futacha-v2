@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.valoser.futacha.shared.state.orSettingNotSaved
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,7 +36,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -137,7 +138,7 @@ internal fun ToshiakiAppFrame(
     httpClient: FutachaHttp?,
     isAppUnlocked: Boolean,
     latestThreadScrollAnchors: MutableMap<String, ScrollAnchor>,
-    launchStoreSafelyFn: (String, String?, suspend () -> Unit) -> Job,
+    storeWork: ToshiakiStoreWork,
     mediaReturnState: ToshiakiMediaReturnState,
     mixOverlayIdRef: StateRef<String?>,
     mixStateHolder: SaveableStateHolder,
@@ -145,18 +146,17 @@ internal fun ToshiakiAppFrame(
     onArchiveReportEnabledChanged: (Boolean) -> Unit,
     onArchiveReportEnqueued: (Int) -> Unit,
     onThreadDeepLinkConsumed: (String) -> Unit,
-    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, (() -> Unit)?) -> Unit,
+    openCanonicalThreadFn: (CanonicalThreadUrl, ClassicBoard, ClassicThreadOrigin, String?, Boolean, ((ToshiakiOpenEnd) -> Unit)?) -> Unit,
     openMhtThreadFn: (com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtOpened) -> Unit,
     openPreferredDrawerFn: () -> Unit,
     openSavedThreadFn: (SavedThread) -> Unit,
     pageSaves: ToshiakiPageSaves,
     pendingPostRefreshTabs: MutableSet<String>,
-    persistStoreSafely: suspend (String, suspend () -> Unit) -> Unit,
     preferencesRef: StateRef<Map<String, String>>,
     renderCompatibilityDrawerFn: @Composable (ClassicDrawerPage?) -> Unit,
     repository: BoardRepository?,
     restoreOptimisticTab: (String, List<ClassicTab>) -> Unit,
-    runPlatformAiCommandFn: (FutachaAiCommand, Boolean) -> Unit,
+    runPlatformAiCommandFn: (FutachaAiCommand, com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest?) -> Unit,
     saveNotices: ToshiakiSaveNotices,
     savedThreadRepository: SavedThreadRepository?,
     scope: CoroutineScope,
@@ -200,13 +200,12 @@ internal fun ToshiakiAppFrame(
     var watcherManagerOpen by appDialogs.watcherManagerOpenState
     fun checkAllTabs(activeRepository: BoardRepository) = checkAllTabsFn(activeRepository)
     fun dispatch(requested: ClassicEvent, keepMixReturn: Boolean = false) = dispatchFn(requested, keepMixReturn)
-    fun launchStoreSafely(operation: String, userMessage: String? = null, block: suspend () -> Unit): Job = launchStoreSafelyFn(operation, userMessage, block)
-    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onOpened: (() -> Unit)? = null) = openCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onOpened)
+    fun openCanonicalThread(parsed: CanonicalThreadUrl, board: ClassicBoard, origin: ClassicThreadOrigin = ClassicThreadOrigin.DEEP_LINK, title: String? = null, keepMixReturn: Boolean = false, onEnded: ((ToshiakiOpenEnd) -> Unit)? = null) = openCanonicalThreadFn(parsed, board, origin, title, keepMixReturn, onEnded)
     fun openMhtThread(opened: com.valoser.futacha.shared.ui.futaber.mht.FutaberMhtOpened) = openMhtThreadFn(opened)
     fun openPreferredDrawer() = openPreferredDrawerFn()
     fun openSavedThread(saved: SavedThread) = openSavedThreadFn(saved)
     @Composable fun renderCompatibilityDrawer(pageOverride: ClassicDrawerPage? = null) = renderCompatibilityDrawerFn(pageOverride)
-    fun runPlatformAiCommand(command: FutachaAiCommand, confirmed: Boolean = false) = runPlatformAiCommandFn(command, confirmed)
+    fun runPlatformAiCommand(command: FutachaAiCommand, confirmedBy: com.valoser.futacha.shared.ai.FutachaAiConfirmationRequest? = null) = runPlatformAiCommandFn(command, confirmedBy)
     fun settleDrawerPreview(targetPx: Float, openAfter: Boolean = false) = settleDrawerPreviewFn(targetPx, openAfter)
     ToshiakiProfileTheme(
         theme = preferences.classicPreferenceValue("design", "designTheme", "カラーテーマ"),
@@ -220,7 +219,7 @@ internal fun ToshiakiAppFrame(
     ) {
     com.valoser.futacha.shared.ui.SettingsRecoveryNoticeDialog()
     // The shared NG / watch word lists of AppState: one that cannot be read is offered 「初期化する」 (L87).
-    if (com.valoser.futacha.shared.state.SettingsRecoveryNotices.notice.collectAsState().value == null) {
+    if (com.valoser.futacha.shared.state.SettingsRecoveryNotices.notice.collectAsStateWithLifecycle().value == null) {
         com.valoser.futacha.shared.ui.UnreadableWordListsDialog(stateStore)
     }
     if (!boardsLoaded) {
@@ -275,10 +274,14 @@ internal fun ToshiakiAppFrame(
             val durable = buildCompatMixTab(entry, board, previousTabs.firstOrNull { it.key == compatTabKey(parsed.canonicalUrl) }, now,
                 histories.firstOrNull { it.canonicalUrl == parsed.canonicalUrl }) ?: return
             state = state.copy(tabs = previousTabs.prependCompatTab(durable))
+            // The tab is stored whatever comes next; it opens only while no later move was made (ScreenMoves).
+            val move = appNavigation.moves.ask()
             scope.launch {
                 try {
-                    val opened = persistCompatMixTab(store, entry, board, now) ?: return@launch
-                    dispatch(ClassicEvent.OpenThread(opened.key, ClassicThreadOrigin.MAIN), keepMixReturn = true)
+                    val opened = storeWork.scope.async { persistCompatMixTab(store, entry, board, now) { appNavigation.moves.isLatest(move) } }.await() ?: return@launch
+                    appNavigation.moves.showIfLatest(move) {
+                        dispatch(ClassicEvent.OpenThread(opened.key, ClassicThreadOrigin.MAIN), keepMixReturn = true)
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Throwable) {
@@ -331,10 +334,10 @@ internal fun ToshiakiAppFrame(
                 },
                 onUpdateBoards = { boardUpdateDialogOpen = true },
                 onBoardSelected = { board -> dispatch(ClassicEvent.OpenCatalog(board.key)) },
-                onBoardUpsert = { board -> launchStoreSafely("board save") { store.upsertBoard(board) } },
-                onBoardDelete = { board -> launchStoreSafely("board deletion") { store.deleteBoard(board.key) } },
+                onBoardsUpsert = { boards, afterStored -> storeWork.launchTold("board save") { boards.forEach { store.upsertBoard(it) }; afterStored() } },
+                onBoardsDelete = { boards, afterStored -> storeWork.launchTold("board deletion") { boards.forEach { store.deleteBoard(it.key) }; afterStored() } },
                 onBoardsReordered = { ordered ->
-                    launchStoreSafely("board reorder") { store.reorderBoards(ordered.map { it.key }) }
+                    storeWork.launchTold("board reorder") { store.reorderBoards(ordered.map { it.key }) }
                 }
             )
             is ClassicHost.Catalog -> {
@@ -387,14 +390,13 @@ internal fun ToshiakiAppFrame(
                     httpClient = httpClient,
                     isAppUnlocked = isAppUnlocked,
                     latestThreadScrollAnchors = latestThreadScrollAnchors,
-                    launchStoreSafelyFn = { operation, userMessage, block -> launchStoreSafely(operation, userMessage, block) },
+                    storeWork = storeWork,
                     ngRulesRef = StateRef({ ngRules }, { ngRules = it }),
                     onArchiveReportEnqueued = onArchiveReportEnqueued,
-                    openCanonicalThreadFn = { parsed, board, origin, title, keepMixReturn, onOpened -> openCanonicalThread(parsed, board, origin, title, keepMixReturn, onOpened) },
+                    openCanonicalThreadFn = { parsed, board, origin, title, keepMixReturn, onEnded -> openCanonicalThread(parsed, board, origin, title, keepMixReturn, onEnded) },
                     openPreferredDrawerFn = { openPreferredDrawer() },
                     pageSaves = pageSaves,
                     pendingPostRefreshTabs = pendingPostRefreshTabs,
-                    persistStoreSafely = persistStoreSafely,
                     preferencesRef = StateRef({ preferences }, { preferences = it }),
                     repository = repository,
                     restoreOptimisticTab = restoreOptimisticTab,
@@ -458,12 +460,13 @@ internal fun ToshiakiAppFrame(
                         preferences.classicPreferenceValue("storage", "dummyDrawingDir", "手書きファイルの保存先")
                     )
                     val now = Clock.System.now().toEpochMilliseconds()
-                    saveCompatDrawingToDraft(store, localFileSystem, host.origin, drawing, now)
+                    storeWork.scope.async { saveCompatDrawingToDraft(store, localFileSystem, host.origin, drawing, now) }.await()
                     dispatch(ClassicEvent.OpenHost(host.origin))
                     // The person's copy does not hold the attachment up (L39).
-                    launchCompatDrawingCopy(scope, localFileSystem, drawingLocation, drawing, now) {
+                    launchCompatDrawingCopy(storeWork.scope, localFileSystem, drawingLocation, drawing, now) {
                         saveNotices.offer("手書き画像のコピーを保存できませんでした（添付は保存しました）")
                     }
+                    ToshiakiDrawingSaved.Attached // a draft that could not keep it threw above
                 },
                 onBack = { dispatch(ClassicEvent.OpenHost(host.origin)) },
                 // A drawing lost with the app is offered back the next time (L69).
@@ -498,7 +501,7 @@ internal fun ToshiakiAppFrame(
                     host = host,
                     httpClient = httpClient,
                     latestThreadScrollAnchors = latestThreadScrollAnchors,
-                    launchStoreSafelyFn = { operation, userMessage, block -> launchStoreSafely(operation, userMessage, block) },
+                    storeWork = storeWork,
                     mediaReturnState = mediaReturnState,
                     ngRulesRef = StateRef({ ngRules }, { ngRules = it }),
                     preferencesRef = StateRef({ preferences }, { preferences = it }),
@@ -543,7 +546,9 @@ internal fun ToshiakiAppFrame(
                 isUpdateCheckEnabled = updateCheckEnabled,
                 onUpdateCheckChanged = { enabled ->
                     stateStore?.let { sharedStore ->
-                        launchStoreSafely("update setting", "設定を保存できませんでした") { sharedStore.setUpdateCheckEnabled(enabled) }
+                        storeWork.launchTold("update setting", "設定を保存できませんでした") {
+                            sharedStore.setUpdateCheckEnabled(enabled).orSettingNotSaved()
+                        }
                     }
                 },
                 onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
@@ -568,7 +573,7 @@ internal fun ToshiakiAppFrame(
                 },
                 // A restore, a font's copy or a cache clear goes on after the settings are left, and its result is
                 // told at the bottom of the app (L58).
-                lastingScope = scope,
+                lastingScope = com.valoser.futacha.shared.ui.rememberLastingWork(),
                 onLastingNotice = { saveNotices.offerTimed(it) },
                 onOpenAimogeCalendar = { aimogeCalendarOpen = true }
             )
@@ -599,7 +604,7 @@ internal fun ToshiakiAppFrame(
                 onDismiss = { boardUpdateDialogOpen = false },
                 onExecute = { input ->
                     boardUpdateDialogOpen = false
-                    launchStoreSafely("board menu update", "板一覧を更新できませんでした") {
+                    storeWork.launchTold("board menu update", "板一覧を更新できませんでした") {
                         store.savePreference(TOSHIAKI_BOARD_MENU_URL_KEY, input)
                         if (!isCompatBoardUpdateUrlAccepted(input)) {
                             boardUpdateNotice = "アドレスを確認して下さい"
@@ -608,7 +613,7 @@ internal fun ToshiakiAppFrame(
                             // new dialog retaining the invalid input.
                             yield()
                             boardUpdateDialogOpen = true
-                            return@launchStoreSafely
+                            return@launchTold
                         }
                         store.savePreference(
                             TOSHIAKI_BOARD_MENU_URL_KEY,
@@ -807,9 +812,13 @@ internal fun ToshiakiAppFrame(
                         originalUrl = parsed.canonicalBoardUrl,
                         sortOrder = boards.size
                     )
-                    openCanonicalThread(parsed, board) {
+                    openCanonicalThread(parsed, board) { end ->
                         onThreadDeepLinkConsumed(raw)
-                        aiCommand?.let(threadAiSlot::forward)
+                        // The command is for the thread shown: not after a failure (told) or once the person went on.
+                        when (end) {
+                            ToshiakiOpenEnd.SHOWN -> aiCommand?.let(threadAiSlot::forward)
+                            ToshiakiOpenEnd.OVERTAKEN, ToshiakiOpenEnd.FAILED -> Unit
+                        }
                     }
                     pendingUnregisteredDeepLink = null
                 }) { Text("追加して開く") }
@@ -822,16 +831,16 @@ internal fun ToshiakiAppFrame(
             }
         ) }
     }
-    pendingPlatformAiConfirmation?.takeIf { isAppUnlocked }?.let { command ->
+    pendingPlatformAiConfirmation?.takeIf { isAppUnlocked }?.let { request ->
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { pendingPlatformAiConfirmation = null },
-            title = { Text("AI操作の確認") },
-            text = { Text(toshiakiPlatformAiConfirmationMessage(command)) },
+            title = { Text(request.title) },
+            text = { Text(request.message) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingPlatformAiConfirmation = null
-                    runPlatformAiCommand(command, confirmed = true)
-                }) { Text("続行") }
+                    runPlatformAiCommand(request.command, confirmedBy = request)
+                }) { Text(request.confirmLabel) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingPlatformAiConfirmation = null }) { Text("キャンセル") }

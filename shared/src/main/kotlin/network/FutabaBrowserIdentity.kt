@@ -2,13 +2,14 @@
 
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.AnswerNotGivenException
 import com.valoser.futacha.shared.util.ServiceCalls
+import com.valoser.futacha.shared.util.launchAnswering
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
 
@@ -43,7 +44,16 @@ internal object FutabaBrowserIdentity {
     /** The browser's User-Agent, asked once; null without a browser, or when it did not answer in time. */
     suspend fun userAgent(): String? {
         state.get().cached?.let { return it }
-        return withTimeoutOrNull(USER_AGENT_TIMEOUT_MILLIS) { sharedAsk()?.await() }
+        return withTimeoutOrNull(USER_AGENT_TIMEOUT_MILLIS) {
+            sharedAsk()?.let { ask ->
+                try {
+                    ask.await()
+                } catch (@Suppress("SwallowedException") notGiven: AnswerNotGivenException) {
+                    // The ask was cancelled (its scope ended): no User-Agent this time, as when it answers none.
+                    null
+                }
+            }
+        }
     }
 
     /**
@@ -81,10 +91,11 @@ internal object FutabaBrowserIdentity {
             seen.asking?.takeIf { !it.isCompleted }?.let { return it }
             val made = CompletableDeferred<String?>()
             if (!state.compareAndSet(seen, State(browser, null, made))) continue
-            val _ = asks.launch {
+            // Answered however it ends: a cancelled ask is told to its waiters (as no User-Agent), never left open.
+            val _ = asks.launchAnswering(made) {
                 val answer = calls.call(USER_AGENT_TIMEOUT_MILLIS) { browser.userAgent() }.getOrNull()?.takeIf(::usable)
                 keep(made, answer)
-                made.complete(answer)
+                answer
             }
             return made
         }

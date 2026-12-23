@@ -29,4 +29,17 @@ class FtutterAimogeReadCountTest {
         assertEquals(50, ftutterSitePostsRead(futaba, 50))
         assertEquals(30, ftutterPostsReadFromSite(futaba, 30))
     }
+
+    /** The number read is kept as the site counts: posts deleted later change the position, never which posts were read. */
+    @Test fun postsDeletedLaterDoNotMoveWhatWasRead() {
+        val through = ftutterSitePostsRead(aimoge, 60)
+        val lastRead = aimoge[59].displayNumber!!
+        for (gone in listOf(setOf(3, 4, 5), setOf(lastRead), setOf(lastRead + 1), (0..200).toSet())) {
+            val now = (aimoge + (114..120).mapIndexed { i, seq -> post(500 + i, seq) }).filter { it.displayNumber !in gone }
+            val read = ftutterPostsReadFromSite(now, through)
+            assertEquals(now.filter { it.displayNumber!! <= lastRead }, now.take(read), "$gone")
+            // The opening notice, which knows the number only.
+            assertEquals(now.drop(read), com.valoser.futacha.shared.ui.board.thread.threadPostsAfterBaseline(now, through, null), "$gone")
+        }
+    }
 }

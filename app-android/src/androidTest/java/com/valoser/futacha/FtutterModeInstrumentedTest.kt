@@ -1,9 +1,9 @@
 package com.valoser.futacha
 
+import com.valoser.futacha.shared.testing.letTimePass
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
 
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -149,9 +149,7 @@ class FtutterModeInstrumentedTest {
                     val landscape = rule.activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                     landscape == (orientation == android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
                 }
-                rule.waitForIdle()
-                Thread.sleep(1_000)
-                rule.waitForIdle()
+                rule.letTimePass(1_000)
                 waitForTag("ftutter-catalog")
                 rule.onNodeWithTag("ftutter-drawer").assertIsNotDisplayed()
             }
@@ -173,8 +171,7 @@ class FtutterModeInstrumentedTest {
         rule.waitForIdle()
         val dir = java.io.File(app.getExternalFilesDir(null), "ftutter-shots").apply { mkdirs() }
         // ダイアログ・メニューは別のウィンドウなので、画面全体を撮る。画像の読み込みを少し待つ。
-        Thread.sleep(1_500)
-        rule.waitForIdle()
+        rule.letTimePass(1_500)
         val bitmap = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         java.io.File(dir, "$name.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -748,8 +745,7 @@ class FtutterModeInstrumentedTest {
         rule.waitUntil(10_000) { tutorialUrl in tabs() }
         // 開き直す（起動時の整理が履歴に無いタブを閉じる）。
         openTutorialCatalog()
-        rule.waitForIdle()
-        Thread.sleep(1_000)
+        rule.letTimePass(1_000)
         assertTrue(tabs().toString(), tutorialUrl in tabs())
     }
 

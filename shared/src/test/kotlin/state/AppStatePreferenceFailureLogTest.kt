@@ -20,7 +20,7 @@ class AppStatePreferenceFailureLogTest {
         }
         val store = AppStateStore(storage)
         ShadowLog.clear()
-        store.setLastUsedDeleteKey("dk5ecret")
+        assertFalse(store.setLastUsedDeleteKey("dk5ecret"), "the failure is told to the caller")
         val logged = ShadowLog.getLogs().joinToString("\n") { it.msg.orEmpty() }
         assertTrue("last used delete key" in logged, logged)
         assertFalse("dk5ecret" in logged, logged)

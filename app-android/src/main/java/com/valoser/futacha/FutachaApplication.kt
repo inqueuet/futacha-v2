@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,8 +111,12 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
     // 10-11: the screens, workers and services take the network objects from NetworkServices (Hilt).
     // What is left here is what MainActivity's mode switch and the instrumented tests still read.
 
-    val historyRefresher: HistoryRefresher
-        get() = requireMainProcessValue("historyRefresher", networkServices.historyRefresher)
+    /**
+     * The history refresher once the network services are built, or null when they failed to start. Waited for, never
+     * read at once: a getter that threw while they were still being built ended the caller (a lock's collector ended on
+     * a cold start, and with it every later change of the lock).
+     */
+    suspend fun awaitHistoryRefresherOrNull(): HistoryRefresher? = networkServices.awaitHistoryRefresherOrNull()
 
     private var fileSystemValue: FileSystem? = null
     private val fileSystem: FileSystem
@@ -121,8 +126,8 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
     val cookieRepository: CookieRepository
         get() = requireMainProcessValue("cookieRepository", cookieRepositoryValue)
 
-    val watchSyncManager: WatchSyncManager
-        get() = requireMainProcessValue("watchSyncManager", networkServices.watchSyncManager)
+    /** The watch sync once the network services are built, or null when they failed to start (waited for, as above). */
+    suspend fun awaitWatchSyncManagerOrNull(): WatchSyncManager? = networkServices.awaitWatchSyncManagerOrNull()
 
     /** Hilt's @ApplicationScope scope (AppScopeModule); same contents as before. */
     val applicationScope: CoroutineScope
@@ -267,7 +272,7 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         }
         // SimpleCache scans and exclusively locks its index. Warm that process-wide
         // owner off-main so opening the first video keeps the existing interaction feel.
-        applicationScope.launch {
+        applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             AndroidVideoPlaybackCache.initialize(applicationContext)
         }
         // 12-S1 (design part 2, 1-2): the compatibility database's opening sequence starts before any store reads it,
@@ -286,14 +291,19 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
         appStateStoreValue = appStateStoreProvider.get()
         // 12-S6 (design §4): where the board list is kept, chosen once the database opened (the import runs there).
         AppStorageStart.chooseBoardStore(appStateStore)
-        // With the app lock on, the continue-reading shortcut does not carry the thread's title (Phase 11 audit).
+        // With the app lock on, no title goes outside the app: the continue-reading shortcut, the save's progress
+        // notification, the read-aloud media controls (TitlesOutsideTheApp, which every one of them reads). Followed for
+        // the process's life: a read that fails is tried again, never ending the following.
         applicationScope.launch {
-            appStateStore.appLockPasswordHash.collect { hash ->
-                ReadAloudContinueShortcuts.setTitleHidden(this@FutachaApplication, hidden = hash != null)
-                // P12-14: the save's progress notification and the read-aloud media controls likewise.
-                com.valoser.futacha.shared.service.TitlesOutsideTheApp.setLockSet(hash != null)
+            com.valoser.futacha.shared.service.TitlesOutsideTheApp.followLockSetting(
+                appStateStore.appLockPasswordHash.map { hash -> hash != null },
+                onFailure = { failure ->
+                    com.valoser.futacha.shared.util.Logger.w("FutachaApplication", "Reading the app lock setting failed; tried again: ${failure::class.simpleName}")
+                },
+            ) { lockSet ->
+                ReadAloudContinueShortcuts.titlesChanged(this@FutachaApplication)
                 // Watch-word alerts posted before the lock was set (or by a run before this start) lose their titles too.
-                if (hash != null) launch(Dispatchers.IO) {
+                if (lockSet) launch(Dispatchers.IO) {
                     val done = WatchAlertNotifier(this@FutachaApplication, detailsHidden = {
                         com.valoser.futacha.shared.service.TitlesOutsideTheApp.hidden.value
                     }).hideShownDetails()
@@ -304,9 +314,11 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                         com.valoser.futacha.shared.util.Logger.w("FutachaApplication", "The shown watch alerts could not be listed; earlier ones may keep their titles")
                     }
                 }
-                // The watch's own alerts too: it is told, and makes those it shows count-only.
-                if (hash != null) {
-                    watchSyncManager.tellWatchesTitlesHiddenInBackground { com.valoser.futacha.shared.service.TitlesOutsideTheApp.hidden.value }
+                // The watch's own alerts too: it is told, and makes those it shows count-only. On its own coroutine, once the
+                // network services are built: the lock is often set before they are on a cold start.
+                if (lockSet) launch {
+                    awaitWatchSyncManagerOrNull()
+                        ?.tellWatchesTitlesHiddenInBackground { com.valoser.futacha.shared.service.TitlesOutsideTheApp.hidden.value }
                 }
             }
         }
@@ -436,8 +448,9 @@ class FutachaApplication : Application(), androidx.work.Configuration.Provider {
                     status is com.valoser.futacha.shared.state.room.compat.CompatDatabases.Status.Open
                 )
             }.distinctUntilChanged().collect { (profile, _, databaseOpen) ->
-                if (profile == ExperienceProfile.FUTACHA && databaseOpen) watchSyncManager.start()
-                else watchSyncManager.stopAndAwait()
+                val watchSync = awaitWatchSyncManagerOrNull() ?: return@collect
+                if (profile == ExperienceProfile.FUTACHA && databaseOpen) watchSync.start()
+                else { val _ = watchSync.stopAndAwait() } // false: it logs the stop that did not end in time
             }
         }
 

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -135,7 +136,7 @@ internal fun FutachaPostItemSelectionHost(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                                 .testTag("futacha-post-item-$index")
-                                .clickable {
+                                .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Checkbox) {
                                     onSelectionChange(current.copy(
                                         selected = if (checked) current.selected - index else current.selected + index
                                     ))

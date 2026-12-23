@@ -1,8 +1,9 @@
-== boards total=60
+== boards total=68
 2 com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 2 com.valoser.futacha.shared.mode.rememberPurposeResultLauncher
 1 com.valoser.futacha.shared.ui.PushPopTransition
 1 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
+1 com.valoser.futacha.shared.ui.WithTestLastingWork
 1 com.valoser.futacha.shared.ui.board.HideNoticeAfter
 2 com.valoser.futacha.shared.ui.board.mix.rememberMixR18Confirmation
 1 com.valoser.futacha.shared.ui.ftutter.ComposableSingletons$FtutterBoardsKt.<get-lambda$-1850413917>.<anonymous>
@@ -34,11 +35,15 @@
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterOffMain
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterUrlLauncher
 2 com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtPickerLauncher
+2 com.valoser.futacha.shared.ui.lazy.uniqueItems.<anonymous>
 1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>
 1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>
+1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>.<anonymous>
+2 com.valoser.futacha.shared.ui.rememberLastingWork
+2 com.valoser.futacha.shared.ui.rememberNewestCall
 2 com.valoser.futacha.shared.ui.rememberUrlLauncher
 1 com.valoser.futacha.shared.ui.theme.ApplyFutachaSystemBars
-== catalog total=231
+== catalog total=239
 1 com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.mode.rememberPurposeResultLauncher
 2 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
@@ -111,15 +116,18 @@
 6 com.valoser.futacha.shared.ui.image.PromptAiBadge
 12 com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 12 com.valoser.futacha.shared.ui.image.rememberHighQualityThumbnailOverride
+6 com.valoser.futacha.shared.ui.lazy.uniqueItems.<anonymous>
 12 com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
-1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>
+1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>.<anonymous>
+1 com.valoser.futacha.shared.ui.rememberLastingWork
+1 com.valoser.futacha.shared.ui.rememberNewestCall
 2 com.valoser.futacha.shared.ui.rememberOffMain
 2 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
 3 com.valoser.futacha.shared.ui.rememberUrlLauncher
 2 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 1 com.valoser.futacha.shared.ui.util.ToolbarOverflowHint
 2 com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
-== thread total=428
+== thread total=455
 2 com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 6 com.valoser.futacha.shared.mode.rememberPurposeResultLauncher
 2 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
@@ -141,7 +149,7 @@
 3 com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryEffect
 3 com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpEffect
 4 com.valoser.futacha.shared.ui.board.thread.ThreadStatusObservationEffect
-4 com.valoser.futacha.shared.ui.board.thread.ThreadViewedObservationEffect
+5 com.valoser.futacha.shared.ui.board.thread.ThreadViewedObservationEffect
 2 com.valoser.futacha.shared.ui.ftutter.FtutterApp
 2 com.valoser.futacha.shared.ui.ftutter.FtutterAppContent
 6 com.valoser.futacha.shared.ui.ftutter.FtutterAppContent.<anonymous>
@@ -211,7 +219,10 @@
 2 com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures
 5 com.valoser.futacha.shared.ui.futaber.rememberFutaberThreadAiHolder
 2 com.valoser.futacha.shared.ui.image.rememberImageCopyAction
-2 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>
+7 com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed.<anonymous>
+2 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>.<anonymous>
+13 com.valoser.futacha.shared.ui.rememberLastingWork
+6 com.valoser.futacha.shared.ui.rememberNewestCall
 2 com.valoser.futacha.shared.ui.rememberOffMain
 7 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
 15 com.valoser.futacha.shared.ui.rememberUrlLauncher
@@ -222,7 +233,7 @@
 == scroll total=6
 4 com.valoser.futacha.shared.ui.ftutter.FtutterScrollbar
 2 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
-== back total=256
+== back total=285
 1 com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 3 com.valoser.futacha.shared.mode.rememberPurposeResultLauncher
 1 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
@@ -310,8 +321,12 @@
 12 com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 12 com.valoser.futacha.shared.ui.image.rememberHighQualityThumbnailOverride
 1 com.valoser.futacha.shared.ui.image.rememberImageCopyAction
+6 com.valoser.futacha.shared.ui.lazy.uniqueItems.<anonymous>
+14 com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed.<anonymous>
 12 com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
-1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>
+1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>.<anonymous>
+6 com.valoser.futacha.shared.ui.rememberLastingWork
+3 com.valoser.futacha.shared.ui.rememberNewestCall
 1 com.valoser.futacha.shared.ui.rememberOffMain
 3 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
 4 com.valoser.futacha.shared.ui.rememberUrlLauncher

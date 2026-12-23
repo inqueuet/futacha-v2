@@ -24,7 +24,8 @@ class CompatDeleteKeyPreferenceTest {
     }
 
     @Test
-    fun postDeleteKeyForStorage_trimsAndClampsToApkLength() {
-        assertEquals("12345678", toshiakiPostDeleteKeyForStorage(" 1234567890 "))
+    fun aRememberedPostDeleteKeyIsTrimmedAndALongerOneIsRefusedNeverCut() {
+        assertEquals("12345678", toshiakiStorableDeleteKey(" 12345678 "))
+        assertEquals(null, toshiakiStorableDeleteKey(" 1234567890 "))
     }
 }

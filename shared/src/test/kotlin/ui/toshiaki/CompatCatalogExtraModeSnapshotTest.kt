@@ -49,7 +49,7 @@ class CompatCatalogExtraModeSnapshotTest {
         revision: Long,
         extraMode: ToshiakiCatalogExtraMode?,
         probed: MutableList<String>
-    ): Boolean = commitCompatCatalogRefresh(
+    ): CatalogRefreshCommit = commitCompatCatalogRefresh(
         store = store,
         snapshot = ClassicCatalogSnapshot(boardKey, ClassicCatalogSort.CATALOG, revision, revision, items),
         extraMode = extraMode,
@@ -65,22 +65,41 @@ class CompatCatalogExtraModeSnapshotTest {
     fun aWatchListDoesNotReplaceTheBoardsSnapshotNorDropTheOtherThreads() = withStore { store, key ->
         val normal = listOf(item("1"), item("2"), item("3"), item("4"))
         val probed = mutableListOf<String>()
-        assertTrue(commit(store, key, normal, 10L, extraMode = null, probed = probed))
+        assertEquals(CatalogRefreshCommit.SAVED, commit(store, key, normal, 10L, extraMode = null, probed = probed))
 
         // "監視" keeps only the thread with a watched word.
-        assertFalse(commit(store, key, listOf(item("3")), 20L, ToshiakiCatalogExtraMode.WATCH, probed))
-        assertFalse(commit(store, key, listOf(item("4"), item("2")), 30L, ToshiakiCatalogExtraMode.SO, probed))
+        assertEquals(CatalogRefreshCommit.NOT_THE_BOARDS, commit(store, key, listOf(item("3")), 20L, ToshiakiCatalogExtraMode.WATCH, probed))
+        assertEquals(CatalogRefreshCommit.NOT_THE_BOARDS, commit(store, key, listOf(item("4"), item("2")), 30L, ToshiakiCatalogExtraMode.SO, probed))
 
         assertEquals(normal.map { it.id }, store.loadCatalogSnapshot(key, ClassicCatalogSort.CATALOG)?.items?.map { it.id })
         assertTrue(store.loadDroppedCatalogItems(key).isEmpty())
         assertTrue(probed.isEmpty(), "no thread is probed for a list of an extra order: $probed")
     }
 
+    /** The size is recorded as fetched only for a list that is stored: a failed save is told apart from an older one. */
+    @Test
+    fun aListThatCouldNotBeWrittenIsToldApartFromAnOlderOne() = withStore { store, key ->
+        val probed = mutableListOf<String>()
+        assertEquals(CatalogRefreshCommit.SAVED, commit(store, key, listOf(item("1")), 20L, null, probed))
+        assertEquals(CatalogRefreshCommit.STALE, commit(store, key, listOf(item("2")), 10L, null, probed))
+        val broken = object : com.valoser.futacha.shared.classic.ClassicStore by store {
+            override suspend fun saveCatalogSnapshot(
+                snapshot: ClassicCatalogSnapshot, dropped: com.valoser.futacha.shared.classic.CatalogDroppedTracking
+            ): com.valoser.futacha.shared.classic.CatalogSnapshotSave = throw IllegalStateException("disk full")
+        }
+        assertEquals(CatalogRefreshCommit.FAILED, commitCompatCatalogRefresh(
+            store = broken, snapshot = ClassicCatalogSnapshot(key, ClassicCatalogSort.CATALOG, 30L, 30L, listOf(item("3"))),
+            extraMode = null, previousSnapshot = null, trackDropped = false, requestedThreadCount = 300,
+            probeMaxItems = 64, probeTimeoutMillis = 5_000L, probe = { ThreadPresence.UNKNOWN },
+        ))
+        assertEquals(listOf("1"), store.loadCatalogSnapshot(key, ClassicCatalogSort.CATALOG)?.items?.map { it.id })
+    }
+
     @Test
     fun theBoardsOwnOrderStillTracksTheThreadsThatLeftIt() = withStore { store, key ->
         val probed = mutableListOf<String>()
-        assertTrue(commit(store, key, listOf(item("1"), item("2"), item("3")), 10L, null, probed))
-        assertTrue(commit(store, key, listOf(item("1"), item("3")), 20L, null, probed))
+        assertEquals(CatalogRefreshCommit.SAVED, commit(store, key, listOf(item("1"), item("2"), item("3")), 10L, null, probed))
+        assertEquals(CatalogRefreshCommit.SAVED, commit(store, key, listOf(item("1"), item("3")), 20L, null, probed))
         assertEquals(listOf("1", "3"), store.loadCatalogSnapshot(key, ClassicCatalogSort.CATALOG)?.items?.map { it.id })
         assertEquals(listOf("2"), probed)
         assertEquals(listOf("2"), store.loadDroppedCatalogItems(key).map { it.item.id })
@@ -95,12 +114,12 @@ class CompatCatalogExtraModeSnapshotTest {
         for (answer in listOf(ThreadPresence.GONE, ThreadPresence.UNKNOWN, ThreadPresence.ALIVE)) withStore { store, key ->
             val probed = mutableListOf<String>()
             val before = listOf(item("200")) + (71 downTo 2).map { item("$it") } + item("1")
-            assertTrue(commitCompatCatalogRefresh(
+            assertEquals(CatalogRefreshCommit.SAVED, commitCompatCatalogRefresh(
                 store = store, snapshot = ClassicCatalogSnapshot(key, ClassicCatalogSort.CATALOG, 10L, 10L, before),
                 extraMode = null, previousSnapshot = null, trackDropped = true, requestedThreadCount = 300,
                 probeMaxItems = 64, probeTimeoutMillis = 5_000L, probe = { probed += it.id; answer },
             ))
-            assertTrue(commitCompatCatalogRefresh(
+            assertEquals(CatalogRefreshCommit.SAVED, commitCompatCatalogRefresh(
                 store = store, snapshot = ClassicCatalogSnapshot(key, ClassicCatalogSort.CATALOG, 20L, 20L, listOf(item("200"), item("1"))),
                 extraMode = null, previousSnapshot = store.loadCatalogSnapshot(key, ClassicCatalogSort.CATALOG), trackDropped = true,
                 requestedThreadCount = 300, probeMaxItems = 64, probeTimeoutMillis = 5_000L, probe = { probed += it.id; answer },

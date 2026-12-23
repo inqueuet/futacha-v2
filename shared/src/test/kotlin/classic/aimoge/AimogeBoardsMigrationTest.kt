@@ -51,6 +51,35 @@ class AimogeBoardsMigrationTest {
     }
 
     @Test
+    fun everyRowMovesWhateverWasDeletedOrClearedBefore() = runTest {
+        // The clear is of the device's clock (now), so each row here was visited long before it.
+        for (before in listOf("nothing", "a clear", "a deletion of the thread under the new board")) {
+            val store = AppStateStore(FakePlatformStateStorage())
+            store.setBoards(listOf(futaba, old, oldHttp))
+            when (before) {
+                "a clear" -> { store.setHistory(listOf(history("b", futaba.url))); store.clearHistory() }
+                "a deletion of the thread under the new board" -> {
+                    val gone = history("aimoge-aimoge", canonical)
+                    store.setHistory(listOf(gone)); store.removeHistoryEntry(gone)
+                }
+            }
+            // Rows the person brought back or kept: a restore takes them whatever was deleted.
+            val rows = listOf(history("nijiurachan", old.url), history("nijiurachan", old.url).copy(threadId = "2"),
+                history("nijiurachan2", oldHttp.url).copy(lastVisitedEpochMillis = 9L, title = "later"), history("b", futaba.url))
+            store.restoreHistory { rows }
+            withAimoge(enabled = true) {
+                val stage = SharedDataMigrations.stagesFor(store).first { it.id == AIMOGE_BOARDS_STAGE_ID }
+                stage.migrate(stage.readLegacy())
+            }
+            assertEquals(
+                setOf(Triple("aimoge-aimoge", "1", "later"), Triple("aimoge-aimoge", "2", "t"), Triple("b", "1", "t")),
+                store.history.first().map { Triple(it.boardId, it.threadId, it.title) }.toSet(), before,
+            )
+            assertEquals(3, store.history.first().size, before)
+        }
+    }
+
+    @Test
     fun theStageMovesTheStoreAndItsSettings() = runTest {
         val store = AppStateStore(FakePlatformStateStorage())
         store.setBoards(listOf(futaba, old))

@@ -28,7 +28,7 @@ class SingleMediaSaveServiceTest {
             mediaUrl = "javascript:alert(1)",
             boardId = "b",
             threadId = "777",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         )
 
         val error = assertFailsWith<IllegalArgumentException> { result.getOrThrow() }
@@ -54,7 +54,7 @@ class SingleMediaSaveServiceTest {
             mediaUrl = "https://img.2chan.net/src/cat photo.jpg?foo=1",
             boardId = "img",
             threadId = "777",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         val storageId = buildThreadStorageId("img", "777")
@@ -86,7 +86,7 @@ class SingleMediaSaveServiceTest {
             boardId = "img",
             threadId = "888",
             baseSaveLocation = base,
-            baseDirectory = "ignored"
+            baseDirectory = "ignored", whenWritten = {}
         ).getOrThrow()
 
         val storageId = buildThreadStorageId("img", "888")
@@ -113,7 +113,7 @@ class SingleMediaSaveServiceTest {
             threadId = "777",
             baseDirectory = "manual",
             storageDirectoryOverride = "",
-            useTypeSubdirectory = false
+            useTypeSubdirectory = false, whenWritten = {}
         ).getOrThrow()
         assertTrue('/' !in root.relativePath)
         assertTrue(fileSystem.exists("manual/${root.relativePath}"))
@@ -128,7 +128,7 @@ class SingleMediaSaveServiceTest {
             storageDirectoryOverride = folder,
             useTypeSubdirectory = false,
             outputFileNameOverride = "124(1).jpg",
-            onProgress = { current, total -> byteProgress += current to total }
+            onProgress = { current, total -> byteProgress += current to total }, whenWritten = {}
         ).getOrThrow()
         assertEquals("二次元裏 長いスレ 777", folder)
         assertEquals("$folder/124(1).jpg", batched.relativePath)
@@ -155,7 +155,7 @@ class SingleMediaSaveServiceTest {
             mediaUrl = "https://img.2chan.net/src/photo.x/y",
             boardId = "img",
             threadId = "889",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         assertTrue(result.fileName.endsWith(".jpg"))
@@ -181,7 +181,7 @@ class SingleMediaSaveServiceTest {
             mediaUrl = "https://img.2chan.net/src/huge.png",
             boardId = "img",
             threadId = "999",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         )
 
         assertTrue(result.isFailure)
@@ -220,7 +220,7 @@ class SingleMediaSaveServiceTest {
         }
         try {
             val fs = InMemoryFileSystem()
-            val result = SingleMediaSaveService(fake.http, fs, null).saveMedia("https://may.2chan.net/27/src/1.jpg", "may27", "324989")
+            val result = SingleMediaSaveService(fake.http, fs, null).saveMedia("https://may.2chan.net/27/src/1.jpg", "may27", "324989", whenWritten = {})
             assertTrue(fake.requests.isNotEmpty())
             assertTrue(result.isFailure, "a part was saved: $result")
         } finally {

@@ -1,16 +1,15 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.inTurn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.classic.ClassicStore
-import kotlinx.coroutines.launch
 
 /**
  * L-B11 (M34・C04): futaber's 「画像ビューア」 page, the one the settings' row and the gear of the picture list and of the
@@ -68,10 +67,21 @@ internal fun FutaberViewerSettingsStorePage(
     onOpenShared: (() -> Unit)? = null
 ) {
     val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap<String, String>())
-    val scope = rememberCoroutineScope()
+    // On the mode's lasting work, a failure told as the mode's other settings tell it: "完了" right after a change
+    // no longer cuts its save, and a write that fails no longer ends the app.
+    val tasks = LocalFutaberAppTasks.current
+    val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     FutaberViewerSettingsPage(
         settings = FutaberDisplaySettings.from(preferences),
-        onSettingChange = { key, value -> scope.launch { store.savePreference(key, value) } },
+        onSettingChange = { key, value ->
+            val _ = (tasks?.scope ?: compositionLastingWork).launch {
+                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { futaberPreferenceWrites.inTurn { store.savePreference(key, value) } }
+                    .onFailure { error ->
+                        com.valoser.futacha.shared.util.Logger.e(FUTABER_TAG, "Failed to save a viewer setting", error)
+                        tasks?.notify(FUTABER_STORE_FAILURE_NOTICE)
+                    }
+            }
+        },
         onDone = onDone, onOpenShared = onOpenShared
     )
 }

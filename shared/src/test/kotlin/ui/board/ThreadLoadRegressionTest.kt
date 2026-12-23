@@ -7,6 +7,7 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.network.NetworkException
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -39,9 +40,12 @@ import com.valoser.futacha.shared.ui.board.thread.ThreadScreenLoadStateBindings
 import com.valoser.futacha.shared.ui.board.thread.ThreadScreenLoadUiCallbacks
 import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenLoadBindings
 import com.valoser.futacha.shared.ui.board.thread.ThreadDisplayedPostsLayout
+import org.junit.Rule
 
 /** Regression tests for the 2026-10-01 audit items C1-C9 (thread loading). */
 class ThreadLoadRegressionTest {
+    @get:Rule val never = NeverCalled()
+
     private val board = BoardSummary(
         id = "b",
         name = "二次元裏",
@@ -76,7 +80,7 @@ class ThreadLoadRegressionTest {
         suspend fun load(error: Throwable) = performThreadLoadWithOfflineFallback(
             config = config(),
             callbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unexpected") },
+                loadRemoteByUrl = { never("unexpected") },
                 loadRemoteByBoard = { _, _ -> throw error },
                 loadArchiveFallback = { ArchiveFallbackOutcome.NoMatch },
                 loadOfflineFallback = { page("1", "2") }
@@ -106,7 +110,7 @@ class ThreadLoadRegressionTest {
         val result = performThreadLoadWithOfflineFallback(
             config = config(),
             callbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unexpected") },
+                loadRemoteByUrl = { never("unexpected") },
                 loadRemoteByBoard = { _, _ -> throw NetworkException("gone", statusCode = 404) },
                 loadArchiveFallback = {
                     ArchiveFallbackOutcome.Success(page("1"), "https://may.inqueuet.com/b/res/123.htm")
@@ -137,8 +141,8 @@ class ThreadLoadRegressionTest {
             config = config(override = "https://may.inqueuet.com/b/res/123.htm"),
             callbacks = ThreadLoadRunnerCallbacks(
                 loadRemoteByUrl = { ThreadPageContent(page("1")) },
-                loadRemoteByBoard = { _, _ -> error("unexpected") },
-                loadArchiveFallback = { error("unexpected") },
+                loadRemoteByBoard = { _, _ -> never("unexpected") },
+                loadArchiveFallback = { never("unexpected") },
                 loadOfflineFallback = { null }
             )
         )
@@ -188,9 +192,9 @@ class ThreadLoadRegressionTest {
         val result = performThreadLoadWithOfflineFallback(
             config = config(),
             callbacks = ThreadLoadRunnerCallbacks(
-                loadRemoteByUrl = { error("unexpected") },
+                loadRemoteByUrl = { never("unexpected") },
                 loadRemoteByBoard = { _, _ -> delay(5_000L); error("unreachable") },
-                loadArchiveFallback = { error("unexpected") },
+                loadArchiveFallback = { never("unexpected") },
                 loadOfflineFallback = { offline }
             )
         )
@@ -261,7 +265,7 @@ class ThreadLoadRegressionTest {
             expiresAtLabel = null, posts = posts, isTruncated = false, truncationReason = null, previousTimestampMillis = 0L,
             attemptStartedAtMillis = 10L, completionTimestampMillis = 10L
         )
-        val callbacks = ThreadAutoSaveRunnerCallbacks(saveThread = { _, _ ->
+        val callbacks = ThreadAutoSaveRunnerCallbacks(saveThread = { _, _, _ ->
             saveCalls++
             Result.failure<SavedThread>(IllegalStateException("not reached in the local case"))
         })
@@ -281,6 +285,8 @@ class ThreadLoadRegressionTest {
         var uiState: ThreadUiState = initial
         var isShowingOfflineCopy = offline
         var refreshThreadJob: Job? = null
+        var isRefreshing = false
+        var manualRefreshGeneration = 0L
         val offlineFlagHistory = mutableListOf<Boolean>()
         val messages = mutableListOf<String>()
         var initialFailures = 0
@@ -300,7 +306,7 @@ class ThreadLoadRegressionTest {
             allowOfflineFallback = true, archiveFallbackTimeoutMillis = 1L, offlineFallbackTimeoutMillis = 1L
         ),
         loadRunnerCallbacks = ThreadLoadRunnerCallbacks(
-            loadRemoteByUrl = { error("unexpected") },
+            loadRemoteByUrl = { never("unexpected") },
             loadRemoteByBoard = { _, _ -> loadRemote() },
             loadArchiveFallback = { ArchiveFallbackOutcome.NotFound },
             loadOfflineFallback = { offlinePage },
@@ -314,9 +320,9 @@ class ThreadLoadRegressionTest {
         stateBindings = ThreadScreenLoadStateBindings(
             currentRefreshThreadJob = { harness.refreshThreadJob },
             setRefreshThreadJob = { harness.refreshThreadJob = it },
-            currentManualRefreshGeneration = { 0L },
-            setManualRefreshGeneration = {},
-            setIsRefreshing = {},
+            currentManualRefreshGeneration = { harness.manualRefreshGeneration },
+            setManualRefreshGeneration = { harness.manualRefreshGeneration = it },
+            setIsRefreshing = { harness.isRefreshing = it },
             setUiState = { harness.uiState = it },
             setResolvedThreadUrlOverride = {},
             setIsShowingOfflineCopy = {
@@ -380,9 +386,25 @@ class ThreadLoadRegressionTest {
         }
     }
 
+    /** A manual refresh cancelled before its job ran (a reply's refresh in the same turn) is not busy for good. */
+    @Test
+    fun aManualRefreshCancelledBeforeItRanIsNotBusyAfterwards() = runBlocking {
+        val harness = LoadHarness(ThreadUiState.Success(isRestoredSnapshot = false, page("1")), offline = false)
+        var loads = 0
+        val binding = bindings(this, harness) { loads++; ThreadPageContent(page("1", "2")) }
+        binding.startManualRefresh(0, 0)
+        assertTrue(harness.isRefreshing)
+        val job = checkNotNull(harness.refreshThreadJob)
+        job.cancel()
+        job.join()
+        assertEquals(0, loads, "the work never ran")
+        assertFalse(harness.isRefreshing, "pull-to-refresh is ready again")
+        assertEquals(null, harness.refreshThreadJob)
+    }
+
     @Test
     fun timedOutManualRefreshKeepsNewerVisibleRepliesAndAutoSaveState() = runBlocking {
-        val shown = ThreadUiState.Success(page("1", "2", "3"))
+        val shown = ThreadUiState.Success(isRestoredSnapshot = false, page("1", "2", "3"))
         val harness = LoadHarness(shown, offline = false)
         val binding = bindings(this, harness, offlinePage = page("1")) {
             throw ThreadLoadTimeoutException("timed out")
@@ -396,7 +418,7 @@ class ThreadLoadRegressionTest {
 
     @Test
     fun timedOutReloadAfterAReplyKeepsNewerVisibleRepliesOverTheAutoSaveCopy() = runBlocking {
-        val shown = ThreadUiState.Success(page("1", "2", "3"))
+        val shown = ThreadUiState.Success(isRestoredSnapshot = false, page("1", "2", "3"))
         val harness = LoadHarness(shown, offline = false)
         val binding = bindings(this, harness, offlinePage = page("1")) {
             throw ThreadLoadTimeoutException("timed out")
@@ -411,7 +433,7 @@ class ThreadLoadRegressionTest {
 
     @Test
     fun failedManualRefreshKeepsTheOfflineCopyMarked() = runBlocking {
-        val localCopy = ThreadUiState.Success(page("1") { "/data/futacha/$it.jpg" })
+        val localCopy = ThreadUiState.Success(isRestoredSnapshot = false, page("1") { "/data/futacha/$it.jpg" })
         val harness = LoadHarness(localCopy, offline = true)
         val loadBindings = bindings(this, harness) { throw NetworkException("down", statusCode = 503) }
 
@@ -424,9 +446,36 @@ class ThreadLoadRegressionTest {
         assertEquals(1, harness.messages.size)
     }
 
+    /**
+     * Each way a load ends × each thing on screen as it began, for both ways to ask for it: no load ends with the
+     * loading page still shown, and a page brought back stays marked as the older one unless a page was read.
+     */
+    @Test
+    fun everyEndOfALoadLeavesAStateThatSaysWhatItIs() = runBlocking {
+        val back = ThreadUiState.Success(isRestoredSnapshot = true, page("1"))
+        val shown = listOf(ThreadUiState.Loading, ThreadUiState.Error("first"), ThreadUiState.Success(isRestoredSnapshot = false, page("1")), back)
+        val ends = listOf<suspend () -> ThreadPageContent>(
+            { ThreadPageContent(page("1", "2")) }, { throw NetworkException("gone", statusCode = 404) }, { throw NetworkException("gone", statusCode = 410) },
+            { throw NetworkException("down", statusCode = 503) }, { throw ThreadLoadTimeoutException("timed out") },
+        )
+        for (before in shown) for ((n, end) in ends.withIndex()) for (manual in listOf(true, false)) {
+            val case = "from $before, end $n, manual=$manual"
+            val harness = LoadHarness(before, offline = false)
+            val binding = bindings(this, harness, loadRemote = end)
+            if (manual) binding.startManualRefresh(0, 0) else binding.refreshThread()
+            harness.refreshThreadJob?.join()
+            val after = harness.uiState
+            assertTrue(after != ThreadUiState.Loading, "nothing runs and the loading page stays: $case")
+            if (n == 0) assertEquals(ThreadUiState.Success(isRestoredSnapshot = false, page("1", "2")), after, case)
+            else if (before is ThreadUiState.Success) {
+                assertEquals(before.copy(confirmedGone = n in 1..2), after, case)
+            } else assertIs<ThreadUiState.Error>(after, case)
+        }
+    }
+
     @Test
     fun failedReloadWhileAPageIsShownKeepsThePage() = runBlocking {
-        val shown = ThreadUiState.Success(page("1", "2"))
+        val shown = ThreadUiState.Success(isRestoredSnapshot = false, page("1", "2"))
         val harness = LoadHarness(shown, offline = false)
         val loadBindings = bindings(this, harness) { throw NetworkException("gone", statusCode = 404) }
 

@@ -10,7 +10,7 @@ import com.valoser.futacha.shared.network.http.HttpRequestSpec
 import com.valoser.futacha.shared.network.http.HttpResponseView
 import com.valoser.futacha.shared.network.http.HttpHeaders
 import com.valoser.futacha.shared.network.url.encodeURLPathPart
-import com.valoser.futacha.shared.network.url.encodeURLQueryComponent
+import com.valoser.futacha.shared.network.url.encodeURLParameter
 import kotlinx.coroutines.CancellationException
 
 const val AIMOGE_API_BASE = "https://api.nijiurachan.net"
@@ -57,7 +57,7 @@ class AimogeApi(private val http: FutachaHttp) {
     }
 
     suspend fun catalog(slug: String, sort: String, limit: Int = 300, page: Int = 1, seed: Long? = null): String =
-        get("/catalog/${slug.encodeURLPathPart()}?sort=${sort.encodeURLQueryComponent()}&limit=${limit.coerceIn(1, 300)}" +
+        get("/catalog/${slug.encodeURLPathPart()}?sort=${sort.encodeURLParameter()}&limit=${limit.coerceIn(1, 300)}" +
             (if (page > 1) "&page=$page" else "") + (seed?.let { "&seed=$it" } ?: ""), boardKey = slug)
 
     /** The guide asks for X-Board-Key on every request; [slug] is the board the thread is on. */
@@ -71,13 +71,13 @@ class AimogeApi(private val http: FutachaHttp) {
     /** The event calendar of every board (no sign-in): [from] and [to] are ISO instants, [slug] narrows to one board. */
     suspend fun events(from: String, to: String, slug: String? = null): String =
         get(
-            "/events?from=${from.encodeURLQueryComponent()}&to=${to.encodeURLQueryComponent()}" +
-                (slug?.let { "&b=${it.encodeURLQueryComponent()}" } ?: ""),
+            "/events?from=${from.encodeURLParameter()}&to=${to.encodeURLParameter()}" +
+                (slug?.let { "&b=${it.encodeURLParameter()}" } ?: ""),
             boardKey = slug
         )
 
     suspend fun boardSummary(slug: String, ids: List<String>): String =
-        get("/boards/${slug.encodeURLPathPart()}/summary?ids=${ids.joinToString(",") { it.encodeURLQueryComponent() }}", boardKey = slug)
+        get("/boards/${slug.encodeURLPathPart()}/summary?ids=${ids.joinToString(",") { it.encodeURLParameter() }}", boardKey = slug)
 
     suspend fun clientPolicy(slug: String): String = get("/client-policy", boardKey = slug)
 

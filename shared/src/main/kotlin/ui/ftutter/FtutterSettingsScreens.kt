@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
+import kotlin.math.roundToInt
 
 /**
  * 二画面（原作 CatalogOrTablet）：見出し・本文・下部バーを同じ比率で左右に並べる。既定は左がカタログ、右がスレッド。
@@ -127,7 +129,7 @@ internal fun FtutterGestureSettingsScreen(
                 )
                 HorizontalDivider(color = colors.outline)
             }
-            items(settings.map.entries.toList(), key = { it.key }) { (code, action) ->
+            uniqueItems(settings.map.entries.toList(), key = { it.key }) { (code, action) ->
                 Row(
                     Modifier.fillMaxWidth().clickable { choosing = code }.padding(horizontal = 16.dp, vertical = 12.dp)
                         .testTag("ftutter-gesture-row-$code"),
@@ -199,7 +201,7 @@ internal fun FtutterTabletSettingsScreen(
                 var width by remember(settings.minWidth) { mutableFloatStateOf(settings.minWidth.toFloat()) }
                 Slider(
                     value = width, onValueChange = { width = it }, valueRange = 0f..2000f, steps = 199,
-                    onValueChangeFinished = { savePreference(FtutterKeys.TABLET_MIN_WIDTH, ((width / 10).toInt() * 10).toString()) },
+                    onValueChangeFinished = { savePreference(FtutterKeys.TABLET_MIN_WIDTH, ((width / 10).roundToInt() * 10).toString()) },
                     modifier = Modifier.padding(horizontal = 16.dp).testTag("ftutter-tablet-width")
                 )
                 FtutterSectionTitle("左右の割合（左 ${settings.leftPercent}%）")
@@ -208,7 +210,7 @@ internal fun FtutterTabletSettingsScreen(
                     value = ratio, onValueChange = { ratio = it },
                     valueRange = FTUTTER_TABLET_PERCENT_RANGE.first.toFloat()..FTUTTER_TABLET_PERCENT_RANGE.last.toFloat(),
                     steps = FTUTTER_TABLET_PERCENT_RANGE.last - FTUTTER_TABLET_PERCENT_RANGE.first - 1,
-                    onValueChangeFinished = { savePreference(FtutterKeys.DIVIDE_PERCENTAGE, ratio.toInt().toString()) },
+                    onValueChangeFinished = { savePreference(FtutterKeys.DIVIDE_PERCENTAGE, ratio.roundToInt().toString()) },
                     modifier = Modifier.padding(horizontal = 16.dp).testTag("ftutter-tablet-ratio")
                 )
                 FtutterSectionTitle("カタログの列数（縦 ${settings.columnsPortrait}・横 ${settings.columnsLandscape}）")

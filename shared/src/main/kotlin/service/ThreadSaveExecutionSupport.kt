@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.service
 
-import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.repository.ThreadSaveMetadataPayload
+import com.valoser.futacha.shared.repository.fitThreadSaveMetadataPayload
+import com.valoser.futacha.shared.util.mapSuspendCatching
 import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.SaveStatus
@@ -8,7 +10,6 @@ import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.SavedPost
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.FileType
-import com.valoser.futacha.shared.repository.MAX_SAVED_THREAD_METADATA_BYTES
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
@@ -110,7 +111,8 @@ internal fun buildThreadSaveMediaDownloadPlan(
     maxMediaItems: Int,
     boardUrl: String = "",
     downloadFullMedia: Boolean = true,
-    retainOriginalsForReuse: Boolean = false
+    retainOriginalsForReuse: Boolean = false,
+    downloadExtraOriginals: Boolean = true
 ): ThreadSaveMediaDownloadPlan {
     val isNews = isAimogeNewsBoard(boardUrl)
     val scheduledKeys = linkedSetOf<String>()
@@ -121,7 +123,7 @@ internal fun buildThreadSaveMediaDownloadPlan(
             val thumbnail = post.thumbnailUrl.takeUnless { sharedNewsImage && downloadFullMedia }
             val keepOriginal = downloadFullMedia || (retainOriginalsForReuse && !sharedNewsImage)
             val original = post.imageUrl.takeIf { keepOriginal }
-            (listOf(thumbnail to original) + extras.map { it.thumbnailUrl to it.url.takeIf { downloadFullMedia || retainOriginalsForReuse } }).forEach { (thumbnailUrl, imageUrl) ->
+            (listOf(thumbnail to original) + extras.map { it.thumbnailUrl to it.url.takeIf { downloadExtraOriginals && (downloadFullMedia || retainOriginalsForReuse) } }).forEach { (thumbnailUrl, imageUrl) ->
             thumbnailUrl?.let { thumbnailUrl ->
                 val key = buildThreadSaveMediaDownloadKey(thumbnailUrl, ThreadSaveMediaRequestType.THUMBNAIL)
                 if (scheduledKeys.add(key) && size < maxMediaItems) {
@@ -288,15 +290,18 @@ internal suspend fun prepareThreadSaveOutput(
     )
 }
 
-internal suspend fun writeThreadSaveMetadataIfEnabled(
+/**
+ * The record a save writes, and its size, or null when the save writes none. Built before the record is written, so
+ * the save checks its budget with the record's size before its commit point (a budget failure after the write told the
+ * person the save failed with its record already replaced).
+ */
+internal fun buildThreadSaveMetadataPayloadIfEnabled(
     writeMetadata: Boolean,
-    fileSystem: FileSystem,
-    target: ThreadSaveStorageTarget,
     request: ThreadSaveMetadataWriteRequest,
     encodeMetadata: (SavedThreadMetadata) -> String
-): Long {
+): ThreadSaveMetadataPayload? {
     if (!writeMetadata) {
-        return 0L
+        return null
     }
     val metadata = SavedThreadMetadata(
         threadId = request.threadId,
@@ -318,63 +323,38 @@ internal suspend fun writeThreadSaveMetadataIfEnabled(
         mediaOutcome = request.mediaOutcome,
         contentFingerprint = request.contentFingerprint
     )
-    val (metadataPayload, payloadSize) = fitThreadSaveMetadataPayload(
+    return fitThreadSaveMetadataPayload(
         metadata = metadata,
         baseTotalSize = request.baseTotalSize,
         encodeMetadata = encodeMetadata
     )
-    writeThreadSaveTextFile(
+}
+
+/** Builds and writes the record in one step (the first record of a save, before its pictures); its size, 0 for none. */
+internal suspend fun writeThreadSaveMetadataIfEnabled(
+    writeMetadata: Boolean,
+    fileSystem: FileSystem,
+    target: ThreadSaveStorageTarget,
+    request: ThreadSaveMetadataWriteRequest,
+    encodeMetadata: (SavedThreadMetadata) -> String
+): Long {
+    val (payload, size) = buildThreadSaveMetadataPayloadIfEnabled(writeMetadata, request, encodeMetadata) ?: return 0L
+    writeThreadSaveMetadataPayload(fileSystem, target, payload)
+    return size
+}
+
+/** Writes the record [buildThreadSaveMetadataPayloadIfEnabled] built: the commit point of a save into its own folder. */
+internal suspend fun writeThreadSaveMetadataPayload(
+    fileSystem: FileSystem,
+    target: ThreadSaveStorageTarget,
+    payload: String
+) {
+    val _ = writeThreadSaveTextFile(
         fileSystem = fileSystem,
         target = target,
         relativePath = "metadata.json",
-        content = metadataPayload,
-        measureAbsolutePathSize = fileSystem::getFileSize
+        content = payload
     )
-    return payloadSize
-}
-
-private val THREAD_SAVE_METADATA_POST_HTML_LIMITS = intArrayOf(4_000, 2_000, 1_000, 400)
-private const val THREAD_SAVE_METADATA_SIZE_TRUNCATION_REASON = "metadata size limit"
-
-/**
- * The metadata payload, kept within what the reader accepts ([maxBytes], the 8 MB cap of
- * SavedThreadRepository). A thread that fit the parser limits could still produce a larger
- * file; it was written anyway and then could not be opened or recovered. Post bodies are cut
- * to shorter and shorter lengths until it fits (the save is then marked truncated), and a
- * payload that still does not fit fails the save with an explicit error.
- */
-internal fun fitThreadSaveMetadataPayload(
-    metadata: SavedThreadMetadata,
-    baseTotalSize: Long,
-    encodeMetadata: (SavedThreadMetadata) -> String,
-    maxBytes: Long = MAX_SAVED_THREAD_METADATA_BYTES
-): Pair<String, Long> {
-    var result = buildThreadSaveMetadataPayloadWithStableSize(metadata, baseTotalSize, encodeMetadata)
-    for (limit in THREAD_SAVE_METADATA_POST_HTML_LIMITS) {
-        if (result.second <= maxBytes) return result
-        val shortened = metadata.copy(
-            posts = metadata.posts.map { post ->
-                if (post.messageHtml.length > limit) post.copy(messageHtml = truncateSavedPostHtml(post.messageHtml, limit)) else post
-            },
-            isTruncated = true,
-            truncationReason = listOfNotNull(
-                metadata.truncationReason?.takeIf { it.isNotBlank() },
-                THREAD_SAVE_METADATA_SIZE_TRUNCATION_REASON
-            ).joinToString("; ")
-        )
-        result = buildThreadSaveMetadataPayloadWithStableSize(shortened, baseTotalSize, encodeMetadata)
-    }
-    check(result.second <= maxBytes) {
-        "Save aborted: thread metadata is too large to read back (${result.second} bytes > $maxBytes)"
-    }
-    return result
-}
-
-/** [html] cut to at most [maxChars], without a surrogate pair or a half-written tag at the end. */
-private fun truncateSavedPostHtml(html: String, maxChars: Int): String {
-    val cut = html.cutText(maxChars)
-    val lastOpen = cut.lastIndexOf('<')
-    return if (lastOpen > cut.lastIndexOf('>')) cut.substring(0, lastOpen) else cut
 }
 
 internal suspend fun saveThreadRawHtmlIfEnabled(
@@ -384,7 +364,6 @@ internal suspend fun saveThreadRawHtmlIfEnabled(
     threadId: String,
     fetchOriginalHtml: suspend () -> Result<String>,
     rewriteHtml: suspend (String) -> String,
-    measureAbsolutePathSize: suspend (String) -> Long,
     logWarning: (String) -> Unit
 ): ThreadSaveRawHtmlWriteResult {
     if (!enabled) {
@@ -392,7 +371,7 @@ internal suspend fun saveThreadRawHtmlIfEnabled(
     }
 
     return fetchOriginalHtml()
-        .mapCatching { originalHtml ->
+        .mapSuspendCatching { originalHtml ->
             coroutineContext.ensureActive()
             val rewritten = rewriteHtml(originalHtml)
             coroutineContext.ensureActive()
@@ -401,8 +380,7 @@ internal suspend fun saveThreadRawHtmlIfEnabled(
                 fileSystem = fileSystem,
                 target = target,
                 relativePath = fileName,
-                content = rewritten,
-                measureAbsolutePathSize = measureAbsolutePathSize
+                content = rewritten
             )
             ThreadSaveRawHtmlWriteResult(relativePath = fileName, sizeBytes = sizeBytes)
         }

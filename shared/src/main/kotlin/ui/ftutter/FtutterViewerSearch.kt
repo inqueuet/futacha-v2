@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -82,7 +84,8 @@ internal fun FtutterViewerSearchDialog(
     engines: List<FtutterViewerSearchEngine>,
     onGoogle: () -> Unit,
     onEngine: (FtutterViewerSearchEngine) -> Unit,
-    onSaveEngines: (List<FtutterViewerSearchEngine>) -> Unit,
+    /** `onSaved` runs once the list is stored, and only then. */
+    onSaveEngines: (engines: List<FtutterViewerSearchEngine>, onSaved: () -> Unit) -> Unit,
     onSharedSearch: () -> Unit,
     onNotice: (String) -> Unit,
     onDismiss: () -> Unit
@@ -113,8 +116,7 @@ internal fun FtutterViewerSearchDialog(
                         onNotice("対応していないURLです")
                     } else {
                         adding = false
-                        onSaveEngines(engines + engine)
-                        onNotice("追加しました")
+                        onSaveEngines(engines + engine) { onNotice("追加しました") }
                     }
                 }, modifier = Modifier.testTag("ftutter-viewer-search-url-ok")) { Text("OK") }
             },
@@ -127,12 +129,12 @@ internal fun FtutterViewerSearchDialog(
             onDismissRequest = { removing = false },
             title = { Text("追加した検索先を外す") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (engines.isEmpty()) Text("追加した検索先はありません")
                     engines.forEach { engine ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(engine.label, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { onSaveEngines(engines - engine) }, modifier = Modifier.testTag("ftutter-viewer-search-remove-${engine.id}")) {
+                            IconButton(onClick = { onSaveEngines(engines - engine) {} }, modifier = Modifier.testTag("ftutter-viewer-search-remove-${engine.id}")) {
                                 Icon(Icons.Rounded.Close, contentDescription = "外す")
                             }
                         }
@@ -147,7 +149,7 @@ internal fun FtutterViewerSearchDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("ftutter-viewer-search-dialog"),
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("google画像検索", fontSize = 17.sp, modifier = Modifier.fillMaxWidth()
                     .clickable { onDismiss(); onGoogle() }.padding(vertical = 12.dp).testTag("ftutter-viewer-search-google"))
                 engines.forEach { engine ->
@@ -179,7 +181,7 @@ internal fun FtutterSaveDestinationDialog(label: String, onAdd: () -> Unit, onDi
         modifier = Modifier.testTag("ftutter-save-destination-dialog"),
         title = { Text("保存先選択") },
         text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(Modifier.fillMaxWidth().clickable(onClick = onDismiss), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = true, onClick = onDismiss)
                     Text(label, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))

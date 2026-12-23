@@ -63,10 +63,12 @@ internal interface SpeechBackend {
 
 /** Existing one-argument construction remains an OS-only compatibility API. */
 class TextSpeaker internal constructor(
-    private val context: android.content.Context?,
+    context: android.content.Context?,
     private val runtime: SpeechRuntime?,
     systemEngine: () -> SpeechBackend = { createSystemSpeechEngine(context) }
 ) {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: android.content.Context? = context?.applicationContext
     constructor(platformContext: android.content.Context?) : this(platformContext, null)
     private val system = lazy(systemEngine)
     private val voice = lazy { requireNotNull(runtime).createEngine() }
@@ -335,7 +337,7 @@ internal class SystemSpeechEngine(platformContext: Context?) : SpeechBackend {
         if (text.isBlank()) return
         // The engine refuses a text over its input limit (an ERROR that also dropped the engine): a longer post is read
         // in parts cut at sentence ends, one after the other (audit 2026-12-08 S16-02).
-        for (part in splitTextForSpeech(text, TextToSpeech.getMaxSpeechInputLength())) speakPart(part)
+        for (part in splitTextForSpeech(text, maxSpeechPartChars(TextToSpeech.getMaxSpeechInputLength(), speechSettings.rate))) speakPart(part)
     }
 
     private suspend fun speakPart(text: String) {
@@ -570,7 +572,12 @@ internal class SystemSpeechEngine(platformContext: Context?) : SpeechBackend {
     }
 }
 
-internal fun createSystemSpeechEngine(platformContext: Context?): SpeechBackend = SystemSpeechEngine(platformContext)
+/** Device tests put a silent engine here: with none, a test of reading aloud depends on the voices its emulator has. */
+@Volatile
+internal var systemSpeechEngineForTest: (() -> SpeechBackend)? = null
+
+internal fun createSystemSpeechEngine(platformContext: Context?): SpeechBackend =
+    systemSpeechEngineForTest?.invoke() ?: SystemSpeechEngine(platformContext)
 
 /** The utterance ran past its limit (not a cancellation: the caller shows it as an error). */
 /**

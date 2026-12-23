@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.repository.measureThreadSaveUtf8ByteLength
 import com.valoser.futacha.shared.util. writeByteStreamReplacing
 import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.FileWriteSink
@@ -99,20 +100,19 @@ internal suspend fun writeThreadSaveTextFile(
     fileSystem: FileSystem,
     target: ThreadSaveStorageTarget,
     relativePath: String,
-    content: String,
-    measureAbsolutePathSize: suspend (String) -> Long
+    content: String
 ): Long {
-    return if (target.saveLocation != null) {
+    if (target.saveLocation != null) {
         val path = target.relativeStoragePath(relativePath)
         // The earlier page or record of a thread saved again (a thread that may be gone by now) is kept until the new
         // one is whole.
         fileSystem.replaceFile(target.saveLocation, path, content).getOrThrow()
-        measureThreadSaveUtf8ByteLength(content)
     } else {
         val absolutePath = target.absoluteStoragePath(relativePath)
         fileSystem.writeString(absolutePath, content).getOrThrow()
-        measureAbsolutePathSize(absolutePath)
     }
+    // Counted from the text: a look at the written file could fail, and told a save whose record was written as failed.
+    return measureThreadSaveUtf8ByteLength(content)
 }
 
 internal suspend fun cleanupThreadSaveStorageTarget(

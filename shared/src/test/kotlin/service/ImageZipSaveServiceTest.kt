@@ -41,7 +41,7 @@ class ImageZipSaveServiceTest {
             ),
             boardId = "may/b",
             threadId = "123",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         assertEquals(3, saved.savedItems)
@@ -87,7 +87,7 @@ class ImageZipSaveServiceTest {
             onProgress = { current, total, _, itemBytes, _ ->
                 assertEquals(2, total)
                 progress += current to itemBytes
-            }
+            }, whenWritten = {}
         ).getOrThrow()
 
         assertEquals(1, saved.savedItems)
@@ -134,7 +134,7 @@ class ImageZipSaveServiceTest {
                     failureAnswered.await(5, java.util.concurrent.TimeUnit.SECONDS)
                     Thread.sleep(200)
                 }
-            }
+            }, whenWritten = {}
         ).getOrThrow()
 
         assertEquals(1, saved.failedItems)
@@ -164,7 +164,7 @@ class ImageZipSaveServiceTest {
                 baseDirectory = "manual",
                 onProgress = { _, _, _, itemBytes, _ ->
                     if (itemBytes > 0L) throw CancellationException("test cancellation")
-                }
+                }, whenWritten = {}
             )
         }
 
@@ -182,7 +182,7 @@ class ImageZipSaveServiceTest {
             mediaUrls = listOf("https://may.2chan.net/b/src/gone.jpg"),
             boardId = "b",
             threadId = "1",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         )
 
         assertTrue(result.isFailure)
@@ -205,7 +205,7 @@ class ImageZipSaveServiceTest {
                 baseDirectory = "manual",
                 onProgress = { _, _, _, itemBytes, _ ->
                     if (itemBytes > 0L) throw CancellationException("test cancellation")
-                }
+                }, whenWritten = {}
             )
         }
 
@@ -221,15 +221,16 @@ class ImageZipSaveServiceTest {
         val client = zipTestClient()
 
         val saved = ImageZipSaveService(client.http, fileSystem).save(
-            mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
+            mediaUrls = listOf("https://may.2chan.net/b/src/old.jpg", "https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "3",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         assertEquals("b_3_media.zip", saved.fileName)
         val bytes = fileSystem.readBytes("manual/b_3_media.zip").getOrThrow()
         assertEquals(0x50, bytes[0].toInt() and 0xff)
+        assertTrue(!bytes.contentEquals(OLD_ARCHIVE))
         assertTrue(bytes.decodeToString().contains("new.jpg"))
         assertEquals(listOf("b_3_media.zip"), zipTestFileNames(fileSystem))
         client.close()
@@ -242,10 +243,10 @@ class ImageZipSaveServiceTest {
         val client = zipTestClient()
 
         val result = ImageZipSaveService(client.http, fileSystem).save(
-            mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
+            mediaUrls = listOf("https://may.2chan.net/b/src/old.jpg", "https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "4",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         )
 
         assertTrue(result.isFailure)
@@ -268,7 +269,7 @@ class ImageZipSaveServiceTest {
                 baseDirectory = "manual",
                 onProgress = { _, _, _, itemBytes, _ ->
                     if (itemBytes > 0L) throw CancellationException("test cancellation")
-                }
+                }, whenWritten = {}
             )
         }
 
@@ -284,10 +285,10 @@ class ImageZipSaveServiceTest {
         val client = zipTestClient()
 
         val saved = ImageZipSaveService(client.http, fileSystem).save(
-            mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
+            mediaUrls = listOf("https://may.2chan.net/b/src/old.jpg", "https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "6",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         assertEquals("b_6_media.zip", saved.fileName)
@@ -303,10 +304,10 @@ class ImageZipSaveServiceTest {
         val client = zipTestClient()
 
         val saved = ImageZipSaveService(client.http, fileSystem).save(
-            mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
+            mediaUrls = listOf("https://may.2chan.net/b/src/old.jpg", "https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "7",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         // Without a rename the whole new file is copied into the name (the earlier one went once the new one was
@@ -323,10 +324,10 @@ class ImageZipSaveServiceTest {
         val client = zipTestClient()
 
         val saved = ImageZipSaveService(client.http, fileSystem).save(
-            mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
+            mediaUrls = listOf("https://may.2chan.net/b/src/old.jpg", "https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "8",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         assertTrue(saved.fileName.startsWith("b_8_media-"), saved.fileName)
@@ -347,7 +348,7 @@ class ImageZipSaveServiceTest {
             mediaUrls = listOf("https://may.2chan.net/b/src/new.jpg"),
             boardId = "b",
             threadId = "7",
-            baseDirectory = "manual"
+            baseDirectory = "manual", whenWritten = {}
         ).getOrThrow()
 
         assertEquals(1, saved.savedItems)
@@ -366,7 +367,7 @@ class ImageZipSaveServiceTest {
     }
 
     private fun zipTestClient(status: Int = 200) = FakeHttp(HttpStack.OkHttp) { request ->
-                val payload = request.encodedPath.substringAfterLast('/').encodeToByteArray() + ByteArray(512)
+                val payload = zipTestPayload(request.encodedPath.substringAfterLast('/'))
                 if (status == 200) {
                     respond(payload, status, headers = mapOf("Content-Length" to payload.size.toString()))
                 } else {
@@ -378,7 +379,15 @@ class ImageZipSaveServiceTest {
         fileSystem.listFiles("manual").map { it.substringAfterLast('/') }.sorted()
 
     private companion object {
-        val OLD_ARCHIVE = "previous archive".encodeToByteArray()
+        /** What the site gives for a picture of [name]. */
+        fun zipTestPayload(name: String): ByteArray = name.encodeToByteArray() + ByteArray(512)
+
+        /** An earlier archive of the same thread, holding what the new one holds too: only such a one is replaced. */
+        val OLD_ARCHIVE: ByteArray = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("old.jpg")); zip.write(zipTestPayload("old.jpg")); zip.closeEntry()
+            }
+        }.toByteArray()
     }
 }
 

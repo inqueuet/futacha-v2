@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.boards
 
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.service.HistoryRefresher
@@ -21,10 +22,9 @@ internal fun buildBoardManagementHistoryRefreshSuccessMessage(): String = "履�
 internal fun buildBoardManagementHistoryRefreshBusyMessage(): String = "履歴更新はすでに実行中です"
 
 internal fun buildBoardManagementHistoryRefreshFailureMessage(error: Throwable): String {
-    return "履歴の更新に失敗しました: ${error.message ?: "不明なエラー"}"
+    return com.valoser.futacha.shared.ui.historyRefreshFailureMessage(error)
 }
 
-internal fun buildBoardManagementHistoryBatchDeleteMessage(): String = "履歴を一括削除しました"
 
 internal fun buildBoardManagementHistoryArchiveFailureMessage(actionLabel: String, error: Throwable): String {
     return "履歴アーカイブの${actionLabel}に失敗しました: ${error.message ?: "不明なエラー"}"
@@ -61,15 +61,17 @@ internal data class BoardManagementHistoryDrawerCallbacks(
 
 internal fun buildBoardManagementHistoryDrawerCallbacks(
     coroutineScope: CoroutineScope,
+    /** Exports, imports and board edits run here: they go on to their end when the screen goes. */
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     closeDrawer: suspend () -> Unit,
     onHistoryEntrySelected: (ThreadHistoryEntry) -> Unit,
     onHistoryRefresh: suspend () -> Unit,
-    onHistoryExport: suspend () -> String = { "" },
-    onHistoryExportThenClear: suspend () -> String = { "" },
-    onHistoryExportSelected: suspend (List<ThreadHistoryEntry>) -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryExport: suspend () -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryExportThenClear: suspend () -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryExportSelected: suspend (List<ThreadHistoryEntry>) -> String = { "" },
     onHistoryLoadImportPreview: suspend () -> com.valoser.futacha.shared.ui.FutachaHistoryArchivePreview? = { null },
-    onHistoryImport: suspend () -> String = { "" },
-    onHistoryImportSelected: suspend (Set<String>) -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryImport: suspend () -> String = { "" },
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onHistoryImportSelected: suspend (Set<String>) -> String = { "" },
     onHistoryCleared: () -> Unit,
     showSnackbar: suspend (String) -> Unit,
     currentIsHistoryRefreshing: () -> Boolean,
@@ -88,7 +90,8 @@ internal fun buildBoardManagementHistoryDrawerCallbacks(
         onRefreshClick = refresh@{
             if (currentIsHistoryRefreshing()) return@refresh
             setIsHistoryRefreshing(true)
-            coroutineScope.launch {
+            // Cleared early below (before the snackbar, which waits until dismissed), and here however the job ends.
+            coroutineScope.launchAlwaysCleaning(cleanUp = { setIsHistoryRefreshing(false) }) {
                 // Cleared before showing: showSnackbar suspends until dismissed.
                 val message = try {
                     onHistoryRefresh()
@@ -106,7 +109,7 @@ internal fun buildBoardManagementHistoryDrawerCallbacks(
             }
         },
         onExportClick = {
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryExport()
                     if (message.isNotBlank()) {
@@ -120,7 +123,7 @@ internal fun buildBoardManagementHistoryDrawerCallbacks(
             }
         },
         onExportThenClearClick = {
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryExportThenClear()
                     if (message.isNotBlank()) {
@@ -134,7 +137,7 @@ internal fun buildBoardManagementHistoryDrawerCallbacks(
             }
         },
         onExportSelectedClick = { selectedEntries ->
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryExportSelected(selectedEntries)
                     if (message.isNotBlank()) {
@@ -149,7 +152,7 @@ internal fun buildBoardManagementHistoryDrawerCallbacks(
         },
         onLoadImportPreview = onHistoryLoadImportPreview,
         onImportClick = {
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryImport()
                     if (message.isNotBlank()) {
@@ -163,7 +166,7 @@ internal fun buildBoardManagementHistoryDrawerCallbacks(
             }
         },
         onImportSelectedClick = { selectedSnapshotIds ->
-            coroutineScope.launch {
+            lastingWork.launch {
                 try {
                     val message = onHistoryImportSelected(selectedSnapshotIds)
                     if (message.isNotBlank()) {
@@ -177,12 +180,9 @@ internal fun buildBoardManagementHistoryDrawerCallbacks(
             }
         },
         onBatchDeleteClick = {
-            coroutineScope.launch {
-                onHistoryCleared()
-                // The drawer closes at once; the snackbar (which waits until it goes away) comes after (re-audit L36).
-                launch { closeDrawer() }
-                showSnackbar(buildBoardManagementHistoryBatchDeleteMessage())
-            }
+            // The clear tells its own result once it ended.
+            onHistoryCleared()
+            coroutineScope.launch { closeDrawer() }
         }
     )
 }
@@ -243,8 +243,10 @@ internal data class BoardManagementDialogCallbacks(
 
 internal fun buildBoardManagementDialogCallbacks(
     coroutineScope: CoroutineScope,
-    onAddBoard: suspend (String, String) -> Boolean,
-    onBoardDeleted: suspend (BoardSummary) -> Boolean,
+    /** Exports, imports and board edits run here: they go on to their end when the screen goes. */
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onAddBoard: suspend (String, String) -> Boolean,
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onBoardDeleted: suspend (BoardSummary) -> Boolean,
     setIsAddDialogVisible: (Boolean) -> Unit,
     clearBoardToDelete: () -> Unit,
     showSnackbar: suspend (String) -> Unit
@@ -253,14 +255,14 @@ internal fun buildBoardManagementDialogCallbacks(
         // Each message waits for the save: a board that was not saved is not reported as added (or deleted).
         onAddBoardSubmitted = { name, url ->
             setIsAddDialogVisible(false)
-            coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lastingWork.launch(start = CoroutineStart.UNDISPATCHED) {
                 val saved = onAddBoard(name, url)
                 showSnackbar(if (saved) buildBoardManagementAddBoardSuccessMessage(name) else BOARD_MANAGEMENT_ADD_NOT_SAVED_MESSAGE)
             }
         },
         onAddBoardsSubmitted = { boards ->
             setIsAddDialogVisible(false)
-            coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lastingWork.launch(start = CoroutineStart.UNDISPATCHED) {
                 val saved = boards.count { (name, url) -> onAddBoard(name, url) }
                 showSnackbar(
                     if (saved == boards.size) buildBoardManagementBulkAddSuccessMessage(boards.size)
@@ -270,7 +272,7 @@ internal fun buildBoardManagementDialogCallbacks(
         },
         onDeleteBoardConfirmed = { board ->
             clearBoardToDelete()
-            coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lastingWork.launch(start = CoroutineStart.UNDISPATCHED) {
                 val saved = onBoardDeleted(board)
                 showSnackbar(if (saved) buildBoardManagementDeleteBoardSuccessMessage(board) else BOARD_MANAGEMENT_DELETE_NOT_SAVED_MESSAGE)
             }

@@ -18,6 +18,7 @@ import com.valoser.futacha.shared.classic.settingsOnly
 import com.valoser.futacha.shared.classic.watchWordMatches
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.state.CatalogWatchAlertMatch
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -31,12 +32,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import org.junit.Rule
 
 /**
  * The watch's list as the phone makes it: which board an item opens on, nothing but counts under the app lock, no address
  * cut, the size kept whatever the texts, and the deletes answered once with what happened to the stored item.
  */
 class WatchListBuilderTest {
+    @get:Rule val never = NeverCalled()
+
     private val json = Json { ignoreUnknownKeys = true }
     private val encode: (WatchList) -> String = { json.encodeToString(WatchList.serializer(), it) }
     private val may = BoardSummary(id = "may-b", name = "虹裏", category = "", url = "https://may.2chan.net/b/futaba.php", description = "")
@@ -68,6 +72,23 @@ class WatchListBuilderTest {
         val list = build(words = listOf(result(1, "may-b")), patrol = listOf(result(2, "x"), result(3, "x")), hidden = true)
         assertEquals(WatchList(emptyList(), emptyList(), 1, 2, titlesHidden = true), list)
         assertTrue("猫" !in encode(list))
+    }
+
+    /** The check of the watched threads asks those the watch shows first: it knows how many that is. */
+    @Test fun theLivenessCheckKnowsHowManyTheWatchShows() =
+        assertEquals(WATCH_LIST_MAX_ITEMS, com.valoser.futacha.shared.classic.WATCHED_THREADS_SHOWN)
+
+    /** Asked for by the people using it: a fallen thread is neither listed nor counted, and takes no live one's place. */
+    @Test fun onlyTheThreadsStillThereAreListedAndCounted() {
+        val results = (1..WATCH_LIST_MAX_ITEMS * 2).map { result(it, "x").copy(active = it % 2 == 0) }
+        val even = results.filter { it.active }.map { it.history.threadNo }
+        val list = build(words = results, patrol = results.take(3))
+        assertEquals(even, list.watchWordMatches.map { it.threadId })
+        assertEquals(WATCH_LIST_MAX_ITEMS, list.watchWordMatchTotal)
+        assertEquals(listOf("2") to 1, list.patrol.map { it.threadId } to list.patrolTotal)
+        assertTrue((list.watchWordMatches + list.patrol).all { it.alive })
+        // Under the lock the counts are of the live ones too.
+        assertEquals(WATCH_LIST_MAX_ITEMS to 1, build(results, results.take(3), hidden = true).let { it.watchWordMatchTotal to it.patrolTotal })
     }
 
     @Test fun anAddressIsNeverCutItsItemIsLeftOutAndCounted() {
@@ -177,7 +198,7 @@ class WatchListBuilderTest {
         val patrol = ClassicWatcherRepository(f.store)
         patrol.recordAll(listOf(match(1), match(2)))
         val removals = WatchListRemovals(
-            removeWatchWordMatch = { _, _ -> error("not this list") },
+            removeWatchWordMatch = { _, _ -> never("not this list") },
             removePatrolResult = { key, foundAt -> patrol.deleteFound(FoundPatrolResult(key, foundAt), 2_000L) },
         )
         fun delete(id: Int, commandId: String) =
@@ -218,7 +239,7 @@ class WatchListBuilderTest {
         patrol.recordAll(listOf(match(1).let { it.copy(history = it.history.copy(contentUpdatedAtEpochMillis = 1_500L), words = listOf("犬")) }))
         val newer = patrol.load(1_600L).single()
         assertTrue(newer.insertedAtEpochMillis != shownOnTheWatch)
-        val removals = WatchListRemovals({ _, _ -> error("not this list") }, { key, at -> patrol.deleteFound(FoundPatrolResult(key, at), 2_000L) })
+        val removals = WatchListRemovals({ _, _ -> never("not this list") }, { key, at -> patrol.deleteFound(FoundPatrolResult(key, at), 2_000L) })
         removals.remove(ReceivedWatchCommand.RemoveFromWatchList(WatchListKind.Patrol, url, shownOnTheWatch, "old"))
         assertEquals(WatchListRemoveAnswer("old", false), removals.answers.value.last())
         assertEquals(listOf(newer), patrol.load(2_000L))
@@ -239,7 +260,8 @@ class WatchListBuilderTest {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun aListWatchedOnLeavesAResultWhenItsRetentionPassesWithNothingWritten() = kotlinx.coroutines.test.runTest {
         val f = Store()
-        val patrol = ClassicWatcherRepository(f.store)
+        // The test's own dispatcher for the decoding: the retention is waited for on the test's clock.
+        val patrol = ClassicWatcherRepository(f.store, backgroundDispatcher = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
         patrol.recordAll(listOf(match(1), match(2))) // found at 901 and 902
         val before = f.preferences.value
         val seen = mutableListOf<List<String>>()

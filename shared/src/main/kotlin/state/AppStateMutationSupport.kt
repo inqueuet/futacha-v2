@@ -10,17 +10,15 @@ internal suspend fun <T> setAppStateSimplePreference(
     update: suspend (T) -> Unit,
     label: String,
     tag: String,
-    rethrowIfCancellation: (Throwable) -> Unit,
-    rethrowOnFailure: Boolean = false
-) {
-    persistAppStatePreference(
+    rethrowIfCancellation: (Throwable) -> Unit
+): Boolean {
+    return persistAppStatePreference(
         value = value,
         update = update,
         // The name only: the value can be the app lock's hash or the delete key, and this line goes to logcat and
         // error_log.txt (audit 2026-12-08 G26 / S03-04).
         onFailure = { error -> Logger.e(tag, "Failed to save $label", error) },
-        rethrowIfCancellation = rethrowIfCancellation,
-        rethrowOnFailure = rethrowOnFailure
+        rethrowIfCancellation = rethrowIfCancellation
     )
 }
 
@@ -32,8 +30,8 @@ internal suspend fun <T> setAppStateListPreference(
     label: String,
     tag: String,
     rethrowIfCancellation: (Throwable) -> Unit
-) {
-    persistAppStateListPreference(
+): Boolean {
+    return persistAppStateListPreference(
         values = values,
         serializer = serializer,
         json = json,
@@ -43,6 +41,7 @@ internal suspend fun <T> setAppStateListPreference(
     )
 }
 
+/** Whether the mode is stored (also when it was stored already). */
 internal suspend fun setAppStateCatalogMode(
     boardId: String,
     mode: CatalogMode,
@@ -52,17 +51,20 @@ internal suspend fun setAppStateCatalogMode(
         onWriteFailure: (Throwable) -> Unit,
         transform: (Map<String, CatalogMode>) -> Map<String, CatalogMode>
     ) -> Unit
-) {
+): Boolean {
     val normalizedBoardId = boardId.trim()
     if (normalizedBoardId.isBlank()) {
         Logger.w(tag, "Ignoring catalog mode update with blank boardId")
-        return
+        return false
     }
+    var saved = true
     mutateCatalogModeMap(
         { error ->
+            saved = false
             Logger.e(tag, "Failed to read catalog mode map snapshot", error)
         },
         { error ->
+            saved = false
             Logger.e(tag, "Failed to save catalog mode for $normalizedBoardId: ${mode.name}", error)
         }
     ) { current ->
@@ -72,6 +74,7 @@ internal suspend fun setAppStateCatalogMode(
             current + (normalizedBoardId to mode)
         }
     }
+    return saved
 }
 
 internal suspend fun addAppStateSelfPostIdentifier(

@@ -24,11 +24,11 @@ class ReadAloudMediaControlEffectTest {
         var state by mutableStateOf<ReadAloudMediaControl.State?>(null)
         var shown by mutableStateOf(true)
         val log = mutableListOf<String>()
-        compose.setContent {
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             if (shown) ReadAloudMediaControlEffect("thread", { state },
                 onPlay = { log += "play" }, onPause = { log += "pause" }, onStop = { log += "stop" },
                 onNext = { log += "next" }, onPrevious = { log += "previous" })
-        }
+        }}
         compose.waitForIdle()
         assertNull(ReadAloudMediaControl.current())
         state = ReadAloudMediaControl.State("題", isPlaying = true, index = 0, total = 3)

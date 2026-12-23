@@ -74,7 +74,12 @@ class ViewerImagePainterTest {
             }
         }
         try {
-            composition.setContent {
+            // A started screen, as the viewer always has one: its painter's state is collected only while started.
+            val shown = object : androidx.lifecycle.LifecycleOwner {
+                val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this).apply { currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+                override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+            }
+            composition.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { androidx.compose.runtime.CompositionLocalProvider(androidx.lifecycle.compose.LocalLifecycleOwner provides shown) {
                 val image = rememberViewerImagePainter(request, loader)
                 val presentation = resolveCompatViewerLoadPresentation(
                     request != null, image.state is AsyncImagePainter.State.Success,
@@ -83,7 +88,7 @@ class ViewerImagePainterTest {
                 SideEffect {
                     frames += Frame(request?.data, image.state, presentation)
                 }
-            }
+            } }}
             awaitFrame { it.data == null }
             assertEquals(AsyncImagePainter.State.Empty, frames.last().state)
             assertTrue(requests.isEmpty())

@@ -1,5 +1,9 @@
 package com.valoser.futacha
 
+import android.media.AudioManager
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,10 +25,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso
-import com.valoser.futacha.shared.mode.ModeVolumeKey
 import com.valoser.futacha.shared.mode.ExperienceProfile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import androidx.test.platform.app.InstrumentationRegistry
+import com.valoser.futacha.shared.testing.letTimePass
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -101,7 +106,7 @@ class FutaberVolumeKeysAndSortsInstrumentedTest {
     @After fun restore() {
         if (!::app.isInitialized) return
         runBlocking {
-            app.appStateStore.updateHistory { list -> list.filterNot { it.threadId == "999011" } }
+            app.appStateStore.updateHistory { list -> list.filterNot { it.threadId in setOf("999011", "999012") } }
             app.appStateStore.setNgWords(originalNgWords)
             app.appStateStore.setLastUsedDeleteKey(originalDeleteKey)
             app.compatibilityStore.savePreferences(keys.associateWith { null })
@@ -178,6 +183,25 @@ class FutaberVolumeKeysAndSortsInstrumentedTest {
      */
     private fun selectedTab(): Int = rule.onAllNodesWithTag("futaber-tab").fetchSemanticsNodes()
         .indexOfFirst { it.config.getOrNull(SemanticsProperties.Selected) == true }
+
+    /** The key as the device sends it: into the window that has the focus, through the activity's own key hook. */
+    private fun pressVolumeKey(code: Int) {
+        rule.waitForIdle()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            assertTrue(automation.injectInputEvent(
+                KeyEvent(down, SystemClock.uptimeMillis(), action, code, 0, 0, -1, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD),
+                true
+            ))
+        }
+    }
+
+    private fun volumes(): List<Int> {
+        val audio = app.getSystemService(AudioManager::class.java)
+        return listOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_ALARM)
+            .map(audio::getStreamVolume)
+    }
 
     /** How many grid items fit across the picture list (its width over one item's). */
     private fun galleryColumns(): Int {
@@ -270,9 +294,9 @@ class FutaberVolumeKeysAndSortsInstrumentedTest {
         // An earlier visit may have left the reading position anywhere; start from the top.
         rule.onNodeWithTag("futaber-thread-list").performScrollToIndex(0)
         val start = listScroll()
-        rule.runOnIdle { assertTrue(rule.activity.modeVolumeKeys.dispatch(ModeVolumeKey.DOWN)) }
+        pressVolumeKey(KeyEvent.KEYCODE_VOLUME_DOWN)
         rule.waitUntil(5_000) { listScroll() > start }
-        rule.runOnIdle { assertTrue(rule.activity.modeVolumeKeys.dispatch(ModeVolumeKey.UP)) }
+        pressVolumeKey(KeyEvent.KEYCODE_VOLUME_UP)
         rule.waitUntil(5_000) { listScroll() <= start + 1f }
 
         // "タブのスレッドを切り替え": two tabs, the open thread first.
@@ -290,13 +314,15 @@ class FutaberVolumeKeysAndSortsInstrumentedTest {
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("futaber-tab").fetchSemanticsNodes().size == 2 }
         rule.waitUntil(10_000) { selectedTab() == 0 }
-        // Up at the first tab: nothing to go back to, the key is still taken.
-        rule.runOnIdle { assertTrue(rule.activity.modeVolumeKeys.dispatch(ModeVolumeKey.UP)) }
-        rule.waitForIdle()
+        // Up at the first tab: nothing to go back to, the key is still taken (the device's volume stays as it was).
+        val volumes = volumes()
+        pressVolumeKey(KeyEvent.KEYCODE_VOLUME_UP)
+        rule.letTimePass(1_000)
         assertEquals(0, selectedTab())
-        rule.runOnIdle { assertTrue(rule.activity.modeVolumeKeys.dispatch(ModeVolumeKey.DOWN)) }
+        assertEquals(volumes, volumes())
+        pressVolumeKey(KeyEvent.KEYCODE_VOLUME_DOWN)
         rule.waitUntil(10_000) { selectedTab() == 1 }
-        rule.runOnIdle { assertTrue(rule.activity.modeVolumeKeys.dispatch(ModeVolumeKey.UP)) }
+        pressVolumeKey(KeyEvent.KEYCODE_VOLUME_UP)
         rule.waitUntil(10_000) { selectedTab() == 0 }
     }
 
@@ -326,7 +352,7 @@ class FutaberVolumeKeysAndSortsInstrumentedTest {
         waitForTag("futaber-post")
         rule.onNodeWithTag("futaber-thread-list").performScrollToIndex(0)
         val start = listScroll()
-        rule.runOnIdle { assertTrue(rule.activity.modeVolumeKeys.dispatch(ModeVolumeKey.DOWN)) }
+        pressVolumeKey(KeyEvent.KEYCODE_VOLUME_DOWN)
         rule.waitUntil(5_000) { listScroll() > start }
     }
 

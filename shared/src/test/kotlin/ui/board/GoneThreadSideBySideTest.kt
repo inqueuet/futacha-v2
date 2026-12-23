@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.board
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.NetworkException
+import com.valoser.futacha.shared.testing.NeverCalled
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
@@ -18,6 +19,7 @@ import com.valoser.futacha.shared.ui.board.thread.performThreadLoadWithOfflineFa
 import com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome
 import com.valoser.futacha.shared.ui.board.thread.ARCHIVE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.OFFLINE_FALLBACK_TIMEOUT_MS
+import org.junit.Rule
 
 /**
  * v1 review R-2a: a fallen thread (404/410) opens from its local copy even when the archive is slow and the
@@ -25,6 +27,8 @@ import com.valoser.futacha.shared.ui.board.thread.OFFLINE_FALLBACK_TIMEOUT_MS
  * that answers in time still wins (it may hold more replies).
  */
 class GoneThreadSideBySideTest {
+    @get:Rule val never = NeverCalled()
+
     private fun page(replies: Int) = ThreadPage(
         threadId = "123", boardTitle = "board", expiresAtLabel = null, deletedNotice = null,
         posts = (0..replies).map { Post(id = "$it", author = null, subject = null, timestamp = "", messageHtml = "r$it", imageUrl = null, thumbnailUrl = null) }
@@ -43,7 +47,7 @@ class GoneThreadSideBySideTest {
         archive: suspend () -> ArchiveFallbackOutcome,
         local: suspend () -> ThreadPage?
     ) = ThreadLoadRunnerCallbacks(
-        loadRemoteByUrl = { error("unexpected") },
+        loadRemoteByUrl = { never("unexpected") },
         loadRemoteByBoard = { _, _ -> throw NetworkException("gone", statusCode = 404) },
         loadArchiveFallback = archive,
         loadOfflineFallback = local

@@ -49,20 +49,26 @@ class CompatVideoUpsOfferTest {
     fun theUploadAddsTheNameToTheBody() = runTest {
         var body = "本文"
         val uploaded = mutableListOf<String>()
-        val message = uploadCompatVideoToUps(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(video()), { uploaded += it.fileName; "fu12345.mp4" }) { body = appendCompatPostText(body, it) }
+        val message = uploadCompatVideoToUps(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(video()), { uploaded += it.fileName; "fu12345.mp4" }) { body = appendCompatPostText(body, it); true }
         assertEquals(listOf("clip.mp4"), uploaded)
         assertEquals("本文\nfu12345.mp4", body)
         assertTrue("fu12345.mp4" in message)
-        assertTrue("上げられませんでした" in uploadCompatVideoToUps(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(video()), { error("x") }) { body = "changed" })
+        assertTrue("上げられませんでした" in uploadCompatVideoToUps(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(video()), { error("x") }) { body = "changed"; true })
         assertEquals("本文\nfu12345.mp4", body)
     }
 
     @Test
     fun theFutaberAndFtutterAttachmentAsksInsteadOfRefusing() {
-        val attachment = FutaberAttachment(CoroutineScope(Dispatchers.Unconfined))
-        attachment.offer(video(), defaultBoardPostingCapabilities("https://img.2chan.net/b/futaba.php"), isReply = false)
+        val attachment = FutaberAttachment(CoroutineScope(Dispatchers.Unconfined), com.valoser.futacha.shared.ui.picker.PostFormWork("test"))
+        attachment.offer(video(), defaultBoardPostingCapabilities("https://img.2chan.net/b/futaba.php"), isReply = false, attachment.work.ask())
         assertNotNull(attachment.pendingUps)
         assertNull(attachment.error)
         assertNull(attachment.image)
+    }
+
+    /** A video that went up but whose name the form did not take (started over since) is told, not said to be added. */
+    @Test fun aNameTheFormDidNotTakeIsTold() = runTest {
+        val message = uploadCompatVideoToUps(com.valoser.futacha.shared.util.SanitizedAttachment.forTest(video()), { "fu777.mp4" }) { false }
+        assertEquals(toshiakiUploadedButNotAddedMessage(listOf("fu777.mp4")), message)
     }
 }

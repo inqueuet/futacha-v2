@@ -22,14 +22,14 @@ class FtutterBackupDraftMergeTest {
         val fitting = mapOf(key to FtutterDraft(comment = "x".repeat(remaining)))
         assertEquals(FTUTTER_DRAFT_STORE_MAX_CHARS, encodeFtutterDraftsForStore(current + fitting).length,
             "fixture must occupy the exact encoded budget")
-        val fits = ftutterMergeImportedDrafts(encodeFtutterDraftsForStore(current), fitting)
+        val fits = ftutterMergeImportedDrafts(encodeFtutterDraftsForStore(current), fitting, conflicting = 0)
         assertEquals(FTUTTER_DRAFT_STORE_MAX_CHARS, fits.encoded.length)
         assertEquals(1, fits.added)
         assertEquals(0, fits.rejected)
         val oversized = mapOf(key to FtutterDraft(comment = "x".repeat(remaining + 1)))
         assertEquals(FTUTTER_DRAFT_STORE_MAX_CHARS + 1, encodeFtutterDraftsForStore(current + oversized).length,
             "fixture must exceed the encoded budget by exactly one character")
-        val exceeds = ftutterMergeImportedDrafts(encodeFtutterDraftsForStore(current), oversized)
+        val exceeds = ftutterMergeImportedDrafts(encodeFtutterDraftsForStore(current), oversized, conflicting = 0)
         assertEquals(current, parseFtutterDrafts(exceeds.encoded))
         assertEquals(1, exceeds.rejected)
         assertNotNull(exceeds.notice)
@@ -43,7 +43,7 @@ class FtutterBackupDraftMergeTest {
             "attachment" to FtutterDraft(comment = "keep this intact", sourceAttachmentPath = "p".repeat(4097)),
             "accepted" to FtutterDraft(comment = "😀".repeat(2_000), sourceAttachmentPath = "content://source/image")
         )
-        val fit = ftutterMergeImportedDrafts(null, candidates)
+        val fit = ftutterMergeImportedDrafts(null, candidates, conflicting = 0)
         assertEquals(4, fit.rejected)
         assertEquals(mapOf("accepted" to candidates.getValue("accepted")), parseFtutterDrafts(fit.encoded))
         assertEquals(1, fit.added)
@@ -52,14 +52,14 @@ class FtutterBackupDraftMergeTest {
     @Test fun savingAfterConfirmationKeepsNewEditsAndDoesNotResurrectDeletedDrafts() = runBlocking<Unit> {
         var stored: String? = encodeFtutterDraftsForStore(mapOf("res:deleted" to FtutterDraft(comment = "before confirmation")))
         val imported = linkedMapOf("res:shared" to FtutterDraft(comment = "old backup"), "res:new" to FtutterDraft(comment = "import"))
-        val preview = ftutterMergeImportedDrafts(stored, imported)
+        val preview = ftutterMergeImportedDrafts(stored, imported, conflicting = 0)
         assertEquals(2, preview.added)
-        val writer = FtutterPreferenceWriter(CoroutineScope(coroutineContext), { delay(1); stored }, { _, value -> delay(1); stored = value }) { _, error -> throw error }
+        val writer = FtutterPreferenceWriter(com.valoser.futacha.shared.ui.LastingWork.onTheTestsScope(CoroutineScope(coroutineContext)), { delay(1); stored }, { _, value -> delay(1); stored = value }) { _, error -> throw error }
         val latest = linkedMapOf("res:shared" to FtutterDraft(comment = "edited while confirming"), "res:other" to FtutterDraft(comment = "new current draft"))
         writer.save(FtutterKeys.DRAFTS, encodeFtutterDraftsForStore(latest))
         var actual: FtutterDraftImport? = null
         writer.editAllNow(mapOf(FtutterKeys.DRAFTS to { raw: String? ->
-            com.valoser.futacha.shared.classic.StoredRewrite.from(readFtutterDrafts(raw), ftutterMergeImportedDrafts(raw, imported).also { actual = it }.encoded)
+            com.valoser.futacha.shared.classic.StoredRewrite.from(readFtutterDrafts(raw), ftutterMergeImportedDrafts(raw, imported, conflicting = 0).also { actual = it }.encoded)
         })) { values -> stored = values.getValue(FtutterKeys.DRAFTS) }
         assertEquals(latest + ("res:new" to FtutterDraft(comment = "import")), parseFtutterDrafts(stored))
         assertEquals(1, actual?.rejected)
@@ -70,7 +70,7 @@ class FtutterBackupDraftMergeTest {
 
     @Test fun anIdenticalExistingDraftDoesNotCountAsLostOrConsumeCapacity() {
         val draft = FtutterDraft(comment = "same", sourceAttachmentPath = "/original/image.png")
-        val fit = ftutterMergeImportedDrafts(encodeFtutterDraftsForStore(mapOf("res:1" to draft)), mapOf("res:1" to draft))
+        val fit = ftutterMergeImportedDrafts(encodeFtutterDraftsForStore(mapOf("res:1" to draft)), mapOf("res:1" to draft), conflicting = 0)
         assertEquals(mapOf("res:1" to draft), parseFtutterDrafts(fit.encoded))
         assertEquals(0, fit.added)
         assertEquals(0, fit.rejected)

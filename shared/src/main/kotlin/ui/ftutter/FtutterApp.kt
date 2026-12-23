@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.util.BoundedSavedNullableText
 import com.valoser.futacha.shared.ui.rememberCallback
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
@@ -29,7 +30,6 @@ import androidx.compose.runtime.DontMemoize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -134,6 +134,7 @@ internal fun FtutterApp(data: FtutterAppData, actions: FtutterAppActions, parts:
         onRefreshHistory = actions.onRefreshHistory,
         savePreference = actions.savePreference,
         editPreference = actions.editPreference,
+        editPreferenceNow = actions.editPreferenceNow,
         importPreferences = actions.importPreferences,
     )
 }
@@ -162,9 +163,10 @@ private fun FtutterAppContent(
     aiInbox: FutaberAiInbox?,
     mediaHost: @Composable (@Composable () -> Unit) -> Unit,
     onRefreshHistory: suspend () -> Unit,
-    savePreference: (String, String) -> Unit,
-    /** 保存されている値に変更を当てる（監査M2）。変換が null なら書かない。 */
-    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit,
+    savePreference: (String, String, (FtutterStoredWrite) -> Unit) -> Unit,
+    /** 保存されている値に変更を当てる（監査M2）。変換が null なら書かない。書けたかどうかを答える。 */
+    editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit, (FtutterStoredWrite) -> Unit) -> Unit,
+    editPreferenceNow: suspend (String, com.valoser.futacha.shared.classic.StoredEdit) -> FtutterStoredWrite,
     /** Writes an import's settings in turn with the other writes (re-audit L28); null writes them directly as before. */
     importPreferences: (suspend (Map<String, com.valoser.futacha.shared.classic.StoredEdit>) -> Unit)? = null
 ) {
@@ -181,22 +183,62 @@ private fun FtutterAppContent(
     var notice by noticeHolder
     // 保存の入口：1つの設定の上限（2万字）を超える値は送らず、保存できなかったことを知らせる（監査A9。以前はストアの
     // 例外がログに出るだけで、「登録しました」と出たまま保存されていなかった）。このモードの保存はすべてここを通る。
+    // 書けなかった保存は、ログだけでなく画面にも伝える（以前は onFailure がログに出すだけだった）。
+    val toldIfNotWritten: (FtutterStoredWrite) -> Unit = { answer -> if (answer == FtutterStoredWrite.Failed) notice = FTUTTER_SAVE_FAILED_NOTICE }
     val storeSave = savePreference
     @Suppress("NAME_SHADOWING")
     val savePreference: (String, String) -> Unit = { key, value ->
-        if (com.valoser.futacha.shared.classic.isValidCompatPreference(key, value)) storeSave(key, value) else notice = FTUTTER_SAVE_REFUSED_NOTICE
+        if (com.valoser.futacha.shared.classic.isValidCompatPreference(key, value)) storeSave(key, value, toldIfNotWritten)
+        else notice = FTUTTER_SAVE_REFUSED_NOTICE
+    }
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    /** Settings chosen by one OK: written together, so either all of them hold or none does. */
+    val savePreferencesTogether: FtutterSaveTogether = { values, onSaved ->
+        val importer = importPreferences
+        if (importer == null) { values.forEach { (key, value) -> savePreference(key, value) }; onSaved() } else lastingWork.launch {
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
+                importer(values.mapValues { (_, value) -> { _: String? -> com.valoser.futacha.shared.classic.StoredRewrite.replacing(value) } })
+                onSaved()
+            }.onFailure { failure ->
+                com.valoser.futacha.shared.util.Logger.e("Ftutter", "Failed to save settings together", failure)
+                notice = FTUTTER_SAVE_FAILED_NOTICE
+            }
+        }
     }
     val storeEdit = editPreference
-    @Suppress("NAME_SHADOWING")
-    val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit = { key, transform ->
-        storeEdit(key) { stored ->
+    /**
+     * As editPreference, and [onAnswer] hears whether it was written. A notice of the change is shown there, once it is
+     * [FtutterStoredWrite.Written], never in the transform (which runs before the write: NoticeAfterTheWriteArchitectureTest).
+     */
+    val editPreferenceAnswering: (String, com.valoser.futacha.shared.classic.StoredEdit, (FtutterStoredWrite) -> Unit) -> Unit = { key, transform, onAnswer ->
+        storeEdit(key, { stored ->
             transform(stored)?.let { rewrite ->
                 if (com.valoser.futacha.shared.classic.isValidCompatPreference(key, rewrite.value)) rewrite else {
                     notice = FTUTTER_SAVE_REFUSED_NOTICE
                     null
                 }
             }
+        }) { answer -> toldIfNotWritten(answer); onAnswer(answer) }
+    }
+    @Suppress("NAME_SHADOWING")
+    val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit = { key, transform ->
+        editPreferenceAnswering(key, transform) {}
+    }
+
+    val storeEditNow = editPreferenceNow
+    @Suppress("NAME_SHADOWING")
+    val editPreferenceNow: suspend (String, com.valoser.futacha.shared.classic.StoredEdit) -> FtutterStoredWrite = { key, transform ->
+        var refused = false
+        val written = storeEditNow(key) { stored ->
+            transform(stored)?.let { rewrite ->
+                if (com.valoser.futacha.shared.classic.isValidCompatPreference(key, rewrite.value)) rewrite else {
+                    notice = FTUTTER_SAVE_REFUSED_NOTICE
+                    refused = true
+                    null
+                }
+            }
         }
+        if (refused) FtutterStoredWrite.Refused else written
     }
 
     // AI commands: this stage runs none of them, so every one is answered (left alone they would pile up and replay).
@@ -217,12 +259,12 @@ private fun FtutterAppContent(
     val catalogHolder = remember { FtutterCatalogHolder() }
     val threadMemory = remember { FtutterThreadMemory() }
     // スレ画面・タブ帯より長く持つもの（再監査M3）：送信・過去ログ取得の受け皿と、タブ帯の位置。
-    val threadActions = remember(scope) { FtutterThreadActions(scope) }
+    val threadActions = remember(lastingWork) { FtutterThreadActions(lastingWork) }
     // タブと対になる履歴の書き込みは、すぐに始めて取り消されない形で最後まで書く（L152：書き込みの途中で画面が作り直される・
     // モードを切り替えると[scope]と一緒に取り消され、履歴の行が入らないまま、次にこのモードを開いた時の整理でそのタブが
     // 「履歴に無いタブ」として閉じられた）。
-    fun launchLasting(block: suspend () -> Unit) {
-        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+    fun launchLasting(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
+        lastingWork.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { block() }
         }
     }
@@ -231,10 +273,10 @@ private fun FtutterAppContent(
     // tabs the migration stage has not taken in yet.
     val tabStore = mediaServices?.store
     val sharedTabSource = remember(tabStore) { tabStore?.tabs?.shownSiteTabs() ?: kotlinx.coroutines.flow.flowOf(emptyList()) }
-    val sharedTabs by sharedTabSource.collectAsState(emptyList())
+    val sharedTabs by sharedTabSource.collectAsStateWithLifecycle(emptyList())
     val tabViewSource = remember(tabStore) { tabStore?.tabViews ?: kotlinx.coroutines.flow.flowOf(emptyList()) }
-    val allTabViews by tabViewSource.collectAsState(emptyList())
-    val migrationsSettled by (tabStore?.sharedMigrationsSettled ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) }).collectAsState()
+    val allTabViews by tabViewSource.collectAsStateWithLifecycle(emptyList())
+    val migrationsSettled by (tabStore?.sharedMigrationsSettled ?: remember { kotlinx.coroutines.flow.MutableStateFlow(true) }).collectAsStateWithLifecycle()
     var consumedTabs by remember(tabStore) { mutableStateOf<Set<String>?>(if (tabStore == null) emptySet() else null) }
     LaunchedEffect(tabStore, migrationsSettled, preferences[FtutterKeys.TABS]) {
         val store = tabStore ?: return@LaunchedEffect
@@ -257,13 +299,15 @@ private fun FtutterAppContent(
     }
     val latestHistoryForTabs by rememberUpdatedState(history)
     val latestBoardsState = rememberUpdatedState(boards)
+    // The writer is kept with the store: its row edits go through the newest composition's edit.
+    val latestEditPreferenceNow by rememberUpdatedState(editPreferenceNow)
     val tabWriter = remember(tabStore) {
         FtutterStoreTabWriter(
             store = tabStore,
             boards = { latestBoardsState.value },
             history = { latestHistoryForTabs },
             editRow = { key, transform ->
-                editPreference(key) { stored ->
+                latestEditPreferenceNow(key) { stored ->
                     val read = com.valoser.futacha.shared.classic.ftutter.readFtutterList(stored)
                     com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(transform(read.items)))
                 }
@@ -273,7 +317,7 @@ private fun FtutterAppContent(
     }
     val tabState = remember(tabWriter) {
         FtutterTabState(tabSnapshot, preferences[FtutterKeys.OPENING]?.let(::ftutterCanonicalThreadUrl).orEmpty(), tabWriter) { block ->
-            launchLasting {
+            lastingWork.launch {
                 try {
                     block()
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -367,7 +411,7 @@ private fun FtutterAppContent(
     fun countStat(key: String) {
         editPreference(key) { stored -> com.valoser.futacha.shared.classic.StoredRewrite.replacing(ftutterIncrementedCount(stored)) }
     }
-    val selfPostMap by stateStore.selfPostIdentifiersByThread.collectAsState(emptyMap<String, List<String>>())
+    val selfPostMap by stateStore.selfPostIdentifiersByThread.collectAsStateWithLifecycle(emptyMap<String, List<String>>())
     // スレッドを開くと履歴の先頭へ（原作：開く・個別に更新するたびに先頭へ移る）。閲覧時刻は開いた時だけ書く。
     // [startAtTop]: an opening from the catalog, the history or a link (the extension 「スレッドを先頭から開く」 then shows the
     // first post); moving between tabs passes false and keeps the place.
@@ -442,8 +486,10 @@ private fun FtutterAppContent(
     // RuntimeHost waits for stored boards/history before composing this app, so an empty list is
     // a loaded empty list. Handle it with a notice too, rather than leaving the link pending forever.
     // Key only by the request: later preference/board/history updates must not reopen it.
-    LaunchedEffect(initialThreadDeepLink) {
-        val raw = initialThreadDeepLink ?: return@LaunchedEffect
+    // A post going out ends before the screen changes, as in the other modes; the link is then opened with the boards
+    // and the screen as they are after the wait.
+    val postingInFlight = com.valoser.futacha.shared.ui.LocalPostingInFlight.current
+    val openThreadLink by rememberUpdatedState { raw: String ->
         when (val link = ftutterResolveThreadLink(raw, boards)) {
             FtutterThreadLink.Unparsed -> notice = "スレッドURLを解釈できませんでした"
             FtutterThreadLink.UnknownBoard -> notice = "登録していない板です"
@@ -455,8 +501,7 @@ private fun FtutterAppContent(
         }
         onThreadDeepLinkConsumed(raw)
     }
-    LaunchedEffect(initialBoardDeepLink) {
-        val raw = initialBoardDeepLink ?: return@LaunchedEffect
+    val openBoardLink by rememberUpdatedState { raw: String ->
         when (val link = ftutterResolveBoardLink(raw, boards)) {
             FtutterBoardLink.Unparsed -> notice = "板URLを解釈できませんでした"
             FtutterBoardLink.UnknownBoard -> notice = "登録していない板です"
@@ -464,22 +509,38 @@ private fun FtutterAppContent(
         }
         onBoardDeepLinkConsumed(raw)
     }
+    // A link from outside opens only while the person made no move since (ScreenMoves); it is used up either way.
+    val threadDeepLinkConsumed by rememberUpdatedState(onThreadDeepLinkConsumed)
+    val boardDeepLinkConsumed by rememberUpdatedState(onBoardDeepLinkConsumed)
+    LaunchedEffect(initialThreadDeepLink) {
+        val raw = initialThreadDeepLink ?: return@LaunchedEffect
+        val move = appNavigation.moves.sinceNow()
+        postingInFlight?.awaitIdle()
+        if (!appNavigation.moves.showIfLatest(move) { openThreadLink(raw) }) threadDeepLinkConsumed(raw)
+    }
+    LaunchedEffect(initialBoardDeepLink) {
+        val raw = initialBoardDeepLink ?: return@LaunchedEffect
+        val move = appNavigation.moves.sinceNow()
+        postingInFlight?.awaitIdle()
+        if (!appNavigation.moves.showIfLatest(move) { openBoardLink(raw) }) boardDeepLinkConsumed(raw)
+    }
 
     // ---- 拡張機能（既定OFF） ----
     // 他モードと共有のNG（画像NGのルールを含む）。下の`ngRules`（このモードのNG）と名前が重なるので先に取っておく。
     val compatNgRules = ngRules
     val extensions = remember(preferences) { parseFtutterExtensions(preferences) }
     val commonNgOn = FtutterExtension.COMMON_NG in extensions
-    val sharedNgWords by stateStore.ngWords.collectAsState(emptyList())
-    val sharedNgHeaders by stateStore.ngHeaders.collectAsState(emptyList())
-    val sharedCatalogNgWords by stateStore.catalogNgWords.collectAsState(emptyList())
+    val sharedNgWords by stateStore.ngWords.collectAsStateWithLifecycle(emptyList())
+    val sharedNgHeaders by stateStore.ngHeaders.collectAsStateWithLifecycle(emptyList())
+    val sharedCatalogNgWords by stateStore.catalogNgWords.collectAsStateWithLifecycle(emptyList())
 
     // ---- NG・マーク・削除キー・書き込み ----
     val ngRules = remember(preferences[FtutterKeys.NG_LIST]) { parseFtutterNgList(preferences[FtutterKeys.NG_LIST]) }
     // 既定値を書かない形で保存し、それでも上限に入らなければ断って理由を出す（監査A9）。変更は保存されている一覧へ当てる
     // （監査M2。画面の一覧は保存より遅れて届くので、続けて消す・足すと1回目が戻っていた）。保存できた時だけ[savedNotice]を出す。
     val saveNgRules: FtutterNgEdit = { transform, savedNotice ->
-        editPreference(FtutterKeys.NG_LIST) { stored ->
+        var written: String? = null
+        editPreferenceAnswering(FtutterKeys.NG_LIST, { stored ->
             val read = readFtutterNgList(stored)
             val before = read.items
             val after = transform(before)
@@ -488,12 +549,12 @@ private fun FtutterAppContent(
                 after == before -> null
                 problem != null -> { notice = problem; null }
                 else -> {
-                    // M55：原作は足した時に「abc を追加しました」と知らせる。
-                    (savedNotice ?: ftutterNgAddedNotice(before, after))?.let { notice = it }
+                    // M55：原作は足した時に「abc を追加しました」と知らせる。書けた後に出す。
+                    written = savedNotice ?: ftutterNgAddedNotice(before, after)
                     com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterNgListForStore(after))
                 }
             }
-        }
+        }) { answer -> if (answer == FtutterStoredWrite.Written) written?.let { notice = it } }
     }
     val manualMarks = remember(preferences[com.valoser.futacha.shared.classic.MANUAL_POST_MARKS_KEY]) {
         com.valoser.futacha.shared.classic.decodeManualPostMarks(preferences[com.valoser.futacha.shared.classic.MANUAL_POST_MARKS_KEY])
@@ -501,27 +562,33 @@ private fun FtutterAppContent(
     // 削除キー：初回に英数字8文字を作る（原作どおり。他モードの削除キーとは別に持つ）。
     val deleteKey = preferences[FtutterKeys.DELETE_KEY]?.takeIf { it.isNotBlank() }
     // D-B6 (J6)：削除キーは4モードで1つ。共有の最後に使った削除キーと同じ値にそろえる（初回は共有側が勝つ）。
-    val sharedDeleteKey by stateStore.observedLastUsedDeleteKey.collectAsState(null)
+    val sharedDeleteKey by stateStore.observedLastUsedDeleteKey.collectAsStateWithLifecycle(null)
     var syncedDeleteKey by appDialogs.syncedDeleteKeyState
     LaunchedEffect(deleteKey, sharedDeleteKey) {
-        val plan = ftutterDeleteKeySync(deleteKey, sharedDeleteKey, syncedDeleteKey) { ftutterGenerateDeleteKey() }
+        // Not read yet is not "no key set": nothing is written until the shared key is known (the old own key, or a new
+        // one, went over the key the other modes use).
+        val shared = sharedDeleteKey ?: return@LaunchedEffect
+        // Agreed only once both are seen to hold it, never when the write is asked for: it may fail.
+        if (deleteKey != null && deleteKey == shared) syncedDeleteKey = shared
+        val plan = ftutterDeleteKeySync(deleteKey, shared, syncedDeleteKey) { ftutterGenerateDeleteKey() }
         plan.own?.let { savePreference(FtutterKeys.DELETE_KEY, it) }
-        plan.shared?.let { stateStore.setLastUsedDeleteKey(it) }
-        syncedDeleteKey = plan.own ?: plan.shared ?: deleteKey
+        // Not stored (logged there): syncedDeleteKey stays, so the next change of either key decides again.
+        plan.shared?.let { val _ = stateStore.setLastUsedDeleteKey(it) }
     }
     // シートで送信に失敗した時の添付（下書きにはファイルが残らないので、次に同じ所へ開いた時に戻す。T-B3）。
     var threadRefreshSignal by appNavigation.threadRefreshSignalState
-    val pickerPreference by stateStore.attachmentPickerPreference.collectAsState(com.valoser.futacha.shared.util.AttachmentPickerPreference.MEDIA)
-    val preferredFileManager by stateStore.getPreferredFileManager().collectAsState(null)
+    val pickerPreference by stateStore.attachmentPickerPreference.collectAsStateWithLifecycle(com.valoser.futacha.shared.util.AttachmentPickerPreference.MEDIA)
+    val preferredFileManager by stateStore.getPreferredFileManager().collectAsStateWithLifecycle(null)
     fun repositoryFor(board: BoardSummary) = if (board.isMockBoard()) mockRepository else repository
     // 送信は、ふたちゃ・ふたばー風と同じ共有の処理（公式の送信前処理・フォームの取得・自動再送の抑止を含む）。
-    suspend fun sendPost(target: FtutterPostTarget, input: FtutterPostInput): Result<String?> {
+    @com.valoser.futacha.shared.util.OutlivesTheScreen suspend fun sendPost(target: FtutterPostTarget, input: FtutterPostInput): Result<String?> {
         return sendFtutterPost(
             target = target,
             input = input,
             boards = boards,
             repositoryFor = { repositoryFor(it) },
             stateStore = stateStore,
+            marks = mediaServices?.store?.let { com.valoser.futacha.shared.ui.picker.PostSendMarks(it) },
         )
     }
     // 原作のバックアップ（.ftt）の取り込み：選ぶ→復号→読み替え→確認→今の設定に足す。
@@ -569,13 +636,13 @@ private fun FtutterAppContent(
     fun applyBackup(plan: FtutterBackupPlan) {
         applyFtutterBackup(
             plan = plan,
-            editPreference = editPreference,
+            editPreferenceNow = editPreferenceNow,
             importPreferences = importPreferences,
             mediaServices = mediaServices,
             noticeRef = StateRef({ notice }, { notice = it }),
             preferences = preferences,
             savePreference = savePreference,
-            scope = scope,
+            scope = lastingWork,
             stateStore = stateStore,
             tabStore = tabStore,
             boards = boards,
@@ -662,10 +729,14 @@ private fun FtutterAppContent(
     fun restoreClosed(): String? {
         if (closedTabCount <= 0) return null
         val restoreRequest = stateStore.askHistoryReopen()
-        tabState.restore { restored ->
-            if (restored == null) {
-                notice = "戻せるタブがありません"
-                return@restore
+        // The write waits its turn: a thread opened meanwhile stays, and the tab comes back without being shown.
+        val move = appNavigation.moves.ask()
+        tabState.restore { answer ->
+            val restored = when (answer) {
+                is FtutterTabRestore.Back -> answer
+                FtutterTabRestore.Nothing -> { notice = "戻せるタブがありません"; return@restore }
+                // The failed write said so itself.
+                FtutterTabRestore.NotSaved -> return@restore
             }
             val url = restored.url
             val tab = restored.tab
@@ -680,7 +751,7 @@ private fun FtutterAppContent(
                     ) }
                 }
             }
-            if (screen is FtutterScreen.Thread) openTabUrl(url)
+            val _ = appNavigation.moves.showIfLatest(move) { if (screen is FtutterScreen.Thread) openTabUrl(url) }
             notice = "タブを戻しました：" + (tab?.title?.ifBlank { tab.threadNo } ?: historyByUrl[url]?.title?.ifBlank { null } ?: url)
         }
         return "タブを戻しています"
@@ -692,19 +763,24 @@ private fun FtutterAppContent(
     }
     fun dismissHistoryRows(entries: List<ThreadHistoryEntry>) {
         if (entries.isEmpty()) return
-        scope.launch {
+        lastingWork.launch {
             try {
-                com.valoser.futacha.shared.ui.dismissHistoryEntries(
-                    stateStore = stateStore,
-                    autoSavedThreadRepository = autoSavedThreadRepository,
-                    importedHistoryRepository = importedHistoryRepository,
-                    compatibilityStore = mediaServices?.store,
-                    entries = entries,
-                    onAutoSavedThreadDeleteFailure = {
-                        com.valoser.futacha.shared.util.Logger.e("Ftutter", "Failed to delete the auto-saved copy", it)
+                when (
+                    val deleted = com.valoser.futacha.shared.ui.dismissHistoryEntries(
+                        stateStore = stateStore,
+                        autoSavedThreadRepository = autoSavedThreadRepository,
+                        importedHistoryRepository = importedHistoryRepository,
+                        compatibilityStore = mediaServices?.store,
+                        entries = entries,
+                    )
+                ) {
+                    com.valoser.futacha.shared.ui.HistoryDeletion.Done -> Unit
+                    com.valoser.futacha.shared.ui.HistoryDeletion.NotWritten -> notice = "履歴を削除できませんでした"
+                    is com.valoser.futacha.shared.ui.HistoryDeletion.SavedCopiesLeft -> {
+                        deleted.failures.forEach { com.valoser.futacha.shared.util.Logger.e("Ftutter", "Failed to delete the auto-saved copy", it) }
                         notice = com.valoser.futacha.shared.ui.futaber.FUTABER_AUTO_SAVE_DELETE_FAILED_NOTICE
                     }
-                )
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -738,6 +814,7 @@ private fun FtutterAppContent(
             tabState = tabState,
             threadMemory = threadMemory,
             threadRepository = threadRepository,
+            answers = threadActions.answers,
         )
     }
     // ドロワーはカタログ・スレッドだけ。それ以外の画面へ移ったら閉じた状態に戻す（監査A3：板一覧へ移っても開いたまま残り、
@@ -861,7 +938,7 @@ private fun FtutterAppContent(
 
     // スレへのdel（スレの本文＝No.がスレ番号）。確認は呼ぶ側で出す。
     fun sendThreadDel(board: BoardSummary, threadId: String) {
-        scope.launch {
+        lastingWork.launch {
             val result = com.valoser.futacha.shared.ui.board.thread.performThreadAction {
                 com.valoser.futacha.shared.ui.board.thread.requireWritableThreadBoard(board.url)
                 repositoryFor(board).requestDeletion(ftutterNetworkUrl(board.url), threadId, threadId, com.valoser.futacha.shared.ui.board.thread.DEFAULT_DEL_REASON_CODE)
@@ -885,9 +962,10 @@ private fun FtutterAppContent(
             catalogGesture = rememberCallback { action: FtutterGestureAction, board: BoardSummary -> catalogGesture(action, board) },
             catalogHolder = catalogHolder,
             commonNgOn = commonNgOn,
+            compatNgRules = compatNgRules,
             deleteHistoryUrls = rememberCallback { urls: Collection<String> -> deleteHistoryUrls(urls) },
             dismissHistoryRows = rememberCallback { entries: List<ThreadHistoryEntry> -> dismissHistoryRows(entries) },
-            editPreference = editPreference,
+            editPreference = editPreferenceAnswering,
             extensions = extensions,
             gesture = gesture,
             history = history,
@@ -896,6 +974,7 @@ private fun FtutterAppContent(
             appNavigation = appNavigation,
             latestBoardsState = latestBoardsState,
             launchLasting = rememberCallback { block: suspend () -> Unit -> launchLasting(block) },
+            mediaServices = mediaServices,
             mockRepository = mockRepository,
             ngRules = ngRules,
             noticeRef = StateRef({ notice }, { notice = it }),
@@ -925,6 +1004,7 @@ private fun FtutterAppContent(
             current = current,
             strip = strip,
             twoPane = twoPane,
+            savePreferencesTogether = savePreferencesTogether,
             boards = boards,
             compatNgRules = compatNgRules,
             countStat = rememberCallback { key: String -> countStat(key) },
@@ -1017,6 +1097,7 @@ private fun FtutterAppContent(
             restoreClosedFn = rememberCallback { -> restoreClosed() },
             saveNgRules = saveNgRules,
             savePreference = savePreference,
+            savePreferencesTogether = savePreferencesTogether,
             scope = scope,
             sharedCatalogNgWordsRef = StateRef({ sharedCatalogNgWords }),
             sharedTabEntries = sharedTabEntries,
@@ -1052,21 +1133,26 @@ private fun FtutterAppContent(
         historyMenu?.let { url ->
             FtutterThumbDialog(
                 hasHistory = historyByUrl[url] != null,
+                pictureNg = null,
                 onDismiss = { historyMenu = null },
                 onAction = { action ->
                     historyMenu = null
                     val board = ftutterBoardForUrl(boards, url)
                     val title = historyByUrl[url]?.title.orEmpty()
                     when (action) {
-                        FtutterThumbAction.HIDE -> editPreference(FtutterKeys.HIDDEN_THREADS) { stored ->
-                            val read = readFtutterHiddenThreads(stored)
-                            val (next, dropped) = ftutterHiddenThreadsWith(read.items, url)
-                            notice = ftutterHiddenNotice(dropped)
-                            com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(next))
+                        FtutterThumbAction.HIDE -> {
+                            var hidden: String? = null
+                            editPreferenceAnswering(FtutterKeys.HIDDEN_THREADS, { stored ->
+                                val read = readFtutterHiddenThreads(stored)
+                                val (next, dropped) = ftutterHiddenThreadsWith(read.items, url)
+                                hidden = ftutterHiddenNotice(dropped)
+                                com.valoser.futacha.shared.classic.StoredRewrite.from(read, encodeFtutterList(next))
+                            }) { answer -> if (answer == FtutterStoredWrite.Written) hidden?.let { notice = it } }
                         }
                         FtutterThumbAction.DELETE_HISTORY -> historyDeleteConfirm = url
                         FtutterThumbAction.ADD_TAB -> { tabState.push(url); notice = "タブに追加しました" }
                         FtutterThumbAction.DEL -> if (board == null) notice = "登録していない板です" else historyDelConfirm = url
+                        FtutterThumbAction.NG_PICTURE -> Unit // not offered here: a history row keeps no address of the picture itself
                         FtutterThumbAction.PICKUP, FtutterThumbAction.NG_TITLE -> historyNgDraft = FtutterNgRule(
                             title,
                             if (action == FtutterThumbAction.PICKUP) FtutterNgType.PICKUP.stored else FtutterNgType.TITLE.stored,
@@ -1115,7 +1201,7 @@ private fun FtutterAppContent(
             )
         }
         toolbarEditor?.let { kind ->
-            FtutterOrderEditorHost(kind, preferences, savePreference, onClose = { toolbarEditor = null })
+            FtutterOrderEditorHost(kind, preferences, savePreferencesTogether, onClose = { toolbarEditor = null })
         }
         if (backupLoading != null) {
             FutachaAppLockAwareWindow { androidx.compose.material3.AlertDialog(
@@ -1157,6 +1243,7 @@ private fun FtutterAppContent(
             countStat = rememberCallback { key: String -> countStat(key) },
             deleteKey = deleteKey,
             editPreference = editPreference,
+            editPreferenceNow = editPreferenceNow,
             extensions = extensions,
             appDialogs = appDialogs,
             httpClient = httpClient,
@@ -1169,6 +1256,7 @@ private fun FtutterAppContent(
             repository = repository,
             savePreference = savePreference,
             scope = scope,
+            lastingWork = lastingWork,
             sendPost = { target, input -> sendPost(target, input) },
             appNavigation = appNavigation,
         )

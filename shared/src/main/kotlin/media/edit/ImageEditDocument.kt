@@ -47,9 +47,15 @@ internal data class ImageEditDocument(
         check(!hasEmptyContour) { "空の輪郭があります。塗り足すか、枠全体に戻してから保存してください" }
         check(!needsReview) { "画像全体を確認し、「確認・修正済み」にしてから保存してください" }
     }
+    /** This document with one more region of a free id; null when it is full. Taken from the document it is added to. */
+    fun withNewRegion(): Pair<ImageEditDocument, Int>? {
+        if (regions.size >= MAX_REGIONS) return null
+        val id = (regions.maxOfOrNull { it.id } ?: 0) + 1
+        return copy(regions = regions + EditRegion(id)) to id
+    }
     fun validated(): ImageEditDocument = apply {
-        require(strokes.size <= 128 && strokes.sumOf { it.points.size } <= 32_768) { "手描きの上限です。画像を保存して編集を続けてください" }
-        require(regions.size <= 16 && regions.map { it.id }.distinct().size == regions.size) { "枠は16個までです" }
+        require(strokes.size <= 128 && strokes.sumOf { it.points.size } <= MAX_POINTS) { STROKES_FULL_MESSAGE }
+        require(regions.size <= MAX_REGIONS && regions.map { it.id }.distinct().size == regions.size) { "枠は16個までです" }
         require(brushBlockFraction.isFinite() && brushBlockFraction in .005f.. .2f && brushOpacity.isFinite() && brushOpacity in 0f..1f)
         strokes.forEach { s ->
             require(s.points.isNotEmpty() && s.diameter.isFinite() && s.diameter in .005f.. .3f)
@@ -65,6 +71,10 @@ internal data class ImageEditDocument(
     }
 }
 
+private const val MAX_REGIONS = 16
+private const val MAX_POINTS = 32_768
+private const val STROKES_FULL_MESSAGE = "手描きの上限です。画像を保存して編集を続けてください"
+
 /** The fields of an [ImageEditDocument] its picture is drawn from (not the review marks). */
 internal data class ImageEditPixels(
     val strokes: List<EditStroke>,
@@ -79,14 +89,52 @@ internal data class ImageEditPixels(
  * "Reviewed" is set only by [review], with the pixels of the image the person looked at: an edit never sets it, and an edit
  * that changes the picture clears it. Marking the newest edit while an older image was on screen confirmed what was not seen.
  */
-internal class ImageEditHistory {
-    private val current = MutableStateFlow(ImageEditDocument())
+/** [initial] is where the history starts: a session brought back after the process ended starts from its kept document. */
+internal class ImageEditHistory(initial: ImageEditDocument = ImageEditDocument()) {
+    private val current = MutableStateFlow(initial.validated())
     val document = current.asStateFlow()
+    private val committedFlow = MutableStateFlow(current.value)
+    /** The document after each commit, undo and redo (never a gesture still running): what a kept session writes. */
+    val committedDocument = committedFlow.asStateFlow()
     val availability = MutableStateFlow(false to false)
     private fun notifyHistory() { availability.value = canUndo to canRedo }
     private var committed = current.value
     private val undo = ArrayDeque<ImageEditDocument>()
     private val redo = ArrayDeque<ImageEditDocument>()
+    /**
+     * One drag, from its start. An undo, a redo, a cancel or a review ends it while the finger is still down: what the
+     * finger does afterwards belongs to nothing, and is dropped. (The points went on into another, finished stroke.)
+     */
+    class Gesture internal constructor() { internal var stroke: DrawnStroke? = null }
+    internal class DrawnStroke(val points: GrowingPoints, val value: EditStroke)
+    private var gesture: Gesture? = null
+    fun beginGesture(): Gesture = Gesture().also { gesture = it }
+    fun isOpen(asked: Gesture?): Boolean = asked != null && asked === gesture
+
+    /** A stroke starts in [asked]; fails as an edit past the limits does. */
+    fun beginStroke(asked: Gesture, point: EditPoint, diameter: Float, erase: Boolean) {
+        if (!isOpen(asked)) return
+        val free = MAX_POINTS - current.value.strokes.sumOf { it.points.size }
+        require(free > 0) { STROKES_FULL_MESSAGE }
+        val points = GrowingPoints(free)
+        check(points.add(point))
+        val stroke = EditStroke(points.list(), diameter, erase)
+        preview { it.copy(strokes = it.strokes + stroke) }
+        asked.stroke = DrawnStroke(points, stroke)
+    }
+
+    /** One more point of the stroke of [asked]; nothing when that drag is over. Its cost does not grow with the stroke. */
+    fun extendStroke(asked: Gesture, point: EditPoint) {
+        val drawn = asked.stroke
+        val before = current.value
+        if (!isOpen(asked) || drawn == null || before.strokes.lastOrNull() !== drawn.value) return
+        require(point.x in 0f..1f && point.y in 0f..1f)
+        require(drawn.points.add(point)) { STROKES_FULL_MESSAGE }
+        val longer = drawn.value.copy(points = drawn.points.list())
+        asked.stroke = DrawnStroke(drawn.points, longer)
+        // Checked as it began; a point within the picture and the limit breaks no other check.
+        current.value = before.copy(strokes = before.strokes.dropLast(1) + longer, reviewed = false)
+    }
     val canUndo get() = undo.isNotEmpty()
     val canRedo get() = redo.isNotEmpty()
     fun preview(transform: (ImageEditDocument) -> ImageEditDocument) {
@@ -113,12 +161,27 @@ internal class ImageEditHistory {
         if (current.value == committed) return
         undo.addLast(committed)
         if (undo.size > 50) undo.removeFirst()
-        committed = current.value; redo.clear(); notifyHistory()
+        // A finished stroke holds its own points, and no longer the storage it grew in.
+        gesture?.stroke?.let { drawn ->
+            val finished = drawn.value.copy(points = drawn.value.points.toList())
+            current.value = current.value.let { now -> now.copy(strokes = now.strokes.map { if (it === drawn.value) finished else it }) }
+            gesture?.stroke = DrawnStroke(drawn.points, finished)
+        }
+        committed = current.value; redo.clear(); notifyHistory(); committedFlow.value = committed
     }
     fun change(transform: (ImageEditDocument) -> ImageEditDocument) { preview(transform); commit() }
-    fun cancelGesture() { current.value = committed }
-    fun undo() { cancelGesture(); if (undo.isNotEmpty()) { redo.addLast(committed); committed = undo.removeLast(); current.value = committed; notifyHistory() } }
-    fun redo() { cancelGesture(); if (redo.isNotEmpty()) { undo.addLast(committed); committed = redo.removeLast(); current.value = committed; notifyHistory() } }
+    /**
+     * Adds a region and answers its id; null when the document is full. The id comes from the newest document, not from
+     * the one a screen drew: two presses before the next frame made two regions of one id, which no document may hold.
+     */
+    fun addRegion(): Int? {
+        var added: Int? = null
+        change { document -> document.withNewRegion()?.let { (next, id) -> added = id; next } ?: document }
+        return added
+    }
+    fun cancelGesture() { gesture = null; current.value = committed }
+    fun undo() { cancelGesture(); if (undo.isNotEmpty()) { redo.addLast(committed); committed = undo.removeLast(); current.value = committed; notifyHistory(); committedFlow.value = committed } }
+    fun redo() { cancelGesture(); if (redo.isNotEmpty()) { undo.addLast(committed); committed = redo.removeLast(); current.value = committed; notifyHistory(); committedFlow.value = committed } }
 }
 
 internal data class EditorViewport(val left: Float, val top: Float, val width: Float, val height: Float) {

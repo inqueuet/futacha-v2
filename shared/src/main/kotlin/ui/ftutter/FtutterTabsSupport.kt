@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.network.BoardsOfRows
+import com.valoser.futacha.shared.network.futabaAddressOfArchive
 import com.valoser.futacha.shared.ui.TabStripScale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,11 +91,11 @@ internal fun ftutterFitTabs(
 
 /** 履歴の行のスレッドURL（ふたちゃ・ふたばー風は`boardUrl`にスレッド自身のURLを入れる）。 */
 internal fun ftutterHistoryThreadUrl(entry: ThreadHistoryEntry, boards: List<BoardSummary>): String? =
-    ftutterHistoryThreadUrl(entry) { id -> boards.firstOrNull { it.id == id } }
+    ftutterHistoryThreadUrl(entry, BoardsOfRows(boards))
 
-private inline fun ftutterHistoryThreadUrl(entry: ThreadHistoryEntry, boardOf: (String) -> BoardSummary?): String? {
-    if (entry.boardUrl.contains("/res/")) return ftutterCanonicalThreadUrl(entry.boardUrl)
-    val board = boardOf(entry.boardId) ?: return null
+private fun ftutterHistoryThreadUrl(entry: ThreadHistoryEntry, boards: BoardsOfRows): String? {
+    if (entry.boardUrl.contains("/res/")) return ftutterCanonicalThreadUrl(futabaAddressOfArchive(entry.boardUrl))
+    val board = boards.of(entry) ?: return null
     return ftutterCanonicalThreadUrl(ftutterThreadUrl(board, entry.threadId))
 }
 
@@ -102,9 +104,9 @@ private inline fun ftutterHistoryThreadUrl(entry: ThreadHistoryEntry, boardOf: (
  * 以前は行ごとに板の一覧を頭から探していた）。画面では最初の1回の後はメインスレッドの外で作る（[rememberFtutterHistoryByUrl]）。
  */
 internal fun ftutterHistoryByUrl(history: List<ThreadHistoryEntry>, boards: List<BoardSummary>): Map<String, ThreadHistoryEntry> {
-    val boardById = HashMap<String, BoardSummary>(boards.size * 2).apply { boards.forEach { if (it.id !in this) put(it.id, it) } }
+    val boardsOfRows = BoardsOfRows(boards)
     val map = LinkedHashMap<String, ThreadHistoryEntry>()
-    history.forEach { entry -> ftutterHistoryThreadUrl(entry) { boardById[it] }?.let { url -> if (url !in map) map[url] = entry } }
+    history.forEach { entry -> ftutterHistoryThreadUrl(entry, boardsOfRows)?.let { url -> if (url !in map) map[url] = entry } }
     return map
 }
 
@@ -124,9 +126,11 @@ internal fun rememberFtutterHistoryByUrl(history: List<ThreadHistoryEntry>, boar
 @androidx.compose.runtime.Composable
 internal fun <A, B, T> rememberFtutterOffMain(a: A, b: B, compute: (A, B) -> T): T {
     val first = androidx.compose.runtime.remember { Triple(compute(a, b), a, b) }
+    // Run on another thread after the start: the newest composition's step.
+    val latestCompute = androidx.compose.runtime.rememberUpdatedState(compute)
     val state = androidx.compose.runtime.produceState(first.first, a, b) {
         if (first.second === a && first.third === b) return@produceState
-        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { compute(a, b) }
+        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { latestCompute.value(a, b) }
     }
     return state.value
 }
@@ -294,11 +298,19 @@ internal fun ftutterNextOpening(before: List<String>, after: List<String>, close
  * its way the stores' snapshots are kept aside, and the newest is shown when they are all done (a snapshot arriving
  * before the write's own would otherwise take the change back for a moment).
  */
+/**
+ * Starts a tab write on work that outlives the screen (the app gives lasting work; a test its own queue). Its block is
+ * marked, so Lint keeps the store's writes inside it.
+ */
+internal fun interface FtutterTabLaunch {
+    fun launch(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit)
+}
+
 internal class FtutterTabState(
     initial: FtutterTabSnapshot,
     initialOpening: String,
     private val writer: FtutterTabWriter,
-    private val launch: (suspend () -> Unit) -> Unit
+    private val launcher: FtutterTabLaunch
 ) {
     private var all: List<String> = initial.all
     var protected by mutableStateOf(initial.protected)
@@ -345,9 +357,9 @@ internal class FtutterTabState(
         if (pending == 0) latest?.let(::show)
     }
 
-    private fun write(block: suspend () -> Unit) {
+    private fun write(@com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit) {
         pending++
-        launch {
+        launcher.launch {
             try {
                 block()
             } finally {
@@ -379,11 +391,13 @@ internal class FtutterTabState(
         write { writer.close(targets) }
     }
 
-    /** Brings back the newest closed tab this mode may; [onDone] gets it (null: nothing to bring back). */
-    fun restore(onDone: (FtutterRestoredTab?) -> Unit) {
+    /** Brings back the newest closed tab this mode may; [onDone] gets what it came to. */
+    fun restore(onDone: (FtutterTabRestore) -> Unit) {
+        val openingWhenAsked = openingUrl
         write {
             val restored = writer.restore()
-            if (restored != null) openingUrl = restored.url
+            // A thread opened since is the one open; the tab only comes back beside it.
+            if (restored is FtutterTabRestore.Back && openingUrl == openingWhenAsked) openingUrl = restored.url
             onDone(restored)
         }
     }

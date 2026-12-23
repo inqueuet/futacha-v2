@@ -711,6 +711,41 @@ class HttpBoardApiTest {
         }
     }
 
+    /** An action that may have been applied is never told as a plain failure, which invites sending it again. */
+    @Test
+    fun anActionThatMayHaveBeenAppliedIsToldAsUnknown() = runBlocking {
+        var answer: FakeHttpScope.() -> FakeResponse = { htmlResponse("") }
+        val api = createApi { _ -> answer() }
+        val actions = mapOf<String, suspend () -> Unit>(
+            "del" to { api.requestDeletion("https://may.2chan.net/b/", "777", "123", "110") },
+            "own deletion" to { api.deleteByUser("https://may.2chan.net/b/", "777", "123", "pass1234", false) },
+            "vote" to { api.voteSaidane("https://may.2chan.net/b/", "777", "123") },
+        )
+        val endings = listOf<Triple<String, FakeHttpScope.() -> FakeResponse, Boolean>>(
+            Triple("302", { htmlResponse("", status = 302) }, true),
+            Triple("500", { htmlResponse("", status = 500) }, true),
+            Triple("504", { htmlResponse("", status = 504) }, true),
+            Triple("read timed out", { throw java.net.SocketTimeoutException("Read timed out") }, true),
+            Triple("cut", { throw java.io.IOException("unexpected end of stream") }, true),
+            Triple("403", { htmlResponse("", status = 403) }, false),
+            Triple("404", { htmlResponse("", status = 404) }, false),
+            Triple("no address", { throw java.net.UnknownHostException("may.2chan.net") }, false),
+            Triple("no connection", { throw java.net.ConnectException("refused") }, false),
+            Triple("connect timed out", { throw java.net.SocketTimeoutException("Connect timed out") }, false),
+        )
+        try {
+            actions.forEach { (action, run) ->
+                endings.forEach { (ending, response, unknown) ->
+                    answer = response
+                    val message = assertFailsWith<NetworkException>("$action, $ending") { run() }.message.orEmpty()
+                    assertEquals(unknown, HTTP_BOARD_API_ACTION_RESULT_UNCONFIRMED in message, "$action, $ending: $message")
+                }
+            }
+        } finally {
+            api.close()
+        }
+    }
+
     @Test
     fun voteSaidane_acceptsNumericResponseBody() = runBlocking {
         lateinit var capturedRequest: FakeRequest

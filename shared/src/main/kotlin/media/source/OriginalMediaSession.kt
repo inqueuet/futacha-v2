@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.media.source
 
+import com.valoser.futacha.shared.util.withLockWithin
+import com.valoser.futacha.shared.util.finallyCleaning
 import coil3.disk.DiskCache
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.Logger
@@ -48,17 +50,25 @@ class OriginalMediaSession internal constructor(
      */
     private val configurationSettleMillis: Long = DEFAULT_CONFIGURATION_SETTLE_MILLIS,
     /** Bound for acquire while the cache is (re)configured, e.g. behind a playing video. */
-    private val readyWaitTimeoutMillis: Long = DEFAULT_READY_WAIT_TIMEOUT_MILLIS
+    private val readyWaitTimeoutMillis: Long = DEFAULT_READY_WAIT_TIMEOUT_MILLIS,
+    /**
+     * How long a caller waits while the cache is being changed. The change itself waits for every open original, maybe a
+     * whole video: past this the cache is told as unavailable, and each reader loads without it as with a broken one.
+     */
+    private val changeWaitMillis: Long = DEFAULT_CHANGE_WAIT_MILLIS
 ) : OriginalMediaSource, AutoCloseable {
     companion object {
         internal const val DEFAULT_CONFIGURATION_SETTLE_MILLIS = 500L
         internal const val DEFAULT_READY_WAIT_TIMEOUT_MILLIS = 30_000L
+        internal const val DEFAULT_CHANGE_WAIT_MILLIS = 2_000L
     }
 
     private data class Ready(val configuration: OriginalMediaCacheConfiguration, val store: OriginalMediaStore)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val requested = MutableStateFlow<OriginalMediaCacheConfiguration?>(null)
     private val ready = MutableStateFlow<Ready?>(null)
+    /** The cache a change is closing: its files are still there while its last originals are open. */
+    private val closing = MutableStateFlow<Ready?>(null)
     private val closed = MutableStateFlow(false)
     private val transitionStateValue = MutableStateFlow<OriginalMediaTransitionState>(OriginalMediaTransitionState.Idle)
 
@@ -101,17 +111,11 @@ class OriginalMediaSession internal constructor(
                     if (closed.value || ready.value?.configuration == configuration) return@withLock
                 }
                 val old = ready.value
+                closing.value = old
                 ready.value = null
                 if (old != null) {
                     withContext(NonCancellable) {
-                        try {
-                            // Do not leave an unaccounted second cache at the old location.
-                            if (old.configuration.directory != configuration.directory) {
-                                runCatching { old.store.clear() }.onFailure {
-                                    Logger.e("OriginalMediaSession", "Failed to clear the previous original cache", it)
-                                }
-                            }
-                        } finally {
+                        finallyCleaning({
                             try {
                                 old.store.closeAndAwait(shutdownReportIntervalMillis) { report ->
                                     transitionStateValue.value = OriginalMediaTransitionState.WaitingForLeases(report.liveEntries)
@@ -123,6 +127,14 @@ class OriginalMediaSession internal constructor(
                                 }
                             } finally {
                                 transitionStateValue.value = OriginalMediaTransitionState.Idle
+                                closing.value = null
+                            }
+                        }) {
+                            // Do not leave an unaccounted second cache at the old location.
+                            if (old.configuration.directory != configuration.directory) {
+                                com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { old.store.clear() }.onFailure {
+                                    Logger.e("OriginalMediaSession", "Failed to clear the previous original cache", it)
+                                }
                             }
                         }
                     }
@@ -160,12 +172,18 @@ class OriginalMediaSession internal constructor(
         requested.compareAndSet(null, configuration)
     }
 
-    private suspend fun awaitReady(): Ready =
-        withTimeoutOrNull(readyWaitTimeoutMillis.coerceAtLeast(1L)) {
+    private suspend fun awaitReadyWithin(limitMillis: Long): Ready? =
+        withTimeoutOrNull(limitMillis.coerceAtLeast(1L)) {
             combine(requested, ready, closed) { desired, current, stopped ->
                 check(!stopped) { "Original media session is closed" }
                 current?.takeIf { it.configuration == desired }
             }.filterNotNull().first()
+        }
+
+    private suspend fun awaitReady(): Ready =
+        awaitReadyWithin(minOf(changeWaitMillis, readyWaitTimeoutMillis)) ?: run {
+            if (closing.value != null) throw OriginalMediaCacheUnavailable(IllegalStateException("The cache is being changed (${transitionStateValue.value})"))
+            awaitReadyWithin(readyWaitTimeoutMillis - changeWaitMillis)
         } ?: throw IllegalStateException(
             "Original media cache was not ready within ${readyWaitTimeoutMillis}ms " +
                 "(${transitionStateValue.value})"
@@ -178,10 +196,11 @@ class OriginalMediaSession internal constructor(
                 val lease = snapshot.store.acquire(request)
                 if (ready.value === snapshot && requested.value == snapshot.configuration && !closed.value) return lease
                 lease.close()
-            } catch (failure: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                // A configuration switch retires its store; explicit clear/caller
-                // cancellation must not silently start a replacement download.
+            } catch (cancelled: CancellationException) {
+                throw cancelled // the caller's own: the store never throws one for what it dropped itself
+            } catch (failure: OriginalMediaInvalidated) {
+                // A configuration switch retires its store; an explicit clear
+                // must not silently start a replacement download.
                 if (ready.value === snapshot && requested.value == snapshot.configuration) throw failure
             } catch (failure: IllegalStateException) {
                 if (ready.value === snapshot && requested.value == snapshot.configuration) throw failure
@@ -196,8 +215,9 @@ class OriginalMediaSession internal constructor(
                 val playback = snapshot.store.acquireForPlayback(request)
                 if (ready.value === snapshot && requested.value == snapshot.configuration && !closed.value) return playback
                 playback.close()
-            } catch (failure: CancellationException) {
-                currentCoroutineContext().ensureActive()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: OriginalMediaInvalidated) {
                 if (ready.value === snapshot && requested.value == snapshot.configuration) throw failure
             } catch (failure: IllegalStateException) {
                 if (ready.value === snapshot && requested.value == snapshot.configuration) throw failure
@@ -206,13 +226,18 @@ class OriginalMediaSession internal constructor(
     }
 
     override suspend fun clear(): Unit = withContext(dispatcher) {
-        transition.withLock { ready.value?.store?.clear() }
+        // A change under way may hold the turn for as long as a video plays: told as not cleared, instead of waiting with it.
+        when (transition.withLockWithin(changeWaitMillis) { ready.value?.store?.clear() }) {
+            is com.valoser.futacha.shared.util.Waited.Ran -> Unit
+            com.valoser.futacha.shared.util.Waited.GaveUp ->
+                throw OriginalMediaCacheUnavailable(IllegalStateException("The cache is being changed"))
+        }
     }
 
     // Does not take the transition lock: a cache change may wait minutes for a
-    // playing video, and the settings screen must not wait with it.
+    // playing video, and the settings screen must not wait with it. The size meanwhile is the one of the cache being closed.
     override suspend fun sizeBytes(): Long = withContext(dispatcher) {
-        val store = ready.value?.store ?: return@withContext 0L
+        val store = (ready.value ?: closing.value)?.store ?: return@withContext 0L
         try {
             store.sizeBytes()
         } catch (closedDuringRead: IllegalStateException) {
@@ -222,7 +247,9 @@ class OriginalMediaSession internal constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        CoroutineScope(NonCancellable + dispatcher).launch {
+        // On the process's scope for closes (a close made a scope of its own before, which no one ended); its work is
+        // not cancellable, and its waiters are let go however it ends.
+        originalMediaSessionCloses.launch(dispatcher) {
             try {
                 worker.cancelAndJoin()
                 transition.withLock {
@@ -265,3 +292,6 @@ fun createOriginalMediaSession(
         }
     )
 }
+
+/** Where sessions finish closing: one for the process, never ended, not cancellable (each close runs to its end). */
+private val originalMediaSessionCloses = CoroutineScope(NonCancellable + CoroutineName("original-media-close"))

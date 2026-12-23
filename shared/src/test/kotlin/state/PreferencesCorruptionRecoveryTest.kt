@@ -76,6 +76,9 @@ class PreferencesCorruptionRecoveryTest {
         assertTrue(marker.isFile)
         SettingsRecoveryNotices.notice.value?.let(SettingsRecoveryNotices::acknowledge)
         assertNull(SettingsRecoveryNotices.message.value)
+        // The file is deleted off the OK's thread, soon after.
+        val until = System.nanoTime() + 5_000_000_000L
+        while (marker.isFile && System.nanoTime() < until) Thread.sleep(10)
         assertFalse(marker.isFile)
     }
 
@@ -100,17 +103,25 @@ class PreferencesCorruptionRecoveryTest {
         assertEquals(100, backup?.length())
     }
 
-    /** 12-B2: a file over the read limit is not copied (it was, whole); the copies already there stay. */
+    /**
+     * 12-B2: a file over the read limit is not copied (it was, whole), but moved aside whole: left in place, the empty
+     * settings written next went over the only copy of it. Just below, at and just over the limit, each file's bytes are
+     * kept somewhere, and the copies already there stay.
+     */
     @Test
-    fun aFileOverTheLimitIsNotCopied() {
-        file.writeBytes(ByteArray(101))
+    fun aFileOverTheLimitIsMovedAsideWhole() {
         File(directory, "settings.preferences_pb.corrupt-1").writeBytes(byteArrayOf(1))
-        var copied = false
-        assertNull(backUpCorruptFile(file, nowMillis = 9L, maxBytes = 100L, copy = { _, _ -> copied = true }))
-        assertFalse(copied)
-        assertEquals(listOf("settings.preferences_pb.corrupt-1"), backupNames())
-        file.writeBytes(ByteArray(100))
-        assertEquals("settings.preferences_pb.corrupt-9", backUpCorruptFile(file, nowMillis = 9L, maxBytes = 100L)?.name)
+        for ((step, size) in listOf(99, 100, 101).withIndex()) {
+            val content = ByteArray(size) { (it + size).toByte() }
+            file.writeBytes(content)
+            var copied = false
+            val backup = backUpCorruptFile(file, nowMillis = 10L + step, maxBytes = 100L,
+                copy = { from, to -> copied = true; from.copyTo(to, overwrite = true) })
+            assertContentEquals(content, assertNotNull(backup, "size $size").readBytes(), "size $size")
+            assertEquals(size <= 100, copied, "size $size is copied only within the limit")
+            if (size > 100) assertFalse(file.exists(), "the damaged file was moved, not left to be written over")
+        }
+        assertTrue("settings.preferences_pb.corrupt-1" in backupNames(), "the oldest copy stays")
     }
 
     /**
@@ -126,6 +137,37 @@ class PreferencesCorruptionRecoveryTest {
         assertEquals(listOf("settings.preferences_pb.corrupt-9"), backupNames())
         assertContentEquals(ByteArray(100) { 5 }, backup?.readBytes())
         assertFalse(file.exists())
+    }
+
+    /** Every way the damaged file can be: the lock is off only when its bytes were read and show none. */
+    @Test
+    fun theLockIsOffOnlyWhenTheDamagedBytesWereReadAndShowNone() {
+        val broken = byteArrayOf(0x0A, 0x7F)
+        val withLock = broken + APP_LOCK_PASSWORD_HASH_PREFERENCE_KEY.encodeToByteArray()
+        fun recovered(bytes: ByteArray?, target: File? = file): String? {
+            file.deleteRecursively()
+            if (bytes != null) file.writeBytes(bytes)
+            return recoverCorruptPreferencesFile(target, androidx.datastore.core.CorruptionException("damaged"), nowMillis = 5L, maxBytes = 100L)[lock]
+        }
+        assertEquals(null, recovered(broken), "read, no lock in it")
+        assertEquals(APP_LOCK_DEVICE_CREDENTIAL_MARKER, recovered(withLock), "read, a lock in it")
+        assertEquals(null, recovered(broken + ByteArray(98)), "at the limit, no lock in it")
+        assertEquals(APP_LOCK_DEVICE_CREDENTIAL_MARKER, recovered(ByteArray(101)), "over the limit")
+        assertEquals(APP_LOCK_DEVICE_CREDENTIAL_MARKER, recovered(null), "gone")
+        assertEquals(APP_LOCK_DEVICE_CREDENTIAL_MARKER, recovered(broken, target = null), "its place not known")
+        assertTrue("アプリロック" in assertNotNull(SettingsRecoveryNotices.message.value))
+    }
+
+    /** A clock set back gives an earlier copy's name: that copy stays as it was, copied or moved. */
+    @Test
+    fun anEarlierCopyOfTheSameTimeIsNotWrittenOver() {
+        for (limit in listOf(100L, 1L)) {
+            File(directory, "settings.preferences_pb.corrupt-9").writeBytes(byteArrayOf(1))
+            file.writeBytes(ByteArray(10) { 7 })
+            val backup = assertNotNull(backUpCorruptFile(file, nowMillis = 9L, maxBytes = limit))
+            assertContentEquals(byteArrayOf(1), File(directory, "settings.preferences_pb.corrupt-9").readBytes())
+            assertContentEquals(ByteArray(10) { 7 }, backup.readBytes())
+        }
     }
 
     @Test

@@ -34,8 +34,9 @@ class FutachaAiScreenCommandSourceContractTest {
         val start = app.indexOf("LaunchedEffect(platformAiDeepLink)")
         assertTrue(start >= 0)
         val body = app.substring(start, app.indexOf("LaunchedEffect(AiCommandEffectKey(platformAiCommand))", start))
-        val wait = body.indexOf("awaitAiCommandInputsLoaded()")
-        val consume = body.indexOf("onPlatformAiDeepLinkConsumed(rawDeepLink)")
+        // Both read through rememberUpdatedState: the newest composition's steps run after the effect's wait.
+        val wait = body.indexOf("latestAwaitAiCommandInputsLoaded()")
+        val consume = body.indexOf("latestOnPlatformAiDeepLinkConsumed(rawDeepLink)")
         assertTrue(wait in 0 until consume, "the link is consumed before the stored lists are loaded")
         // The command runs outside the effect that its consumption restarts.
         assertTrue(body.indexOf("coroutineScope.launch") > consume)

@@ -35,9 +35,9 @@ class FutaberSaveAfterViewerClosedTest {
             kotlinx.coroutines.runBlocking { store.initialize() }
             var shown by androidx.compose.runtime.mutableStateOf(true)
             var holder: FutaberMediaSaver? = null
-            compose.setContent {
+            compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
                 if (shown) holder = rememberFutaberMediaSaver(store, emptyMap(), null, null, "b", "1") {}
-            }
+            }}
             compose.waitForIdle()
             assertTrue(holder!!.screenSteps != null && !holder!!.screenGone, "shown: the steps are there")
             shown = false

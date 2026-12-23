@@ -29,7 +29,7 @@ class ThreadGalleryItemKeysTest {
 
         assertEquals(keys.size, keys.toSet().size, "keys must be unique: $keys")
         assertEquals(buildThreadGalleryItemKeys(items.take(2)), keys.take(2))
-        assertEquals(listOf("${keys[0]}#1", "${keys[0]}#2"), keys.drop(2))
+        assertEquals(keys, com.valoser.futacha.shared.util.uniqueLazyTextKeys(items) { "${it.post.id}:${it.targetUrl}" })
     }
 
     @Test

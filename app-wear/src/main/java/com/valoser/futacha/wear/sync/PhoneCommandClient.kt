@@ -26,8 +26,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class PhoneCommandClient(
-    private val context: Context
+    context: Context
 ) : WatchPhoneCommands {
+    /** The application's context: a given Activity is never kept past it. */
+    private val context: Context = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
     private val appContext = context.applicationContext
     private val mainExecutor = ContextCompat.getMainExecutor(appContext)
@@ -195,11 +197,12 @@ class PhoneCommandClient(
      */
     private fun sendOpenCommandAndBringPhoneAppToFront(
         command: WatchCommand,
-        deepLink: String,
+        deepLink: String?,
         onNotSent: OnWatchCommandNotSent
     ) {
-        // Only a command a phone took brings the phone app up (one that never arrived brought it up for nothing).
-        sendCommand(command, onNotSent, onSent = { bringPhoneAppToFront(deepLink) })
+        // Only a command a phone took brings the phone app up (one that never arrived brought it up for nothing). A link
+        // that could not be made whole is not made at all: the command itself still goes over the Data Layer.
+        sendCommand(command, onNotSent, onSent = { deepLink?.let(::bringPhoneAppToFront) })
     }
 
     /** Best effort: the command itself was already sent over the Data Layer. */

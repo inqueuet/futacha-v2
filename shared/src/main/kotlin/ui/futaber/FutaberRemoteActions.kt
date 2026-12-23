@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,7 +89,7 @@ internal fun FutaberRemoteActionDialog(
             title = { Text(action.confirmTitle.orEmpty()) },
             text = {
                 if (offerImageOnly) {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text("No.$postNumber\n${action.confirmBody}")
                         FutaberImageOnlyCheckRow(imageOnly) { imageOnly = it }
                     }

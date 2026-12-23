@@ -17,7 +17,46 @@ import kotlin.coroutines.coroutineContext
 
 private val userInitiatedThreadSaveMutex = Mutex()
 
-class ThreadSaveAlreadyRunningException : IllegalStateException("別の保存を実行中です")
+class ThreadSaveAlreadyRunningException : IllegalStateException(ProtectedThreadSave.AnotherSaveRunning.message)
+
+/**
+ * What a protected save did: it ran, with the block's answer, or it did not start because another save runs. A refusal
+ * is not a failure, and every caller says what it shows for it: thrown as an exception, the futacha thread save's
+ * generic catch showed it as an unexpected error.
+ */
+sealed interface ProtectedThreadSave<out T> {
+    data class Ran<out T>(val answer: T) : ProtectedThreadSave<T>
+
+    data object AnotherSaveRunning : ProtectedThreadSave<Nothing> {
+        val message: String get() = "別の保存を実行中です"
+    }
+}
+
+/**
+ * How the save itself ended. A block that returned is not a save that worked: most return their failure as a value, and
+ * the notification then said 「保存が完了しました」 for a save that had failed while the app was away.
+ */
+enum class ProtectedSaveEnd {
+    SAVED,
+    /** Something was saved and something was not. */
+    PARTLY,
+    NOT_SAVED;
+
+    companion object {
+        fun of(saved: Int, failed: Int): ProtectedSaveEnd = when {
+            saved <= 0 -> NOT_SAVED
+            failed > 0 -> PARTLY
+            else -> SAVED
+        }
+
+        fun of(saved: com.valoser.futacha.shared.model.SavedThread): ProtectedSaveEnd = when (saved.status) {
+            com.valoser.futacha.shared.model.SaveStatus.COMPLETED -> SAVED
+            // A record that was written holds the posts, also when none of the pictures came (FAILED): not "not saved".
+            com.valoser.futacha.shared.model.SaveStatus.PARTIAL, com.valoser.futacha.shared.model.SaveStatus.FAILED,
+            com.valoser.futacha.shared.model.SaveStatus.DOWNLOADING -> PARTLY
+        }
+    }
+}
 
 /**
  * Runs one user initiated thread save at a time across every screen and mode.
@@ -25,26 +64,34 @@ class ThreadSaveAlreadyRunningException : IllegalStateException("別の保存を
  * Both platform protectors own a single notification/background-task surface.
  * Rejecting a second save avoids replacing the first save's cancellation target
  * after the user navigates to another thread while it is still running.
+ *
+ * Kept alive by the platform's notification, so it is not on the screen's scope either: one that was stopped untold when
+ * the person followed a link to another thread.
+ *
+ * [ended] says from the answer of [block] how the save ended, for the notification; there is no default, so every save
+ * says it. A block that throws did not save.
  */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 suspend fun <T> runProtectedThreadSave(
     title: String,
     progress: StateFlow<SaveProgress?>,
+    ended: (T) -> ProtectedSaveEnd,
     block: suspend () -> T
-): T = runExclusiveUserThreadSave {
-    withThreadSavePlatformProtection(title, progress, block)
+): ProtectedThreadSave<T> = runExclusiveUserThreadSave {
+    withThreadSavePlatformProtection(title, progress, ended, block)
 }
 
-internal suspend fun <T> runExclusiveUserThreadSave(block: suspend () -> T): T {
-    if (!userInitiatedThreadSaveMutex.tryLock()) throw ThreadSaveAlreadyRunningException()
+internal suspend fun <T> runExclusiveUserThreadSave(block: suspend () -> T): ProtectedThreadSave<T> {
+    if (!userInitiatedThreadSaveMutex.tryLock()) return ProtectedThreadSave.AnotherSaveRunning
     return try {
-        block()
+        ProtectedThreadSave.Ran(block())
     } finally {
         userInitiatedThreadSaveMutex.unlock()
     }
 }
 
 @Volatile // set on the main thread at start, read from the threads that save
-private var threadSaveApplicationContext: Context? = null
+internal var threadSaveApplicationContext: Context? = null
 
 fun initializeAndroidThreadSavePlatformProtection(application: Application) {
     threadSaveApplicationContext = application.applicationContext
@@ -91,9 +138,10 @@ internal object AndroidProtectedThreadSaveRegistry {
  * cancellable progress notification. iOS uses a finite UIApplication
  * background task. JVM is a no-op used by host tests.
  */
-suspend fun <T> withThreadSavePlatformProtection(
+private suspend fun <T> withThreadSavePlatformProtection(
     title: String,
     progress: StateFlow<SaveProgress?>,
+    ended: (T) -> ProtectedSaveEnd,
     block: suspend () -> T
 ): T {
     val context = threadSaveApplicationContext ?: return block()
@@ -108,16 +156,23 @@ suspend fun <T> withThreadSavePlatformProtection(
     val protectionStarted = runCatching { context.startForegroundService(startIntent) }
         .onFailure { AndroidProtectedThreadSaveRegistry.remove(sessionId) }
         .isSuccess
-    var completed = false
+    // Null while it runs and when it was cancelled: a cancelled save posts nothing, as the person asked for it.
+    var end: ProtectedSaveEnd? = null
     return try {
-        block().also { completed = true }
+        block().also { end = ended(it) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // noted and thrown on
+        end = ProtectedSaveEnd.NOT_SAVED
+        throw failure
     } finally {
         AndroidProtectedThreadSaveRegistry.remove(sessionId)
         // Notification permission can be denied independently from the save itself.
         // A completed file save must never be reported as failed only because the
         // completion notification could not be posted.
-        if (protectionStarted && completed) {
-            val _ = runCatching { AndroidThreadSaveForegroundService.notifySaveDone(context) }
+        val told = end
+        if (protectionStarted && told != null) {
+            val _ = runCatching { AndroidThreadSaveForegroundService.notifySaveEnded(context, told) }
         }
         // Do not stopService here: a fast save can finish before the service
         // reached startForeground, and stopping a service that was started with

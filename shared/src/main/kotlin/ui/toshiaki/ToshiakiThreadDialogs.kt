@@ -115,7 +115,7 @@ internal fun ToshiakiThreadNgManagementDialog(
     fun launchThreadStoreSafely(
         operation: String,
         userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE,
-        block: suspend () -> Unit
+        @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit
     ) = launchStore(operation, userMessage, block)
     val threadReferenceKind = when {
         ClassicNgKind.THREAD_REFUSE in kinds -> ClassicNgKind.THREAD_REFUSE
@@ -141,6 +141,7 @@ internal fun ToshiakiThreadNgManagementDialog(
         }
     }
     ToshiakiNgRuleManagementDialog(
+        notice = error,
         title = when {
             ClassicNgKind.THREAD_IMAGE_PHASH in kinds -> "NG画像(pHash)"
             ClassicNgKind.THREAD_IMAGE in kinds -> "NG画像"
@@ -154,12 +155,13 @@ internal fun ToshiakiThreadNgManagementDialog(
         phashThreshold = imageNgPhashThreshold.takeIf {
             ClassicNgKind.THREAD_IMAGE in kinds || ClassicNgKind.THREAD_IMAGE_PHASH in kinds
         },
-        onPhashThresholdChange = { value ->
+        onPhashThresholdChange = { value, saved ->
             launchThreadStoreSafely("thread image threshold persistence") {
                 store.savePreference(
                     classicPreferenceStorageKey("thread", "threadImageNgPhashThreshold"),
                     value.toString()
                 )
+                saved()
             }
         },
         onDelete = { rule ->
@@ -568,10 +570,10 @@ internal fun ToshiakiThreadMediaContextDialog(
     mediaSaver: SingleMediaSaveService?,
     withSaveDestination: ((SaveLocation?) -> Unit) -> Unit,
     scope: CoroutineScope,
-    saveCoroutineScope: CoroutineScope,
+    saveCoroutineScope: com.valoser.futacha.shared.ui.LastingWork,
     onSaveResult: (String) -> Unit,
     clipboard: com.valoser.futacha.shared.ui.PlainTextClipboard,
-    openUrl: (String) -> Unit,
+    openInBrowser: com.valoser.futacha.shared.ui.BrowserOpener,
     share: (String, String, String?) -> Unit,
     searchGoogle: (ClassicPostSnapshot, ToshiakiGoogleImageSearchMode) -> Unit,
     searchAscii2d: (ClassicPostSnapshot) -> Unit,
@@ -597,7 +599,7 @@ internal fun ToshiakiThreadMediaContextDialog(
             mediaContextPost = null
             chooseMediaSaveDestination(mediaUrl) {
             withSaveDestination { selectedLocation ->
-            saveCoroutineScope.launchCompatScreenAction("CompatThreadImageSave", { failure ->
+            saveCoroutineScope.asScope.launchCompatScreenAction("CompatThreadImageSave", { failure ->
                 onSaveResult(failure.toCompatUserMessage("画像を保存できませんでした"))
             }) {
                 val saver = mediaSaver
@@ -608,7 +610,8 @@ internal fun ToshiakiThreadMediaContextDialog(
                     tab.threadNo,
                     baseSaveLocation = selectedLocation,
                     storageDirectoryOverride = "",
-                    useTypeSubdirectory = false
+                    useTypeSubdirectory = false,
+                    whenWritten = {}
                 )
                     .onSuccess { onSaveResult(toshiakiMediaSaveCompletionMessage(it, requireNotNull(fileSystem), selectedLocation)) }
                     .onFailure { onSaveResult(it.toCompatUserMessage("画像を保存できませんでした")) }
@@ -625,7 +628,7 @@ internal fun ToshiakiThreadMediaContextDialog(
             mediaContextPost = null
         },
         onCopyUrl = { mediaContextPost = null; clipboard.setText(mediaUrl) { error = "コピーしました" } },
-        onBrowser = { openUrl(mediaUrl); mediaContextPost = null },
+        onBrowser = { openInBrowser(mediaUrl); mediaContextPost = null },
         onShareUrl = { share(mediaUrl, "text/plain", null); mediaContextPost = null },
         onShareImage = {
             mediaContextPost = null
@@ -639,7 +642,8 @@ internal fun ToshiakiThreadMediaContextDialog(
                     tab.threadNo,
                     // The app's own folder, whatever the save destination: a file there can be handed to the share
                     // target. With a destination chosen, only the URL went, typed image/* (audit2 S17C-01).
-                    baseSaveLocation = null
+                    baseSaveLocation = null,
+                    whenWritten = {}
                 )
                     .onSuccess { saved ->
                         val mime = when (saved.mediaType.name) {
@@ -734,7 +738,7 @@ internal fun toshiakiThreadToolbarCommands(
     fun launchThreadStoreSafely(
         operation: String,
         userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE,
-        block: suspend () -> Unit
+        @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit
     ) = launchStore(operation, userMessage, block)
     return listOf(
         ToshiakiToolbarCommand("post", toshiakiToolbarArtwork(ClassicToolbarSurface.THREAD, "post"), "書き込み", onClick = onOpenPost),
@@ -868,6 +872,7 @@ internal fun ToshiakiThreadOtherMenuDialog(
     canUndoClose: Boolean,
     clipboard: com.valoser.futacha.shared.ui.PlainTextClipboard,
     openUrl: (String) -> Unit,
+    openInBrowser: com.valoser.futacha.shared.ui.BrowserOpener,
     share: (String, String, String?) -> Unit,
     ownPostNos: Set<String>,
     saidaneExtractThreshold: Int,
@@ -917,7 +922,7 @@ internal fun ToshiakiThreadOtherMenuDialog(
     fun launchThreadStoreSafely(
         operation: String,
         userMessage: String = TOSHIAKI_THREAD_STORE_FAILURE_MESSAGE,
-        block: suspend () -> Unit
+        @com.valoser.futacha.shared.util.OutlivesTheScreen block: suspend () -> Unit
     ) = launchStore(operation, userMessage, block)
     val menuItems = classicThreadOtherMenu(
         route = route,
@@ -968,7 +973,7 @@ internal fun ToshiakiThreadOtherMenuDialog(
                         if (threadNgEnabled) "OFF" else "ON"
                     )
                 }
-                "url_browser" -> openUrl(tab.originalUrl)
+                "url_browser" -> openInBrowser(tab.originalUrl)
                 "url_copy" -> {
                     clipboard.setText(tab.originalUrl) { error = "URLをコピーしました" }
                 }

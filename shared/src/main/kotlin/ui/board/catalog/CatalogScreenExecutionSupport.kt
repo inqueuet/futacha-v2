@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.ui.board.whileSendingThrowing
+import kotlinx.coroutines.job
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
@@ -47,7 +50,7 @@ internal fun buildCatalogHistoryRefreshSuccessMessage(): String = "履歴を更�
 internal fun buildCatalogHistoryRefreshBusyMessage(): String = "履歴更新はすでに実行中です"
 
 internal fun buildCatalogHistoryRefreshFailureMessage(error: Throwable): String {
-    return "履歴の更新に失敗しました: ${error.message ?: "不明なエラー"}"
+    return com.valoser.futacha.shared.ui.historyRefreshFailureMessage(error)
 }
 
 internal fun buildCatalogRefreshSuccessMessage(): String = "カタログを更新しました"
@@ -70,7 +73,8 @@ internal data class CatalogPersistenceBindings(
     val persistCatalogNgWords: (List<String>) -> Unit,
     val persistGlobalWatchWords: (List<String>) -> Unit,
     val persistBoardWatchWords: (List<String>) -> Unit,
-    val clearBoardWatchWordsOverride: () -> Unit
+    /** Tells how it went after the write; tells nothing where there is no store. */
+    val clearBoardWatchWordsOverride: (told: (com.valoser.futacha.shared.state.WordListEdit) -> Unit) -> Unit
 )
 
 internal fun buildCatalogPersistenceBindings(
@@ -86,7 +90,7 @@ internal fun buildCatalogPersistenceBindings(
             // where there is no store.
             replace = { updated -> if (stateStore == null) onFallbackCatalogNgWordsChanged(updated) },
             atomicEdit = stateStore?.let { store ->
-                { edit -> coroutineScope.launch { store.updateCatalogNgWords(edit) } }
+                { edit, told -> coroutineScope.launch { told(store.updateCatalogNgWords(edit)) } }
             }
         ),
         persistGlobalWatchWords = AtomicStringListPersister(
@@ -94,7 +98,7 @@ internal fun buildCatalogPersistenceBindings(
             // where there is no store.
             replace = { updated -> if (stateStore == null) onFallbackWatchWordsChanged(updated) },
             atomicEdit = stateStore?.let { store ->
-                { edit -> coroutineScope.launch { store.updateWatchWords(edit) } }
+                { edit, told -> coroutineScope.launch { told(store.updateWatchWords(edit)) } }
             }
         ),
         persistBoardWatchWords = AtomicStringListPersister(
@@ -102,22 +106,18 @@ internal fun buildCatalogPersistenceBindings(
             // where there is no store.
             replace = { updated -> if (stateStore == null) onFallbackWatchWordsChanged(updated) },
             atomicEdit = stateStore?.let { store ->
-                { edit ->
+                { edit, told ->
                     coroutineScope.launch {
                         val boardKeys = currentBoardSettingKeys()
-                        if (boardKeys != null) {
-                            store.updateBoardWatchWords(boardKeys, edit)
-                        } else {
-                            store.updateWatchWords(edit)
-                        }
+                        told(if (boardKeys != null) store.updateBoardWatchWords(boardKeys, edit) else store.updateWatchWords(edit))
                     }
                 }
             }
         ),
-        clearBoardWatchWordsOverride = {
+        clearBoardWatchWordsOverride = { told ->
             if (stateStore != null) {
                 coroutineScope.launch {
-                    currentBoardSettingKeys()?.let { boardKeys -> stateStore.clearBoardWatchWordsOverride(boardKeys) }
+                    currentBoardSettingKeys()?.let { boardKeys -> told(stateStore.clearBoardWatchWordsOverride(boardKeys)) }
                 }
             }
         }
@@ -167,7 +167,8 @@ internal fun buildCatalogInitialLoadBindings(
     setIsRefreshing: (Boolean) -> Unit,
     setCatalogUiState: (CatalogUiState) -> Unit,
     setLastCatalogItems: (List<CatalogItem>) -> Unit,
-    loadCatalogItems: CatalogLoadItems
+    loadCatalogItems: CatalogLoadItems,
+    showSnackbar: suspend (String) -> Unit
 ): CatalogInitialLoadBindings {
     return CatalogInitialLoadBindings(
         loadInitialCatalog = load@{
@@ -192,18 +193,20 @@ internal fun buildCatalogInitialLoadBindings(
                     // Shown after the refreshing state is cleared: showSnackbar
                     // suspends until the snackbar is dismissed.
                     var resultMessage: String? = null
+                    // The order this load is made for, carried by the list it shows.
+                    val loadedMode = currentCatalogMode()
                     suspend fun applyCatalog(catalog: CatalogPageContent, partial: Boolean = false) {
                         if (!shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)) {
                             return
                         }
                         hasAppliedCatalog = true
-                        setCatalogUiState(CatalogUiState.Success(catalog, partial))
+                        setCatalogUiState(CatalogUiState.Success(catalog, loadedFor = loadedMode, partial = partial))
                         setLastCatalogItems(catalog.items)
                     }
                     try {
                         val catalog = withTimeout(CATALOG_LOAD_TIMEOUT_MS) {
                             run {
-                                loadCatalogItems(board, currentCatalogMode()) { applyCatalog(it, partial = true) }
+                                loadCatalogItems(board, loadedMode) { applyCatalog(it, partial = true) }
                             }
                         }
                         applyCatalog(catalog)
@@ -216,12 +219,16 @@ internal fun buildCatalogInitialLoadBindings(
                             shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)
                         ) {
                             setCatalogUiState(CatalogUiState.Error(buildCatalogLoadFailureMessage(e)))
+                        } else if (shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)) {
+                            // A part of the list came: it stays, and that the rest did not is told.
+                            resultMessage = buildCatalogRefreshFailureMessage()
                         }
                     } finally {
                         if (runningJob != null && currentCatalogLoadJob() == runningJob) {
                             setCatalogLoadJob(null)
                         }
                     }
+                    resultMessage?.let { showSnackbar(it) }
                 }
             )
         }
@@ -230,6 +237,8 @@ internal fun buildCatalogInitialLoadBindings(
 
 internal fun buildCatalogCreateThreadBindings(
     coroutineScope: CoroutineScope,
+    /** The send runs here: it goes on to its end when the screen goes. */
+    lastingWork: com.valoser.futacha.shared.ui.LastingWork,
     activeRepository: BoardRepository,
     currentBoard: () -> BoardSummary?,
     stateStore: AppStateStore?,
@@ -240,6 +249,8 @@ internal fun buildCatalogCreateThreadBindings(
     setIsSubmitting: (Boolean) -> Unit,
     /** The send in flight (what it took from the form) from just before its request, null once it ended. No default. */
     setSendAttempt: (com.valoser.futacha.shared.ui.board.FutachaSendAttempt?) -> Unit,
+    /** Where the send is recorded while it goes (filled by the form's draft persistence). No default. */
+    sendRecord: com.valoser.futacha.shared.ui.board.FutachaSendRecord,
     setCreateThreadDraft: (CreateThreadDraft) -> Unit,
     setCreateThreadImage: (com.valoser.futacha.shared.util.SanitizedAttachment?) -> Unit,
     setCreateThreadPendingImage: (ImageData?) -> Unit = {},
@@ -288,22 +299,23 @@ internal fun buildCatalogCreateThreadBindings(
             // F-1: the あいもげ 2nd and 3rd pictures are taken now, while the form still shows them; it closes first.
             val aimogeExtras = com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras.captureForPost(board.url, imageData)
             setIsSubmitting(true)
-            coroutineScope.launch {
+            lastingWork.launchAlwaysCleaning(cleanUp = { setSendAttempt(null); setIsSubmitting(false) }) {
                 try {
                     val needsPostingNotice = stateStore?.hasShownPostingNotice?.first() == false
                     if (needsPostingNotice) {
-                        stateStore.setHasShownPostingNotice(true)
+                        // Not stored (logged there): the notice is only shown once more the next time.
+                        val _ = stateStore.setHasShownPostingNotice(true)
                     }
                     setShowCreateThreadDialog(false)
                     // What this send takes (fixed at the press); a later edit of the form opened again is a draft of its own.
-                    setSendAttempt(
-                        com.valoser.futacha.shared.ui.board.FutachaSendAttempt(
-                            com.valoser.futacha.shared.ui.board.FutachaDraftFields(
-                                draft.name, draft.email, draft.title, draft.comment, imageData?.image,
-                            ),
+                    val attempt = com.valoser.futacha.shared.ui.board.FutachaSendAttempt(
+                        com.valoser.futacha.shared.ui.board.FutachaDraftFields(
+                            draft.name, draft.email, draft.title, draft.comment, imageData?.image,
                         ),
                     )
-                    val threadId = run {
+                    setSendAttempt(attempt)
+                    // Recorded before the request goes: a form opened after the app ended says what may have happened to it.
+                    val threadId = sendRecord.whileSendingThrowing(attempt) {
                         com.valoser.futacha.shared.repo.aimoge.withAimogeExtras(aimogeExtras) { activeRepository.createThread(
                             board = board.url,
                             name = draft.name,
@@ -340,16 +352,14 @@ internal fun buildCatalogCreateThreadBindings(
                         setCreateThreadPendingImage(null)
                     }
                     performRefresh()
-                    coroutineScope.launch {
-                        showSnackbar(buildCreateThreadSuccessMessage(threadId))
-                    }
+                    // On its own work, as the failure below: the form's screen may be gone (it told nobody then).
+                    lastingWork.launch { showSnackbar(buildCreateThreadSuccessMessage(threadId)) }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    showCreateThreadFailure(e)
-                } finally {
-                    setSendAttempt(null)
-                    setIsSubmitting(false)
+                    // On its own work: a notice waits until it goes away, and the send has ended already (the screen said
+                    // "sending" and refused Back until then).
+                    lastingWork.launch { showCreateThreadFailure(e) }
                 }
             }
         }
@@ -384,7 +394,8 @@ internal fun buildCatalogExecutionBindings(
         handleHistoryRefresh = handleHistoryRefresh@{
             if (currentIsHistoryRefreshing()) return@handleHistoryRefresh
             setIsHistoryRefreshing(true)
-            coroutineScope.launch {
+            // Cleared early below (before the snackbar, which waits until dismissed), and here however the job ends.
+            coroutineScope.launchAlwaysCleaning(cleanUp = { setIsHistoryRefreshing(false) }) {
                 // showSnackbar suspends until the snackbar is dismissed, so the
                 // refreshing state is cleared before it is shown.
                 val message = try {
@@ -414,36 +425,49 @@ internal fun buildCatalogExecutionBindings(
             setCatalogLoadGeneration(requestGeneration)
             setIsRefreshing(true)
             currentCatalogLoadJob()?.cancel()
+            // Finished early below (before the snackbar, which waits until dismissed), and here however the job ends.
+            fun finishIfStillThis(job: Job) {
+                if (
+                    shouldFinalizeCatalogRefresh(
+                        isSameRunningJob = currentCatalogLoadJob() == job,
+                        currentGeneration = currentCatalogLoadGeneration(),
+                        requestGeneration = requestGeneration
+                    )
+                ) {
+                    setIsRefreshing(false)
+                    setCatalogLoadJob(null)
+                }
+            }
             setCatalogLoadJob(
-                coroutineScope.launch {
-                    val runningJob = coroutineContext[Job]
+                coroutineScope.launchAlwaysCleaning(cleanUp = ::finishIfStillThis) {
+                    val runningJob = coroutineContext.job
                     var hasAppliedCatalog = false
                     // Shown after the refreshing state is cleared: showSnackbar
                     // suspends until the snackbar is dismissed.
                     var resultMessage: String? = null
+                    // The order this load is made for, carried by the list it shows.
+                    val loadedMode = currentCatalogMode()
                     suspend fun applyCatalog(catalog: CatalogPageContent, partial: Boolean = false) {
                         if (!shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)) {
                             return
                         }
                         hasAppliedCatalog = true
-                        setCatalogUiState(CatalogUiState.Success(catalog, partial))
+                        setCatalogUiState(CatalogUiState.Success(catalog, loadedFor = loadedMode, partial = partial))
                         setLastCatalogItems(catalog.items)
                     }
                     try {
                         clearCatalogWatchSourceCache(board.url)
                         val catalog = withTimeout(CATALOG_LOAD_TIMEOUT_MS) {
                             run {
-                                loadCatalogItems(board, currentCatalogMode()) { applyCatalog(it, partial = true) }
+                                loadCatalogItems(board, loadedMode) { applyCatalog(it, partial = true) }
                             }
                         }
                         applyCatalog(catalog)
                         resultMessage = buildCatalogRefreshSuccessMessage()
                     } catch (e: Exception) {
                         rethrowUnlessCatalogLoadTimeout(e)
-                        if (
-                            !hasAppliedCatalog &&
-                            shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)
-                        ) {
+                        if (shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)) {
+                            // Told also when a part of the list came first: the rest of it is missing.
                             resultMessage = buildCatalogRefreshFailureMessage()
                             // A refresh pressed during the first load cancelled that load: with nothing shown yet, the
                             // failure is the screen's state, not only a snackbar (re-audit M28: it stayed loading forever).
@@ -452,16 +476,7 @@ internal fun buildCatalogExecutionBindings(
                             }
                         }
                     } finally {
-                        if (
-                            shouldFinalizeCatalogRefresh(
-                                isSameRunningJob = runningJob != null && currentCatalogLoadJob() == runningJob,
-                                currentGeneration = currentCatalogLoadGeneration(),
-                                requestGeneration = requestGeneration
-                            )
-                        ) {
-                            setIsRefreshing(false)
-                            setCatalogLoadJob(null)
-                        }
+                        finishIfStillThis(runningJob)
                     }
                     resultMessage?.let { showSnackbar(it) }
                 }

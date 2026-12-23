@@ -66,10 +66,12 @@ internal suspend fun ImageLoader.originalMediaCacheSizeBytes(): Long = originalM
 
 /** The person's clear of the image caches. A failure is thrown. */
 @com.valoser.futacha.shared.util.OutcomeOfARequest
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal suspend fun clearFutachaImageCaches(vararg loaders: ImageLoader, clearMemory: Boolean = true) {
     withContext(AppDispatchers.io) {
         loaders.mapNotNull { it.originalMediaSource() }.distinct().forEach { it.clear() }
         loaders.mapNotNull { it.diskCache }.distinct().forEach { it.clear() }
+        com.valoser.futacha.shared.ui.board.AndroidVideoPlaybackCache.clear()
         if (clearMemory) loaders.mapNotNull { it.memoryCache }.distinct().forEach { it.clear() }
     }
 }

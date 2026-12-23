@@ -282,7 +282,7 @@ internal suspend fun performThreadLoadWithOfflineFallback(
                         timeoutMillis = config.archiveFallbackTimeoutMillis
                     )
                 )
-                ArchiveFallbackOutcome.NoMatch
+                ArchiveFallbackOutcome.Unreached
             }
         } else {
             ArchiveFallbackOutcome.NoMatch
@@ -364,7 +364,7 @@ private suspend fun loadGoneThreadSideBySide(
                 timeoutMillis = config.archiveFallbackTimeoutMillis
             )
         )
-        ArchiveFallbackOutcome.NoMatch
+        ArchiveFallbackOutcome.Unreached
     }
     when (val decision = resolveThreadLoadPostArchiveDecision(primaryError, fallbackState, archiveOutcome)) {
         is ThreadLoadPostArchiveDecision.UseArchive -> {

@@ -98,7 +98,7 @@ class FutaberSheetsTest {
         val post = Post(id = "1", author = null, subject = null, timestamp = "26/10/16(金)21:19:42 ID:abcd", messageHtml = "本文", imageUrl = null, thumbnailUrl = null)
         assertTrue(futaberPostSheetActions(post, {}, {}, {}, emptyList()).none { it.extra || it.destructive })
         val ops = FutaberPostDetailOps(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined))
-        val detail = futaberPostDetailActions(true, ops, post, listOf(post), {}, {}, { _, _, _ -> })
+        val detail = futaberPostDetailActions(true, ops, post, listOf(post), {}, {}, { _, _, _ -> }, {})
         assertTrue(detail.isNotEmpty() && detail.all { it.extra })
         // L-B5: the extension keeps save and share; its other three are the original's items of the picture sheet.
         val picture = futaberImageMenuExtraActions(true, "https://may.2chan.net/b/src/1.jpg", null)

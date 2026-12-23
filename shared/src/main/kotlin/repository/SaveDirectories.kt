@@ -5,6 +5,9 @@ import com.valoser.futacha.shared.util.cutTextEnd
 import com.valoser.futacha.shared.util.KeyedMutex
 import com.valoser.futacha.shared.util.fnv1a64OfUtf16Units
 import com.valoser.futacha.shared.model.SaveLocation
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withTimeoutOrNull
@@ -18,6 +21,11 @@ private val INVALID_COMPAT_MANUAL_FOLDER_REGEX = Regex("""[\\/:*?\"<>|\u0000-\u0
 private const val STORAGE_SEGMENT_MAX_LENGTH = 80
 private const val STORAGE_HASH_SUFFIX_LENGTH = 8
 
+/** The folders this coroutine writes a save into, and holds the locks of ([ThreadStorageLockRegistry.withFolderOfASave]). */
+private class FoldersOfASave(val keys: Set<String>) : AbstractCoroutineContextElement(FoldersOfASave) {
+    companion object : CoroutineContext.Key<FoldersOfASave>
+}
+
 /**
  * Serializes per-thread storage mutations across save/delete flows.
  * This prevents concurrent writes and recursive deletions from corrupting saved data.
@@ -25,14 +33,45 @@ private const val STORAGE_HASH_SUFFIX_LENGTH = 8
 object ThreadStorageLockRegistry {
     private val locks = KeyedMutex<String>()
 
-    suspend fun <T> withStorageLock(storageId: String, block: suspend () -> T): T =
-        locks.withLock(storageId.trim().ifBlank { "thread" }, block)
+    suspend fun <T> withStorageLock(storageId: String, block: suspend () -> T): T {
+        val key = keyOf(storageId)
+        return if (heldByThisSave(key)) block() else locks.withLock(key, block)
+    }
 
     suspend fun <T> withStorageLockOrNull(
         storageId: String,
         waitTimeoutMillis: Long,
         block: suspend () -> T
-    ): T? = locks.withLockOrNull(storageId.trim().ifBlank { "thread" }, waitTimeoutMillis, block)
+    ): T? {
+        val key = keyOf(storageId)
+        return if (heldByThisSave(key)) block() else locks.withLockOrNull(key, waitTimeoutMillis, block)
+    }
+
+    /** [withFolderOfASave] waiting as long as it takes (an auto-save, which runs under a time limit of its own). */
+    suspend fun <T> withFolderOfAnAutoSave(storageId: String, block: suspend () -> T): T {
+        val key = keyOf(storageId)
+        if (heldByThisSave(key)) return block()
+        val held = currentCoroutineContext()[FoldersOfASave]?.keys.orEmpty() + key
+        return locks.withLock(key) { withContext(FoldersOfASave(held)) { block() } }
+    }
+
+    /**
+     * Runs a save into the folder of [storageId] holding its lock, null when it could not be had within
+     * [waitTimeoutMillis]. What the save calls (its commit writes the index, and a save refused there removes its own
+     * folder) asks for the same lock again and goes on under this one instead of waiting for itself. As with any
+     * `withContext`, a cancel that comes while [block] runs is thrown when it ends, whatever it answered.
+     */
+    suspend fun <T : Any> withFolderOfASave(storageId: String, waitTimeoutMillis: Long, block: suspend () -> T): T? {
+        val key = keyOf(storageId)
+        if (heldByThisSave(key)) return block()
+        val held = currentCoroutineContext()[FoldersOfASave]?.keys.orEmpty() + key
+        return locks.withLockOrNull(key, waitTimeoutMillis) { withContext(FoldersOfASave(held)) { block() } }
+    }
+
+    private fun keyOf(storageId: String): String = storageId.trim().ifBlank { "thread" }
+
+    private suspend fun heldByThisSave(key: String): Boolean =
+        currentCoroutineContext()[FoldersOfASave]?.keys?.contains(key) == true
 }
 
 fun buildThreadStorageLockKey(

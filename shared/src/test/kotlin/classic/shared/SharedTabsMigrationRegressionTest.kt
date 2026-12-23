@@ -53,7 +53,7 @@ open class SharedTabsMigrationRegressionTest {
     private fun url(threadId: String) = SingleMode.threadUrl(may, threadId)
 
     private fun ftutterWriter(store: AndroidCompatibilityStore, rows: MutableMap<String, List<String>> = mutableMapOf(), at: Long = 1_000L) =
-        FtutterStoreTabWriter(store, { SingleMode.boards }, { emptyList() }, { key, edit -> rows[key] = edit(rows[key].orEmpty()) }, {}, { at })
+        FtutterStoreTabWriter(store, { SingleMode.boards }, { emptyList() }, { key, edit -> rows[key] = edit(rows[key].orEmpty()); com.valoser.futacha.shared.ui.ftutter.FtutterStoredWrite.Written }, {}, { at })
 
     private suspend fun waitUntil(what: String, condition: () -> Boolean) {
         try { withTimeout(10_000) { while (!condition()) delay(20) } }
@@ -153,7 +153,7 @@ open class SharedTabsMigrationRegressionTest {
         compat.savePreference(CLASSIC_SHARED_TAB_LIMIT_KEY, "20")
         val notices = mutableListOf<String>()
         var row = emptyList<FutaberTabKey>()
-        val writer = FutaberStoreTabWriter(compat, { SingleMode.boards }, { emptyList() }, { row = it(row) }, { notices += it }, { 1_000L })
+        val writer = FutaberStoreTabWriter(compat, { SingleMode.boards }, { emptyList() }, { row = it(row); true }, { notices += it }, { 1_000L })
         val key = FutaberTabKey(may.id, "99")
         writer.apply(emptyList(), listOf(key))
         assertEquals(listOf(key), row, "the thread stays in this mode")

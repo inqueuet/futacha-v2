@@ -34,7 +34,7 @@ class TimedNoticeTest {
 
     @Test fun aNoticeHidesAfterItsTime() {
         var notice by mutableStateOf<String?>(null)
-        compose.setContent { HideNoticeAfter(notice, 2_000) { notice = null } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { HideNoticeAfter(notice, 2_000) { notice = null } }}
         change { notice = "a" }
         advance(1_900)
         assertEquals("a", notice)
@@ -45,7 +45,7 @@ class TimedNoticeTest {
     @Test fun theSameTextKeepsItsFirstTime() {
         // としあき(仮)・ふたばー風 key by the text: setting it again does not start the time again.
         var notice by mutableStateOf<String?>(null)
-        compose.setContent { HideNoticeAfter(notice, 2_000) { notice = null } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { HideNoticeAfter(notice, 2_000) { notice = null } }}
         change { notice = "a" }
         advance(1_000)
         change { notice = "a" }
@@ -55,7 +55,7 @@ class TimedNoticeTest {
 
     @Test fun aNewTextStartsTheTimeAgain() {
         var notice by mutableStateOf<String?>(null)
-        compose.setContent { HideNoticeAfter(notice, 2_000) { notice = null } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { HideNoticeAfter(notice, 2_000) { notice = null } }}
         change { notice = "a" }
         advance(1_000)
         change { notice = "b" }
@@ -69,7 +69,7 @@ class TimedNoticeTest {
         // ふたったー風 keys by how many times a notice was set (audit L7).
         var text by mutableStateOf<String?>(null)
         var serial by mutableIntStateOf(0)
-        compose.setContent { HideNoticeAfter(serial, 4_000, { text != null }) { text = null } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { HideNoticeAfter(serial, 4_000, { text != null }) { text = null } }}
         change { text = "a"; serial++ }
         advance(3_000)
         change { text = "a"; serial++ }
@@ -82,7 +82,7 @@ class TimedNoticeTest {
     @Test fun aKeyThatIsNotShownIsNotHidden() {
         var list by mutableStateOf(listOf<String>())
         var hidden = 0
-        compose.setContent { HideNoticeAfter(list, 1_000, { list.isNotEmpty() }) { hidden++; list = emptyList() } }
+        compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork { HideNoticeAfter(list, 1_000, { list.isNotEmpty() }) { hidden++; list = emptyList() } }}
         compose.waitForIdle()
         advance(2_000)
         assertEquals(0, hidden)

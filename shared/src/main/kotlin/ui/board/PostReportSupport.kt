@@ -7,12 +7,11 @@ import com.valoser.futacha.shared.network.isInqueuetArchiveUrl
 import com.valoser.futacha.shared.ui.toshiaki.toCompatUserMessage
 import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
-import com.valoser.futacha.shared.site.canonicalizeBoardUrl
-import com.valoser.futacha.shared.site.canonicalizeThreadUrl
 
 internal val LocalDelPostAndNg = compositionLocalOf<((Post) -> Unit)?> { null }
 
 /** A local post-only rule never hides every post by the same person. */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun registerReportedPostNg(store: ClassicStore, tabKey: String, postNo: String) {
     require(tabKey.isNotBlank() && tabKey != "*") { "対象のスレッドを確認できませんでした" }
     val kind = ClassicNgKind.THREAD_POST_NO
@@ -23,11 +22,14 @@ internal suspend fun registerReportedPostNg(store: ClassicStore, tabKey: String,
 }
 
 /** No wildcard and no implicit tab creation: the canonical thread URL is an independently validated post-only scope. */
+@com.valoser.futacha.shared.util.OutlivesTheScreen
 internal suspend fun registerReportedThreadPostNg(
     store: ClassicStore, board: com.valoser.futacha.shared.model.BoardSummary, threadId: String, postNo: String
 ) {
-    val boardUrl = canonicalizeBoardUrl(board.url) ?: error("対象の板を確認できませんでした")
-    val url = canonicalizeThreadUrl("${boardUrl}res/$threadId.htm")?.canonicalUrl
+    // Futaba's and あいもげ's alike: read as Futaba's only, the NG of an あいもげ post was always refused after its report.
+    val url = com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf(board.url)
+        ?.let { com.valoser.futacha.shared.site.siteThreadUrlOnBoard(it, threadId) }
+        ?.let { com.valoser.futacha.shared.site.canonicalizeSiteThreadUrl(it)?.canonicalUrl }
         ?: error("対象のスレッドを確認できませんでした")
     require(postNo.isNotBlank() && postNo.all(Char::isDigit)) { "対象のレスを確認できませんでした" }
     store.importModernBoards(listOf(board))
@@ -59,6 +61,9 @@ internal suspend fun sendReportAndOptionalNgOutcome(
     return ReportOutcome(succeeded = sendError == null && (!alsoNg || registered), text = buildString {
         if (sendError == null) {
             append("${sendLabel}を送信しました。")
+        } else if (com.valoser.futacha.shared.network.actionResultIsUnknown(sendError)) {
+            // Perhaps taken: told as "could not be sent", the person sent it again.
+            append("${sendLabel}を送信しましたが、結果を確認できませんでした。スレッドを再読み込みして確認してください。")
         } else {
             // Keep the specific reason (404/410, timeout, offline) like the report-only path does.
             val base = "${sendLabel}を送信できませんでした"

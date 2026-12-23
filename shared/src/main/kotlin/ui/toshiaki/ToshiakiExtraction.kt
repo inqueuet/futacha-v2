@@ -7,6 +7,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.REGEX_SPACE
+import com.valoser.futacha.shared.ui.lazy.uniqueItems
 import com.valoser.futacha.shared.classic.CLASSIC_UNTITLED_TAB_TITLE
 import com.valoser.futacha.shared.ui.privacy.privacyWindowFilter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -85,7 +87,7 @@ internal fun isCompatPlaceholderTabTitle(title: String): Boolean {
     val normalized = title.trim()
     return normalized.isBlank() || normalized == CLASSIC_UNTITLED_TAB_TITLE || normalized.matches(toshiakiAppDefaultPostLabelRegex)
 }
-internal val toshiakiAppTrailingCountRegex = Regex("(\\p{Nd}+)\\p{IsWhite_Space}*$")
+internal val toshiakiAppTrailingCountRegex = Regex("(\\p{Nd}+)[${REGEX_SPACE}]*$")
 
 internal data class ToshiakiQuoteFrame(
     val title: String,
@@ -170,7 +172,7 @@ internal fun ToshiakiExtractionResultPopup(
     simpleQuoteCount: Boolean,
     saidaneDisplayMode: String,
     saidaneThreshold: Int,
-    privacyAlpha: Float = 1f,
+    privacyAlpha: Float,
     posterIdentityProgress: Map<String, List<ClassicPosterIdentityProgress>> = emptyMap(),
     onDismiss: () -> Unit,
     onQuoteClick: (Int, String) -> Unit,
@@ -240,7 +242,7 @@ internal fun ToshiakiExtractionResultPopup(
                     // Lazy: an image-reply or common-word extraction on a 1000-reply
                     // thread can match hundreds of posts; only visible rows are built.
                     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("compat-extraction-popup-list"), state = frame.listState) {
-                        items(frame.posts, key = { "${it.position}:${it.postNo}" }) { post ->
+                        uniqueItems(frame.posts, key = { "${it.position}:${it.postNo}" }) { post ->
                             ToshiakiPostRow(
                                 post = post,
                                 ownPostNos = ownPostNos,

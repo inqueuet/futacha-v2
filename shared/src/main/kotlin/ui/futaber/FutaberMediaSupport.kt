@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import androidx.compose.runtime.getValue
 import com.valoser.futacha.shared.classic.ClassicTab
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.site.compatTabKey
@@ -11,6 +12,7 @@ import com.valoser.futacha.shared.util.FileSystem
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.classic.futaber.futaberCompatBoardKey
 import com.valoser.futacha.shared.classic.futaber.futaberCompatThreadUrl
+import kotlinx.coroutines.flow.first
 
 /**
  * What the shared image gallery and viewer need besides the thread itself. The
@@ -97,6 +99,25 @@ internal fun futaberMediaPostCount(posts: List<Post>): Int = posts.count { !it.i
 internal fun futaberGalleryFocusIndex(identities: List<String>, identity: String?, index: Int?): Int? {
     identity?.let { wanted -> identities.indexOf(wanted).takeIf { it >= 0 }?.let { return it } }
     return index?.takeIf { it in identities.indices }
+}
+
+/**
+ * Brings the picture last seen in the viewer ([target]) into the list shown again, unless it is on screen already.
+ * [onDone] is called once it is there: a target taken back before the wait stopped this effect (its own key had
+ * changed), and the list stayed where it was before the viewer.
+ */
+@androidx.compose.runtime.Composable
+internal fun FutaberGalleryFocusEffect(state: androidx.compose.foundation.lazy.grid.LazyGridState, target: Int?, onDone: () -> Unit) {
+    val done by androidx.compose.runtime.rememberUpdatedState(onDone)
+    androidx.compose.runtime.LaunchedEffect(state, target) {
+        if (target == null) return@LaunchedEffect
+        // Laid out first, so a picture already on screen does not move the list.
+        androidx.compose.runtime.snapshotFlow { state.layoutInfo.totalItemsCount }.first { it > 0 }
+        com.valoser.futacha.shared.util.scrollUnlessHeld {
+            if (!futaberGridItemFullyVisible(state, target)) state.scrollToItem(target)
+        }
+        done()
+    }
 }
 
 /** Whether item [index] of the grid is wholly on screen (a picture cut at the edge is scrolled to). */

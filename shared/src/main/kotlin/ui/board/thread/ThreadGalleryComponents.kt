@@ -81,9 +81,14 @@ internal fun ThreadImageGallery(
     thumbnailMode: ThreadGalleryThumbnailMode = ThreadGalleryThumbnailMode.CropSquare,
     gridState: LazyGridState = rememberLazyGridState()
 ) {
-    val attachmentItems = remember(posts) {
-        buildThreadAttachmentGalleryItems(posts)
+    // Built off the main thread, as the viewer's pages are: every post's HTML is read. The list shown stays until the
+    // new one is built (a refresh keeps the grid); null only before the first build.
+    val builtItems by androidx.compose.runtime.produceState<List<ThreadAttachmentGalleryItem>?>(null, posts) {
+        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+            buildThreadAttachmentGalleryItems(posts)
+        }
     }
+    val attachmentItems = builtItems.orEmpty()
     val attachmentItemKeys = remember(attachmentItems) {
         buildThreadGalleryItemKeys(attachmentItems)
     }
@@ -109,7 +114,7 @@ internal fun ThreadImageGallery(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
-                text = "添付一覧 (${attachmentItems.size}件)",
+                text = builtItems?.let { "添付一覧 (${it.size}件)" } ?: "添付一覧",
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(bottom = 6.dp)
             )
@@ -120,7 +125,7 @@ internal fun ThreadImageGallery(
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
-            if (attachmentItems.isEmpty()) {
+            if (builtItems != null && attachmentItems.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -186,11 +191,12 @@ private fun GalleryAttachmentItem(
     val previewSizePx = remember(density) {
         with(density) { 180.dp.roundToPx() }
     }
-    val previewRequest = remember(platformContext, item.previewUrl, previewSizePx) {
+    val previewRequest = remember(platformContext, item.previewUrl, previewSizePx, thumbnailMode) {
         buildThreadAttachmentPreviewRequest(
             platformContext = platformContext,
             previewUrl = item.previewUrl,
-            previewSizePx = previewSizePx
+            previewSizePx = previewSizePx,
+            crop = thumbnailMode == ThreadGalleryThumbnailMode.CropSquare
         )
     }
     val previewPainter = rememberAsyncImagePainter(
@@ -322,16 +328,5 @@ private fun GalleryAttachmentItem(
  * example a merged or re-fetched page); duplicate keys crash the grid, so
  * repeats get an occurrence suffix while the first keeps its stable key.
  */
-internal fun buildThreadGalleryItemKeys(items: List<ThreadAttachmentGalleryItem>): List<String> {
-    val used = HashSet<String>(items.size * 2)
-    return items.map { item ->
-        val base = "${item.post.id}:${item.targetUrl}"
-        var key = base
-        var occurrence = 0
-        while (!used.add(key)) {
-            occurrence += 1
-            key = "$base#$occurrence"
-        }
-        key
-    }
-}
+internal fun buildThreadGalleryItemKeys(items: List<ThreadAttachmentGalleryItem>): List<String> =
+    com.valoser.futacha.shared.util.uniqueLazyTextKeys(items) { "${it.post.id}:${it.targetUrl}" }

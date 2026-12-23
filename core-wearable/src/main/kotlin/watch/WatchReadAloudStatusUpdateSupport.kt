@@ -14,11 +14,7 @@ fun WatchSnapshot.withReadAloudStatusUpdate(
 ): WatchSnapshot {
     val activeStatus = update.status?.takeIf { it.isFreshAt(nowMillis) }
     val updatedThreads = threads.map { thread ->
-        val key = WatchThreadKey(
-            boardId = thread.boardId,
-            boardUrl = thread.boardUrl,
-            threadId = thread.threadId
-        )
+        val key = WatchThreadKey.of(boardId = thread.boardId, boardUrl = thread.boardUrl, threadId = thread.threadId)
         val currentStatus = thread.readAloudStatus
         val nextStatus = when {
             byNumber -> activeStatus?.takeIf { it.matches(key) }
@@ -41,11 +37,8 @@ fun WatchSnapshot.withReadAloudStatusUpdate(
 }
 
 // Moved from WatchSnapshotBuilder.kt in Phase 3; public because the builder stays in :shared.
-fun WatchReadAloudStatus.matches(key: WatchThreadKey): Boolean {
-    return boardId == key.boardId &&
-        boardUrl == key.boardUrl &&
-        threadId == key.threadId
-}
+fun WatchReadAloudStatus.matches(key: WatchThreadKey): Boolean =
+    WatchThreadKey.of(boardId = boardId, boardUrl = boardUrl, threadId = threadId) == key
 
 fun WatchReadAloudStatus.isFreshAt(nowMillis: Long): Boolean {
     if (updatedAtMillis <= 0) return false

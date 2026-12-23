@@ -51,7 +51,10 @@ private const val TOKEN = "tok-secret-1"
 private const val KEY = "key-secret-1"
 
 private class Memory(var text: String? = null) : AimogeSecretStorage {
-    override fun read(): String? = text
+    /** The read (counted from 1) that fails, as with a locked Keystore; 0 = none, -1 = every one. */
+    var failsAt = 0
+    var reads = 0
+    override fun read(): String? { reads++; if (failsAt == -1 || reads == failsAt) throw IllegalStateException("locked"); return text }
     override fun write(value: String) { text = value }
 }
 
@@ -124,7 +127,11 @@ class AimogeWriteFlowTest {
         return r
     }
 
-    @BeforeTest fun on() { AimogeAvailability.sitesEnabled = true; AimogeAvailability.unverifiedPostingEnabled = true; AimogeAvailability.unverifiedDelEnabled = true }
+    @BeforeTest fun on() {
+        AimogeAvailability.sitesEnabled = true; AimogeAvailability.unverifiedPostingEnabled = true; AimogeAvailability.unverifiedDelEnabled = true
+        // A repository another test class left open keeps its poll link (process-wide): the link tests start from none.
+        AimogePollLinks.handler = null
+    }
     @AfterTest fun off() {
         AimogeAvailability.sitesEnabled = false; AimogeAvailability.unverifiedPostingEnabled = false; AimogeAvailability.unverifiedDelEnabled = false
         AimogeAuthRegistry.auth = null; AimogeNotices.closeAll(); AimogePollLinks.handler = null
@@ -200,6 +207,30 @@ class AimogeWriteFlowTest {
         }
     }
 
+    /** Every answer that is no yes: a definite refusal leaves the record as it was before the send, any other says unknown. */
+    @Test
+    fun aRefusedReplyLeavesNoRecordOfAResultNotKnown() = runTest {
+        for (earlierUnknown in listOf(false, true)) {
+            for ((status, code) in listOf(401 to "TOKEN_EXPIRED", 422 to "TOKEN_INVALID", 400 to "SOMETHING_NEW", 403 to "SOMETHING_NEW",
+                413 to "SOMETHING_NEW", 429 to "SOMETHING_NEW", 302 to "SOMETHING_NEW", 409 to "SOMETHING_NEW", 500 to "SOMETHING_NEW", 503 to "SOMETHING_NEW")) {
+                val storage = Memory(secrets(consented = true))
+                val writer = repo(storage).writerOverride!!
+                if (earlierUnknown) {
+                    postStatus = 503
+                    postBody = "{}"
+                    assertTrue(writer.reply(AimogeReplyRequest("ai2", WTHREAD, "本文")) is AimogeWriteOutcome.Unconfirmed)
+                }
+                postStatus = status
+                postBody = """{"error":{"code":"$code","message":"x"}}"""
+                val outcome = writer.reply(AimogeReplyRequest("ai2", WTHREAD, "本文"))
+                val where = "$status $code, an earlier send not known: $earlierUnknown: $outcome"
+                val refused = status in 400..499 && status != 409
+                assertEquals(refused, outcome is AimogeWriteOutcome.Failed, where)
+                assertEquals(!refused || earlierUnknown, writer.hasUnconfirmed("ai2", WTHREAD), where)
+            }
+        }
+    }
+
     @Test
     fun aRejectedTokenDropsTheStoredApproval() = runTest {
         for ((status, code) in listOf(401 to "TOKEN_EXPIRED", 422 to "TOKEN_INVALID")) {
@@ -213,6 +244,24 @@ class AimogeWriteFlowTest {
             AimogeAuthRegistry.auth!!.refresh()
             assertFalse(AimogeAuthRegistry.auth!!.status.value.approved)
         }
+    }
+
+    /**
+     * A reply refused before it left the phone is a failure, not 「結果を確認できませんでした」: nothing reached あいもげ.
+     * One that may have reached it stays unconfirmed.
+     */
+    @Test
+    fun aReplyRefusedBeforeItIsSentIsAFailureAndOneLostOnTheWayIsUnconfirmed() = runTest {
+        val writer = repo(Memory(secrets(consented = true))).writerOverride!!
+        beforePost = { throw com.valoser.futacha.shared.network.RequestNotSentException("refused") }
+        val refused = writer.reply(AimogeReplyRequest("ai2", WTHREAD, "本文"))
+        assertTrue(refused is AimogeWriteOutcome.Failed && "届いていません" in refused.message && refused.kept, "$refused")
+        // As any failure before the post leaves it: tried again, it is sent.
+        beforePost = {}
+        assertTrue(writer.reply(AimogeReplyRequest("ai2", WTHREAD, "本文")) is AimogeWriteOutcome.Posted)
+        val other = repo(Memory(secrets(consented = true))).writerOverride!!
+        beforePost = { throw java.io.IOException("reset") }
+        assertTrue(other.reply(AimogeReplyRequest("ai2", WTHREAD, "本文")) is AimogeWriteOutcome.Unconfirmed)
     }
 
     @Test
@@ -728,5 +777,43 @@ class AimogeWriteFlowTest {
         withContext(Dispatchers.Default) { r.getThread(WBOARD, WTHREAD) }
         assertFailsWith<NetworkException> { withContext(Dispatchers.Default) { r.closeOwnThread(WBOARD, WTHREAD) } }
         assertTrue(requests.none { it.encodedPath.endsWith("/close") })
+    }
+
+    /**
+     * Every write with every read of the kept approval failing in turn, and with all of them failing: the person is told
+     * it could not be read. Told as "approve the app first", a person who had approved it was sent to approve it again.
+     */
+    @Test
+    fun anApprovalThatCannotBeReadIsNeverTakenForNone() = runTest {
+        val reason = com.valoser.futacha.shared.network.aimoge.AimogeReportReason.entries.first()
+        val writes = mapOf<String, suspend (AimogeWriteRepository) -> Any?>(
+            "reply" to { it.reply(AimogeReplyRequest("ai2", WTHREAD, "本文")) },
+            "createThread" to { it.createThread(com.valoser.futacha.shared.network.aimoge.AimogeThreadRequest("ai2", "本文",
+                com.valoser.futacha.shared.network.aimoge.AimogeAttachmentInput.from(pic(png, "a.png"),
+                    com.valoser.futacha.shared.network.aimoge.AimogeAttachmentSource.FILE))) },
+            "react" to { it.react("ai2", OP_UUID, com.valoser.futacha.shared.network.aimoge.AimogeReaction.SOUDANE) },
+            "deleteOwn" to { it.deleteOwn("ai2", OP_UUID) },
+            "votePoll" to { it.votePoll("ai2", OP_UUID, "o1") },
+            "report" to { it.report("ai2", WTHREAD, 0, 0, reason) },
+            "closeThread" to { it.closeThread("ai2", WTHREAD) },
+            "resendRecorded" to { it.resendRecorded("ai2", WTHREAD) }
+        )
+        for ((name, write) in writes) {
+            var failed = 0
+            for (at in listOf(-1) + (1..4)) {
+                val storage = Memory(secrets(consented = true))
+                val writer = repo(storage).writerOverride!!
+                storage.failsAt = at
+                requests.clear(); bodies.clear()
+                val outcome = withContext(Dispatchers.Default) { write(writer) }
+                if (at == -1 || storage.reads >= at) failed++ else continue
+                assertFalse("Needs" in "$outcome", "$name, read $at: $outcome")
+                if (at == -1 && name != "resendRecorded") {
+                    assertTrue("Refused" in "$outcome" && Regex("読み込め|読めません").containsMatchIn("$outcome"), "$name: $outcome")
+                    assertTrue(requests.none { it.method != "GET" }, "$name was sent without the approval")
+                }
+            }
+            assertTrue(failed >= 1, "$name: no read of the approval was made to fail")
+        }
     }
 }

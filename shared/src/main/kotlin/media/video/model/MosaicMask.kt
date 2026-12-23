@@ -80,8 +80,13 @@ internal class MosaicMask private constructor(private val bits: ByteArray) {
         return from { x,y -> distance[y*EDGE+x]<=radius*3 }.also { padded=radius to it }
     }
 
+    /** The packed bits, for a session kept in a private file (EditSessionFiles); a copy. */
+    fun toBytes(): ByteArray = bits.copyOf()
+
     companion object {
         const val EDGE=128
+        /** A mask from [toBytes]; null when the size is not a mask's. */
+        fun fromBytes(bytes: ByteArray): MosaicMask? = if (bytes.size == EDGE * EDGE / 8) MosaicMask(bytes.copyOf()) else null
         const val MAX_MARGIN=16
         const val MAX_SAMPLES=10_000
         val EMPTY=MosaicMask(ByteArray(EDGE*EDGE/8))

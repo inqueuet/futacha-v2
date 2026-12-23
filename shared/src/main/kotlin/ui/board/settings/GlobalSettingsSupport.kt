@@ -175,7 +175,7 @@ internal fun resolveGlobalSettingsStorageSummaryState(
         historyJsonByteSize >= GLOBAL_SETTINGS_HISTORY_JSON_WARNING_BYTES
     return GlobalSettingsStorageSummaryState(
         historyText = "履歴: ${historyCount}件",
-        autoSavedText = "自動保存: ${autoSavedCount ?: 0}件 / ${formatGlobalSettingsSizeMb(autoSavedSize)}",
+        autoSavedText = "自動保存: ${autoSavedCount?.let { "${it}件" } ?: "件数不明"} / ${formatGlobalSettingsSizeMb(autoSavedSize)}",
         historyDiagnosticsText = if (showHistoryDiagnostics) {
             buildGlobalSettingsHistoryDiagnosticsText(
                 historyCount = historyCount,

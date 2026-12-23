@@ -85,8 +85,8 @@ class PickedPictureTest {
             picked, current = null, attachmentAllowed = true, isAimoge = false, boardUrl = "https://may.2chan.net/b/futaba.php",
             setAttachment = { attached = it; events += "attach ${it.fileName}"; true },
             upload = { events += "upload ${it.fileName}"; it.fileName },
-            appendName = {}, prepareExtra = asIs,
-            prepareUpload = { events += "read ${it.fileName}"; Result.success(SanitizedAttachment.forTest(it)) }
+            appendName = { true }, prepareExtra = asIs,
+            prepareUpload = { events += "read ${it.fileName}"; Result.success(SanitizedAttachment.forTest(it)) }, isLatest = { true }
         )
         assertContentEquals(img(1).bytes, attached?.bytes)
         assertEquals(
@@ -102,8 +102,8 @@ class PickedPictureTest {
         assertFailsWith<IllegalStateException> {
             applyCompatPickedPictures(
                 picked, current = null, attachmentAllowed = true, isAimoge = false, boardUrl = "",
-                setAttachment = { error("the form failed") }, upload = { it.fileName }, appendName = {},
-                prepareExtra = asIs, prepareUpload = asIs
+                setAttachment = { error("the form failed") }, upload = { it.fileName }, appendName = { true },
+                prepareExtra = asIs, prepareUpload = asIs, isLatest = { true }
             )
         }
         assertTrue(files().isEmpty())
@@ -125,7 +125,7 @@ class PickedPictureTest {
         applyCompatPreparedPictures(
             located, current = SanitizedAttachment.forTest(img(9)), attachmentAllowed = true, isAimoge = false,
             boardUrl = "https://may.2chan.net/b/futaba.php", setAttachment = { true }, upload = { uploaded += it.fileName; it.fileName },
-            appendName = {}
+            appendName = { true }, isLatest = { true }
         )
         assertEquals(listOf("a.bin", "b.bin"), uploaded)
         assertTrue(files().isEmpty())

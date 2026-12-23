@@ -1,5 +1,9 @@
 package com.valoser.futacha
 
+import org.junit.Assert.assertEquals
+import android.provider.DocumentsContract
+import android.net.Uri
+import android.content.Intent
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.HttpStack
 import android.graphics.Bitmap
@@ -29,6 +33,8 @@ class MediaSaveResultInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val fs = createFileSystem(context)
     private val root = "private/media_save_ui_${System.nanoTime()}"
+    /** A colour of this run's own: a picture an earlier run left in the picked folder is not taken for this one's. */
+    private val colour = android.graphics.Color.BLACK or (System.nanoTime().toInt() and 0xFFFFFF)
     private var loader: ImageLoader? = null
     private var client: FakeHttp? = null
 
@@ -37,12 +43,17 @@ class MediaSaveResultInstrumentedTest {
         loader?.shutdown()
         client?.close()
         runBlocking { fs.deleteRecursively(root) }
+        documentsGrant()?.let {
+            context.contentResolver.releasePersistableUriPermission(
+                it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }
     }
 
     private fun openPreview(failSave: Boolean, requireFolder: Boolean = false) {
         val image = ByteArrayOutputStream().also {
             Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply {
-                eraseColor(android.graphics.Color.BLUE)
+                eraseColor(colour)
                 compress(Bitmap.CompressFormat.PNG, 100, it)
                 recycle()
             }
@@ -98,6 +109,34 @@ class MediaSaveResultInstrumentedTest {
         rule.onNodeWithText("保存しました").assertIsDisplayed()
         rule.onNodeWithText("共有").assertIsDisplayed()
         rule.onNodeWithText("閉じる").performClick()
+        // The picture itself is in the folder that was picked, whole.
+        val picture = java.io.File(fs.resolveAbsolutePath("$root/source.png")).readBytes()
+        val tree = requireNotNull(documentsGrant()) { "The picked folder's grant was not kept" }
+        val saved = filesUnder(tree, DocumentsContract.getTreeDocumentId(tree)).filter { document ->
+            context.contentResolver.openInputStream(document)?.use { it.readBytes() }?.contentEquals(picture) == true
+        }
+        saved.forEach { DocumentsContract.deleteDocument(context.contentResolver, it) }
+        assertEquals(1, saved.size)
+    }
+
+    /** The app's kept grant of the folder this test picks. */
+    private fun documentsGrant(): Uri? = context.contentResolver.persistedUriPermissions.map { it.uri }
+        .firstOrNull { DocumentsContract.isTreeUri(it) && DocumentsContract.getTreeDocumentId(it) == "primary:Documents" }
+
+    /** The PNG files of the picked folder, and of the folders under it. */
+    private fun filesUnder(tree: Uri, folder: String): List<Uri> {
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder)
+        val rows = requireNotNull(context.contentResolver.query(children, columns, null, null, null)).use { cursor ->
+            generateSequence { if (cursor.moveToNext()) cursor.getString(0) to cursor.getString(1) else null }.toList()
+        }
+        return rows.flatMap { (id, type) ->
+            when (type) {
+                DocumentsContract.Document.MIME_TYPE_DIR -> filesUnder(tree, id)
+                "image/png" -> listOf(DocumentsContract.buildDocumentUriUsingTree(tree, id))
+                else -> emptyList()
+            }
+        }
     }
 
     private fun clickSystemText(vararg labels: String) {

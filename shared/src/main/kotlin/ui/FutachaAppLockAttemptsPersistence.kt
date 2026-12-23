@@ -39,7 +39,7 @@ internal fun decodeAppLockAttemptState(raw: String?): AppLockAttemptState {
  */
 internal class AppLockAttemptsStorage(
     private val read: suspend () -> String?,
-    private val write: suspend (String?) -> Unit
+    @com.valoser.futacha.shared.util.OutlivesTheScreen private val write: suspend (String?) -> Unit
 ) {
     private val mutex = Mutex()
     /** What is stored, as last read or written; null when nothing is. */
@@ -67,6 +67,7 @@ internal class AppLockAttemptsStorage(
     }
 
     /** Returns true when something was written. */
+    @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun save(state: AppLockAttemptState): Boolean = mutex.withLock {
         val encoded = encodeAppLockAttemptState(state)
         if (!storedUnknown && encoded == stored) return@withLock false

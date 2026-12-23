@@ -26,7 +26,7 @@ class VideoEditMetadataPrecheckTest {
         var source: VideoEditSource? = null
         try {
             source = fs.readByteStream(input.absolutePath) { reader ->
-                VideoEditSource.import(fs, "video_edit_sessions", input.name, reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!)
+                VideoEditSource.import(fs, "video_edit_sessions", input.name, reader, gate, gate.permit(MediaFeature.VIDEO_EDITOR)!!, null)
             }.getOrThrow()
             val info = VideoEditInfo(100, 100, buildVideoFrameIndex(listOf(0, 100), 200), false, false, 0)
             val document = MosaicDocument(listOf(MosaicRegion("mask", endUs = 200, style = MosaicStyle.BLACK)))

@@ -84,7 +84,7 @@ internal fun toshiakiViewerShouldAutoHideVideoChrome(
     state: VideoPlayerState,
     chromeVisible: Boolean,
     autoHideMillis: Int
-): Boolean = isCurrentPage && chromeVisible && autoHideMillis > 0 && state == VideoPlayerState.Ready
+): Boolean = isCurrentPage && chromeVisible && autoHideMillis > 0 && !state.holdsControls
 
 /** aimg seq46: offer the 90° button for landscape videos (and always while rotated, to turn back). */
 internal fun toshiakiShowVideoRotateButton(canRotate: Boolean, size: Pair<Int, Int>?, rotated: Boolean): Boolean =
