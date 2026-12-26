@@ -36,7 +36,7 @@ class FailureOnlyLoggedArchitectureTest {
             "FutaberStoredState.kt" to 4,
             "FutaberViewerPlatform.kt" to 1,
             "FutaberWallpaper.kt" to 1,
-            "FutachaApp.kt" to 2,
+            "FutachaApp.kt" to 3, // the third: the clean-up at the start of あいもげ pictures no form came back for
             "FutachaAppMutationSupport.kt" to 3, // the third: the picked folder was not kept, and the person is told beside it
             "FutachaAppObservedRuntimeStateSupport.kt" to 1,
             "FutachaArchiveReport.kt" to 1,

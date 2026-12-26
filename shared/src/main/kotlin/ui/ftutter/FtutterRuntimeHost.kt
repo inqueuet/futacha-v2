@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -239,7 +240,7 @@ internal fun FtutterRuntimeHost(
                     onArchiveReportEnabledChanged = onArchiveReportEnabledChanged,
                     // The history refresh ふたちゃ runs from its drawer (no analytics here), bounded the same way.
                     onRefreshHistory = {
-                        val completed = kotlinx.coroutines.withTimeoutOrNull(FTUTTER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+                        val completed = withSilenceLimitOrNull(FTUTTER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                             coreRuntimeState.historyRefresher.refresh(
                                 boardsSnapshot = boards,
                                 historySnapshot = currentHistory,

@@ -95,7 +95,6 @@ class OutcomeOfARequestArchitectureTest {
             "HistoryDao.kt: deleteTombstones" to "a step inside a store's marked operation (a Room query of its transaction)",
             "HttpBoardApi.kt: deleteByUserResponse" to "its failure is thrown; the text it gives is the site's message",
             "HttpBoardApiRuntimeSupport.kt: clear" to "memory bookkeeping",
-            "ImageZipResume.kt: clear" to "bookkeeping of a resumable download",
             "ImageZipResume.kt: forget" to "bookkeeping of a resumable download",
             "LegacyDataItemCleanup.kt: deleteLegacyDataItems" to "a clean-up of the old version's watch data at a start",
             "LockedAlertTitles.kt: forget" to "memory bookkeeping of the notifications part",
@@ -194,7 +193,8 @@ class OutcomeOfARequestArchitectureTest {
          * outbox", and is marked instead. A caller that is gone fails too.
          */
         val CALLED_FROM: Map<String, Set<String>> = mapOf(
-            "clearAll" to setOf("CookieManagementScreen.kt", "CookieRepository.kt", "FutaberApp.kt"),
+            // ToshiakiSettingsModel: the kept attachments' clear, marked itself; its answer goes on to the person.
+            "clearAll" to setOf("CookieManagementScreen.kt", "CookieRepository.kt", "FutaberApp.kt", "ToshiakiSettingsModel.kt"),
             "clearAnyPendingThreadNavigation" to setOf("MainActivity.kt"),
             "clearIfMatches" to setOf("ThreadReadAloudSupport.kt", "ThreadScreen.kt", "ThreadScreenEffects.kt"),
             "clearJournal" to setOf("ModeSwitchRollback.kt"),
@@ -231,7 +231,8 @@ class OutcomeOfARequestArchitectureTest {
                 "SavedThreadRepositoryDeletionSupport.kt",
             ),
             "deleteRecursively" to setOf(
-                "AbandonedSessions.kt", "AndroidFileSystem.kt", "AppStateHistoryFileStore.kt", "BenchmarkDetectionReceiver.kt",
+                // AimogeKeptExtras: a form's folder with no picture named in it, and clearAll, which is marked itself.
+                "AbandonedSessions.kt", "AimogeKeptExtras.kt", "AndroidFileSystem.kt", "AppStateHistoryFileStore.kt", "BenchmarkDetectionReceiver.kt",
                 "ClassicPostAttachmentFiles.kt", "EditSessionFiles.kt", "VideoEditSession.kt",
                 "FutaberFavoriteImages.kt", "FutaberLeftoverFiles.kt", "FutaberMhtLibrary.kt", "FutaberStoredState.kt",
                 "HistoryArchiveExportSupport.kt", "ImageZipResume.kt", "PhotoSaveDestination.kt",

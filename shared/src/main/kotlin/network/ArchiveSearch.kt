@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.AppDispatchers
@@ -378,7 +379,7 @@ private suspend fun searchInqueuetArchiveThreadsOnly(
     val searchBase = archiveBaseUrl?.trim()?.trimEnd('/')
         ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         ?: "https://$hostServer.inqueuet.com"
-    val body = withTimeoutOrNull(ARCHIVE_SEARCH_REQUEST_TIMEOUT_MILLIS) {
+    val body = withSilenceLimitOrNull(ARCHIVE_SEARCH_REQUEST_TIMEOUT_MILLIS) {
         // Streamed: get() buffered the whole response before the bounded reader ran.
         // The platform's GET retries stay enabled (a stale keep-alive socket
         // recovers at once); the deadline above bounds them.

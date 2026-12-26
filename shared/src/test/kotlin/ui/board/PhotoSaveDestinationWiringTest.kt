@@ -31,6 +31,22 @@ class PhotoSaveDestinationWiringTest {
         assertTrue(twice.isEmpty(), "asks a second time: ${twice.map { it.first.name }}")
     }
 
+    /** The row on the shared page writes a value the save reads as the same place. */
+    @Test fun theSettingsRowWritesWhatTheSaveReads() {
+        val row = com.valoser.futacha.shared.ui.toshiaki.toshiakiSettingsGroups("storage").flatMap { it.second }
+            .single { it.preferenceKey == PHOTO_SAVE_PLACE_PREFERENCE_KEY }
+        kotlin.test.assertEquals(PhotoSavePlace.ASK.label, row.summary)
+        val options = com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceOptions("storage", row)
+        kotlin.test.assertEquals(listOf("毎回選ぶ", "ファイル", "写真"), options)
+        for (option in options) {
+            val stored = com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceStoredValue(PHOTO_SAVE_PLACE_PREFERENCE_KEY, option)
+            val key = com.valoser.futacha.shared.classic.classicPreferenceStorageKey("storage", PHOTO_SAVE_PLACE_PREFERENCE_KEY)
+            kotlin.test.assertEquals(option, PhotoSavePlace.chosen(mapOf(key to stored)).label)
+            kotlin.test.assertEquals(option, com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceDisplayValue(PHOTO_SAVE_PLACE_PREFERENCE_KEY, stored))
+            kotlin.test.assertEquals(option, com.valoser.futacha.shared.ui.toshiaki.toshiakiPreferenceSummaryValue(PHOTO_SAVE_PLACE_PREFERENCE_KEY, stored))
+        }
+    }
+
     @Test fun futachaPreviewOffersImageCopy() {
         assertTrue("rememberImageCopyAction(httpClient, onMessage)" in source("ui/board/thread/ThreadScreenOverlayHost.kt"))
         assertTrue("onMessage = { saveResultMessage = it }" in source("ui/board/thread/ThreadScreen.kt"))

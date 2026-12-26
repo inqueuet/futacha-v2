@@ -208,12 +208,12 @@ class CompatPreferenceSchemaTest {
         // Includes the approved reopen, post-tap, and tree-display settings.
         val expectedCounts = mapOf(
             "background" to 2,
-            "catalog" to 25, // Includes the board-list-entry-only refresh extension, + the ふたちゃ-only +N and read colour switches.
+            "catalog" to 26, // Includes the board-list-entry-only refresh extension, + the picture NG label's switch, + the ふたちゃ-only +N and read colour switches.
             "control" to 14, // + the edge swipe back and the viewer double tap zoom
             "design" to 8, // + タブの大きさ (this app's own, a person's request)
             // Includes the high-quality thumbnail extension and its note.
             "network" to 9,
-            "storage" to 10,
+            "storage" to 11, // + where a single picture is saved (this app's own, a person's request)
             "thread" to 24, // + the privacy blur, the title size, the header size and the gap between posts (this app's own), + 18-20's reply menu size, + the press highlight switch, + the own-post line
             "viewer" to 7 // + 18-20's tap toolbar, video panel auto hide and video autoplay, and what to do at a video's end
         )
@@ -222,12 +222,22 @@ class CompatPreferenceSchemaTest {
                 .map { path to it }
         }
 
-        assertEquals(99, entries.size) // Includes the board-list-entry-only refresh extension and the viewer's video-end row.
+        assertEquals(101, entries.size) // Includes the board-list-entry-only refresh extension and the viewer's video-end row.
         assertEquals(
-            98,
+            100,
             entries.map { (path, entry) -> classicPreferenceStorageKey(path, entry.preferenceKey) }.toSet().size,
             "Catalog and Thread must share commonPrivacyAlpha"
         )
+    }
+
+    /** The label over the catalog while pictures are judged can be hidden, where the label is: not on ふたちゃ's page. */
+    @Test
+    fun thePictureNgLabelHasItsSwitchWhereItIsShown() {
+        fun keys(modern: Boolean) = toshiakiSettingsGroups("catalog", modern).flatMap { it.second }.map { it.preferenceKey }
+        assertTrue(TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY in keys(modern = false))
+        assertFalse(TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY in keys(modern = true))
+        val entry = "catalog".toshiakiSettingsEntries().single { it.preferenceKey == TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY }
+        assertEquals("ON", entry.summary, "shown as before")
     }
 
     @Test
@@ -412,7 +422,7 @@ class CompatPreferenceSchemaTest {
         val groups = toshiakiSettingsGroups("storage")
         assertEquals(listOf("保存先", "キャッシュ"), groups.map { it.first })
         assertEquals(
-            listOf("dummyDownloadDir", "dummyDrawingDir"),
+            listOf("dummyDownloadDir", "dummyDrawingDir", "commonPhotoSavePlace"),
             groups[0].second.map(ToshiakiSettingEntry::preferenceKey)
         )
         assertEquals(

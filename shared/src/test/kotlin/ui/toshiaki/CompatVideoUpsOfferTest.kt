@@ -59,7 +59,7 @@ class CompatVideoUpsOfferTest {
 
     @Test
     fun theFutaberAndFtutterAttachmentAsksInsteadOfRefusing() {
-        val attachment = FutaberAttachment(CoroutineScope(Dispatchers.Unconfined), com.valoser.futacha.shared.ui.picker.PostFormWork("test"))
+        val attachment = FutaberAttachment(CoroutineScope(Dispatchers.Unconfined), com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" })
         attachment.offer(video(), defaultBoardPostingCapabilities("https://img.2chan.net/b/futaba.php"), isReply = false, attachment.work.ask())
         assertNotNull(attachment.pendingUps)
         assertNull(attachment.error)

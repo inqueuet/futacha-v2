@@ -416,6 +416,7 @@ internal fun FutaberPostScreen(
         }
         FutaberPostToolsHost(
             formKey = target,
+            draftKey = target.draftKey,
             state = toolsState,
             tools = tools,
             handwritingOnly = isReply && !capabilities.replyAttachmentsAllowed,

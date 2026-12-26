@@ -499,6 +499,8 @@ internal fun Throwable.toCompatUserMessage(fallback: String): String {
         // (L83): not "…できませんでした", and not naming del (shown as 通報 under review mode).
         com.valoser.futacha.shared.network.actionResultIsUnknown(this) ->
             "送信しましたが、結果を確認できませんでした。スレッドを再読み込みして確認してください"
+        this is ToshiakiThreadFetchException && archivesSilent && isCompatThreadGoneFailure(primaryFailure) ->
+            com.valoser.futacha.shared.ui.board.thread.THREAD_ARCHIVES_SILENT_MESSAGE
         raw == JAPANESE_TTS_UNAVAILABLE_MESSAGE -> JAPANESE_TTS_UNAVAILABLE_MESSAGE
         raw.contains(toshiakiAppHttp404Regex) -> "ページは見つかりません（404）"
         raw.contains(toshiakiAppHttp410Regex) -> "ページは消えています（410）"

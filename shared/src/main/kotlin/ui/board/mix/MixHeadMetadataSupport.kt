@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.mix
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -117,7 +118,7 @@ internal fun rememberMixHeadMetadataTitles(
                 resolve = { e ->
                     val policy = resolveCatalogTitleCompletionPolicy(e.board.url)
                     try {
-                        withTimeoutOrNull(MIX_HEAD_TIMEOUT_MS) {
+                        withSilenceLimitOrNull(MIX_HEAD_TIMEOUT_MS) {
                             repository.resolveCatalogDisplayTitle(e.board.url, e.item, policy.allowFallbackHeadScan)
                         }?.takeIf { it.isNotBlank() }
                     } catch (error: CancellationException) { throw error } catch (_: Throwable) { null }

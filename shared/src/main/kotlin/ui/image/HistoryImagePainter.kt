@@ -94,10 +94,12 @@ internal fun rememberHistoryImagePainter(
                 cacheReady = true
             }
         }
-        val request = remember(candidate, sizePx, networkReady, cacheReady) {
+        val still = thumbnailStaysStill(candidate?.url, LocalThumbnailGifAnimation.current)
+        val request = remember(candidate, sizePx, networkReady, cacheReady, still) {
             candidate?.takeIf { cacheReady && (!it.network || networkReady) }?.let {
                 ImageRequest.Builder(context).data(it.url).size(sizePx, sizePx).drawnCropped(true).crossfade(false)
                     .networkCachePolicy(if (it.network) CachePolicy.ENABLED else CachePolicy.DISABLED)
+                    .stillPicture(still)
                     .build()
             }
         }

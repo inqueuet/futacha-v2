@@ -69,7 +69,6 @@ class ThreadLoadRegressionTest {
         effectiveBoardUrl = board.url,
         threadUrlOverride = override,
         allowOfflineFallback = true,
-        archiveFallbackTimeoutMillis = 1_000L,
         offlineFallbackTimeoutMillis = 1_000L,
         remoteLoadTimeoutMillis = 1_000L
     )
@@ -303,7 +302,7 @@ class ThreadLoadRegressionTest {
         coroutineScope = scope,
         loadRunnerConfig = buildThreadLoadRunnerConfig(
             threadId = "123", effectiveBoardUrl = board.url, threadUrlOverride = null,
-            allowOfflineFallback = true, archiveFallbackTimeoutMillis = 1L, offlineFallbackTimeoutMillis = 1L
+            allowOfflineFallback = true, offlineFallbackTimeoutMillis = 1L
         ),
         loadRunnerCallbacks = ThreadLoadRunnerCallbacks(
             loadRemoteByUrl = { never("unexpected") },

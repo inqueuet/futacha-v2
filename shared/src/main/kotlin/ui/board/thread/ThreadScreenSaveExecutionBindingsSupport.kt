@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.util.cleanUpAfter
 import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.state.room.StoreFactory
@@ -420,7 +421,7 @@ internal fun buildThreadScreenSingleMediaSaveBindings(
                     val written = kotlinx.coroutines.flow.MutableStateFlow<com.valoser.futacha.shared.service.SavedMediaFile?>(null)
                     when (
                         val outcome = resolveThreadSingleMediaSaveUiOutcome(
-                            saveResult = withTimeoutOrNull(dependencies.saveTimeoutMillis.coerceAtLeast(1L)) {
+                            saveResult = withSilenceLimitOrNull(dependencies.saveTimeoutMillis.coerceAtLeast(1L)) {
                                 dependencies.performSingleMediaSave(
                                     buildThreadSingleMediaSaveRunnerConfig(
                                         mediaUrl = entry.url,

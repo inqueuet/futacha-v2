@@ -191,6 +191,46 @@ class PickerReadArchitectureTest {
         assertEquals("LatestChanges made below the top level", emptyList<String>(), found)
     }
 
+    /**
+     * A form's own step as it opens (its draft's picture read back) is asked for with `askForTheForm`, never as the
+     * person's `ask`: counted as theirs, it stood in the way of the picture they chose before the app ended, and that one
+     * was dropped (ふたばー風 and ふたちゃ asked as their drafts came back).
+     */
+    @Test fun whatAFormDoesAsItOpensIsNotAskedForAsThePersons() {
+        val found = files.flatMap { file ->
+            personsAsksInEffects(blankCommentsAndStrings(file.text)).map { "${file.nameWithExtension}:$it" }
+        }
+        assertEquals("the person's change asked for by an effect", emptyList<String>(), found)
+        val steps = files.sumOf { Regex("""\.askForTheForm\(""").findAll(blankCommentsAndStrings(it.text)).count() }
+        assertTrue("found only $steps steps of the forms' own", steps >= 3)
+        val earlier = """
+            LaunchedEffect(target) {
+                val request = attachment.work.ask()
+                attachment.offer(read(), request)
+            }
+            LaunchedEffect(work) { snapshotFlow { pending }.collect { start(work.ask(), it) } }
+            Button(onClick = { work.ask() })
+        """.trimIndent()
+        assertEquals(2, personsAsksInEffects(earlier).size)
+    }
+
+    /**
+     * A several-picture pick made before the app ended sends nothing to あぷ小 on its own: the form may be opened hours
+     * later. Every receiver of such a pick hands no upload over for one.
+     */
+    @Test fun aPickFromBeforeTheAppEndedUploadsNothing() {
+        val uploads = files.flatMap { file ->
+            val code = blankCommentsAndStrings(file.text)
+            Regex("""\brememberMultipleImagePickerLauncher\s*\(""").findAll(code)
+                .filterNot { code.substring(maxOf(0, it.range.first - 4), it.range.first).endsWith("fun ") }
+                .map { call -> file.nameWithExtension to code.substring(call.range.last, closing(code, call.range.last, '(', ')')) }
+        }
+        assertEquals("the several-picture pickers", 4, uploads.size)
+        val upload = Regex("""\bupload\s*=\s*\w+\?\.takeUnless\s*\{\s*\w+\.fromEndedProcess\s*\}\?\.let\b""")
+        assertEquals("uploads of a pick from before the app ended", emptyList<String>(),
+            uploads.filterNot { (_, call) -> upload.containsMatchIn(call) }.map { it.first })
+    }
+
     /** The rule finds the wallpaper as it was: the change asked for in the receiver, after the read. */
     @Test fun theRuleFindsARequestTakenAfterTheRead() {
         val earlier = """
@@ -283,6 +323,14 @@ class PickerReadArchitectureTest {
             val open = match.range.last
             val body = code.substring(open, closing(code, open, '{', '}') + 1)
             asking.findAll(body).map { code.substring(0, open + it.range.first).count { c -> c == '\n' } + 1 }
+        }.toList()
+
+        /** The person's changes of a post form asked for inside a `LaunchedEffect`, by line. */
+        fun personsAsksInEffects(code: String): List<Int> = Regex("""\bLaunchedEffect\s*\(""").findAll(code).flatMap { effect ->
+            val block = code.indexOf('{', closing(code, effect.range.last, '(', ')'))
+            if (block < 0) emptySequence() else Regex("""\b[wW]ork\s*\.\s*ask\s*\(|\bnewPick\s*\(""")
+                .findAll(code.substring(block, closing(code, block, '{', '}')))
+                .map { ask -> code.substring(0, block + ask.range.first).count { it == '\n' } + 1 }
         }.toList()
 
         private fun closing(code: String, open: Int, opening: Char, closingChar: Char): Int {

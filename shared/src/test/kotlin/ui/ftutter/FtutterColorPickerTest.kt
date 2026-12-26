@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -26,8 +27,37 @@ class FtutterColorPickerTest {
             "ハイライト", "ここまで読んだ、見出し", "ここまで読んだ、見出し（文字）", "ジェスチャー", "スクロールバー"), rows[0].second.map { it.first })
         assertEquals(listOf("カタログ（タブ内時）", "枠線", "既読", "レス数（背景）", "レス数（文字）", "未読数（背景）", "未読数（文字）",
             "ピックアップ", "ピックアップ（文字）"), rows[1].second.map { it.first })
-        assertEquals(listOf("ヘッダー", "書き込み", "返信"), rows[2].second.map { it.first })
+        assertEquals(listOf("ヘッダー", "書き込み", "返信", "引用", "リンク", "削除されたレス"), rows[2].second.map { it.first })
         // Every colour that could be set before is still on the page.
-        assertEquals(24, rows.sumOf { it.second.size })
+        assertEquals(27, rows.sumOf { it.second.size })
+    }
+
+    /** Every row of the page changes the colour it shows, and no other row; a row whose colour was fixed did nothing. */
+    @Test fun everyRowSetsItsOwnColourAndOnlyIt() {
+        val chosen = 0xFF123456L
+        for (brightness in listOf(FtutterBrightness.LIGHT, FtutterBrightness.DARK)) {
+            fun rows(stored: Map<String, String>) = ftutterColorRows(ftutterColors(null, brightness, parseFtutterDesign(stored).overrides))
+                .flatMap { it.second }.associate { it.second.first to it.second.second }
+            val before = rows(emptyMap())
+            for (name in before.keys) {
+                val after = rows(mapOf(FtutterKeys.colorOverride(name) to chosen.toString()))
+                assertEquals(androidx.compose.ui.graphics.Color(chosen.toInt()), after[name], name)
+                // The loading mark follows ジェスチャー until it is given a colour of its own.
+                val followers = if (name == "gesture") setOf("gesture", "indicator") else setOf(name)
+                assertEquals(before - followers, after - followers, "$name changed another row")
+            }
+        }
+    }
+
+    /** The body's colours are the original's until they are set, and an alert stays red whatever 削除 is. */
+    @Test fun theBodysColoursAreAsBeforeUntilTheyAreSet() {
+        for (brightness in FtutterBrightness.entries) {
+            val colors = ftutterColors(null, brightness)
+            assertEquals(listOf(0xFF789922, 0xFF03A9F4, 0xFFF44336).map { androidx.compose.ui.graphics.Color(it) },
+                listOf(colors.quote, colors.link, colors.deleted))
+        }
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF44336), FTUTTER_ALERT_COLOR)
+        assertEquals(FTUTTER_ALERT_COLOR, ftutterMediaPalette(ftutterColors(null, FtutterBrightness.LIGHT,
+            parseFtutterDesign(mapOf(FtutterKeys.colorOverride("deleted") to 0xFF123456L.toString())).overrides)).saidane)
     }
 }

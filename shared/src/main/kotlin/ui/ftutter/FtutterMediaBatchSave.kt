@@ -6,6 +6,7 @@ import com.valoser.futacha.shared.model.SaveProgress
 import com.valoser.futacha.shared.service.MediaSaveDestinationException
 import com.valoser.futacha.shared.service.SingleMediaSaveService
 import com.valoser.futacha.shared.service.runProtectedThreadSave
+import com.valoser.futacha.shared.ui.board.compatAlreadySavedNote
 import com.valoser.futacha.shared.util.FileSystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,14 +16,16 @@ import kotlinx.coroutines.withContext
  * The result of the gallery's selection save: how many were saved, and the addresses that were not (refused, or not
  * reached when the save stopped early), which stay selected for another try. [error] explains why it stopped early.
  */
-internal data class FtutterBatchSaveResult(val saved: Int, val unsaved: List<String>, val error: String? = null) {
+internal data class FtutterBatchSaveResult(val saved: Int, val unsaved: List<String>, val error: String? = null,
+    /** Of [saved], how many an earlier save had put there, still holding what it wrote; not downloaded again. */
+    val alreadySaved: Int = 0) {
     val failed: Int get() = unsaved.size
 }
 
 internal fun ftutterBatchSaveMessage(result: FtutterBatchSaveResult): String = when {
     result.error != null -> if (result.saved > 0) "${result.error}（${result.saved}個は保存しました）" else result.error
-    result.failed > 0 -> "${result.saved}個のファイルを保存しました（${result.failed}個は保存できませんでした）"
-    else -> "${result.saved}個のファイルを保存しました"
+    result.failed > 0 -> "${result.saved}個のファイルを保存しました（${result.failed}個は保存できませんでした）" + compatAlreadySavedNote(result.alreadySaved)
+    else -> "${result.saved}個のファイルを保存しました" + compatAlreadySavedNote(result.alreadySaved)
 }
 
 /**
@@ -43,7 +46,8 @@ internal suspend fun ftutterSaveMediaBatch(
 ): FtutterBatchSaveResult {
     val saved = mutableSetOf<String>()
     var failed = 0
-    fun ended(error: String? = null) = FtutterBatchSaveResult(saved.size, urls.filterNot { it in saved }, error)
+    var alreadySaved = 0
+    fun ended(error: String? = null) = FtutterBatchSaveResult(saved.size, urls.filterNot { it in saved }, error, alreadySaved)
     val progress = MutableStateFlow<SaveProgress?>(SaveProgress(SavePhase.DOWNLOADING, 0, urls.size, title))
     return try {
         val ran = runProtectedThreadSave(title, progress, ended = {
@@ -52,8 +56,8 @@ internal suspend fun ftutterSaveMediaBatch(
             withContext(fileSystem.saveBatchContext()) {
                 urls.forEachIndexed { i, url ->
                     val _ = service.saveMedia(url, boardKey, threadKey, baseSaveLocation = location,
-                        storageDirectoryOverride = "", useTypeSubdirectory = false, whenWritten = {}).fold(
-                        onSuccess = { val _ = saved.add(url) },
+                        storageDirectoryOverride = "", useTypeSubdirectory = false, skipIfAlreadySaved = true, whenWritten = {}).fold(
+                        onSuccess = { if (saved.add(url) && it.alreadySaved) alreadySaved++ },
                         onFailure = { if (it is MediaSaveDestinationException) throw it; failed++ }
                     )
                     progress.value = SaveProgress(SavePhase.DOWNLOADING, i + 1, urls.size, title)

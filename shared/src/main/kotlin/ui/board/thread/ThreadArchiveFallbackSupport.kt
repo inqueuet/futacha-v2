@@ -1,9 +1,11 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.toshiaki.ARCHIVE_SILENCE_LIMIT_MILLIS
 import com.valoser.futacha.shared.ui.toshiaki.ArchiveHttpStatusException
+import com.valoser.futacha.shared.ui.toshiaki.askArchivesInTurn
+import com.valoser.futacha.shared.ui.toshiaki.mergedArchiveCopy
 import com.valoser.futacha.shared.network.statusCodeOrNull
 import com.valoser.futacha.shared.classic.readSiteArchive
-import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.classic.siteArchivedThreadContent
 import com.valoser.futacha.shared.network.ArchiveSearchScope
 import com.valoser.futacha.shared.network.buildInqueuetArchiveThreadUrl
@@ -14,13 +16,12 @@ import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.ui.toshiaki.buildCompatArchiveThreadCandidates
 import com.valoser.futacha.shared.ui.toshiaki.fetchCompatArchiveThreadPage
 import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.SilenceLimitException
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.url.Url
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import kotlin.time.TimeSource
 import com.valoser.futacha.shared.ui.board.httpClient
 internal data class ThreadArchiveFallbackPlan(
     val scope: ArchiveSearchScope?,
@@ -44,6 +45,9 @@ internal fun buildThreadArchiveFallbackPlan(
     )
 }
 
+/** The board's own archive is one place only, so it is given longer than one of several. */
+private const val SITE_ARCHIVE_SILENCE_LIMIT_MILLIS = 8_000L
+
 internal suspend fun performThreadArchiveFallback(
     httpClient: FutachaHttp?,
     repository: BoardRepository,
@@ -56,7 +60,8 @@ internal suspend fun performThreadArchiveFallback(
     onSuccessLog: (String) -> Unit = {}
 ): ArchiveFallbackOutcome {
     // The site's own archive first (あいもげ `snapshot.json`); Futaba repositories answer null and nothing changes.
-    val siteArchive = readSiteArchive(repository, boardUrl, threadId)
+    val siteArchive = withSilenceLimitOrNull(SITE_ARCHIVE_SILENCE_LIMIT_MILLIS) { readSiteArchive(repository, boardUrl, threadId) }
+        ?: Result.failure(SilenceLimitException(SITE_ARCHIVE_SILENCE_LIMIT_MILLIS))
     siteArchive.getOrNull()?.let { content ->
         return ArchiveFallbackOutcome.Success(content.page, threadUrl = null, embeddedHtml = content.embeddedHtml)
     }
@@ -75,62 +80,28 @@ internal suspend fun performThreadArchiveFallback(
     // thread URL also when a previous load already switched to that archive.
     val archiveUrl = Url(matchUrl)
     val sourceUrl = "https://${archiveUrl.host.substringBefore('.')}.2chan.net${archiveUrl.encodedPath}"
-    var partialContent: ThreadPageContent? = null
-    var partialUrl: String? = null
-    val candidates = buildCompatArchiveThreadCandidates(sourceUrl)
-    // Reserve time for merging and returning a partial result within the outer timeout.
-    val started = TimeSource.Monotonic.markNow()
-    for ((index, candidate) in candidates.withIndex()) {
-        val remainingMillis = ARCHIVE_FALLBACK_TIMEOUT_MS - 500L - started.elapsedNow().inWholeMilliseconds
-        if (remainingMillis <= 0L) {
-            unreached = true
-            break
-        }
-        // Fast misses donate their unused budget to later providers (FTBucket needs three reads).
-        val providerTimeout = (remainingMillis / (candidates.size - index)).coerceIn(1L, 4_000L)
-        val content = try {
-            withTimeoutOrNull(providerTimeout) {
-                if (candidate == matchUrl) {
-                    withContext(AppDispatchers.io) { repository.getThreadContentByUrl(candidate) }
-                } else {
-                    ThreadPageContent(fetchCompatArchiveThreadPage(httpClient, candidate))
-                }.also {
-                    require(it.page.posts.isNotEmpty() && it.page.threadId == threadId) {
-                        "対象スレッドの本文を取得できませんでした"
-                    }
-                }
-            }.also { if (it == null) unreached = true }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (error: Throwable) {
-            if (archiveDidNotAnswer(error)) unreached = true
-            onSearchFailure("アーカイブ取得失敗: $candidate (${error.message})")
-            null
-        }
-        if (content != null) {
-            val merged = partialContent?.let { previous ->
-                previous.copy(page = withContext(AppDispatchers.parsing) {
-                    com.valoser.futacha.shared.ui.toshiaki.mergeCompatThreadPages(previous.page, listOf(content.page))
-                })
-            } ?: content
-            if (merged.page.isTruncated) {
-                partialContent = merged
-                if (partialUrl == null) partialUrl = if (candidate == matchUrl) matchUrl else sourceUrl
-                continue
-            }
-            onSuccessLog(buildArchiveRefreshSuccessLogMessage(threadId))
-            return ArchiveFallbackOutcome.Success(
-                page = merged.page,
-                // Retry the live source on refresh. Third-party landing pages
-                // require the archive fetcher rather than the regular parser.
-                threadUrl = if (candidate == matchUrl) matchUrl else sourceUrl,
-                embeddedHtml = merged.embeddedHtml
-            )
-        }
+    val answers = askArchivesInTurn(
+        buildCompatArchiveThreadCandidates(sourceUrl), threadId, ARCHIVE_SILENCE_LIMIT_MILLIS, enough = { !it.isTruncated }
+    ) { candidate ->
+        if (candidate == matchUrl) withContext(AppDispatchers.io) { repository.getThreadContentByUrl(candidate) }
+        else ThreadPageContent(fetchCompatArchiveThreadPage(httpClient, candidate))
     }
-    partialContent?.let { partial -> return ArchiveFallbackOutcome.Success(partial.page,
-        partialUrl ?: sourceUrl, partial.embeddedHtml) }
-    return if (unreached) ArchiveFallbackOutcome.Unreached else ArchiveFallbackOutcome.NotFound
+    answers.forEach { answer ->
+        val error = answer.content.exceptionOrNull() ?: return@forEach
+        if (archiveDidNotAnswer(error)) unreached = true
+        onSearchFailure("アーカイブ取得失敗: ${answer.url} (${error.message})")
+    }
+    val merged = mergedArchiveCopy(answers)
+        ?: return if (unreached) ArchiveFallbackOutcome.Unreached else ArchiveFallbackOutcome.NotFound
+    val first = answers.first { it.content.isSuccess }
+    onSuccessLog(buildArchiveRefreshSuccessLogMessage(threadId))
+    return ArchiveFallbackOutcome.Success(
+        page = merged,
+        // Retry the live source on refresh. Third-party landing pages require the archive fetcher rather than the
+        // regular parser.
+        threadUrl = if (first.url == matchUrl) matchUrl else sourceUrl,
+        embeddedHtml = first.content.getOrNull()?.embeddedHtml.orEmpty()
+    )
 }
 
 /**

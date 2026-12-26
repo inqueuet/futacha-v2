@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.model.SaveLocation
 import com.valoser.futacha.shared.util.inTurn
 import com.valoser.futacha.shared.util.decodeStored
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
@@ -26,7 +27,8 @@ private const val ZIP_RESUME_MANIFEST = "manifest.json"
  * reads as none, which only starts the download again (nothing saved is lost).
  */
 private const val ZIP_RESUME_MANIFEST_MAX_BYTES = 16L * 1024L * 1024L
-private const val ZIP_RESUME_VERSION = 1
+/** 2: one folder per thread, its items looked up by the picture's address (1 kept them for one list of one file name). */
+private const val ZIP_RESUME_VERSION = 2
 private const val ZIP_RESUME_MAX_AGE_MILLIS = 7L * 24 * 60 * 60 * 1000
 
 /** One media already downloaded for this ZIP, kept for a save that is cut off and started again (R-1d). */
@@ -37,8 +39,27 @@ internal data class ZipResumeItem(
     val byteCount: Long,
     val file: String,
     /** CRC-32 of the bytes as they were downloaded; null in a manifest written before it was recorded. */
-    val crc32: Long? = null
+    val crc32: Long? = null,
+    /** Whether [storedName] has the extension the answer told ("useResponseMediaType"), not the address's. */
+    val typed: Boolean = false
 )
+
+/** A picture put into a ZIP that took its name: read back from there by the next ZIP of the thread, not downloaded. */
+@Serializable
+internal data class ZipArchivedItem(
+    val url: String,
+    val storedName: String,
+    val typed: Boolean,
+    /** Where the ZIP went ([zipPlaceKey]), and its name there. */
+    val place: String,
+    val archive: String,
+    val entryName: String,
+    val byteCount: Long,
+    val crc32: Long
+)
+
+/** The folder a ZIP went into, as a key that says nothing of the folder itself. */
+internal fun zipPlaceKey(location: SaveLocation): String = location.toString().encodeUtf8().sha256().hex()
 
 /** A kept file no longer holds what was downloaded (Phase 11 audit): it is removed and downloaded again next time. */
 internal class ZipKeptMediaChangedException : IllegalStateException("保存の途中のファイルが変わっています")
@@ -51,35 +72,35 @@ private const val ZIP_RESUME_WRITE_INTERVAL_MILLIS = 2_000L
 @Serializable
 internal data class ZipResumeManifest(
     val version: Int = ZIP_RESUME_VERSION,
-    /** The URL list (and how names are made) this manifest belongs to; any change starts over. */
-    val listHash: String,
     val updatedAtMillis: Long,
-    val items: List<ZipResumeItem> = emptyList()
+    /** Downloaded and not yet in a finished ZIP: files of this folder. */
+    val items: List<ZipResumeItem> = emptyList(),
+    /** In a finished ZIP of this thread. */
+    val archived: List<ZipArchivedItem> = emptyList()
 )
 
 private val zipResumeJson = Json { ignoreUnknownKeys = true }
 
-/** Saves of the same ZIP run one after another. */
+/** ZIP saves of the same thread run one after another. */
 internal object ZipResumeLocks {
     private val locks = KeyedMutex<String>()
     suspend fun <T> withLock(key: String, block: suspend () -> T): T = locks.withLock(key, block)
     suspend fun <T> tryWithLock(key: String, block: suspend () -> T): KeyedMutex.TryLock<T> = locks.tryWithLock(key, block)
 }
 
-internal fun zipResumeListHash(urls: List<String>, useResponseMediaType: Boolean): String =
-    (urls.joinToString("\n") + "\n" + useResponseMediaType).encodeUtf8().sha256().hex()
-
 /**
- * R-1d: the media of one ZIP save, kept until the archive is written. A save cut off (cancelled, the app killed, a
- * failure writing the destination) leaves them with a manifest; the next save of the same thread and the same list uses
- * them instead of downloading again, so it finishes sooner and makes the same archive. Items that failed are not kept,
- * so they are tried again. While storage is low nothing more is kept (the save works as before).
+ * The pictures of one thread's ZIP saves, by address. A save cut off (cancelled, the app killed, a failure writing the
+ * destination) leaves what it downloaded with a manifest; a finished one leaves where in its ZIP each picture is. The next
+ * ZIP of the thread takes both instead of downloading again, whatever its name and its list are: after a refresh brought
+ * new pictures, after some failed, for a selection. (It was kept for the very same list under the same name, so one more
+ * picture, a retry or a name with the time in it downloaded everything again.) Items that failed are not kept, so they are
+ * tried again. While storage is low nothing more is kept (the save works as before).
  */
 internal class ZipResumeSession private constructor(
     private val fileSystem: FileSystem,
     private val directory: String,
-    private val listHash: String,
     done: List<ZipResumeItem>,
+    earlier: List<ZipArchivedItem>,
     private val storageLow: () -> Boolean
 ) {
     // One read-change-write of the store at a time, on a queue: no lock is held over the disk (LockIoArchitectureTest).
@@ -88,7 +109,17 @@ internal class ZipResumeSession private constructor(
     // Live: a ZIP written a second time under another name uses what its first pass just downloaded.
     private val byUrl = java.util.concurrent.ConcurrentHashMap(done.associateBy { it.url })
 
-    fun finished(url: String): ZipResumeItem? = byUrl[url]
+    // Changed only in the queue; read once, before the downloads begin.
+    private var archived = earlier
+
+    /** The file kept for [url], when its name was made the way this save makes names. */
+    fun finished(url: String, typed: Boolean): ZipResumeItem? = byUrl[url]?.takeIf { it.typed == typed }
+
+    /** Where in the finished ZIPs of [place] the pictures of [urls] are that are not kept as files, by ZIP. */
+    fun inEarlierZips(urls: Collection<String>, typed: Boolean, place: String): Map<String, List<ZipArchivedItem>> {
+        val wanted = urls.filterTo(HashSet()) { finished(it, typed) == null }
+        return archived.filter { it.url in wanted && it.typed == typed && it.place == place }.groupBy { it.archive }
+    }
 
     /** A path to download [index] into that is kept for a later save, or null when storage is low. */
     fun keptPath(index: Int): String? {
@@ -107,6 +138,8 @@ internal class ZipResumeSession private constructor(
      * group, which is downloaded again. Throws when the manifest cannot be written.
      */
     suspend fun record(item: ZipResumeItem) = mutex.inTurn {
+        // One line per picture: a picture kept with the other kind of name is taken over by this one.
+        items.removeAll { it.url == item.url }
         items += item
         unwritten += 1
         val now = Clock.System.now().toEpochMilliseconds()
@@ -130,7 +163,7 @@ internal class ZipResumeSession private constructor(
     }
 
     private suspend fun writeManifest(): Result<Unit> {
-        val manifest = ZipResumeManifest(listHash = listHash, updatedAtMillis = Clock.System.now().toEpochMilliseconds(), items = items.toList())
+        val manifest = ZipResumeManifest(updatedAtMillis = Clock.System.now().toEpochMilliseconds(), items = items.toList(), archived = archived)
         // A torn write is not a problem: an unreadable manifest only means starting over.
         return fileSystem.writeString("$directory/$ZIP_RESUME_MANIFEST", zipResumeJson.encodeToString(ZipResumeManifest.serializer(), manifest))
             .onSuccess {
@@ -139,17 +172,30 @@ internal class ZipResumeSession private constructor(
             }
     }
 
-    /** The archive is written: nothing is kept any more. */
-    suspend fun clear() = mutex.inTurn {
+    /**
+     * The ZIP is written: [put] says where each picture is in it, and their files here go (the ZIP holds them). Those of
+     * other pictures of the thread stay for the save that wants them. The manifest is written first: a kill between the
+     * two leaves files no line names, which the next [open] removes.
+     */
+    suspend fun archived(put: List<ZipArchivedItem>) = mutex.inTurn {
         cleared = true
-        fileSystem.deleteRecursively(directory)
+        val urls = put.mapTo(HashSet()) { it.url }
+        val done = items.filter { it.url in urls }
+        items.removeAll(done.toSet())
+        val replaced = put.mapTo(HashSet()) { it.place to it.archive }
+        archived = archived.filter { it.url !in urls && (it.place to it.archive) !in replaced } + put
+        // Not written: the old lines name files that are gone, which the next save passes over and downloads again.
+        writeManifest().onFailure { Logger.w("ImageZipResume", "Manifest not written: ${it.message}") }
+        done.forEach { item ->
+            byUrl.remove(item.url, item)
+            val _ = fileSystem.delete(item.file) // one not removed goes when the thread's next ZIP save begins
+        }
     }
 
     companion object {
         suspend fun open(
             fileSystem: FileSystem,
             key: String,
-            listHash: String,
             storageLow: () -> Boolean = AutoSaveStoragePolicy::isStorageLow
         ): ZipResumeSession {
             val directory = "$ZIP_RESUME_DIRECTORY/$key"
@@ -157,13 +203,13 @@ internal class ZipResumeSession private constructor(
                 fileSystem.readStringWithin("$directory/$ZIP_RESUME_MANIFEST", ZIP_RESUME_MANIFEST_MAX_BYTES).getOrNull()
                     ?.let { zipResumeJson.decodeStored(ZipResumeManifest.serializer(), it) }
             }.getOrNull()
-            val usable = manifest?.takeIf { it.version == ZIP_RESUME_VERSION && it.listHash == listHash }
-                ?.items.orEmpty()
+            val known = manifest?.takeIf { it.version == ZIP_RESUME_VERSION }
+            val usable = known?.items.orEmpty()
                 .filter { item ->
                     item.file.startsWith("$directory/") && fileSystem.exists(item.file) && fileSystem.getFileSizeOrUnknown(item.file) == item.byteCount
                 }
                 .distinctBy { it.url }
-            // Anything else in the folder (another list, a file whose manifest line was never written) goes.
+            // Anything else in the folder (a file whose manifest line was never written) goes.
             val keep = usable.map { it.file.substringAfterLast('/') }.toSet()
             fileSystem.createDirectory(directory).getOrThrow()
             // A sweep: a folder that cannot be listed removes nothing.
@@ -173,7 +219,7 @@ internal class ZipResumeSession private constructor(
                 .forEach { fileSystem.delete("$directory/$it") }
             // Always written, also for a new folder and for one whose items are all usable: the sweep tells a folder's
             // age by its manifest, so every folder a save works in has one from the start, dated now (Phase 11 audit).
-            return ZipResumeSession(fileSystem, directory, listHash, usable, storageLow).also {
+            return ZipResumeSession(fileSystem, directory, usable, known?.archived.orEmpty(), storageLow).also {
                 // Not written: the sweep finds no manifest and removes the folder after its week (only progress is lost).
                 it.mutex.inTurn { it.writeManifest() }.onFailure { failure -> Logger.w("ImageZipResume", "Manifest not written: ${failure.message}") }
             }

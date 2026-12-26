@@ -20,7 +20,8 @@ import org.junit.*
 import org.junit.Assert.*
 
 /**
- * 更新の失敗（2026-11-08に原作で確かめた）：原作は本文と題名を消して「！」だけを出し、更新し直すと戻る。
+ * 更新の失敗：原作は本文と題名を消して「！」だけを出す（2026-11-08に確かめた）。読んでいる途中で消えるので、読めた本文は
+ * 残して知らせだけを出す（利用者の指摘 2026-12-24）。1度も読めていない時は、理由と「再読み込み」を出す。
  * 通信は手元の模擬だけ。
  */
 class FtutterRefreshFailureInstrumentedTest {
@@ -67,21 +68,17 @@ class FtutterRefreshFailureInstrumentedTest {
         rule.waitUntil(10_000) { fetches >= count }
         rule.waitForIdle()
     }
-    @Test fun aFailedRefreshShowsOnlyTheMarkAndARetryBringsThePostsBack() {
+    @Test fun aFailedRefreshKeepsThePostsAndTellsWhy() {
         start(emptyMap())
         val before = fetches
         failure = NetworkException("offline fixture", statusCode = null)
         refreshAndWait(before + 1)
-        rule.waitUntil(5_000) { rule.onAllNodesWithTag("ftutter-thread-failed").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("ftutter-thread-title-failed").assertIsDisplayed()
-        rule.onAllNodesWithText("fail-body-100").assertCountEquals(0)
-        rule.onAllNodesWithText("Failure thread").assertCountEquals(0)
-        assertTrue("原作は知らせを出さない: $notices", notices.isEmpty())
+        rule.waitUntil(5_000) { notices.isNotEmpty() }
+        rule.onNodeWithText("fail-body-100").assertIsDisplayed()
+        rule.onAllNodesWithTag("ftutter-thread-error").assertCountEquals(0)
         failure = null
         refreshAndWait(before + 2)
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("fail-body-100").fetchSemanticsNodes().isNotEmpty() }
-        rule.onAllNodesWithTag("ftutter-thread-failed").assertCountEquals(0)
-        rule.onAllNodesWithTag("ftutter-thread-title-failed").assertCountEquals(0)
+        rule.onNodeWithText("fail-body-100").assertIsDisplayed()
     }
     @Test fun aFallenThreadStillKeepsItsPosts() {
         start(emptyMap())
@@ -90,9 +87,8 @@ class FtutterRefreshFailureInstrumentedTest {
         refreshAndWait(before + 1)
         rule.waitUntil(5_000) { notices.contains("スレッドは落ちています") }
         rule.onNodeWithText("fail-body-100").assertExists()
-        rule.onAllNodesWithTag("ftutter-thread-failed").assertCountEquals(0)
     }
-    @Test fun aThreadThatNeverLoadedAlsoShowsOnlyTheMark() {
+    @Test fun aThreadThatNeverLoadedShowsWhyAndLoadsAgain() {
         failure = NetworkException("offline fixture", statusCode = null)
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
@@ -103,10 +99,10 @@ class FtutterRefreshFailureInstrumentedTest {
                 }
             }
         }
-        rule.waitUntil(10_000) { rule.onAllNodesWithTag("ftutter-thread-failed").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("ftutter-thread-title-failed").assertIsDisplayed()
-        rule.onAllNodesWithTag("ftutter-thread-error").assertCountEquals(0)
-        assertTrue(notices.isEmpty())
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("ftutter-thread-error").fetchSemanticsNodes().isNotEmpty() }
+        failure = null
+        rule.onNodeWithText("再読み込み").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("fail-body-100").fetchSemanticsNodes().isNotEmpty() }
     }
     private fun openNeverLoaded(preferences: Map<String, String>) {
         rule.setContent {

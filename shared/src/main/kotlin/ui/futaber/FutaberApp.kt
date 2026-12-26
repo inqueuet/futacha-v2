@@ -461,7 +461,7 @@ internal fun FutaberApp(
     // Quote mode: the thread is shown for tapping lines while the draft waits in a card.
     var quoteMode by rememberSaveable { mutableStateOf(false) }
     val quoteModeRef = StateRef({ quoteMode }, { quoteMode = it })
-    val postAttachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post")) }
+    val postAttachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post") { postTarget?.draftKey.orEmpty() }) }
     // The Cookie page opened from the write screen's guidance after a failed post (the extension "書き込みツール").
     var cookiesOpen by appPanels.cookiesOpenState
     val appPosting = remember { FutaberAppPostState() }

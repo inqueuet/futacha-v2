@@ -602,7 +602,7 @@ private fun ToshiakiThreadScreenContent(
     var textSpeaker by remember(platformContext) { mutableStateOf<TextSpeaker?>(null) }
     // Like the other image saves (M28/M29): runs in the workspace and reports until closed (L141).
     val choosePhotoSaveDestination = com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination(
-        httpClient, fileSystem, saveScope = longRunningScope) { onSaveNotice(it) }
+        httpClient, fileSystem, preferences, store, saveScope = longRunningScope) { onSaveNotice(it) }
     val mediaSaver = remember(httpClient, fileSystem) {
         if (httpClient != null && fileSystem != null) SingleMediaSaveService(httpClient, fileSystem) else null
     }

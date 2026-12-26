@@ -55,6 +55,10 @@ internal data class FtutterThreadSettings(
     val isTree: Boolean = false,
     val showTab: Boolean = false,
     val isPrivacy: Boolean = false,
+    /** 画像の大きさの設定を自分で変えたか。変えた人の画像は、サムネイルの元の大きさを超えて、設定した大きさまで広げる。 */
+    val opImageHeightChosen: Boolean = false,
+    val imageHeightChosen: Boolean = false,
+    val imageWidthChosen: Boolean = false,
     val scrollbar: FtutterScrollbarSettings = FtutterScrollbarSettings(true, false, false, 8)
 )
 
@@ -89,8 +93,14 @@ internal fun parseFtutterThreadSettings(p: Map<String, String>) = FtutterThreadS
     popularSoudane = p.ftutterInt(FtutterKeys.POPULAR_SOUDANE, 10, 0..100),
     isTree = p.ftutterBool(FtutterKeys.IS_TREE, false),
     showTab = p.ftutterBool(FtutterKeys.SHOW_TAB, false),
-    isPrivacy = p.ftutterBool(FtutterKeys.IS_PRIVACY, false)
+    isPrivacy = p.ftutterBool(FtutterKeys.IS_PRIVACY, false),
+    opImageHeightChosen = p.ftutterChosen(FtutterKeys.OP_IMAGE_MAX_HEIGHT),
+    imageHeightChosen = p.ftutterChosen(FtutterKeys.RES_IMAGE_MAX_HEIGHT),
+    imageWidthChosen = p.ftutterChosen(FtutterKeys.RES_IMAGE_MAX_WIDTH)
 )
+
+/** 数の設定を自分で変えたか（読める値が保存されている）。既定と同じ値でも、選んだ値として扱う。 */
+private fun Map<String, String>.ftutterChosen(key: String): Boolean = this[key]?.trim()?.toDoubleOrNull() != null
 
 // ---- 見出しの色（原作 ResuHeader。投稿の意味色として扱い、操作文字の4.5:1の規則とは別） ----
 
@@ -780,13 +790,15 @@ internal enum class FtutterEndState { NORMAL, DANGER, ARCHIVED, FALLEN }
 internal data class FtutterEndBand(val text: String, val state: FtutterEndState)
 
 internal const val FTUTTER_ARCHIVE_MISSING_BAND = "スレッドは落ちています（過去ログは見つかりませんでした）"
+internal const val FTUTTER_ARCHIVE_SILENT_BAND = "スレッドは落ちています（過去ログから応答がありません。更新するともう一度探します）"
 
 internal fun ftutterEndBand(
-    expiresAtLabel: String?, fallen: Boolean, archived: Boolean, archiveMissing: Boolean = false
+    expiresAtLabel: String?, fallen: Boolean, archived: Boolean, archiveMissing: Boolean = false, archiveSilent: Boolean = false
 ): FtutterEndBand = when {
     archived -> FtutterEndBand("過去ログ取得済み", FtutterEndState.ARCHIVED)
     // 自動の過去ログ取得が空振りした時は、帯でそのことを伝える（何も出ないと「取得中のまま読めない」と見えた）。
     fallen && archiveMissing -> FtutterEndBand(FTUTTER_ARCHIVE_MISSING_BAND, FtutterEndState.FALLEN)
+    fallen && archiveSilent -> FtutterEndBand(FTUTTER_ARCHIVE_SILENT_BAND, FtutterEndState.FALLEN)
     // M23：原作の落ちた帯は「ここまで読んだ」と同じ地に赤い字。
     fallen -> FtutterEndBand("スレッドは落ちています", FtutterEndState.FALLEN)
     else -> {
@@ -796,19 +808,44 @@ internal fun ftutterEndBand(
     }
 }
 
-/** そのレスの画像の表示枠（dp）。OPは最大高さ500、他は300。幅はOP以外で「幅を固定」の時だけ制限する。 */
-internal data class FtutterImageBox(val maxWidth: Float?, val maxHeight: Float, val aspect: Float)
+/**
+ * そのレスの画像の表示枠（dp）。OPは最大高さ500、他は300。幅はOP以外で「幅を固定」の時だけ制限する。
+ *
+ * サムネイルの元の大きさ（最大250）は超えない。ただし大きさの設定を自分で変えた人には、設定した大きさまで広げる
+ * （[grows]）：設定を大きくしても、サムネイルより大きくならず「反映されない」と見えた。
+ */
+internal data class FtutterImageBox(val maxWidth: Float?, val maxHeight: Float, val aspect: Float, val grows: Boolean) {
+    /** 実際の幅と高さ。[available] は置ける幅で、広げる時だけ見る（広げない時は前と同じ大きさ）。 */
+    fun size(available: Float?): Pair<Float, Float> {
+        val widest = listOfNotNull(maxWidth, available?.takeIf { grows }).minOrNull()
+        val width = maxHeight * aspect
+        return if (widest != null && width > widest) widest to widest / aspect else width to maxHeight
+    }
+}
+
+/** 広げた画像の元を読む大きさ（px）：枠より小さいとぼやける。広げない時は前と同じ [usual]。大きすぎる画像でメモリを使い切らない。 */
+internal fun ftutterImageTargetPx(box: FtutterImageBox, widthPx: Float, heightPx: Float, usual: Int): Int =
+    if (!box.grows) usual else maxOf(widthPx, heightPx).toInt().coerceIn(usual, maxOf(usual, FTUTTER_IMAGE_TARGET_MAX_PX))
+
+private const val FTUTTER_IMAGE_TARGET_MAX_PX = 2048
+
+/** 本文の左か右に置く画像が使ってよい幅の割合。残りは本文に空ける。 */
+internal const val FTUTTER_SIDE_IMAGE_MAX_SHARE = 2f / 3f
 
 internal fun ftutterImageBox(post: Post, isOp: Boolean, settings: FtutterThreadSettings): FtutterImageBox {
     val w = post.thumbnailWidth?.takeIf { it > 0 }
     val h = post.thumbnailHeight?.takeIf { it > 0 }
     val maxHeight = (if (isOp) settings.opImageMaxHeight else settings.imageMaxHeight).toFloat()
-    val height = if (h != null) minOf(maxHeight, h.toFloat()) else minOf(maxHeight, 125f)
-    val maxWidth = if (!isOp && settings.imageFixedWidth) {
-        minOf(settings.imageMaxWidth.toFloat(), (w ?: 125).toFloat())
-    } else null
+    val grows = if (isOp) settings.opImageHeightChosen else settings.imageHeightChosen || settings.imageWidthChosen
+    val height = if (grows) maxHeight else minOf(maxHeight, (h ?: 125).toFloat())
+    val maxWidth = when {
+        isOp -> null
+        settings.imageWidthChosen || settings.imageFixedWidth && grows -> settings.imageMaxWidth.toFloat()
+        settings.imageFixedWidth -> minOf(settings.imageMaxWidth.toFloat(), (w ?: 125).toFloat())
+        else -> null
+    }
     val aspect = if (w != null && h != null) (w.toFloat() / h).coerceIn(0.1f, 10f) else 1f
-    return FtutterImageBox(maxWidth, height, aspect)
+    return FtutterImageBox(maxWidth, height, aspect, grows)
 }
 
 /** No.[id]のレスの今の位置（無ければ -1）。長押しのメニューは位置でなくNo.で持つ（監査M3）。 */

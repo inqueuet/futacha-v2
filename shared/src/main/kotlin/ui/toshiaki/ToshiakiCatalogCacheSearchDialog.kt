@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -59,7 +60,6 @@ import com.valoser.futacha.shared.network.url.Url
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeSource
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonObject
@@ -438,7 +438,7 @@ internal fun filterLegacyCompatCatalogCacheByTermMatches(
     }
 }
 
-/** The whole cache search (every archive term and the old server) ends within this time. */
+/** No further term, and not the old server, is asked after this time; the one being read then is read to its end. */
 internal const val TOSHIAKI_CACHE_SEARCH_TOTAL_TIMEOUT_MILLIS = 60_000L
 
 internal class ToshiakiCacheSearchTimeoutException : Exception("検索に時間がかかりすぎたため中止しました")
@@ -469,7 +469,7 @@ internal suspend fun searchCompatCatalogCacheRemote(
     val started = TimeSource.Monotonic.markNow()
     fun remaining(): Long = totalTimeoutMillis - started.elapsedNow().inWholeMilliseconds
     val scope = (if (aimoge) com.valoser.futacha.shared.network.extractPastSearchScope(boardUrl) else extractArchiveSearchScope(boardUrl))
-        ?: if (aimoge) return Result.success(emptyList()) else return withTimeoutOrNull(totalTimeoutMillis) { searchLegacy() }
+        ?: if (aimoge) return Result.success(emptyList()) else return withSilenceLimitOrNull(totalTimeoutMillis) { searchLegacy() }
             ?: Result.failure(ToshiakiCacheSearchTimeoutException())
     suspend fun fetch(term: String): List<ArchiveSearchItem> = searchArchive?.invoke(term, scope)
         ?: searchInqueuetArchiveThreads(httpClient, toshiakiCacheSearchArchiveJson, term, scope,
@@ -491,13 +491,14 @@ internal suspend fun searchCompatCatalogCacheRemote(
     var archiveFailure: Throwable? = null
     val archived = ArrayList<CatalogItem>()
     for (term in allTerms) {
-        // The whole search shares one time limit: a slow archive ends the remaining terms.
+        // The terms share one time limit: a silent archive ends the remaining ones. An answer that is arriving or being
+        // read is not cut off by it.
         val left = remaining()
         if (left <= 0) {
             if (archiveFailure == null) archiveFailure = ToshiakiCacheSearchTimeoutException()
             break
         }
-        val found = withTimeoutOrNull(left) {
+        val found = withSilenceLimitOrNull(left) {
             runSuspendCatchingPreservingCancellation { fetch(term) }
         } ?: Result.failure(ToshiakiCacheSearchTimeoutException())
         found.exceptionOrNull()?.let { if (archiveFailure == null) archiveFailure = it }
@@ -519,7 +520,7 @@ internal suspend fun searchCompatCatalogCacheRemote(
         return Result.success(archived.distinctBy(CatalogItem::threadUrl))
     }
     val legacy = remaining().takeIf { it > 0 }
-        ?.let { left -> withTimeoutOrNull(left) { searchLegacy() } }
+        ?.let { left -> withSilenceLimitOrNull(left) { searchLegacy() } }
         ?.getOrNull().orEmpty()
     if (legacy.isNotEmpty()) return Result.success(legacy)
     return archiveFailure?.let { Result.failure(it) } ?: Result.success(emptyList())
@@ -530,7 +531,7 @@ internal suspend fun searchLegacyCompatCatalogCache(
     boardUrl: String,
     query: String
 ): Result<List<CatalogItem>> = runSuspendCatchingPreservingCancellation {
-    withTimeoutOrNull(30_000L) {
+    withSilenceLimitOrNull(30_000L) {
         val board = Url(boardUrl.trim())
         val boardParameter = buildString {
             // The reference app deliberately sends the board parameter as HTTP,

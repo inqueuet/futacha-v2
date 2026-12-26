@@ -901,9 +901,12 @@ private fun ensureCacheDirectory(
         ?.takeIf { it.isNotBlank() }
         ?.toPath()
     if (platformDirectory != null) {
-        if (directoryName == IMAGE_DISK_CACHE_DIR) return platformDirectory
-        return platformDirectory.parent?.resolve(directoryName)
-            ?: FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve(directoryName)
+        val directory = if (directoryName == IMAGE_DISK_CACHE_DIR) platformDirectory
+        else platformDirectory.parent?.resolve(directoryName) ?: FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve(directoryName)
+        if (location == CompatibilityCacheLocation.INTERNAL || isUsableCacheDirectory(File(directory.toString()))) return directory
+        // With a folder it may not open, Coil fails every picture instead of showing it without the cache.
+        Logger.w("ImageLoader", "The picture cache's folder cannot be used; the internal one is taken")
+        return ensureCacheDirectory(platformContext, CompatibilityCacheLocation.INTERNAL, directoryName)
     }
     return FileSystem.SYSTEM_TEMPORARY_DIRECTORY.resolve(directoryName)
 }
@@ -1071,6 +1074,17 @@ fun isPlatformRemovableCacheAvailable(platformContext: Context?): Boolean {
         .asSequence()
         .filterNotNull()
         .any(::isRemovableStorageDirectory)
+}
+
+/**
+ * Whether a disk cache can work in [directory]: it, and the journal Coil opens first, can be read and written, or it can
+ * be made. The shared storage may keep the folder of an earlier install, which belongs to an app that is gone.
+ */
+internal fun isUsableCacheDirectory(directory: File): Boolean {
+    if (!directory.exists()) return generateSequence(directory.parentFile, File::getParentFile).firstOrNull(File::exists)?.canWrite() == true
+    val journal = File(directory, "journal")
+    return directory.isDirectory && directory.canRead() && directory.canWrite() && directory.canExecute() &&
+        (!journal.exists() || (journal.canRead() && journal.canWrite()))
 }
 
 private fun getExternalFilesDirsSafely(context: Context): Array<File?> =

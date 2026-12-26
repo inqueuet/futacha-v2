@@ -36,6 +36,15 @@ class AimogeBoardRepositoryTest {
         return AimogeBoardRepository(engine.http, nowMillis = { NOW })
     }
 
+    /** The forms' limits are the board's policy, or the site's known ones while it cannot be read (Futaba's 3 MB before). */
+    @Test
+    fun aBoardsPostingLimitsAreItsOwn() = runTest {
+        val live = repo { AimogeFixtures.CLIENT_POLICY_AIMG }.getPostingCapabilities("https://nijiurachan.net/b/aimg/")
+        assertEquals(20L * 1024 * 1024, live.maxFileSizeBytes)
+        assertTrue("mp4" in live.supportedExtensions && "webm" in live.supportedExtensions, live.toString())
+        assertEquals(live, repo(status = 500) { "" }.getPostingCapabilities("https://nijiurachan.net/b/aimg/"))
+    }
+
     @Test
     fun theCatalogBecomesItemsWithTheUuidTheFirstLineAndTheOrder() = runTest {
         val items = repo { AimogeFixtures.CATALOG }.getCatalog(BOARD, CatalogMode.Many)

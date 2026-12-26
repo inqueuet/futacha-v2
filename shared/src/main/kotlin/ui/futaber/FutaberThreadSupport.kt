@@ -10,11 +10,13 @@ import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
+import com.valoser.futacha.shared.ui.board.thread.DeviceThreadCopy
 import com.valoser.futacha.shared.ui.board.thread.OfflineThreadSource
+import com.valoser.futacha.shared.ui.board.thread.THREAD_ARCHIVES_SILENT_MESSAGE
+import com.valoser.futacha.shared.ui.board.thread.ThreadArchivesSilentException
 import com.valoser.futacha.shared.ui.board.thread.buildOfflineThreadLookupContext
 import com.valoser.futacha.shared.ui.board.thread.isOfflineFallbackCandidate
 import com.valoser.futacha.shared.ui.board.thread.isThreadLoadTimeout
-import com.valoser.futacha.shared.ui.board.thread.loadOfflineThreadPageCandidate
 import com.valoser.futacha.shared.network.statusCodeOrNull
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
@@ -343,23 +345,24 @@ internal fun futaberImageNgRuleLabel(rule: com.valoser.futacha.shared.classic.Cl
     return listOf(rule.memo.trim().ifEmpty { file }, scope).filter { it.isNotEmpty() }.joinToString("　")
 }
 
-/** How long the auto-saved copy may take to be found before the load failure is shown instead (as ふたちゃ allows). */
-internal const val FUTABER_OFFLINE_COPY_TIMEOUT_MILLIS = 5_000L
-
-/** What the screen says while a thread is shown from the auto-saved copy because the live page could not be read. */
+/** What the screen says while a thread is shown from the copy on the device because the live page could not be read. */
 internal const val FUTABER_AUTO_SAVED_COPY_NOTICE = "通信できないため、保存したコピーを表示しています。最新のスレッドとは異なる場合があります"
 
+/** The same for a thread that is gone; the archives are asked meanwhile, and their page takes the place of the copy. */
+internal const val FUTABER_FALLEN_COPY_NOTICE = "スレッドは落ちました（保存したコピーを表示中）"
+
 /**
- * The newest auto-saved copy (the one the history keeps of each thread it refreshes) of [threadId], the copy ふたちゃ
- * falls back to when the thread cannot be read; null when there is none or it cannot be read.
+ * The newest copy of [threadId] on this device: the auto-saved one the history keeps of each thread it refreshes, or the
+ * body every mode keeps of a thread it read ([DeviceThreadCopy]). Null when there is none or it cannot be read.
  */
-internal suspend fun futaberLoadAutoSavedPage(
+internal suspend fun futaberLoadDeviceCopy(
     repository: SavedThreadRepository?,
     fileSystem: FileSystem?,
+    store: com.valoser.futacha.shared.classic.ClassicStore?,
     board: BoardSummary,
-    threadId: String
+    threadId: String,
+    webAddresses: Boolean = false
 ): ThreadPage? {
-    if (repository == null || fileSystem == null) return null
     val lookup = buildOfflineThreadLookupContext(
         boardId = board.id,
         initialHistoryBoardId = board.id,
@@ -368,27 +371,29 @@ internal suspend fun futaberLoadAutoSavedPage(
         initialHistoryBoardUrl = board.url
     )
     return try {
-        withContext(AppDispatchers.io) {
-            loadOfflineThreadPageCandidate(
-                threadId, lookup, fileSystem, listOf(OfflineThreadSource(repository, AUTO_SAVE_DIRECTORY))
-            )?.page
-        }
+        DeviceThreadCopy(
+            threadId, threadUrl = { futaberHistoryThreadUrl(board, threadId) }, lookup, fileSystem,
+            listOfNotNull(repository?.let { OfflineThreadSource(it, AUTO_SAVE_DIRECTORY) }), store
+        ).load(webAddresses)
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Throwable) {
+    } catch (@Suppress("TooGenericExceptionCaught") _: Throwable) { // as if there were no copy: the failure of the load is told
         null
     }
 }
 
-/** The loader the thread screen calls to show the auto-saved copy; null when there is no repository or file system to read it from. */
-internal fun futaberAutoSavedCopyLoader(
+/** The loader the thread screen calls to show the copy on the device; null when there is nowhere to read one from. */
+internal fun futaberDeviceCopyLoader(
     repository: SavedThreadRepository?,
     fileSystem: FileSystem?,
+    store: com.valoser.futacha.shared.classic.ClassicStore?,
     board: BoardSummary,
-    threadId: String
+    threadId: String,
+    /** Whether its pictures keep the addresses they had on the web ([DeviceThreadCopy.load]). */
+    webAddresses: Boolean = false
 ): (suspend () -> ThreadPage?)? {
-    if (repository == null || fileSystem == null) return null
-    val loader: suspend () -> ThreadPage? = { futaberLoadAutoSavedPage(repository, fileSystem, board, threadId) }
+    if ((repository == null || fileSystem == null) && store == null) return null
+    val loader: suspend () -> ThreadPage? = { futaberLoadDeviceCopy(repository, fileSystem, store, board, threadId, webAddresses) }
     return loader
 }
 
@@ -406,6 +411,7 @@ internal fun futaberFriendlyLoadError(
 ): String {
     val status = error.statusCodeOrNull()
     return when {
+        error is ThreadArchivesSilentException -> THREAD_ARCHIVES_SILENT_MESSAGE
         status == 404 || status == 410 -> "${target}が見つかりませんでした（落ちたか、削除された可能性があります）"
         status == 401 || status == 403 -> "アクセスが拒否されました（HTTP $status）"
         status == 429 -> "アクセスが集中しています。しばらくしてからもう一度お試しください（HTTP 429）"

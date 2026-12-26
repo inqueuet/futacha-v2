@@ -54,6 +54,7 @@ class PictureScaleArchitectureTest {
         val MEASURED = mapOf(
             "cellPx" to "ふたったー風's grid: the measured width by its columns",
             "pictureSizePx" to "ふたちゃ's grid: gridCellSide of the measured width",
+            "postPicturePx" to "ふたったー風: ftutterImageTargetPx of the post's own box, 500 at least",
             "targetSizePx" to "handed on, or declared in the same file and looked at there",
             "thumbnailPixels" to "ふたったー風: the size the person chose in its settings",
         )

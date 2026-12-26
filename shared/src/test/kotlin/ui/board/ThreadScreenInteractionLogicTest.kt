@@ -59,7 +59,6 @@ import com.valoser.futacha.shared.ui.board.thread.ThreadLoadPostArchiveDecision
 import com.valoser.futacha.shared.ui.board.thread.ThreadLoadPostOfflineDecision
 import com.valoser.futacha.shared.ui.board.thread.ThreadRemoteFetchRequest
 import com.valoser.futacha.shared.ui.board.thread.buildArchiveFallbackQueryCandidates
-import com.valoser.futacha.shared.ui.board.thread.buildArchiveFallbackTimeoutMessage
 import com.valoser.futacha.shared.ui.board.thread.buildArchiveRefreshSuccessLogMessage
 import com.valoser.futacha.shared.ui.board.thread.isOfflineFallbackCandidate
 import com.valoser.futacha.shared.ui.board.thread.normalizeArchiveQuery
@@ -1879,10 +1878,6 @@ class ThreadScreenInteractionLogicTest {
                 error = NetworkException("Gone", statusCode = 410),
                 allowOfflineFallback = false
             )
-        )
-        assertEquals(
-            "Archive fallback timed out for threadId=123 after 20000ms",
-            buildArchiveFallbackTimeoutMessage("123", 20_000L)
         )
         val page = ThreadPage(
             threadId = "123",

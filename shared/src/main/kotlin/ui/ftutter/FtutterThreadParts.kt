@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -70,6 +69,9 @@ import kotlinx.coroutines.CoroutineScope
 import com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker
 import com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpState
 
+/** The copy of a thread every mode shares on this device: how to read it, and how to keep a page the board gave. */
+internal class FtutterDeviceCopy(val read: suspend () -> ThreadPage?, val keep: (ThreadPage) -> Unit)
+
 @Composable
 internal fun FtutterThreadLoadEffect(
     threadLoad: FtutterThreadLoadState,
@@ -83,6 +85,8 @@ internal fun FtutterThreadLoadEffect(
     onNotice: (String) -> Unit,
     onPageLoaded: (List<Post>) -> Unit,
     onPageSnapshot: (ThreadPage) -> Unit,
+    /** The device's copy of the thread: read when the board has none to give, kept of a page it gave. */
+    deviceCopy: FtutterDeviceCopy?,
     ref: FtutterThreadRef,
     refreshOnOpen: Boolean,
     refreshSignal: Int,
@@ -104,6 +108,15 @@ internal fun FtutterThreadLoadEffect(
     val latestOnNotice by rememberUpdatedState(onNotice)
     val latestOnPageLoaded by rememberUpdatedState(onPageLoaded)
     val latestOnPageSnapshot by rememberUpdatedState(onPageSnapshot)
+    val latestDeviceCopy by rememberUpdatedState(deviceCopy)
+    // With nothing on the screen, what this device has of the thread. The archives are asked at the same time.
+    val showDeviceCopy by rememberUpdatedState<suspend () -> Unit> {
+        val copy = if (page == null) deviceCopy?.read?.invoke() else null
+        if (copy != null) {
+            val linked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { copy.ftutterRelinked(checkCancelled = { ensureActive() }) }
+            if (threadLoad.showDeviceCopy(linked)) latestOnPageLoaded(linked.posts)
+        }
+    }
     LaunchedEffect(board.id, ref.threadId, refreshTick, refreshSignal) {
         val held = page
         val requestedPostMissingFromCache = searchJumpState?.pending
@@ -135,6 +148,7 @@ internal fun FtutterThreadLoadEffect(
             if (!remoteActions.answers.adopt(answerKey, asked)) return@LaunchedEffect askAgain()
             if (threadLoad.showSiteAnswer(linked, siteFallen)) {
                 latestOnPageSnapshot(linked)
+                if (!siteFallen) latestDeviceCopy?.keep?.invoke(shown.page)
                 latestOnPageLoaded(linked.posts)
                 if (siteFallen) latestOnFallen() else latestOnLivePageConfirmed()
                 if (before.isNotEmpty() && !openingFetch) {
@@ -152,11 +166,14 @@ internal fun FtutterThreadLoadEffect(
                 latestOnFallen()
                 // M23：1度も読めていない時、原作は帯だけで知らせを出さない。
                 if (!ftutterFallenBandsOnly(page != null, true)) latestOnNotice("スレッドは落ちています")
+                showDeviceCopy()
             } else {
                 val message = futaberFriendlyLoadError(error, "スレッド")
-                val blank = ftutterBlanksOnFailure(status)
-                threadLoad.showFailure(message, blank)
-                if (!blank) latestOnNotice(message)
+                showDeviceCopy()
+                when (threadLoad.showFailure(message)) {
+                    FtutterFailureShown.IN_PLACE_OF_THE_POSTS -> Unit
+                    FtutterFailureShown.POSTS_STAY -> latestOnNotice(message)
+                }
             }
         } finally {
             // Not when a newer load took over: that one is loading.
@@ -228,7 +245,6 @@ internal fun FtutterThreadBody(
 ) {
     var autoScrolling by threadSheets.autoScrollingState
     val errorText by threadLoad.errorTextState
-    val failedBlank by threadLoad.failedBlankState
     val fallen by threadLoad.fallenState
     var filter by threadSheets.filterState
     var galleryOpen by threadSheets.galleryOpenState
@@ -250,7 +266,7 @@ internal fun FtutterThreadBody(
                 )
             } else {
                 FtutterTopBar(
-                    title = title, subtitle = subtitle, failed = failedBlank, onBack = { storePosition(); onBack() },
+                    title = title, subtitle = subtitle, onBack = { storePosition(); onBack() },
                     onOpenDrawer = if (preferences.ftutterBool(FtutterKeys.DRAWER_BUTTON_TOP_LEFT, false)) onOpenDrawer else null
                 ) {
                     IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("ftutter-thread-settings")) {
@@ -268,13 +284,7 @@ internal fun FtutterThreadBody(
                 modifier = Modifier.weight(1f).fillMaxWidth()
             ) {
                 val current = page
-                val blankReason = failedBlank
-                if (blankReason != null) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Error, contentDescription = blankReason, tint = colors.text,
-                            modifier = Modifier.testTag("ftutter-thread-failed"))
-                    }
-                } else if (current == null && !loading && ftutterFallenBandsOnly(false, fallen)) {
+                if (current == null && !loading && ftutterFallenBandsOnly(false, fallen)) {
                     // M23：原作は「ここまで読んだ」と落ちた帯だけ、その下は空白。
                     Column(Modifier.fillMaxSize().testTag("ftutter-thread-fallen")) {
                         FtutterBandCard("ここまで読んだ", colors.dividerCard, colors.onDividerCard, Modifier.testTag("ftutter-kokomade")) {}

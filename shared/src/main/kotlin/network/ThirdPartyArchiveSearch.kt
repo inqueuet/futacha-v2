@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
@@ -87,7 +88,7 @@ private suspend fun fetchThirdPartyText(
     httpClient: FutachaHttp,
     url: String,
     vararg parameters: Pair<String, Any?>
-): String = withTimeoutOrNull(THIRD_PARTY_SEARCH_REQUEST_TIMEOUT_MILLIS) {
+): String = withSilenceLimitOrNull(THIRD_PARTY_SEARCH_REQUEST_TIMEOUT_MILLIS) {
     httpClient.execute(HttpRequestSpec(
         HttpMethodName.GET,
         urlWithQuery(url, *parameters),

@@ -4,6 +4,7 @@ import com.valoser.futacha.shared.network.AmbiguousRequestUrlException
 import com.valoser.futacha.shared.network.currentCookieTransaction
 import com.valoser.futacha.shared.network.isAmbiguousRequestUrl
 import com.valoser.futacha.shared.network.url.URLBuilder
+import com.valoser.futacha.shared.util.SilenceLimit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -25,6 +26,8 @@ import okhttp3.Response
 import okio.Buffer
 import okio.BufferedSink
 import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
 import java.nio.charset.Charset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -52,6 +55,8 @@ class OkHttpFutachaHttp(
         var okRequest = toOkHttp(request, currentCookieTransaction(), com.valoser.futacha.shared.network.currentRequestCookies())
         var call: Call
         var response: Response
+        // The limit this fetch runs under hears its headers and every read of its body (SilenceLimit).
+        val limit = currentCoroutineContext()[SilenceLimit]
         while (true) {
             call = clientFor(request.timeouts).newCall(okRequest)
             try {
@@ -67,7 +72,8 @@ class OkHttpFutachaHttp(
         // Everything after the response is taken is inside the try, whose finally closes it (ResponseClosingArchitectureTest).
         var onCancel: DisposableHandle? = null
         try {
-            val view = OkHttpResponseView(response, call)
+            limit?.heard()
+            val view = OkHttpResponseView(response, call, limit)
             // A read blocked in the body (a silent server) is not interrupted by the coroutine's cancellation: cancel the
             // call and close the body as soon as the coroutine is cancelled, so the read fails at once (as Ktor's engine
             // did). The body's close is moved off the main thread by MainThreadSafeResponseCloseInterceptor.
@@ -158,7 +164,11 @@ class OkHttpFutachaHttp(
     }
 }
 
-private class OkHttpResponseView(private val response: Response, private val call: Call) : HttpResponseView {
+private class OkHttpResponseView(
+    private val response: Response,
+    private val call: Call,
+    private val limit: SilenceLimit?,
+) : HttpResponseView {
     override val status: Int get() = response.code
     override val headers: HttpHeadersView = object : HttpHeadersView {
         override fun get(name: String): String? = response.header(name)
@@ -167,7 +177,12 @@ private class OkHttpResponseView(private val response: Response, private val cal
     }
     override val finalUrl: String get() = response.request.url.toString()
     override val contentLength: Long? get() = response.header("Content-Length")?.toLongOrNull()
-    override val body: BufferedSource get() = response.body.source()
+    override val body: BufferedSource by lazy {
+        val source = response.body.source()
+        if (limit == null) source else object : ForwardingSource(source) {
+            override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it > 0L) limit.heard() }
+        }.buffer()
+    }
 
     // OkHttp's cancel is safe from any thread and does no I/O on it; the body itself is closed by execute's finally, on IO.
     override fun cancel() = call.cancel()

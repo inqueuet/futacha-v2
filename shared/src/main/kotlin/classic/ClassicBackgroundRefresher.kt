@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.cleanUpBestEffort
 import com.valoser.futacha.shared.model.ThreadPresence
@@ -433,7 +434,7 @@ private class ClassicBackgroundRefreshRun(
                             group.map { tab ->
                                 async {
                                     try {
-                                        val gone = withTimeoutOrNull(existenceProbeTimeoutMillis) {
+                                        val gone = withSilenceLimitOrNull(existenceProbeTimeoutMillis) {
                                             repository.probeThread(tab.originalUrl) == ThreadPresence.GONE
                                         }
                                         when (gone) {

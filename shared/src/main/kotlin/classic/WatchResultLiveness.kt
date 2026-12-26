@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.util.cleanUpBestEffort
 import kotlinx.coroutines.CancellationException
@@ -74,7 +75,7 @@ suspend fun checkWatchResultsAlive(
         livenessProbeOrder(watcher.load(nowEpochMillis).filter { it.active }, nowEpochMillis, limits.shown, limits.maxProbes)
             .forEach { result ->
                 val found = try {
-                    withTimeoutOrNull(limits.probeTimeoutMillis) { probe(result) } ?: ThreadPresence.UNKNOWN
+                    withSilenceLimitOrNull(limits.probeTimeoutMillis) { probe(result) } ?: ThreadPresence.UNKNOWN
                 } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
                     if (failure is CancellationException) throw failure
                     ThreadPresence.UNKNOWN

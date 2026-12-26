@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogPageContent
@@ -271,7 +272,7 @@ internal suspend fun loadCatalogItemsForMode(
         ?: throw IllegalStateException("監視モード用のカタログ取得元がありません")
 
     runCatchingCatalogSource {
-        withTimeoutOrNull(CATALOG_WATCH_SOURCE_TIMEOUT_MS) {
+        withSilenceLimitOrNull(CATALOG_WATCH_SOURCE_TIMEOUT_MS) {
             fetchCatalog(boardUrl, firstSourceMode)
         } ?: throw IllegalStateException("Catalog watch source timed out: $firstSourceMode")
     }.fold(
@@ -293,7 +294,7 @@ internal suspend fun loadCatalogItemsForMode(
                 fetchSemaphore.withPermit {
                     resultChannel.send(
                         runCatchingCatalogSource {
-                            withTimeoutOrNull(CATALOG_WATCH_SOURCE_TIMEOUT_MS) {
+                            withSilenceLimitOrNull(CATALOG_WATCH_SOURCE_TIMEOUT_MS) {
                                 fetchCatalog(boardUrl, sourceMode)
                             } ?: throw IllegalStateException("Catalog watch source timed out: $sourceMode")
                         }
@@ -343,7 +344,7 @@ private suspend fun fetchAdditionalWatchSourceCatalogs(
                 fetchSemaphore.withPermit {
                     resultChannel.send(
                         runCatchingCatalogSource {
-                            withTimeoutOrNull(CATALOG_WATCH_SOURCE_TIMEOUT_MS) {
+                            withSilenceLimitOrNull(CATALOG_WATCH_SOURCE_TIMEOUT_MS) {
                                 fetchCatalog(boardUrl, sourceMode)
                             } ?: throw IllegalStateException("Catalog watch source timed out: $sourceMode")
                         }

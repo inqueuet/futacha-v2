@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.mix
 
+import com.valoser.futacha.shared.util.SilenceLimitException
+import com.valoser.futacha.shared.util.withSilenceLimit
 import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.CatalogMode
@@ -8,7 +10,6 @@ import com.valoser.futacha.shared.network.statusCodeOrNull
 import com.valoser.futacha.shared.parser.ParserException
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -41,9 +42,9 @@ class MixCatalogFetcher(
                 async {
                     gate.withPermit {
                         try {
-                            val page = withTimeout(perBoardTimeoutMs) { fetchPage(board, mode) }
+                            val page = withSilenceLimit(perBoardTimeoutMs) { fetchPage(board, mode) }
                             Fetched(board, page, null)
-                        } catch (e: TimeoutCancellationException) {
+                        } catch (_: SilenceLimitException) {
                             Fetched(board, null, MixFetchFailure.TIMEOUT)
                         } catch (e: CancellationException) {
                             throw e

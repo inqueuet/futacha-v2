@@ -5,17 +5,15 @@ package com.valoser.futacha.shared.ui.toshiaki
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.classic.isFallenSitePage
 import com.valoser.futacha.shared.model.ThreadPage
+import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.buildInqueuetArchiveThreadUrlFromUrl
+import com.valoser.futacha.shared.ui.board.thread.archiveDidNotAnswer
 import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
-internal const val TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS = 4_000L
 private val toshiakiThreadGoneHttpRegex = Regex("HTTP(?: error)?[${REGEX_SPACE}]+(?:404|410)(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
 private val toshiakiSourceThreadIdRegex = Regex("""/res/(\p{Nd}+)\.html?""", RegexOption.IGNORE_CASE)
 
@@ -59,7 +57,9 @@ internal fun shouldFetchCompatThread(
  */
 internal class ToshiakiThreadFetchException(
     val primaryFailure: Throwable?,
-    val fallbackFailure: Throwable?
+    val fallbackFailure: Throwable?,
+    /** Some archive did not answer: the thread may be in it. */
+    val archivesSilent: Boolean
 ) : IllegalStateException(
     (primaryFailure ?: fallbackFailure)?.message ?: "thread load failed",
     primaryFailure ?: fallbackFailure
@@ -89,7 +89,7 @@ internal fun isCompatThreadGoneFailure(failure: Throwable?): Boolean {
  * Cancellation is never converted into a fallback request: leaving a screen must stop all
  * network work immediately.
  */
-internal const val TOSHIAKI_CACHE_FETCH_TIMEOUT_MILLIS = 4_000L
+internal const val TOSHIAKI_CACHE_SILENCE_LIMIT_MILLIS = 4_000L
 
 internal suspend fun loadCompatThreadWithFallback(
     sourceUrl: String,
@@ -117,8 +117,8 @@ internal suspend fun loadCompatThreadWithFallback(
     val cacheResult: Result<ThreadPage>? = cacheUrl
         ?.takeIf { it != sourceUrl }
         // A slow cache server must not hold the screen on "キャッシュサーバから読み込んでいます" until the whole
-        // load times out: give it the same 4 s as the shared repository, then read the live board (may 1449261335).
-        ?.let { url -> withTimeoutOrNull(TOSHIAKI_CACHE_FETCH_TIMEOUT_MILLIS) { attempt(url) } ?: Result.failure(
+        // load times out: silent for as long as the shared repository allows, the live board is read (may 1449261335).
+        ?.let { url -> withSilenceLimitOrNull(TOSHIAKI_CACHE_SILENCE_LIMIT_MILLIS) { attempt(url) } ?: Result.failure(
             IllegalStateException("キャッシュサーバーの応答がありません")
         ) }
     val cachedPage = cacheResult?.getOrNull()
@@ -139,7 +139,7 @@ internal suspend fun loadCompatThreadWithFallback(
                 (expectedPostCount != null && cachedPage.posts.size < expectedPostCount)
             )
         if (needsArchiveSupplement) {
-            val archivePages = loadArchivePages(sourceUrl, archiveLoader, cachedPage.threadId)
+            val archivePages = loadArchivePages(sourceUrl, archiveLoader, cachedPage, expectedReplyCount)
             val merged = withContext(AppDispatchers.parsing) {
                 mergeCompatThreadPages(cachedPage, archivePages)
             }
@@ -175,7 +175,7 @@ internal suspend fun loadCompatThreadWithFallback(
                 (expectedPostCount != null && primaryPage.posts.size < expectedPostCount)
             )
         if (needsArchiveSupplement) {
-            val archivePages = loadArchivePages(sourceUrl, archiveLoader, primaryPage.threadId)
+            val archivePages = loadArchivePages(sourceUrl, archiveLoader, primaryPage, expectedReplyCount)
             val merged = withContext(AppDispatchers.parsing) {
                 mergeCompatThreadPages(primaryPage, archivePages)
             }
@@ -205,26 +205,15 @@ internal suspend fun loadCompatThreadWithFallback(
 
     // The archive provider is a separate fallback tier. A custom cache endpoint must not
     // accidentally replace it, otherwise a cache outage would skip the historical archive.
-    val archiveResults = if (archiveLoader != null) {
-        loadArchivePagesWithResults(sourceUrl, archiveLoader)
-    } else {
-        val archiveUrl = buildInqueuetArchiveThreadUrlFromUrl(sourceUrl)
-        if (archiveUrl != null && archiveUrl != cacheUrl) {
-            listOf(archiveUrl to attempt(archiveUrl).mapCatching { validateCompatArchiveThreadPage(sourceUrl, it) })
-        } else {
-            emptyList()
-        }
-    }
-    val firstArchiveIndex = archiveResults.indexOfFirst { it.second.isSuccess }
-    val archivedPage = archiveResults.getOrNull(firstArchiveIndex)?.second?.getOrNull()
-    if (archivedPage != null) {
-        val additionalPages = archiveResults.drop(firstArchiveIndex + 1)
-            .mapNotNull { it.second.getOrNull() }
-        val merged = if (additionalPages.isEmpty()) archivedPage else {
-            withContext(AppDispatchers.parsing) {
-                mergeCompatThreadPages(archivedPage, additionalPages)
-            }
-        }
+    val archiveResults = askArchivesInTurn(
+        if (archiveLoader != null) buildCompatArchiveThreadCandidates(sourceUrl)
+        else listOfNotNull(buildInqueuetArchiveThreadUrlFromUrl(sourceUrl)?.takeIf { it != cacheUrl }),
+        toshiakiSourceThreadIdRegex.find(sourceUrl)?.groupValues?.getOrNull(1).orEmpty(),
+        ARCHIVE_SILENCE_LIMIT_MILLIS,
+        enough = { it.holdsAll(expectedReplyCount) }
+    ) { ThreadPageContent((archiveLoader ?: loader)(it)) }
+    val merged = mergedArchiveCopy(archiveResults)
+    if (merged != null) {
         return Result.success(
             ToshiakiThreadFetchResult(
                 page = merged,
@@ -237,8 +226,11 @@ internal suspend fun loadCompatThreadWithFallback(
     return Result.failure(
         ToshiakiThreadFetchException(
             primaryFailure = primaryResult.exceptionOrNull(),
-            fallbackFailure = archiveResults.firstNotNullOfOrNull { it.second.exceptionOrNull() }
-                ?: cacheResult?.exceptionOrNull()
+            fallbackFailure = archiveResults.firstNotNullOfOrNull { it.content.exceptionOrNull() }
+                ?: cacheResult?.exceptionOrNull(),
+            archivesSilent = archiveResults.any { answer ->
+                answer.content.exceptionOrNull()?.let(::archiveDidNotAnswer) == true
+            }
         )
     )
 }
@@ -276,49 +268,21 @@ internal fun toshiakiLiveOverStaleCache(cached: ThreadPage, live: Result<ThreadP
 private suspend fun loadArchivePages(
     sourceUrl: String,
     archiveLoader: suspend (String) -> ThreadPage,
-    baseThreadId: String
+    base: ThreadPage,
+    expectedReplyCount: Int?
 ): List<ThreadPage> {
     val expectedThreadId = toshiakiSourceThreadIdRegex.find(sourceUrl)?.groupValues?.getOrNull(1)
-        ?: baseThreadId
-    return loadArchivePagesWithResults(sourceUrl, archiveLoader)
-        .mapNotNull { it.second.getOrNull() }
-        .filter { it.threadId == expectedThreadId && it.posts.isNotEmpty() }
+        ?: base.threadId
+    return askArchivesInTurn(
+        buildCompatArchiveThreadCandidates(sourceUrl), expectedThreadId, ARCHIVE_SUPPLEMENT_SILENCE_LIMIT_MILLIS,
+        enough = { archived ->
+            withContext(AppDispatchers.parsing) { mergeCompatThreadPages(base, listOf(archived)) }.holdsAll(expectedReplyCount)
+        }
+    ) { ThreadPageContent(archiveLoader(it)) }.mapNotNull { it.content.getOrNull()?.page }
 }
 
-private fun validateCompatArchiveThreadPage(sourceUrl: String, page: ThreadPage): ThreadPage {
-    val expected = toshiakiSourceThreadIdRegex.find(sourceUrl)?.groupValues?.getOrNull(1)
-    require(expected == null || page.threadId == expected) { "過去ログのスレッド番号が一致しません" }
-    return page
-}
-
-/**
- * Every archive candidate's answer, in the candidates' order. They are asked at the same time under one deadline for all
- * ([TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS]), so the whole wait is that deadline whatever the number of candidates.
- * Before, each was waited for in turn (four candidates of may: up to 16 s, 12 s after the first had answered).
- */
-private suspend fun loadArchivePagesWithResults(
-    sourceUrl: String,
-    archiveLoader: suspend (String) -> ThreadPage
-): List<Pair<String, Result<ThreadPage>>> = coroutineScope {
-    val candidates = buildCompatArchiveThreadCandidates(sourceUrl)
-    val answers = arrayOfNulls<Result<ThreadPage>>(candidates.size)
-    withTimeoutOrNull(TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS) {
-        candidates.mapIndexed { index, archiveUrl ->
-            launch {
-                answers[index] = try {
-                    Result.success(validateCompatArchiveThreadPage(sourceUrl, archiveLoader(archiveUrl)))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Throwable) {
-                    Result.failure(failure)
-                }
-            }
-        }.joinAll()
-    }
-    candidates.mapIndexed { index, archiveUrl ->
-        archiveUrl to (answers[index] ?: Result.failure(IllegalStateException("archive candidate timeout")))
-    }
-}
+/** The page is whole, and holds as many posts as the thread is known to have had: no other archive can add to it. */
+private fun ThreadPage.holdsAll(expectedReplyCount: Int?): Boolean = !isTruncated && posts.size >= (expectedReplyCount ?: 0) + 1
 
 /** How a thread screen loads as it opens: refreshed or not, and whether the cache server is passed by. */
 internal data class ToshiakiOpenLoad(val refresh: Boolean, val bypassCache: Boolean)

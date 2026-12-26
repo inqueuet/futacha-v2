@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.classic.TabUpdate
 import com.valoser.futacha.shared.classic.isCompatTabProtected
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,7 +69,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlin.time.Clock
 import com.valoser.futacha.shared.util.StateRef
@@ -437,7 +437,7 @@ internal fun ToshiakiCatalogHost(
                         !isCompatFixtureBoard(board) &&
                         shouldResolveCatalogItemTitleFromHead(item.title, item.replyCount)
                     ) {
-                        val resolvedTitle = withTimeoutOrNull(1_800L) {
+                        val resolvedTitle = withSilenceLimitOrNull(1_800L) {
                             runSuspendCatchingPreservingCancellation {
                                 titleRepository.resolveCatalogDisplayTitle(
                                     board = board.originalUrl,

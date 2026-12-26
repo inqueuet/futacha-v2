@@ -127,7 +127,6 @@ import com.valoser.futacha.shared.ui.board.thread.ThreadScreenReadAloudStateBind
 import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenReadAloudBindings
 import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenRunnerBindings
 import com.valoser.futacha.shared.ui.board.thread.ACTION_BUSY_NOTICE_INTERVAL_MS
-import com.valoser.futacha.shared.ui.board.thread.ARCHIVE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.AUTO_SAVE_INTERVAL_MS
 import com.valoser.futacha.shared.ui.board.thread.OFFLINE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.THREAD_LOCAL_STALE_LOAD_TIMEOUT_MS
@@ -579,7 +578,6 @@ class ThreadScreenBindingsLogicTest {
         assertEquals("https://example.com/test", bindings.loadRunnerConfig.effectiveBoardUrl)
         assertEquals("https://example.com/test/res/123.htm", bindings.loadRunnerConfig.threadUrlOverride)
         assertTrue(bindings.loadRunnerConfig.allowOfflineFallback)
-        assertEquals(ARCHIVE_FALLBACK_TIMEOUT_MS, bindings.loadRunnerConfig.archiveFallbackTimeoutMillis)
         assertEquals(OFFLINE_FALLBACK_TIMEOUT_MS, bindings.loadRunnerConfig.offlineFallbackTimeoutMillis)
         assertEquals(THREAD_LOCAL_STALE_LOAD_TIMEOUT_MS, bindings.loadRunnerConfig.localStaleLoadTimeoutMillis)
         assertNull(bindings.singleMediaSaveRunnerCallbacks)
@@ -850,7 +848,6 @@ class ThreadScreenBindingsLogicTest {
                 effectiveBoardUrl = "https://example.com/test",
                 threadUrlOverride = null,
                 allowOfflineFallback = true,
-                archiveFallbackTimeoutMillis = 1L,
                 offlineFallbackTimeoutMillis = 1L
             ),
             loadRunnerCallbacks = ThreadLoadRunnerCallbacks(
@@ -971,7 +968,6 @@ class ThreadScreenBindingsLogicTest {
                 effectiveBoardUrl = "https://example.com/test",
                 threadUrlOverride = null,
                 allowOfflineFallback = true,
-                archiveFallbackTimeoutMillis = 1L,
                 offlineFallbackTimeoutMillis = 1L,
                 localStaleLoadTimeoutMillis = 100L
             ),
@@ -1061,7 +1057,7 @@ class ThreadScreenBindingsLogicTest {
             coroutineScope = this,
             loadRunnerConfig = buildThreadLoadRunnerConfig(
                 threadId = "123", effectiveBoardUrl = "https://example.com/test", threadUrlOverride = null,
-                allowOfflineFallback = true, archiveFallbackTimeoutMillis = 1L, offlineFallbackTimeoutMillis = 1L
+                allowOfflineFallback = true, offlineFallbackTimeoutMillis = 1L
             ),
             loadRunnerCallbacks = ThreadLoadRunnerCallbacks(
                 loadRemoteByUrl = { never("unexpected by-url load") },

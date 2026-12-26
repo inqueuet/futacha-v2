@@ -41,16 +41,19 @@ class AimogeExtrasOwnerTest {
     private fun shows(image: ImageData?) = image?.let(SanitizedAttachment::forTest)
     private val asIs: suspend (ImageData) -> Result<SanitizedAttachment> = { Result.success(SanitizedAttachment.forTest(it)) }
     private var owner: Any? = null
+    /** Where the form's pictures are kept on the disk; null: in memory only. */
+    private var keeper by mutableStateOf<com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras?>(null)
     private val notices = mutableListOf<String>()
 
     @BeforeTest fun on() { com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = true }
-    @AfterTest fun clean() { AimogePendingExtras.clearAll(); com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = false }
+    @AfterTest fun clean() { AimogePendingExtras.clearAll(); com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras.clearKeepers(); com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled = false }
 
     /** A post form of [thread] on [board]; none while [thread] is null (the screen was left). */
     private fun showForm(matchContent: Boolean = false) {
         compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             val shown = thread
-            if (shown != null) owner = rememberAimogeExtrasOwner(attachment, shown, board, matchContent = matchContent) { notices += it }
+            if (shown != null) owner = rememberAimogeExtrasOwner(attachment, shown, board, matchContent = matchContent,
+                kept = keeper?.let { AimogeExtrasKeptIn(it, "test:$shown", board) }) { notices += it }
         }}
         compose.waitForIdle()
     }
@@ -255,5 +258,42 @@ class AimogeExtrasOwnerTest {
         attachment = SanitizedAttachment.forTest(shownFirst.image.copy(bytes = byteArrayOf(7)), madeFrom = shownFirst.image)
         compose.waitForIdle()
         assertEquals(listOf("p2.jpg", "p3.jpg"), sendable())
+    }
+
+    // aimg 01a2a032: the app ended while a post with three pictures was being written, and only the first came back.
+    @Test
+    fun allThreePicturesComeBackAfterTheAppEnded() {
+        val files = com.valoser.futacha.shared.util.FaultyFileSystem()
+        keeper = com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras.ofANewProcess(files)
+        showForm(matchContent = true)
+        pick(img(1), img(2), img(3))
+        waitForKept(files, count = 2)
+        endTheProcess(files)
+        attachment = shows(img(1)) // the draft's picture, read back from its file
+        compose.waitUntil(5_000) { sendable() == listOf("p2.jpg", "p3.jpg") }
+        assertEquals(listOf("2枚目からの画像も戻しました（合わせて3枚）"), compose.runOnIdle { notices.toList() })
+        // Taken off now: nothing of them stays for the next start.
+        attachment = null
+        compose.waitForIdle()
+        compose.waitUntil(5_000) { files.snapshot().keys.none { "aimoge_extras" in it } }
+    }
+
+    private fun waitForKept(files: com.valoser.futacha.shared.util.FaultyFileSystem, count: Int) = compose.waitUntil(5_000) {
+        val kept = files.snapshot().filterKeys { "aimoge_extras" in it }
+        kept.keys.count { "/p-" in it } == count && kept.entries.any { (path, bytes) ->
+            path.endsWith("manifest.json") && "/p-" !in path && "p-" in bytes.toByteArray().decodeToString()
+        }
+    }
+
+    /** What was in memory is gone; the files stay. The form opens again without its picture yet. */
+    private fun endTheProcess(files: com.valoser.futacha.shared.util.FaultyFileSystem) {
+        thread = null
+        attachment = null
+        compose.waitForIdle()
+        AimogePendingExtras.clearAll()
+        files.restart()
+        keeper = com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras.ofANewProcess(files)
+        thread = "A"
+        compose.waitForIdle()
     }
 }

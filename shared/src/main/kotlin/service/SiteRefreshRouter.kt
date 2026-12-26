@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.util.presence
 import com.valoser.futacha.shared.util.readStringWithin
 import com.valoser.futacha.shared.site.BoardSite
@@ -67,7 +68,7 @@ class SiteRefreshRouter(
                     if (requests > 0 && fetchStartDeadline != null && nowMillis() >= fetchStartDeadline) return@stop
                     requests++
                     val answers = try {
-                        withTimeoutOrNull(requestTimeoutMillis) { repository.getThreadSummaries(boardUrl, chunk.map { it.threadId }) }
+                        withSilenceLimitOrNull(requestTimeoutMillis) { repository.getThreadSummaries(boardUrl, chunk.map { it.threadId }) }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

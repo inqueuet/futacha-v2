@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.media.source.OriginalMediaInvalidated
 import com.valoser.futacha.shared.media.source.OriginalMediaNotCached
@@ -10,7 +11,6 @@ import com.valoser.futacha.shared.network.readBoundedHttpResponseBytes
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
 import com.valoser.futacha.shared.network.http.HttpRequestSpec
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import android.content.ClipData
@@ -28,9 +28,8 @@ import kotlin.concurrent.Volatile
 internal const val IMAGE_COPY_FAILED_MESSAGE = "画像をコピーできませんでした"
 
 /**
- * A timeout is reported as [IMAGE_COPY_FAILED_MESSAGE], not as a cancellation: withTimeout's
- * TimeoutCancellationException is a CancellationException and the caller rethrows those without a
- * message (audit 2).
+ * A picture that stops arriving for [timeoutMillis] is reported as [IMAGE_COPY_FAILED_MESSAGE], not as a cancellation
+ * (the caller rethrows those without a message); one that keeps arriving over a slow line is waited for.
  */
 internal suspend fun copyImageUrlToClipboard(
     client: FutachaHttp,
@@ -38,7 +37,7 @@ internal suspend fun copyImageUrlToClipboard(
     writeImage: suspend (ByteArray) -> Unit = ::copyImageBytesToClipboard,
     timeoutMillis: Long = 30_000L
 ) {
-    withTimeoutOrNull(timeoutMillis) { fetchAndWriteImage(client, url, writeImage) } ?: error(IMAGE_COPY_FAILED_MESSAGE)
+    withSilenceLimitOrNull(timeoutMillis) { fetchAndWriteImage(client, url, writeImage) } ?: error(IMAGE_COPY_FAILED_MESSAGE)
 }
 
 /**

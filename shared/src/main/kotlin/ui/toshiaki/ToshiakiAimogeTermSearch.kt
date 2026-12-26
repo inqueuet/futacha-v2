@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.network.ArchiveSearchItem
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import kotlinx.coroutines.withTimeoutOrNull
@@ -18,7 +19,7 @@ internal suspend fun searchCompatAimogeTerms(
     val rows = linkedMapOf<String, ArchiveSearchItem>()
     val matches = mutableMapOf<String, MutableSet<String>>()
     var failure: Throwable? = null
-    val complete = withTimeoutOrNull(timeoutMillis) {
+    val complete = withSilenceLimitOrNull(timeoutMillis) {
         for (term in terms) {
             runSuspendCatchingPreservingCancellation { search(term) }.fold(
                 onSuccess = { results ->

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.ai.FutachaAiAction
 import com.valoser.futacha.shared.ai.FutachaAiCommand
 import com.valoser.futacha.shared.ai.FutachaAiCommandOutcome
@@ -162,7 +163,7 @@ internal suspend fun executeFutachaAiCommand(
         FutachaAiAction.RefreshHistory -> {
             val refresher = inputs.historyRefresher
                 ?: return FutachaAiCommandOutcome.Failed("履歴更新サービスを利用できません")
-            val refreshed = withTimeoutOrNull(AI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+            val refreshed = withSilenceLimitOrNull(AI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                 refresher.refresh(
                     boardsSnapshot = inputs.boards,
                     historySnapshot = inputs.history,

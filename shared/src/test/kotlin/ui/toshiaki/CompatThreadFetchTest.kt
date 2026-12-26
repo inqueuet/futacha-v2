@@ -17,7 +17,9 @@ import kotlin.test.assertTrue
 class CompatThreadFetchTest {
     private val source = "https://may.2chan.net/b/res/123.htm"
     private val cache = "https://cache.example"
-    private val page = ThreadPage("123", "b", null, null, emptyList())
+    // With its first post: a page without one is no copy of the thread, and an archive that gives it has not answered it.
+    private val page = ThreadPage("123", "b", null, null, listOf(com.valoser.futacha.shared.model.Post(
+        id = "123", author = null, subject = null, timestamp = "", messageHtml = "", imageUrl = null, thumbnailUrl = null)))
 
     @Test fun archiveOnlyFallbackRejectsAnotherThreadWithAndWithoutArchiveLoader() = runBlocking {
         val wrong = page.copy(threadId = "999")

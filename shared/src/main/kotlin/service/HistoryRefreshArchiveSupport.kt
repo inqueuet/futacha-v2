@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.network.ArchiveSearchItem
@@ -143,7 +144,7 @@ internal suspend fun resolveHistoryArchiveEntry(
     val baseUrl = resolveArchiveBaseUrl(match.htmlUrl, board?.url ?: entry.boardUrl)
     val boardName = entry.boardName.ifBlank { board?.name.orEmpty() }
     val pageResult = try {
-        val page = withTimeoutOrNull(fetchTimeoutMillis) {
+        val page = withSilenceLimitOrNull(fetchTimeoutMillis) {
             if (match.htmlUrl.isNotBlank()) {
                 repository.getThreadByUrl(match.htmlUrl)
             } else {

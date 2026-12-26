@@ -77,6 +77,30 @@ class FtutterMediaBatchSaveTest {
         } finally { release.complete(Unit); other.await() }
     }
 
+    /** The names here have the time in them: a second save of the same pictures downloaded all again and left each twice. */
+    @Test fun aSecondSaveDownloadsOnlyWhatIsNotThere() = runBlocking {
+        val fs = Fs()
+        var refused = true
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        FakeHttp(HttpStack.OkHttp) { request ->
+            requests += request.encodedPath
+            if (refused && request.encodedPath.endsWith("2.jpg")) respondError(404) else respond(request.encodedPath.encodeToByteArray())
+        }.use { client ->
+            suspend fun save(some: List<String>, thread: String = "1") =
+                ftutterSaveMediaBatch(SingleMediaSaveService(client.http, fs), fs, some, "b", thread, location, "スレ") {}
+            assertEquals(2, save(urls).saved)
+            refused = false
+            requests.clear()
+            val again = save(urls + "https://example.invalid/4.jpg")
+            assertEquals(listOf("/2.jpg", "/4.jpg"), requests.toList())
+            assertEquals(FtutterBatchSaveResult(saved = 4, unsaved = emptyList(), alreadySaved = 2), again)
+            assertEquals("4個のファイルを保存しました（保存済み2件は飛ばしました）", ftutterBatchSaveMessage(again))
+            requests.clear()
+            assertEquals(0, save(urls.take(1), thread = "2").alreadySaved)
+            assertEquals(listOf("/1.jpg"), requests.toList())
+        }
+    }
+
     @Test fun messagesKeepTheOrdinarySuccessText() {
         assertEquals("3個のファイルを保存しました", ftutterBatchSaveMessage(FtutterBatchSaveResult(3, emptyList())))
         assertEquals("保存先に書き込めません（1個は保存しました）", ftutterBatchSaveMessage(FtutterBatchSaveResult(1, urls.drop(1), "保存先に書き込めません")))

@@ -782,6 +782,8 @@ private fun FutachaAppContent(
                         com.valoser.futacha.shared.media.edit.EditSessionFiles.removeSessionsOlderThan(files, root, cutoff, savedStateCameBack)
                             .onFailure { Logger.e(TAG, "Old kept sessions stay until the next start", it) }
                     }
+                    com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras.of(files).sweep(kotlin.time.Clock.System.now().toEpochMilliseconds())
+                        .onFailure { Logger.e(TAG, "Old あいもげ pictures stay until the next start", it) }
                 }
 
                 val coreRuntimeState = rememberFutachaCoreRuntimeState(

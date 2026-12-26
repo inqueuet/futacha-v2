@@ -72,7 +72,7 @@ class MediaOnlyFolderSaveTest {
             else respond(request.host.encodeToByteArray(), headers = mapOf("Content-Type" to "image/jpeg"))
         }.use { client ->
             val saver = com.valoser.futacha.shared.service.SingleMediaSaveService(client.http, fs)
-            suspend fun save(some: List<String>) = saveCompatMediaFolderDetailed(some, saver, "b", "1", "may", "test",
+            suspend fun save(some: List<String>) = saveCompatMediaFolderDetailed(some, saver, "b", "1", "may", "test", emptyMap(),
                 SaveLocation.Path("manual"), fs, onProgress = {}, useResponseMediaType = true, nameSource = urls)
             assertEquals(listOf(urls[1]), save(urls).failedUrls)
             refused = false
@@ -93,11 +93,11 @@ class MediaOnlyFolderSaveTest {
             respond(body, headers = mapOf("Content-Length" to body.size.toString()))
         }.use { client ->
             val saver = com.valoser.futacha.shared.service.SingleMediaSaveService(client.http, fs)
-            assertEquals(COMPAT_NO_MEDIA_TO_SAVE_MESSAGE, saveCompatMediaFolder(emptyList(), saver, "b", "1", "may", "test",
+            assertEquals(COMPAT_NO_MEDIA_TO_SAVE_MESSAGE, saveCompatMediaFolder(emptyList(), saver, "b", "1", "may", "test", emptyMap(),
                 SaveLocation.Path("manual"), fs, onProgress = {}))
             val saved = mutableListOf<Int>()
             val result = saveCompatMediaFolder(listOf("https://example.invalid/1.jpg", "https://example.invalid/2.jpg"), saver,
-                "b", "1", "may", "test", SaveLocation.Path("manual"), fs, onProgress = {}, onSaved = { saved += it })
+                "b", "1", "may", "test", emptyMap(), SaveLocation.Path("manual"), fs, onProgress = {}, onSaved = { saved += it })
             assertTrue("成功2件 / 失敗0件" in result, result)
             assertEquals(listOf(1, 2), saved)
         }
@@ -124,7 +124,7 @@ class MediaOnlyFolderSaveTest {
         }.use { client ->
             val saver = com.valoser.futacha.shared.service.SingleMediaSaveService(client.http, fs)
             val urls = (0 until 9).map { "https://example.invalid/$it.jpg" }
-            val result = saveCompatMediaFolder(urls, saver, "b", "1", "may", "test",
+            val result = saveCompatMediaFolder(urls, saver, "b", "1", "may", "test", emptyMap(),
                 SaveLocation.Path("manual"), fs, onProgress = {})
             assertTrue("成功9件 / 失敗0件" in result, result)
             assertTrue(maxInFlight.get() in 2..com.valoser.futacha.shared.util.MEDIA_BATCH_CONCURRENCY, "max ${maxInFlight.get()}")
@@ -152,7 +152,7 @@ class MediaOnlyFolderSaveTest {
         }.use { client ->
             val saver = com.valoser.futacha.shared.service.SingleMediaSaveService(client.http, fs)
             val urls = (0 until 3).map { "https://example.invalid/$it.jpg" }
-            val result = saveCompatMediaFolder(urls, saver, "b", "1", "may", "test",
+            val result = saveCompatMediaFolder(urls, saver, "b", "1", "may", "test", emptyMap(),
                 SaveLocation.Path("manual"), fs, onProgress = {})
             assertTrue("成功3件 / 失敗0件" in result && "飛ばしました" !in result, result)
             assertEquals(setOf("/0.jpg", "/1.jpg", "/2.jpg"), requested.toSet())
@@ -163,7 +163,7 @@ class MediaOnlyFolderSaveTest {
             // Edited since: the edit stays, that picture alone is downloaded and saved again.
             fs.writeBytes("manual/$folder/2.jpg", "edited".encodeToByteArray()).getOrThrow()
             requested.clear()
-            val again = saveCompatMediaFolder(urls, saver, "b", "1", "may", "test",
+            val again = saveCompatMediaFolder(urls, saver, "b", "1", "may", "test", emptyMap(),
                 SaveLocation.Path("manual"), fs, onProgress = {})
             assertTrue("保存済み2件は飛ばしました" in again, again)
             assertEquals(listOf("/2.jpg"), requested.toList())
@@ -171,7 +171,7 @@ class MediaOnlyFolderSaveTest {
             assertContentEquals("/2.jpg".encodeToByteArray(), fs.readBytes("manual/$folder/2_2.jpg").getOrThrow())
             // Another address of the same name is another picture, though its file is there.
             requested.clear()
-            val other = saveCompatMediaFolder(listOf("https://example.invalid/other/0.jpg"), saver, "b", "1", "may", "test",
+            val other = saveCompatMediaFolder(listOf("https://example.invalid/other/0.jpg"), saver, "b", "1", "may", "test", emptyMap(),
                 SaveLocation.Path("manual"), fs, onProgress = {})
             assertTrue("成功1件" in other && "飛ばしました" !in other, other)
             assertEquals(listOf("/other/0.jpg"), requested.toList())
@@ -199,7 +199,7 @@ class MediaOnlyFolderSaveTest {
             val saver = com.valoser.futacha.shared.service.SingleMediaSaveService(client.http, fs)
             val job = this@runBlocking.launch {
                 try {
-                    val _ = saveCompatMediaFolder(listOf("https://example.invalid/1.jpg"), saver, "b", "1", "may", "test",
+                    val _ = saveCompatMediaFolder(listOf("https://example.invalid/1.jpg"), saver, "b", "1", "may", "test", emptyMap(),
                         SaveLocation.Path("manual"), fs, onProgress = {}, onSaved = { saved += it })
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     endedWithTheCancel = true

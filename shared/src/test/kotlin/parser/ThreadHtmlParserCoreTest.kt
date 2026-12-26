@@ -9,16 +9,16 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ThreadHtmlParserCoreTest {
-    /** L103: running out of time for the quote links does not mark a page that has every post as cut short. */
-    @Test fun aQuoteLinkTimeoutDoesNotMarkACompletePageTruncated() = runBlocking {
+    /** L103: running out of the work allowed for the quote links does not mark a page that has every post as cut short. */
+    @Test fun quoteLinksOverTheirWorkLimitDoNotMarkACompletePageTruncated() = runBlocking {
         val normal = ThreadHtmlParserCore.parseThread(sampleThreadHtml)
-        val outOfTime = ThreadHtmlParserCore.parseThread(sampleThreadHtml, null, -1L)
+        val overLimit = ThreadHtmlParserCore.parseThread(sampleThreadHtml, null, -1L)
         assertFalse(normal.isTruncated)
-        assertEquals(normal.posts.map { it.id }, outOfTime.posts.map { it.id })
-        assertFalse(outOfTime.isTruncated)
-        assertNull(outOfTime.truncationReason)
+        assertEquals(normal.posts.map { it.id }, overLimit.posts.map { it.id })
+        assertFalse(overLimit.isTruncated)
+        assertNull(overLimit.truncationReason)
         assertTrue(normal.quoteReferencesComplete)
-        assertFalse(outOfTime.quoteReferencesComplete)
+        assertFalse(overLimit.quoteReferencesComplete)
     }
 
     /** A page cut inside a reply is not the whole thread, whatever part of the reply came; a table that holds no reply may stay open. */

@@ -49,6 +49,11 @@ class CommonScreenshotTest {
     @Test fun saveResultWithShare() =
         window("save-result-share") { SaveResultDialog("画像を保存しました", show = 1, onDismiss = {}, onShare = {}) }
 
+    @Test fun savePlace() = window("save-place") {
+        com.valoser.futacha.shared.ui.board.PhotoSavePlaceDialog(
+            fileOn = true, photosOn = true, saving = false, keeps = true, onKeeps = {}, onFile = {}, onPhotos = {}, onClose = {})
+    }
+
     @Test fun saveNotice() =
         window("save-notice") { SaveResultDialog("保存しました", show = 1, onDismiss = {}, onShare = {}, transientSuccess = true) }
 

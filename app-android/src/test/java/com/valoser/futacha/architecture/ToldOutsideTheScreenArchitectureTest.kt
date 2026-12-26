@@ -38,9 +38,13 @@ class ToldOutsideTheScreenArchitectureTest {
         if (held.isEmpty()) return emptyList()
         val lasting = lastingStart.findAll(code).flatMap { partsOf(code, it.range.last + 1) }.toList()
         // A screen's own helper that runs the block it is given on lasting work (`fun perform(block)`).
-        val helpers = Regex("""\bfun (\w+)\((?:[^()]|\([^()]*\))*?\b(\w+): suspend \(\)""").findAll(code).filter { helper ->
-            val called = Regex("""\b${helper.groupValues[2]}\(\)""")
-            lasting.any { it.first in helper.range.last..helper.range.last + 1500 && called.containsMatchIn(code.substring(it.first, it.last)) }
+        // Its parameters are read by counting brackets: a regex that repeats a group for each character overflows its stack.
+        val helpers = Regex("""\bfun (\w+)\(""").findAll(code).filter { helper ->
+            val open = helper.range.last
+            val block = Regex("""\b(\w+): suspend \(\)""").find(code.substring(open, close(code, open))) ?: return@filter false
+            val end = open + block.range.last
+            val called = Regex("""\b${block.groupValues[1]}\(\)""")
+            lasting.any { it.first in end..end + 1500 && called.containsMatchIn(code.substring(it.first, it.last)) }
         }.map { it.groupValues[1] }.toSet()
         val given = helpers.flatMap { name ->
             Regex("""(?<!fun )\b$name\s*(?=[({])""").findAll(code).flatMap { partsOf(code, it.range.last + 1) }
@@ -66,6 +70,16 @@ class ToldOutsideTheScreenArchitectureTest {
         assertEquals("past the message's tell", listOf("message"),
             untold("val messages = rememberScreenMessage()\nvar message by messages.state\nlastingWork.launch { save(); message = \"\" }"))
         assertEquals(emptyList<String>(), untold(state + "message = \"\"; lastingWork.launch { save(); messages.tell(\"\"); message = null }"))
+    }
+
+    /** A search that repeats a group for each character takes stack for each: a long list of parameters ended it. */
+    @Test fun aHelperWithALongListOfParametersIsReadToo() {
+        val state = "var message by remember { mutableStateOf<String?>(null) }\n"
+        val many = (1..5_000).joinToString("") { "p$it: (Int) -> Unit, " }
+        assertEquals(listOf("message"), untold(state +
+            "fun action(${many}block: suspend () -> Unit) { lastingWork.launch { block() } }\nButton { action { save(); message = \"\" } }"))
+        assertEquals("not a helper", emptyList<String>(), untold(state +
+            "fun action(${many}block: () -> Unit) { lastingWork.launch { save() } }\nButton { action { message = \"\" } }"))
     }
 
     /** Every screen that uploads to あぷ小 counts it as a send (`ReportPostingInFlight`): a link opened meanwhile cut it. */

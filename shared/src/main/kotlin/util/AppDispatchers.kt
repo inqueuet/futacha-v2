@@ -48,7 +48,8 @@ import kotlinx.coroutines.Dispatchers
  */
 object AppDispatchers {
     // FIX: HTML/JSONパース処理専用Dispatcher（並列度2で過負荷防止）
-    val parsing: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(2)
+    // 順番待ちと解析の時間は、通信の沈黙の制限（SilenceLimit）に数えない。
+    val parsing: CoroutineDispatcher = CountedWorkDispatcher(Dispatchers.Default.limitedParallelism(2))
 
     // FIX: 可視本文のAnnotatedString生成をパース系ジョブから分離する
     val textAnnotation: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(2)

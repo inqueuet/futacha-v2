@@ -57,8 +57,8 @@ class PostToolbarScrollHintsInstrumentedTest {
         logical {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, {}, {}, {}, {}, {}, {}, true,
-                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, {}, {}, {}, {}, {}, {}, true,
+                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null, draftKey = "test")
             }
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("投稿のその他").fetchSemanticsNodes().isNotEmpty() }
@@ -84,8 +84,8 @@ class PostToolbarScrollHintsInstrumentedTest {
         logical {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, {}, {}, {}, {}, { cleared++ }, { dismissed++ }, true,
-                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached }, {}, {}, {}, {}, { cleared++ }, { dismissed++ }, true,
+                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null, draftKey = "test")
             }
         }
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("閉じる").fetchSemanticsNodes().isNotEmpty() }
@@ -101,7 +101,7 @@ class PostToolbarScrollHintsInstrumentedTest {
         width.floatValue = 160f
         logical {
             val scope = rememberCoroutineScope()
-            val attachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post")) }
+            val attachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post") { "futaber:post" }) }
             FutaberTheme(FutaberThemeMode.Light) {
                 FutaberPostScreen(FutaberPostTarget.Reply("b", "1", "題名"), "https://may.2chan.net/b/", "", "本文", {}, {}, {},
                     attachment, defaultBoardPostingCapabilities("b"), AttachmentPickerPreference.ALWAYS_ASK, null,

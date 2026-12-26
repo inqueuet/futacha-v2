@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.network.HttpBoardApiPostingFailureKind
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.StoredCookie
@@ -371,7 +372,7 @@ internal suspend fun <T> runDefaultBoardRepositoryHelperWithPermit(
     val effectiveFetchTimeoutMillis = fetchTimeoutMillis.coerceAtLeast(25L)
     val waited = semaphore.withPermitWithin(semaphoreTimeoutMillis) {
         var completed = false
-        val value = withTimeoutOrNull(effectiveFetchTimeoutMillis) {
+        val value = withSilenceLimitOrNull(effectiveFetchTimeoutMillis) {
             com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { fetch() }
                 .onSuccess { completed = true }
                 .onFailure { failure -> Logger.w("DefaultBoardRepository", "A thread head lookup failed: ${failure.message}") }

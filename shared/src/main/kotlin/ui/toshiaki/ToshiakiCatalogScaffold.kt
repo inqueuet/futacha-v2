@@ -79,6 +79,7 @@ internal fun ToshiakiCatalogScaffold(
     catalogGridState: LazyGridState,
     catalogLoad: ToshiakiCatalogLoadState,
     catalogImageNgProgressState: MutableState<Pair<Int, Int>?>,
+    catalogImageNgProgressShown: Boolean,
     catalogLayout: ClassicCatalogLayout,
     catalogListState: LazyListState,
     catalogLowQuality: Boolean,
@@ -392,7 +393,7 @@ internal fun ToshiakiCatalogScaffold(
                 modifier = Modifier.align(Alignment.Center).testTag("compat-catalog-blocking-loading"),
                 size = 50.dp
             )
-            ToshiakiCatalogImageNgProgressLabel(
+            if (catalogImageNgProgressShown) ToshiakiCatalogImageNgProgressLabel(
                 progressState = catalogImageNgProgressState,
                 modifier = Modifier.align(Alignment.TopCenter)
             )

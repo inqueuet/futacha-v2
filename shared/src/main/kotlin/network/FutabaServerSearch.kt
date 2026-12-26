@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.withSilenceLimit
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
@@ -43,7 +44,7 @@ internal fun futabaServerSearchUrl(boardUrl: String, query: String): String {
 
 internal data class FutabaServerSearchResult(val thread: CatalogItem, val postId: String, val text: String, val date: String)
 
-internal suspend fun searchFutabaPosts(client: FutachaHttp, boardUrl: String, query: String): List<FutabaServerSearchResult> = withTimeout(20_000) {
+internal suspend fun searchFutabaPosts(client: FutachaHttp, boardUrl: String, query: String): List<FutabaServerSearchResult> = withSilenceLimit(20_000) {
     val url = withContext(AppDispatchers.parsing) { futabaServerSearchUrl(boardUrl, query) }
     client.execute(HttpRequestSpec(
         HttpMethodName.GET,

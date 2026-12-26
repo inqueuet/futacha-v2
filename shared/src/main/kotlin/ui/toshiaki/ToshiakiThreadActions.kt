@@ -1056,11 +1056,11 @@ internal fun saveToshiakiPageNow(
                                 )
                             },
                             // A ZIP cancelled after it took its name says it saved (the cancel reads committedNotice).
-                            whenWritten = { saved -> committedNotice = toshiakiZipSavedNotice(saved, fileSystem, selectedLocation) }
+                            whenWritten = { saved -> committedNotice = toshiakiZipSavedNotice(saved, currentSnapshot.posts, fileSystem, selectedLocation) }
                         )?.fold(
                             onSuccess = { saved ->
                                 end = com.valoser.futacha.shared.service.ProtectedSaveEnd.of(saved.savedItems, saved.failedItems)
-                                toshiakiZipSavedNotice(saved, fileSystem, selectedLocation)
+                                toshiakiZipSavedNotice(saved, currentSnapshot.posts, fileSystem, selectedLocation)
                             },
                             onFailure = { it.toCompatUserMessage("ZIPを保存できませんでした") }
                         ) ?: "保存機能を初期化できませんでした"
@@ -1074,6 +1074,7 @@ internal fun saveToshiakiPageNow(
                                 threadId = tab.threadNo,
                                 boardName = tab.boardName,
                                 title = tab.title,
+                                postOf = com.valoser.futacha.shared.ui.board.compatMediaPostLabels(currentSnapshot.posts),
                                 location = selectedLocation,
                                 fileSystem = fileSystem,
                                 onProgress = { auxiliaryPageSaveProgressFlow.value = it },
@@ -1145,6 +1146,10 @@ internal fun saveToshiakiPageNow(
 }
 
 /** What a ZIP of a thread's media that took its name says. */
-private fun toshiakiZipSavedNotice(saved: com.valoser.futacha.shared.service.ImageZipSaveResult, fileSystem: FileSystem,
+private fun toshiakiZipSavedNotice(saved: com.valoser.futacha.shared.service.ImageZipSaveResult,
+    posts: List<com.valoser.futacha.shared.classic.ClassicPostSnapshot>, fileSystem: FileSystem,
     location: com.valoser.futacha.shared.model.SaveLocation?): String =
-    "${saved.fileName} を保存しました 成功${saved.savedItems}件 / 失敗${saved.failedItems}件\n保存先: ${manualSaveDestinationLabel(fileSystem, location)}"
+    "${saved.fileName} を保存しました 成功${saved.savedItems}件 / 失敗${saved.failedItems}件" +
+        com.valoser.futacha.shared.ui.board.compatFailedMediaListNote(saved.failedUrls,
+            com.valoser.futacha.shared.ui.board.compatMediaPostLabels(posts)) +
+        "\n保存先: ${manualSaveDestinationLabel(fileSystem, location)}"

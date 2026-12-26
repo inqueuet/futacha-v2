@@ -102,8 +102,10 @@ class TestProofArchitectureTest {
         "VideoEditSession.kt" to "VideoEditSessionTest",
         "EditSessionFiles.kt" to "EditSessionFilesTest",
         "EarlierZip.kt" to "ImageZipSaveFaultSweepTest",
+        "ImageZipSaveService.kt" to "ImageZipSaveFaultSweepTest",
         "ThreadSaveStorageTargetSupport.kt" to "ThreadSaveFaultSweepTest",
         "ThreadSaveService.kt" to "ThreadSaveFaultSweepTest",
+        "AimogeKeptExtras.kt" to "AimogeKeptExtrasTest",
     )
     private val notSwept = mapOf(
         "ClassicPostAttachmentFiles.kt" to "each function writes one file",

@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.SilenceLimit
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.util.FileNameTakenException
 import com.valoser.futacha.shared.util.ContentDigest
@@ -18,7 +19,6 @@ import com.valoser.futacha.shared.util.FileWriteSink
 import com.valoser.futacha.shared.service.MediaSaveSource
 import com.valoser.futacha.shared.service.withMediaSaveSource
 import com.valoser.futacha.shared.service.isSupportedMediaSaveSource
-import com.valoser.futacha.shared.util.hasEpochDurationExceeded
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.util.FUTABA_COMPAT_VIDEO_EXTENSIONS
 import com.valoser.futacha.shared.media.source.OriginalMediaSource
@@ -98,7 +98,9 @@ class SingleMediaSaveService(
         )
         val lockKey = if (lockPerFile) "$folderKey#$normalizedUrl" else folderKey
         val location = baseSaveLocation ?: SaveLocation.Path(baseDirectory)
-        val records = if (skipIfAlreadySaved) SavedMediaRecords(fileSystem, folderKey) else null
+        // A folder holds one thread's pictures; the destination's root holds those of all, so there it is told apart.
+        val recordsPlace = if (storageId.isBlank()) "$folderKey#$boardId/$threadId" else folderKey
+        val records = if (skipIfAlreadySaved) SavedMediaRecords(fileSystem, recordsPlace) else null
 
         val saveResult = ThreadStorageLockRegistry.withStorageLockOrNull(
             storageId = lockKey,
@@ -108,7 +110,6 @@ class SingleMediaSaveService(
                     Result.success(run {
                         requireWritableDestination(baseSaveLocation)
                         records?.provenCopy(location, normalizedUrl)?.let { return@run alreadySaved(it) }
-                        val startedAtMillis = Clock.System.now().toEpochMilliseconds()
                         withMediaSaveSource(httpClient, fileSystem, normalizedUrl, originalMediaSource) { source ->
                             val headerContentLength = source.declaredSize
                             if (headerContentLength > MAX_FILE_SIZE_BYTES) {
@@ -192,7 +193,7 @@ class SingleMediaSaveService(
                                     mediaType = mediaType,
                                     savedAt = savedAt,
                                     whenWritten = whenWritten,
-                                    copyInto = payloadCopy(source, startedAtMillis, headerContentLength, onProgress)
+                                    copyInto = payloadCopy(source, headerContentLength, onProgress)
                                 )
                             }
                             // A name made here from the time can be taken (another save of a file with the same name
@@ -201,7 +202,8 @@ class SingleMediaSaveService(
                             // so the next try still has every byte.
                             var chosenPath = relativePath
                             var byteSize = -1L
-                            val copyInto = payloadCopy(source, startedAtMillis, headerContentLength, onProgress)
+                            var written: ContentDigest? = null
+                            val copyInto = payloadCopy(source, headerContentLength, onProgress)
                             for (attempt in 1..MAX_FREE_NAME_ATTEMPTS) {
                                 val chosenMediaPath = if (attempt == 1) relativeMediaPath else withNameSuffix(relativeMediaPath, attempt)
                                 chosenPath = storageTarget.relativeStoragePath(chosenMediaPath)
@@ -210,7 +212,11 @@ class SingleMediaSaveService(
                                         fileSystem = fileSystem,
                                         target = resolveThreadSaveBinaryWriteTarget(storageTarget, chosenMediaPath),
                                         writeTimeoutMillis = WRITE_TIMEOUT_MILLIS,
-                                    ) { sink -> byteSize = copyInto(sink) }
+                                    ) { sink ->
+                                        val count = ContentDigest.ContentCount()
+                                        byteSize = copyInto(sink.counted(count))
+                                        written = count.end()
+                                    }
                                     break
                                 } catch (taken: FileNameTakenException) {
                                     if (attempt == MAX_FREE_NAME_ATTEMPTS) throw taken
@@ -223,7 +229,7 @@ class SingleMediaSaveService(
                                 mediaType = mediaType,
                                 byteSize = byteSize,
                                 savedAtEpochMillis = savedAt
-                            ).also(whenWritten)
+                            ).also(whenWritten).also { written?.let { digest -> records?.remember(normalizedUrl, chosenPath, digest) } }
                         }
                     })
                 } catch (e: CancellationException) {
@@ -338,11 +344,12 @@ class SingleMediaSaveService(
 
     /**
      * Streams [source] into the sink it is given and answers the size. An empty or short payload fails inside the write,
-     * so what was written is never published. Reads nothing before the sink is there.
+     * so what was written is never published. Reads nothing before the sink is there. Ends when nothing comes for
+     * [READ_IDLE_TIMEOUT_MILLIS] or the size limit is reached; a large video over a slow line takes the time it takes
+     * (it was cut off after 15 minutes, and began again from its first byte).
      */
     private fun payloadCopy(
         source: MediaSaveSource,
-        startedAtMillis: Long,
         declaredSize: Long,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): suspend (FileWriteSink) -> Long = { sink ->
@@ -373,17 +380,10 @@ class SingleMediaSaveService(
                 throw IllegalStateException("保存に失敗しました: 実際のファイルサイズが上限を超えました")
             }
 
-            if (hasEpochDurationExceeded(
-                    Clock.System.now().toEpochMilliseconds(),
-                    startedAtMillis,
-                    MAX_SAVE_DURATION_MILLIS
-                )
-            ) {
-                throw IllegalStateException("保存に失敗しました: 処理時間が上限を超えました")
-            }
-
             sink.write(buffer, 0, read)
             totalBytesRead = requiredSize
+            // The shared original store downloads outside this call: what it hands over is told here.
+            coroutineContext[SilenceLimit]?.heard()
             onProgress(totalBytesRead, declaredSize)
 
             loopCount += 1
@@ -491,7 +491,6 @@ class SingleMediaSaveService(
         // Futaba uploads are usually smaller, but archived/external videos can
         // be much larger. Stream to disk under a finite per-file bound.
         private const val MAX_FILE_SIZE_BYTES = 512L * 1024L * 1024L
-        private const val MAX_SAVE_DURATION_MILLIS = 15 * 60 * 1000L
         private const val STORAGE_LOCK_WAIT_TIMEOUT_MILLIS = 15_000L
         private const val READ_IDLE_TIMEOUT_MILLIS = 15_000L
         private const val WRITE_TIMEOUT_MILLIS = 15_000L

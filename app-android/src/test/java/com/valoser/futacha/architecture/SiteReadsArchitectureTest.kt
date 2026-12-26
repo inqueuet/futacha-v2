@@ -47,6 +47,9 @@ class SiteReadsArchitectureTest {
     }
 
     private companion object {
-        val WITH_A_REASON = mapOf("getThreadDelta" to "asks nothing without a copy at hand (AimogeDeltaTest)")
+        val WITH_A_REASON = mapOf(
+            "getThreadDelta" to "asks nothing without a copy at hand (AimogeDeltaTest)",
+            "getPostingCapabilities" to "a form a person opened asks what may be attached; no background run does",
+        )
     }
 }

@@ -67,7 +67,7 @@ class ClipboardUnreadInstrumentedTest {
     }
     private fun modern(replyBoard: String = boardUrl, canSubmit: Boolean = true) {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-            ThreadFormDialog(title = "返信", subtitle = null, attachmentPickerPreference = AttachmentPickerPreference.MEDIA,
+            ThreadFormDialog(title = "返信", draftKey = "test", subtitle = null, attachmentPickerPreference = AttachmentPickerPreference.MEDIA,
                 preferredFileManagerPackage = null, emailPresets = emptyList(), comment = "keep body", onCommentChange = {},
                 name = "", onNameChange = {}, email = "", onEmailChange = {}, subject = "", onSubjectChange = {},
                 password = "key", onPasswordChange = {}, selectedImage = chosen, onImageSelected = { chosen = it }, pendingInput = null, onPendingInputChange = {},

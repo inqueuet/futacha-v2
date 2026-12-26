@@ -82,7 +82,10 @@ class AimogeExtrasPairingTest {
     @Test
     fun theMarkOfAPictureHoldsNoneOfItsBytes() {
         val fields = com.valoser.futacha.shared.util.PictureOrigin::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }
-        kotlin.test.assertTrue(fields.isEmpty(), fields.toString())
+        // The one thing kept: a short text made of the bytes (their number and SHA-256), of a picture a draft brought back.
+        assertEquals(listOf("readBackAs" to String::class.java), fields.map { it.name to it.type }, fields.toString())
+        val large = com.valoser.futacha.shared.util.ImageData(ByteArray(3_000_000) { it.toByte() }, "a.jpg", isHandwriting = false)
+        assertTrue(com.valoser.futacha.shared.util.markOfPicture(large).length < 80)
     }
 
     /** Two threads' forms: each keeps its own pictures through the other's pick, and each gets its own back. */

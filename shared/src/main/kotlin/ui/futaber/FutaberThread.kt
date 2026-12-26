@@ -161,6 +161,8 @@ internal fun FutaberThreadScreen(
      * screen; null when there is none to fall back to.
      */
     loadOfflineCopy: (suspend () -> ThreadPage?)? = null,
+    /** Keeps a page read from the board as the device's copy of the thread. */
+    onKeepCopy: ((ThreadPage) -> Unit)? = null,
     /** True while something covers the thread (the writing screen, the settings): the auto-scroll, the volume keys and the read-aloud wait. */
     paused: Boolean = false,
     /** Something drawn over the thread by the host (the board drawer, the manage panel); the volume keys then do nothing. */
@@ -233,7 +235,7 @@ internal fun FutaberThreadScreen(
     val prefetched = remember(board.id, ref.threadId) { arrayOf(handoff?.content) }
     val newCount = remember(board.id, ref.threadId) { FutaberNewCountNotice(ref.seenCount.takeIf { handoff?.fromTab == true }) }
     val pageListeners by rememberUpdatedState(
-        FutaberPageListeners(onPageLoaded, onLivePageConfirmed, onConfirmedGone, loadOfflineCopy, offlineNotice)
+        FutaberPageListeners(onPageLoaded, onLivePageConfirmed, onConfirmedGone, loadOfflineCopy, offlineNotice, onKeepCopy)
     )
     val pages = remember(threadLoad, board, repository, archiveHttpClient) {
         FutaberThreadPages(threadLoad, board, ref, repository, archiveHttpClient, archiveSearchJson, autoSaver, newCount) { pageListeners }

@@ -81,7 +81,8 @@ internal fun parseFtutterDesign(preferences: Map<String, String>): FtutterDesign
             onMidoku = color("onMidoku"), headerText = color("headerText"),
             resuSuu = color("resuSuu") ?: defaults.resuSuu, onResuSuu = color("onResuSuu") ?: defaults.onResuSuu,
             pickUp = color("pickUp") ?: defaults.pickUp, onPickUp = color("onPickUp") ?: defaults.onPickUp,
-            kakikomi = color("kakikomi") ?: defaults.kakikomi, henshin = color("henshin") ?: defaults.henshin
+            kakikomi = color("kakikomi") ?: defaults.kakikomi, henshin = color("henshin") ?: defaults.henshin,
+            quote = color("quote") ?: defaults.quote, link = color("link") ?: defaults.link, deleted = color("deleted") ?: defaults.deleted
         )
     )
 }

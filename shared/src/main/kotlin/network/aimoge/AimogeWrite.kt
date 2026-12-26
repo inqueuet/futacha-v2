@@ -125,7 +125,7 @@ class AimogeAttachmentInput private constructor(val bytes: ByteArray, val fileNa
     override fun toString(): String = "AimogeAttachmentInput(${bytes.size} bytes, $source)"
 }
 
-/** The six types the app sends (J5), told from the first bytes; null for anything else (HEIC, MOV, unknown). */
+/** The seven types the app sends (J5), told from the first bytes; null for anything else (HEIC, unknown). */
 fun aimogeAttachmentMime(bytes: ByteArray): String? {
     fun at(i: Int) = if (i < bytes.size) bytes[i].toInt() and 0xFF else -1
     fun ascii(from: Int, text: String) = text.indices.all { at(from + it) == text[it].code }
@@ -136,7 +136,8 @@ fun aimogeAttachmentMime(bytes: ByteArray): String? {
         picture == ImageSignature.GIF -> "image/gif"
         picture == ImageSignature.WEBP -> "image/webp"
         at(0) == 0x1A && at(1) == 0x45 && at(2) == 0xDF && at(3) == 0xA3 -> "video/webm"
-        ascii(4, "ftyp") && !ascii(8, "qt  ") && !ascii(8, "heic") && !ascii(8, "heix") && !ascii(8, "mif1") -> "video/mp4"
+        ascii(4, "ftyp") && ascii(8, "qt  ") -> "video/quicktime"
+        ascii(4, "ftyp") && !ascii(8, "heic") && !ascii(8, "heix") && !ascii(8, "mif1") -> "video/mp4"
         else -> null
     }
 }

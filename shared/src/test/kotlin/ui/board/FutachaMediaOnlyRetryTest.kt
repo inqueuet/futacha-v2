@@ -43,7 +43,7 @@ class FutachaMediaOnlyRetryTest {
                 SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null), whenZipWritten = {})
             assertEquals(listOf("https://example.invalid/src/2.jpg"), first.failedUrls)
             assertTrue("成功3件 / 失敗1件" in first.message, first.message)
-            assertTrue("保存できなかったメディア:\n・2.jpg" in first.message, first.message)
+            assertTrue("保存できなかったメディア:\n・No.2（レス2） 2.jpg" in first.message, first.message)
 
             healed.set(true)
             requested.clear()
@@ -67,7 +67,7 @@ class FutachaMediaOnlyRetryTest {
             val first = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.ZIP, page, "b", "may", "test",
                 SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null), whenZipWritten = {})
             assertEquals(listOf("https://example.invalid/src/2.jpg"), first.failedUrls)
-            assertTrue("保存できなかったメディア:\n・2.jpg" in first.message, first.message)
+            assertTrue("保存できなかったメディア:\n・No.2（レス2） 2.jpg" in first.message, first.message)
             healed.set(true)
             val retry = runFutachaMediaOnlySave(FutachaMediaOnlySaveKind.ZIP, page, "b", "may", "test",
                 SaveLocation.Path("manual"), client.http, fs, MutableStateFlow<SaveProgress?>(null),
@@ -80,10 +80,22 @@ class FutachaMediaOnlyRetryTest {
 
     @Test
     fun theFailedListNamesAFewAndCountsTheRest() {
-        assertEquals("", compatFailedMediaListNote(emptyList()))
+        assertEquals("", compatFailedMediaListNote(emptyList(), emptyMap()))
         val urls = (1..12).map { "https://may.2chan.net/b/src/$it.jpg?x=1" }
-        val note = compatFailedMediaListNote(urls)
+        val note = compatFailedMediaListNote(urls, emptyMap())
         assertTrue(note.startsWith("\n保存できなかったメディア:\n・1.jpg\n・2.jpg"), note)
         assertTrue(note.endsWith("・10.jpg\nほか2件"), note)
+    }
+
+    /** The post each failed picture is of: its number to look for and its place, or the place alone where ids are no numbers. */
+    @Test
+    fun theFailedListSaysWhichPostEachPictureIsOf() {
+        fun post(position: Int, no: String, vararg pictures: String) = com.valoser.futacha.shared.classic.ClassicPostSnapshot(
+            position = position, postNo = no, timestamp = "", messageHtml = "", imageUrl = pictures.first(),
+            attachments = pictures.map { com.valoser.futacha.shared.model.PostAttachment(it) })
+        val labels = compatMediaPostLabels(listOf(post(0, "100", "https://x/op.jpg"), post(12, "123", "https://x/a.jpg", "https://x/b.jpg"),
+            post(13, "01a2a032-0ef8", "https://x/c.jpg"), post(14, "130", "https://x/a.jpg")))
+        assertEquals("\n保存できなかったメディア:\n・No.100（スレ本文） op.jpg\n・No.123（レス12） a.jpg\n・No.123（レス12） b.jpg\n・レス13 c.jpg\n・gone.jpg",
+            compatFailedMediaListNote(listOf("op", "a", "b", "c", "gone").map { "https://x/$it.jpg" }, labels))
     }
 }

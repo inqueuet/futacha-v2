@@ -217,6 +217,18 @@ internal class FtutterThreadActions(val scope: com.valoser.futacha.shared.ui.Las
 
     private val missingArchives = androidx.compose.runtime.mutableStateSetOf<String>()
 
+    // 過去ログのどこかが答えなかったスレッド。「無い」とは言わず、帯でそう伝える。次に聞く時に消す。
+    private val silentArchives = androidx.compose.runtime.mutableStateSetOf<String>()
+
+    fun archiveSilent(thread: String): Boolean = thread in silentArchives
+
+    fun markArchiveSilent(thread: String, silent: Boolean) {
+        if (!silent) silentArchives.remove(thread) else {
+            if (silentArchives.size >= 64) silentArchives.clear()
+            silentArchives.add(thread)
+        }
+    }
+
     /** 過去ログを探したが見つからなかったスレッド（帯でそのことを伝える）。 */
     fun archiveMissing(thread: String): Boolean = thread in missingArchives
 
@@ -318,6 +330,7 @@ internal fun FtutterThreadScreen(
     /** Show the first post instead of the saved place (the extension 「スレッドを先頭から開く」, on an opening from the catalog, history or a link). */
     startAtTop: Boolean = false,
     onPageSnapshot: (ThreadPage) -> Unit = {},
+    deviceCopy: FtutterDeviceCopy? = null,
     historyStateStore: com.valoser.futacha.shared.state.AppStateStore? = null,
     reportedPostNgRules: List<com.valoser.futacha.shared.classic.ClassicNgRule> = emptyList(),
     openingTracker: com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryTracker? = null,
@@ -566,6 +579,7 @@ internal fun FtutterThreadScreen(
         onNotice = onNotice,
         onPageLoaded = onPageLoaded,
         onPageSnapshot = onPageSnapshot,
+        deviceCopy = deviceCopy,
         ref = ref,
         refreshOnOpen = refreshOnOpen,
         refreshSignal = refreshSignal,
@@ -857,18 +871,20 @@ internal fun FtutterThreadScreen(
     }
     val subtitle = ftutterThreadSubtitle(board.name, posts.size)
     val endBand = ftutterEndBand(page?.expiresAtLabel, fallen, archived,
-        archiveMissing = remoteActions.archiveMissing(actionKey) && !remoteActions.isBusy("$actionKey:archive"))
+        archiveMissing = remoteActions.archiveMissing(actionKey) && !remoteActions.isBusy("$actionKey:archive"),
+        archiveSilent = remoteActions.archiveSilent(actionKey))
     val canFetchArchive = fallen && !archived && httpClient != null
     // 過去ログは画面より長く取り続け、取れたものはスレッドごとに残す（再監査M3）。開いている画面（戻ってきた画面を含む）が拾う。
     fun fetchArchive() {
         val client = httpClient ?: return
         remoteActions.run("$actionKey:archive") {
+            remoteActions.markArchiveSilent(actionKey, silent = false)
             when (val got = futaberArchivedThread(client, repository, ref.threadId, board.url, ftutterArchiveJson)) {
                 is com.valoser.futacha.shared.ui.futaber.ArchivedThreadAnswer.Found -> remoteActions.putArchived(actionKey,
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { got.copy.with { it.ftutterRelinked(checkCancelled = { ensureActive() }) } })
                 com.valoser.futacha.shared.ui.futaber.ArchivedThreadAnswer.None -> remoteActions.markArchiveMissing(actionKey)
                 // 答えなかった所がある：無いとは言わず、次に落ちたと分かった時（更新）にもう一度聞く。
-                com.valoser.futacha.shared.ui.futaber.ArchivedThreadAnswer.Unreached -> Unit
+                com.valoser.futacha.shared.ui.futaber.ArchivedThreadAnswer.Unreached -> remoteActions.markArchiveSilent(actionKey, silent = true)
             }
         }
     }

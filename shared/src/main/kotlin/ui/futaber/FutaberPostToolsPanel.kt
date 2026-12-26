@@ -160,6 +160,8 @@ internal fun futaberDrawingPalette(colors: FutaberColors): ToshiakiPalette =
 internal fun FutaberPostToolsHost(
     /** Which writing this is (its thread or new thread): two of one board are two forms. */
     formKey: Any?,
+    /** The draft being written, the same in every process: what its あいもげ pictures are kept under. */
+    draftKey: String,
     state: FutaberPostToolsState,
     tools: FutaberPostTools,
     handwritingOnly: Boolean,
@@ -235,11 +237,16 @@ internal fun FutaberPostToolsHost(
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
     val latestAttachment by rememberUpdatedState(currentAttachment)
-    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(currentAttachment, boardUrl, formKey) { state.message = it }
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(
+        currentAttachment, boardUrl, formKey,
+        kept = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasKeptIn(tools.fileSystem, boardUrl, "futaber:$draftKey")
+    ) { state.message = it }
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = com.valoser.futacha.shared.ui.toshiaki.toshiakiMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         work = work,
+        restGoWithTheFirst = isAimogeBoard,
+        firstIsTheAttachment = { latestAttachment == null && !handwritingOnly },
         onSelectionError = { state.message = it },
         // Runs as the pick's change, asked for as the picker opened: what the writing had then decides where they go.
         onImagesSelected = { picked, notice, request ->
@@ -254,7 +261,7 @@ internal fun FutaberPostToolsHost(
                 val told = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
                     picked, latestAttachment, !handwritingOnly, isAimogeBoard, boardUrl,
                     setAttachment = { image -> takePicture(image, request) },
-                    upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", deleteKey, tools.appVersion).getOrThrow() } },
+                    upload = client?.takeUnless { request.fromEndedProcess }?.let { c -> { image -> uploadCompatUps(c, image, "", deleteKey, tools.appVersion).getOrThrow() } },
                     appendName = { name -> work.commitNow(request) { latestOnCommentChange(appendCompatPostText(latestComment, name)) } },
                     isLatest = { work.isLatest(request) },
                     owner = aimogeExtrasOwner,

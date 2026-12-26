@@ -105,8 +105,8 @@ class HandwritingModesInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
-                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
+                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null, draftKey = "test")
             }
         } } }
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("手書き").fetchSemanticsNodes().isNotEmpty() }
@@ -169,7 +169,7 @@ class HandwritingModesInstrumentedTest {
             val state = rememberFutaberPostToolsState()
             // L-B8: the camera's black menu, opened over a point as the camera button opens it.
             TextButton(onClick = { state.cameraMenu = FutaberAnchor(200f, 600f, 640f) }) { Text("添付を開く") }
-            FutaberPostToolsHost("form", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing)
+            FutaberPostToolsHost("form", "test", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, ::keepDrawing)
         } }
         rule.onNodeWithText("添付を開く").performClick()
         rule.onNodeWithTag("futaber-callout-tool-drawing").performScrollTo().performClick()
@@ -271,8 +271,8 @@ class HandwritingModesInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), null, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
-                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
+                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null, draftKey = "test")
             }
         } } }
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("手書き").fetchSemanticsNodes().isNotEmpty() }
@@ -299,7 +299,7 @@ class HandwritingModesInstrumentedTest {
             val state = rememberFutaberPostToolsState()
             // L-B8: the camera's black menu, opened over a point as the camera button opens it.
             TextButton(onClick = { state.cameraMenu = FutaberAnchor(200f, 600f, 640f) }) { Text("添付を開く") }
-            FutaberPostToolsHost("form", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing)
+            FutaberPostToolsHost("form", "test", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, ::keepDrawing)
         } }
         rule.onNodeWithText("添付を開く").performClick()
         rule.onNodeWithTag("futaber-callout-tool-drawing").performScrollTo().performClick()
@@ -357,8 +357,8 @@ class HandwritingModesInstrumentedTest {
         rule.setContent { MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
             ProvideFutachaSharedFeatures(store, null, FakeBoardRepository(), fileSystem, null, "test") {
                 FutachaPostToolbar(LocalFutachaSharedFeatures.current!!, "https://may.2chan.net/b/", "本文", {}, "TEST",
-                    com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
-                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null)
+                    com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, ::keepDrawing, {}, {}, {}, {}, {}, {}, true,
+                    attachmentPickerPreference = AttachmentPickerPreference.ALWAYS_ASK, preferredFileManagerPackage = null, draftKey = "test")
             }
         } } }
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("手書き").fetchSemanticsNodes().isNotEmpty() }
@@ -392,9 +392,9 @@ class HandwritingModesInstrumentedTest {
             val state = rememberFutaberPostToolsState()
             // L-B8: the camera's black menu, opened over a point as the camera button opens it.
             TextButton(onClick = { state.cameraMenu = FutaberAnchor(200f, 600f, 640f) }) { Text("添付を開く") }
-            FutaberPostToolsHost("form", state, FutaberPostTools(fileSystem = fileSystem,
+            FutaberPostToolsHost("form", "test", state, FutaberPostTools(fileSystem = fileSystem,
                 drawingCopyLocation = com.valoser.futacha.shared.model.SaveLocation.Path(copyFolder.absolutePath)),
-                true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, ::keepDrawing)
+                true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, ::keepDrawing)
         } }
         rule.onNodeWithText("添付を開く").performClick()
         rule.onNodeWithTag("futaber-callout-tool-drawing").performScrollTo().performClick()

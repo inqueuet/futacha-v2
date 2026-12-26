@@ -330,14 +330,18 @@ internal fun toshiakiPostAttachmentDecisionMessage(
         "ファイルサイズ超過です\n${toshiakiPostAttachmentLimitLabel(maxBytes)}まで"
 }
 
-private fun toshiakiPostAttachmentLimitLabel(maxBytes: Int): String = when (maxBytes) {
+internal fun toshiakiPostAttachmentLimitLabel(maxBytes: Int): String = when (maxBytes) {
     8_192_000 -> "8MB"
     3_072_000 -> "3MB"
-    else -> "${(maxBytes.coerceAtLeast(1) + 1_023_999) / 1_024_000}MB"
+    // あいもげ's limit counts in 1024s (20 MiB was told as 21MB).
+    else -> if (maxBytes > 0 && maxBytes % 1_048_576 == 0) "${maxBytes / 1_048_576}MB" else "${(maxBytes.coerceAtLeast(1) + 1_023_999) / 1_024_000}MB"
 }
 
 private val TOSHIAKI_POST_IMAGE_EXTENSIONS = FUTABA_IMAGE_EXTENSIONS - "jpe"
 private val TOSHIAKI_POST_VIDEO_EXTENSIONS = FUTABA_VIDEO_EXTENSIONS
+
+/** A video only a board that lists it takes (あいもげ); Futaba's boards refuse it by their own lists. */
+private const val AIMOGE_ONLY_VIDEO_EXTENSION = "mov"
 
 internal fun toshiakiPostAttachmentExtension(fileName: String): String =
     fileName.substringAfterLast('.', missingDelimiterValue = "").lowercase()
@@ -361,7 +365,7 @@ internal fun toshiakiPostAttachmentKind(fileName: String): ToshiakiPostAttachmen
     val extension = toshiakiPostAttachmentExtension(fileName)
     return when (extension) {
         in TOSHIAKI_POST_IMAGE_EXTENSIONS -> ToshiakiPostAttachmentKind.IMAGE
-        in TOSHIAKI_POST_VIDEO_EXTENSIONS -> ToshiakiPostAttachmentKind.VIDEO
+        in TOSHIAKI_POST_VIDEO_EXTENSIONS, AIMOGE_ONLY_VIDEO_EXTENSION -> ToshiakiPostAttachmentKind.VIDEO
         else -> ToshiakiPostAttachmentKind.UNSUPPORTED
     }
 }

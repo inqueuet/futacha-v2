@@ -92,10 +92,12 @@ class ImageZipSaveService(
             require(urls.none { com.valoser.futacha.shared.media.localMediaSavePath(it) == destination }) {
                 "元のファイルとZIP保存先が同じです"
             }
-            // R-1d: one save of this ZIP at a time; its downloaded media are kept until the archive is written.
-            val resumeKey = fileName.removeSuffix(".zip")
+            // One ZIP save of this thread at a time. Its pictures are kept by thread and address, not by the ZIP's name
+            // or list: every ZIP of the thread carries on from what the ones before it have.
+            val stem = fileName.removeSuffix(".zip")
+            val resumeKey = safeSegment(boardId) + "_" + safeSegment(threadId)
             ZipResumeLocks.withLock(resumeKey) {
-            val resume = ZipResumeSession.open(fileSystem, resumeKey, zipResumeListHash(urls, useResponseMediaType))
+            val resume = ZipResumeSession.open(fileSystem, resumeKey)
             var savedItems = 0
             var failedItems = 0
             val failedUrls = mutableListOf<String>()
@@ -103,6 +105,10 @@ class ImageZipSaveService(
             val location = baseSaveLocation ?: SaveLocation.Path(baseDirectory).also {
                 fileSystem.createDirectory(baseDirectory).getOrThrow()
             }
+            val place = zipPlaceKey(location)
+            takeFromEarlierZips(resume, urls, useResponseMediaType, location, place, onProgress)
+            // Where each picture went in this ZIP, from its last writing.
+            val put = mutableListOf<ZipArchivedItem>()
             // The file name is fixed per thread. A save made after media are gone from the server (or from a page cut
             // short) took the place of an archive that still held them: only one that holds everything may replace it
             // ([writeZipKeepingEarlier]). Written again under another name, the media just downloaded are used again.
@@ -110,6 +116,7 @@ class ImageZipSaveService(
                 savedItems = 0
                 failedItems = 0
                 failedUrls.clear()
+                put.clear()
                 val usedNames = mutableSetOf<String>()
                 val completed = java.util.concurrent.atomic.AtomicInteger(0)
                 // R-1a: up to MEDIA_BATCH_CONCURRENCY downloads run ahead into their own staging files while the
@@ -142,6 +149,7 @@ class ImageZipSaveService(
                                         // Once a validated entry starts, any local/sink failure aborts
                                         // the replacement archive; a truncated local entry is never published.
                                         val entryName = uniqueName(staged.storedName, usedNames)
+                                        var entryCrc = 0L
                                         val written = fileSystem.readByteStream(staged.stagingPath) { source ->
                                             zip.writeEntry(entryName, MAX_ZIP_ENTRY_BYTES, verify = { size, crc32 ->
                                                 check(size == staged.byteCount) { "ファイルを最後まで読み込めませんでした" }
@@ -149,6 +157,7 @@ class ImageZipSaveService(
                                                 // crash with unsynced data the length can be right and the bytes not.
                                                 val expected = staged.resumed?.crc32
                                                 if (expected != null && expected != crc32) throw ZipKeptMediaChangedException()
+                                                entryCrc = crc32
                                             }) {
                                                 source.read(it, 0, it.size)
                                             }
@@ -164,6 +173,8 @@ class ImageZipSaveService(
                                         }
                                         val _ = written.getOrThrow()
                                         savedItems += 1
+                                        put += ZipArchivedItem(urls[index], staged.storedName, useResponseMediaType, place, "",
+                                            entryName, staged.byteCount, entryCrc)
                                     }
                                 }
                             } finally {
@@ -190,7 +201,7 @@ class ImageZipSaveService(
             }
             // A re-save must not destroy the previous archive when this one fails or is cancelled midway.
             val savedPath = try {
-                val written = fileSystem.writeZipKeepingEarlier(location, resumeKey, writtenAnew = emptySet(), fill)
+                val written = fileSystem.writeZipKeepingEarlier(location, stem, writtenAnew = emptySet(), fill)
                 byteSize = written.byteSize
                 written.path
             } catch (failure: Throwable) {
@@ -201,13 +212,51 @@ class ImageZipSaveService(
             // The commit: told before the first point a cancel can end the call at.
             val saved = ImageZipSaveResult(savedPath, savedItems, failedItems, byteSize, failedUrls)
             whenWritten(saved)
-            withContext(kotlinx.coroutines.NonCancellable) { resume.clear() }
+            withContext(kotlinx.coroutines.NonCancellable) { resume.archived(put.map { it.copy(archive = savedPath) }) }
             Result.success(saved)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
             Result.failure(failure)
+        }
+    }
+
+    /**
+     * Reads the pictures of [urls] that finished ZIPs of this thread hold back into the kept files, so they are not
+     * downloaded again. Only what is still there and holds exactly what was recorded is taken; a ZIP that is gone, was
+     * changed or cannot be read leaves its pictures to the download. While storage is low nothing is read back.
+     */
+    private suspend fun takeFromEarlierZips(
+        resume: ZipResumeSession, urls: List<String>, typed: Boolean, location: SaveLocation, place: String,
+        onProgress: (Int, Int, String, Long, Long) -> Unit
+    ) {
+        for ((archive, inIt) in resume.inEarlierZips(urls, typed, place)) {
+            val wanted = inIt.associateBy { it.entryName }
+            var taken = 0
+            // Not read to the end: what was taken by then stays, the rest is downloaded.
+            fileSystem.readByteStream(location, archive) { source ->
+                forEachStoredZipEntry(source) { name, content ->
+                    coroutineContext.ensureActive()
+                    val item = wanted[name] ?: return@forEachStoredZipEntry true
+                    val path = resume.keptPath(taken) ?: return@forEachStoredZipEntry false
+                    onProgress(0, urls.size, item.storedName, 0L, item.byteCount)
+                    try {
+                        fileSystem.writeByteStream(path) { kept -> content.copyTo(kept) }.getOrThrow()
+                        if (content.size == item.byteCount && content.crc32 == item.crc32) {
+                            resume.record(ZipResumeItem(item.url, item.storedName, item.byteCount, path, item.crc32, typed))
+                        } else fileSystem.delete(path).getOrThrow()
+                    } catch (failure: Throwable) {
+                        cleanUpAfter(failure) { val _ = fileSystem.delete(path) }
+                        throw failure
+                    }
+                    taken += 1
+                    taken < wanted.size
+                }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                com.valoser.futacha.shared.util.Logger.w("ImageZipSave", "An earlier ZIP was not read to its end: ${it::class.simpleName}")
+            }
         }
     }
 
@@ -244,8 +293,8 @@ class ImageZipSaveService(
     ): StagedZipItem {
         coroutineContext.ensureActive()
         val requestedName = safeMediaName(url, index)
-        resume.finished(url)?.let { done ->
-            // Downloaded by an earlier save that was cut off.
+        resume.finished(url, useResponseMediaType)?.let { done ->
+            // Downloaded by an earlier save, or read back from its ZIP.
             onProgress(completed.incrementAndGet(), total, requestedName, done.byteCount, done.byteCount)
             return StagedZipItem.Ready(done.file, done.storedName, done.byteCount, kept = true, resumed = done)
         }
@@ -288,7 +337,7 @@ class ImageZipSaveService(
             // A manifest that cannot be written (private storage full) must not throw away a download that succeeded
             // (Phase 11 audit): the file is used for this archive and only not kept for a later one.
             val kept = keptPath != null && try {
-                resume.record(ZipResumeItem(url, storedName, currentBytes, keptPath, checksum.value))
+                resume.record(ZipResumeItem(url, storedName, currentBytes, keptPath, checksum.value, useResponseMediaType))
                 true
             } catch (cancelled: CancellationException) {
                 throw cancelled

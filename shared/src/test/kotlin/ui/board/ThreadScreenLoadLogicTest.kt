@@ -188,7 +188,6 @@ class ThreadScreenLoadLogicTest {
                     effectiveBoardUrl = "https://may.2chan.net/b",
                     threadUrlOverride = null,
                     allowOfflineFallback = true,
-                    archiveFallbackTimeoutMillis = 100L,
                     offlineFallbackTimeoutMillis = 100L
                 ),
                 callbacks = ThreadLoadRunnerCallbacks(
@@ -218,7 +217,6 @@ class ThreadScreenLoadLogicTest {
                     effectiveBoardUrl = "https://may.2chan.net/b",
                     threadUrlOverride = "https://may.2chan.net/b/res/123.htm",
                     allowOfflineFallback = true,
-                    archiveFallbackTimeoutMillis = 100L,
                     offlineFallbackTimeoutMillis = 100L
                 ),
                 callbacks = ThreadLoadRunnerCallbacks(
@@ -251,7 +249,6 @@ class ThreadScreenLoadLogicTest {
                 effectiveBoardUrl = "https://may.2chan.net/b",
                 threadUrlOverride = "https://may.2chan.net/b/res/123.htm",
                 allowOfflineFallback = true,
-                archiveFallbackTimeoutMillis = 100L,
                 offlineFallbackTimeoutMillis = 100L,
                 preferOfflineFallbackAfterLocalStale = true
             ),
@@ -283,7 +280,7 @@ class ThreadScreenLoadLogicTest {
                 config = buildThreadLoadRunnerConfig(
                     threadId = "123", effectiveBoardUrl = "https://may.2chan.net/b/",
                     threadUrlOverride = null, allowOfflineFallback = true,
-                    archiveFallbackTimeoutMillis = 100, offlineFallbackTimeoutMillis = 100,
+                    offlineFallbackTimeoutMillis = 100,
                     preferOfflineFallbackAfterLocalStale = true
                 ),
                 callbacks = ThreadLoadRunnerCallbacks(
@@ -315,7 +312,6 @@ class ThreadScreenLoadLogicTest {
                 effectiveBoardUrl = "https://may.2chan.net/b",
                 threadUrlOverride = "https://may.2chan.net/b/res/123.htm",
                 allowOfflineFallback = true,
-                archiveFallbackTimeoutMillis = 100L,
                 offlineFallbackTimeoutMillis = 100L,
                 localStaleLoadTimeoutMillis = 100L
             ),
@@ -351,7 +347,6 @@ class ThreadScreenLoadLogicTest {
                 effectiveBoardUrl = "https://may.2chan.net/b",
                 threadUrlOverride = null,
                 allowOfflineFallback = false,
-                archiveFallbackTimeoutMillis = 100L,
                 offlineFallbackTimeoutMillis = 100L,
                 localStaleLoadTimeoutMillis = 100L
             ),
@@ -376,7 +371,6 @@ class ThreadScreenLoadLogicTest {
                 effectiveBoardUrl = "https://may.2chan.net/b",
                 threadUrlOverride = null,
                 allowOfflineFallback = true,
-                archiveFallbackTimeoutMillis = 100L,
                 offlineFallbackTimeoutMillis = 100L,
                 localStaleLoadTimeoutMillis = 1L
             ),

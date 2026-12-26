@@ -130,8 +130,32 @@ class SanitizedAttachment private constructor(val image: ImageData, val policy: 
 private val pictureOrigins = java.util.WeakHashMap<ImageData, PictureOrigin>()
 
 /** Names one picked picture and every copy made of it; it holds nothing of the picture. Compared by identity. */
-internal class PictureOrigin
+internal class PictureOrigin {
+    /** [markOfPicture] of the kept file this picture was read back from, when a draft brought it back ([rememberReadBack]). */
+    @Volatile var readBackAs: String? = null
+}
 
 /** The one mark of [image] and of what it was made from by [SanitizedAttachment]'s factories, through any number of copies. */
 internal fun originOfPicture(image: ImageData): PictureOrigin =
     synchronized(pictureOrigins) { pictureOrigins.getOrPut(image) { PictureOrigin() } }
+
+/**
+ * A picture the app kept in a private file, back as an attachment: through the location check again. The kept bytes are
+ * the checked ones, so it changes nothing, and the type's promise holds for what is brought back.
+ */
+internal suspend fun attachmentFromKeptFile(kept: ImageData): Result<SanitizedAttachment> =
+    if (kept.fileName.isVideoAttachmentName()) SanitizedAttachment.video(kept) else SanitizedAttachment.locationOnly(kept)
+
+/** Names a picture by its bytes (their number and SHA-256), the same in every process. Reads them all: not on the main thread. */
+@OffMainOnly
+internal fun markOfPicture(image: ImageData): String =
+    "${image.bytes.size}-" + java.security.MessageDigest.getInstance("SHA-256").digest(image.bytes).joinToString("") { "%02x".format(it) }
+
+/**
+ * [image] was read back from a kept file: a form that draws it again (ふたばー風's 「JPG圧縮」) still shows the picture that was
+ * kept, and the pictures kept beside it come back with it.
+ */
+internal suspend fun rememberReadBack(image: ImageData) {
+    val mark = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { markOfPicture(image) }
+    originOfPicture(image).readBackAs = mark
+}

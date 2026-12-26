@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.network.BoardPostingCapabilities
 import com.valoser.futacha.shared.util.readResponseBody
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import com.valoser.futacha.shared.network.http.HttpMethodName
@@ -31,6 +32,31 @@ data class AimogeThreadLimits(
     val durationHours: Double,
     val minimumMinutes: Int,
     val allowR18ThreadCreation: Boolean
+)
+
+/** The types the app sends that a post form knows by a file's extension; HEIC is turned into JPEG by the forms. */
+private val AIMOGE_EXTENSIONS_OF_MIME = mapOf(
+    "image/jpeg" to setOf("jpg", "jpeg"),
+    "image/png" to setOf("png"),
+    "image/gif" to setOf("gif"),
+    "image/webp" to setOf("webp"),
+    "video/mp4" to setOf("mp4"),
+    "video/webm" to setOf("webm"),
+    "video/quicktime" to setOf("mov")
+)
+
+/** What あいもげ takes while its policy cannot be read (20 MiB and these types on 2026-12-25; the server checks every post). */
+internal val AIMOGE_KNOWN_POSTING_CAPABILITIES = BoardPostingCapabilities(
+    maxFileSizeBytes = 20L * 1024 * 1024,
+    supportedExtensions = AIMOGE_EXTENSIONS_OF_MIME.values.flatten().toSet()
+)
+
+/** [policy] as the post forms read it. A policy naming no type the app knows gives the known ones: the server decides. */
+internal fun aimogePostingCapabilities(policy: AimogeClientPolicy): BoardPostingCapabilities = AIMOGE_KNOWN_POSTING_CAPABILITIES.copy(
+    // Never more than a picker reads (POST_ATTACHMENT_MAX_BYTES).
+    maxFileSizeBytes = policy.maxFileSizeBytes.coerceAtMost(com.valoser.futacha.shared.util.POST_ATTACHMENT_MAX_BYTES),
+    supportedExtensions = policy.allowedMimeTypes.flatMap { AIMOGE_EXTENSIONS_OF_MIME[it].orEmpty() }.toSet()
+        .ifEmpty { AIMOGE_KNOWN_POSTING_CAPABILITIES.supportedExtensions }
 )
 
 private val policyJson = Json { ignoreUnknownKeys = true; isLenient = true }

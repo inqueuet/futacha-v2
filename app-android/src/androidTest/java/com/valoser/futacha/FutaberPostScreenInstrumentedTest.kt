@@ -92,7 +92,7 @@ class FutaberPostScreenInstrumentedTest {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalActivityResultRegistryOwner provides owner) {
                 FutaberTheme(FutaberThemeMode.Light) {
                     val scope = rememberCoroutineScope()
-                    attachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post")) }
+                    attachment = remember { FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("futaber:post") { "futaber:post" }) }
                     FutaberPostScreen(
                         target = this.target.value, boardAddress = "may.2chan.net/b", subject = subject.value, comment = comment.value,
                         onSubjectChange = { subject.value = it }, onCommentChange = { comment.value = it },

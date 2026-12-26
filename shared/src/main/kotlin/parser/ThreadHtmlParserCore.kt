@@ -14,11 +14,8 @@ import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.text.concatToString
 import kotlin.time.ExperimentalTime
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 /**
  * Minimal-yet-robust parser that understands Futaba thread markup.
@@ -33,7 +30,7 @@ import kotlin.time.TimeSource
  * 1. ReDoS攻撃防止
  *    - すべての正規表現に長さ制限を追加（[^>]{0,200}など）
  *    - MAX_HTML_SIZE = 20MB制限
- *    - MAX_PARSE_TIME_MS = 15秒タイムアウト
+ *    - 時間では打ち切らない（遅い端末だけレスや引用が欠けた）。大きさと数の上限、キャンセルで終わる
  *
  * 2. メモリ最適化
  *    - 正規表現のプリコンパイル（ループ外で定義）
@@ -60,12 +57,8 @@ internal object ThreadHtmlParserCore {
     private const val DEFAULT_BASE_URL = "https://www.example.com"
     private const val MAX_HTML_SIZE = 20 * 1024 * 1024
     private const val MAX_CHUNK_SIZE = 200_000 // Process HTML in chunks to prevent ReDoS
-    private const val MAX_PARSE_TIME_MS = 15_000L
-    private const val MAX_REFERENCE_BUILD_TIME_MS = 5_000L
-    // Reply scanning must stop before the hard MAX_PARSE_TIME_MS limit, measured from the
-    // same start, so an oversized thread returns truncated posts instead of failing.
-    // The remainder covers the reference rebuild budget plus a scheduling margin.
-    private const val MAX_REPLY_PARSE_TIME_MS = MAX_PARSE_TIME_MS - MAX_REFERENCE_BUILD_TIME_MS - 1_000L
+    // Lines read and posts matched for the quote links; 1000 replies take some tens of thousands.
+    private const val MAX_REFERENCE_WORK = 20_000_000L
     private const val MAX_SINGLE_BLOCK_SIZE = 300_000 // FIX: 500KB→300KBに削減してより早く異常を検出
     private const val MAX_PARTIAL_MATCH_SCAN_LINES = 300
     private val TRUSTED_CANONICAL_HOST_SUFFIXES = setOf("2chan.net", "inqueuet.com")
@@ -226,26 +219,20 @@ internal object ThreadHtmlParserCore {
 
     // FIX: サスペンド関数に変更し、必ずバックグラウンドで実行
     suspend fun parseThread(html: String, baseUrl: String? = null): ThreadPage =
-        parseThread(html, baseUrl, MAX_REFERENCE_BUILD_TIME_MS)
+        parseThread(html, baseUrl, MAX_REFERENCE_WORK)
 
-    /** [referenceBuildTimeMs] is the time budget for the quote links; a test passes a negative one to run out of it. */
-    internal suspend fun parseThread(html: String, baseUrl: String?, referenceBuildTimeMs: Long): ThreadPage =
+    /** [maxReferenceWork] is the limit of the work on the quote links; a test passes a small one to run out of it. */
+    internal suspend fun parseThread(html: String, baseUrl: String?, maxReferenceWork: Long): ThreadPage =
         kotlinx.coroutines.withContext(AppDispatchers.parsing) {
-        if (html.length > MAX_HTML_SIZE) {
-            throw IllegalArgumentException("HTML size exceeds maximum allowed size of $MAX_HTML_SIZE bytes")
+            require(html.length <= MAX_HTML_SIZE) { "HTML size exceeds maximum allowed size of $MAX_HTML_SIZE bytes" }
+            val context = kotlinx.coroutines.currentCoroutineContext()
+            parseThreadHere(html, baseUrl, ThreadReferenceWork(maxReferenceWork) { context.ensureActive() })
         }
 
-        val parseStartedAt = TimeSource.Monotonic.markNow()
-        withTimeoutOrNull(MAX_PARSE_TIME_MS) {
-            parseThreadWithinBudget(html, baseUrl, parseStartedAt, referenceBuildTimeMs)
-        } ?: throw ParserException("Thread parse timed out after ${MAX_PARSE_TIME_MS}ms")
-    }
-
-    private suspend fun parseThreadWithinBudget(
+    private suspend fun parseThreadHere(
         html: String,
         fallbackBaseUrl: String?,
-        parseStartedAt: TimeMark,
-        referenceBuildTimeMs: Long = MAX_REFERENCE_BUILD_TIME_MS
+        referenceWork: ThreadReferenceWork
     ): ThreadPage {
         return try {
             val normalized = normalizeLineBreaksIfNeeded(html)
@@ -292,11 +279,9 @@ internal object ThreadHtmlParserCore {
                 val replyResult = parseThreadReplyBlocks(
                     repliesHtml = normalized,
                     initialSearchStart = firstReplyIndex,
-                    parseStartedAt = parseStartedAt,
                     config = ThreadReplyParsingConfig(
                         tag = TAG,
                         maxChunkSize = MAX_CHUNK_SIZE,
-                        maxParseTimeMs = MAX_REPLY_PARSE_TIME_MS,
                         maxSingleBlockSize = MAX_SINGLE_BLOCK_SIZE,
                         maxIterations = 2000,
                         maxPosts = 3000,
@@ -313,11 +298,11 @@ internal object ThreadHtmlParserCore {
             }
 
             // FIX: Build references and counts in a single pass to reduce CPU usage
-            val referenceData = buildReferencesAndCounts(posts, referenceBuildTimeMs)
-            if (referenceData.timedOut) {
+            val referenceData = buildReferencesAndCounts(posts, referenceWork)
+            if (!referenceData.complete) {
                 // Every post was read; only some quote links are missing, which is not a page cut short (L103: a
                 // complete thread was fetched again for supplements and labelled as partial). Nothing is shown for it.
-                Logger.w(TAG, "Reference rebuild exceeded time budget (${referenceBuildTimeMs}ms); posts are complete")
+                Logger.w(TAG, "Reference rebuild went over its work limit; posts are complete")
             }
             val postsWithReferences = posts.map { post ->
                 post.copy(
@@ -348,7 +333,7 @@ internal object ThreadHtmlParserCore {
                 posts = postsWithReferences,
                 isTruncated = isTruncated,
                 truncationReason = truncationReason,
-                quoteReferencesComplete = !referenceData.timedOut
+                quoteReferencesComplete = referenceData.complete
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             // FIX: キャンセル例外は再スロー
@@ -391,35 +376,14 @@ internal object ThreadHtmlParserCore {
         return mediaFileExtension(url) in videoExtensions
     }
 
-    // ReDoS対策の本線は各Regexの長さ制限と入力サイズ上限。
-    // Regex.find自体はCPUバウンドで、coroutine timeoutでは実行中のマッチングを中断できない。
-    private suspend fun extractBetween(
-        text: String,
-        startRegex: Regex,
-        endRegex: Regex,
-        timeoutMillis: Long = 500L
-    ): String? {
-        return try {
-            // 呼び出し元のキャンセルを拾うための外枠。正規表現の安全性は bounded pattern で担保する。
-            kotlinx.coroutines.withTimeoutOrNull(timeoutMillis) {
-                val start = startRegex.find(text) ?: return@withTimeoutOrNull null
-                val end = endRegex.find(text, start.range.last) ?: return@withTimeoutOrNull null
-                // FIX: 整数オーバーフロー防止 - Int.MAX_VALUE - 1も弾く
-                if (start.range.last >= Int.MAX_VALUE - 1) {
-                    Logger.w(TAG, "Range overflow in extractBetween")
-                    return@withTimeoutOrNull null
-                }
-                val contentStart = start.range.last + 1
-                if (contentStart > text.length) return@withTimeoutOrNull null
-                if (end.range.first < contentStart || end.range.first > text.length) return@withTimeoutOrNull null
-                text.substring(contentStart, end.range.first)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Logger.w("ThreadHtmlParserCore", "extractBetween failed: ${e.message}")
-            null
-        }
+    // The patterns are bounded in length and so is the page. No time limit: past 100 ms it gave the post without its text,
+    // which a busy phone reached.
+    private fun extractBetween(text: String, startRegex: Regex, endRegex: Regex): String? {
+        val start = startRegex.find(text) ?: return null
+        val end = endRegex.find(text, start.range.last) ?: return null
+        val contentStart = start.range.last + 1
+        if (contentStart > text.length || end.range.first < contentStart) return null
+        return text.substring(contentStart, end.range.first)
     }
 
     private fun extractOpBlock(html: String, firstReplyIndex: Int): String? {
@@ -455,7 +419,7 @@ internal object ThreadHtmlParserCore {
         val timestampRaw = sanitizeInlineText(block, "cnw")
         val posterId = timestampRaw?.let { posterIdRegex.find(it)?.value }
         val timestamp = timestampRaw.orEmpty()
-        val messageHtml = extractBetween(block, blockquoteRegex, blockquoteEndRegex, timeoutMillis = 100L)
+        val messageHtml = extractBetween(block, blockquoteRegex, blockquoteEndRegex)
             ?.let(::cleanMessageHtml)
             ?.let(::normalizeFutabaArchiveApuViewLabelHtml)
             .orEmpty()
@@ -607,7 +571,7 @@ internal object ThreadHtmlParserCore {
         if (posts.isEmpty()) return posts
         val referenceData = buildThreadReferenceData(
             posts = posts,
-            config = buildThreadReferenceConfig(),
+            config = buildThreadReferenceConfig(ThreadReferenceWork(MAX_REFERENCE_WORK)),
             decodeHtmlEntities = ::decodeHtmlEntities,
             stripTags = ::stripTags
         )
@@ -620,10 +584,10 @@ internal object ThreadHtmlParserCore {
         }
     }
 
-    private fun buildReferencesAndCounts(posts: List<Post>, referenceBuildTimeMs: Long): ThreadReferenceData {
+    private fun buildReferencesAndCounts(posts: List<Post>, referenceWork: ThreadReferenceWork): ThreadReferenceData {
         return buildThreadReferenceData(
             posts = posts,
-            config = buildThreadReferenceConfig(referenceBuildTimeMs),
+            config = buildThreadReferenceConfig(referenceWork),
             decodeHtmlEntities = ::decodeHtmlEntities,
             stripTags = ::stripTags
         )
@@ -692,11 +656,11 @@ internal object ThreadHtmlParserCore {
     }
 
     private fun buildThreadReferenceConfig(
-        referenceBuildTimeMs: Long = MAX_REFERENCE_BUILD_TIME_MS
+        referenceWork: ThreadReferenceWork
     ): ThreadReferenceBuildConfig {
         return ThreadReferenceBuildConfig(
             tag = TAG,
-            maxReferenceBuildTimeMs = referenceBuildTimeMs,
+            work = referenceWork,
             maxPartialMatchScanLines = MAX_PARTIAL_MATCH_SCAN_LINES,
             minPartialMatchLength = MIN_PARTIAL_MATCH_LENGTH,
             noReferenceRegex = noReferenceRegex,

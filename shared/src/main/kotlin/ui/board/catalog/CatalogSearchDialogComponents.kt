@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
+import com.valoser.futacha.shared.ui.image.stillPicture
+import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
@@ -98,6 +101,7 @@ internal fun CreateThreadDialog(
     ThreadFormDialog(
         title = "スレ立て",
         boardUrl = boardUrl,
+        draftKey = com.valoser.futacha.shared.ui.board.thread.futachaPostDraftKey(boardUrl, threadId = null),
         subtitle = boardName?.takeIf { it.isNotBlank() },
         barColorScheme = MaterialTheme.colorScheme,
         attachmentPickerPreference = attachmentPickerPreference,
@@ -381,11 +385,13 @@ private fun PastSearchResultRow(
     val thumbnailSizePx = remember(density) {
         with(density) { 56.dp.roundToPx() }
     }
-    val thumbnailRequest = remember(platformContext, item.thumbUrl, thumbnailSizePx) {
+    val still = thumbnailStaysStill(item.thumbUrl, LocalThumbnailGifAnimation.current)
+    val thumbnailRequest = remember(platformContext, item.thumbUrl, thumbnailSizePx, still) {
         ImageRequest.Builder(platformContext)
             .data(item.thumbUrl)
             .crossfade(false)
             .size(thumbnailSizePx, thumbnailSizePx).drawnCropped(true)
+            .stillPicture(still)
             .build()
     }
     Surface(

@@ -1,18 +1,23 @@
 package com.valoser.futacha.shared.parser
 
 import com.valoser.futacha.shared.model.Post
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TestTimeSource
 
+/** What ends the reading of a thread: its end, the limits of size and number, a cancel; never the time a phone takes. */
 class ThreadHtmlReplyParsingBudgetTest {
     private val config = ThreadReplyParsingConfig(
         tag = "ThreadHtmlReplyParsingBudgetTest",
         maxChunkSize = 200_000,
-        maxParseTimeMs = 9_000L,
         maxSingleBlockSize = 300_000,
         maxIterations = 2_000,
         maxPosts = 3_000,
@@ -27,50 +32,53 @@ class ThreadHtmlReplyParsingBudgetTest {
     }
 
     private fun post(id: String) = Post(
-        id = id,
-        author = null,
-        subject = null,
-        timestamp = "",
-        messageHtml = "",
-        imageUrl = null,
-        thumbnailUrl = null
+        id = id, author = null, subject = null, timestamp = "", messageHtml = "", imageUrl = null, thumbnailUrl = null
     )
 
-    @Test
-    fun slowParseReturnsTheRepliesReadBeforeTheBudgetAsTruncated() = runBlocking {
-        val clock = TestTimeSource()
-        var parsed = 0
-        val result = parseThreadReplyBlocks(
-            repliesHtml = replies(10),
-            initialSearchStart = 0,
-            config = config,
-            parseStartedAt = clock.markNow()
-        ) {
-            parsed += 1
-            clock += 4.seconds
-            post(parsed.toString())
+    @Test fun aCancelEndsTheReading() = runBlocking {
+        var read = 0
+        val job = launch {
+            assertFailsWith<CancellationException> {
+                parseThreadReplyBlocks(replies(10), 0, config) { read++; if (read == 3) currentCoroutineContext().cancel(); post("$read") }
+            }
         }
-
-        // 3 replies take 12 s: the 9 s reply budget stops the scan with a partial result.
-        assertEquals(3, result.posts.size)
-        assertTrue(result.isTruncated)
-        assertTrue(result.truncationReason.orEmpty().startsWith("Parse timeout exceeded"))
+        job.join()
+        assertEquals(3, read)
     }
 
-    @Test
-    fun replyBudgetIsMeasuredFromTheStartOfTheWholeParse() = runBlocking {
-        val clock = TestTimeSource()
-        val startedAt = clock.markNow()
-        // The OP block and header extraction already used 10 s of the budget.
-        clock += 10.seconds
-        val result = parseThreadReplyBlocks(
-            repliesHtml = replies(3),
-            initialSearchStart = 0,
-            config = config,
-            parseStartedAt = startedAt
-        ) { post("2") }
-
-        assertTrue(result.posts.isEmpty())
+    @Test fun theNumberOfPostsEndsTheReading() = runBlocking {
+        val result = parseThreadReplyBlocks(replies(10), 0, config.copy(maxPosts = 4)) { post("1") }
+        assertEquals(4, result.posts.size)
         assertTrue(result.isTruncated)
+    }
+
+    /** Every post quoting a line that every post has: the matches grow with the square of the posts, and stop at the limit. */
+    @Test fun theWorkOnQuoteLinksHasALimitThatALongThreadDoesNotReach() = runBlocking {
+        fun thread(count: Int, body: (Int) -> String) = buildString {
+            append("<div class=\"thre\" data-res=\"100\"><span class=\"cno\">No.100</span><blockquote>本文</blockquote></div>")
+            repeat(count) { append("<table border=0><tr><td class=rtd><span class=\"cno\">No.${101 + it}</span><blockquote>${body(it)}</blockquote></td></tr></table>") }
+        }
+        val usual = ThreadHtmlParserCore.parseThread(thread(1_900) { "<font color=\"#789922\">&gt;レス${it - 1}の一行目</font><br>レス${it}の一行目<br>二行目" })
+        assertEquals(1_901, usual.posts.size)
+        assertTrue(usual.quoteReferencesComplete)
+        assertEquals(1, usual.posts[500].referencedCount)
+        val limited = ThreadHtmlParserCore.parseThread(thread(300) { "<font color=\"#789922\">&gt;同じ</font><br>同じ" }, null, 5_000L)
+        assertFalse(limited.quoteReferencesComplete)
+        assertFalse(limited.isTruncated)
+        assertEquals(301, limited.posts.size)
+    }
+
+    /** A clock in the parser gives a slow phone other posts than a fast one: at 100 ms a post lost its text. */
+    @Test fun theParsersHaveNoClock() {
+        val files = File("src/main/kotlin/parser").walk().filter { it.extension == "kt" }.toList()
+        assertTrue(files.size >= 5, "the parser moved")
+        val clocks = Regex("withTimeout|withSilenceLimit|TimeSource|TimeMark|elapsedNow|nanoTime|currentTimeMillis|elapsedRealtime")
+        val timed = files.flatMap { file ->
+            file.readLines().mapIndexedNotNull { i, line ->
+                val code = line.substringBefore("//").trim()
+                if (!code.startsWith("*") && clocks.containsMatchIn(code)) "${file.name}:${i + 1}: $code" else null
+            }
+        }
+        assertEquals(emptyList(), timed)
     }
 }

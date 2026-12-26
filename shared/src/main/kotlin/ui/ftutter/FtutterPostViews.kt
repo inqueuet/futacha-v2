@@ -73,6 +73,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -206,7 +207,7 @@ private fun FtutterPostHeader(
         post.author?.takeIf { it.isNotBlank() }?.let { Text(it, color = base, fontSize = size) }
         post.mail?.takeIf { it.isNotBlank() }?.let { mail ->
             Text(
-                mail, color = Color(0xFF03A9F4), fontSize = size, textDecoration = TextDecoration.Underline,
+                mail, color = colors.link, fontSize = size, textDecoration = TextDecoration.Underline,
                 modifier = Modifier.clickable { ftutterMailTarget(mail)?.let(openUrl) }
             )
         }
@@ -359,7 +360,24 @@ private fun FtutterPostBody(
     }
 }
 
-/** レスの画像。OPは最大高さ500、他は300。タップでビューア、長押しは何もしない（原作どおり）。 */
+/**
+ * [box] の大きさにする。広げる時は、置ける幅（本文の左右に置く時は [FTUTTER_SIDE_IMAGE_MAX_SHARE] まで）を超えず、縦横の比を保つ。
+ * 幅を先に尋ねる親（メニューなど）の中でも使えるように、部品を分けて測る形（BoxWithConstraints）にはしない。
+ */
+internal fun Modifier.ftutterImageSize(box: FtutterImageBox, beside: Boolean): Modifier {
+    if (!box.grows) return box.size(null).let { (width, height) -> size(width.dp, height.dp) }
+    return layout { measurable, constraints ->
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth.toDp().value else null
+        val (width, height) = box.size(room?.let { if (beside) it * FTUTTER_SIDE_IMAGE_MAX_SHARE else it })
+        val widthPx = width.dp.roundToPx()
+        val heightPx = height.dp.roundToPx()
+        val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(widthPx, heightPx))
+        // 自分の大きさを答える：幅だけを尋ねられた時、中身の答えは 0 になる。
+        layout(widthPx, heightPx) { placeable.place(0, 0) }
+    }
+}
+
+/** レスの画像。OPは最大高さ500、他は300（[ftutterImageBox]）。タップでビューア、長押しは何もしない（原作どおり）。 */
 @Composable
 private fun FtutterPostImage(
     index: Int,
@@ -369,16 +387,17 @@ private fun FtutterPostImage(
     actions: FtutterPostActions
 ) {
     val box = ftutterImageBox(post, index == 0, settings)
-    var height = box.maxHeight
-    var width = height * box.aspect
-    if (box.maxWidth != null && width > box.maxWidth) {
-        width = box.maxWidth
-        height = width / box.aspect
-    }
+    val beside = settings.imagePosition == FtutterImagePosition.LEFT || settings.imagePosition == FtutterImagePosition.RIGHT
+    val windowWidthPx = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+    val density = LocalDensity.current
     val alpha = if (settings.isPrivacy) (1.0 - design.privacyThread).toFloat() else 1f
     val currentImageActions by rememberUpdatedState(actions)
+    val postPicturePx = with(density) {
+        val (width, height) = box.size(windowWidthPx.toDp().value)
+        ftutterImageTargetPx(box, width.dp.toPx(), height.dp.toPx(), usual = 500)
+    }
     Box(
-        Modifier.size(width.dp, height.dp)
+        Modifier.ftutterImageSize(box, beside)
             .pointerInput(index) { detectTapGestures(onTap = { currentImageActions.onImageTap(index) }, onLongPress = { currentImageActions.onImageLongPress(index) }) }
             .ftutterImageSemantics({ currentImageActions.onImageTap(index) }, { currentImageActions.onImageLongPress(index) }.takeIf { actions.imageLongPressOn })
             .testTag("ftutter-post-image")
@@ -387,7 +406,7 @@ private fun FtutterPostImage(
             thumbnailUrl = post.thumbnailUrl.orEmpty(),
             fullImageUrl = post.imageUrl,
             quality = if (index == 0) settings.opImageQuality else settings.imageQuality,
-            targetSizePx = 500,
+            targetSizePx = postPicturePx,
             contentDescription = "添付画像",
             modifier = Modifier.fillMaxSize().alpha(alpha)
         )
@@ -402,10 +421,11 @@ private fun FtutterOpImage(post: Post, settings: FtutterThreadSettings, design: 
     val alpha = if (settings.isPrivacy) (1.0 - design.privacyThread).toFloat() else 1f
     val currentImageActions by rememberUpdatedState(actions)
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val width = maxWidth.value
-        val height = minOf(box.maxHeight, width / box.aspect)
+        val height = minOf(box.maxHeight, maxWidth.value / box.aspect)
+        val width = height * box.aspect
+        val postPicturePx = with(LocalDensity.current) { ftutterImageTargetPx(box, width.dp.toPx(), height.dp.toPx(), usual = 1000) }
         Box(
-            Modifier.size((height * box.aspect).dp, height.dp)
+            Modifier.size(width.dp, height.dp)
                 .pointerInput(0) { detectTapGestures(onTap = { currentImageActions.onImageTap(0) }, onLongPress = { currentImageActions.onImageLongPress(0) }) }
                 .ftutterImageSemantics({ currentImageActions.onImageTap(0) }, { currentImageActions.onImageLongPress(0) }.takeIf { actions.imageLongPressOn })
                 .testTag("ftutter-post-image")
@@ -414,7 +434,7 @@ private fun FtutterOpImage(post: Post, settings: FtutterThreadSettings, design: 
                 thumbnailUrl = post.thumbnailUrl.orEmpty(),
                 fullImageUrl = post.imageUrl,
                 quality = settings.opImageQuality,
-                targetSizePx = 1000,
+                targetSizePx = postPicturePx,
                 contentDescription = "添付画像",
                 modifier = Modifier.fillMaxSize().alpha(alpha)
             )

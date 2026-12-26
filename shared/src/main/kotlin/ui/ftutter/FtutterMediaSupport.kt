@@ -23,7 +23,9 @@ internal data class FtutterMediaSettings(
     val videoAutoPlay: Boolean = false,
     val videoLoop: Boolean = false,
     val reduceThumbnail: Boolean = true,
-    val thumbnailPixels: Int = 200
+    val thumbnailPixels: Int = 200,
+    /** 「あぷ小の画像読み込み」（スレと同じ設定）：縮小版の無いあぷ小の画像を、一覧と帯で読み込むか。 */
+    val apuAutoLoad: Int = 1
 )
 
 internal fun parseFtutterMediaSettings(p: Map<String, String>) = FtutterMediaSettings(
@@ -36,7 +38,8 @@ internal fun parseFtutterMediaSettings(p: Map<String, String>) = FtutterMediaSet
     videoLoop = p.ftutterBool(FtutterKeys.VIDEO_LOOP, false),
     reduceThumbnail = p.ftutterBool(FtutterKeys.USE_MEM_SIZE, true),
     thumbnailPixels = p.ftutterInt(FtutterKeys.MEM_SIZE, 200, 1..4096),
-    stripSize = p.ftutterInt(FtutterKeys.GALLERY_TAB_SIZE, 80, 20..300)
+    stripSize = p.ftutterInt(FtutterKeys.GALLERY_TAB_SIZE, 80, 20..300),
+    apuAutoLoad = p.ftutterInt(FtutterKeys.APU_AUTO_LOAD, 1, 0..2)
 )
 
 /** 画像の縦横比（幅÷高さ）。大きさが分からない時は1（正方形）。 */
@@ -136,12 +139,12 @@ internal fun ftutterMediaPalette(colors: FtutterColors): ToshiakiPalette = Toshi
     headerQuoteAdd = colors.quote,
     headerSubtext = colors.headerText,
     identityTotal = colors.headerText,
-    saidane = colors.deleted,
-    saidaneMax = colors.deleted,
+    saidane = FTUTTER_ALERT_COLOR,
+    saidaneMax = FTUTTER_ALERT_COLOR,
     fileName = colors.link,
     bodyLink = colors.link,
     bodyQuote = colors.quote,
-    bodyDropSoon = colors.deleted,
+    bodyDropSoon = FTUTTER_ALERT_COLOR,
     bodyIp = colors.link,
     bodyErased = colors.headerText,
     menuSurface = colors.popUp,

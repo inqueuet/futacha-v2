@@ -376,8 +376,9 @@ internal fun FutaberDraftAttachmentSync(
         if (!enabled || fileSystem == null) return@LaunchedEffect
         adoptOwner(writing.draftKey)
         if (attachment.image == null && !attachment.processing) {
-            // Asked for before the reads: a file chosen or taken off meanwhile is newer than the draft's.
-            val request = attachment.work.ask()
+            // Asked for before the reads: a file chosen or taken off meanwhile is newer than the draft's. The app's own
+            // step: a file chosen before the app ended is newer than the draft's too.
+            val request = attachment.work.askForTheForm()
             val draft = try {
                 futaberDraftForTarget(loadDrafts(), writing, latestBoards)
             } catch (cancelled: CancellationException) {
@@ -393,8 +394,10 @@ internal fun FutaberDraftAttachmentSync(
                 if (capabilities != null) when (loaded) {
                     is KeptDraftPicture.Whole -> {
                         // Checked again against what the board allows now (size, formats, replies with files).
+                        val kept = loaded.image.copy(isHandwriting = draft.attachmentIsHandwriting)
+                        com.valoser.futacha.shared.util.rememberReadBack(kept)
                         if (attachment.work.isLatest(request)) memory.adoptNext = true
-                        attachment.offer(loaded.image.copy(isHandwriting = draft.attachmentIsHandwriting), capabilities, writing is FutaberPostTarget.Reply, request)
+                        attachment.offer(kept, capabilities, writing is FutaberPostTarget.Reply, request)
                     }
                     KeptDraftPicture.Gone -> {
                         latestNotify(FUTABER_DRAFT_ATTACHMENT_LOST_NOTICE)

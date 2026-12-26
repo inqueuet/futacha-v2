@@ -241,7 +241,7 @@ private fun FtutterNgLegacyDialog(
                         }
                     }
                 }
-                error?.let { Text(it, color = colors.deleted, modifier = Modifier.testTag("ftutter-ng-error")) }
+                error?.let { Text(it, color = FTUTTER_ALERT_COLOR, modifier = Modifier.testTag("ftutter-ng-error")) }
             }
         },
         confirmButton = {
@@ -310,7 +310,7 @@ internal fun FtutterNgTypeScreen(
                         Text(rule.ita?.name?.ifBlank { null } ?: FTUTTER_NG_ALL_BOARDS, color = colors.headerText, fontSize = 13.sp)
                         // こちらだけ：使われていないルール（正規表現が作れない・時間がかかりすぎて止めた）。
                         rememberFtutterNgRuleProblem(rule)?.let { problem ->
-                            Text(problem, color = colors.deleted, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-ng-row-problem"))
+                            Text(problem, color = FTUTTER_ALERT_COLOR, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-ng-row-problem"))
                         }
                     }
                     IconButton(onClick = { deleting = rule }, modifier = Modifier.testTag("ftutter-ng-delete")) {
@@ -403,7 +403,7 @@ internal fun FtutterNgListScreen(
                             Text(notes.joinToString("・"), color = colors.headerText, fontSize = 12.sp)
                             // 使われていないルール（正規表現が作れない・照合に時間がかかりすぎて止めた）。
                             rememberFtutterNgRuleProblem(rule)?.let { problem ->
-                                Text(problem, color = colors.deleted, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-ng-row-problem"))
+                                Text(problem, color = FTUTTER_ALERT_COLOR, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-ng-row-problem"))
                             }
                         }
                         IconButton(onClick = { deleting = rule }, modifier = Modifier.testTag("ftutter-ng-delete")) {

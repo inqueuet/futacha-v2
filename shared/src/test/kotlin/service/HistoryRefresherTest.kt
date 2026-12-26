@@ -1567,6 +1567,9 @@ class HistoryRefresherTest {
 }
 
 private class FakeHistoryBoardRepository : BoardRepository {
+    override suspend fun getPostingCapabilities(board: String, threadId: String?) =
+        com.valoser.futacha.shared.network.defaultBoardPostingCapabilities(board)
+
     val threadPages = mutableMapOf<Pair<String, String>, ThreadPage>()
     val threadErrors = mutableMapOf<Pair<String, String>, Throwable>()
     val threadPagesByUrl = mutableMapOf<String, ThreadPage>()

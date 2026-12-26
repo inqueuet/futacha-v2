@@ -52,4 +52,14 @@ class FtutterMediaThumbnailPlanTest {
         assertNull(plan(source = post.copy(imageUrl = "file:///private/fixture.png")))
         assertNull(plan(source = post.copy(thumbnailUrl = null)))
     }
+
+    /** あぷ・あぷ小 has no small picture on the server: the gallery fetches it by the thread's own setting, and nothing else. */
+    @Test
+    fun aPictureOfApuSmallIsFetchedByTheThreadsSetting() {
+        val apu = "https://dec.2chan.net/up2/src/fu1234567.jpg"
+        assertEquals(OriginalNetwork.UNMETERED, ftutterCellOriginalNetwork(apu, apuAutoLoad = 1), "as shipped: on Wi-Fi")
+        assertEquals(OriginalNetwork.ALWAYS, ftutterCellOriginalNetwork(apu, apuAutoLoad = 2))
+        assertEquals(OriginalNetwork.NEVER, ftutterCellOriginalNetwork(apu, apuAutoLoad = 0))
+        for (setting in 0..2) assertEquals(OriginalNetwork.NEVER, ftutterCellOriginalNetwork("https://img.2chan.net/b/src/1.jpg", setting))
+    }
 }

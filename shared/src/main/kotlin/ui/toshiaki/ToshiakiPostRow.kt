@@ -7,6 +7,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
+import com.valoser.futacha.shared.ui.image.stillPicture
+import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.ui.image.failureOf
 import com.valoser.futacha.shared.util.postBodyHtmlFor
@@ -905,8 +908,10 @@ internal fun ToshiakiPostRow(
         if (previewUrl != null) {
             val platformContext = LocalPlatformContext.current
             val imageLoader = LocalFutachaImageLoader.current
+            val still = thumbnailStaysStill(previewUrl, LocalThumbnailGifAnimation.current)
             val imageModel: Any = remember(
                 platformContext,
+                still,
                 previewUrl,
                 completedPreviewRetries,
                 thumbnailReloadToken,
@@ -919,6 +924,7 @@ internal fun ToshiakiPostRow(
                     // Futaba thumbnails are at most 250px: enlarging them while
                     // decoding adds no detail and uses ~12x the memory cache.
                     .precision(Precision.INEXACT)
+                    .stillPicture(still)
                     // Changing the memory key makes Coil create a fresh
                     // request after a transient failure while retaining a
                     // successful disk entry. Manual reload remains the only
@@ -1206,6 +1212,7 @@ internal fun ToshiakiInlineApuSmallPreviews(
                     .toshiakiImageFallbackPolicy()
                     .size(thumbnailRequestSizePx, thumbnailRequestSizePx).scale(coil3.size.Scale.FIT)
                     .precision(Precision.INEXACT)
+                    .stillPicture(thumbnailStaysStill(previewUrl, LocalThumbnailGifAnimation.current))
                     .build(),
                 imageLoader = imageLoader
             )

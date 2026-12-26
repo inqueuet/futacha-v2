@@ -166,6 +166,7 @@ class AttachmentSanitizationArchitectureTest {
     // only on a PNG redraw (design 2-1, version 3's N6).
     @Test fun theHandwritingFlagIsSetOnlyAtTheKnownPlaces() {
         val expected = mapOf(
+            "AimogeKeptExtras.kt" to 2, // one call, counted by its name and by its three arguments: the flag its manifest kept of a drawing beside an あいもげ post
             "FutaberStoredState.kt" to 1,
             "ToshiakiPostDrawingScreen.kt" to 1,
             "ToshiakiPostPlatformActions.kt" to 2, // the drawing itself, as it is encoded (named, as the third argument)

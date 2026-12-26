@@ -24,6 +24,7 @@ class PrivateFolderCleanupArchitectureTest {
         "FUTABER_MHT_CACHE_DIRECTORY" to By(listOf("openBytes")), // trimRecent(root, …) keeps the newest, drops the rest
         "FUTABER_MHT_TAB_MEDIA_DIRECTORY" to By(listOf("openBytes")),
         "KEPT_ATTACHMENTS_DIRECTORY" to By(listOf("FutachaAppContent")), // removeSessionsOlderThan after their days
+        "AIMOGE_KEPT_EXTRAS_DIRECTORY" to By(listOf("sweep")), // pictures after their days, their manifest later
         "EDIT_SESSIONS_DIRECTORY" to By(listOf("FutachaAppContent")),
         "TOSHIAKI_CUSTOM_FONT_DIRECTORY" to By(listOf("removeFontFilesExcept")),
         "ZIP_RESUME_DIRECTORY" to By(listOf("sweepStaleZipResumeFolders")),

@@ -13,7 +13,6 @@ import com.valoser.futacha.shared.network.HttpConditionalValidators
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.BoardUrlResolver
 import com.valoser.futacha.shared.network.BoardPostingCapabilities
-import com.valoser.futacha.shared.network.defaultBoardPostingCapabilities
 import com.valoser.futacha.shared.parser.extractCatalogDisplayTitleFromThreadHead
 import com.valoser.futacha.shared.parser.HtmlParser
 import com.valoser.futacha.shared.repository.CookieRepository
@@ -60,8 +59,11 @@ interface BoardRepository {
     /** The application's catalog layout, also used for shared patrols and update checks. */
     suspend fun getCatalogFetchSettings(): CatalogFetchSettings = CatalogFetchSettings()
 
-    suspend fun getPostingCapabilities(board: String, threadId: String? = null): BoardPostingCapabilities =
-        defaultBoardPostingCapabilities(board)
+    /**
+     * What a post on [board] may carry now. No default: each site's repository says its own limits (あいもげ's went without
+     * one, and its forms refused files by Futaba's 3 MB).
+     */
+    suspend fun getPostingCapabilities(board: String, threadId: String? = null): BoardPostingCapabilities
     suspend fun getCatalog(
         board: String,
         mode: CatalogMode = CatalogMode.default

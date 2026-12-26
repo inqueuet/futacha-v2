@@ -172,6 +172,17 @@ fun rememberMultipleImagePickerLauncher(
      */
     work: com.valoser.futacha.shared.ui.picker.PostFormWork,
     /**
+     * Whether the first picture chosen becomes the attachment: the form has none as the picker opens, and the board takes
+     * one. Otherwise every picture goes along with it (あぷ小, the あいもげ 2nd and 3rd): after the app ended behind the
+     * picker they are not taken, and the person is told.
+     */
+    firstIsTheAttachment: () -> Boolean,
+    /**
+     * Whether the pictures after the first only wait beside it and go with the post (あいもげ): they are taken like the first
+     * one after the app ended behind the picker. False where they would go outside on their own at once (あぷ小).
+     */
+    restGoWithTheFirst: Boolean,
+    /**
      * Runs inside the pick's change, with its request: whatever it changes in the form goes through
      * [com.valoser.futacha.shared.ui.picker.PostFormWork.commitNow] with it, and an outside send (あぷ小) checks it first.
      * The pictures are its own (it discards them).
@@ -188,14 +199,18 @@ fun rememberMultipleImagePickerLauncher(
     val profileController by rememberUpdatedState(LocalExperienceProfileUiController.current)
     val selected by rememberUpdatedState(onImagesSelected)
     val failed by rememberUpdatedState(onSelectionError)
+    val firstAttached by rememberUpdatedState(firstIsTheAttachment)
     if (context !is Activity) return null
     val launcher = com.valoser.futacha.shared.mode.rememberPurposeResultLauncher(
         contract = ActivityResultContracts.PickMultipleVisualMedia(multiplePickerMaxItems(maxCount))
     ) { uris, session, purpose ->
         if (uris.isEmpty() || isActivityUnavailable(context)) return@rememberPurposeResultLauncher
-        // A request of an ended process, of another form, or one a newer change replaced, hands nothing on.
+        // A request of another draft, or one a newer change replaced, hands nothing on.
         val request = work.request(purpose) { failed(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST) } ?: return@rememberPurposeResultLauncher
         val isLatest = { work.isLatest(request) }
+        // Chosen before the app ended: nothing goes outside (あぷ小) on its own, so only the first one is taken there.
+        val onlyTheFirst = request.fromEndedProcess && !restGoWithTheFirst
+        val taken = if (onlyTheFirst) 1 else maxCount
         val _ = work.start(coroutineScope, request) {
             val directory = java.io.File(context.cacheDir, com.valoser.futacha.shared.util.PICKED_PICTURES_DIRECTORY)
             withContext(Dispatchers.IO) { com.valoser.futacha.shared.util.PickedPicture.sweep(directory) }
@@ -204,7 +219,7 @@ fun rememberMultipleImagePickerLauncher(
             val readInOrder = mutableListOf<Boolean>()
             var read = false
             try {
-                for (uri in uris.take(maxCount)) {
+                for (uri in uris.take(taken)) {
                     val before = picked.size
                     stageMultiplePick(context, uri, maxBytes, directory, picked)
                     readInOrder += picked.size > before
@@ -219,7 +234,8 @@ fun rememberMultipleImagePickerLauncher(
                 withContext(Dispatchers.IO) { picked.forEach(com.valoser.futacha.shared.util.PickedPicture::discard) }
                 return@start
             }
-            val notice = multiplePickNotice(readInOrder, chosen = uris.size, maxCount = maxCount)
+            val notice = if (onlyTheFirst) multiplePickAfterTheEndNotice(firstRead = picked.isNotEmpty(), chosen = uris.size)
+            else multiplePickNotice(readInOrder, chosen = uris.size, maxCount = maxCount)
             if (picked.isNotEmpty()) selected(picked, notice, request) else notice?.let(failed)
         }
     }
@@ -232,9 +248,31 @@ fun rememberMultipleImagePickerLauncher(
             "画像・動画の選択に対応したアプリがありません",
             // Asked for as the picker opens: what the form had then decides where the pictures go. A picker already
             // waited for keeps its own request (a new one would make the coming result stale).
-            purpose = if (launcher.waiting) null else work.purpose(work.ask())
+            purpose = if (launcher.waiting) null else work.purpose(
+                work.ask(),
+                if (firstAttached()) com.valoser.futacha.shared.ui.picker.PickAfterTheAppEnded.TAKE
+                else com.valoser.futacha.shared.ui.picker.PickAfterTheAppEnded.TELL
+            )
         )
     }
+}
+
+/**
+ * What a form's single pick does when the app ended behind the picker: an attachment is taken; a file for あぷ小 is told
+ * instead, as ふたったー風 sends it as soon as it is read.
+ */
+internal fun pickAfterTheAppEnded(piece: com.valoser.futacha.shared.ui.picker.PostFormPiece): com.valoser.futacha.shared.ui.picker.PickAfterTheAppEnded =
+    when (piece) {
+        com.valoser.futacha.shared.ui.picker.PostFormPiece.ATTACHMENT -> com.valoser.futacha.shared.ui.picker.PickAfterTheAppEnded.TAKE
+        com.valoser.futacha.shared.ui.picker.PostFormPiece.UPLOAD -> com.valoser.futacha.shared.ui.picker.PickAfterTheAppEnded.TELL
+    }
+
+/** What a several-picture pick that came back after the app ended says: only its first picture is taken. */
+internal fun multiplePickAfterTheEndNotice(firstRead: Boolean, chosen: Int): String? = when {
+    !firstRead && chosen > 1 -> "選んでいる間にアプリが終了し、1枚目を読み込めませんでした。もう一度選んでください"
+    !firstRead -> ATTACHMENT_LOAD_FAILURE_MESSAGE
+    chosen > 1 -> "選んでいる間にアプリが終了したため、2枚目からは使いません。必要ならもう一度選んでください"
+    else -> null
 }
 
 /** Reads one chosen picture and stages it into [picked]; one that cannot be read or written is left out. */
@@ -429,7 +467,8 @@ fun rememberPurposeAttachmentPickerLauncher(
         if (form == null) {
             val _ = reads.start(read)
         } else {
-            // A request of an ended process, of another form, or one a newer change replaced, reads nothing.
+            // A request of another draft, or one a newer change replaced, reads nothing; one of a process that ended
+            // behind the picker is the draft's still.
             val request = form.request(purpose, piece) { currentOnSelectionError(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST) } ?: return
             val _ = form.start(coroutineScope, request) { read { form.isLatest(request) } }
         }
@@ -459,7 +498,7 @@ fun rememberPurposeAttachmentPickerLauncher(
     return rememberNewestCall { given ->
         reads.cancel()
         // A post form asks for its change as the picker opens; a picker already waited for keeps its own request.
-        val purpose = work?.let { form -> if (waitedFor()) null else form.purpose(form.ask(piece)) } ?: given
+        val purpose = work?.let { form -> if (waitedFor()) null else form.purpose(form.ask(piece), pickAfterTheAppEnded(piece)) } ?: given
         when (preference) {
             AttachmentPickerPreference.MEDIA -> {
                 val preferredPackage = preferredFileManagerPackage

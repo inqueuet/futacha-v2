@@ -122,6 +122,7 @@ class FutachaImeCompositionLookTest {
                 }
                 var dialogComment by remember { mutableStateOf("") }
                 com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog(
+                    draftKey = "test",
                     title = "返信", subtitle = null,
                     attachmentPickerPreference = com.valoser.futacha.shared.util.AttachmentPickerPreference.MEDIA,
                     preferredFileManagerPackage = null, emailPresets = emptyList(),

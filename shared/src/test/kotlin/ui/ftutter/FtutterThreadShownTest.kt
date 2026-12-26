@@ -14,7 +14,31 @@ class FtutterThreadShownTest {
     private fun page(name: String) = ThreadPage("1", name, null, null, listOf(Post("1", author = null, subject = null, timestamp = "",
         messageHtml = name, imageUrl = null, thumbnailUrl = null)))
 
-    private enum class Answer { LIVE, SITE_FALLEN, GONE, FAILED, BLANKED, ARCHIVE }
+    /** The device's copy fills an empty screen only: a page of the board or of an archive is never replaced by it. */
+    @Test fun theCopyOnTheDeviceIsShownOnlyWhereNothingIs() {
+        val gone = FtutterThreadLoadState(null, fallenInitial = false, readThroughInitial = 0)
+        gone.showGone()
+        assertFalse(gone.showDeviceCopy(page("empty").copy(posts = emptyList())))
+        assertNull(gone.page)
+        val copy = page("copy")
+        assertTrue(gone.showDeviceCopy(copy))
+        assertSame(copy, gone.page)
+        assertTrue(gone.fallen)
+        assertFalse(gone.liveConfirmed)
+        // The archive's page still takes the place of the copy, and the copy none of the archive's.
+        val archive = page("archive")
+        assertTrue(gone.showArchive(gone.page, archive))
+        assertFalse(gone.showDeviceCopy(copy))
+        assertSame(archive, gone.page)
+        val live = FtutterThreadLoadState(null, fallenInitial = false, readThroughInitial = 0)
+        val shown = page("live")
+        assertTrue(live.showSiteAnswer(shown, siteFallen = false))
+        assertFalse(live.showDeviceCopy(copy))
+        assertSame(shown, live.page)
+        assertTrue(live.liveConfirmed)
+    }
+
+    private enum class Answer { LIVE, SITE_FALLEN, GONE, FAILED, ARCHIVE }
 
     /** The last answer of the site decides; nothing of an earlier failure stays over a page, and an archive covers no live page. */
     @Test fun everyOrderOfAnswersShowsWhatTheLastOnesSay() {
@@ -28,14 +52,14 @@ class FtutterThreadShownTest {
             order.forEachIndexed { step, answer ->
                 val at = "$order at $step"
                 val next = page("$answer$step")
-                var taken = answer != Answer.FAILED && answer != Answer.BLANKED
+                var taken = answer != Answer.FAILED
                 when (answer) {
                     Answer.LIVE -> { assertTrue(state.showSiteAnswer(next, siteFallen = false), at); live = true; shown = next }
                     Answer.SITE_FALLEN -> { val archived = state.archived; assertEquals(!archived, state.showSiteAnswer(next, siteFallen = true), at)
                         live = false; if (!archived) shown = next }
                     Answer.GONE -> { state.showGone(); live = false }
-                    Answer.FAILED -> state.showFailure("x", blank = false)
-                    Answer.BLANKED -> state.showFailure("x", blank = true)
+                    // The posts already read stay over a failure; the failure takes their place only when there are none.
+                    Answer.FAILED -> assertEquals(if (shown != null) FtutterFailureShown.POSTS_STAY else FtutterFailureShown.IN_PLACE_OF_THE_POSTS, state.showFailure("x"), at)
                     Answer.ARCHIVE -> { val wanted = live == false || shown == null
                         assertEquals(wanted, state.showArchive(state.page, next), at); if (wanted) shown = next; taken = wanted }
                 }
@@ -43,12 +67,12 @@ class FtutterThreadShownTest {
                 if (live != null) assertEquals(live == false, state.fallen, at)
                 if (answer == Answer.LIVE) assertFalse(state.archived || state.fallen, at)
                 if (taken) {
-                    assertNull(state.failedBlank, at); assertNull(state.errorText, at)
+                    assertNull(state.errorText, at)
                 }
                 tried++
             }
         }
-        assertEquals(2 * 1296 * 4, tried)
+        assertEquals(2 * 625 * 4, tried)
     }
 
     @Test fun anArchiveLaidOverAPageThatChangedMeanwhileIsNotShown() {

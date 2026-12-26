@@ -593,6 +593,10 @@ class AimogeBoardRepository private constructor(
         return fresh
     }
 
+    /** The board's own limits (its policy), or the known ones of the site while it cannot be read; never Futaba's. */
+    override suspend fun getPostingCapabilities(board: String, threadId: String?): com.valoser.futacha.shared.network.BoardPostingCapabilities =
+        clientPolicy(board)?.let(::aimogePostingCapabilities) ?: com.valoser.futacha.shared.network.aimoge.AIMOGE_KNOWN_POSTING_CAPABILITIES
+
     /** The lifetimes a new thread may have on [board] now; null when unreadable. */
     suspend fun threadLimits(board: String): AimogeThreadLimits? = policyApi.threadLimits(slugOf(board))
 

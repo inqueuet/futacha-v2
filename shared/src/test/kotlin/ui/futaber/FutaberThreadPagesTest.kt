@@ -51,13 +51,14 @@ class FutaberThreadPagesTest {
         override suspend fun probeThread(threadUrl: String) = presence
     }
 
-    private inner class Screen {
+    private inner class Screen(copy: (suspend () -> ThreadPage?)? = null) {
+        val kept = mutableListOf<ThreadPage>()
         val state = FutaberThreadLoadState()
         val site = Site()
         val saver = FutaberThreadAutoSaver()
         val told = mutableListOf<String>()
         val pages = FutaberThreadPages(state, board, ref, site, null, Json, saver, FutaberNewCountNotice(null)) {
-            FutaberPageListeners({ told += "page${it.size}" }, { told += "live" }, { told += "gone" }, null, null)
+            FutaberPageListeners({ told += "page${it.size}" }, { told += "live" }, { told += "gone" }, copy, null) { kept += it }
         }
         suspend fun waitAsked(count: Int) { while (site.asked.size < count) kotlinx.coroutines.yield() }
     }
@@ -92,6 +93,32 @@ class FutaberThreadPagesTest {
             assertTrue(screen.state.confirmedGone)
             assertTrue("gone" in screen.told)
             assertTrue((screen.state.load.page?.posts?.size ?: 0) >= 10, "the posts on the screen stay")
+        }
+    }
+
+    /** Nothing was shown of a thread read before: the board said 404, and the copy on the device was never looked at. */
+    @Test fun aFallenThreadOpensFromTheCopyOnTheDevice() = runBlocking {
+        val copy = page(7)
+        val screen = Screen { copy }
+        screen.pages.refresh(Result.failure(NetworkException("gone", 404)), automatic = false)
+        assertSame(copy, screen.state.load.page)
+        assertNull(screen.state.load.errorMessage)
+        assertTrue(screen.state.confirmedGone)
+        assertFalse(screen.state.liveConfirmed)
+        assertNotNull(screen.state.offlineCopyNotice)
+        // A page on the screen is not replaced by the copy, and a copy is not kept as if the board had sent it.
+        val read = Screen { copy }
+        read.pages.refresh(Result.success(ThreadPageContent(page(10))), automatic = false)
+        read.pages.refresh(Result.failure(NetworkException("gone", 404)), automatic = false)
+        assertEquals(10, read.state.load.page?.posts?.size)
+        assertEquals(listOf(10), read.kept.map { it.posts.size })
+        assertEquals(0, screen.kept.size)
+        // No copy, or one that cannot be read: the failure is told.
+        for (none in listOf<suspend () -> ThreadPage?>({ null }, { error("disk") }, { page(0) })) {
+            val empty = Screen(none)
+            empty.pages.refresh(Result.failure(NetworkException("gone", 404)), automatic = false)
+            assertNull(empty.state.load.page)
+            assertNotNull(empty.state.load.errorMessage)
         }
     }
 

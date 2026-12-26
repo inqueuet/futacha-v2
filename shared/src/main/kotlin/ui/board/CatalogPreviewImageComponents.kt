@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
+import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
 import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import com.valoser.futacha.shared.ui.image.failureOf
 import com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
@@ -34,6 +36,7 @@ import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.image.VideoThumbnailRequestPriority
 import com.valoser.futacha.shared.ui.image.drawnCropped
 import com.valoser.futacha.shared.ui.image.futabaExtensionFallbackPolicy
+import com.valoser.futacha.shared.ui.image.stillPicture
 import com.valoser.futacha.shared.ui.image.videoThumbnailRequestPriority
 
 @Composable
@@ -66,7 +69,10 @@ internal fun CatalogPreviewImage(
     }
     var candidateIndex by remember(candidates) { mutableIntStateOf(0) }
     val activeUrl = candidates.getOrNull(candidateIndex)
-    val imageRequest = remember(activeUrl, targetSizePx, crop) {
+    // An original that moves (ふたったー風's pictures and あぷ小 previews ask for the original itself) follows the shared
+    // 「サムネイルのGIFを動かす」 as an upgraded thumbnail does: it moved whatever the switch said.
+    val still = thumbnailStaysStill(activeUrl, LocalThumbnailGifAnimation.current)
+    val imageRequest = remember(activeUrl, targetSizePx, crop, still) {
         ImageRequest.Builder(platformContext)
             .data(activeUrl)
             .crossfade(false)
@@ -86,6 +92,7 @@ internal fun CatalogPreviewImage(
                     negativeCacheTtlMillis = CATALOG_FALLBACK_NEGATIVE_CACHE_TTL_MILLIS
                 )
             )
+            .stillPicture(still)
             .build()
     }
     val imagePainter = rememberAsyncImagePainter(

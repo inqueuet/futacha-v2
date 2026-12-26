@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -1024,6 +1023,7 @@ private fun FtutterAppContent(
             onArchiveReportEnqueued = onArchiveReportEnqueued,
             openDrawer = openDrawer,
             openThreadUrl = rememberCallback { url: String, back: FtutterScreen -> openThreadUrl(url, back) },
+            autoSavedThreadRepository = autoSavedThreadRepository,
             appDialogs = appDialogs,
             preferences = preferences,
             saveNgRules = saveNgRules,
@@ -1283,8 +1283,6 @@ internal fun FtutterTopBar(
     title: String,
     /** 原作のスレッドの上部バー（H8）：題名の下の小さな2行目。ある時は題名とまとめて中央に小さく出す。 */
     subtitle: String? = null,
-    /** 原作の形の更新の失敗：題名の代わりに「！」だけを出す。値は読み上げの理由。 */
-    failed: String? = null,
     onBack: (() -> Unit)? = null,
     /** 設定「左上にドロワーを開くボタンを表示」がONの時に渡す。 */
     onOpenDrawer: (() -> Unit)? = null,
@@ -1307,12 +1305,7 @@ internal fun FtutterTopBar(
         } else {
             Box(Modifier.padding(start = 16.dp))
         }
-        if (failed != null) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Error, contentDescription = failed, tint = colors.onToolBar,
-                    modifier = Modifier.testTag("ftutter-thread-title-failed"))
-            }
-        } else if (subtitle != null) {
+        if (subtitle != null) {
             Column(Modifier.weight(1f).padding(horizontal = 4.dp).testTag("ftutter-thread-title"), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(title, color = colors.onToolBar, fontSize = 15.sp, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

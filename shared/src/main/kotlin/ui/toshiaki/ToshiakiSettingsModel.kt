@@ -9,6 +9,8 @@ package com.valoser.futacha.shared.ui.toshiaki
 import com.valoser.futacha.shared.ui.TabStripScale
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.listFilesOrNothing
+import com.valoser.futacha.shared.ui.board.PHOTO_SAVE_PLACE_PREFERENCE_KEY
+import com.valoser.futacha.shared.ui.board.PhotoSavePlace
 import com.valoser.futacha.shared.ui.image.HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY
 import com.valoser.futacha.shared.ui.image.HighQualityThumbnailMode
 import com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
@@ -425,10 +427,13 @@ internal fun toshiakiPreferenceOptions(path: String, entry: ToshiakiSettingEntry
         key == TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_OPTIONS
         key == TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> TabStripScale.LABELS
         key == HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY -> HighQualityThumbnailMode.entries.map { it.label }
+        key == PHOTO_SAVE_PLACE_PREFERENCE_KEY -> PhotoSavePlace.entries.map { it.label }
         else -> emptyList()
     }
 }
 
+/** としあき(仮) catalog: the 「NG画像判定中...」 label while new pictures are judged (default ON, the current look). */
+internal const val TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY = "catalogImageNgProgress"
 /** ふたちゃ catalog: show the "+N" new-replies mark (default ON, the current look). */
 internal const val FUTACHA_CATALOG_NEW_REPLIES_BADGE_KEY = "futachaCatalogNewRepliesBadge"
 /** ふたちゃ catalog: tint the threads already read (default OFF). */
@@ -498,15 +503,17 @@ internal fun toshiakiStorageDirectorySummary(preferenceKey: String, rawValue: St
 /** The person's clear of the post screen's kept attachments. A removal that failed is thrown. */
 @com.valoser.futacha.shared.util.OutcomeOfARequest
 internal suspend fun clearToshiakiPostAttachments(fileSystem: FileSystem?) {
-    fileSystem?.deleteRecursively(TOSHIAKI_POST_ATTACHMENTS_DIRECTORY)?.getOrThrow()
+    if (fileSystem == null) return
+    // Both are tried; a failure of either is told.
+    val extras = com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras.of(fileSystem).clearAll()
+    fileSystem.deleteRecursively(TOSHIAKI_POST_ATTACHMENTS_DIRECTORY).getOrThrow()
+    extras.getOrThrow()
 }
 
 private const val TOSHIAKI_POST_ATTACHMENTS_DIRECTORY = "private/compat_post_attachments"
 
 internal suspend fun toshiakiAttachmentCacheUsageBytes(fileSystem: FileSystem?): Long {
     if (fileSystem == null) return 0L
-    val directory = TOSHIAKI_POST_ATTACHMENTS_DIRECTORY
-    if (!fileSystem.exists(directory)) return 0L
     var total = 0L
     // Attachments are kept in a folder per post (L53: only the top level was counted, so the folders added nothing).
     suspend fun add(path: String, depth: Int) {
@@ -521,7 +528,9 @@ internal suspend fun toshiakiAttachmentCacheUsageBytes(fileSystem: FileSystem?):
         val size = fileSystem.getFileSizeOrUnknown(path)
         if (size > 0L && total <= Long.MAX_VALUE - size) total += size
     }
-    fileSystem.listFilesOrNothing(directory).forEach { add("$directory/$it", 1) }
+    listOf(TOSHIAKI_POST_ATTACHMENTS_DIRECTORY, com.valoser.futacha.shared.repo.aimoge.AIMOGE_KEPT_EXTRAS_DIRECTORY).forEach { directory ->
+        if (fileSystem.exists(directory)) fileSystem.listFilesOrNothing(directory).forEach { add("$directory/$it", 1) }
+    }
     return total
 }
 
@@ -675,6 +684,7 @@ internal fun toshiakiPreferenceStoredValue(preferenceKey: String, displayedValue
             else -> displayedValue
         }
         HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY -> HighQualityThumbnailMode.fromStored(displayedValue).storedValue
+        PHOTO_SAVE_PLACE_PREFERENCE_KEY -> PhotoSavePlace.of(displayedValue).stored
         else -> displayedValue
     }
 
@@ -788,6 +798,7 @@ internal fun toshiakiPreferenceDisplayValue(preferenceKey: String, storedValue: 
             else -> storedValue
         }
         HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY -> HighQualityThumbnailMode.fromStored(storedValue).label
+        PHOTO_SAVE_PLACE_PREFERENCE_KEY -> PhotoSavePlace.of(storedValue).label
         "delayFewReplies" -> storedValue.filter(Char::isDigit).let {
             if (it == "0") "0（ソートしない）" else it.ifBlank { storedValue }
         }
@@ -966,6 +977,7 @@ internal fun String.toshiakiSettingsEntries(): List<ToshiakiSettingEntry> = when
     "storage" -> listOf(
         ToshiakiSettingEntry("保存ファイル", "未設定時：保存時にフォルダを選択", preferenceKey = "dummyDownloadDir"),
         ToshiakiSettingEntry("手書きファイル", "未設定時: 一時保存。残す場合は保存先を設定", preferenceKey = "dummyDrawingDir"),
+        ToshiakiSettingEntry("画像・動画の保存先", PhotoSavePlace.ASK.label, preferenceKey = PHOTO_SAVE_PLACE_PREFERENCE_KEY),
         ToshiakiSettingEntry("画像キャッシュ上限", "512MB", preferenceKey = "commonImageCache"),
         ToshiakiSettingEntry("画像キャッシュの保存先", "端末ストレージ", preferenceKey = "dummyImageCacheLocation"),
         ToshiakiSettingEntry("画像キャッシュのクリア", "使用量を計算中", preferenceKey = "dummyImageCacheClear"),
@@ -1041,6 +1053,7 @@ internal fun String.toshiakiSettingsEntries(): List<ToshiakiSettingEntry> = when
         ToshiakiSettingEntry("低画質サムネイル", "OFF", preferenceKey = "catalogEco"),
         ToshiakiSettingEntry("携帯回線時に低画質", "OFF", preferenceKey = "catalogMobileEco"),
         ToshiakiSettingEntry("プライバシー透明度", "20%", preferenceKey = "commonPrivacyAlpha"),
+        ToshiakiSettingEntry("画像NGの判定中を表示", "ON", preferenceKey = TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY),
         ToshiakiSettingEntry("画像の上にレス数を重ねる", "ON", preferenceKey = "catalogGridViewResCountOnThumb"),
         ToshiakiSettingEntry("タイトルの長さ", "4文字", preferenceKey = "catalogGridViewTitleLength"),
         ToshiakiSettingEntry("フォントサイズ", "14sp", preferenceKey = "catalogGridViewTitleFontSize"),
@@ -1124,7 +1137,9 @@ internal fun toshiakiSettingsGroups(path: String, modernPresentation: Boolean = 
     val entries = path.toshiakiSettingsEntries().filterNot {
         (!modernPresentation && it.preferenceKey in FUTACHA_ONLY_CATALOG_KEYS) || modernPresentation && (
             (path == "design" && it.preferenceKey in setOf("designTheme", "designTextColor", "designNavigationBar")) ||
-                (path == "thread" && it.preferenceKey == TOSHIAKI_THREAD_DISPLAY_MODE_KEY)
+                (path == "thread" && it.preferenceKey == TOSHIAKI_THREAD_DISPLAY_MODE_KEY) ||
+                // ふたちゃ's catalog has no such label.
+                (path == "catalog" && it.preferenceKey == TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY)
             )
     }
     return when (path) {
@@ -1153,7 +1168,7 @@ internal fun toshiakiSettingsGroups(path: String, modernPresentation: Boolean = 
             )
         ).filter { it.second.isNotEmpty() }
         "storage" -> listOf(
-            "保存先" to entries.toshiakiKeys("dummyDownloadDir", "dummyDrawingDir"),
+            "保存先" to entries.toshiakiKeys("dummyDownloadDir", "dummyDrawingDir", PHOTO_SAVE_PLACE_PREFERENCE_KEY),
             "キャッシュ" to entries.toshiakiKeys(
                 "commonImageCache", "dummyImageCacheLocation", "dummyImageCacheClear",
                 "commonCatalogImageCache", "dummyCatalogImageCacheLocation",
@@ -1188,8 +1203,8 @@ internal fun toshiakiSettingsGroups(path: String, modernPresentation: Boolean = 
                 "catalogOpenWithReload", TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY, "catalogThreadOpenWithReload", "catalogReloadScrollTop", "catalogThreadSize",
                 "catalogFindThreadDeleted", "catalogAppendDropped", "catalogTitleLength"
             ),
-            // ふたちゃ only (may 1449174385); としあき(仮)'s page never shows this section.
-            "ふたちゃ拡張" to entries.toshiakiKeys(FUTACHA_CATALOG_NEW_REPLIES_BADGE_KEY, FUTACHA_CATALOG_READ_COLOR_KEY)
+            // Each mode's own additions: ふたちゃ's two (may 1449174385), としあき(仮)'s label.
+            "ふたちゃ拡張" to entries.toshiakiKeys(TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY, FUTACHA_CATALOG_NEW_REPLIES_BADGE_KEY, FUTACHA_CATALOG_READ_COLOR_KEY)
         ).filter { it.second.isNotEmpty() }
         "thread" -> listOf(
             "全般" to entries.toshiakiKeys(
@@ -1223,7 +1238,7 @@ internal fun toshiakiIsBooleanPreference(path: String, entry: ToshiakiSettingEnt
         "catalogPullToRefresh", "catalogFastScroll", "catalogThumbCrop", "catalogEco",
         "catalogMobileEco", "catalogGridViewResCountOnThumb", "catalogOpenWithReload", TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY, "catalogThreadOpenWithReload",
         "catalogReloadScrollTop", "catalogFindThreadDeleted", "catalogAppendDropped",
-        FUTACHA_CATALOG_NEW_REPLIES_BADGE_KEY, FUTACHA_CATALOG_READ_COLOR_KEY,
+        TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY, FUTACHA_CATALOG_NEW_REPLIES_BADGE_KEY, FUTACHA_CATALOG_READ_COLOR_KEY,
         "threadPullToRefresh", "threadFastScroll", "threadNg",
         "threadHideDefaultNameAndSubject", "threadHeaderQuoteSimple",
         "viewerWebMSwitchMp4", TOSHIAKI_VIEWER_TAP_TOOLBAR_KEY,

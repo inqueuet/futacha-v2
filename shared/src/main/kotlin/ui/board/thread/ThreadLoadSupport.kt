@@ -34,6 +34,7 @@ internal sealed interface ThreadUiState {
 internal fun buildThreadInitialLoadErrorMessage(error: Throwable, statusCode: Int?): String {
     val message = error.message
     return when {
+        error is ThreadArchivesSilentException -> THREAD_ARCHIVES_SILENT_MESSAGE
         isThreadLoadTimeout(error) -> "タイムアウト: サーバーが応答しません"
         statusCode == 404 -> "スレッドが見つかりません (404)"
         statusCode == 410 -> "スレッドは削除済みです (410)"
@@ -142,9 +143,10 @@ internal fun buildThreadRefreshSuccessMessage(usedOffline: Boolean): String? {
 }
 
 internal fun buildThreadRefreshFailureMessage(error: Throwable, statusCode: Int?): String {
-    return when (statusCode) {
-        404 -> "更新に失敗しました: スレッドが見つかりません (404)"
-        410 -> "更新に失敗しました: スレッドは削除済みです (410)"
+    return when {
+        error is ThreadArchivesSilentException -> "更新に失敗しました: $THREAD_ARCHIVES_SILENT_MESSAGE"
+        statusCode == 404 -> "更新に失敗しました: スレッドが見つかりません (404)"
+        statusCode == 410 -> "更新に失敗しました: スレッドは削除済みです (410)"
         else -> "更新に失敗しました: ${error.message ?: "不明なエラー"}"
     }
 }
@@ -275,13 +277,6 @@ internal sealed interface ThreadLoadPostOfflineDecision {
     data class Fail(val error: Throwable) : ThreadLoadPostOfflineDecision
 }
 
-internal fun buildArchiveFallbackTimeoutMessage(
-    threadId: String,
-    timeoutMillis: Long
-): String {
-    return "Archive fallback timed out for threadId=$threadId after ${timeoutMillis}ms"
-}
-
 internal fun buildArchiveRefreshSuccessLogMessage(threadId: String): String {
     return "Archive refresh succeeded for $threadId"
 }
@@ -330,12 +325,12 @@ internal fun resolveThreadLoadPostArchiveDecision(
                 ThreadLoadPostArchiveDecision.Fail(primaryError)
             }
         }
-        ArchiveFallbackOutcome.NoMatch, ArchiveFallbackOutcome.Unreached -> {
-            if (fallbackState.shouldTryOfflineFallback) {
-                ThreadLoadPostArchiveDecision.TryOffline
-            } else {
-                ThreadLoadPostArchiveDecision.Fail(primaryError)
-            }
+        ArchiveFallbackOutcome.NoMatch, ArchiveFallbackOutcome.Unreached -> when {
+            fallbackState.shouldTryOfflineFallback -> ThreadLoadPostArchiveDecision.TryOffline
+            // The board's 404 alone would read as "in no archive either".
+            archiveOutcome == ArchiveFallbackOutcome.Unreached ->
+                ThreadLoadPostArchiveDecision.Fail(ThreadArchivesSilentException(primaryError))
+            else -> ThreadLoadPostArchiveDecision.Fail(primaryError)
         }
     }
 }

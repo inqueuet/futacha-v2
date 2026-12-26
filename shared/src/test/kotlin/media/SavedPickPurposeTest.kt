@@ -74,4 +74,26 @@ class SavedPickPurposeTest {
         assertEquals(false, now.isLatest(assertNotNull(now.decode("font", now.encode(mine)))))
         listOf(null, "", ":", "x:1", now.encode(mine).substringBefore(':') + ":x").forEach { assertNull(now.decode("font", it), it) }
     }
+
+    /** A saved request that is not whole, or of another form, takes nothing back, whichever process made it. */
+    @Test fun onlyAWholeSavedRequestOfThePlaceIsTakenBack() {
+        val ended = LatestChanges<String>()
+        val whole = ended.encode(ended.ask("draft"), "thread", afterTheEnd = true)
+        val parts = whole.split(':')
+        assertEquals(4, parts.size)
+        val broken = listOf(
+            null, "", ":::", "::${parts[2]}:take", ended.encode(ended.ask("draft")), parts.dropLast(1).joinToString(":"), "$whole:x",
+            whole.replace(":${parts[1]}:", ":x:"), whole.replace(parts[2], "0"), whole.replace(":take", ":"), whole.replace(":take", ":tell"),
+        )
+        for (text in broken) {
+            val now = LatestChanges<String>()
+            assertNull(now.takeBack("draft", text, "thread"), "$text")
+            // A refusal is no change of the person's: the whole one still comes in.
+            assertNotNull(now.takeBack("draft", whole, "thread"), "after $text")
+        }
+        val now = LatestChanges<String>()
+        val mine = now.encode(now.ask("draft"), "thread", afterTheEnd = false)
+        assertEquals(false, assertNotNull(now.takeBack("draft", mine, "thread")).fromEndedProcess)
+        assertNull(now.takeBack("draft", mine, "other"))
+    }
 }

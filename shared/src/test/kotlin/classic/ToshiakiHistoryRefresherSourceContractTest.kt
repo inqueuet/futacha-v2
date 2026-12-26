@@ -21,7 +21,7 @@ class ToshiakiHistoryRefresherSourceContractTest {
         // Same bounds as ふたちゃ's drawer refresh: no auto-saved copies, a few threads, a timeout.
         assertTrue(tools.contains("autoSaveBudgetMillis = 0L"))
         assertTrue(tools.contains("maxAutoSavesPerRun = 0"))
-        assertTrue(tools.contains("withTimeoutOrNull(TOSHIAKI_HISTORY_REFRESH_TIMEOUT_MILLIS)"))
+        assertTrue(tools.contains("withSilenceLimitOrNull(TOSHIAKI_HISTORY_REFRESH_TIMEOUT_MILLIS)"))
         assertTrue(tools.contains("HistoryRefresher.RefreshAlreadyRunningException"))
     }
 }

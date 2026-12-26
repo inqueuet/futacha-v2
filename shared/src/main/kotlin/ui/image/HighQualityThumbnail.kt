@@ -482,6 +482,30 @@ internal fun isTransientHighQualityFailure(failure: Throwable?): Boolean {
 internal fun ImageRequest.Builder.staticImageDecoding(): ImageRequest.Builder =
     decoderFactory(BitmapFactoryDecoder.Factory())
 
+/**
+ * Whether a small picture of [url] stays still: the shared 「サムネイルのGIFを動かす」 ([animates], [LocalThumbnailGifAnimation])
+ * is off and it can move. Every small
+ * picture that builds a request of its own passes this to [stillPicture] (ThumbnailAnimationArchitectureTest): a slot
+ * given the original itself (a あぷ小 picture, a fallback) moved whatever the switch said. A plain function: a composable
+ * one was one more composition for every picture of a list.
+ */
+internal fun thumbnailStaysStill(url: String?, animates: Boolean): Boolean = !animates && mayBeMovingPicture(url)
+
+/**
+ * [staticImageDecoding] when [still] ([thumbnailStaysStill]), kept in memory apart from the one that moves, or the still
+ * frame would go on being shown once the switch is on again.
+ */
+internal fun ImageRequest.Builder.stillPicture(still: Boolean): ImageRequest.Builder =
+    if (still) staticImageDecoding().memoryCacheKeyExtra("still", "1") else this
+
+/** Whether [url] names a kind of picture that can move. A video is not one: only its own decoder reads its first frame. */
+internal fun mayBeMovingPicture(url: String?): Boolean {
+    val path = url?.substringBefore('?')?.substringBefore('#') ?: return false
+    return path.substringAfterLast('.', "").lowercase() in MOVING_PICTURE_EXTENSIONS
+}
+
+private val MOVING_PICTURE_EXTENSIONS = setOf("gif", "webp", "png", "apng")
+
 // BitmapFactory and ImageDecoder already subsample to the requested size while decoding.
 /**
  * Decodes the original straight to the slot size. Platforms whose decoder

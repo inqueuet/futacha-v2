@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.getValue
@@ -101,7 +102,7 @@ internal suspend fun refreshToshiakiCatalog(
         // unfixed on Android 11.
         showLoadingIndicator = true
         val refreshResult = try {
-            val refreshResult = withTimeoutOrNull(TOSHIAKI_CATALOG_REFRESH_TIMEOUT_MILLIS) {
+            val refreshResult = withSilenceLimitOrNull(TOSHIAKI_CATALOG_REFRESH_TIMEOUT_MILLIS) {
                 fetchCompatCatalogItems(
                     repository = activeRepository,
                     boardUrl = board.originalUrl,

@@ -509,7 +509,7 @@ internal fun rememberFutaberMediaSaver(
     val withSaveDestination = rememberCompatManualSaveDestinationLauncher(store, preferences) {
         holder.onMessage(it.toCompatUserMessage("保存先の設定を記録できませんでした"))
     }
-    val choosePhotoSaveDestination = rememberPhotoSaveDestination(httpClient, fileSystem) { holder.onMessage(it) }
+    val choosePhotoSaveDestination = rememberPhotoSaveDestination(httpClient, fileSystem, preferences, store) { holder.onMessage(it) }
     val copyImage = com.valoser.futacha.shared.ui.image.rememberImageCopyAction(httpClient) { holder.onMessage(it) }
     // Set before the first composition ends too, so a press that comes at once already finds them.
     holder.scope = scope

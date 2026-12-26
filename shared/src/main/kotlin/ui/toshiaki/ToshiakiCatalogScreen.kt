@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.ui.EndsAfter
@@ -111,7 +112,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -517,7 +517,7 @@ private fun ToshiakiCatalogScreenContent(
             candidates.map { item ->
                 async {
                     val title = semaphore.withPermit {
-                        withTimeoutOrNull(1_800L) {
+                        withSilenceLimitOrNull(1_800L) {
                             runSuspendCatchingPreservingCancellation {
                                 activeRepository.resolveCatalogDisplayTitle(
                                     board = board.originalUrl,
@@ -1115,6 +1115,7 @@ private fun ToshiakiCatalogScreenContent(
         catalogGridState = catalogGridState,
         catalogLoad = catalogLoad,
         catalogImageNgProgressState = catalogImageNgProgressState,
+        catalogImageNgProgressShown = preferences.classicPreferenceValue("catalog", TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY) != "OFF",
         catalogLayout = catalogLayout,
         catalogListState = catalogListState,
         catalogLowQuality = catalogLowQuality,

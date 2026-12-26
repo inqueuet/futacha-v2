@@ -3,13 +3,10 @@ package com.valoser.futacha.shared.parser
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.ensureActive
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 internal data class ThreadReplyParsingConfig(
     val tag: String,
     val maxChunkSize: Int,
-    val maxParseTimeMs: Long,
     val maxSingleBlockSize: Int,
     val maxIterations: Int,
     val maxPosts: Int,
@@ -34,12 +31,14 @@ private sealed interface ThreadReplyBlockScanResult {
     data class Error(val reason: String) : ThreadReplyBlockScanResult
 }
 
+/**
+ * The replies of a page. Ended by the page's end, the count limits of [config] or a cancel, never by the time taken: a slow
+ * phone reads the same replies as a fast one.
+ */
 internal suspend fun parseThreadReplyBlocks(
     repliesHtml: String,
     initialSearchStart: Int,
     config: ThreadReplyParsingConfig,
-    /** Start of the whole parse; [ThreadReplyParsingConfig.maxParseTimeMs] is measured from it. */
-    parseStartedAt: TimeMark = TimeSource.Monotonic.markNow(),
     parsePostBlock: suspend (String) -> Post?
 ): ThreadReplyParsingResult {
     val posts = mutableListOf<Post>()
@@ -55,14 +54,6 @@ internal suspend fun parseThreadReplyBlocks(
     ) {
         iterationCount++
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
-
-        val elapsed = parseStartedAt.elapsedNow().inWholeMilliseconds
-        if (elapsed > config.maxParseTimeMs) {
-            Logger.e(config.tag, "Parse timeout exceeded ($elapsed ms), stopping parse")
-            isTruncated = true
-            truncationReason = "Parse timeout exceeded (${elapsed}ms > ${config.maxParseTimeMs}ms)"
-            break
-        }
 
         if (searchStart == lastSearchStart) {
             Logger.e(config.tag, "Search position stalled at $searchStart, stopping parse")

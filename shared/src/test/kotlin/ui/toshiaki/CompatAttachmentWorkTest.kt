@@ -14,7 +14,7 @@ import com.valoser.futacha.shared.util.scrubVideoLocationText
 // a picture lost its place crashed the app (a bare launch).
 class CompatAttachmentWorkTest {
     @Test fun theFormWaitsUntilTheLastPieceOfWorkEnds() = kotlinx.coroutines.runBlocking {
-        val work = ToshiakiAttachmentWork(com.valoser.futacha.shared.ui.picker.PostFormWork("toshiaki:wait"))
+        val work = ToshiakiAttachmentWork(com.valoser.futacha.shared.ui.picker.PostFormWork("toshiaki:wait") { "toshiaki:wait" })
         val compression = kotlinx.coroutines.Job()
         val save = kotlinx.coroutines.Job()
         val _ = work.follow(compression)
@@ -34,7 +34,7 @@ class CompatAttachmentWorkTest {
     }
 
     @Test fun aLaterChoiceWinsOverAnEarlierOneReadyLate() {
-        val work = ToshiakiAttachmentWork(com.valoser.futacha.shared.ui.picker.PostFormWork("toshiaki:later"))
+        val work = ToshiakiAttachmentWork(com.valoser.futacha.shared.ui.picker.PostFormWork("toshiaki:later") { "toshiaki:later" })
         val first = work.newPick()
         val second = work.newPick()
         assertFalse(work.isLatest(first))

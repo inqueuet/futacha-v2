@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.util.SilenceLimitException
+import com.valoser.futacha.shared.util.withSilenceLimit
 import com.valoser.futacha.shared.ui.board.whileSendingThrowing
 import kotlinx.coroutines.job
 import com.valoser.futacha.shared.util.launchAlwaysCleaning
@@ -19,7 +21,6 @@ import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -124,21 +125,8 @@ internal fun buildCatalogPersistenceBindings(
     )
 }
 
-/**
- * Rethrows [error] when it is a real cancellation. A [TimeoutCancellationException] raised by the
- * load's own withTimeout is not one: it must be handled as a failure so the UI never stays Loading.
- */
-private suspend fun rethrowUnlessCatalogLoadTimeout(error: Exception) {
-    if (error is TimeoutCancellationException) {
-        // The enclosing job itself may have been cancelled at the same time.
-        currentCoroutineContext().ensureActive()
-    } else if (error is CancellationException) {
-        throw error
-    }
-}
-
 private fun buildCatalogLoadFailureMessage(error: Throwable): String =
-    if (error is TimeoutCancellationException) "タイムアウト: サーバーが応答しません"
+    if (error is SilenceLimitException) "タイムアウト: サーバーが応答しません"
     else buildCatalogLoadErrorMessage(error)
 
 internal data class CatalogExecutionBindings(
@@ -204,16 +192,14 @@ internal fun buildCatalogInitialLoadBindings(
                         setLastCatalogItems(catalog.items)
                     }
                     try {
-                        val catalog = withTimeout(CATALOG_LOAD_TIMEOUT_MS) {
+                        val catalog = withSilenceLimit(CATALOG_LOAD_TIMEOUT_MS) {
                             run {
                                 loadCatalogItems(board, loadedMode) { applyCatalog(it, partial = true) }
                             }
                         }
                         applyCatalog(catalog)
                     } catch (e: Exception) {
-                        // withTimeout reports its own expiry as a CancellationException. Only a real
-                        // cancellation of this load may be rethrown; the timeout must end in Error.
-                        rethrowUnlessCatalogLoadTimeout(e)
+                        if (e is CancellationException) throw e
                         if (
                             !hasAppliedCatalog &&
                             shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)
@@ -457,7 +443,7 @@ internal fun buildCatalogExecutionBindings(
                     }
                     try {
                         clearCatalogWatchSourceCache(board.url)
-                        val catalog = withTimeout(CATALOG_LOAD_TIMEOUT_MS) {
+                        val catalog = withSilenceLimit(CATALOG_LOAD_TIMEOUT_MS) {
                             run {
                                 loadCatalogItems(board, loadedMode) { applyCatalog(it, partial = true) }
                             }
@@ -465,7 +451,7 @@ internal fun buildCatalogExecutionBindings(
                         applyCatalog(catalog)
                         resultMessage = buildCatalogRefreshSuccessMessage()
                     } catch (e: Exception) {
-                        rethrowUnlessCatalogLoadTimeout(e)
+                        if (e is CancellationException) throw e
                         if (shouldApplyCatalogRequestResult(isActive, currentCatalogLoadGeneration(), requestGeneration)) {
                             // Told also when a part of the list came first: the rest of it is missing.
                             resultMessage = buildCatalogRefreshFailureMessage()

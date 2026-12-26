@@ -393,7 +393,7 @@ internal fun ToshiakiPostScreen(
     var draftLoadFailed by postDraft.draftLoadFailedState
     // Gemini 12-07 M-06 / r2 R2-M04: the attachment work still running, counted; the first one done no longer ends
     // the wait of the next, nor does a save end that of the compression handing it on.
-    val formWork = com.valoser.futacha.shared.ui.picker.rememberPostFormWork("toshiaki:$ownerKey")
+    val formWork = com.valoser.futacha.shared.ui.picker.rememberPostFormWork("toshiaki:$ownerKey", draft = ownerKey)
     val attachmentWork = remember(formWork) { ToshiakiAttachmentWork(formWork) }
     val postSending = remember(ownerKey) { ToshiakiPostSendState() }
     var sending by postSending.sendingState
@@ -824,11 +824,18 @@ internal fun ToshiakiPostScreen(
     val isAimogeBoard = remember(board.originalUrl) {
         com.valoser.futacha.shared.site.boardSiteOf(board.originalUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE
     }
-    val aimogeExtrasOwner = rememberAimogeExtrasOwner(attachment, ownerKey, board.originalUrl, matchContent = true) { message = it }
+    val aimogeExtrasOwner = rememberAimogeExtrasOwner(
+        attachment, ownerKey, board.originalUrl, matchContent = true,
+        kept = rememberAimogeExtrasKeptIn(fileSystem, board.originalUrl, "toshiaki:$ownerKey")
+    ) { message = it }
     val launchMultiplePicker = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = toshiakiMultiPickMax(isAimogeBoard),
         maxBytes = POST_ATTACHMENT_MAX_BYTES,
         work = formWork,
+        restGoWithTheFirst = isAimogeBoard,
+        firstIsTheAttachment = {
+            attachment == null && attachmentLocator == null && (isBuild || postingCapabilities.replyAttachmentsAllowed)
+        },
         onSelectionError = { message = it },
         // Runs as the pick's change, asked for as the picker opened: what the form had then decides where they go.
         onImagesSelected = { picked, notice, pick ->
@@ -844,7 +851,7 @@ internal fun ToshiakiPostScreen(
                         located, attachment, isBuild || postingCapabilities.replyAttachmentsAllowed, isAimogeBoard, board.originalUrl,
                         // Taken only once the form named it the attachment (G13); a failure is told by the form.
                         setAttachment = { image -> takeAttachment(image, pick) },
-                        upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", deleteKey.ifBlank { storedDeleteKey }, appVersion).getOrThrow() } },
+                        upload = client?.takeUnless { pick.fromEndedProcess }?.let { c -> { image -> uploadCompatUps(c, image, "", deleteKey.ifBlank { storedDeleteKey }, appVersion).getOrThrow() } },
                         // Through the pick's own change: a form started over since keeps its body, and the name is told.
                         appendName = { name ->
                             var added = false

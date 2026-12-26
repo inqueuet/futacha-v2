@@ -34,7 +34,7 @@ class ThreadFormImeInstrumentedTest {
         val comment = (1..6).joinToString("\n") { "行$it のテキスト" }
         rule.setContent {
             MaterialTheme { CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                ThreadFormDialog(title = "返信", subtitle = null, attachmentPickerPreference = AttachmentPickerPreference.MEDIA,
+                ThreadFormDialog(title = "返信", draftKey = "test", subtitle = null, attachmentPickerPreference = AttachmentPickerPreference.MEDIA,
                     preferredFileManagerPackage = null, emailPresets = listOf("sage"), comment = comment, onCommentChange = {},
                     name = "", onNameChange = {}, email = "", onEmailChange = {}, subject = "", onSubjectChange = {},
                     password = "key", onPasswordChange = {}, selectedImage = null, onImageSelected = {}, pendingInput = null, onPendingInputChange = {},

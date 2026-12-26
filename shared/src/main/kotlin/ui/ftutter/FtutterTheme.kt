@@ -68,8 +68,15 @@ data class FtutterColorOverrides(
     val pickUp: Long = 0xFFFF9800L,
     val onPickUp: Long = 0xFFFFFFFFL,
     val kakikomi: Long = 0xFFFF6E40L,
-    val henshin: Long = 0xFF4CAF50L
+    val henshin: Long = 0xFF4CAF50L,
+    /** 原作に無い項目（本文の色は原作では固定）。 */
+    val quote: Long = 0xFF789922L,
+    val link: Long = 0xFF03A9F4L,
+    val deleted: Long = 0xFFF44336L
 )
+
+/** エラーや、閉じる・消えるの印の赤。本文の「削除」の色を変えても変わらない。 */
+internal val FTUTTER_ALERT_COLOR = Color(0xFFF44336)
 
 /** 画面の色。原作の Setting_Design の各Providerと同じ規則で、ColorScheme と色個別設定から決める。 */
 @Immutable
@@ -100,10 +107,10 @@ data class FtutterColors(
     val gesture: Color,
     val scrollBar: Color,
     val indicator: Color = gesture,
-    /** 本文の色（原作の固定値）。 */
-    val deleted: Color = Color(0xFFF44336),
-    val link: Color = Color(0xFF03A9F4),
-    val quote: Color = Color(0xFF789922)
+    /** 本文の色（既定は原作の固定値）。 */
+    val deleted: Color,
+    val link: Color,
+    val quote: Color
 )
 
 /** 生成した19色の配列の役割の並び（FtutterSeedSchemes.kt の先頭の注記と同じ）。 */
@@ -214,7 +221,10 @@ internal fun ftutterColors(
         henshin = Color(overrides.henshin.toInt()),
         gesture = overrides.gesture.asColor() ?: scheme.primary,
         scrollBar = overrides.scrollBar.asColor() ?: scheme.primary.copy(alpha = 0.7f),
-        indicator = overrides.indicator.asColor() ?: scheme.primary
+        indicator = overrides.indicator.asColor() ?: scheme.primary,
+        deleted = Color(overrides.deleted.toInt()),
+        link = Color(overrides.link.toInt()),
+        quote = Color(overrides.quote.toInt())
     )
 }
 

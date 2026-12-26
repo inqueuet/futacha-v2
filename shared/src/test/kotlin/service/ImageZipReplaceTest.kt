@@ -40,16 +40,19 @@ class ImageZipReplaceTest {
         var besides = 0
         var replaced = 0
         // What the page still lists, and what the server still has.
-        for (listed in subsets.filter { it.isNotEmpty() }) for (left in subsets) {
+        // Whether the app still knows what the earlier ZIP holds: then its pictures are taken from it, gone or not.
+        for (known in listOf(false, true)) for (listed in subsets.filter { it.isNotEmpty() }) for (left in subsets) {
             val files = InMemoryFileSystem()
             save(files, names, names.toSet()).getOrThrow()
+            if (!known) runBlocking { files.deleteRecursively(ZIP_RESUME_DIRECTORY).getOrThrow() }
             asked.clear()
             val second = save(files, listed, left.toSet())
-            assertEquals(1, left.filter { it in listed }.maxOfOrNull { name -> asked.count { it == name } } ?: 1, "each picture is downloaded once: listed $listed, on the server $left: $asked")
-            val where = "listed $listed, on the server $left"
+            val where = "listed $listed, on the server $left, the earlier ZIP known: $known"
+            if (known) assertEquals(emptyList(), asked.toList(), where)
+            else assertEquals(1, left.filter { it in listed }.maxOfOrNull { name -> asked.count { it == name } } ?: 1, "each picture is downloaded once: $where: $asked")
             val now = runBlocking { files.readBytes("manual/$zipName").getOrThrow() }
             assertEquals(names.toSet(), namesIn(now), "the ZIP under the name still holds all: $where")
-            val got = listed.intersect(left.toSet())
+            val got = if (known) listed.toSet() else listed.intersect(left.toSet())
             assertEquals(got.isNotEmpty(), second.isSuccess, where)
             second.getOrNull()?.let { saved ->
                 assertEquals(got.size to listed.size - got.size, saved.savedItems to saved.failedItems, where)
@@ -57,7 +60,7 @@ class ImageZipReplaceTest {
                 assertEquals(got, namesIn(own).also { if (saved.fileName == zipName) replaced++ else besides++ }, where)
             }
         }
-        assertEquals(1, replaced, "only the save that got all three")
+        assertEquals(1 + subsets.size, replaced, "only the saves that got all three")
         assertEquals(true, besides > 10, "$besides")
     }
 
@@ -93,18 +96,18 @@ class ImageZipReplaceTest {
     /** Two pictures of other addresses can both be `1.jpg`: a save of the one replaced the only copy of the other. */
     @Test fun aPictureOfTheSameNameWithOtherContentNeverTakesThePlaceOfTheEarlierOne() {
         val files = InMemoryFileSystem()
-        fun saveAnswering(content: String) = runBlocking {
+        fun saveAnswering(content: String, host: String) = runBlocking {
             FakeHttp(HttpStack.OkHttp) { respond(content.encodeToByteArray(), status = 200) }.use { client ->
-                ImageZipSaveService(client.http, files).save(listOf("https://may.2chan.net/b/src/1.jpg"), "b", "9",
+                ImageZipSaveService(client.http, files).save(listOf("https://$host.2chan.net/b/src/1.jpg"), "b", "9",
                     baseDirectory = "manual", whenWritten = {}).getOrThrow()
             }
         }
-        assertEquals(zipName, saveAnswering("AAAA").fileName)
+        assertEquals(zipName, saveAnswering("AAAA", "may").fileName)
         val earlier = runBlocking { files.readBytes("manual/$zipName").getOrThrow() }
-        assertEquals("b_9_media_2.zip", saveAnswering("BBBB").fileName)
+        assertEquals("b_9_media_2.zip", saveAnswering("BBBB", "img").fileName)
         assertContentEquals(earlier, runBlocking { files.readBytes("manual/$zipName").getOrThrow() })
         // The very same picture again replaces it: no second ZIP is made for nothing.
-        assertEquals(zipName, saveAnswering("AAAA").fileName)
+        assertEquals(zipName, saveAnswering("AAAA", "may").fileName)
     }
 
     /**

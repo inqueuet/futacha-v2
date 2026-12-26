@@ -19,6 +19,9 @@ private val MOCK_THREAD_URL_ID_REGEX = Regex("""(\p{Nd}+)(?:\.htm)?$""")
 class FakeBoardRepository(
     private val onAccess: suspend () -> Unit = {}
 ) : BoardRepository {
+    override suspend fun getPostingCapabilities(board: String, threadId: String?): com.valoser.futacha.shared.network.BoardPostingCapabilities =
+        com.valoser.futacha.shared.network.defaultBoardPostingCapabilities(board)
+
     override suspend fun getCatalog(
         board: String,
         mode: CatalogMode

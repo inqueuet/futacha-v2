@@ -112,9 +112,9 @@ import com.valoser.futacha.shared.ui.board.thread.isThreadSelfPost
 import com.valoser.futacha.shared.ui.board.thread.handleThreadUrlClick
 import com.valoser.futacha.shared.ui.board.thread.ThreadScreenRuntimeObjectSeed
 import com.valoser.futacha.shared.ui.board.thread.buildThreadScreenRuntimeObjectSeed
-import com.valoser.futacha.shared.ui.board.thread.ARCHIVE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.OFFLINE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.THREAD_MANUAL_SAVE_TIMEOUT_MS
+import com.valoser.futacha.shared.ui.board.thread.THREAD_LOCAL_STALE_LOAD_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.THREAD_REMOTE_LOAD_TIMEOUT_MS
 import org.junit.Rule
 
@@ -243,15 +243,11 @@ class ThreadScreenRuntimeLogicTest {
     @Test
     fun threadScreenRuntimeTimeouts_keepLoadAndSaveBounded() {
         assertTrue(THREAD_REMOTE_LOAD_TIMEOUT_MS in 70_000L..90_000L)
-        assertTrue(ARCHIVE_FALLBACK_TIMEOUT_MS <= 8_000L)
+        // The device's own copy of a long thread takes seconds to read on a slow phone; the board is asked after it.
+        assertTrue(THREAD_LOCAL_STALE_LOAD_TIMEOUT_MS in 5_000L..15_000L)
         // R-2a: the local read is only guarded against a provider that never answers (it was 5 s and cut
         // large threads off); on 404/410 it runs next to the archive, so the two do not add up there.
         assertTrue(OFFLINE_FALLBACK_TIMEOUT_MS in 30_000L..60_000L)
-        assertTrue(
-            THREAD_REMOTE_LOAD_TIMEOUT_MS +
-                ARCHIVE_FALLBACK_TIMEOUT_MS +
-                OFFLINE_FALLBACK_TIMEOUT_MS <= 145_000L
-        )
         assertEquals(3 * 60 * 60_000L, THREAD_MANUAL_SAVE_TIMEOUT_MS)
         assertEquals(THREAD_MANUAL_SAVE_TIMEOUT_MS, ThreadSaveService.DEFAULT_MAX_SAVE_DURATION_MS)
     }

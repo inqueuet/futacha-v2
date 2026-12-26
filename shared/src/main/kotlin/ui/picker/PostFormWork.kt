@@ -62,7 +62,15 @@ value class PostFormConfirmation internal constructor(internal val version: Long
  * form on screen, all of which runs in that form's own scope and so never outlives it.
  */
 @Stable
-class PostFormWork internal constructor(val form: String) {
+class PostFormWork internal constructor(
+    val form: String,
+    /**
+     * The draft on the form now (its board, and its thread for a reply). A form that shows one draft after another keeps
+     * one [form] name, so a file chosen before the app ended is checked against this: it goes to the draft it was
+     * chosen for, never to another thread's reply that opened first.
+     */
+    private val draft: () -> String,
+) {
     private val under = mutableStateListOf<Job>()
 
     /** Moves on every request asked and every change committed. */
@@ -78,19 +86,38 @@ class PostFormWork internal constructor(val form: String) {
         return postFormChanges.ask(PostFormSlot(form, piece))
     }
 
+    /**
+     * As [ask], for the form's own steps as it opens (its draft's picture read back, emptied for another draft): they are
+     * no choice of the person's, so a file they chose before the app ended still comes in ([request]).
+     */
+    fun askForTheForm(piece: PostFormPiece = PostFormPiece.ATTACHMENT): ChangeRequest<PostFormSlot> {
+        version++
+        return postFormChanges.askForTheApp(PostFormSlot(form, piece))
+    }
+
     /** Whether [request] is still the newest asked for its piece of this form. */
     fun isLatest(request: ChangeRequest<PostFormSlot>): Boolean =
         request.key.form == form && postFormChanges.isLatest(request)
 
-    /** [request] as a picker's purpose: it is kept with the wait for the other app and comes back with the file. */
-    fun purpose(request: ChangeRequest<PostFormSlot>): String = postFormChanges.encode(request)
+    /**
+     * [request] as a picker's purpose: it is kept with the wait for the other app and comes back with the file, also when
+     * Android ended the app behind the picker. [ifTheAppEnds] says what becomes of the file then.
+     */
+    fun purpose(request: ChangeRequest<PostFormSlot>, ifTheAppEnds: PickAfterTheAppEnded): String =
+        postFormChanges.encode(request, draft(), afterTheEnd = ifTheAppEnds == PickAfterTheAppEnded.TAKE)
 
     /**
-     * The request a picker's [purpose] carried, or null after [lost] (another form's, an ended process's, none): the file
-     * came back but cannot be taken, and the person who chose it is told ([POST_FORM_PICK_LOST]), never left waiting.
+     * The request a picker's [purpose] carried, also one of a process that ended behind the picker (the file is still
+     * what the person chose for this draft), or null after [lost] (another draft's, one that may not be taken after the
+     * end, one they replaced since, none): the file came back but cannot be taken, and the person who chose it is told
+     * ([POST_FORM_PICK_LOST]), never left waiting.
      */
-    fun request(purpose: String?, piece: PostFormPiece = PostFormPiece.ATTACHMENT, lost: () -> Unit): ChangeRequest<PostFormSlot>? =
-        postFormChanges.decode(PostFormSlot(form, piece), purpose) ?: run { lost(); null }
+    fun request(purpose: String?, piece: PostFormPiece = PostFormPiece.ATTACHMENT, lost: () -> Unit): ChangeRequest<PostFormSlot>? {
+        val request = postFormChanges.takeBack(PostFormSlot(form, piece), purpose, draft())
+        if (request == null) lost()
+        else if (request.fromEndedProcess) version++
+        return request
+    }
 
     /**
      * Runs [change] on [scope] for [request], counted in [isWorking] until it ends however it ends (an answer, a failure,
@@ -135,9 +162,21 @@ class PostFormWork internal constructor(val form: String) {
     fun isAsConfirmed(confirmation: PostFormConfirmation): Boolean = !isWorking && confirmation.version == version
 }
 
-/** The work of the post form [form] (one per draft), for as long as the form is on screen. */
+/** What becomes of a file chosen behind a picker when Android ends the app meanwhile. */
+enum class PickAfterTheAppEnded {
+    /** It is the draft's attachment when the form comes back. */
+    TAKE,
+
+    /**
+     * It is not taken, and the person is told: taking it would send it outside on its own (あぷ小), or decide where it
+     * goes by an attachment that is not back yet.
+     */
+    TELL,
+}
+
+/** The work of the post form [form] on the draft [draft], for as long as the form is on screen. */
 @Composable
-fun rememberPostFormWork(form: String): PostFormWork = remember(form) { PostFormWork(form) }
+fun rememberPostFormWork(form: String, draft: String): PostFormWork = remember(form, draft) { PostFormWork(form) { draft } }
 
 /** What a send that was confirmed before the form changed tells. */
 const val POST_FORM_CHANGED_SINCE_CONFIRMATION = "確認の後で添付や本文が変わりました。もう一度確認してください"

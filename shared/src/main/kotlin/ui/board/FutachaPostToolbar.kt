@@ -62,6 +62,8 @@ internal fun FutachaPostToolbar(
     prepareExtra: suspend (ImageData) -> Result<SanitizedAttachment> = { SanitizedAttachment.picked(it) },
     /** Which form of the board this is (reply or new thread): a closed form's あいもげ pictures come back only to it. */
     aimogeFormKey: Any? = null,
+    /** The very draft on the form ([com.valoser.futacha.shared.ui.board.thread.futachaPostDraftKey]): what its あいもげ pictures are kept under. */
+    draftKey: String,
 ) {
     val compositionLastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val scope = rememberCoroutineScope()
@@ -132,7 +134,10 @@ internal fun FutachaPostToolbar(
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
     val latestAttachment by rememberUpdatedState(currentAttachment)
-    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(currentAttachment, boardUrl, aimogeFormKey) { message = it }
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(
+        currentAttachment, boardUrl, aimogeFormKey,
+        kept = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasKeptIn(features.fileSystem, boardUrl, "futacha:$draftKey")
+    ) { message = it }
     // SanitizedAttachment step 3 (owner 2026-12-07, N1/N8): the form's 「位置情報・EXIFを削除」 switch is gone, so the
     // effects that processed the held あいもげ pictures again when it was turned on (M-07, R2-H1) are gone too: every
     // picture is picked through [prepareExtra], which always removes the place.
@@ -140,6 +145,8 @@ internal fun FutachaPostToolbar(
         maxCount = com.valoser.futacha.shared.ui.toshiaki.toshiakiMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         work = work,
+        restGoWithTheFirst = isAimogeBoard,
+        firstIsTheAttachment = { latestAttachment == null && attachmentAllowed },
         onSelectionError = { message = it },
         // Runs as the pick's change, asked for as the picker opened: a picture attached, shared or removed since
         // dropped it, so where the pictures go is decided by the form as it was then.
@@ -156,7 +163,7 @@ internal fun FutachaPostToolbar(
                 val told = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
                     picked, latestAttachment, attachmentAllowed, isAimogeBoard, boardUrl,
                     setAttachment = { image -> takePicture(image, request) },
-                    upload = client?.let { c -> { image -> uploadCompatUps(c, image, "", key, features.appVersion).getOrThrow() } },
+                    upload = client?.takeUnless { request.fromEndedProcess }?.let { c -> { image -> uploadCompatUps(c, image, "", key, features.appVersion).getOrThrow() } },
                     // Through the pick's own change: a form cleared since keeps its empty body, and the names that went up
                     // (the pictures are on あぷ小 already) are told instead.
                     appendName = { name -> work.commitNow(request) { onCommentChange(appendCompatPostText(latestComment, name)) } },

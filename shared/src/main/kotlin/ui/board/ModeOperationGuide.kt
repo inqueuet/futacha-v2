@@ -45,7 +45,7 @@ internal fun modeOperationGuide(profile: ExperienceProfile): List<ModeOperation>
             ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT ->
                 "投稿画面の「削除キー」欄に入力します。前回使った値が次の投稿にも入ります。自分の投稿を後で削除するための値で、投稿時に必要です。"
         }),
-        ModeOperation("save", "画像を保存する", "スレッドの画像をタップして大きく開き、画像ビューアの保存ボタンやメニューを使います。スレッドのメニューにある保存（ふたちゃ＝「保存」、としあき(仮)＝「ページを保存」、ふたばー風＝「スレッドを保存」、ふたったー風＝「スレを保存」）は、本文も保存する別の操作です。"),
+        ModeOperation("save", "画像を保存する", "スレッドの画像をタップして大きく開き、画像ビューアの保存ボタンやメニューを使います。保存先を選ぶ画面の「次からも同じ所に保存する」にチェックを付けると、次からは選ばずに保存します。スレッドのメニューにある保存（ふたちゃ＝「保存」、としあき(仮)＝「ページを保存」、ふたばー風＝「スレッドを保存」、ふたったー風＝「スレを保存」）は、本文も保存する別の操作です。"),
         ModeOperation("back", "前の画面へ戻る", "画面の戻るボタンを使います。OSの戻るも使えます。メニューや画像が開いている時は、まずそれを閉じて戻ります。"),
         ModeOperation("report-ng", "delとこのレスのNG", when (profile) {
             ExperienceProfile.FUTACHA, ExperienceProfile.TOSHIAKI_COMPAT ->

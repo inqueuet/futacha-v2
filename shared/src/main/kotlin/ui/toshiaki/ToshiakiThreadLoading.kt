@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.util.Logger
@@ -272,7 +273,7 @@ private suspend fun loadToshiakiThreadLive(
                            ?: DEFAULT_COMPAT_CACHE_RESPONSE_THRESHOLD
                    )
                    val fetchResult = try {
-                       withTimeoutOrNull(TOSHIAKI_THREAD_LOAD_TIMEOUT_MILLIS) {
+                       withSilenceLimitOrNull(TOSHIAKI_THREAD_LOAD_TIMEOUT_MILLIS) {
                            loadCompatThreadWithFallback(
                                sourceUrl = tab.originalUrl,
                                cacheEnabled = cacheEnabled,

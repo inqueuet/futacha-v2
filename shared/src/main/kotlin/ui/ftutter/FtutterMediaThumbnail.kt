@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
+import com.valoser.futacha.shared.ui.image.stillPicture
+import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +27,8 @@ import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
+import com.valoser.futacha.shared.classic.isCompatApuSmallMediaUrl
+import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
 import com.valoser.futacha.shared.ui.toshiaki.resolveCompatViewerMediaUrl
 import com.valoser.futacha.shared.ui.image.FutabaExtensionFallbackPolicy
@@ -61,9 +66,22 @@ internal fun ftutterMediaThumbnailPlan(
     crop = true
 )
 
+/**
+ * Whether a picture with no thumbnail of its own may be fetched for its cell. An あぷ・あぷ小 picture never has one on the
+ * server, and the thread shows it by 「あぷ小の画像読み込み」 ([apuAutoLoad]): the gallery follows the same setting. It only
+ * read what was stored before, so such a picture stayed empty there until the thread had loaded it (aimg 01a2a032). Any
+ * other picture without a thumbnail is still never fetched for a cell.
+ */
+internal fun ftutterCellOriginalNetwork(original: String, apuAutoLoad: Int): OriginalNetwork = when {
+    !isCompatApuSmallMediaUrl(original) -> OriginalNetwork.NEVER
+    ftutterLoadHighResolution(apuAutoLoad, wifi = false) -> OriginalNetwork.ALWAYS
+    ftutterLoadHighResolution(apuAutoLoad, wifi = true) -> OriginalNetwork.UNMETERED
+    else -> OriginalNetwork.NEVER
+}
+
 /** reduceThumbnail=OFF improves stretched thumbnails without unbounded original requests (audit M40). */
 @Composable
-internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, modifier: Modifier = Modifier) {
+internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, apuAutoLoad: Int, modifier: Modifier = Modifier) {
     val context = LocalPlatformContext.current
     // Reuse the app's loader, original store and low-memory concurrency/cache policy.
     val imageLoader = LocalFutachaImageLoader.current
@@ -72,11 +90,15 @@ internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, modifie
     val thumbnail = post.thumbnailUrl?.takeIf(String::isNotBlank)?.takeUnless(::isCompatVideoMediaUrl)?.let(::ftutterNetworkUrl)
     val source = thumbnail ?: original?.takeUnless(::isCompatVideoMediaUrl)
     var box by remember { mutableStateOf(IntSize.Zero) }
-    val request = remember(context, source, original, box) {
+    val still = thumbnailStaysStill(source, LocalThumbnailGifAnimation.current)
+    val unmetered = rememberUnmeteredNetwork()
+    val request = remember(context, source, original, box, still, apuAutoLoad, unmetered) {
         if (source != null && source == original) {
             // An absent thumbnail must not become an unrestricted original download.
-            buildHighQualityThumbnailRequest(context, HighQualityThumbnailPlan(source, OriginalNetwork.NEVER,
-                widthPx = box.width.coerceAtLeast(1), heightPx = box.height.coerceAtLeast(1), allowAnimation = false), useNetwork = false)
+            val network = ftutterCellOriginalNetwork(source, apuAutoLoad)
+            buildHighQualityThumbnailRequest(context, HighQualityThumbnailPlan(source, network,
+                widthPx = box.width.coerceAtLeast(1), heightPx = box.height.coerceAtLeast(1), allowAnimation = false),
+                useNetwork = network.mayUse(unmetered))
         } else {
             ImageRequest.Builder(context)
                 .data(source)
@@ -85,6 +107,7 @@ internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, modifie
                 .futabaExtensionFallbackPolicy(FutabaExtensionFallbackPolicy(maxAttempts = 0, allowVideoFallback = false, maxVideoAttempts = 0))
                 .skipArchiveImageFallback()
                 .boundedOriginalDecoding()
+                .stillPicture(still)
                 .build()
         }
     }

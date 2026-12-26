@@ -244,7 +244,6 @@
     <ID>SwallowedException:FutachaTabsAndWatcher.kt:failure: Exception</ID>
     <ID>SwallowedException:FutachaThreadFeatures.kt:failure: Exception</ID>
     <ID>SwallowedException:HttpBoardApi.kt:HttpBoardApi$e: Exception</ID>
-    <ID>SwallowedException:MixCatalogFetcher.kt:MixCatalogFetcher$e: TimeoutCancellationException</ID>
     <ID>SwallowedException:OpenAiService.kt:OpenAiService$e: IllegalArgumentException</ID>
     <ID>SwallowedException:OpenAiService.kt:OpenAiService$e: ResponseTooLargeException</ID>
     <ID>SwallowedException:OriginalMediaSession.kt:OriginalMediaSession$closedDuringRead: IllegalStateException</ID>
@@ -433,7 +432,6 @@
     <ID>TooGenericExceptionCaught:PersistentCookieStorage.kt:PersistentCookieStorage$error: Exception</ID>
     <ID>TooGenericExceptionCaught:PersistentCookieStorage.kt:PersistentCookieStorage$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:PhotoLibrary.kt:AndroidPhotoLibrary$e: Throwable</ID>
-    <ID>TooGenericExceptionCaught:PhotoSaveDestination.kt:e: Exception</ID>
     <ID>TooGenericExceptionCaught:PlainTextClipboard.kt:PlainTextClipboard$failure: Exception</ID>
     <ID>TooGenericExceptionCaught:PlatformStateStorage.kt:AndroidPlatformStateStorage$e: Exception</ID>
     <ID>TooGenericExceptionCaught:PlatformVideoPlayer.kt:failure: Exception</ID>
@@ -466,7 +464,6 @@
     <ID>TooGenericExceptionCaught:SupportPurchase.kt:SupportPurchaseClient$error: Exception</ID>
     <ID>TooGenericExceptionCaught:TextSpeaker.kt:SystemSpeechEngine$failure: Throwable</ID>
     <ID>TooGenericExceptionCaught:ThreadActionRunnerSupport.kt:error: Exception</ID>
-    <ID>TooGenericExceptionCaught:ThreadArchiveFallbackSupport.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:ThreadAutoSaveRunnerSupport.kt:error: Throwable</ID>
     <ID>TooGenericExceptionCaught:ThreadFeedbackEffects.kt:error: Exception</ID>
     <ID>TooGenericExceptionCaught:ThreadHtmlParserCore.kt:ThreadHtmlParserCore$e: Exception</ID>

@@ -192,6 +192,7 @@ class ThreadFeedback1442001717InstrumentedTest {
         rule.setContent { MaterialTheme {
             var comment by remember { mutableStateOf("") }
             com.valoser.futacha.shared.ui.board.thread.ThreadFormDialog(
+                draftKey = "test",
                 title = "返信", subtitle = null,
                 attachmentPickerPreference = com.valoser.futacha.shared.util.AttachmentPickerPreference.MEDIA,
                 preferredFileManagerPackage = null, emailPresets = emptyList(),

@@ -109,6 +109,7 @@ internal val NEVER_SHARED_DIRECTORIES = listOf(
     "futacha/futaber_wallpaper",
     "futacha/edit_sessions",
     "futacha/kept_attachments",
+    "futacha/aimoge_extras",
     "futacha/history_rescue",
     "futacha/futaber_mht_cache",
     "futacha/futaber_mht_tab_media",

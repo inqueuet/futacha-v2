@@ -1,10 +1,12 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.board.thread.buildThreadRefreshFailureMessage
+import com.valoser.futacha.shared.ui.board.thread.buildThreadInitialLoadErrorMessage
+import com.valoser.futacha.shared.network.statusCodeOrNull
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.testing.NeverCalled
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -17,7 +19,6 @@ import com.valoser.futacha.shared.ui.board.thread.ThreadLoadRunnerCallbacks
 import com.valoser.futacha.shared.ui.board.thread.buildThreadLoadRunnerConfig
 import com.valoser.futacha.shared.ui.board.thread.performThreadLoadWithOfflineFallback
 import com.valoser.futacha.shared.ui.board.thread.ArchiveFallbackOutcome
-import com.valoser.futacha.shared.ui.board.thread.ARCHIVE_FALLBACK_TIMEOUT_MS
 import com.valoser.futacha.shared.ui.board.thread.OFFLINE_FALLBACK_TIMEOUT_MS
 import org.junit.Rule
 
@@ -39,7 +40,6 @@ class GoneThreadSideBySideTest {
         effectiveBoardUrl = "https://may.2chan.net/b/futaba.php",
         threadUrlOverride = null,
         allowOfflineFallback = true,
-        archiveFallbackTimeoutMillis = ARCHIVE_FALLBACK_TIMEOUT_MS,
         offlineFallbackTimeoutMillis = OFFLINE_FALLBACK_TIMEOUT_MS
     )
 
@@ -55,27 +55,27 @@ class GoneThreadSideBySideTest {
 
     @Test
     fun aLargeLocalCopyThatTakesLongerThanTheOldLimitsStillOpens() = runTest {
-        // The archive never answers in time, and reading the 1000-reply copy takes 12 s (old: 8 s, then a 5 s cut).
+        // The archives do not answer, and reading the 1000-reply copy takes 12 s (old: 8 s, then a 5 s cut).
         val result = performThreadLoadWithOfflineFallback(config(), callbacks(
-            archive = { awaitCancellation() },
+            archive = { delay(10_000); ArchiveFallbackOutcome.Unreached },
             local = { delay(12_000); page(1000) }
         ))
         assertTrue(result.usedOffline)
         assertTrue(result.remoteGone)
         assertEquals(1001, result.page.posts.size)
-        // Read side by side: done when the local read is, not after the archive's 8 s plus it.
+        // Read side by side: done when the local read is, not after the archives' wait plus it.
         assertEquals(12_000L, currentTime)
     }
 
     @Test
-    fun aLocalCopyReadDuringTheArchiveWaitOpensWhenTheArchiveTimesOut() = runTest {
+    fun aLocalCopyReadDuringTheArchiveWaitOpensWhenTheArchivesDoNotAnswer() = runTest {
         val result = performThreadLoadWithOfflineFallback(config(), callbacks(
-            archive = { awaitCancellation() },
+            archive = { delay(8_000); ArchiveFallbackOutcome.Unreached },
             local = { delay(6_000); page(300) }
         ))
         assertTrue(result.usedOffline)
         assertEquals(301, result.page.posts.size)
-        assertEquals(ARCHIVE_FALLBACK_TIMEOUT_MS, currentTime)
+        assertEquals(8_000L, currentTime)
     }
 
     @Test
@@ -91,6 +91,34 @@ class GoneThreadSideBySideTest {
         assertFalse(result.usedOffline)
         assertEquals(2_000L, currentTime)
         assertTrue(localCancelled)
+    }
+
+    /** An archive that takes longer than any limit there was (a slow phone parsing 1000 replies) is waited for. */
+    @Test
+    fun anArchiveStillAtWorkIsNotCutOff() = runTest {
+        val result = performThreadLoadWithOfflineFallback(config(), callbacks(
+            archive = { delay(40_000); ArchiveFallbackOutcome.Success(page(1000), null) },
+            local = { null }
+        ))
+        assertTrue(result.fromArchive)
+        assertEquals(1001, result.page.posts.size)
+    }
+
+    /** Archives that did not answer are told as such, never as the board's 404 alone; the thread is still known as gone. */
+    @Test
+    fun archivesThatDoNotAnswerAreToldInsteadOfA404() = runTest {
+        suspend fun failure(outcome: ArchiveFallbackOutcome, offline: Boolean) = assertFailsWith<Exception> {
+            performThreadLoadWithOfflineFallback(config().copy(allowOfflineFallback = offline), callbacks(archive = { outcome }, local = { null }))
+        }
+        for (offline in listOf(true, false)) {
+            val silent = failure(ArchiveFallbackOutcome.Unreached, offline)
+            assertEquals(404, silent.statusCodeOrNull())
+            for (text in listOf(buildThreadInitialLoadErrorMessage(silent, 404), buildThreadRefreshFailureMessage(silent, 404))) {
+                assertTrue("過去ログから応答がありません" in text, text)
+                assertFalse("404" in text, text)
+            }
+            assertTrue("404" in buildThreadInitialLoadErrorMessage(failure(ArchiveFallbackOutcome.NotFound, offline), 404))
+        }
     }
 
     @Test

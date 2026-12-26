@@ -99,6 +99,26 @@ object AimogePendingExtras {
     }
 
     /**
+     * What [owner]'s form holds now (or put aside as it left the screen), and their first picture as it shows it (null
+     * until it does); null when it holds none.
+     */
+    internal class HeldNow(val pictures: List<SanitizedAttachment>, val first: ImageData?)
+
+    internal fun heldWithItsFirst(owner: Any): HeldNow? =
+        held.value.holds.lastOrNull { if (it.parkedKeys == null) it.owner === owner else it.formerOwner === owner }
+            ?.let { HeldNow(it.pictures, it.shown?.image ?: it.first.takeIf { _ -> it.parkedKeys != null }) }
+
+    /**
+     * [pictures] kept before the app ended ([AimogeKeptExtras]) go with [shown] again, on [owner]'s form. False when the
+     * form holds others by now (a pick made meanwhile is newer).
+     */
+    internal fun bringBack(boardUrl: String, owner: Any, pictures: List<SanitizedAttachment>, shown: SanitizedAttachment): Boolean {
+        val new = Held(slugOf(boardUrl) ?: return false, pictures, owner, first = shown.image, shown = shown)
+        held.update { now -> if (now.holds.any { it.parkedKeys == null && it.owner === owner }) now else now.copy(holds = now.holds + new) }
+        return held.value.holds.any { it === new }
+    }
+
+    /**
      * What may go with a post on this board now: a form's pictures only while it shows their first one. Phase 14 7-6
      * (12-C2): the repository no longer reads this; a post sends only what [captureForPost] fixed.
      */
@@ -275,9 +295,12 @@ object AimogePendingExtras {
     /**
      * C-4: a post that took [pictures] ([forPost]) went out: forgets them only while that very list is held.
      * A form that picked anew while the post was on its way (a second reply form in the same thread) keeps its pictures.
+     * What was kept of them on the disk goes with them, also when their form closed as it sent.
      */
-    fun clearIfStill(pictures: List<SanitizedAttachment>) {
+    suspend fun clearIfStill(pictures: List<SanitizedAttachment>) {
         held.update { now -> now.copy(holds = now.holds.filterNot { it.pictures === pictures }) }
+        // The post went out: a cancel of its caller does not leave its pictures kept.
+        withContext(kotlinx.coroutines.NonCancellable) { AimogeKeptExtras.sentEverywhere(pictures) }
     }
 
     /**

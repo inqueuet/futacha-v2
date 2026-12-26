@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.valoser.futacha.shared.analytics.CrashReporter
@@ -56,7 +57,7 @@ internal fun rememberFutachaBindingsRuntimeState(
         var partly: HistoryRefresher.RefreshResult? = null
         try {
             run {
-                val completed = kotlinx.coroutines.withTimeoutOrNull(UI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+                val completed = withSilenceLimitOrNull(UI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                     historyRefresher.refresh(
                         boardsSnapshot = persistedBoards,
                         historySnapshot = persistedHistory,

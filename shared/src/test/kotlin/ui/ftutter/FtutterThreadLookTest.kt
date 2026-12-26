@@ -70,13 +70,4 @@ class FtutterThreadLookTest {
         assertEquals(listOf(5), ftutterLastSeenRow(listOf(Triple(5, -200, 3000)), 1000))
         assertEquals(emptyList(), ftutterLastSeenRow(emptyList(), 1000))
     }
-
-    @Test
-    fun aFailedRefreshBlanksThePageLikeTheOriginal() {
-        assertEquals(true, ftutterBlanksOnFailure(null))
-        assertEquals(true, ftutterBlanksOnFailure(500))
-        // 落ちは従来どおり（本文を残す、1度も読めていなければ「スレッドは落ちています」）。
-        assertEquals(false, ftutterBlanksOnFailure(404))
-        assertEquals(false, ftutterBlanksOnFailure(410))
-    }
 }

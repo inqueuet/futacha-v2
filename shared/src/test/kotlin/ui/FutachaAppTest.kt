@@ -2193,6 +2193,9 @@ private class TestVersionChecker(
 }
 
 private class TestBoardRepository : BoardRepository {
+    override suspend fun getPostingCapabilities(board: String, threadId: String?) =
+        com.valoser.futacha.shared.network.defaultBoardPostingCapabilities(board)
+
     @get:Rule val never = NeverCalled()
 
     var closeAsyncCalls = 0

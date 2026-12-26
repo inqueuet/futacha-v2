@@ -70,10 +70,6 @@ internal class FtutterThreadLoadState(
     val errorTextState: State<String?> get() = heldErrorText
     var errorText by heldErrorText
         private set
-    private val heldFailedBlank = mutableStateOf<String?>(null)
-    val failedBlankState: State<String?> get() = heldFailedBlank
-    var failedBlank by heldFailedBlank
-        private set
     private val heldFallen = mutableStateOf(fallenInitial)
     val fallenState: State<Boolean> get() = heldFallen
     var fallen by heldFallen
@@ -100,7 +96,6 @@ internal class FtutterThreadLoadState(
     /** The site gave [answer]. False when the archive's page stays instead (the site says the thread has fallen). */
     fun showSiteAnswer(answer: ThreadPage, siteFallen: Boolean): Boolean {
         errorText = null
-        failedBlank = null
         liveConfirmed = !siteFallen
         fallen = siteFallen
         if (siteFallen) goneAnswers++ else archiveAskedAt = NEVER_ASKED
@@ -115,17 +110,31 @@ internal class FtutterThreadLoadState(
         liveConfirmed = false
         fallen = true
         errorText = null
-        failedBlank = null
         goneAnswers++
     }
 
     /** The history says that the thread has fallen (the refresh of all tabs, another mode). */
     fun showKnownFallen() { fallen = true }
 
-    /** The load failed for another reason; with [blank] the message takes the place of the posts, as in the original. */
-    fun showFailure(message: String, blank: Boolean) {
+    /**
+     * The load failed for another reason. Posts already read stay, whatever failed: the original put a lone 「！」 in the
+     * place of the title and the posts, and a passing failure on a good line took a thread away while it was read (aimg
+     * 01a2a032). With nothing read yet the message is shown with 「再読み込み」.
+     */
+    fun showFailure(message: String): FtutterFailureShown {
         liveConfirmed = false
-        if (blank) failedBlank = message else if (page == null) errorText = message
+        if (page != null) return FtutterFailureShown.POSTS_STAY
+        errorText = message
+        return FtutterFailureShown.IN_PLACE_OF_THE_POSTS
+    }
+
+    /** The copy this device keeps, only where nothing else is shown: false when a page came while it was read. */
+    fun showDeviceCopy(copy: ThreadPage): Boolean {
+        if (page != null || copy.posts.isEmpty()) return false
+        page = copy
+        liveConfirmed = false
+        errorText = null
+        return true
     }
 
     /** Whether the page of the archives is wanted: the thread has fallen, or there is nothing else to show. */
@@ -138,7 +147,6 @@ internal class FtutterThreadLoadState(
         archived = true
         liveConfirmed = false
         errorText = null
-        failedBlank = null
         return true
     }
 
@@ -152,5 +160,8 @@ internal class FtutterThreadLoadState(
         return true
     }
 }
+
+/** Where a failed load is told: over nothing (the screen says it itself), or the posts stay and a notice says it. */
+internal enum class FtutterFailureShown { IN_PLACE_OF_THE_POSTS, POSTS_STAY }
 
 private const val NEVER_ASKED = -1

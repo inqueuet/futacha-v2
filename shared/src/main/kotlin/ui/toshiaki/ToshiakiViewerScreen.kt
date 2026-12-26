@@ -420,7 +420,7 @@ internal fun ToshiakiViewerScreen(
             tab = tab,
         )
     }
-    val choosePhotoSaveDestination = com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination(httpClient, fileSystem) { message = it }
+    val choosePhotoSaveDestination = com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination(httpClient, fileSystem, preferences, store) { message = it }
     val pagePicture = posts.getOrNull(pagerState.currentPage)
     fun pictureAt(id: ToshiakiPictureId?): ClassicPostSnapshot? = id?.let { posts.firstOrNull { post -> post.toshiakiPictureId() == it } }
     LaunchedEffect(posts, quickMenuOn, imageSearchOn, toolbarOverflowOn) {

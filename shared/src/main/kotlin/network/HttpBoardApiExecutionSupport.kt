@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.util.SilenceLimitException
+import com.valoser.futacha.shared.util.withSilenceLimit
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.network.http.FutachaHttp
@@ -11,7 +14,6 @@ import com.valoser.futacha.shared.network.http.HttpHeaders
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -54,15 +56,11 @@ internal suspend fun <T> withHttpBoardApiRetry(
             minOf(remaining, safeAttemptTimeoutMillis)
         }
         try {
-            return withTimeout(attemptTimeoutMillis) {
+            return withSilenceLimit(attemptTimeoutMillis) {
                 block()
             }
-        } catch (e: TimeoutCancellationException) {
-            // An expired caller deadline (for example the history refresh's
-            // per-thread budget) arrives as the same exception type. That is a
-            // cancellation of this call, not a slow attempt to retry or to
-            // report as a network error.
-            currentCoroutineContext().ensureActive()
+        } catch (e: SilenceLimitException) {
+            // Only this attempt's own silence: a caller's limit arrives as a cancel, and goes on below.
             attempt += 1
             if (attempt >= safeMaxAttempts) {
                 throw NetworkException(
@@ -169,7 +167,7 @@ internal suspend fun fetchHttpBoardApiPostingConfig(
     // This fetch precedes every post. Without a bound, the platform retry plugin
     // (up to 3 attempts x the 75 s request timeout on Android) could hold the post for
     // minutes on a bad network; a failure here must stop the post.
-    return withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) {
+    return withSilenceLimitOrNull(timeoutMillis.coerceAtLeast(1L)) {
         // Streamed: get() buffered the whole page (for a reply, the whole
         // thread) before the reader could bound it or stop early.
         client.execute(HttpRequestSpec(

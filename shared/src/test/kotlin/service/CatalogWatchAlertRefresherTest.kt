@@ -307,6 +307,9 @@ private fun catalogItem(
 )
 
 private class FakeCatalogWatchRepository : BoardRepository {
+    override suspend fun getPostingCapabilities(board: String, threadId: String?) =
+        com.valoser.futacha.shared.network.defaultBoardPostingCapabilities(board)
+
     val catalogs = mutableMapOf<Pair<String, CatalogMode>, List<CatalogItem>>()
     val calls = mutableListOf<Pair<String, CatalogMode>>()
     /** Catalog requests of these boards never finish. */

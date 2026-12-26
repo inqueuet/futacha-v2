@@ -64,7 +64,7 @@ class FutaberAttachmentReplaceSweepTest {
     private fun <T> withAttachment(block: suspend (FutaberAttachment) -> T): T = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[kotlinx.coroutines.Job]))
         try {
-            val attachment = FutaberAttachment(scope, PostFormWork("test"))
+            val attachment = FutaberAttachment(scope, PostFormWork("test") { "test" })
             attachment.restore(earlier)
             block(attachment)
         } finally {

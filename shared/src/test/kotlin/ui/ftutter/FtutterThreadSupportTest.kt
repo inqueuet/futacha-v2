@@ -253,6 +253,10 @@ class FtutterThreadSupportTest {
         assertEquals(FTUTTER_ARCHIVE_MISSING_BAND, ftutterEndBand("x", true, false, archiveMissing = true).text)
         assertEquals("過去ログ取得済み", ftutterEndBand("x", true, true, archiveMissing = true).text)
         assertEquals("19:54頃消えます", ftutterEndBand("19:54頃消えます", false, false, archiveMissing = true).text)
+        // 過去ログが答えなかった時は「無い」と言わない。取れた後と、落ちていないスレッドでは出さない。
+        assertEquals(FtutterEndBand(FTUTTER_ARCHIVE_SILENT_BAND, FtutterEndState.FALLEN), ftutterEndBand("x", true, false, archiveSilent = true))
+        assertEquals("過去ログ取得済み", ftutterEndBand("x", true, true, archiveSilent = true).text)
+        assertEquals("19:54頃消えます", ftutterEndBand("19:54頃消えます", false, false, archiveSilent = true).text)
     }
 
     @Test
@@ -276,6 +280,52 @@ class FtutterThreadSupportTest {
         assertEquals(2f, op.aspect)
         val fixed = ftutterImageBox(p, isOp = false, settings = FtutterThreadSettings(imageFixedWidth = true))
         assertEquals(200f, fixed.maxWidth)
+    }
+
+    /** 大きさの設定に触れていない人の画像は、置ける幅がいくつでも前と同じ大きさ（サムネイルの元の大きさまで）。 */
+    @Test
+    fun anUntouchedSizeKeepsThePictureAsItWas() {
+        for ((w, h) in listOf(250 to 125, 125 to 250, 250 to 250, 60 to 40, null to null)) for (isOp in listOf(true, false))
+            for (fixed in listOf(false, true)) for (stored in listOf(emptyMap(), FTUTTER_SIZE_KEYS.associateWith { "" })) {
+                val p = post("2", thumb = "t").copy(thumbnailWidth = w, thumbnailHeight = h)
+                val settings = parseFtutterThreadSettings(stored + (FtutterKeys.RES_IMAGE_FIXED_WIDTH to fixed.toString()))
+                val box = ftutterImageBox(p, isOp, settings)
+                assertFalse(box.grows)
+                val height = minOf(if (isOp) 500f else 300f, (h ?: 125).toFloat())
+                val natural = height * box.aspect to height
+                val widest = minOf(200f, (w ?: 125).toFloat())
+                val expected = if (!isOp && fixed && natural.first > widest) widest to widest / box.aspect else natural
+                for (available in listOf(null, 50f, 1000f)) assertEquals(expected, box.size(available), "$w×$h op=$isOp fixed=$fixed")
+                assertEquals(500, ftutterImageTargetPx(box, 9000f, 9000f, usual = 500))
+            }
+    }
+
+    /** 自分で変えた大きさは、サムネイル（最大250）より大きくても効く。縦横の比は変えず、置ける幅と設定した枠を超えない。 */
+    @Test
+    fun aSizeThePersonSetIsReachedAndNeverPassed() {
+        val shapes = listOf(250 to 125, 125 to 250, 250 to 250, 60 to 40, 40 to 250)
+        for ((w, h) in shapes) for (height in listOf("100", "400", "1000")) for (width in listOf(null, "120", "900"))
+            for (fixed in listOf(false, true)) for (available in listOf(90f, 360f, 1200f)) for (isOp in listOf(true, false)) {
+                val stored = buildMap {
+                    put(if (isOp) FtutterKeys.OP_IMAGE_MAX_HEIGHT else FtutterKeys.RES_IMAGE_MAX_HEIGHT, height)
+                    width?.let { put(FtutterKeys.RES_IMAGE_MAX_WIDTH, it) }
+                    put(FtutterKeys.RES_IMAGE_FIXED_WIDTH, fixed.toString())
+                }
+                val p = post("2", thumb = "t").copy(thumbnailWidth = w, thumbnailHeight = h)
+                val box = ftutterImageBox(p, isOp, parseFtutterThreadSettings(stored))
+                assertTrue(box.grows)
+                val (shownWidth, shownHeight) = box.size(available)
+                val widest = listOfNotNull(available, width?.toFloat()?.takeUnless { isOp }, 200f.takeIf { !isOp && fixed && width == null }).min()
+                val label = "$w×$h height=$height width=$width fixed=$fixed available=$available op=$isOp: $shownWidth×$shownHeight"
+                assertEquals(box.aspect, shownWidth / shownHeight, 0.001f, label)
+                assertTrue(shownWidth <= widest + 0.01f && shownHeight <= height.toFloat() + 0.01f, label)
+                assertTrue(shownWidth >= widest - 0.01f || shownHeight >= height.toFloat() - 0.01f, "stops short: $label")
+            }
+        val wide = parseFtutterThreadSettings(mapOf(FtutterKeys.RES_IMAGE_MAX_WIDTH to "260"))
+        assertTrue(ftutterImageBox(post("2", thumb = "t"), isOp = false, settings = wide).grows, "the width alone counts too")
+        assertFalse(ftutterImageBox(post("1", thumb = "t"), isOp = true, settings = wide).grows, "a reply's width is not the first post's")
+        val grown = ftutterImageBox(post("2", thumb = "t"), isOp = false, settings = wide)
+        assertEquals(listOf(500, 800, 2048), listOf(300f, 800f, 9000f).map { ftutterImageTargetPx(grown, it, 100f, usual = 500) })
     }
 
     /** 監査M3：長押ししたレスは位置でなくNo.で引く。更新でレスが減った・途中に入った時も、選んだレスを指す。 */
@@ -310,3 +360,6 @@ class FtutterThreadSupportTest {
         assertEquals(null, ftutterLastSeenPostIndex(rows, emptyList(), 10))
     }
 }
+
+private val FTUTTER_SIZE_KEYS =
+    listOf(FtutterKeys.OP_IMAGE_MAX_HEIGHT, FtutterKeys.RES_IMAGE_MAX_HEIGHT, FtutterKeys.RES_IMAGE_MAX_WIDTH)

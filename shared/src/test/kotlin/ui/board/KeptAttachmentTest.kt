@@ -137,7 +137,7 @@ class KeptAttachmentTest {
         var shown: SanitizedAttachment? = null
         var notRead = 0
         var notKept = 0
-        private val work = com.valoser.futacha.shared.ui.picker.PostFormWork(key)
+        private val work = com.valoser.futacha.shared.ui.picker.PostFormWork(key) { key }
         private var set: ((SanitizedAttachment?) -> Unit)? = null
         private var registry: androidx.compose.runtime.saveable.SaveableStateRegistry? = null
         private val restoration = StateRestorationTester(compose)

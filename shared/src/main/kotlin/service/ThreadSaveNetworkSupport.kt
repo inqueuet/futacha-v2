@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.media.source.OriginalMediaSource
 import com.valoser.futacha.shared.service.MediaSaveSource
 import com.valoser.futacha.shared.service.OriginalMediaSaveFailure
@@ -93,7 +94,7 @@ internal suspend fun fetchThreadSaveHtml(
     request: ThreadSaveHtmlFetchRequest
 ): Result<String> = withContext(AppDispatchers.io) {
     try {
-        val html = withTimeoutOrNull(request.threadHtmlFetchTimeoutMillis) {
+        val html = withSilenceLimitOrNull(request.threadHtmlFetchTimeoutMillis) {
             val threadUrl = BoardUrlResolver.resolveThreadUrl(request.boardUrl, request.threadId)
             // Streamed so the size limit applies while the page is received.
             httpClient.execute(HttpRequestSpec(

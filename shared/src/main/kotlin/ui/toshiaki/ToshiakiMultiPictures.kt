@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.toshiaki
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.valoser.futacha.shared.repo.aimoge.AIMOGE_EXTRA_PICTURES_MAX
 import com.valoser.futacha.shared.repo.aimoge.AimogePendingExtras
+import com.valoser.futacha.shared.repo.aimoge.notice
 import com.valoser.futacha.shared.util.isVideoAttachmentName
 import com.valoser.futacha.shared.util.ImageData
 import com.valoser.futacha.shared.util.PickedPicture
@@ -282,29 +283,59 @@ private suspend fun <T> applyPictures(
  * (final audit Z-1/Z-2/F-1): the form with those keys back on screen with the same first picture (a failed post
  * reopened, the post screen opened again) takes them again; they are never sent while put aside. [matchContent]: the
  * form reads its picture back from a file (としあき(仮)'s draft), so the same bytes count as the same picture.
+ * [kept]: where they are kept on the disk too, so they come back with the form after the app ended; null where the
+ * form's own first picture does not come back either.
  */
 @androidx.compose.runtime.Composable
 internal fun rememberAimogeExtrasOwner(
     attachment: SanitizedAttachment?,
     vararg keys: Any?,
     matchContent: Boolean = false,
+    kept: AimogeExtrasKeptIn?,
     /** Shows a message in the form (the pictures it had put aside were let go). */
     onNotice: (String) -> Unit,
 ): Any {
     val owner = androidx.compose.runtime.remember(*keys) { Any() }
     // Made with the owner: the pictures are put aside under the keys the owner was made for, which the dispose reads.
     val keyList = androidx.compose.runtime.remember(*keys) { keys.toList() }
-    androidx.compose.runtime.DisposableEffect(owner) { onDispose { AimogePendingExtras.park(owner, keyList) } }
+    // What the form shows, for work that ends after it changed or left (null then, before the pictures are put aside).
+    val shownNow = androidx.compose.runtime.remember(*keys) { java.util.concurrent.atomic.AtomicReference<SanitizedAttachment?>() }
+    androidx.compose.runtime.DisposableEffect(owner) {
+        onDispose {
+            shownNow.set(null)
+            AimogePendingExtras.park(owner, keyList)
+        }
+    }
     val latestOnNotice = androidx.compose.runtime.rememberUpdatedState(onNotice)
     androidx.compose.runtime.LaunchedEffect(owner) {
         if (AimogePendingExtras.takeLost(keyList)) latestOnNotice.value(com.valoser.futacha.shared.repo.aimoge.AIMOGE_EXTRAS_LOST_NOTICE)
     }
     val slot = AimogePendingExtras.changes.collectAsStateWithLifecycle()
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     androidx.compose.runtime.LaunchedEffect(owner, attachment, slot.value) {
         AimogePendingExtras.follow(owner, attachment, keyList, matchContent)
+        shownNow.set(attachment)
+        if (kept == null) return@LaunchedEffect
+        // On lasting work: a form left at once still keeps what it held. The keeper's queue puts them in order, and each
+        // reads what the form holds when its turn comes.
+        val _ = lastingWork.launch {
+            kept.keeper.settle(kept.form, kept.boardUrl, owner, attachment) { attachment != null && shownNow.get() === attachment }
+                .notice()?.let { latestOnNotice.value(it) }
+        }
     }
     return owner
 }
+
+/** The disk place of a form's 2nd and 3rd pictures ([com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras]). */
+internal class AimogeExtrasKeptIn(val keeper: com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras, val form: String, val boardUrl: String)
+
+/** [form] names the very draft (its mode, its thread or new thread), the same in every process. Null off あいもげ. */
+@androidx.compose.runtime.Composable
+internal fun rememberAimogeExtrasKeptIn(fileSystem: com.valoser.futacha.shared.util.FileSystem?, boardUrl: String, form: String): AimogeExtrasKeptIn? =
+    androidx.compose.runtime.remember(fileSystem, boardUrl, form) {
+        fileSystem?.takeIf { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
+            ?.let { AimogeExtrasKeptIn(com.valoser.futacha.shared.repo.aimoge.AimogeKeptExtras.of(it), form, boardUrl) }
+    }
 
 /** The video kinds あぷ小 (dec.2chan.net/up2/up.htm, read 2026-11-18) lists among its extensions. */
 internal val TOSHIAKI_UPS_VIDEO_EXTENSIONS = setOf("mp4", "webm", "mov", "m4v", "3gp", "3g2", "avi", "flv", "f4v", "mkv", "mpeg", "mpg", "wmv", "asf")

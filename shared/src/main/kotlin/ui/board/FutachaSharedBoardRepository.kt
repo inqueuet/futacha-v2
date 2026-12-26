@@ -5,18 +5,15 @@ import com.valoser.futacha.shared.model.*
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.ui.toshiaki.*
 import com.valoser.futacha.shared.util.AppDispatchers
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.time.TimeSource
 import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.site.boardSiteOf
 import com.valoser.futacha.shared.site.canonicalizeBoardUrl
@@ -113,7 +110,7 @@ internal class FutachaSharedBoardRepository(
             toshiakiCacheServerAnswering(preferences), source, expected ?: 0,
             preferences[TOSHIAKI_CACHE_RESPONSE_THRESHOLD_KEY]?.toIntOrNull() ?: DEFAULT_COMPAT_CACHE_RESPONSE_THRESHOLD)
         val cached = if (useCache) buildCompatCacheThreadUrl(source, preferences[TOSHIAKI_CACHE_BASE_URL_KEY])?.let { url ->
-            try { withTimeoutOrNull(4_000) { delegate.getThreadContentByUrl(url) } }
+            try { withSilenceLimitOrNull(TOSHIAKI_CACHE_SILENCE_LIMIT_MILLIS) { delegate.getThreadContentByUrl(url) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
         } else null
@@ -132,39 +129,12 @@ internal class FutachaSharedBoardRepository(
         val candidates = buildCompatArchiveThreadCandidates(source)
         val expectedThreadId = SUPPLEMENT_SOURCE_THREAD_ID_REGEX.find(source)?.groupValues?.getOrNull(1)
             ?: content.page.threadId
-        val completed = arrayOfNulls<ThreadPage>(candidates.size)
-        // At most two requests at once and four seconds for the entire
-        // supplement. Keep successful results even if the remaining work times out.
-        val batches = candidates.withIndex().chunked(2)
-        val started = TimeSource.Monotonic.markNow()
-        withTimeoutOrNull(4_000) {
-            for ((batchIndex, batch) in batches.withIndex()) {
-                // Reserve a share for later providers even if the first pair stalls.
-                val remainingMillis = 3_750L - started.elapsedNow().inWholeMilliseconds
-                if (remainingMillis <= 0L) break
-                val batchTimeout = (remainingMillis / (batches.size - batchIndex)).coerceAtLeast(1L)
-                withTimeoutOrNull(batchTimeout) {
-                    coroutineScope {
-                        batch.map { (index, url) -> async {
-                            // An archive answer for another thread must not be merged in (C7).
-                            try {
-                                completed[index] = fetchCompatArchiveThreadPage(client, url)
-                                    .takeIf { it.threadId == expectedThreadId && it.posts.isNotEmpty() }
-                            }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { /* Another source can still fill the gap. */ }
-                        } }.forEach { it.await() }
-                    }
-                }
-                val merged = withContext(AppDispatchers.parsing) {
-                    mergeCompatThreadPages(content.page, completed.filterNotNull())
-                }
-                if (!merged.isTruncated && merged.posts.size >= (expected ?: content.page.posts.lastIndex) + 1) break
-            }
-        }
-        val pages = completed.filterNotNull()
-        if (pages.isEmpty()) return content
-        val merged = withContext(AppDispatchers.parsing) { mergeCompatThreadPages(content.page, pages) }
+        fun whole(page: ThreadPage) = !page.isTruncated && page.posts.size >= (expected ?: content.page.posts.lastIndex) + 1
+        suspend fun filled(archived: ThreadPage) = withContext(AppDispatchers.parsing) { mergeCompatThreadPages(content.page, listOf(archived)) }
+        val answers = askArchivesInTurn(
+            candidates, expectedThreadId, ARCHIVE_SUPPLEMENT_SILENCE_LIMIT_MILLIS, enough = { whole(filled(it)) }
+        ) { url -> ThreadPageContent(fetchCompatArchiveThreadPage(client, url)) }
+        val merged = filled(mergedArchiveCopy(answers) ?: return content)
         return content.copy(page = merged)
     }
 }

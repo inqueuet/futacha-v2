@@ -1,11 +1,10 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.model.SavedThreadMetadata
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.model.ThreadPageContent
 import com.valoser.futacha.shared.classic.ClassicStore
-import com.valoser.futacha.shared.site.canonicalizeThreadUrl
-import com.valoser.futacha.shared.classic.toThreadPage
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.util.AppDispatchers
 import com.valoser.futacha.shared.util.FileSystem
@@ -31,7 +30,6 @@ internal data class ThreadLoadRunnerConfig(
     val effectiveBoardUrl: String,
     val threadUrlOverride: String?,
     val allowOfflineFallback: Boolean,
-    val archiveFallbackTimeoutMillis: Long,
     val offlineFallbackTimeoutMillis: Long,
     val localStaleLoadTimeoutMillis: Long,
     val remoteLoadTimeoutMillis: Long,
@@ -43,7 +41,6 @@ internal fun buildThreadLoadRunnerConfig(
     effectiveBoardUrl: String,
     threadUrlOverride: String?,
     allowOfflineFallback: Boolean,
-    archiveFallbackTimeoutMillis: Long,
     offlineFallbackTimeoutMillis: Long,
     localStaleLoadTimeoutMillis: Long = THREAD_LOCAL_STALE_LOAD_TIMEOUT_MS,
     remoteLoadTimeoutMillis: Long = THREAD_REMOTE_LOAD_TIMEOUT_MS,
@@ -54,7 +51,6 @@ internal fun buildThreadLoadRunnerConfig(
         effectiveBoardUrl = effectiveBoardUrl,
         threadUrlOverride = threadUrlOverride,
         allowOfflineFallback = allowOfflineFallback,
-        archiveFallbackTimeoutMillis = archiveFallbackTimeoutMillis,
         offlineFallbackTimeoutMillis = offlineFallbackTimeoutMillis,
         localStaleLoadTimeoutMillis = localStaleLoadTimeoutMillis.coerceAtLeast(1L),
         remoteLoadTimeoutMillis = remoteLoadTimeoutMillis.coerceAtLeast(1_000L),
@@ -68,7 +64,6 @@ internal data class ThreadLoadRunnerCallbacks(
     val loadArchiveFallback: suspend () -> ArchiveFallbackOutcome,
     val loadOfflineFallback: suspend () -> ThreadPage?,
     val loadLocalStalePage: suspend () -> ThreadPage? = loadOfflineFallback,
-    val onArchiveFallbackTimeout: (String) -> Unit = {},
     val onOfflineFallbackMiss: () -> Unit = {},
     val supplementRemote: suspend (ThreadLoadExecutionResult) -> ThreadLoadExecutionResult = { it },
     val reloadOnOpenEnabled: suspend () -> Boolean = { true }
@@ -113,36 +108,17 @@ internal fun buildThreadLoadRunnerCallbacks(
 ): ThreadLoadRunnerCallbacks {
     // The feature host persists the accepted page after it becomes visible.
     // Keep loading free of conversion/write work (including manual refresh).
-    suspend fun loadSharedCachedCandidate(): OfflineThreadPageCandidate? {
-        val store = compatibilityStore ?: return null
-        val rawUrl = currentThreadUrlOverride()
-            ?: "${boardUrl.trimEnd('/')}/res/$threadId.htm"
-        val parsed = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(rawUrl) ?: return null
-        return runSuspendCatchingPreservingCancellation {
-            store.loadThreadSnapshotByCanonicalUrl(parsed.canonicalUrl)
-                ?.let { snapshot ->
-                    OfflineThreadPageCandidate(snapshot.toThreadPage(threadId), snapshot.fetchedAtEpochMillis, savedFileByOriginalUrl = emptyMap())
-                }
-        }.onFailure { error ->
-            onWarning("共有スレキャッシュの読み込みに失敗しました: ${error.message}")
-        }.getOrNull()
-    }
+    val deviceCopy = DeviceThreadCopy(
+        threadId, threadUrl = { currentThreadUrlOverride() ?: "${boardUrl.trimEnd('/')}/res/$threadId.htm" },
+        offlineLookupContext, fileSystem, offlineSources, compatibilityStore, onWarning
+    )
     // An opened MHT file is served by its own repository: no other copy on the device is shown in its place, and it is
     // always read, whatever "開いた時に再読込" says (re-audit M30: a saved copy or the shared snapshot came first, and with
     // the reload off the file's page never came).
     val staticFile = repository is FutachaStaticThreadRepository
     // The newer of the saved copy and the shared snapshot (previously a saved copy always won).
     suspend fun loadNewestLocalPage(onBoardMismatch: (SavedThreadMetadata) -> Unit): ThreadPage? =
-        if (staticFile) null else chooseNewestOfflineThreadPage(
-            saved = loadOfflineThreadPageCandidate(
-                threadId = threadId,
-                lookupContext = offlineLookupContext,
-                fileSystem = fileSystem,
-                sources = offlineSources,
-                onBoardMismatch = onBoardMismatch
-            ),
-            shared = loadSharedCachedCandidate()
-        )
+        if (staticFile) null else deviceCopy.load(onBoardMismatch = onBoardMismatch)
 
     return ThreadLoadRunnerCallbacks(
         reloadOnOpenEnabled = {
@@ -201,7 +177,6 @@ internal fun buildThreadLoadRunnerCallbacks(
                 loadNewestLocalPage {}
             }
         },
-        onArchiveFallbackTimeout = onWarning,
         onOfflineFallbackMiss = {
             if (hasOfflineThreadSources(offlineSources)) {
                 onInfo(
@@ -235,7 +210,7 @@ internal suspend fun performThreadLoadWithOfflineFallback(
     callbacks: ThreadLoadRunnerCallbacks
 ): ThreadLoadExecutionResult {
     try {
-        val content = withTimeoutOrNull(config.remoteLoadTimeoutMillis) {
+        val content = withSilenceLimitOrNull(config.remoteLoadTimeoutMillis) {
             when (
                 val fetchRequest = resolveThreadRemoteFetchRequest(
                     threadUrl = config.threadUrlOverride,
@@ -273,17 +248,7 @@ internal suspend fun performThreadLoadWithOfflineFallback(
             return loadGoneThreadSideBySide(config, callbacks, e, fallbackState)
         }
         val archiveOutcome = if (!shouldPreferOffline && fallbackState.shouldTryArchiveFallback) {
-            withTimeoutOrNull(config.archiveFallbackTimeoutMillis) {
-                callbacks.loadArchiveFallback()
-            } ?: run {
-                callbacks.onArchiveFallbackTimeout(
-                    buildArchiveFallbackTimeoutMessage(
-                        threadId = config.threadId,
-                        timeoutMillis = config.archiveFallbackTimeoutMillis
-                    )
-                )
-                ArchiveFallbackOutcome.Unreached
-            }
+            callbacks.loadArchiveFallback()
         } else {
             ArchiveFallbackOutcome.NoMatch
         }
@@ -334,10 +299,9 @@ internal suspend fun performThreadLoadWithOfflineFallback(
 }
 
 /**
- * R-2a: the thread answered 404/410. The local copy is read at once, side by side with the archive lookup,
- * instead of only after the archive's 8 s ran out and then cut at 5 s; a 300-1000 reply copy on a slow folder
- * failed both. The archive still wins when it answers in time (it may hold replies the copy lacks, and the
- * screen merges the two); otherwise the local copy opens however long it took to read. A local read that fails
+ * The thread answered 404/410 with no local copy on the screen (an opening shows that one before it asks the board). The
+ * copy is read side by side with the archive lookup. The archive wins when it has the thread (it may hold replies the copy
+ * lacks, and the screen merges the two); otherwise the copy opens, however long it took to read. A local read that fails
  * counts as no copy.
  */
 private suspend fun loadGoneThreadSideBySide(
@@ -355,17 +319,7 @@ private suspend fun loadGoneThreadSideBySide(
             null
         }
     }
-    val archiveOutcome = withTimeoutOrNull(config.archiveFallbackTimeoutMillis) {
-        callbacks.loadArchiveFallback()
-    } ?: run {
-        callbacks.onArchiveFallbackTimeout(
-            buildArchiveFallbackTimeoutMessage(
-                threadId = config.threadId,
-                timeoutMillis = config.archiveFallbackTimeoutMillis
-            )
-        )
-        ArchiveFallbackOutcome.Unreached
-    }
+    val archiveOutcome = callbacks.loadArchiveFallback()
     when (val decision = resolveThreadLoadPostArchiveDecision(primaryError, fallbackState, archiveOutcome)) {
         is ThreadLoadPostArchiveDecision.UseArchive -> {
             local.cancel()
@@ -385,7 +339,7 @@ private suspend fun loadGoneThreadSideBySide(
             val localPage = local.await()
             if (localPage == null) {
                 callbacks.onOfflineFallbackMiss()
-                throw primaryError
+                throw if (archiveOutcome == ArchiveFallbackOutcome.Unreached) ThreadArchivesSilentException(primaryError) else primaryError
             }
             ThreadLoadExecutionResult(
                 page = localPage,

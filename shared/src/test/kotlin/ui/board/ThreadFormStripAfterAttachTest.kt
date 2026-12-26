@@ -62,6 +62,7 @@ class ThreadFormStripAfterAttachTest {
         compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             androidx.compose.runtime.CompositionLocalProvider(com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader provides imageLoader) {
             ThreadFormDialog(
+                draftKey = "test",
                 title = "スレ立て", subtitle = null,
                 attachmentPickerPreference = com.valoser.futacha.shared.util.AttachmentPickerPreference.entries.first(),
                 preferredFileManagerPackage = null, emailPresets = emptyList(),

@@ -48,7 +48,7 @@ internal fun rememberFutaberPostPhotoPicker(
     val picker = rememberFutaberPurposePhotoPicker(maxBytes, { image, purpose ->
         work.request(purpose, lost = {})?.let { request -> picked(image, request) }
     }, onFinished, onError, work = work)
-    return androidx.compose.runtime.remember(picker, work) { { picker { work.purpose(work.ask()) } } }
+    return androidx.compose.runtime.remember(picker, work) { { picker { work.purpose(work.ask(), com.valoser.futacha.shared.ui.picker.PickAfterTheAppEnded.TAKE) } } }
 }
 
 @Composable
@@ -90,7 +90,7 @@ internal fun rememberFutaberPurposePhotoPicker(
         if (form == null) {
             val _ = reads.start(read)
         } else {
-            // A request of an ended process, of another form, or one a newer change replaced, reads nothing.
+            // A request of another draft, or one a newer change replaced, reads nothing.
             val request = form.request(purpose) { failed(com.valoser.futacha.shared.ui.picker.POST_FORM_PICK_LOST) }
             if (request == null) finished()
             else if (form.start(scope, request) { read { form.isLatest(request) } } == null) finished()

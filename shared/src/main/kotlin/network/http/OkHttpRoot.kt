@@ -5,10 +5,31 @@ import com.valoser.futacha.shared.network.MainThreadSafeResponseCloseInterceptor
 import com.valoser.futacha.shared.network.SOCKET_TIMEOUT_MS
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-private const val IDLE_CONNECTION_KEEP_ALIVE_SECONDS = 30L
+/**
+ * How long an idle connection may be used again. Futaba's servers (every 2chan.net host) close one between 17 and 20
+ * seconds after its last answer (measured 2026-12-25), and OkHttp does not probe an idle socket before a GET: at 30
+ * seconds a page opened 20 to 30 seconds after the last one was asked for on a connection that was gone.
+ */
+internal const val IDLE_CONNECTION_KEEP_ALIVE_SECONDS = 15L
+
+/**
+ * A connection that failed takes the idle ones with it: the site closes those of one page together, and the retry took
+ * the next dead one and failed too. It runs inside every retry there is (OkHttp's, the hop interceptor's, the caller's).
+ */
+internal object IdleConnectionsLeaveWithAFailedOne : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response = try {
+        chain.proceed(chain.request())
+    } catch (e: IOException) {
+        if (!chain.call().isCanceled()) chain.connectionPool.evictAll()
+        throw e
+    }
+}
 
 /**
  * The app's one root [OkHttpClient] (design 10-4 step 3): every use is a `newBuilder()` of it, so they share its
@@ -19,9 +40,9 @@ private const val IDLE_CONNECTION_KEEP_ALIVE_SECONDS = 30L
 fun createRootOkHttpClient(): OkHttpClient = rootOkHttpBuilder().build()
 
 internal fun rootOkHttpBuilder(): OkHttpClient.Builder = OkHttpClient.Builder()
-    // See IDLE_CONNECTION_KEEP_ALIVE_SECONDS in HttpClientFactory: OkHttp does not probe an idle socket before a GET.
     .connectionPool(ConnectionPool(5, IDLE_CONNECTION_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS))
     .addInterceptor(MainThreadSafeResponseCloseInterceptor)
+    .addNetworkInterceptor(IdleConnectionsLeaveWithAFailedOne)
     .followRedirects(false)
     .followSslRedirects(false)
     .retryOnConnectionFailure(false)

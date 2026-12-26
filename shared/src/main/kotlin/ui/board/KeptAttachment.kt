@@ -19,7 +19,6 @@ import com.valoser.futacha.shared.util.Logger
 import com.valoser.futacha.shared.util.SanitizedAttachment
 import com.valoser.futacha.shared.util.fnv1a64OfUtf16Units
 import com.valoser.futacha.shared.util.hex16
-import com.valoser.futacha.shared.util.isVideoAttachmentName
 import kotlinx.coroutines.delay
 
 internal const val KEPT_ATTACHMENTS_DIRECTORY = "private/kept_attachments"
@@ -35,7 +34,7 @@ internal const val KEPT_ATTACHMENT_DAYS = 7
  * Each new [attachment] begins a session: its id is named in the saved state and the one before is let go of first, so a
  * restore finds the picture on the form or none, never the one it replaced (it went out in the other's place). One that
  * could not be written names none and is told by [onNotKept]. A cleared one (sent, removed) ends its session. At its start the screen brings back the session its saved state names, through the location check again
- * ([SanitizedAttachment.locationOnly], [SanitizedAttachment.video]): the kept bytes are the checked ones, so it changes
+ * ([com.valoser.futacha.shared.util.attachmentFromKeptFile]): the kept bytes are the checked ones, so it changes
  * nothing, and the type's promise holds for what is restored. [onRestored] is told it only when no attachment is set and
  * the person did not change the form's attachment ([formKey]) since the read began: a cleared form is empty too.
  *
@@ -164,8 +163,7 @@ internal suspend fun readKeptAttachment(files: EditSessionFiles, id: String): Ke
     files.read(id).fold(
         onSuccess = { found ->
             val image = found?.source ?: return KeptAttachmentRead.Nothing
-            val checked = if (image.fileName.isVideoAttachmentName()) SanitizedAttachment.video(image) else SanitizedAttachment.locationOnly(image)
-            checked.fold(onSuccess = { KeptAttachmentRead.Whole(it) }, onFailure = { KeptAttachmentRead.NotRead(it) })
+            com.valoser.futacha.shared.util.attachmentFromKeptFile(image).fold(onSuccess = { KeptAttachmentRead.Whole(it) }, onFailure = { KeptAttachmentRead.NotRead(it) })
         },
         onFailure = { KeptAttachmentRead.NotRead(it) }
     )

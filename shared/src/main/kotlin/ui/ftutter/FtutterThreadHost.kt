@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.isMockBoard
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,6 +38,7 @@ internal fun FtutterThreadHost(
     startAtTop: Boolean,
     openingVisit: com.valoser.futacha.shared.ui.board.thread.ThreadOpeningVisit,
     onPageSnapshot: (com.valoser.futacha.shared.model.ThreadPage) -> Unit,
+    autoSavedThreadRepository: com.valoser.futacha.shared.repository.SavedThreadRepository?,
     @com.valoser.futacha.shared.util.OutlivesTheScreen onThreadPageRead: suspend (String, FtutterTabSeed) -> Unit,
     repository: BoardRepository,
     httpClient: com.valoser.futacha.shared.network.http.FutachaHttp?,
@@ -297,7 +299,20 @@ internal fun FtutterThreadHost(
     // ものへ差し替わってから呼ばれ、前のスレッドの読み位置・既読数が保存されなかった。作り直せば、前のスレッドの画面は
     // 前のスレッドの状態と保存先のまま破棄される。
     androidx.compose.runtime.key(board.id, ref.threadId) {
+    val deviceCopy = remember(board, ref.threadId, threadUrl, autoSavedThreadRepository, mediaServices) {
+        val bodies = store?.takeUnless { board.isMockBoard() }
+        com.valoser.futacha.shared.ui.futaber.futaberDeviceCopyLoader(
+            autoSavedThreadRepository, mediaServices?.fileSystem, bodies, board, ref.threadId, webAddresses = true
+        )?.let { read ->
+            FtutterDeviceCopy(read, keep = { page ->
+                if (bodies != null) launchStore("keep the thread's copy") {
+                    com.valoser.futacha.shared.ui.board.thread.keepDeviceThreadCopy(bodies, threadUrl, board.name, ref.title, page)
+                }
+            })
+        }
+    }
     FtutterThreadScreen(
+        deviceCopy = deviceCopy,
         board = board,
         ref = ref,
         initialPage = initialPage,

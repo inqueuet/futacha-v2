@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.SavedThread
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -302,7 +303,7 @@ internal class HistoryRefreshRunProcessor(
                 null
             }
             val validators = donePage?.validators
-            val fetched = withTimeoutOrNull(fetchTimeoutMillis) {
+            val fetched = withSilenceLimitOrNull(fetchTimeoutMillis) {
                 repository.getThreadIfModified(baseUrl, entry.threadId, validators)
             } ?: throw NetworkException("Thread fetch timed out for ${entry.threadId}")
             val page = when (fetched) {

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.ui.leftAsTheyWere
 import com.valoser.futacha.shared.util.inTurn
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -228,7 +229,7 @@ internal fun FutaberRuntimeHost(
                 mediaHost = { content -> DeviceImageEditingHost(fileSystem, stateStore, content) },
                 // The history refresh ふたちゃ runs from its drawer (no analytics here), bounded the same way.
                 onRefreshHistory = {
-                    kotlinx.coroutines.withTimeoutOrNull(FUTABER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+                    withSilenceLimitOrNull(FUTABER_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                         try { coreRuntimeState.historyRefresher.refresh(
                             boardsSnapshot = boards,
                             historySnapshot = currentHistory,

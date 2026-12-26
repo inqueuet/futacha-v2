@@ -3,6 +3,9 @@ package com.valoser.futacha.shared.network
 import com.valoser.futacha.shared.model.ThreadPresence
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.CatalogFetchSettings
+import com.valoser.futacha.shared.network.aimoge.AIMOGE_KNOWN_POSTING_CAPABILITIES
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.boardSiteOf
 import com.valoser.futacha.shared.util.FUTABA_IMAGE_EXTENSIONS
 import com.valoser.futacha.shared.util.FUTABA_VIDEO_EXTENSIONS
 
@@ -19,12 +22,18 @@ private val CURRENT_FUTABA_IMAGE_EXTENSIONS = FUTABA_IMAGE_EXTENSIONS - "jpe"
 private val CURRENT_FUTABA_VIDEO_EXTENSIONS = FUTABA_VIDEO_EXTENSIONS
 
 /**
- * Conservative current-server fallback used only when the posting form cannot be fetched.
+ * Conservative current-server fallback used only when the posting form (あいもげ: its policy) cannot be fetched, by site:
+ * あいもげ was given Futaba's 3 MB and refused a video its own site takes (aimg 01a2a032).
  * Live forms currently use 8,192,000 bytes for may/b and 3,072,000 bytes elsewhere. img/b
  * advertises static images only; other observed boards advertise WebM/MP4 as well. The live
  * form wins whenever it is available.
  */
-fun defaultBoardPostingCapabilities(board: String): BoardPostingCapabilities {
+fun defaultBoardPostingCapabilities(board: String): BoardPostingCapabilities = when (boardSiteOf(board)) {
+    BoardSite.AIMOGE -> AIMOGE_KNOWN_POSTING_CAPABILITIES
+    BoardSite.FUTABA -> defaultFutabaPostingCapabilities(board)
+}
+
+private fun defaultFutabaPostingCapabilities(board: String): BoardPostingCapabilities {
     val normalized = BoardUrlResolver.resolveBoardBaseUrl(board).lowercase()
     val isImgBoard = normalized == "https://img.2chan.net/b" ||
         normalized.startsWith("https://img.2chan.net/b/") ||

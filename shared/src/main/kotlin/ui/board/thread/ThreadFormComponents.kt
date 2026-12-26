@@ -115,8 +115,13 @@ internal fun ThreadFormDialog(
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
     boardUrl: String = "",
     isReply: Boolean = false,
-    /** The draft this form edits, for its attachment's requests (PostFormWork). */
+    /** The form's name for its attachment's requests (PostFormWork). */
     formKey: String = futachaPostFormKey(isReply, boardUrl),
+    /**
+     * The very draft on the form: its board, and its thread for a reply ([futachaPostDraftKey]). A picture chosen before
+     * the app ended is taken only by the draft it was chosen for ([formKey] is one for all the threads of a board).
+     */
+    draftKey: String,
 ) {
     val sharedFeatures = LocalFutachaSharedFeatures.current
     val commentLineCount = remember(comment) {
@@ -139,7 +144,7 @@ internal fun ThreadFormDialog(
     val scope = rememberCoroutineScope()
     // Every change of the attachment (and of the body by an あぷ小 upload) is asked for when the person acts and only the
     // newest one commits (PostFormWork): a slower earlier read or conversion never takes a newer choice's place.
-    val work = com.valoser.futacha.shared.ui.picker.rememberPostFormWork(formKey)
+    val work = com.valoser.futacha.shared.ui.picker.rememberPostFormWork(formKey, draft = draftKey)
     var attachmentProcessingError by remember { mutableStateOf<String?>(null) }
     val isSanitizingAttachment = work.isWorking
     var pendingCompression by remember { mutableStateOf<Pair<ImageData, FormRequest>?>(null) }
@@ -240,7 +245,7 @@ internal fun ThreadFormDialog(
     androidx.compose.runtime.LaunchedEffect(work) {
         androidx.compose.runtime.snapshotFlow { currentPendingInput to work.isWorking }.collect { (input, working) ->
             if (input == null || working) return@collect
-            latestStartProcessing(work.ask(), FormProcessing("画像の位置情報を削除できませんでした") {
+            latestStartProcessing(work.askForTheForm(), FormProcessing("画像の位置情報を削除できませんでした") {
                 SanitizedAttachment.locationOnly(input)
             }, input)
         }
@@ -694,6 +699,7 @@ internal fun ThreadFormDialog(
                             // P12-12: the 2nd and 3rd あいもげ pictures lose their place as the first one does.
                             prepareExtra = { image -> SanitizedAttachment.picked(image) },
                             aimogeFormKey = isReply,
+                            draftKey = draftKey,
                         )
                     } else Row(
                         modifier = Modifier
@@ -799,6 +805,9 @@ private class FormProcessing(
 
 /** Told when the form is closed while a video goes up to あぷ小: the close waits for the upload. */
 internal const val FUTACHA_CLOSE_WAITS_FOR_VIDEO_UPLOAD = "動画をあぷ小へ上げています。終わってから閉じてください"
+
+/** The very draft on a futacha form: a new thread's is its board's ([threadId] null), a reply's its thread's. */
+internal fun futachaPostDraftKey(boardUrl: String, threadId: String?): String = if (threadId == null) "new:$boardUrl" else "reply:$boardUrl:$threadId"
 
 /** The draft a futacha form edits, by which its attachment's requests and changes are counted (PostFormWork). */
 internal fun futachaPostFormKey(isReply: Boolean, boardUrl: String): String = "futacha:${if (isReply) "reply" else "new"}:$boardUrl"

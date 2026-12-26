@@ -7,6 +7,9 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
+import com.valoser.futacha.shared.ui.image.stillPicture
+import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
 import com.valoser.futacha.shared.ui.image.failureOf
 import com.valoser.futacha.shared.util.cutText
 import androidx.compose.ui.draw.drawWithContent
@@ -504,10 +507,12 @@ internal fun ToshiakiCatalogGridItem(
         mutableIntStateOf(0)
     }
     val imageUrl = imageCandidates.getOrNull(imageCandidateIndex)
+    val still = thumbnailStaysStill(imageUrl, LocalThumbnailGifAnimation.current)
     val imagePainter = key(imageRetryGeneration) {
         rememberAsyncImagePainter(
             model = remember(
                 platformContext,
+                still,
                 imageUrl,
                 imageRetryGeneration,
                 thumbnailRequestSizePx,
@@ -523,6 +528,7 @@ internal fun ToshiakiCatalogGridItem(
                     .crossfade(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
+                    .stillPicture(still)
                     .build()
             },
             imageLoader = imageLoader
@@ -712,10 +718,12 @@ internal fun ToshiakiCatalogListItem(
         mutableIntStateOf(0)
     }
     val imageUrl = imageCandidates.getOrNull(imageCandidateIndex)
+    val still = thumbnailStaysStill(imageUrl, LocalThumbnailGifAnimation.current)
     val imagePainter = key(imageRetryGeneration) {
         rememberAsyncImagePainter(
             model = remember(
                 platformContext,
+                still,
                 imageUrl,
                 imageRetryGeneration,
                 thumbnailRequestSizePx,
@@ -731,6 +739,7 @@ internal fun ToshiakiCatalogListItem(
                     .crossfade(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
+                    .stillPicture(still)
                     .build()
             },
             imageLoader = imageLoader

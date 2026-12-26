@@ -16,7 +16,7 @@ import com.valoser.futacha.shared.ui.board.thread.resolveThreadLoadFallbackState
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import com.valoser.futacha.shared.ui.board.thread.ThreadArchivesSilentException
 import kotlinx.serialization.json.Json
 
 /** What a page put on the screen is told to, as it is when the page comes. */
@@ -26,6 +26,8 @@ internal class FutaberPageListeners(
     val onConfirmedGone: () -> Unit,
     val loadOfflineCopy: (suspend () -> ThreadPage?)?,
     val offlineNotice: String?,
+    /** Keeps a page read from the board as the device's copy of the thread; null for a repository that is not the board. */
+    val onKeepCopy: ((ThreadPage) -> Unit)? = null,
 )
 
 /**
@@ -124,6 +126,7 @@ internal class FutaberThreadPages(
         } else {
             told.onLivePageConfirmed()
             autoSaver.onLivePage(page)
+            told.onKeepCopy?.invoke(page)
         }
         return true
     }
@@ -142,11 +145,15 @@ internal class FutaberThreadPages(
         threadLoad.liveConfirmed = false
         threadLoad.confirmedGone = true
         if (listeners().offlineNotice == null) listeners().onConfirmedGone()
+        // The copy on the device first, with nothing on the screen: the archives take their time, or do not answer.
+        val _ = showCopy(ticket, error, FUTABER_FALLEN_COPY_NOTICE)
         val archived = when (val answer = futaberArchivedThread(archiveHttpClient, repository, ref.threadId, board.url, archiveSearchJson)) {
             is ArchivedThreadAnswer.Found -> answer.copy
             // The next refresh asks them again either way.
             ArchivedThreadAnswer.None, ArchivedThreadAnswer.Unreached -> {
-                if (!threadLoad.adoption.overtaken(ticket)) showCopyOrError(ticket, error)
+                if (threadLoad.offlineCopyNotice == null && !threadLoad.adoption.overtaken(ticket)) {
+                    showError(if (answer == ArchivedThreadAnswer.Unreached) ThreadArchivesSilentException(error) else error)
+                }
                 return true
             }
         }
@@ -163,27 +170,33 @@ internal class FutaberThreadPages(
     }
 
     /**
-     * No connection, a timeout or a server error: with nothing on screen yet, the auto-saved copy is shown (as in
+     * No connection, a timeout or a server error: with nothing on screen yet, the copy on the device is shown (as in
      * ふたちゃ); a page already on screen is kept as it is.
      */
     private suspend fun showCopyOrError(ticket: PageAdoption.Ticket, error: Throwable) {
-        val wanted = resolveThreadLoadFallbackState(error, allowOfflineFallback = true).shouldTryOfflineFallback
-        val offlineCopy = listeners().loadOfflineCopy
-        val copy = if (threadLoad.load.page == null && wanted && offlineCopy != null) {
+        if (!showCopy(ticket, error, FUTABER_AUTO_SAVED_COPY_NOTICE) && !threadLoad.adoption.overtaken(ticket)) showError(error)
+    }
+
+    private fun showError(error: Throwable) {
+        threadLoad.load = threadLoad.load.copy(errorMessage = futaberFriendlyLoadError(error, "スレッド"))
+    }
+
+    /** Whether the copy on the device was put on the screen, which had no page; read however long that takes. */
+    private suspend fun showCopy(ticket: PageAdoption.Ticket, error: Throwable, notice: String): Boolean {
+        if (threadLoad.load.page != null) return false
+        if (!resolveThreadLoadFallbackState(error, allowOfflineFallback = true).shouldTryOfflineFallback) return false
+        val copy = listeners().loadOfflineCopy?.let { read ->
             try {
-                withTimeoutOrNull(FUTABER_OFFLINE_COPY_TIMEOUT_MILLIS) { offlineCopy() }
+                read()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
+            } catch (@Suppress("TooGenericExceptionCaught") _: Throwable) { // no copy: the failure of the load is told
                 null
             }
-        } else null
-        if (threadLoad.adoption.overtaken(ticket)) return
-        if (copy != null && copy.posts.isNotEmpty() && threadLoad.load.page == null) {
-            threadLoad.offlineCopyNotice = FUTABER_AUTO_SAVED_COPY_NOTICE
-            threadLoad.load = threadLoad.load.copy(page = copy)
-        } else {
-            threadLoad.load = threadLoad.load.copy(errorMessage = futaberFriendlyLoadError(error, "スレッド"))
         }
+        if (copy == null || copy.posts.isEmpty() || threadLoad.adoption.overtaken(ticket) || threadLoad.load.page != null) return false
+        threadLoad.offlineCopyNotice = notice
+        threadLoad.load = threadLoad.load.copy(page = copy)
+        return true
     }
 }

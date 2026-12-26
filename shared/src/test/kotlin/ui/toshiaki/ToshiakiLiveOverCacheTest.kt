@@ -3,7 +3,6 @@ package com.valoser.futacha.shared.ui.toshiaki
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.NetworkException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -93,16 +92,22 @@ class ToshiakiLiveOverCacheTest {
         assertEquals(1, merged.posts.single { it.id == "124" }.referencedCount)
     }
 
-    @Test fun archiveCandidatesAreAskedTogetherUnderOneDeadline() = runTest {
-        val started = mutableListOf<String>()
-        val answered = CompletableDeferred<Unit>()
+    @Test fun aSilentArchiveIsLeftForTheNextAndAWholeCopyEndsTheAsking() = runTest {
+        val asked = mutableListOf<String>()
         val result = loadCompatThreadWithFallback(source, false, cache, archiveLoader = { url ->
-            started += url
-            // Every candidate is silent but one, which answers once all have been asked.
-            if (started.size == 1) { answered.await(); page("123") } else { if (started.size >= 2) answered.complete(Unit); awaitCancellation() }
+            asked += url
+            if (asked.size == 1) awaitCancellation() else page("123")
         }) { throw NetworkException("gone", statusCode = 404) }
-        assertTrue(started.size >= 2, "the candidates were asked one after another: $started")
-        assertTrue(currentTime <= TOSHIAKI_ARCHIVE_CANDIDATE_TIMEOUT_MILLIS, "waited ${currentTime} ms")
         assertEquals(ToshiakiThreadFetchSource.ARCHIVE, result.getOrThrow().source)
+        assertEquals(buildCompatArchiveThreadCandidates(source).take(2), asked)
+        assertEquals(ARCHIVE_SILENCE_LIMIT_MILLIS, currentTime)
+    }
+
+    @Test fun silentArchivesAreToldAndArchivesWithoutTheThreadAreNot() = runTest {
+        suspend fun told(archive: suspend (String) -> ThreadPage): String = loadCompatThreadWithFallback(source, false, cache, archiveLoader = archive) {
+            throw NetworkException("HTTP error 404", statusCode = 404)
+        }.exceptionOrNull()!!.toCompatUserMessage("失敗")
+        assertTrue("過去ログから応答がありません" in told { awaitCancellation() })
+        assertTrue("404" in told { throw ArchiveHttpStatusException(404) })
     }
 }

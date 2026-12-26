@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -133,7 +134,7 @@ internal fun rememberCatalogHeadMetadataTitles(
                                     val cacheKey = activeCacheKeysByItemId[item.id]
                                         ?: buildCatalogHeadMetadataCacheKey(boardUrl, item)
                                     val title = try {
-                                        withTimeoutOrNull(CATALOG_HEAD_METADATA_TIMEOUT_MS) {
+                                        withSilenceLimitOrNull(CATALOG_HEAD_METADATA_TIMEOUT_MS) {
                                             repository.resolveCatalogDisplayTitle(
                                                 board = boardUrl,
                                                 item = item,

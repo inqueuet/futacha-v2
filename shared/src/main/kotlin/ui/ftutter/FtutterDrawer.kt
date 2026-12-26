@@ -501,7 +501,7 @@ private fun FtutterSwipeRow(
             val target = state.dismissDirection
             val closing = target == closeValue
             Box(
-                Modifier.fillMaxSize().background(if (closing) colors.deleted else colors.pickUp).padding(horizontal = 16.dp),
+                Modifier.fillMaxSize().background(if (closing) FTUTTER_ALERT_COLOR else colors.pickUp).padding(horizontal = 16.dp),
                 contentAlignment = if (target == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
             ) {
                 Text(

@@ -386,9 +386,19 @@ internal fun FutaberMainLayout(
                     ref = thread,
                     repository = if (board.isMockBoard()) mockRepository else threadRepository,
                     deleteKey = deleteKey,
-                    // The auto-saved copy ふたちゃ falls back to when the thread cannot be read.
-                    loadOfflineCopy = remember(autoSavedThreadRepository, savedFileSystem, board, thread.threadId) {
-                        futaberAutoSavedCopyLoader(autoSavedThreadRepository, savedFileSystem, board, thread.threadId)
+                    // The copy on the device every mode shows when the thread cannot be read, and keeps of one it read.
+                    loadOfflineCopy = remember(autoSavedThreadRepository, savedFileSystem, mediaServices, board, thread.threadId) {
+                        futaberDeviceCopyLoader(autoSavedThreadRepository, savedFileSystem, mediaServices?.store, board, thread.threadId)
+                    },
+                    onKeepCopy = mediaServices?.store?.takeUnless { board.isMockBoard() }?.let { store ->
+                        { page ->
+                            launchStore("keep the thread's copy") {
+                                com.valoser.futacha.shared.ui.board.thread.keepDeviceThreadCopy(
+                                    store, com.valoser.futacha.shared.classic.futaber.futaberHistoryThreadUrl(board, thread.threadId),
+                                    board.name, thread.title, page
+                                )
+                            }
+                        }
                     },
                     // Behind the writing screen (not quote mode, which shows the thread) and the settings the thread waits.
                     paused = (postTarget != null && quoteTarget == null) || settingsOpen,

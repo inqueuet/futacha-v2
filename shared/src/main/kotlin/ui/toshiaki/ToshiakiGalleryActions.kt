@@ -133,6 +133,7 @@ internal fun startToshiakiGalleryBatchSave(
         message = "保存するメディアがありません"
         return
     }
+    val postOf = com.valoser.futacha.shared.ui.board.compatMediaPostLabels(targetByUrl.map { it.second })
     batchSaveFormatDialog = false
     batchSaveCancelRequested = false
     if (!isRetry) batchRetryAttempt = 0 else batchRetryAttempt += 1
@@ -243,7 +244,7 @@ internal fun startToshiakiGalleryBatchSave(
             }
             // R-1c: name the media that failed, next to 「失敗分を再試行」.
             message = message.orEmpty() +
-                com.valoser.futacha.shared.ui.board.compatFailedMediaListNote(targetByUrl.map { it.first }.filter { it in failedUrls }) +
+                com.valoser.futacha.shared.ui.board.compatFailedMediaListNote(targetByUrl.map { it.first }.filter { it in failedUrls }, postOf) +
                 "\n保存先: " + manualSaveDestinationLabel(requireNotNull(fileSystem), selectedLocation)
             val failedMediaKeys = targetByUrl.asSequence()
                 .filter { it.first in failedUrls }
@@ -259,7 +260,7 @@ internal fun startToshiakiGalleryBatchSave(
             if (zip != null) {
                 // The ZIP took its name before the cancel or the timeout: saved, said as a finished save says it.
                 message = buildCompatGalleryBatchSaveMessage(format, zip.savedItems, zip.failedItems) +
-                    com.valoser.futacha.shared.ui.board.compatFailedMediaListNote(zip.failedUrls) +
+                    com.valoser.futacha.shared.ui.board.compatFailedMediaListNote(zip.failedUrls, postOf) +
                     "\n保存先: " + manualSaveDestinationLabel(requireNotNull(fileSystem), selectedLocation)
                 if (!cancelled.isCompatInternalTimeout()) throw cancelled
             } else if (cancelled.isCompatInternalTimeout()) {

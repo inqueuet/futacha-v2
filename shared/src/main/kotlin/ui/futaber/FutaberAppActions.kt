@@ -369,7 +369,7 @@ internal fun futaberOpenPostAction(
         postComment = futaberAppendQuote(start.comment, quote)
         quoteMode = false
         // A file picked for one post is not carried into another thread's reply.
-        if (attachmentOwnerKey != target.draftKey) postAttachment.clear()
+        if (attachmentOwnerKey != target.draftKey) postAttachment.clearForAnotherPost()
         attachmentOwnerKey = target.draftKey
         // A post of this target that failed after its screen went: its picture comes back unless another one is here.
         futaberFailedPictures.take(target.draftKey)?.let { failed ->

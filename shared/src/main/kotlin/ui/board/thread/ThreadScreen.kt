@@ -589,7 +589,9 @@ private fun ThreadScreenContent(
     val threadReplyActionCallbacks = asyncHandles.threadReplyActionCallbacks
     val autoSaveBindings = asyncHandles.autoSaveBindings
     val manualSaveBindings = asyncHandles.manualSaveBindings
-    val choosePhotoSaveDestination = rememberPhotoSaveDestination(httpClient, fileSystem) { saveResultMessage = it }
+    val choosePhotoSaveDestination = rememberPhotoSaveDestination(
+        httpClient, fileSystem, LocalFutachaSharedFeatures.current?.preferences.orEmpty(), LocalFutachaSharedFeatures.current?.store
+    ) { saveResultMessage = it }
     val singleMediaSaveBindings = asyncHandles.singleMediaSaveBindings.copy(
         savePreviewMedia = { entry ->
             if (!isManualSaveInProgress && !isSingleMediaSaveInProgress) {
@@ -1278,6 +1280,7 @@ private fun ThreadScreenContent(
             drawerState = drawerState,
             snackbarHostState = snackbarHostState,
             effectiveBoardUrl = effectiveBoardUrl,
+            threadId = threadId,
             history = history,
             historyDrawerCallbacks = historyDrawerCallbacks,
             galleryCallbacks = galleryCallbacks,

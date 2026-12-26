@@ -333,7 +333,7 @@ internal fun FtutterPostDialog(
     // Every entry asks for its change as the person acts and commits only while it is the newest (PostFormWork): a slower
     // earlier video, picture, paste or several-picture pick never takes a newer choice's place.
     val attachment = remember {
-        FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("ftutter:$boardUrl:$target")).also { it.restore(initialImage) }
+        FutaberAttachment(scope, com.valoser.futacha.shared.ui.picker.PostFormWork("ftutter:$boardUrl:$target") { "$boardUrl:$target" }).also { it.restore(initialImage) }
     }
     val work = attachment.work
     // 送信に成功した後は、遅れて動く自動保存が送った本文を下書きへ戻さない。
@@ -472,11 +472,16 @@ internal fun FtutterPostDialog(
     )
     val isAimogeBoard = remember(boardUrl) { com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE }
     androidx.compose.runtime.SideEffect { attachment.aimogeBoard = isAimogeBoard }
-    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(attachment.image, target, boardUrl) { error = it }
+    val aimogeExtrasOwner = com.valoser.futacha.shared.ui.toshiaki.rememberAimogeExtrasOwner(
+        attachment.image, target, boardUrl,
+        kept = null // this mode's drafts keep the text only: the first picture does not come back either
+    ) { error = it }
     val pickMany = com.valoser.futacha.shared.ui.board.rememberMultipleImagePickerLauncher(
         maxCount = com.valoser.futacha.shared.ui.toshiaki.toshiakiMultiPickMax(isAimogeBoard),
         maxBytes = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_UPS_PICKER_MAX_BYTES,
         work = work,
+        restGoWithTheFirst = isAimogeBoard,
+        firstIsTheAttachment = { attachment.image == null && !(imgB && isReply) },
         onSelectionError = { error = it },
         // Runs as the pick's change, asked for as the picker opened: what the sheet had then decides where they go. A
         // pick that comes back while a post is on its way is not used: its uploads would race the post, and their names
@@ -489,7 +494,7 @@ internal fun FtutterPostDialog(
                     error = com.valoser.futacha.shared.ui.toshiaki.applyCompatPickedPictures(
                         picked, attachment.image, !(imgB && isReply), isAimogeBoard, boardUrl,
                         setAttachment = { image -> attachment.take(image, capabilities, isReply, request) },
-                        upload = uploadUps?.let { up -> { image -> up(image, deleteKeyNow).getOrThrow() } },
+                        upload = uploadUps?.takeUnless { request.fromEndedProcess }?.let { up -> { image -> up(image, deleteKeyNow).getOrThrow() } },
                         appendName = { name -> work.commitNow(request) { comment = com.valoser.futacha.shared.ui.toshiaki.appendCompatPostText(comment, name) } },
                         isLatest = { work.isLatest(request) && !sending },
                         owner = aimogeExtrasOwner,
@@ -700,7 +705,7 @@ internal fun FtutterPostDialog(
                 }
             }
             ftutterPostErrors(attachment.error, handwritingError, error).forEach {
-                Text(it, color = colors.deleted, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-post-error"))
+                Text(it, color = FTUTTER_ALERT_COLOR, fontSize = 12.sp, modifier = Modifier.testTag("ftutter-post-error"))
             }
             if (attachment.processing || upsBusy) Text(
                 if (upsBusy) "アップロードが終わると書き込めます" else "添付ファイルの準備が終わると書き込めます",

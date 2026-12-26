@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.util.BoundedSavedText
@@ -444,7 +445,7 @@ internal class FutaberTabChecker(
         onMessage(FUTABER_TAB_CHECK_RUNNING_NOTICE)
         scope.launchAlwaysCleaning(cleanUp = { running = false }) {
             val message = try {
-                val completed = withTimeoutOrNull(FUTABER_TAB_CHECK_TIMEOUT_MILLIS) {
+                val completed = withSilenceLimitOrNull(FUTABER_TAB_CHECK_TIMEOUT_MILLIS) {
                     refresher.refresh(
                         boardsSnapshot = boards,
                         historySnapshot = targets,

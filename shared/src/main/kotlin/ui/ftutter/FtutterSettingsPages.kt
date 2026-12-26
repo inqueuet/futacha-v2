@@ -139,7 +139,10 @@ internal fun FtutterColorSettingsPage(preferences: Map<String, String>, save: (S
     }
 }
 
-/** 色個別設定の節と行（原作の並び。「読み込み表示」は原作に無いので最後の「その他の機能」）。 */
+/** 大きさを変えた人だけ、サムネイルの元の大きさを超えて広げる（[ftutterImageBox]）。 */
+private const val FTUTTER_IMAGE_SIZE_NOTE = "変えると、この高さまで広げて表示します。粗い時は画質設定を上げてください。リセットで元に戻ります"
+
+/** 色個別設定の節と行（原作の並び。原作に無い「引用・リンク・削除」は節の最後、「読み込み表示」は最後の「その他の機能」）。 */
 internal fun ftutterColorRows(colors: FtutterColors): List<Pair<String, List<Pair<String, Pair<String, Color>>>>> = listOf(
     "全般" to listOf(
         "背景" to ("background" to colors.background), "文字" to ("text" to colors.text), "ツールバー" to ("toolBar" to colors.toolBar),
@@ -155,7 +158,8 @@ internal fun ftutterColorRows(colors: FtutterColors): List<Pair<String, List<Pai
         "ピックアップ" to ("pickUp" to colors.pickUp), "ピックアップ（文字）" to ("onPickUp" to colors.onPickUp)
     ),
     "スレ" to listOf(
-        "ヘッダー" to ("headerText" to colors.headerText), "書き込み" to ("kakikomi" to colors.kakikomi), "返信" to ("henshin" to colors.henshin)
+        "ヘッダー" to ("headerText" to colors.headerText), "書き込み" to ("kakikomi" to colors.kakikomi), "返信" to ("henshin" to colors.henshin),
+        "引用" to ("quote" to colors.quote), "リンク" to ("link" to colors.link), "削除されたレス" to ("deleted" to colors.deleted)
     ),
     "その他の機能" to listOf("読み込み表示" to ("indicator" to colors.indicator))
 )
@@ -213,13 +217,13 @@ internal fun FtutterThreadSettingsPage(
         item(key = "post-layout") { FtutterPostLayoutSetting(preferences, save) }
         ftutterSection("画像")
         item { FtutterChoiceSetting("スレ画の画質設定", FtutterKeys.OP_IMAGE_HIGH_RES, HIGH_RES_OPTIONS, 1, preferences, save) }
-        item { FtutterSliderSetting("スレ画の最大高さ", FtutterKeys.OP_IMAGE_MAX_HEIGHT, 0.0, 1000.0, 20.0, 500.0, preferences, save) }
+        item { FtutterSliderSetting("スレ画の最大高さ", FtutterKeys.OP_IMAGE_MAX_HEIGHT, 0.0, 1000.0, 20.0, 500.0, preferences, save, note = FTUTTER_IMAGE_SIZE_NOTE) }
         item { FtutterChoiceSetting("レス画像の画質設定", FtutterKeys.RES_IMAGE_HIGH_RES, HIGH_RES_OPTIONS, 0, preferences, save) }
         item {
             FtutterChoiceSetting("レス画像の位置", FtutterKeys.RES_IMAGE_POSITION,
                 listOf(0 to "レスの上", 1 to "レスの左", 2 to "レスの右", 3 to "レスの下"), 3, preferences, save)
         }
-        item { FtutterSliderSetting("レス画像の最大高さ", FtutterKeys.RES_IMAGE_MAX_HEIGHT, 0.0, 1000.0, 20.0, 300.0, preferences, save) }
+        item { FtutterSliderSetting("レス画像の最大高さ", FtutterKeys.RES_IMAGE_MAX_HEIGHT, 0.0, 1000.0, 20.0, 300.0, preferences, save, note = FTUTTER_IMAGE_SIZE_NOTE) }
         item { FtutterSliderSetting("レス画像の最大幅", FtutterKeys.RES_IMAGE_MAX_WIDTH, 0.0, 1000.0, 20.0, 200.0, preferences, save) }
         item { FtutterCheckSetting("レス画像の幅を常に固定する", FtutterKeys.RES_IMAGE_FIXED_WIDTH, false, preferences, save) }
         ftutterSection("あぷ小")

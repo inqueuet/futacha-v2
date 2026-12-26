@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.lazy.LazyListState
@@ -94,7 +95,7 @@ internal class FutaberCatalogOpener(private val fetchTimeoutMillis: Long = FUTAB
             val result = try {
                 // A connection that stops answering no longer leaves 「Loading...」 up: past the limit the thread opens
                 // with the failure, as for a timeout of the fetch itself (audit A9).
-                kotlinx.coroutines.withTimeoutOrNull(fetchTimeoutMillis) { fetch() }?.let { Result.success(it) }
+                withSilenceLimitOrNull(fetchTimeoutMillis) { fetch() }?.let { Result.success(it) }
                     ?: Result.failure(FutaberOpenTimeoutException())
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -103,7 +103,19 @@ internal class FutaberAttachment(
 
     /** Takes the attachment off: the newest change, so a pick still read or converted puts nothing back. */
     fun clear() {
-        val _ = work.commitNow(work.ask()) {
+        clearFor(work.ask())
+    }
+
+    /**
+     * As [clear], as the form opens for another post: no choice of the person's about that post, so a picture they
+     * chose for it before the app ended still comes in ([PostFormWork.askForTheForm]).
+     */
+    fun clearForAnotherPost() {
+        clearFor(work.askForTheForm())
+    }
+
+    private fun clearFor(request: AttachmentRequest) {
+        val _ = work.commitNow(request) {
             image = null
             pendingCompression = null
             compressionAskedBy = null

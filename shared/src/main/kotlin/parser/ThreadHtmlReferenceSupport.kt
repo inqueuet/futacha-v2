@@ -3,12 +3,25 @@ package com.valoser.futacha.shared.parser
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.util.Logger
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
+
+/**
+ * The work spent on a thread's quote links, counted in lines read and posts matched. Past [limit] the links found so far are
+ * used and the rest is given up: posts that all quote one line all of them hold grow with the square of their number. Counted,
+ * not timed: within 5 s of time, a slow phone left out links that a fast one showed.
+ */
+internal class ThreadReferenceWork(private val limit: Long, private val checkCancelled: () -> Unit = {}) {
+    private var done = 0L
+
+    fun isOverAfter(steps: Int): Boolean {
+        checkCancelled()
+        done += steps
+        return done > limit
+    }
+}
 
 internal data class ThreadReferenceBuildConfig(
     val tag: String,
-    val maxReferenceBuildTimeMs: Long,
+    val work: ThreadReferenceWork,
     val maxPartialMatchScanLines: Int,
     val minPartialMatchLength: Int,
     val noReferenceRegex: Regex,
@@ -21,7 +34,7 @@ internal data class ThreadReferenceBuildConfig(
 internal data class ThreadReferenceData(
     val counts: Map<String, Int>,
     val references: Map<String, List<QuoteReference>>,
-    val timedOut: Boolean = false
+    val complete: Boolean = true
 )
 
 private data class ThreadQuoteLineResolution(
@@ -57,30 +70,25 @@ internal fun buildThreadReferenceData(
     val mediaFileIndex = mutableMapOf<String, MutableSet<String>>()
     val counts = mutableMapOf<String, Int>()
     val references = mutableMapOf<String, MutableList<QuoteReference>>()
-    val startedAt = TimeSource.Monotonic.markNow()
-    var timedOut = false
+    var overLimit = false
     val knownPostIds = posts.mapTo(HashSet(posts.size)) { it.id }
     val earlierPostIds = HashSet<String>(posts.size)
 
     for ((index, post) in posts.withIndex()) {
         if (index > 0) earlierPostIds += posts[index - 1].id
-        if (index % 32 == 0) {
-            val elapsed = startedAt.elapsedNow().inWholeMilliseconds
-            if (elapsed > config.maxReferenceBuildTimeMs) {
-                timedOut = true
-                Logger.w(config.tag, "Reference rebuild timed out at post=$index elapsed=${elapsed}ms")
-                break
-            }
+        if (config.work.isOverAfter(1)) {
+            overLimit = true
+            break
         }
         if (post.messageHtml.isBlank()) continue
 
         val lines = decodeHtmlEntities(stripTags(post.messageHtml)).lines()
         if (lines.isEmpty()) continue
         val quoteContexts = if (lines.any { threadQuoteDepth(it.trimStart()) > 1 }) {
-            buildThreadQuoteSourceContexts(lines, messageLineIndex, config, startedAt)
+            buildThreadQuoteSourceContexts(lines, messageLineIndex, config)
         } else emptyArray()
         if (quoteContexts == null) {
-            timedOut = true
+            overLimit = true
             break
         }
 
@@ -124,11 +132,8 @@ internal fun buildThreadReferenceData(
         var lineIndex = 0
         for (rawLine in lines) {
             lineIndex += 1
-            if (lineIndex % 16 == 0 &&
-                isThreadReferenceBuildTimedOut(startedAt, config)
-            ) {
-                timedOut = true
-                Logger.w(config.tag, "Reference rebuild timed out while scanning post=${post.id}")
+            if (config.work.isOverAfter(1)) {
+                overLimit = true
                 break
             }
             val trimmedLine = rawLine.trimStart()
@@ -149,6 +154,10 @@ internal fun buildThreadReferenceData(
                 earlierPostIds = earlierPostIds,
                 config = config
             )
+            if (config.work.isOverAfter(resolution.targets.size)) {
+                overLimit = true
+                break
+            }
             if (resolution.isExplicit) {
                 flushPendingContentBlock()
                 if (resolution.targets.isNotEmpty()) {
@@ -207,7 +216,7 @@ internal fun buildThreadReferenceData(
                 pendingContentTargets = updatedTargets
             }
         }
-        if (timedOut) break
+        if (overLimit) break
 
         flushPendingContentBlock()
 
@@ -224,26 +233,24 @@ internal fun buildThreadReferenceData(
             index = messageLineIndex,
             post = post,
             lines = lines,
-            config = config,
-            startedAt = startedAt
+            config = config
         )
         if (!indexedMessageLines) {
-            timedOut = true
-            Logger.w(config.tag, "Reference rebuild timed out while indexing post=${post.id}")
+            overLimit = true
             break
         }
         addMediaToThreadReferenceIndex(mediaFileIndex, post, config.mediaFilenameRegex)
     }
 
-    return ThreadReferenceData(counts, references, timedOut = timedOut)
+    if (overLimit) Logger.w(config.tag, "The quote links of ${posts.size} posts are over the work limit")
+    return ThreadReferenceData(counts, references, complete = !overLimit)
 }
 
 /** Intersect source owners across each contiguous quote block, retaining the original link targets separately. */
 private fun buildThreadQuoteSourceContexts(
     lines: List<String>,
     index: Map<String, ThreadLineTargets>,
-    config: ThreadReferenceBuildConfig,
-    startedAt: TimeMark
+    config: ThreadReferenceBuildConfig
 ): Array<ThreadQuoteSourceContext?>? {
     val contexts = arrayOfNulls<ThreadQuoteSourceContext>(lines.size)
     var start = -1
@@ -258,7 +265,7 @@ private fun buildThreadQuoteSourceContexts(
         hasRequotedLine = false
     }
     for ((position, rawLine) in lines.withIndex()) {
-        if (position % 32 == 0 && isThreadReferenceBuildTimedOut(startedAt, config)) return null
+        if (config.work.isOverAfter(1)) return null
         val line = rawLine.trimStart()
         // The reference builder ignores HTML formatting/blank lines inside a quote block.
         if (line.isBlank()) continue
@@ -271,6 +278,7 @@ private fun buildThreadQuoteSourceContexts(
         val content = line.trimStart { it == '>' || it == '＞' }.trim()
         val owners = index[normalizeThreadQuoteText(content, config.whitespaceRegex)]
             ?.byDepth?.get(depth - 1).orEmpty()
+        if (config.work.isOverAfter(owners.size)) return null
         if (owners.isNotEmpty()) {
             candidates = candidates?.intersect(owners) ?: owners
             if (depth > 1 && !config.leadingNumberRegex.matches(content)) hasRequotedLine = true
@@ -293,14 +301,11 @@ private fun addMessageLinesToThreadReferenceIndex(
     index: MutableMap<String, ThreadLineTargets>,
     post: Post,
     lines: List<String>,
-    config: ThreadReferenceBuildConfig,
-    startedAt: TimeMark
+    config: ThreadReferenceBuildConfig
 ): Boolean {
     if (post.messageHtml.isBlank()) return true
-    for ((lineIndex, rawLine) in lines.withIndex()) {
-        if (lineIndex % 32 == 0 && isThreadReferenceBuildTimedOut(startedAt, config)) {
-            return false
-        }
+    for (rawLine in lines) {
+        if (config.work.isOverAfter(1)) return false
         val trimmed = rawLine.trim()
         if (trimmed.isBlank()) continue
         val isQuoted = trimmed.startsWith(">") || trimmed.startsWith("＞")
@@ -313,13 +318,6 @@ private fun addMessageLinesToThreadReferenceIndex(
         bucket.byDepth.getOrPut(threadQuoteDepth(trimmed)) { mutableSetOf() }.add(post.id)
     }
     return true
-}
-
-private fun isThreadReferenceBuildTimedOut(
-    startedAt: TimeMark,
-    config: ThreadReferenceBuildConfig
-): Boolean {
-    return startedAt.elapsedNow().inWholeMilliseconds > config.maxReferenceBuildTimeMs
 }
 
 private fun resolveThreadQuoteTargets(

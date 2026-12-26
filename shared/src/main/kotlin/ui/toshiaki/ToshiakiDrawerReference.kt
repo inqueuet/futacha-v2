@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import kotlinx.datetime.format
 import com.valoser.futacha.shared.util.DateText
 import com.valoser.futacha.shared.classic.ClassicDrawerPage
@@ -30,7 +31,7 @@ internal suspend fun checkCompatDeadTabCloseKeys(
         async {
             val gone = tab.isDead || permits.withPermit {
                 try {
-                    withTimeoutOrNull(10_000L) { probeGone(tab.originalUrl) } == true
+                    withSilenceLimitOrNull(10_000L) { probeGone(tab.originalUrl) } == true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

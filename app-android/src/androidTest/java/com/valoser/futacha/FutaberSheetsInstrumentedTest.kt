@@ -260,7 +260,7 @@ class FutaberSheetsInstrumentedTest {
                     }
                 }
                 Box(Modifier.fillMaxSize()) {
-                    FutaberPostToolsHost("form", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test"), { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached })
+                    FutaberPostToolsHost("form", "test", state, FutaberPostTools(), true, "本文", {}, "TEST", {}, com.valoser.futacha.shared.ui.picker.PostFormWork("test") { "test" }, { _, _ -> false }, { com.valoser.futacha.shared.ui.toshiaki.ToshiakiDrawingSaved.Attached })
                 }
             }
         }

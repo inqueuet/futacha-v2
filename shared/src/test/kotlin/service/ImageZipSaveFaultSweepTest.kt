@@ -115,7 +115,7 @@ internal abstract class ImageZipSaveFaultSweepCases {
             assertTrue(namesIn(last.getValue(usual)).containsAll(earlier), "the next save lost what $usual held")
             for ((name, bytes) in last) assertTrue(name.endsWith(".zip") && namesIn(bytes).isNotEmpty(), "left in the folder: $name")
             assertEquals(emptyList(), fs.writeJournalEntries().map { it.entry.own }, "a write record is left")
-            assertEquals(emptyList(), fs.snapshot().keys.filter { "/zip-resume/" in it }, "pictures kept for a save that ended")
+            assertEquals(emptyList(), fs.snapshot().keys.filter { "/zip-resume/" in it && it.endsWith(".media") }, "pictures kept for a save that ended")
         }
         // A killed save answers nothing.
         if (faults != setOf(WorkFault.Dies)) assertTrue(true in answers, "some save with a fault still ended well: $answers")

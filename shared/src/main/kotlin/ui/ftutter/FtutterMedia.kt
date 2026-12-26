@@ -129,11 +129,11 @@ private fun FtutterIndexCard(position: Int, modifier: Modifier = Modifier, onTap
 
 /** 一覧・帯の1枚。動画には再生の印を重ねる。 */
 @Composable
-private fun FtutterMediaCell(post: ClassicPostSnapshot, privacyAlpha: Float, modifier: Modifier = Modifier, thumbnailPixels: Int = 250, useOriginal: Boolean = false) {
+private fun FtutterMediaCell(post: ClassicPostSnapshot, privacyAlpha: Float, modifier: Modifier = Modifier, thumbnailPixels: Int = 250, useOriginal: Boolean = false, apuAutoLoad: Int) {
     val url = resolveCompatViewerMediaUrl(post)
     Box(modifier) {
         if (useOriginal) {
-            FtutterMediaHighQualityThumbnail(post, Modifier.fillMaxSize().alpha(privacyAlpha))
+            FtutterMediaHighQualityThumbnail(post, apuAutoLoad, Modifier.fillMaxSize().alpha(privacyAlpha))
         } else {
             FtutterThumbnail(
                 thumbnailUrl = post.thumbnailUrl ?: url.orEmpty(),
@@ -256,7 +256,7 @@ internal fun FtutterGalleryScreen(
                             Modifier.align(Alignment.Center).fillMaxWidth(if (ratio >= 1f) 1f else ratio).aspectRatio(ratio)
                                 .testTag("ftutter-gallery-image")
                         ) {
-                            FtutterMediaCell(post, privacyAlpha, Modifier.fillMaxSize(), thumbnailPixels = settings.thumbnailPixels, useOriginal = !settings.reduceThumbnail)
+                            FtutterMediaCell(post, privacyAlpha, Modifier.fillMaxSize(), thumbnailPixels = settings.thumbnailPixels, useOriginal = !settings.reduceThumbnail, apuAutoLoad = settings.apuAutoLoad)
                             if (!selecting) FtutterIndexCard(post.position, Modifier.align(Alignment.TopStart)) { onBackToPost(post.postNo) }
                         }
                         if (selecting) {
@@ -505,7 +505,7 @@ internal fun FtutterViewerScreen(
                                     .then(if (selected) Modifier.border(1.5.dp, colors.highlight).background(colors.highlight.copy(alpha = 0.3f)) else Modifier)
                                     .clickable { scope.launch { pager.scrollToPage(index) } }
                             ) {
-                                FtutterMediaCell(post, privacyAlpha, Modifier.fillMaxSize(), thumbnailPixels = settings.thumbnailPixels, useOriginal = !settings.reduceThumbnail)
+                                FtutterMediaCell(post, privacyAlpha, Modifier.fillMaxSize(), thumbnailPixels = settings.thumbnailPixels, useOriginal = !settings.reduceThumbnail, apuAutoLoad = settings.apuAutoLoad)
                                 FtutterIndexCard(post.position, Modifier.align(Alignment.TopStart)) { onBackToPost(post.postNo) }
                             }
                         }
@@ -579,7 +579,7 @@ internal fun FtutterViewerScreen(
     }
     // レス表示（原作 e153）：今の画像のレスを含む会話を出す。中の画像をタップすると、ビューアがその画像へ移る。
     conversation?.let { items ->
-        FtutterViewerConversationPopup(items, posts, hiddenPosts, design, media, privacyAlpha, onDismiss = { openedConversation = null }) { target ->
+        FtutterViewerConversationPopup(items, posts, hiddenPosts, design, media, privacyAlpha, settings.apuAutoLoad, onDismiss = { openedConversation = null }) { target ->
             openedConversation = null
             scope.launch { pager.scrollToPage(target) }
         }
@@ -597,6 +597,7 @@ private fun FtutterViewerConversationPopup(
     design: FtutterDesignSettings,
     media: List<ClassicPostSnapshot>,
     privacyAlpha: Float,
+    apuAutoLoad: Int,
     onDismiss: () -> Unit,
     onImage: (index: Int) -> Unit
 ) {
@@ -625,7 +626,7 @@ private fun FtutterViewerConversationPopup(
                     if (target >= 0) {
                         Box(Modifier.padding(top = 6.dp).fillMaxWidth().aspectRatio(ftutterGalleryImageRatio(media[target]).coerceIn(0.5f, 2f))
                             .clickable { onImage(target) }.testTag("ftutter-viewer-conversation-image")) {
-                            FtutterMediaCell(media[target], privacyAlpha, Modifier.fillMaxSize(), useOriginal = true)
+                            FtutterMediaCell(media[target], privacyAlpha, Modifier.fillMaxSize(), useOriginal = true, apuAutoLoad = apuAutoLoad)
                         }
                     }
                 }

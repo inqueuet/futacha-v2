@@ -58,7 +58,6 @@ internal fun buildThreadScreenRunnerBindings(
             effectiveBoardUrl = effectiveBoardUrl,
             threadUrlOverride = threadUrlOverride,
             allowOfflineFallback = true,
-            archiveFallbackTimeoutMillis = ARCHIVE_FALLBACK_TIMEOUT_MS,
             offlineFallbackTimeoutMillis = OFFLINE_FALLBACK_TIMEOUT_MS
         ),
         singleMediaSaveRunnerCallbacks = buildOptionalThreadSingleMediaSaveRunnerCallbacks(

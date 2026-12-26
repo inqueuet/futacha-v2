@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
+import com.valoser.futacha.shared.ui.image.stillPicture
+import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
 import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -208,8 +211,10 @@ internal fun ThreadPostCard(
             val thumbnailTargetHeightPx = remember(density, thumbnailMaxHeight) {
                 with(density) { thumbnailMaxHeight.roundToPx() }
             }
+            val still = thumbnailStaysStill(displayUrl, LocalThumbnailGifAnimation.current)
             val thumbnailRequest = remember(
                 platformContext,
+                still,
                 displayUrl,
                 thumbnailTargetWidthPx,
                 thumbnailTargetHeightPx
@@ -221,6 +226,7 @@ internal fun ThreadPostCard(
                     // Futaba thumbnails are at most 250px: enlarging them while
                     // decoding adds no detail and uses ~12x the memory cache.
                     .precision(Precision.INEXACT)
+                    .stillPicture(still)
                     .build()
             }
             val thumbnailPainter = rememberAsyncImagePainter(

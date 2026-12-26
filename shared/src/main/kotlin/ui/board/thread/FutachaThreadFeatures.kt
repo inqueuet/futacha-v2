@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.util.neighborOf
@@ -136,7 +137,7 @@ internal suspend fun futachaAutoReloadConfirmsGone(
 ): Boolean {
     if (reloadedFrom == null || reloadedFrom !== shown) return false
     return try {
-        withTimeoutOrNull(CLASSIC_EXISTENCE_PROBE_TIMEOUT_MILLIS) { probeGone() } == true
+        withSilenceLimitOrNull(CLASSIC_EXISTENCE_PROBE_TIMEOUT_MILLIS) { probeGone() } == true
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {

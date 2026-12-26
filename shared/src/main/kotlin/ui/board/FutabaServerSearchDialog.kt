@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.util.SilenceLimitException
+import com.valoser.futacha.shared.util.withSilenceLimit
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.util.cutText
@@ -21,7 +23,6 @@ import com.valoser.futacha.shared.network.aimoge.searchAimogePostRowsWithOwnClie
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import com.valoser.futacha.shared.util.searchWordEdit
 
@@ -45,7 +46,7 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
         scope.launch {
             try {
                 results = aimogeSlug?.let { slug ->
-                    kotlinx.coroutines.withTimeout(20_000) { aimogePostSearcher(slug, query) }.map { row ->
+                    withSilenceLimit(20_000) { aimogePostSearcher(slug, query) }.map { row ->
                         FutabaServerSearchResult(
                             CatalogItem(id = row.threadId, title = row.text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty().cutText(100),
                                 threadUrl = row.threadUrl, thumbnailUrl = row.thumbnailUrl, fullImageUrl = null, replyCount = 0),
@@ -54,7 +55,7 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
                     }
                 } ?: searchFutabaPosts(client, boardUrl, query)
             }
-            catch (_: TimeoutCancellationException) { error = "検索が時間内に完了しませんでした" }
+            catch (_: SilenceLimitException) { error = "検索が時間内に完了しませんでした" }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = "検索できませんでした。しばらくしてからやり直してください" }
             finally { loading = false }

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.ui.leftAsTheyWere
@@ -347,7 +348,7 @@ internal class ToshiakiHistoryTools(
         refreshing = true
         scope.launchAlwaysCleaning(cleanUp = { refreshing = false }) {
             val message = try {
-                val completed = withTimeoutOrNull(TOSHIAKI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
+                val completed = withSilenceLimitOrNull(TOSHIAKI_HISTORY_REFRESH_TIMEOUT_MILLIS) {
                     refresher.refresh(
                         boardsSnapshot = stateStore.readBoards(),
                         historySnapshot = stateStore.readHistory(),
