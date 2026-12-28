@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.site.isFutaboardUrl
+import com.valoser.futacha.shared.model.ThumbnailSize
 import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
@@ -16,7 +18,10 @@ internal fun normalizeCompatPostMedia(post: ClassicPostSnapshot): ClassicPostSna
     val normalizedMessageHtml = normalizeCompatArchiveApuViewLabelHtml(post.messageHtml)
     val normalizedImageUrl = post.imageUrl?.let(::normalizeCompatApuSmallMediaUrl)
     val normalizedThumbnailUrl = post.thumbnailUrl?.let(::normalizeCompatApuSmallMediaUrl)
+    val keptSize = ThumbnailSize.ofKept(normalizedThumbnailUrl?.let(::isFutaboardUrl) == true, post.thumbnailWidth, post.thumbnailHeight)
+    val sizeWasOriginals = keptSize != null && (keptSize.width != post.thumbnailWidth || keptSize.height != post.thumbnailHeight)
     val normalizedPost = if (
+        sizeWasOriginals ||
         normalizedMessageHtml != post.messageHtml ||
         normalizedImageUrl != post.imageUrl ||
         normalizedThumbnailUrl != post.thumbnailUrl
@@ -24,7 +29,9 @@ internal fun normalizeCompatPostMedia(post: ClassicPostSnapshot): ClassicPostSna
         post.copy(
             messageHtml = normalizedMessageHtml,
             imageUrl = normalizedImageUrl,
-            thumbnailUrl = normalizedThumbnailUrl
+            thumbnailUrl = normalizedThumbnailUrl,
+            thumbnailWidth = if (sizeWasOriginals) keptSize.width else post.thumbnailWidth,
+            thumbnailHeight = if (sizeWasOriginals) keptSize.height else post.thumbnailHeight
         )
     } else post
     if (normalizedPost.imageUrl != null) {

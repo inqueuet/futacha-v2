@@ -53,9 +53,15 @@ data class OriginalMediaRequest(
     val reloadToken: Long = 0,
     val allowNetwork: Boolean = true,
     /** False retains a file only while it has consumers. */
-    val persist: Boolean = true
+    val persist: Boolean = true,
+    /**
+     * A download asked for a thumbnail's place stops above this many bytes ([OriginalMediaOverLimit]); a stored original of
+     * any size is still given. Such a request has a transfer of its own: the viewer never waits on one that may be refused.
+     */
+    val downloadLimitBytes: Long? = null
 ) {
     init {
+        require(downloadLimitBytes == null || downloadLimitBytes > 0) { "Original media limit" }
         require(headers.keys.map { it.lowercase() }.distinct().size == headers.size) {
             "Duplicate original media header names"
         }
@@ -138,6 +144,9 @@ class OriginalMediaCacheUnavailable(cause: Throwable) : IOException("Original me
  * on, and must not create a network client.
  */
 class OriginalMediaNotCached : IOException("Original media is not cached")
+
+/** The original is larger than its request allows ([OriginalMediaRequest.downloadLimitBytes]): asked again, it is the same. */
+class OriginalMediaOverLimit : IOException("Original media is larger than this request allows")
 
 /**
  * The original asked for was dropped while it was fetched (the image cache was cleared, or the store closed). The caller
@@ -337,7 +346,7 @@ class OriginalMediaStore(
         val frozen = request.copy(headers = request.headers.toMap())
         val diskKey = frozen.cacheKey()
         // A cache-only metadata miss must never become the job an online display joins.
-        val key = "$diskKey:${frozen.persist}:${frozen.allowNetwork}"
+        val key = "$diskKey:${frozen.persist}:${frozen.allowNetwork}:${frozen.downloadLimitBytes}"
         val entry = mutex.withLock {
             check(!closed.value) { "Original media store is closed" }
             var current = active[key]

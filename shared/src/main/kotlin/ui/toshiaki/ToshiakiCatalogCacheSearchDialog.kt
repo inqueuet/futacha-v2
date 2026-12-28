@@ -2,6 +2,8 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.site.largeThumbnailUrl
+import com.valoser.futacha.shared.model.ThumbnailSize
 import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import androidx.compose.foundation.rememberScrollState
@@ -566,15 +568,16 @@ internal suspend fun searchLegacyCompatCatalogCache(
                 // The legacy API calls this field `c` (catalog thumbnail).  `b` is
                 // not present in the sample reference app's response schema and would make a
                 // perfectly valid cache result look image-less.
-                val thumb = item.stringValue("c")?.replace("http://", "https://")
+                val thumb = item.stringValue("c")?.replace("http://", "https://")?.let(::largeThumbnailUrl)
+                val thumbnailSize = ThumbnailSize.ofThumbnail(item.stringValue("e")?.toIntOrNull(), item.stringValue("f")?.toIntOrNull())
                 CatalogItem(
                     id = id,
                     threadUrl = url,
                     title = item.stringValue("t"),
                     thumbnailUrl = thumb,
                     fullImageUrl = thumb,
-                    thumbnailWidth = item.stringValue("e")?.toIntOrNull(),
-                    thumbnailHeight = item.stringValue("f")?.toIntOrNull(),
+                    thumbnailWidth = thumbnailSize?.width,
+                    thumbnailHeight = thumbnailSize?.height,
                     replyCount = item.stringValue("C")?.toIntOrNull() ?: 0
                 )
             }.distinctBy(CatalogItem::threadUrl)

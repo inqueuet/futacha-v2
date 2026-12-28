@@ -63,6 +63,26 @@ class OriginalMediaDownloaderTest {
         } finally { downloader.close(); fake.close() }
     }
 
+    /** A request's own limit, just below, at and above it, with the length said by the headers and not. */
+    @Test fun aRequestsOwnLimitStopsTheDownloadAndIsNotRetried(): Unit = runBlocking {
+        for (declared in listOf(true, false)) for ((size, limit, taken) in listOf(Triple(3, 4L, true), Triple(4, 4L, true), Triple(5, 4L, false), Triple(5, null, true))) {
+            val case = "size=$size limit=$limit declared=$declared"
+            val body = ByteArray(size) { 1 }
+            val fake = fake { respond(body, 200, if (declared) mapOf("Content-Length" to "$size") else emptyMap()) }
+            val downloader = createOriginalMediaDownloader(fake.http, maxBytes = 100)
+            val sink = Buffer()
+            try {
+                val result = runCatching { downloader.download(request.copy(downloadLimitBytes = limit), sink) }
+                if (taken) assertEquals(size.toLong(), result.getOrThrow().sizeBytes, case)
+                else {
+                    val failure = assertIs<OriginalMediaOverLimit>(result.exceptionOrNull(), case)
+                    assertEquals(0, sink.size, "$case: nothing past the limit is written")
+                    assertFalse(downloader.retryAfter(0, failure), case)
+                }
+            } finally { downloader.close(); fake.close() }
+        }
+    }
+
     @Test fun declaredAndUndeclaredOversizedBodiesAndTruncationAreRejected(): Unit = runBlocking {
         for ((body, declared) in listOf("12345" to "5", "12345" to null, "12" to "4", "12" to "invalid", "" to null)) {
             val fake = fake {

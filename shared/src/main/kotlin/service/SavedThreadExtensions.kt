@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.site.isFutaboardUrl
+import com.valoser.futacha.shared.model.ThumbnailSize
 import com.valoser.futacha.shared.site.isAimogeNewsBoard
 import com.valoser.futacha.shared.util.AUTO_SAVE_DIRECTORY
 import com.valoser.futacha.shared.repository.buildThreadStorageId
@@ -107,6 +109,9 @@ internal suspend fun SavedThreadMetadata.toThreadPageWithFiles(
             primaryAttachment == null -> extras
             else -> listOf(primaryAttachment) + extras
         }
+        val thumbnailSize = ThumbnailSize.ofKept(
+            savedPost.originalThumbnailUrl?.let(::isFutaboardUrl) == true, savedPost.thumbnailWidth, savedPost.thumbnailHeight
+        )
         val shownFirst = primaryAttachment ?: extras.firstOrNull()
         Post(
             id = savedPost.id,
@@ -124,8 +129,8 @@ internal suspend fun SavedThreadMetadata.toThreadPageWithFiles(
             referencedCount = 0,
             quoteReferences = emptyList(),
             mail = savedPost.mail,
-            thumbnailWidth = savedPost.thumbnailWidth,
-            thumbnailHeight = savedPost.thumbnailHeight,
+            thumbnailWidth = thumbnailSize?.width,
+            thumbnailHeight = thumbnailSize?.height,
             imageFileSizeBytes = savedPost.imageFileSizeBytes,
             attachments = attachments,
             siteUuid = savedPost.siteUuid,

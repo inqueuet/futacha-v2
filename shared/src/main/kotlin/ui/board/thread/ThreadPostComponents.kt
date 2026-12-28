@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.ui.image.OriginalSize
 import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
 import com.valoser.futacha.shared.ui.image.stillPicture
 import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
@@ -270,7 +271,7 @@ internal fun ThreadPostCard(
                     boxWidthPx = if (windowWidthPx > 0) minOf(thumbnailTargetWidthPx, windowWidthPx)
                         else thumbnailTargetWidthPx,
                     boxHeightPx = thumbnailTargetHeightPx,
-                    originalSizeBytes = post.imageFileSizeBytes
+                    originalSize = OriginalSize.ofPost(targetMediaUrl, post.imageFileSizeBytes)
                 )
             }
             val quality = rememberThreadHighQualityThumbnail(

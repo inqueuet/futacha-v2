@@ -8,6 +8,9 @@ import com.valoser.futacha.shared.network.url.Url
 internal fun isSharedOriginalImageUrl(value: String): Boolean =
     isSharedOriginalUrl(value, FUTABA_COMPAT_IMAGE_EXTENSIONS) || isAimogeOriginalUrl(value, FUTABA_COMPAT_IMAGE_EXTENSIONS)
 
+/** A still original of あいもげ, whose API never states a file's size. */
+internal fun isAimogeOriginalImageUrl(value: String): Boolean = isAimogeOriginalUrl(value, FUTABA_COMPAT_IMAGE_EXTENSIONS)
+
 internal fun isSharedOriginalVideoUrl(value: String): Boolean =
     isSharedOriginalUrl(value, FUTABA_COMPAT_VIDEO_EXTENSIONS) || isAimogeOriginalUrl(value, FUTABA_COMPAT_VIDEO_EXTENSIONS)
 

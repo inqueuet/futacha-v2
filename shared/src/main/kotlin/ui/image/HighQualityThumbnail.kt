@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
 
+import com.valoser.futacha.shared.media.source.OriginalMediaOverLimit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -112,8 +113,8 @@ internal const val HIGH_QUALITY_THUMBNAIL_MIN_UPSCALE = 1.5f
 internal const val HIGH_QUALITY_THUMBNAIL_MIN_SHRUNK_EDGE_PX = 240
 
 /**
- * Network upgrades need a size stated by the page. A larger or unknown file is
- * only shown when it is already cached, so one heavy thread cannot evict the
+ * Network upgrades need a size stated by the page, or a site known never to state
+ * one ([OriginalSize]). A larger or unknown file is only shown when it is already cached, so one heavy thread cannot evict the
  * viewer's originals or spend tens of MB on thumbnails.
  */
 internal const val HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES = 4L * 1024L * 1024L
@@ -137,12 +138,37 @@ internal enum class OriginalNetwork {
     }
 }
 
+/** What is known of an original's size before it is asked for. A caller says which: nothing here is guessed from a null. */
+internal sealed interface OriginalSize {
+    data class Stated(val bytes: Long) : OriginalSize
+
+    /**
+     * The site never states it (あいもげ). The original is fetched on an unmetered line only, and the limit is kept as it
+     * comes in: one said to be larger by its headers is left before its body is read.
+     */
+    data object NotStatedBySite : OriginalSize
+
+    /** Not known here (a catalog, an archive's copy): only an original already stored is shown. */
+    data object Unknown : OriginalSize
+
+    companion object {
+        /** Of a post's picture [originalUrl], of which its page stated [statedBytes]. */
+        fun ofPost(originalUrl: String?, statedBytes: Long?): OriginalSize = when {
+            statedBytes != null && statedBytes > 0 -> Stated(statedBytes)
+            originalUrl != null && com.valoser.futacha.shared.media.source.isAimogeOriginalImageUrl(originalUrl) -> NotStatedBySite
+            else -> Unknown
+        }
+    }
+}
+
 internal data class HighQualityThumbnailPlan(
     val url: String,
     val network: OriginalNetwork,
     val widthPx: Int,
     val heightPx: Int,
-    val allowAnimation: Boolean
+    val allowAnimation: Boolean,
+    /** The download stops above this many bytes; null when the page stated a size that is allowed. */
+    val downloadLimitBytes: Long?
 )
 
 /**
@@ -160,7 +186,7 @@ internal fun planHighQualityThumbnail(
     thumbnailHeightPx: Int?,
     boxWidthPx: Int,
     boxHeightPx: Int,
-    originalSizeBytes: Long?,
+    originalSize: OriginalSize,
     allowAnimation: Boolean = false,
     crop: Boolean = false
 ): HighQualityThumbnailPlan? {
@@ -180,19 +206,25 @@ internal fun planHighQualityThumbnail(
     val heightScale = boxHeightPx.toFloat() / height
     val scale = if (crop) max(widthScale, heightScale) else min(widthScale, heightScale)
     if (!scale.isFinite() || scale < HIGH_QUALITY_THUMBNAIL_MIN_UPSCALE) return null
-    val sizeAllowsNetwork = originalSizeBytes != null &&
-        originalSizeBytes in 1..HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES
+    val sizeAllowsNetwork = when (originalSize) {
+        is OriginalSize.Stated -> originalSize.bytes in 1..HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES
+        OriginalSize.NotStatedBySite -> true
+        OriginalSize.Unknown -> false
+    }
     return HighQualityThumbnailPlan(
         url = url,
         network = when {
             !sizeAllowsNetwork -> OriginalNetwork.NEVER
-            mode == HighQualityThumbnailMode.ALWAYS -> OriginalNetwork.ALWAYS
+            // A size not known before is never risked on a metered line.
+            mode == HighQualityThumbnailMode.ALWAYS && originalSize is OriginalSize.Stated -> OriginalNetwork.ALWAYS
+            mode == HighQualityThumbnailMode.ALWAYS -> OriginalNetwork.UNMETERED
             mode == HighQualityThumbnailMode.UNMETERED -> OriginalNetwork.UNMETERED
             else -> OriginalNetwork.NEVER
         },
         widthPx = (width * scale).roundToInt().coerceAtLeast(1),
         heightPx = (height * scale).roundToInt().coerceAtLeast(1),
-        allowAnimation = allowAnimation
+        allowAnimation = allowAnimation,
+        downloadLimitBytes = HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES.takeIf { originalSize == OriginalSize.NotStatedBySite }
     )
 }
 
@@ -219,6 +251,7 @@ internal fun buildHighQualityThumbnailRequest(
         FutabaExtensionFallbackPolicy(maxAttempts = 0, allowVideoFallback = false, maxVideoAttempts = 0)
     )
     .skipArchiveImageFallback()
+    .originalDownloadLimit(plan.downloadLimitBytes)
     .apply { if (!plan.allowAnimation) staticImageDecoding() }
     .boundedOriginalDecoding()
     .build()
@@ -466,7 +499,7 @@ internal fun isTransientHighQualityFailure(failure: Throwable?): Boolean {
     repeat(16) {
         val current = cause ?: return true
         if (current is kotlinx.coroutines.CancellationException ||
-            current is OriginalMediaNotCached || current is ImageNotCachedException) return false
+            current is OriginalMediaNotCached || current is OriginalMediaOverLimit || current is ImageNotCachedException) return false
         cause = current.cause.takeUnless { it === current }
     }
     return true

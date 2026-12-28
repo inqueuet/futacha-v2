@@ -542,7 +542,7 @@ class ArchiveSearchTest {
         assertEquals(listOf("1440038751", "1439844797"), items.map { it.threadId })
         assertEquals(listOf(25, 31), items.map { it.replyCount })
         assertEquals(listOf(null, null), items.map { it.status })
-        assertEquals("https://futabaforest.net/b/cat/1791378010612s.jpg", items.first().thumbUrl)
+        assertEquals("https://futabaforest.net/b/thumb/1791378010612s.jpg", items.first().thumbUrl)
         assertEquals("https://may.2chan.net/b/res/1440038751.htm", items.first().htmlUrl)
         client.close()
     }

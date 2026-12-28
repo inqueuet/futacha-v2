@@ -16,7 +16,7 @@ data class CatalogPageContent(
     val items: List<CatalogItem>,
     val embeddedHtml: List<EmbeddedHtmlContent> = emptyList(),
     val parseWarning: PageParseWarning = PageParseWarning(),
-    /** CatalogItem.id -> created time (epoch ms) for sites that report it (あいもげ). Empty for Futaba. */
+    /** CatalogItem.id -> created time (epoch ms) for sites that report it (あいもげ, ふたボード). Empty for Futaba. */
     val threadCreatedAtEpochMillis: Map<String, Long> = emptyMap()
 )
 

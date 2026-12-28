@@ -1208,6 +1208,10 @@ private fun FtutterCatalogCell(
 
 private val FTUTTER_VIDEO_EXTENSIONS = listOf(".mp4", ".webm")
 
+/** The picture the zoom opens with: the original, or the thumbnail for a video and where the catalog names no original. */
+internal fun ftutterCatalogZoomUrl(item: CatalogItem, isVideo: Boolean): String? =
+    if (isVideo) item.thumbnailUrl else item.fullImageUrl ?: item.thumbnailUrl
+
 /** 長押し拡大（原作の KakudaiImage）：背景をぼかし、中央に原寸画像。動画のスレはサムネイル。 */
 @Composable
 private fun FtutterCatalogZoom(item: CatalogItem, settings: FtutterCatalogSettings, design: FtutterDesignSettings) {
@@ -1216,7 +1220,8 @@ private fun FtutterCatalogZoom(item: CatalogItem, settings: FtutterCatalogSettin
     val alpha = if (settings.privacy) (1.0 - design.privacyCatalogZoom).toFloat() else 1f
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).testTag("ftutter-catalog-zoom"), contentAlignment = Alignment.Center) {
         FtutterThumbnail(
-            thumbnailUrl = if (isVideo) item.thumbnailUrl else full,
+            // ふたボード's catalog does not name the original: its thumbnail is shown then, not an empty screen.
+            thumbnailUrl = ftutterCatalogZoomUrl(item, isVideo),
             fullImageUrl = item.thumbnailUrl,
             targetSizePx = 1080,
             contentDescription = item.title.orEmpty(),

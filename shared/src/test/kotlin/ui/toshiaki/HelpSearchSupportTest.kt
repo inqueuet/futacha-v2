@@ -39,6 +39,17 @@ class HelpSearchSupportTest {
         ).forEach { (word, told) -> assertTrue(searchHelp(sections, word).any { told in it.body }, "$word: $told") }
     }
 
+    /** What 15.6 changes is found by the words a person looks for, and the changes are told under its own heading. */
+    @Test fun whatVersion156ChangesIsInTheHelpAndTheChangeLog() {
+        val sections = helpSearchSections(toshiakiReferenceHelpHtml(toshiakiPaletteFor(null)))
+        listOf(
+            "ふたボードの画像" to "更新してください", "ふたボードのスレッドが消える日時" to "2028年", "常に元画像を取得" to "あいもげは、この設定でも",
+            "4MB" to "あいもげはファイルサイズを知らせない", "そうだね順" to "レス数を表示します", "ぼやけます" to "250px",
+        ).forEach { (word, told) -> assertTrue(searchHelp(sections, word).any { told in it.body }, "$word: $told") }
+        val told = FUTACHA_CHANGE_LOG_HTML.substringAfter("<h2>15.6</h2>").substringBefore("<h2>15.5</h2>")
+        for (word in listOf("ふたボードのカタログ", "引き伸ばされる", "あいもげのスレッドでも", "年から", "まとめカタログ", "長押しで拡大", "ふたばフォレスト")) assertTrue(word in told, word)
+    }
+
     @Test fun helpReview20261111CoversAimogeAndTheReviewFixes() {
         val html = toshiakiReferenceHelpHtml(toshiakiPaletteFor(null))
         val sections = helpSearchSections(html)

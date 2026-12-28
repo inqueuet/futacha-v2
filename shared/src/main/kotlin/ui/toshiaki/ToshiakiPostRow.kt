@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.image.OriginalSize
 import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
 import com.valoser.futacha.shared.ui.image.stillPicture
 import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
@@ -1023,7 +1024,7 @@ internal fun ToshiakiPostRow(
                     thumbnailHeightPx = post.thumbnailHeight ?: intrinsicSize.height.takeIf { it.isFinite() }?.toInt(),
                     boxWidthPx = (bounds.first * displayDensity).toInt(),
                     boxHeightPx = (bounds.second * displayDensity).toInt(),
-                    originalSizeBytes = post.imageFileSizeBytes
+                    originalSize = OriginalSize.ofPost(originalMediaUrl, post.imageFileSizeBytes)
                 )
             }
             val quality = rememberThreadHighQualityThumbnail(

@@ -290,6 +290,32 @@ class OriginalMediaStoreTest {
         } finally { fixture.finish() }
     }
 
+    /** A thumbnail's limited download may be refused: the viewer asking meanwhile gets its own, and neither stops the other. */
+    @Test fun aLimitedDownloadIsNotSharedWithAReaderThatHasNoLimit(): Unit = runBlocking {
+        val limits = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+        val bothAsked = CompletableDeferred<Unit>()
+        val fixture = Fixture { asked, sink ->
+            limits += asked.downloadLimitBytes ?: -1L
+            if (limits.size == 2) bothAsked.complete(Unit)
+            bothAsked.await()
+            if (asked.downloadLimitBytes != null) throw OriginalMediaOverLimit()
+            sink.writeUtf8("original")
+            info(8)
+        }
+        try {
+            withTimeout(5000) {
+                val thumbnail = async(start = CoroutineStart.UNDISPATCHED) { runCatching { fixture.store.acquire(request.copy(downloadLimitBytes = 4)) } }
+                val viewer = async(start = CoroutineStart.UNDISPATCHED) { fixture.store.acquire(request) }
+                assertIs<OriginalMediaOverLimit>(thumbnail.await().exceptionOrNull())
+                viewer.await().use { assertEquals("original", it.readAt(0, 64).decodeToString()) }
+                assertEquals(setOf(4L, -1L), limits.toSet())
+                // Once the viewer has stored it, a thumbnail shows it whatever its size: nothing is downloaded for that.
+                fixture.store.acquire(request.copy(downloadLimitBytes = 4)).use { assertEquals("original", it.readAt(0, 64).decodeToString()) }
+                assertEquals(2, limits.size)
+            }
+        } finally { fixture.finish() }
+    }
+
     @Test fun lastWaiterCancellationDiscardsPartialFileAndNextRequestCanRetry(): Unit = runBlocking {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()

@@ -139,7 +139,8 @@ class MixMainThreadWorkTest {
 
     @Test fun theFetchedPagesArePutTogetherOffTheCallersThread() = runBlocking {
         val combinedOn = ConcurrentLinkedQueue<Thread>()
-        val board = BoardSummary("https://may.2chan.net/b/", "b", "c", "https://may.2chan.net/b/", "")
+        // A site that states the times: its table is read where the pages are put together.
+        val board = BoardSummary("https://board.futakuro.com/may/", "b", "c", "https://board.futakuro.com/may/", "")
         val page = CatalogPageContent((1..80).map { CatalogItem("$it", "${board.url}res/$it.htm", "t$it", null, null, replyCount = it) })
         val fetcher = MixCatalogFetcher(
             fetchPage = { _, _ -> page }, loadPause = {}, nowMillis = { 1_730_000_000_000L },

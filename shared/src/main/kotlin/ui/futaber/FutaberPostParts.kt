@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.image.OriginalSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -594,7 +595,7 @@ private fun futaberHighQualityAttachment(post: Post, thumbnail: String, widthDp:
             thumbnailHeightPx = post.thumbnailHeight,
             boxWidthPx = (widthDp * density).toInt(),
             boxHeightPx = (heightDp * density).toInt(),
-            originalSizeBytes = post.imageFileSizeBytes
+            originalSize = OriginalSize.ofPost(post.imageUrl, post.imageFileSizeBytes)
         )
     }
     // The original is asked for after the picture has had a moment to show.

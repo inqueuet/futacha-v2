@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.site.smallThumbnailUrl
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.network.BodyStatuses
@@ -813,7 +814,7 @@ internal fun resolveCompatCatalogPreviewUrl(
     lowQuality: Boolean = false
 ): String? = if (lowQuality && !isAimogeNewsBoard(item.threadUrl)) {
     item.thumbnailUrl
-        ?.replace("/thumb/", "/cat/")
+        ?.let(::smallThumbnailUrl)
         ?: item.fullImageUrl
 } else {
     item.thumbnailUrl ?: item.fullImageUrl

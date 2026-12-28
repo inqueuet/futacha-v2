@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.image.OriginalSize
 import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
 import com.valoser.futacha.shared.ui.image.stillPicture
 import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
@@ -62,7 +63,7 @@ internal fun ftutterMediaThumbnailPlan(
     thumbnailHeightPx = post.thumbnailHeight ?: decodedThumbnailHeight,
     boxWidthPx = box.width,
     boxHeightPx = box.height,
-    originalSizeBytes = post.imageFileSizeBytes,
+    originalSize = OriginalSize.ofPost(resolveCompatViewerMediaUrl(post), post.imageFileSizeBytes),
     crop = true
 )
 
@@ -97,7 +98,9 @@ internal fun FtutterMediaHighQualityThumbnail(post: ClassicPostSnapshot, apuAuto
             // An absent thumbnail must not become an unrestricted original download.
             val network = ftutterCellOriginalNetwork(source, apuAutoLoad)
             buildHighQualityThumbnailRequest(context, HighQualityThumbnailPlan(source, network,
-                widthPx = box.width.coerceAtLeast(1), heightPx = box.height.coerceAtLeast(1), allowAnimation = false),
+                widthPx = box.width.coerceAtLeast(1), heightPx = box.height.coerceAtLeast(1), allowAnimation = false,
+                // あぷ小 is loaded by its own setting, which has no limit of size.
+                downloadLimitBytes = null),
                 useNetwork = network.mayUse(unmetered))
         } else {
             ImageRequest.Builder(context)

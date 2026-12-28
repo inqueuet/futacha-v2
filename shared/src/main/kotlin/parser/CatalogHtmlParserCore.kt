@@ -1,5 +1,9 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.site.isLargeThumbnailUrl
+import com.valoser.futacha.shared.site.inOriginalFolder
+import com.valoser.futacha.shared.site.largeThumbnailUrl
+import com.valoser.futacha.shared.model.ThumbnailSize
 import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.CatalogItem
@@ -255,18 +259,18 @@ internal object CatalogHtmlParserCore {
                     // Use /thumb/ instead of /cat/ for higher quality thumbnails.
                     // Keep original extension to avoid breaking non-jpg media.
                     val thumbnail = rawThumbnail?.let { raw ->
-                        raw.replace("/cat/", "/thumb/")
+                        largeThumbnailUrl(raw)
                     }
 
                     var fullImageUrl = fullImageUrlHref?.let { resolveUrl(it, resolvedBaseUrl) }
                     
                     // If full image is missing, try to guess from thumbnail
-                    if (fullImageUrl == null && thumbnail != null && thumbnail.contains("/thumb/")) {
+                    if (fullImageUrl == null && thumbnail != null && isLargeThumbnailUrl(thumbnail)) {
                         // Try to guess the source URL.
                         // Standard pattern: /thumb/123s.gif -> /src/123.gif
                         
                         // First switch directory
-                        val srcBase = thumbnail.replace("/thumb/", "/src/")
+                        val srcBase = inOriginalFolder(thumbnail)
                         
                         // Then strip the trailing 's' (or 'S') from the filename, preserving extension case
                         // FIX: ループ内でのRegex作成を回避
@@ -289,6 +293,8 @@ internal object CatalogHtmlParserCore {
                     val labelText = extractBetween(cell, "<font", "</font>")?.let(::cleanText)
                     val replies = labelText?.toIntOrNull() ?: 0
 
+                    // The 50px picture's: the shape of the one shown, not its size.
+                    val thumbnailSize = ThumbnailSize.ofThumbnail(width, height)
                     items.add(CatalogItem(
                         id = threadId,
                         threadUrl = resolveUrl(threadHref, resolvedBaseUrl),
@@ -299,8 +305,8 @@ internal object CatalogHtmlParserCore {
                         title = knownTitles[threadId] ?: titleText ?: "No.$threadId",
                         thumbnailUrl = thumbnail,
                         fullImageUrl = fullImageUrl,
-                        thumbnailWidth = width,
-                        thumbnailHeight = height,
+                        thumbnailWidth = thumbnailSize?.width,
+                        thumbnailHeight = thumbnailSize?.height,
                         replyCount = replies
                     ))
                 }

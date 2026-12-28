@@ -28,7 +28,7 @@ class HighQualityThumbnailTest {
         thumbnailHeightPx = height,
         boxWidthPx = box,
         boxHeightPx = box,
-        originalSizeBytes = sizeBytes,
+        originalSize = OriginalSize.ofPost(originalUrl, sizeBytes),
         crop = crop
     )
 
@@ -51,6 +51,42 @@ class HighQualityThumbnailTest {
         assertEquals(875, result.widthPx)
         assertEquals(872, result.heightPx)
         assertFalse(result.allowAnimation)
+    }
+
+    /** あいもげ never states a size: fetched on an unmetered line only, whatever the setting, and never without a limit. */
+    @Test
+    fun anOriginalWhoseSiteNeverStatesItsSizeIsFetchedOnAnUnmeteredLineWithALimit() {
+        val aimoge = "https://storage.nijiurachan.net/x/attachments/1.png"
+        for ((mode, network) in mapOf(
+            HighQualityThumbnailMode.CACHED to OriginalNetwork.NEVER,
+            HighQualityThumbnailMode.UNMETERED to OriginalNetwork.UNMETERED,
+            HighQualityThumbnailMode.ALWAYS to OriginalNetwork.UNMETERED,
+        )) {
+            val plan = assertNotNull(plan(mode = mode, originalUrl = aimoge, sizeBytes = null), mode.name)
+            assertEquals(network, plan.network, mode.name)
+            assertEquals(HIGH_QUALITY_THUMBNAIL_MAX_NETWORK_BYTES, plan.downloadLimitBytes, mode.name)
+        }
+        assertNull(plan(mode = HighQualityThumbnailMode.OFF, originalUrl = aimoge, sizeBytes = null))
+    }
+
+    /** Futaba states sizes: one missing there (an archive's copy) is not known, and is not fetched. */
+    @Test
+    fun aSizeMissingOnASiteThatStatesThemIsNeverFetched() {
+        for (url in listOf(original, "https://board.futakuro.com/may/src/1.png")) {
+            val plan = assertNotNull(plan(mode = HighQualityThumbnailMode.ALWAYS, originalUrl = url, sizeBytes = null), url)
+            assertEquals(OriginalNetwork.NEVER, plan.network, url)
+        }
+        val stated = assertNotNull(plan(mode = HighQualityThumbnailMode.ALWAYS))
+        assertEquals(OriginalNetwork.ALWAYS, stated.network)
+        assertNull(stated.downloadLimitBytes, "a stated size shares the viewer's transfer as before")
+    }
+
+    /** One refused for its size is the same when asked again: it is not tried a second time after a wait. */
+    @Test
+    fun anOriginalOverTheLimitIsNotTriedAgain() {
+        assertFalse(isTransientHighQualityFailure(com.valoser.futacha.shared.media.source.OriginalMediaOverLimit()))
+        assertFalse(isTransientHighQualityFailure(okio.IOException("x", com.valoser.futacha.shared.media.source.OriginalMediaOverLimit())))
+        assertTrue(isTransientHighQualityFailure(okio.IOException("cut off")))
     }
 
     @Test

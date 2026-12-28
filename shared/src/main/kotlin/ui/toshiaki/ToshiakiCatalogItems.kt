@@ -881,7 +881,7 @@ private fun rememberCompatCatalogHighQualityPainter(
             thumbnailHeightPx = thumbnailHeight,
             boxWidthPx = slotWidthPx,
             boxHeightPx = slotHeightPx,
-            originalSizeBytes = null,
+            originalSize = com.valoser.futacha.shared.ui.image.OriginalSize.Unknown,
             allowAnimation = true,
             crop = crop
         )

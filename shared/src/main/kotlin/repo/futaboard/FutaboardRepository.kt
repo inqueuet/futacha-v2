@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo.futaboard
 
+import com.valoser.futacha.shared.model.CatalogPageContent
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogMode
 import com.valoser.futacha.shared.model.ThreadPage
@@ -68,7 +69,10 @@ class FutaboardRepository(
     override suspend fun getPostingCapabilities(board: String, threadId: String?): BoardPostingCapabilities =
         futaboardPostingCapabilities(boardOf(board).removeSuffix("/").substringAfterLast('/'))
 
-    override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> {
+    override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> = getCatalogPage(board, mode).items
+
+    /** With when each thread was made: the site says it, and its pictures' names do not (they are not Futaba's times). */
+    override suspend fun getCatalogPage(board: String, mode: CatalogMode): CatalogPageContent {
         val boardUrl = boardOf(board)
         val body = site.catalog(boardUrl)
         return withContext(AppDispatchers.parsing) { decodeFutaboardCatalog(body, boardUrl, mode, nowMillis()) }

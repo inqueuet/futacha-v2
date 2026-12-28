@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.mix
 
+import com.valoser.futacha.shared.site.aimogeBoardShapeOf
+import com.valoser.futacha.shared.site.boardSiteOf
+import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.util.SilenceLimitException
 import com.valoser.futacha.shared.util.withSilenceLimit
 import com.valoser.futacha.shared.site.storeCanonicalBoardUrlOf
@@ -26,7 +29,7 @@ class MixCatalogFetcher(
     private val nowMillis: () -> Long,
     /** 失敗の理由を決める。既定は例外の文字から。呼び出し側が statusCodeOrNull を使う形に差し替えられる。 */
     private val classify: (Throwable) -> MixFetchFailure = ::classifyMixFailure,
-    /** 作られた時刻の表（あいもげ）を取り出す。 */
+    /** 作られた時刻の表（時刻を答えるサイト：あいもげ、ふたボード）を取り出す。 */
     private val createdAtOf: (CatalogPageContent) -> Map<String, Long> = { emptyMap() },
     /** Where the pages are put together, timed and sorted (up to 800 rows): never the caller's (the screen's) thread. */
     private val combineOn: kotlinx.coroutines.CoroutineDispatcher = com.valoser.futacha.shared.util.AppDispatchers.parsing,
@@ -68,21 +71,41 @@ class MixCatalogFetcher(
             val boardKey = storeCanonicalBoardUrlOf(f.board.url) ?: f.board.url
             val page = f.page ?: run { failures[boardKey] = f.failure ?: MixFetchFailure.UNKNOWN; continue }
             val items = if (page.items.size > perBoardLimit) { cut += boardKey; page.items.take(perBoardLimit) } else page.items
-            val isAimoge = boardKey.contains("nijiurachan.net", ignoreCase = true)
-            val kind = if (mode == CatalogMode.So && !isAimoge) MixCountKind.SOUDANE else MixCountKind.REPLIES
-            val aimogeTimes = createdAtOf(page)
-            val times: List<Pair<Long?, Boolean>> = if (isAimoge) items.map { aimogeTimes[it.id] to false }
-            else mixCreatedTimesByThreadNumber(items, now)
+            val meaning = mixMeaningOf(mixSiteOf(boardKey), mode)
+            val times: List<Pair<Long?, Boolean>> = when (meaning.times) {
+                MixTimeSource.STATED_BY_SITE -> createdAtOf(page).let { stated -> items.map { stated[it.id] to false } }
+                MixTimeSource.PICTURE_NAMES -> mixCreatedTimesByThreadNumber(items, now)
+            }
             items.forEachIndexed { i, item ->
                 val key = MixEntryKey(boardKey, item.id)
                 if (seen.add(key.asString())) {
-                    entries += MixEntry(f.board, item, key, times[i].first, times[i].second, i, items.size, kind)
+                    entries += MixEntry(f.board, item, key, times[i].first, times[i].second, i, items.size, meaning.count)
                 }
             }
         }
         return MixFetchResult(generation, MixOrder.order(entries, mix.definition.order), cut, failures, mix.skipped, now)
     }
 }
+
+/** Where the time a thread was made is read from. */
+internal enum class MixTimeSource { PICTURE_NAMES, STATED_BY_SITE }
+
+/** What the rows of one site's catalog say: whose number the count is, and where the time is read from. */
+internal class MixSiteMeaning(val count: MixCountKind, val times: MixTimeSource)
+
+/**
+ * With no `else`: a new site has to say both. ふたボード was taken for Futaba, so its reply counts were shown as そうだね, and
+ * its threads, whose picture names are no times, had no age and stood last in the orders by age.
+ */
+internal fun mixMeaningOf(site: BoardSite, mode: CatalogMode): MixSiteMeaning = when (site) {
+    // Futaba's own そうだね order puts the count of そうだね where the others have the replies.
+    BoardSite.FUTABA -> MixSiteMeaning(if (mode == CatalogMode.So) MixCountKind.SOUDANE else MixCountKind.REPLIES, MixTimeSource.PICTURE_NAMES)
+    BoardSite.AIMOGE, BoardSite.FUTABOARD -> MixSiteMeaning(MixCountKind.REPLIES, MixTimeSource.STATED_BY_SITE)
+}
+
+/** By the address alone: an あいもげ board is one also in a build where あいもげ is off. */
+private fun mixSiteOf(boardUrl: String): BoardSite =
+    if (aimogeBoardShapeOf(boardUrl) != null) BoardSite.AIMOGE else boardSiteOf(boardUrl)
 
 internal fun classifyMixFailure(e: Throwable): MixFetchFailure {
     val code = e.statusCodeOrNull()

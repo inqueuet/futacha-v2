@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.site.largeThumbnailUrl
+import com.valoser.futacha.shared.site.smallThumbnailUrl
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,7 +35,7 @@ internal fun ftutterThumbnailSources(
     val high = ftutterLoadHighResolution(quality, wifi)
     val thumbnail = thumbnailUrl?.takeUnless(::isCompatVideoMediaUrl)
     val catalogThumb = if (rewriteThumbnailPath) {
-        thumbnail?.let { if (high) it.replace("/cat/", "/thumb/") else it.replace("/thumb/", "/cat/") }
+        thumbnail?.let { if (high) largeThumbnailUrl(it) else smallThumbnailUrl(it) }
     } else thumbnail
     val full = if (catalog) catalogThumb.takeIf { high }
         else fullImageUrl?.takeIf { it.isNotBlank() && high && !isCompatVideoMediaUrl(it) }

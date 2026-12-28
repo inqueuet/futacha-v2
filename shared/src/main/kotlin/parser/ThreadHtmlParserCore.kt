@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.model.ThumbnailSize
 import com.valoser.futacha.shared.text.REGEX_WORD
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.Post
@@ -441,12 +442,10 @@ internal object ThreadHtmlParserCore {
                 ?: anyMediaImgRegex.find(attachmentBlock)?.groupValues?.getOrNull(1)
             )?.let { resolveUrl(it, baseUrl) }
         val thumbnailTag = mediaImgTagRegex.find(attachmentBlock)?.value
-        val thumbnailWidth = thumbnailTag
-            ?.let { widthAttrRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
-            ?.takeIf { it > 0 }
-        val thumbnailHeight = thumbnailTag
-            ?.let { heightAttrRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
-            ?.takeIf { it > 0 }
+        val thumbnailSize = ThumbnailSize.ofThumbnail(
+            thumbnailTag?.let { widthAttrRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() },
+            thumbnailTag?.let { heightAttrRegex.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull() }
+        )
         val imageFileSizeBytes = thumbnailTag
             ?.let { fileSizeAltRegex.find(it)?.groupValues?.getOrNull(1)?.toLongOrNull() }
             ?.takeIf { it > 0 }
@@ -479,8 +478,8 @@ internal object ThreadHtmlParserCore {
             isDeleted = isDeleted,
             isIsolated = isIsolated,
             mail = mail,
-            thumbnailWidth = thumbnailWidth,
-            thumbnailHeight = thumbnailHeight,
+            thumbnailWidth = thumbnailSize?.width,
+            thumbnailHeight = thumbnailSize?.height,
             imageFileSizeBytes = imageFileSizeBytes
         )
     }

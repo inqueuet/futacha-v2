@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.site.largeThumbnailUrl
 import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.text.REGEX_SPACE
@@ -176,6 +177,8 @@ internal fun parseFutabaForestSearchResponse(html: String, scope: ArchiveSearchS
                     else -> "$FUTABA_FOREST_BASE_URL/$it"
                 }
             }
+            // Its result page is a catalog, so it names the 50px pictures; the 250px ones are beside them.
+            ?.let(::largeThumbnailUrl)
         items += ArchiveSearchItem(
             threadId = threadId,
             server = scope.server,

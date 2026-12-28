@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
+import com.valoser.futacha.shared.site.isFutaboardUrl
+import com.valoser.futacha.shared.model.ThumbnailSize
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.PostAttachment
 import com.valoser.futacha.shared.model.QuoteReference
@@ -273,6 +275,10 @@ internal object FutaberMhtThreadHtml {
             }
             // Another post starts inside this one: this one has no end of its own, and the other is read into it.
             if (html.indexWithin(ARTICLE_OPEN, tagEnd, close) != null) onLeftOut()
+            // What this app wrote itself: 15.5 wrote the original's size for ふたボード.
+            val thumbnailSize = ThumbnailSize.ofKept(
+                attributes["data-thumb"]?.let(::isFutaboardUrl) == true, attributes["data-w"]?.toIntOrNull(), attributes["data-h"]?.toIntOrNull()
+            )
             posts += Post(
                 id = id,
                 order = attributes["data-order"]?.toIntOrNull(),
@@ -294,8 +300,8 @@ internal object FutaberMhtThreadHtml {
                 attachments = attributes["data-files"]
                     ?.let { runCatching { quotesJson.decodeFromString(filesSerializer, it) }.onFailure { onLeftOut() }.getOrNull() }
                     .orEmpty(),
-                thumbnailWidth = attributes["data-w"]?.toIntOrNull(),
-                thumbnailHeight = attributes["data-h"]?.toIntOrNull(),
+                thumbnailWidth = thumbnailSize?.width,
+                thumbnailHeight = thumbnailSize?.height,
                 imageFileSizeBytes = attributes["data-size"]?.toLongOrNull(),
                 quoteReferencesParsed = attributes["data-quotes-parsed"] == "1",
                 siteUuid = attributes["data-uuid"]?.takeIf(siteUuid::matches),

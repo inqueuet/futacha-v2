@@ -40,7 +40,8 @@ class HighQualityThumbnailRequestTest {
         network = OriginalNetwork.ALWAYS,
         widthPx = 400,
         heightPx = 400,
-        allowAnimation = animation
+        allowAnimation = animation,
+        downloadLimitBytes = null
     )
 
     private fun png(size: Int): ByteArray {

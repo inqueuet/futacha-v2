@@ -281,7 +281,7 @@ private fun HighQualityThumbnailSetting(features: FutachaSharedFeatures) {
                 HighQualityThumbnailMode.UNMETERED ->
                     "Wi-Fiなど従量制でない回線では、表示したレス画像の元画像（4MBまで）も取得します。"
                 HighQualityThumbnailMode.ALWAYS ->
-                    "モバイル回線でも、表示したレス画像の元画像（4MBまで）を取得します。通信量が増えます。"
+                    "モバイル回線でも、表示したレス画像の元画像（4MBまで）を取得します。通信量が増えます。あいもげはWi-Fiなどの時だけ取得します。"
             },
             selected = current == mode,
             onClick = {

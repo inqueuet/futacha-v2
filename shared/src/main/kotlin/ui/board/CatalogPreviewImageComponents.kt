@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.site.smallThumbnailUrl
 import com.valoser.futacha.shared.ui.image.LocalThumbnailGifAnimation
 import com.valoser.futacha.shared.ui.image.thumbnailStaysStill
 import com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
@@ -64,7 +65,7 @@ internal fun CatalogPreviewImage(
         ?: features?.value("catalog", "catalogThumbCrop")?.let { it == "ON" } ?: true
     // Eco OFF means normal thumbnails, not original-resolution downloads.
     val candidates = remember(thumbnailUrl, fullImageUrl, lowQuality, rewriteThumbnailPath) {
-        listOfNotNull(thumbnailUrl?.takeIf { lowQuality && rewriteThumbnailPath }?.replace("/thumb/", "/cat/"),
+        listOfNotNull(thumbnailUrl?.takeIf { lowQuality && rewriteThumbnailPath }?.let(::smallThumbnailUrl),
             thumbnailUrl, fullImageUrl).filter(String::isNotBlank).distinct()
     }
     var candidateIndex by remember(candidates) { mutableIntStateOf(0) }
@@ -131,7 +132,7 @@ internal fun CatalogPreviewImage(
             thumbnailHeightPx = decodedHeight,
             boxWidthPx = targetSizePx,
             boxHeightPx = targetSizePx,
-            originalSizeBytes = null,
+            originalSize = com.valoser.futacha.shared.ui.image.OriginalSize.Unknown,
             // Motion is acceptable in the catalog.
             allowAnimation = true,
             crop = crop

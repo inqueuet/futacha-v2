@@ -62,7 +62,7 @@ class HighQualityThumbnailLineChangeTest {
 
     private fun show(network: OriginalNetwork) {
         val loader = loader(RuntimeEnvironment.getApplication())
-        val plan = HighQualityThumbnailPlan("https://may.2chan.net/b/src/1.jpg", network, 600, 600, allowAnimation = false)
+        val plan = HighQualityThumbnailPlan("https://may.2chan.net/b/src/1.jpg", network, 600, 600, allowAnimation = false, downloadLimitBytes = null)
         compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             rememberHighQualityThumbnailOverride(plan, thumbnailReady = true, loader)?.let { Image(it, null, Modifier.size(100.dp)) }
         } }
@@ -95,7 +95,7 @@ class HighQualityThumbnailLineChangeTest {
     /** A thread row looks at the stored originals while its thumbnail is on the way, and may use the network once it is up. */
     @Test fun aSlowThumbnailDoesNotKeepTheOriginalFromBeingFetched() {
         val loader = loader(RuntimeEnvironment.getApplication())
-        val plan = HighQualityThumbnailPlan("https://may.2chan.net/b/src/1.jpg", OriginalNetwork.UNMETERED, 600, 600, allowAnimation = false)
+        val plan = HighQualityThumbnailPlan("https://may.2chan.net/b/src/1.jpg", OriginalNetwork.UNMETERED, 600, 600, allowAnimation = false, downloadLimitBytes = null)
         val ready = androidx.compose.runtime.mutableStateOf(false)
         compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             rememberThreadHighQualityThumbnail(plan, ready.value, loader).painter?.let { Image(it, null, Modifier.size(100.dp)) }

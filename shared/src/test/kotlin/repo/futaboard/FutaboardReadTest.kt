@@ -37,7 +37,8 @@ class FutaboardReadTest {
         val (first, second, third) = runBlocking { site.repository.getCatalog(FUTABOARD_MAY, CatalogMode.Catalog) }
         assertEquals("一つ目の&スレ", first.title)
         assertEquals("https://board.futakuro.com/may/res/300.htm", first.threadUrl)
-        assertEquals("https://board.futakuro.com/may/cat/1s.jpg", first.thumbnailUrl)
+        assertEquals("https://board.futakuro.com/may/thumb/17893550841173037s.jpg", first.thumbnailUrl, "the 250px picture, not the 50px one")
+        assertEquals(215 to 250, first.thumbnailWidth to first.thumbnailHeight, "the shown picture's size")
         assertEquals(971, first.replyCount)
         assertNull(first.fullImageUrl)
         assertEquals("題だけ", second.title)
@@ -50,7 +51,7 @@ class FutaboardReadTest {
         assertEquals("https://board.futakuro.com/may/api.php?mode=json&res=11435", site.fake.requests.single().url)
         assertEquals("WebView's own", site.fake.requests.single().header("User-Agent"))
         assertEquals("may＠ふたボード", page.boardTitle)
-        assertEquals("20日02:43頃消えます", page.expiresAtLabel)
+        assertEquals("2028年08月20日02:43頃消えます", page.expiresAtLabel, "as the site's own page writes it")
         val (op, reply, removed) = page.posts
         assertEquals(listOf(0, 1, 3), page.posts.map { it.order })
         assertEquals("https://board.futakuro.com/may/src/178.png", op.imageUrl)
@@ -58,6 +59,7 @@ class FutaboardReadTest {
         assertEquals("ID:4CRKoi/2", op.posterId)
         assertEquals("そうだねx2", op.saidaneLabel)
         assertEquals("id表示", op.mail)
+        assertEquals(250 to 187, op.thumbnailWidth to op.thumbnailHeight, "the API says the original's size")
         assertEquals(9530L, op.imageFileSizeBytes)
         assertEquals("+", reply.saidaneLabel)
         assertNull(reply.imageUrl)
@@ -65,6 +67,24 @@ class FutaboardReadTest {
         assertEquals(listOf("11435"), reply.quoteReferences.flatMap { it.targetPostIds })
         assertEquals(listOf(false, false, true), page.posts.map { it.isDeleted })
         assertEquals("11440", removed.id)
+    }
+
+    /** Without a whole time that can be read, what the site says of the day is still told; with neither, nothing. */
+    @Test fun anExpiryWithoutAReadableWholeTimeFallsBack() {
+        fun label(old: String, new: String) = FutaboardUnderTest { respond(FutaboardAnswers.thread.also { check(old in it) }.replace(old, new)) }.use { site ->
+            runBlocking { site.repository.getThread(FUTABOARD_MAY, "11435") }.expiresAtLabel
+        }
+        val whole = "Sat, 19 Aug 2028 17:43:00 GMT"
+        assertEquals("20日02:43頃消えます", label(whole, ""))
+        assertEquals("20日02:43頃消えます", label(whole, "soon"))
+        assertEquals("2027年01月01日00:00頃消えます", label(whole, "Thu, 31 Dec 2026 15:00:00 GMT"))
+        assertNull(label("\"die\":\"20日02:43\",\"dielong\":\"$whole\"", "\"die\":\"\",\"dielong\":\"\""))
+    }
+
+    @Test fun thePageOfTheCatalogSaysWhenEachThreadWasMade() = FutaboardUnderTest { respond(FutaboardAnswers.catalog) }.use { site ->
+        val page = runBlocking { site.repository.getCatalogPage(FUTABOARD_MAY, CatalogMode.New) }
+        assertEquals(mapOf("300" to 1_789_355_084_000, "500" to 1_789_399_000_000, "400" to 1_789_360_000_000), page.threadCreatedAtEpochMillis)
+        assertEquals(1, site.fake.requests.size)
     }
 
     @Test fun aGoneThreadIsTold404AndAnythingElseIsNot() {

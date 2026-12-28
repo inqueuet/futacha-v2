@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.image
 
+import com.valoser.futacha.shared.site.isLargeThumbnailUrl
+import com.valoser.futacha.shared.site.smallThumbnailUrl
 import com.valoser.futacha.shared.state.room.StoreFactory
 import androidx.compose.runtime.*
 import coil3.ImageLoader
@@ -67,7 +69,7 @@ internal fun rememberHistoryImagePainter(
                     if (catalogLoader !== imageLoader) {
                         add(HistoryImageCandidate(url, catalogLoader))
                         // Catalog eco mode stores the smaller /cat/ image under its own URL.
-                        if ("/thumb/" in url) add(HistoryImageCandidate(url.replace("/thumb/", "/cat/"), catalogLoader))
+                        if (isLargeThumbnailUrl(url)) add(HistoryImageCandidate(smallThumbnailUrl(url), catalogLoader))
                     }
                     add(HistoryImageCandidate(url, imageLoader, network = true))
                 }

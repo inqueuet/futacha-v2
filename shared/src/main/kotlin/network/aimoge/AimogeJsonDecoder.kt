@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network.aimoge
 
+import com.valoser.futacha.shared.model.ThumbnailSize
 import com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_MARK
 import com.valoser.futacha.shared.site.AIMOGE_NEWS_BOARD_SLUG
 import com.valoser.futacha.shared.text.replaceEach
@@ -649,6 +650,8 @@ internal fun AimogePostDto.toPost(
 ): Post {
     val files = allAttachments()
     val first = files.firstOrNull()
+    // The API gives the original's size.
+    val thumbnailSize = first?.let { ThumbnailSize.ofOriginal(it.width, it.height) }
     val newsPreview = if (first == null && !isRemoved()) aimogeNewsPreviewUrl(boardSlug, news) else null
     val idText = displayId?.takeIf { it.isNotBlank() }?.let { "ID:$it" }
     return Post(
@@ -666,8 +669,8 @@ internal fun AimogePostDto.toPost(
         saidaneLabel = if (sodaneCount > 0) "そうだねx$sodaneCount" else null,
         isDeleted = isRemoved(),
         mail = if (sage) "sage" else null,
-        thumbnailWidth = first?.let { aimogeThumbnailBox(it.width, it.height)?.first },
-        thumbnailHeight = first?.let { aimogeThumbnailBox(it.width, it.height)?.second },
+        thumbnailWidth = thumbnailSize?.width,
+        thumbnailHeight = thumbnailSize?.height,
         // Every file, the first included (the contract of Post.attachments). The readers take the 2nd and later from
         // here, so giving only the extras hid the 2nd of two pictures and the 2nd of three (2026-11-12 report).
         attachments = if (files.size > 1) files.map { it.toModel() } else emptyList(),
@@ -728,6 +731,8 @@ internal fun aimogeThreadPage(
 internal fun AimogeThreadDto.toCatalogItem(threadUrl: String, boardSlug: String = ""): CatalogItem {
     val op = opPost
     val first = op?.allAttachments()?.firstOrNull()
+    // The API gives the original's size.
+    val thumbnailSize = first?.let { ThumbnailSize.ofOriginal(it.width, it.height) }
     val newsPreview = if (first == null && op?.isRemoved() == false) aimogeNewsPreviewUrl(boardSlug, op.news) else null
     return CatalogItem(
         id = id,
@@ -735,8 +740,8 @@ internal fun AimogeThreadDto.toCatalogItem(threadUrl: String, boardSlug: String 
         title = aimogeThreadTitle(op?.body)?.let { if (isR18()) AIMOGE_R18_MARK + it else it },
         thumbnailUrl = first?.thumbnailUrl ?: newsPreview,
         fullImageUrl = first?.originalUrl ?: newsPreview,
-        thumbnailWidth = first?.let { aimogeThumbnailBox(it.width, it.height)?.first },
-        thumbnailHeight = first?.let { aimogeThumbnailBox(it.width, it.height)?.second },
+        thumbnailWidth = thumbnailSize?.width,
+        thumbnailHeight = thumbnailSize?.height,
         replyCount = replyCount,
         expiresAtEpochMillis = if (isPermanent) null else aimogeEpochMillis(expiresAt),
         siteOrder = op?.number()
@@ -756,17 +761,3 @@ internal fun decodeAimogeSummary(body: String): List<AimogeThreadDto> =
     } else {
         aimogeJson.decodeFromString(AimogeSummaryDto.serializer(), body).threads
     }
-
-
-/** あいもげ's thumbnails fit in a 250×250 box, the same as Futaba's (checked on the live server, 2026-11-12). */
-internal const val AIMOGE_THUMBNAIL_BOX_PX = 250
-
-/**
- * The size of the thumbnail of an [width]×[height] picture. The API gives the original's size; passing that as the
- * thumbnail's made ふたばー風 (thumbnail × 0.7) stretch a 250px thumbnail to the screen (thread 01a1cd5d #68).
- */
-internal fun aimogeThumbnailBox(width: Int?, height: Int?): Pair<Int, Int>? {
-    if (width == null || height == null || width <= 0 || height <= 0) return null
-    val scale = minOf(1.0, AIMOGE_THUMBNAIL_BOX_PX.toDouble() / maxOf(width, height))
-    return maxOf(1, kotlin.math.round(width * scale).toInt()) to maxOf(1, kotlin.math.round(height * scale).toInt())
-}

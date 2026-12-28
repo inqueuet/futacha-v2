@@ -74,6 +74,8 @@ class HttpOriginalMediaDownloader(
             if (lengthHeader != null && (declaredLength == null || declaredLength !in 1..maxBytes)) {
                 throw OriginalMediaRejectedResponse("Original media Content-Length is invalid or exceeds the limit")
             }
+            val requestLimit = request.downloadLimitBytes ?: Long.MAX_VALUE
+            if (declaredLength != null && declaredLength > requestLimit) throw OriginalMediaOverLimit()
             val info = OriginalMediaInfo(
                 mimeType = response.headers[HttpHeaders.ContentType]?.substringBefore(';')?.trim(),
                 sizeBytes = declaredLength ?: -1L,
@@ -91,6 +93,7 @@ class HttpOriginalMediaDownloader(
                 val count = com.valoser.futacha.shared.util.readWaitingThroughEmptyReads { response.readBodyChunk(buffer) }
                 if (count < 0) break
                 if (count > maxBytes - received) throw OriginalMediaRejectedResponse("Original media exceeds the size limit")
+                if (count > requestLimit - received) throw OriginalMediaOverLimit()
                 try { sink.write(buffer, 0, count); sink.emit() }
                 catch (failure: IOException) { throw OriginalMediaWriteFailure(failure) }
                 received += count
@@ -105,7 +108,7 @@ class HttpOriginalMediaDownloader(
     override suspend fun retryAfter(retry: Int, failure: Throwable): Boolean {
         if (failure is CancellationException) return false
         val retryable = when (failure) {
-            is OriginalMediaRejectedResponse, is OriginalMediaWriteFailure, is OriginalMediaNotCached -> false
+            is OriginalMediaRejectedResponse, is OriginalMediaWriteFailure, is OriginalMediaNotCached, is OriginalMediaOverLimit -> false
             is OriginalMediaIncompleteResponse -> true
             is HttpException -> failure.response.code in setOf(500, 502, 503, 504)
             else -> isRetryableImageConnectionFailure(failure)

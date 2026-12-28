@@ -1,5 +1,8 @@
 package com.valoser.futacha.shared.ui.image
 
+import coil3.request.ImageRequest
+import coil3.getExtra
+import coil3.Extras
 import coil3.ComponentRegistry
 import coil3.ImageLoader
 import coil3.Uri
@@ -30,6 +33,13 @@ class OriginalMediaRef(request: OriginalMediaRequest) {
     override fun toString(): String = "OriginalMediaRef(${request.cacheKey()})"
 }
 
+private val OriginalDownloadLimit = Extras.Key<Long?>(null)
+
+/** The most bytes a download of an original for this request may take; null keeps the store's own limit. */
+internal fun ImageRequest.Builder.originalDownloadLimit(bytes: Long?): ImageRequest.Builder = apply { extras[OriginalDownloadLimit] = bytes }
+
+private val Options.originalDownloadLimitBytes: Long? get() = getExtra(OriginalDownloadLimit)
+
 /** Both catalog and viewer loaders must register the SAME store instance. */
 fun ComponentRegistry.Builder.addOriginalMediaSupport(store: OriginalMediaSource) = apply {
     add(OriginalMediaKeyer(store.cacheIdentity))
@@ -52,7 +62,9 @@ internal class SharedOriginalUriFetcherFactory(private val store: OriginalMediaS
         )
         return Fetcher {
             try { original.fetch() }
-            catch (_: OriginalMediaCacheUnavailable) {
+            catch (unavailable: OriginalMediaCacheUnavailable) {
+                // Coil's own network client knows no limit: a limited picture stays the thumbnail then.
+                if (options.originalDownloadLimitBytes != null) throw unavailable
                 // Let Coil check its disk cache too. The cache-only network client
                 // enforces the request policy if that cache also misses.
                 // Preserve memory-only image display when the filesystem is unavailable.
@@ -119,6 +131,7 @@ private fun effectiveRequest(data: OriginalMediaRef, options: Options): Original
         headers = headers,
         reloadToken = options.imageRefreshOperation.takeUnless { it == 0L } ?: data.request.reloadToken,
         allowNetwork = data.request.allowNetwork && options.networkCachePolicy.readEnabled,
-        persist = data.request.persist && options.diskCachePolicy.writeEnabled
+        persist = data.request.persist && options.diskCachePolicy.writeEnabled,
+        downloadLimitBytes = options.originalDownloadLimitBytes ?: data.request.downloadLimitBytes
     )
 }

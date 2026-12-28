@@ -17,6 +17,7 @@ import coil3.decode.Decoder
 import coil3.disk.DiskCache
 import coil3.fetch.SourceFetchResult
 import coil3.request.CachePolicy
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.request.SuccessResult
@@ -78,6 +79,34 @@ class OriginalMediaFetcherTest {
             store.closeAndAwait()
             client.close()
             directory.deleteRecursively()
+        }
+    }
+
+    /** Coil's own network client has no limit: with the store unavailable, a limited picture is not fetched through it. */
+    @Test fun aLimitedRequestReachesTheStoreAsSuchAndNeverTheClientWithoutALimit(): Unit = runBlocking {
+        val requests = AtomicInteger()
+        val client = FakeHttp(HttpStack.OkHttp) { requests.incrementAndGet(); respond("image") }
+        val limits = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+        val directory = Files.createTempDirectory("limited-original").toFile()
+        val working = OriginalMediaStore("limited", { DiskCache.Builder().directory(directory.path.toPath()).maxSizeBytes(1024 * 1024).build() },
+            { asked, _ -> limits += asked.downloadLimitBytes ?: -1L; throw OriginalMediaOverLimit() }, Dispatchers.IO)
+        val broken = OriginalMediaStore("broken", { error("storage unavailable") }, { _, _ -> error("original downloader must not run") }, Dispatchers.IO)
+        try {
+            for (store in listOf(working, broken)) {
+                val loader = ImageLoader.Builder(org.robolectric.RuntimeEnvironment.getApplication()).memoryCache(null).diskCache(null).components {
+                    addOriginalMediaSupport(store)
+                    add(coil3.network.NetworkFetcher.Factory(networkClient = { CacheOnlyAwareNetworkClient(client.okHttpClient!!.asNetworkClient()) }))
+                    add(Decoder.Factory { _, _, _ -> object : Decoder { override suspend fun decode() = DecodeResult(ColorImage(0, 1, 1), false) } })
+                }.build()
+                try {
+                    assertIs<ErrorResult>(loader.execute(ImageRequest.Builder(org.robolectric.RuntimeEnvironment.getApplication())
+                        .data("https://img.2chan.net/b/src/123.png").originalDownloadLimit(4).build()))
+                } finally { loader.shutdown() }
+            }
+            assertEquals(listOf(4L), limits.toList())
+            assertEquals(0, requests.get())
+        } finally {
+            working.closeAndAwait(); broken.closeAndAwait(); client.close(); directory.deleteRecursively()
         }
     }
 
