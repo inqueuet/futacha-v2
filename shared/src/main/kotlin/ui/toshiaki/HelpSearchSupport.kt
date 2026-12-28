@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.eachMatch
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.text.REGEX_ANY
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
@@ -19,7 +21,7 @@ internal fun helpSearchSections(html: String): List<HelpSearchSection> {
     var title = ""
     return buildList {
         Regex("<(label|h[1-6]|p)(?![A-Za-z0-9_])([^>]*)>(${REGEX_ANY}*?)</\\1>", RegexOption.IGNORE_CASE)
-            .findAll(body).forEach { block ->
+            .eachMatch(body).forEach { block ->
                 val tag = block.groupValues[1].lowercase()
                 val attributes = block.groupValues[2]
                 val content = block.groupValues[3]
@@ -33,7 +35,7 @@ internal fun helpSearchSections(html: String): List<HelpSearchSection> {
                     tag.startsWith("h") || "class=\"title\"" in attributes -> title = text
                     else -> {
                         val links = Regex("<a(?![A-Za-z0-9_])[^>]*href=[\"']([^\"']+)[\"'][^>]*>(${REGEX_ANY}*?)</a>", RegexOption.IGNORE_CASE)
-                            .findAll(content).mapNotNull { link ->
+                            .eachMatch(content).mapNotNull { link ->
                                 val url = HtmlEntityDecoder.decode(link.groupValues[1])
                                 if (url.startsWith("https://") || url.startsWith("http://")) {
                                     helpPlainText(link.groupValues[2]).ifBlank { "リンクを開く" } to url
@@ -64,7 +66,7 @@ internal fun searchedHelpHtml(html: String, query: String): String {
     val word = query.trim()
     if (word.isEmpty()) return html
     return Regex("(<label(?![A-Za-z0-9_])[^>]*>${REGEX_ANY}*?</label>)[${REGEX_SPACE}]*(<input(?![A-Za-z0-9_])[^>]*>)[${REGEX_SPACE}]*(<div(?![A-Za-z0-9_])[^>]*>${REGEX_ANY}*?</div>)")
-        .replace(html) { accordion ->
+        .replaceEach(html) { accordion ->
             if (searchHelp(helpSearchSections(accordion.value), word).isEmpty()) ""
             else highlightHelpHtml(accordion.groupValues[1], word) +
                 accordion.groupValues[2].replace("<input", "<input checked") +
@@ -73,7 +75,7 @@ internal fun searchedHelpHtml(html: String, query: String): String {
 }
 
 private fun highlightHelpHtml(html: String, word: String): String =
-    Regex("<[^>]*>|[^<]+").replace(html) { token ->
+    Regex("<[^>]*>|[^<]+").replaceEach(html) { token ->
         if (token.value.startsWith("<")) token.value
         else {
             val text = HtmlEntityDecoder.decode(token.value)

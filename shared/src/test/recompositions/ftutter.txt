@@ -43,20 +43,20 @@
 2 com.valoser.futacha.shared.ui.rememberNewestCall
 2 com.valoser.futacha.shared.ui.rememberUrlLauncher
 1 com.valoser.futacha.shared.ui.theme.ApplyFutachaSystemBars
-== catalog total=239
+== catalog total=257
 1 com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 1 com.valoser.futacha.shared.mode.rememberPurposeResultLauncher
 2 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
 1 com.valoser.futacha.shared.ui.PushPopTransition
 1 com.valoser.futacha.shared.ui.PushPopTransition.<anonymous>
 12 com.valoser.futacha.shared.ui.board.CatalogPreviewImage
-1 com.valoser.futacha.shared.ui.board.HideNoticeAfter
-2 com.valoser.futacha.shared.ui.board.edgeSwipeRefresh.<anonymous>
+2 com.valoser.futacha.shared.ui.board.HideNoticeAfter
+3 com.valoser.futacha.shared.ui.board.edgeSwipeRefresh.<anonymous>
 1 com.valoser.futacha.shared.ui.board.mix.rememberMixR18Confirmation
-2 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshBinding
-2 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshMetrics
-2 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshVisualState
-2 com.valoser.futacha.shared.ui.board.rememberScrollEdgeState
+3 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshBinding
+3 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshMetrics
+3 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshVisualState
+3 com.valoser.futacha.shared.ui.board.rememberScrollEdgeState
 1 com.valoser.futacha.shared.ui.ftutter.FtutterApp
 1 com.valoser.futacha.shared.ui.ftutter.FtutterAppContent
 2 com.valoser.futacha.shared.ui.ftutter.FtutterAppContent.<anonymous>
@@ -87,6 +87,7 @@
 2 com.valoser.futacha.shared.ui.ftutter.FtutterDrawerHost.<anonymous>.<anonymous>.<anonymous>.<anonymous>
 1 com.valoser.futacha.shared.ui.ftutter.FtutterDrawerPanel
 1 com.valoser.futacha.shared.ui.ftutter.FtutterDrawerPanel.<anonymous>.<anonymous>.<anonymous>
+1 com.valoser.futacha.shared.ui.ftutter.FtutterDrawerRefreshLine
 1 com.valoser.futacha.shared.ui.ftutter.FtutterFoldedMenu
 2 com.valoser.futacha.shared.ui.ftutter.FtutterGestureLayer
 1 com.valoser.futacha.shared.ui.ftutter.FtutterMainFrame
@@ -94,7 +95,7 @@
 1 com.valoser.futacha.shared.ui.ftutter.FtutterMainFrame.<anonymous>.<anonymous>
 1 com.valoser.futacha.shared.ui.ftutter.FtutterMainFrame.<anonymous>.<anonymous>.<anonymous>
 1 com.valoser.futacha.shared.ui.ftutter.FtutterMainFrame.CatalogPane
-1 com.valoser.futacha.shared.ui.ftutter.FtutterNoticeHolder.HidesAfterShown
+2 com.valoser.futacha.shared.ui.ftutter.FtutterNoticeHolder.HidesAfterShown
 1 com.valoser.futacha.shared.ui.ftutter.FtutterOrderDropdown
 1 com.valoser.futacha.shared.ui.ftutter.FtutterPostRequestHost
 5 com.valoser.futacha.shared.ui.ftutter.FtutterScrollbar
@@ -106,13 +107,16 @@
 6 com.valoser.futacha.shared.ui.ftutter.FtutterToggleIcon
 10 com.valoser.futacha.shared.ui.ftutter.FtutterToolButton
 10 com.valoser.futacha.shared.ui.ftutter.FtutterToolButton.<anonymous>
+1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterCatalogPictureNg
 1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterDrawerState
 1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterHistoryByUrl
 1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterOffMain
 3 com.valoser.futacha.shared.ui.ftutter.rememberFtutterUrlLauncher
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterVisibleCatalog
 1 com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtPickerLauncher
+2 com.valoser.futacha.shared.ui.futaber.rememberCatalogPhashHiddenIds
 3 com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery
+1 com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures
 6 com.valoser.futacha.shared.ui.image.PromptAiBadge
 12 com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
 12 com.valoser.futacha.shared.ui.image.rememberHighQualityThumbnailOverride
@@ -123,11 +127,12 @@
 1 com.valoser.futacha.shared.ui.rememberNewestCall
 2 com.valoser.futacha.shared.ui.rememberOffMain
 2 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
+6 com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 3 com.valoser.futacha.shared.ui.rememberUrlLauncher
 2 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 1 com.valoser.futacha.shared.ui.util.ToolbarOverflowHint
 2 com.valoser.futacha.shared.ui.util.ToolbarOverflowHints
-== thread total=455
+== thread total=467
 2 com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 6 com.valoser.futacha.shared.mode.rememberPurposeResultLauncher
 2 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
@@ -143,13 +148,12 @@
 4 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshBinding
 4 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshMetrics
 4 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshVisualState
-2 com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination
 2 com.valoser.futacha.shared.ui.board.rememberPurposeDirectoryPickerLauncher
 4 com.valoser.futacha.shared.ui.board.rememberScrollEdgeState
 3 com.valoser.futacha.shared.ui.board.thread.ThreadOpeningSummaryEffect
-3 com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpEffect
+4 com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpEffect
 4 com.valoser.futacha.shared.ui.board.thread.ThreadStatusObservationEffect
-5 com.valoser.futacha.shared.ui.board.thread.ThreadViewedObservationEffect
+7 com.valoser.futacha.shared.ui.board.thread.ThreadViewedObservationEffect
 2 com.valoser.futacha.shared.ui.ftutter.FtutterApp
 2 com.valoser.futacha.shared.ui.ftutter.FtutterAppContent
 6 com.valoser.futacha.shared.ui.ftutter.FtutterAppContent.<anonymous>
@@ -196,7 +200,7 @@
 2 com.valoser.futacha.shared.ui.ftutter.FtutterThreadLoadEffect
 2 com.valoser.futacha.shared.ui.ftutter.FtutterThreadPane
 3 com.valoser.futacha.shared.ui.ftutter.FtutterThreadPostMenuHost
-5 com.valoser.futacha.shared.ui.ftutter.FtutterThreadScreen
+6 com.valoser.futacha.shared.ui.ftutter.FtutterThreadScreen
 3 com.valoser.futacha.shared.ui.ftutter.FtutterThreadToolbar
 24 com.valoser.futacha.shared.ui.ftutter.FtutterThreadToolbar.<anonymous>
 3 com.valoser.futacha.shared.ui.ftutter.FtutterThreadToolbar.<anonymous>.<anonymous>.<anonymous>
@@ -205,27 +209,29 @@
 10 com.valoser.futacha.shared.ui.ftutter.FtutterToolButton.<anonymous>
 3 com.valoser.futacha.shared.ui.ftutter.FtutterTopBar
 3 com.valoser.futacha.shared.ui.ftutter.FtutterTopBar.<anonymous>.<anonymous>
+2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterCatalogPictureNg
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterDrawerState
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterHistoryByUrl
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterOffMain
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterReportedPostNgRules
-15 com.valoser.futacha.shared.ui.ftutter.rememberFtutterUrlLauncher
+16 com.valoser.futacha.shared.ui.ftutter.rememberFtutterUrlLauncher
 2 com.valoser.futacha.shared.ui.ftutter.rememberFtutterVisibleCatalog
 1 com.valoser.futacha.shared.ui.futaber.FutaberAutoScrollEffect
 1 com.valoser.futacha.shared.ui.futaber.FutaberReadAloudAppLockEffect
 3 com.valoser.futacha.shared.ui.futaber.FutaberReadAloudMediaControlEffect
 2 com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtPickerLauncher
-9 com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery
-2 com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures
-5 com.valoser.futacha.shared.ui.futaber.rememberFutaberThreadAiHolder
+2 com.valoser.futacha.shared.ui.futaber.rememberCatalogPhashHiddenIds
+10 com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery
+4 com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures
+6 com.valoser.futacha.shared.ui.futaber.rememberFutaberThreadAiHolder
 2 com.valoser.futacha.shared.ui.image.rememberImageCopyAction
 7 com.valoser.futacha.shared.ui.lazy.uniqueItemsIndexed.<anonymous>
 2 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>.<anonymous>
-13 com.valoser.futacha.shared.ui.rememberLastingWork
-6 com.valoser.futacha.shared.ui.rememberNewestCall
+14 com.valoser.futacha.shared.ui.rememberLastingWork
+4 com.valoser.futacha.shared.ui.rememberNewestCall
 2 com.valoser.futacha.shared.ui.rememberOffMain
-7 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
-15 com.valoser.futacha.shared.ui.rememberUrlLauncher
+8 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
+16 com.valoser.futacha.shared.ui.rememberUrlLauncher
 3 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 3 com.valoser.futacha.shared.ui.toshiaki.ToshiakiForegroundLifecycleEffect
 1 com.valoser.futacha.shared.ui.util.ToolbarOverflowHint
@@ -233,7 +239,7 @@
 == scroll total=6
 4 com.valoser.futacha.shared.ui.ftutter.FtutterScrollbar
 2 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
-== back total=285
+== back total=292
 1 com.valoser.futacha.shared.mode.rememberExperienceProfileActivityResultLauncher
 3 com.valoser.futacha.shared.mode.rememberPurposeResultLauncher
 1 com.valoser.futacha.shared.ui.KeepCatalogPlaceOnNewItems
@@ -247,7 +253,6 @@
 3 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshBinding
 3 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshMetrics
 3 com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshVisualState
-1 com.valoser.futacha.shared.ui.board.rememberPhotoSaveDestination
 1 com.valoser.futacha.shared.ui.board.rememberPurposeDirectoryPickerLauncher
 3 com.valoser.futacha.shared.ui.board.rememberScrollEdgeState
 1 com.valoser.futacha.shared.ui.board.thread.ThreadSearchJumpEffect
@@ -306,6 +311,7 @@
 5 com.valoser.futacha.shared.ui.ftutter.FtutterToolButton.<anonymous>
 1 com.valoser.futacha.shared.ui.ftutter.FtutterTopBar
 1 com.valoser.futacha.shared.ui.ftutter.FtutterTopBar.<anonymous>.<anonymous>
+1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterCatalogPictureNg
 1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterDrawerState
 1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterHistoryByUrl
 1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterOffMain
@@ -314,8 +320,9 @@
 1 com.valoser.futacha.shared.ui.ftutter.rememberFtutterVisibleCatalog
 2 com.valoser.futacha.shared.ui.futaber.FutaberReadAloudMediaControlEffect
 1 com.valoser.futacha.shared.ui.futaber.mht.rememberFutaberMhtPickerLauncher
+1 com.valoser.futacha.shared.ui.futaber.rememberCatalogPhashHiddenIds
 4 com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery
-1 com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures
+2 com.valoser.futacha.shared.ui.futaber.rememberFutaberSharedFeatures
 2 com.valoser.futacha.shared.ui.futaber.rememberFutaberThreadAiHolder
 6 com.valoser.futacha.shared.ui.image.PromptAiBadge
 12 com.valoser.futacha.shared.ui.image.rememberGenerationMetadata
@@ -326,9 +333,10 @@
 12 com.valoser.futacha.shared.ui.privacy.privacyMediaFilter
 1 com.valoser.futacha.shared.ui.recomposition.RecompositionCountTest.ftutter.<anonymous>.<anonymous>.<anonymous>
 6 com.valoser.futacha.shared.ui.rememberLastingWork
-3 com.valoser.futacha.shared.ui.rememberNewestCall
+2 com.valoser.futacha.shared.ui.rememberNewestCall
 1 com.valoser.futacha.shared.ui.rememberOffMain
 3 com.valoser.futacha.shared.ui.rememberPlainTextClipboard
+6 com.valoser.futacha.shared.ui.rememberUnmeteredNetwork
 4 com.valoser.futacha.shared.ui.rememberUrlLauncher
 1 com.valoser.futacha.shared.ui.toshiaki.ToshiakiFastScrollbar
 1 com.valoser.futacha.shared.ui.util.ToolbarOverflowHint

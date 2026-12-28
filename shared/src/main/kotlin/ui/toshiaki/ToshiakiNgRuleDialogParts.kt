@@ -445,6 +445,11 @@ internal fun ToshiakiNgRuleListWindow(
                                                 Modifier.testTag("$referenceTag-word-${rule.id}")
                                             } else Modifier
                                         )
+                                        // The rule stays in the list, and says so when it hides nothing any more.
+                                        rememberClassicNgRuleProblem(rule)?.let { problem ->
+                                            Text(problem, fontSize = 12.sp, color = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.testTag("compat-ng-rule-problem"))
+                                        }
                                         if (!isWordReference) {
                                             if (isImageReference) {
                                                 Text(
@@ -500,6 +505,18 @@ internal fun ToshiakiNgRuleListWindow(
             }
         }
     } }
+}
+
+/** Why [rule] is not used ([classicNgRuleProblem]); the pattern is tried off the main thread. */
+@Composable
+private fun rememberClassicNgRuleProblem(rule: ClassicNgRule): String? {
+    if (!rule.isRegex) return null
+    val result by androidx.compose.runtime.produceState<Pair<ClassicNgRule, String?>?>(null, rule) {
+        value = rule to kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+            com.valoser.futacha.shared.classic.classicNgRuleProblem(rule)
+        }
+    }
+    return result?.takeIf { it.first == rule }?.second
 }
 
 @Composable

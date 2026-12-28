@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.model.isSiteNoticeLine
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.CLASSIC_URL_BODY_CHAR_CLASS
@@ -30,8 +31,6 @@ private val toshiakiReadAloudIgnoredPrefixes = listOf(
     "IP:",
     "ｷﾀ━━",
     "このスレは古いので",
-    "管理人によって削除",
-    "書き込みをした人によって削除",
     "隔離",
     "削除された記事が"
 )
@@ -51,6 +50,25 @@ internal fun resolveCompatReadAloudStartIndex(
 ): Int = requestedIndex.takeIf {
     postCount > 0 && (it in 0 until postCount || (keepWaitingAtEnd && it == postCount))
 } ?: 0
+
+/** The utterances after the one ending at [startPostIndex] and [startCharacterOffset], at most [limit], for the voice to make ahead. */
+internal fun buildToshiakiReadAloudAhead(
+    posts: List<ClassicPostSnapshot>,
+    startPostIndex: Int,
+    startCharacterOffset: Int,
+    limit: Int,
+    visiblePostsByNo: Map<String, ClassicPostSnapshot>
+): List<String> = buildList {
+    var index = startPostIndex
+    var offset = startCharacterOffset
+    while (size < limit && index < posts.size) {
+        val batch = buildCompatReadAloudBatch(posts, index, offset, visiblePostsByNo = visiblePostsByNo)
+        if (batch.text.isBlank() || (batch.nextPostIndex == index && batch.nextCharacterOffset == offset)) break
+        add(batch.text)
+        index = batch.nextPostIndex
+        offset = batch.nextCharacterOffset
+    }
+}
 
 /**
  * Builds one post's bounded utterance without dropping the remainder of a
@@ -113,6 +131,7 @@ internal fun toshiakiReadAloudText(post: ClassicPostSnapshot): String =
         .filter { line ->
             line.isNotEmpty() &&
                 !line.startsWith(">") &&
+                !isSiteNoticeLine(line) &&
                 toshiakiReadAloudIgnoredPrefixes.none(line::startsWith)
         }
         .map { line -> toshiakiReadAloudUrlRegex.replace(line, "").trim() }

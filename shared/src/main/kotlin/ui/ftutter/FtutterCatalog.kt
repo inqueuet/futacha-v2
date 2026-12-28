@@ -351,7 +351,9 @@ internal fun FtutterCatalogScreen(
     openTabUrls: Set<String> = emptySet(),
     serverSearchClient: com.valoser.futacha.shared.network.http.FutachaHttp? = null,
     /** 拡張「画像の長押しメニュー」がONの時の、カタログの画像NG（OFFなら null）。 */
-    pictureNg: FtutterCatalogPictureNg? = null
+    pictureNg: FtutterCatalogPictureNg? = null,
+    /** 消えたスレを記録し、「隔離されたスレ」に並べる板（ふたばの板だけ。他は null）。 */
+    leftThreads: com.valoser.futacha.shared.ui.board.catalog.LeftThreadsBoard? = null
 ) {
     var serverSearchOpen by remember(board.id) { mutableStateOf(false) }
     val canServerSearch = serverSearchClient != null && com.valoser.futacha.shared.network.serverPostSearchTitle(board.url) != null
@@ -401,6 +403,9 @@ internal fun FtutterCatalogScreen(
     val editPreference: (String, com.valoser.futacha.shared.classic.StoredEdit) -> Unit = { key, transform -> editPreferenceAnswering(key, transform) {} }
     val latestEditPreference by rememberUpdatedState(editPreference)
     val latestOnNotice by rememberUpdatedState(onNotice)
+    val latestLeftThreads by rememberUpdatedState(leftThreads)
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    var isolatedOpen by remember(board.id) { mutableStateOf(false) }
     LaunchedEffect(key, holder.refreshTick, settings.maxThreadCount, ngRules, preferences[FtutterKeys.PICKUP_ORDER_MODES]) {
         val current = holder.load
         val tick = holder.refreshTick
@@ -416,6 +421,10 @@ internal fun FtutterCatalogScreen(
             val page = ftutterFetchCatalogPage(repository, board.url, order.mode, settings.maxThreadCount)
             val items = ftutterCatalogItemsWithPickups(page.items, order, board.url, ngRules, preferences) { mode ->
                 ftutterFetchCatalogPage(repository, board.url, mode, settings.maxThreadCount).items
+            }
+            latestLeftThreads?.let {
+                com.valoser.futacha.shared.ui.board.catalog.LeftThreadsRecorder.shared.onCatalog(lastingWork, it, com.valoser.futacha.shared.ui.board.catalog.ReadCatalog(
+                    order.mode, com.valoser.futacha.shared.classic.classicCatalogFetchSettings(settings.maxThreadCount).approximateThreadCount, page, items))
             }
             holder.load = FtutterCatalogLoad(key = key, tick = tick, items = items, fetchCount = settings.maxThreadCount, pickupInputs = pickupInputs,
                 viewedFirstId = if (holder.manualRefreshKey == key && preferences[com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.url)] == "ON")
@@ -511,14 +520,9 @@ internal fun FtutterCatalogScreen(
     val ngResult = computedNg ?: lastNgResult?.takeIf { it.first == key }?.second
         ?: FtutterCatalogNgResult(emptyList(), emptyMap(), emptyList())
     // 照合に時間がかかりすぎて使わなかったNGの正規表現は、一度だけ知らせる（設定のNGの一覧にも出る）。
-    var slowNgNoticed by remember(matcher) { mutableStateOf(emptySet<FtutterNgRule>()) }
-    LaunchedEffect(titleNg) {
-        val fresh = titleNg?.matcher?.takeIf { it === matcher }?.slowRules.orEmpty().filter { it !in slowNgNoticed }
-        if (fresh.isNotEmpty()) {
-            slowNgNoticed = slowNgNoticed + fresh
-            ftutterSlowNgNotice(fresh)?.let(onNotice)
-        }
-    }
+    val slowNgRules = remember(titleNg, matcher) { titleNg?.matcher?.takeIf { it === matcher }?.slowRules.orEmpty() }
+    val slowNgNotice = remember(preferences) { FtutterExtension.SLOW_NG_NOTICE in parseFtutterExtensions(preferences) }
+    FtutterSlowNgNoticeEffect(slowNgRules, slowNgNotice, onNotice)
     var archiveQuery by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(computedNg) { computedNg?.let { holder.ngRemoved = it.ngRemoved } }
     val viewedFirstKey = com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey(board.url)
@@ -598,6 +602,7 @@ internal fun FtutterCatalogScreen(
                 onOpenDrawer = if (preferences.ftutterBool(FtutterKeys.DRAWER_BUTTON_TOP_LEFT, false)) onOpenDrawer else null)
         }
         if (tabOnTop) tabStrip()
+        com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(board.url)
         FtutterGestureLayer(
             settings = gesture,
             enabled = zoomed == null && archiveQuery == null,
@@ -668,6 +673,7 @@ internal fun FtutterCatalogScreen(
                     onTogglePrivacy = { savePreference(FtutterKeys.IS_PRIVACY, (!settings.privacy).toString()) },
                     onToolbarEdit = onEditToolbar,
                     onHiddenAndNg = onOpenHiddenAndNg,
+                    onIsolated = leftThreads?.let { { isolatedOpen = true } },
                     onOpenFromUrl = { openUrlDialog = true },
                     onOpenBrowser = { openCatalogInBrowser(ftutterCatalogWebUrl(board.url)) },
                     onCopyUrl = {
@@ -702,6 +708,7 @@ internal fun FtutterCatalogScreen(
         }
     }
 
+    if (isolatedOpen && leftThreads != null) com.valoser.futacha.shared.ui.board.catalog.IsolatedThreadsDialog(leftThreads, ftutterMediaPalette(colors), onOpenThread, onNotice) { isolatedOpen = false }
     thumbMenu?.let { item ->
         FtutterThumbDialog(
             hasHistory = historyIndex[item.id] != null,
@@ -918,7 +925,8 @@ private fun FtutterCatalogMenu(
     onGesture: (FtutterGestureAction) -> Unit,
     onOpenBrowser: () -> Unit = {},
     onServerSearch: (() -> Unit)? = null,
-    serverSearchLabel: String = "ふたばのレス検索"
+    serverSearchLabel: String = "ふたばのレス検索",
+    onIsolated: (() -> Unit)? = null
 ) {
     val colors = LocalFtutterColors.current
     var gestureMenu by remember { mutableStateOf(false) }
@@ -959,7 +967,13 @@ private fun FtutterCatalogMenu(
         FtutterFoldedMenu(
             expanded = open, onDismiss = { open = false }, tag = "ftutter-catalog-menu", hasExtras = true,
             original = { original() },
-            extras = { viewedFirst(); gesture() }
+            extras = {
+                onIsolated?.let { action ->
+                    DropdownMenuItem(text = { Text(com.valoser.futacha.shared.ui.board.catalog.ISOLATED_THREADS_LABEL) }, onClick = { open = false; action() },
+                        modifier = Modifier.testTag("ftutter-catalog-menu-isolated"))
+                }
+                viewedFirst(); gesture()
+            }
         )
     }
 }

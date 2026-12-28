@@ -10,12 +10,16 @@ private const val COMPAT_URL_MAX_CHARS = 8_192
 // below it. Userinfo (`@`), ports, `%`-escapes and non-ASCII never match.
 private val officialFutabaHostRegex = Regex("^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)*2chan\\.net$")
 
-// ASCII is checked before lowercasing: `lowercase()` maps e.g. the Kelvin sign to `k`.
+// ASCII is checked before lowercasing: `lowercase()` maps e.g. the Kelvin sign to `k`. ふたボード has the same addresses
+// under a host of its own: exactly that host, no other of its domain.
 private fun isOfficialFutabaHost(host: String): Boolean =
-    host.all { it.code < 0x80 } && officialFutabaHostRegex.matches(host.lowercase())
+    host.all { it.code < 0x80 } && host.lowercase().let { it == FUTABOARD_HOST || officialFutabaHostRegex.matches(it) }
+
+/** The host of [url] in lower case when it is Futaba's or ふたボード's, else null. */
+internal fun officialHostOf(url: String): String? = matchOfficialFutabaUrl(url)?.groupValues?.get(2)?.lowercase()
 
 /**
- * Splits [url] into scheme, an official Futaba host and the path, or null.
+ * Splits [url] into scheme, an official host (Futaba's or ふたボード's) and the path, or null.
  *
  * Ktor, OkHttp and browsers end the authority at `\` too, and browsers drop
  * tabs and newlines inside a URL. `https://evil.com\@may.2chan.net/b/` looked
@@ -34,7 +38,7 @@ private fun matchOfficialFutabaUrl(url: String): MatchResult? {
 }
 
 /**
- * [url] with `https://` when it is an `http://` address on a 2chan.net host, else [url] as is (L100, the decision): iOS
+ * [url] with `https://` when it is an `http://` address on a 2chan.net host or ふたボード, else [url] as is (L100, the decision): iOS
  * cannot post over http, and the official pre-submit step runs only on https. Other hosts keep http (Android still
  * allows cleartext for them).
  */

@@ -303,7 +303,9 @@ class DefaultBoardRepository(
                         }
                         true
                     }
-                    else -> false
+                    // Set up with this layout before, but its cookie went since (deleted, or taken anew).
+                    else -> layoutSensitive && cookieRepository != null &&
+                        !hasDefaultBoardRepositoryCatalogSettingsCookie(cookieRepository, board, settings)
                 }
             },
             onSetupCompleted = {

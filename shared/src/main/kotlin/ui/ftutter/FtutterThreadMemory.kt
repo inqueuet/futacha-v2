@@ -130,7 +130,8 @@ internal suspend fun ftutterFetchTab(
     remember: (url: String, page: com.valoser.futacha.shared.model.ThreadPage) -> Unit,
 ): FtutterTabPage {
     val shown = com.valoser.futacha.shared.ui.board.fetchShownThreadPage(
-        repository, board.url, target.threadId, com.valoser.futacha.shared.classic.futaber.futaberCompatThreadUrl(board, target.threadId)
+        repository, board.url, target.threadId, com.valoser.futacha.shared.classic.futaber.futaberCompatThreadUrl(board, target.threadId),
+        onFirstPage = null // no screen waits for this page
     )
     val linked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         shown.page.ftutterRelinked(checkCancelled = { ensureActive() })

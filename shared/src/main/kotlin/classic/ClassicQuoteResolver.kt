@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -146,7 +147,7 @@ fun classicPostMediaFileNames(
             trimmed.startsWith(">") || trimmed.startsWith("＞")
         }
         .forEach { line ->
-            classicMediaFileName.findAll(line).forEach { match ->
+            classicMediaFileName.eachMatch(line).forEach { match ->
                 add(match.groupValues[1])
             }
         }

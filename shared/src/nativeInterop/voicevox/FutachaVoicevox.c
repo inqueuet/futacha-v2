@@ -71,7 +71,7 @@ int futacha_voice_open(const char *core, const char *runtime, const char *dictio
     if (result(p_voicevox_open_jtalk_rc_new(dictionary, &session->dictionary))) goto failed;
     struct VoicevoxInitializeOptions options = p_voicevox_make_default_initialize_options();
     options.acceleration_mode = VOICEVOX_ACCELERATION_MODE_CPU;
-    options.cpu_num_threads = threads > 0 && threads <= 2 ? threads : 1;
+    options.cpu_num_threads = threads > 0 && threads <= 8 ? threads : 1;
     if (result(p_voicevox_synthesizer_new(ort, session->dictionary, options, &session->synthesizer))) goto failed;
     if (result(p_voicevox_voice_model_file_open(model_path, &model))) goto failed;
     char *metas = p_voicevox_voice_model_file_create_metas_json(model);

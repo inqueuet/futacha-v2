@@ -74,6 +74,8 @@ internal class FtutterAppNavigationState(
     var refreshingTabs by refreshingTabsState
     val tabRefreshProgressState = mutableStateOf<Pair<Int, Int>?>(null)
     var tabRefreshProgress by tabRefreshProgressState
+    /** What the last 「タブを全て更新」 told at its end, for the drawer: the screen's own notice is behind it. */
+    val tabRefreshResultState = mutableStateOf<String?>(null)
     val tabRefreshJobState = mutableStateOf<kotlinx.coroutines.Job?>(null)
     var tabRefreshJob by tabRefreshJobState
 }

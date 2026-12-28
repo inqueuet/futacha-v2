@@ -257,6 +257,7 @@ internal fun buildThreadPostListFingerprint(posts: List<Post>): ThreadPostListFi
     posts.forEach { post ->
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.id)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.author)
+        rollingHash = mixThreadPostFingerprintHash(rollingHash, post.timestamp)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.subject)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.posterId)
         // The whole body: a body whose start and length stay while its end changes (an NG word added at the end) is
@@ -297,6 +298,7 @@ internal suspend fun buildThreadPostListFingerprintCancellable(posts: List<Post>
         }
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.id)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.author)
+        rollingHash = mixThreadPostFingerprintHash(rollingHash, post.timestamp)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.subject)
         rollingHash = mixThreadPostFingerprintHash(rollingHash, post.posterId)
         // The whole body: a body whose start and length stay while its end changes (an NG word added at the end) is

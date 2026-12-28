@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 
@@ -43,7 +44,7 @@ private fun isCompatSystemPostLine(line: String): Boolean {
     return value.startsWith("このスレッドは", ignoreCase = false) ||
         value.startsWith("IP:", ignoreCase = true) ||
         value.startsWith("削除依頼") ||
-        value.startsWith("管理者によって削除") ||
+        com.valoser.futacha.shared.model.isSiteNoticeLine(value) ||
         value.startsWith("削除されました") ||
         value.startsWith("隔離されました") ||
         value.startsWith("キタ") ||
@@ -69,14 +70,14 @@ fun classicQuoteSelection(candidates: List<ClassicPostActionCandidate>, selected
 }
 
 /**
- * Where text that opens the reply screen goes. Only the person's own choice of "上書き" in the selection dialog replaces
- * what is written; everything else (the quick quote too) goes after an unsent body, which is never lost on the way to the
- * screen. Before, the quick quote replaced the body and left the picture, so the person lost the words and could send the
- * picture meant for another reply.
+ * Where text that opens the reply screen goes. An unsent writing is taken away only by the person's own choice: "上書き" in
+ * the selection dialog replaces the body, and the quick quote's 「消して引用だけにする」 (asked, or fixed in the settings)
+ * starts a new writing, with neither the title nor the picture meant for another reply. Everything else goes after it.
+ * Before, the quick quote replaced the body unasked and left the picture.
  */
-enum class ClassicOpeningTextPlacement { AFTER_UNSENT_TEXT, REPLACING_BY_THE_PERSONS_CHOICE }
+enum class ClassicOpeningTextPlacement { AFTER_UNSENT_TEXT, REPLACING_BY_THE_PERSONS_CHOICE, NEW_WRITING_BY_THE_PERSONS_CHOICE }
 
-/** The draft the reply screen opens with: [old] (null: none) with [text] placed as [placement] says; other fields stay. */
+/** The draft the reply screen opens with: [old] (null: none) with [text] placed as [placement] says; the other fields stay, but for a new writing's title and picture. */
 fun classicDraftWithOpeningText(
     old: ClassicReplyDraft?,
     tabKey: String,
@@ -85,11 +86,12 @@ fun classicDraftWithOpeningText(
     nowMillis: Long
 ): ClassicReplyDraft {
     val comment = when (placement) {
-        ClassicOpeningTextPlacement.REPLACING_BY_THE_PERSONS_CHOICE -> text
+        ClassicOpeningTextPlacement.REPLACING_BY_THE_PERSONS_CHOICE, ClassicOpeningTextPlacement.NEW_WRITING_BY_THE_PERSONS_CHOICE -> text
         ClassicOpeningTextPlacement.AFTER_UNSENT_TEXT ->
             if (old?.comment?.isNotBlank() == true) old.comment + "\n" + text else text
     }
-    return old?.copy(comment = comment, updatedAtEpochMillis = nowMillis)
+    val kept = if (placement == ClassicOpeningTextPlacement.NEW_WRITING_BY_THE_PERSONS_CHOICE) old?.copy(subject = "", attachmentUri = null, attachmentIsHandwriting = false) else old
+    return kept?.copy(comment = comment, updatedAtEpochMillis = nowMillis)
         ?: ClassicReplyDraft(tabKey = tabKey, comment = comment, updatedAtEpochMillis = nowMillis)
 }
 
@@ -107,7 +109,7 @@ fun classicGoogleSearchTerms(post: ClassicPostSnapshot): List<String> =
     // This deliberately follows ThreadWebSearchDialogFragment's broad token
     // matcher instead of splitting every word at punctuation.
     Regex("[0-9ァ-ヶa-zA-Z一-龠\\-ー \\u3000]+")
-        .findAll(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText())
+        .eachMatch(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText())
         .map { it.value.trim() }
         .filter(String::isNotBlank)
         .distinct()

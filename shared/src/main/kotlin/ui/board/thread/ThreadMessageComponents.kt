@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.thread
 
+import com.valoser.futacha.shared.text.eachMatch
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -391,14 +392,14 @@ internal fun buildAnnotatedMessageBase(
     }
     val builtText = built.toString()
     // A poll option keeps its characters over an address its label may look like: pressing it answers the poll.
-    val pollOptions = com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks(html, builtText)
-    urlMatches.addThreadMessageUrlMatches(URL_REGEX.findAll(builtText)) { match ->
+    val pollOptions = com.valoser.futacha.shared.network.aimoge.aimogeInAppLinks(html, builtText)
+    urlMatches.addThreadMessageUrlMatches(URL_REGEX.eachMatch(builtText)) { match ->
         threadMessageUrlMatch(match, prefix = "")
     }
-    urlMatches.addThreadMessageUrlMatches(SCHEMELESS_URL_REGEX.findAll(builtText)) { match ->
+    urlMatches.addThreadMessageUrlMatches(SCHEMELESS_URL_REGEX.eachMatch(builtText)) { match ->
         threadMessageUrlMatch(match, prefix = "h")
     }
-    urlMatches.addThreadMessageUrlMatches(URL_LINK_TEXT_REGEX.findAll(builtText)) { match ->
+    urlMatches.addThreadMessageUrlMatches(URL_LINK_TEXT_REGEX.eachMatch(builtText)) { match ->
         val target = match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
             ?: return@addThreadMessageUrlMatches null
         val normalized = if (target.startsWith("http")) target else "https://$target"

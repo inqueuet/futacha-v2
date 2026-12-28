@@ -72,6 +72,11 @@ class ThreadReaderArchitectureTest {
                 "an あいもげ thread has none (nothing stored is dropped)",
             "AndroidCompatibilityStore.kt#saveSharedThreadSnapshotLocked" to "the body cache is kept for Futaba threads only: an " +
                 "あいもげ one is answered Unusable and not kept",
+            "FutaboardRepository.kt#boardOf" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
+            "FutaboardSite.kt#futaboardBoardNameOf" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
+            "AimogeBoardUrlEntry.kt#futaboardBoardUrlOfInput" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
+            "FtutterThread.kt#ftutterIsThreadUrl" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape; あいもげ's shape is asked beside it",
+            "FutaboardApi.kt#threadNumberOf" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
         )
 
         /** Calls of the Futaba-only board reader kept, and why an あいもげ board loses nothing there. */
@@ -99,6 +104,10 @@ class ThreadReaderArchitectureTest {
             "FutaberMhtLibrary.kt#isOfficialMediaUrl" to "asks whether a host is Futaba's",
             "ToshiakiBoardEditDialog.kt#validateCompatBoardInput" to "after toshiakiAimogeBoardInput took an あいもげ address",
             "ToshiakiBoardUpdate.kt#parseCompatBoardMenu" to "Futaba's own list of its boards",
+            "FutaboardSearch.kt#futaboardSearchBoard" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
+            "FutaboardRepository.kt#boardOf" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
+            "FutaboardSite.kt#futaboardBoardNameOf" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
+            "AimogeBoardUrlEntry.kt#futaboardBoardUrlOfInput" to "only after isFutaboardUrl: ふたボード, whose addresses have Futaba's shape",
         )
 
         private val FUNCTION = Regex("""\bfun\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?(\w+)\s*\(""")

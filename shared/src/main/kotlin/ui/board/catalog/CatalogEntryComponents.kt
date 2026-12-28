@@ -174,8 +174,11 @@ internal fun CatalogListItem(
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val rows = features?.intValue("catalog", "catalogListViewLineNum", 3..20)
     val minimumRowHeight = rows?.let { with(LocalDensity.current) { (maxOf(window.width, window.height).toFloat() / it).toDp() } } ?: 0.dp
+    val pictureSize = com.valoser.futacha.shared.ui.CatalogListPictureScale.of(
+        features?.value("catalog", com.valoser.futacha.shared.ui.CatalogListPictureScale.KEY)
+    ).sizeOf(72.dp, width = with(LocalDensity.current) { window.width.toDp() })
     val isWatchWordMatch = matchedWatchWords.isNotEmpty()
-    val targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(72.dp)
+    val targetSizePx = com.valoser.futacha.shared.ui.image.pictureBoxPx(pictureSize)
     val hasPreviewImage = !item.thumbnailUrl.isNullOrBlank() || !item.fullImageUrl.isNullOrBlank()
     val displayTitle = resolveCatalogDisplayTitle(
         item = item,
@@ -200,7 +203,7 @@ internal fun CatalogListItem(
         ) {
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(pictureSize)
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center

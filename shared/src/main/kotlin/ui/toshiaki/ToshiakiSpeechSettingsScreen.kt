@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -89,7 +90,7 @@ internal fun ToshiakiSpeechSettingsScreen(
             val choices = listOf(SpeechVoice("", "端末の既定音声")) + voices
             val selectedId = settings.voiceId.takeIf { id -> voices.any { it.id == id } }.orEmpty()
             choices.forEach { voice ->
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = selectedId == voice.id, onClick = { save(SPEECH_VOICE_KEY, voice.id) },
                         modifier = Modifier.toshiakiControlLabel(voice.label))
                     TextButton(onClick = { save(SPEECH_VOICE_KEY, voice.id) }, modifier = Modifier.toshiakiLabelReadByControl()) { Text(voice.label) }

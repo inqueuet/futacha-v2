@@ -348,7 +348,7 @@ class ThreadFeedback1442001717InstrumentedTest {
         val appState = AppStateStore(BaseInMemoryPlatformStateStorage())
         try {
             rule.setContent { ToshiakiProfileTheme("mono") { CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
-                PrivacyModeHost(store, appState, compatibilityMode = true) {
+                PrivacyModeHost(store, appState, compatibilityMode = true, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.COMPAT) {
                     var settings by remember { mutableStateOf(false) }
                     if (settings) {
                         PrivacySettingsExemption()

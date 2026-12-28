@@ -63,7 +63,7 @@ internal data class ThreadScreenReadAloudCallbacks(
     val speakText: suspend (String) -> Unit,
     val cancelActiveReadAloud: () -> Unit,
     val interruptActiveReadAloud: () -> Unit = cancelActiveReadAloud,
-    val hintNextText: (String?) -> Unit = {}
+    val hintNextTexts: (List<String>) -> Unit = {}
 )
 
 internal data class ThreadScreenReadAloudDependencies(
@@ -170,7 +170,7 @@ internal fun buildThreadScreenReadAloudBindings(
                         },
                         scrollToPostIndex = callbacks.scrollToPostIndex,
                         speakText = callbacks.speakText,
-                        hintNextText = callbacks.hintNextText,
+                        hintNextTexts = callbacks.hintNextTexts,
                         onFailure = { error ->
                             callbacks.showMessage(buildReadAloudFailureMessage(error))
                         }

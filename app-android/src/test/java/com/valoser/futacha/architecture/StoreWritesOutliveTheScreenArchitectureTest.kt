@@ -58,6 +58,7 @@ class StoreWritesOutliveTheScreenArchitectureTest {
             "updateWorkspace" to "a position, written as the person moves",
             "saveCatalogSnapshot" to "a load's cache",
             "saveCatalogSnapshotAfter" to "a load's cache",
+            "recordDroppedCatalogItems" to "a load's record, written on the app's work",
             "saveSharedData" to "the modes' shared copy, kept by its owner",
             "replaceTabViews" to "the modes' shared copy, kept by its owner",
             "removeUnreferencedMarkers" to "the store's own clean-up",

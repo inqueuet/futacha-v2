@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_WORD
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
@@ -14,8 +15,8 @@ private val forestDataStartRegex = Regex("""\${'$'}data[${REGEX_SPACE}]*=[${REGE
 
 /** Only a meta refresh is a redirect; links and JavaScript can also contain url=. */
 internal fun extractArchiveMetaRefresh(html: String): String? {
-    for (tag in archiveMetaTagRegex.findAll(html)) {
-        val attributes = archiveAttributeRegex.findAll(tag.value).associate { attribute ->
+    for (tag in archiveMetaTagRegex.eachMatch(html)) {
+        val attributes = archiveAttributeRegex.eachMatch(tag.value).associate { attribute ->
             attribute.groupValues[1].lowercase() to HtmlEntityDecoder.decode(
                 attribute.groups[2]?.value ?: attribute.groups[3]?.value ?: attribute.groupValues[4]
             )

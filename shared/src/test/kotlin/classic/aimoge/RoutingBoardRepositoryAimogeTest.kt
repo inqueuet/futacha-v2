@@ -15,7 +15,7 @@ import com.valoser.futacha.shared.repo.RoutingBoardRepository
 import com.valoser.futacha.shared.repo.aimoge.AIMOGE_APPROVAL_NEEDED_MESSAGE
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
 import com.valoser.futacha.shared.repo.mock.FakeBoardRepository
-import com.valoser.futacha.shared.repo.withAimogeRouting
+import com.valoser.futacha.shared.repo.withSiteRouting
 import com.valoser.futacha.shared.ui.board.FutachaSharedBoardRepository
 import com.valoser.futacha.shared.ui.board.shouldOfferCookieManagerForPostingFailure
 import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CACHE_AVAILABLE_KEY
@@ -62,19 +62,19 @@ class RoutingBoardRepositoryAimogeTest {
 
     @Test
     fun whileAimogeIsOffEverythingGoesToFutaba() = runBlocking {
-        val futaba = Counting(); val aimoge = Counting()
-        val routing = RoutingBoardRepository(futaba, aimoge)
+        val futaba = Counting(); val aimoge = Counting(); val futaboard = Counting()
+        val routing = RoutingBoardRepository(futaba, aimoge, futaboard)
         routing.getThreadContent(A_BOARD, UUID)
         routing.getArchivedThreadContent(A_BOARD, UUID)
         assertEquals(2, futaba.calls.size)
-        assertTrue(aimoge.calls.isEmpty())
+        assertTrue(aimoge.calls.isEmpty() && futaboard.calls.isEmpty())
     }
 
     @Test
     fun eachSiteGoesToItsOwnRepository() = withAimoge {
         runBlocking {
-            val futaba = Counting(); val aimoge = Counting()
-            val routing = RoutingBoardRepository(futaba, aimoge)
+            val futaba = Counting(); val aimoge = Counting(); val futaboard = Counting()
+            val routing = RoutingBoardRepository(futaba, aimoge, futaboard)
             routing.getThreadContent(A_BOARD, UUID)
             routing.getThreadContentByUrl(A_THREAD)
             routing.getArchivedThreadContent(A_BOARD, UUID)
@@ -83,8 +83,13 @@ class RoutingBoardRepositoryAimogeTest {
             routing.getArchivedThreadContent(F_BOARD, "1")
             assertEquals(listOf("thread $A_BOARD", "url $A_THREAD", "archive $A_BOARD", "gone $A_THREAD"), aimoge.calls)
             assertEquals(listOf("thread $F_BOARD", "archive $F_BOARD"), futaba.calls)
+            routing.getThreadContent("https://board.futakuro.com/may/", "1")
+            routing.getThreadContentByUrl("https://board.futakuro.com/may/res/1.htm")
+            routing.probeThread("https://board.futakuro.com/may/res/1.htm")
+            assertEquals(3, futaboard.calls.size, futaboard.calls.toString())
+            assertEquals(2, futaba.calls.size, "ふたボード went to Futaba")
             routing.close()
-            assertEquals(1, futaba.closed); assertEquals(1, aimoge.closed)
+            assertEquals(1, futaba.closed); assertEquals(1, aimoge.closed); assertEquals(1, futaboard.closed)
         }
     }
 
@@ -92,7 +97,7 @@ class RoutingBoardRepositoryAimogeTest {
     fun theAimogeClientIsOnlyMadeForAnAimogeRequest() = withAimoge {
         runBlocking {
             var made = 0
-            val routing = withAimogeRouting(Counting()) { made++; (FakeHttp(HttpStack.OkHttp) { respond("{}", 404) }).http }
+            val routing = withSiteRouting(Counting(), Counting()) { made++; (FakeHttp(HttpStack.OkHttp) { respond("{}", 404) }).http }
             routing.getThreadContent(F_BOARD, "1")
             routing.close()
             assertEquals(0, made)
@@ -105,7 +110,7 @@ class RoutingBoardRepositoryAimogeTest {
         runBlocking {
             val requests = mutableListOf<FakeRequest>()
             val client = FakeHttp(HttpStack.OkHttp) { requests += it; respond("{}", 200) }
-            val routing = RoutingBoardRepository(Counting(), AimogeBoardRepository(client.http))
+            val routing = RoutingBoardRepository(Counting(), AimogeBoardRepository(client.http), Counting())
             val writes: List<Pair<String, suspend () -> Any?>> = listOf(
                 "replyToThread" to { routing.replyToThread(A_BOARD, UUID, "", "", "", "本文", "", null, true) },
                 "createThread" to { routing.createThread(A_BOARD, "", "", "", "本文", "", null, true) },
@@ -140,7 +145,7 @@ class RoutingBoardRepositoryAimogeTest {
                 // The record names the server it speaks for (the default one here).
                 store.savePreference(com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CACHE_STATUS_URL_KEY, com.valoser.futacha.shared.ui.toshiaki.effectiveCompatCacheBaseUrl(null))
                 val delegate = Counting()
-                val shared = FutachaSharedBoardRepository(delegate, store, client.http)
+                val shared = FutachaSharedBoardRepository(delegate, store, client.http, entryRefreshOffered = true)
                 shared.getThreadContent(A_BOARD, UUID)
                 val content = shared.getThreadContentByUrl(A_THREAD)
                 shared.getCatalogPage(A_BOARD, CatalogMode.Catalog)

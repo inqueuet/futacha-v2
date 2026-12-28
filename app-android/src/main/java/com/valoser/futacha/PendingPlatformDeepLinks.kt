@@ -20,9 +20,11 @@ internal fun incomingLinkNamesOnlyItsHost(raw: String): Boolean {
     return '@' !in authority
 }
 
+/** The hosts whose thread links open in the app: Futaba's, and ふたボード's with addresses of the same shape. */
 internal fun isTrustedFutabaDeepLinkHost(host: String?): Boolean {
     val normalized = host?.lowercase() ?: return false
-    return normalized == "2chan.net" || normalized.endsWith(".2chan.net")
+    return normalized == "2chan.net" || normalized.endsWith(".2chan.net") ||
+        normalized == com.valoser.futacha.shared.site.FUTABOARD_HOST
 }
 
 /**

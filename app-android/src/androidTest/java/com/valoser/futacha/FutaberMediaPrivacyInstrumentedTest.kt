@@ -89,7 +89,7 @@ class FutaberMediaPrivacyInstrumentedTest {
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                 FutaberTheme(FutaberThemeMode.Light) {
-                    PrivacyModeHost(store, state, compatibilityMode = false) {
+                    PrivacyModeHost(store, state, compatibilityMode = false, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FUTACHA) {
                         Box(Modifier.fillMaxSize()) {
                             FutaberMediaOverlay(board, FutaberThreadRef("m58", "58", "M58", url, 1), page, services,
                                 initialPostNo = if (initialViewer) "58" else null, onShowPost = {}, onClose = {})

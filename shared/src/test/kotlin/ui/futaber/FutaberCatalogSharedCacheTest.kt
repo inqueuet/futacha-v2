@@ -47,12 +47,12 @@ class FutaberCatalogSharedCacheTest {
         val board = "https://may.2chan.net/b/"
         val mode = CatalogMode.Catalog
 
-        futaberFetchCatalogPage(FutachaSharedBoardRepository(source, store, null, cache), board, mode, emptyList())
+        futaberFetchCatalogPage(FutachaSharedBoardRepository(source, store, null, cache, entryRefreshOffered = true), board, mode, emptyList())
         assertNull(cache.get("$board|$mode"), "ふたばー風's catalog must not be kept for ふたちゃ")
         assertEquals(listOf<Int?>(256), titleLetters)
 
         // ふたちゃ, coming to the board next, fetches its own catalog with its own layout and keeps that one.
-        val futacha = FutachaSharedBoardRepository(source, store, null, cache).getCatalogPage(board, mode)
+        val futacha = FutachaSharedBoardRepository(source, store, null, cache, entryRefreshOffered = true).getCatalogPage(board, mode)
         assertEquals("ふたちゃの題名", futacha.items.single().title)
         assertEquals(listOf(256, null), titleLetters)
         assertEquals("ふたちゃの題名", cache.get("$board|$mode")?.items?.single()?.title)

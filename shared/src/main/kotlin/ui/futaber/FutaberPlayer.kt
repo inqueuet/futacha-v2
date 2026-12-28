@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.text.eachMatch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +58,7 @@ internal fun futaberPlayerUrlIsAllowed(url: String): Boolean {
 internal fun futaberPlayerStartUrl(posts: List<Post>): String {
     for (post in posts) {
         val text = post.messageHtml.replace("&amp;", "&")
-        for (match in FUTABER_PLAYER_URL.findAll(text.replace("http://", "https://"))) {
+        for (match in FUTABER_PLAYER_URL.eachMatch(text.replace("http://", "https://"))) {
             val candidate = match.value.trimEnd('.', ',', ')', ']', '。')
             if (futaberPlayerUrlIsAllowed(candidate)) return candidate
         }

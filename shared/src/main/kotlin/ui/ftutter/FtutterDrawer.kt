@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import androidx.compose.ui.draw.clipToBounds
+import com.valoser.futacha.shared.ui.board.rememberEdgeSwipeRefreshBinding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.ui.lazy.uniqueItems
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -93,7 +96,9 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -121,13 +126,13 @@ internal data class FtutterTabView(
  * 下：書込・未読の絞り込みと、題名の検索。
  */
 /**
- * The drawer's state, made anew when the width it is laid out in changes (M22). The sheet is 74% of
- * the width, so after a rotation the closed drawer's old offset (minus the old width) can lie nearer
+ * The drawer's state, made anew when the width it is laid out in changes (M22). The sheet is a part of
+ * the width (「ドロワーの幅」), so after a rotation the closed drawer's old offset (minus the old width) can lie nearer
  * the open anchor than the new closed one, and the drawer snapped open. A fresh state starts closed.
  */
 @Composable
-internal fun rememberFtutterDrawerState(available: Boolean, widthKey: Int): DrawerState =
-    remember(available, widthKey) { DrawerState(androidx.compose.material3.DrawerValue.Closed) }
+internal fun rememberFtutterDrawerState(available: Boolean, widthKey: Int, widthPercent: Int = FTUTTER_DRAWER_WIDTH_STANDARD): DrawerState =
+    remember(available, widthKey, widthPercent) { DrawerState(androidx.compose.material3.DrawerValue.Closed) }
 
 @Composable
 internal fun FtutterDrawerHost(
@@ -158,7 +163,7 @@ internal fun FtutterDrawerHost(
                     ModalDrawerSheet(
                         drawerContainerColor = colors.background,
                         drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
-                        modifier = Modifier.fillMaxWidth(0.74f).testTag("ftutter-drawer")
+                        modifier = Modifier.fillMaxWidth(settings.drawerWidthPercent / 100f).testTag("ftutter-drawer")
                     ) { drawer() }
                 }
             }
@@ -241,7 +246,14 @@ internal fun FtutterDrawerPanel(
     /** 変わると選択をやめる（ドロワーを閉じた時など）。 */
     selectionReset: Any? = null,
     onDeleteHistory: (List<String>) -> Unit = {},
-    onDeleteAllHistory: () -> Unit = {}
+    onDeleteAllHistory: () -> Unit = {},
+    /** 一覧を上から引っ張った時の「タブを全て更新」。すぐ伝える事があればその文を返す。null なら引っ張れない。 */
+    onRefreshTabs: (() -> String?)? = null,
+    refreshingTabs: Boolean = false,
+    refreshProgress: Pair<Int, Int>? = null,
+    /** 前の更新が終わった時の知らせ（取得できなかった数など）。画面の知らせは背面に隠れるので、ここにも出す。 */
+    refreshResult: String? = null,
+    onStopRefresh: () -> Unit = {}
 ) {
     val colors = LocalFtutterColors.current
     var searching by remember { mutableStateOf(filter.query.isNotEmpty()) }
@@ -271,7 +283,22 @@ internal fun FtutterDrawerPanel(
                 closeTag = "ftutter-drawer-search-close"
             )
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("ftutter-drawer-list")) {
+        val refreshNotice = remember { FtutterNoticeHolder() }
+        FtutterDrawerRefreshLine(refreshNotice, refreshingTabs, refreshProgress, refreshResult, onStopRefresh)
+        val listState = rememberLazyListState()
+        val pull = rememberEdgeSwipeRefreshBinding(listState, refreshingTabs, "ftutterDrawer")
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                .then(
+                    if (onRefreshTabs == null || selecting) Modifier
+                    else Modifier.ftutterPullRefresh(pull, pullTop = true, pullBottom = false, isRefreshing = refreshingTabs) {
+                        var told by refreshNotice
+                        told = onRefreshTabs()
+                    }
+                )
+                .testTag("ftutter-drawer-list")
+        ) {
             uniqueItems(rows, key = { it.url }) { row ->
                 if (selecting) {
                     FtutterDrawerRow(
@@ -370,6 +397,45 @@ internal fun FtutterDrawerPanel(
             selecting = false
             selected = emptySet()
         }
+    }
+}
+
+internal const val FTUTTER_NO_TABS_TO_REFRESH = "更新するタブがありません"
+
+/** 引っ張って始めた「タブを全て更新」の進み具合と中止、終わった時の知らせ。 */
+@Composable
+private fun FtutterDrawerRefreshLine(
+    holder: FtutterNoticeHolder,
+    refreshing: Boolean,
+    progress: Pair<Int, Int>?,
+    result: String?,
+    onStop: () -> Unit
+) {
+    val colors = LocalFtutterColors.current
+    var told by holder
+    holder.HidesAfterShown()
+    // Only a refresh that ends while the drawer is there is told: the one before it was told when it ended.
+    var ran by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshing) {
+        if (refreshing) ran = true else if (ran) { ran = false; told = result }
+    }
+    if (refreshing) {
+        Row(
+            Modifier.fillMaxWidth().background(colors.popUp).padding(start = 12.dp).heightIn(min = 48.dp).testTag("ftutter-drawer-refresh-progress"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "タブを更新しています" + progress?.let { (done, total) -> " $done/$total" }.orEmpty(),
+                color = colors.text, fontSize = 14.sp, modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onStop, modifier = Modifier.testTag("ftutter-drawer-refresh-stop")) { Text("中止", color = colors.text) }
+        }
+    } else told?.let { message ->
+        Text(
+            message, color = colors.text, fontSize = 14.sp,
+            modifier = Modifier.fillMaxWidth().background(colors.popUp).padding(horizontal = 12.dp, vertical = 8.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }.testTag("ftutter-drawer-refresh-notice")
+        )
     }
 }
 

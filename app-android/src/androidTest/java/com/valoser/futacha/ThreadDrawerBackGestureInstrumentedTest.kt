@@ -25,9 +25,11 @@ import com.valoser.futacha.shared.state.classicstore.AndroidCompatibilityStore
 import com.valoser.futacha.shared.classic.*
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiApp
 import com.valoser.futacha.shared.ui.board.thread.ThreadScreen
+import com.valoser.futacha.shared.ui.board.ProvideFutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.ScreenPreferencesState
 import com.valoser.futacha.shared.ui.board.boards.mockBoardSummaries
 import com.valoser.futacha.shared.ui.board.boards.mockThreadHistory
+import com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import coil3.ImageLoader
 import kotlinx.coroutines.runBlocking
@@ -117,6 +119,22 @@ class ThreadDrawerBackGestureInstrumentedTest {
         assertEquals(1, backs.get())
     }
 
+    /** ふたちゃ's 「左端からのスワイプで戻る」: the real settings, the real thread screen and Android's own edge recognizer. */
+    @Test
+    fun modernLeftEdgeGoesBackOnceThatIsChosen() {
+        val backs = AtomicInteger(0)
+        for ((toCatalog, expected) in listOf("ON" to 1, "OFF" to 2)) {
+            runBlocking {
+                store.savePreference(classicPreferenceStorageKey("control", com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_THREAD_EDGE_SWIPE_BACK_KEY), "ON")
+                store.savePreference(classicPreferenceStorageKey("control", com.valoser.futacha.shared.ui.toshiaki.FUTACHA_SWIPE_TO_CATALOG_PREFERENCE_KEY), toCatalog)
+            }
+            showModernThread(backs, withSettings = true)
+            swipe(.01f, .75f, .5f)
+            rule.waitUntil(5_000) { backs.get() == expected }
+            rule.onNodeWithTag("history-drawer").assertIsNotDisplayed()
+        }
+    }
+
     @Test
     fun modernButtonBackNavigatesWithoutOpeningHistory() {
         val backs = AtomicInteger(0)
@@ -176,16 +194,18 @@ class ThreadDrawerBackGestureInstrumentedTest {
         rule.onNodeWithContentDescription("開いているタブ").assertIsNotDisplayed()
     }
 
-    private fun showModernThread(backs: AtomicInteger) {
+    private fun showModernThread(backs: AtomicInteger, withSettings: Boolean = false) {
         val loader = ImageLoader(context).also { modernImageLoader = it }
         rule.runOnUiThread {
             rule.activity.setContent {
-                CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
+                CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {
                     MaterialTheme {
-                        ThreadScreen(board = mockBoardSummaries.first(), history = mockThreadHistory,
-                            threadId = "354621", threadTitle = "チュートリアル", initialReplyCount = 17,
-                            preferencesState = ScreenPreferencesState(appVersion = "test"),
-                            onBack = { backs.incrementAndGet() })
+                        ProvideFutachaSharedFeatures(store.takeIf { withSettings }, null, null, null, null, "test") {
+                            ThreadScreen(board = mockBoardSummaries.first(), history = mockThreadHistory,
+                                threadId = "354621", threadTitle = "チュートリアル", initialReplyCount = 17,
+                                preferencesState = ScreenPreferencesState(appVersion = "test"),
+                                onBack = { backs.incrementAndGet() })
+                        }
                     }
                 }
             }

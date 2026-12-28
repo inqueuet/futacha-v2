@@ -304,7 +304,7 @@ private fun slugify(value: String): String {
 }
 
 /**
- * An あいもげ board URL in ふたちゃ's 「板を追加」: the name may be left empty (it is read from `/boards`), the URL is
+ * A board URL of あいもげ or ふたボード in ふたちゃ's 「板を追加」: the name may be left empty (it is read from `/boards`), the URL is
  * kept in its canonical form, a board already registered is refused like a Futaba one, and while あいもげ is off the
  * reason is shown and nothing is added.
  */
@@ -313,7 +313,7 @@ internal fun AddBoardValidationState.withAimoge(
     existingBoards: List<BoardSummary>
 ): AddBoardValidationState = when (input) {
     com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.NotAimoge -> this
-    com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> copy(
+    is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> copy(
         hasScheme = true, isValidUrl = true, isDuplicateUrl = false,
         canSubmit = true, helperText = "追加する板を選択します"
     )

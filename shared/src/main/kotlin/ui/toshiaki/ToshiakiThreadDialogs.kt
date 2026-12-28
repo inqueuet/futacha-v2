@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.trimmedHashesFor
 import com.valoser.futacha.shared.classic.isCompatTypedThreadReference
 import com.valoser.futacha.shared.classic.classicTypedThreadReferenceEditValue
 import com.valoser.futacha.shared.classic.CLASSIC_THREAD_RESTORE_CLOSED_KEY
@@ -214,6 +215,7 @@ internal fun ToshiakiThreadNgManagementDialog(
                             kind = updatedKind,
                             scopeKey = scopeKey,
                             normalizedValue = normalized,
+                            trimmedHashes = rule.trimmedHashesFor(normalized),
                             isRegex = isRegex,
                             memo = if (threadReferenceKind != null && !typedReference) displayValue else memo,
                             createdAtEpochMillis = if (imageReferenceSource != null) {
@@ -457,7 +459,7 @@ internal fun ToshiakiThreadPostContextDialog(
     preferences: Map<String, String>,
     storedPostDeleteKey: String,
     outlivingWork: ToshiakiThreadOutlivingWork,
-    onOpenPostWithText: (String, com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement) -> Unit,
+    onQuickReply: (String) -> Unit,
     onHeaderLongClick: (ClassicPostSnapshot) -> Unit,
     snapshotState: MutableState<ClassicThreadSnapshot?>,
     contextPostState: MutableState<ClassicPostSnapshot?>,
@@ -545,7 +547,7 @@ internal fun ToshiakiThreadPostContextDialog(
                     .onFailure { outlivingWork.report(it.toCompatUserMessage("そうだねを送信できませんでした")) }
             }
         },
-        onQuick = { contextPost = null; onOpenPostWithText(classicQuickQuoteText(post), com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement.AFTER_UNSENT_TEXT) },
+        onQuick = { contextPost = null; onQuickReply(classicQuickQuoteText(post)) },
         onReply = {
             val candidates = classicPostActionCandidates(post)
             selectionState = ToshiakiPostSelectionState(ToshiakiPostSelectionMode.REPLY, post, candidates, emptySet())

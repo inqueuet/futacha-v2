@@ -31,7 +31,7 @@ class QuoteVoiceCancelTest {
         }
         val speaker = TextSpeaker(null, null) { backend }
         val base = SpeechSettings(pitch = 1f)
-        val reading = launch { speakWithQuoteVoice(speaker, "本文\n${FUTABER_QUOTE_MARK}引用\nつづき", base, quoteVoiceSettings(base)) }
+        val reading = launch { QuoteVoiceSpeaker(speaker, { base }, ::quoteVoiceSettings).speak("本文\n${FUTABER_QUOTE_MARK}引用\nつづき") }
         inQuote.await()
         assertEquals(0.5f, lastPitch, "the quote is read in the lower voice")
         reading.cancelAndJoin()

@@ -117,6 +117,7 @@ internal fun ClassicNgRule.classicPayloadJson(): String = JSONObject().apply {
     imageUrl?.takeIf(String::isNotBlank)?.let { put("imageUrl", it) }
     memo.takeIf(String::isNotBlank)?.let { put("memo", it) }
     if (isRegex) put("regex", true)
+    if (trimmedHashes.isNotEmpty()) put("trimmed", trimmedHashes.joinToString(""))
 }.toString()
 
 object ClassicDatabaseSchema {

@@ -36,6 +36,24 @@ class AppStateWordListDecisionTest {
         assertEquals(damaged, storage.catalogNgWordsJson.first())
     }
 
+    @Test fun aWatchWordGoesToTheCommonListAndToTheBoardsOwnOnceEach() = runBlocking<Unit> {
+        val storage = FakePlatformStateStorage()
+        val store = AppStateStore(storage)
+        val own = BoardSettingKeys("own", null)
+        store.setWatchWords(listOf("Cat"))
+        store.setBoardWatchWords(own, listOf("板"))
+        assertEquals(WordListEdit.SAVED, store.addWatchWord(" cat ", own))
+        assertEquals(WordListEdit.SAVED, store.addWatchWord("猫", BoardSettingKeys("none", null)))
+        assertEquals(WordListEdit.SAVED, store.addWatchWord("犬", null))
+        assertEquals(WordListEdit.SAVED, store.addWatchWord("  ", own))
+        assertEquals(listOf("Cat", "猫", "犬"), store.watchWords.first())
+        assertEquals(mapOf("own" to listOf("板", "cat")), store.boardWatchWords.first().filterValues { it.isNotEmpty() })
+
+        storage.updateWatchWordsJson(damaged)
+        assertEquals(WordListEdit.UNREADABLE, store.addWatchWord("鳥", null))
+        assertEquals(damaged, storage.watchWordsJson.first())
+    }
+
     @Test fun aBoardsOwnListIsEditedOnlyWhenTheBoardHasOne() = runBlocking<Unit> {
         val store = AppStateStore(FakePlatformStateStorage())
         store.setWatchWords(listOf("全体"))

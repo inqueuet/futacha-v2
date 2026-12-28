@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.eachMatch
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
@@ -242,7 +244,11 @@ private val SHORT_FORM_FAILURE_KEYWORDS = listOf(
     "規制",
     "拒否",
     "無効",
-    "禁止"
+    "禁止",
+    // Refused for want of the site's cookies: told as sent, the person never sent it again.
+    "クッキーを有効に",
+    "cookieを有効に",
+    "cookie を有効に"
 )
 private val SHORT_FORM_SUCCESS_BODIES = setOf("ok", "success", "1")
 private val SHORT_FORM_PAGE_MARKERS = listOf("class=\"thre\"", "class=thre", "<blockquote")
@@ -307,6 +313,12 @@ internal fun summarizeHttpBoardApiResponse(body: String): String {
         .firstOrNull()
         ?.cutText(120)
         ?: body.cutText(120)
+}
+
+/** The first line a person can read of an answer that refused an action; empty when it has none. */
+internal fun httpBoardApiRefusalReason(body: String): String {
+    val scanned = body.cutText(POSTING_FAILURE_SCAN_MAX_CHARS)
+    return httpBoardApiHumanReadableLines(scanned).firstOrNull { it.isNotBlank() }?.trim()?.cutText(160).orEmpty()
 }
 
 private fun httpBoardApiHumanReadableLines(body: String): Sequence<String> {
@@ -653,8 +665,8 @@ private fun findHttpBoardApiInputValueIn(scanTarget: String, inputName: String):
 
 internal fun decodeHttpBoardApiNumericEntities(value: String): String {
     if (!value.contains("&#")) return value
-    return NUMERIC_ENTITY_REGEX.replace(value) { match ->
-        val payload = match.groupValues.getOrNull(1) ?: return@replace match.value
+    return NUMERIC_ENTITY_REGEX.replaceEach(value) { match ->
+        val payload = match.groupValues.getOrNull(1) ?: return@replaceEach match.value
         val codePoint = when {
             payload.startsWith("x") || payload.startsWith("X") -> payload.drop(1).toIntOrNull(16)
             else -> payload.toIntOrNull(10)
@@ -663,7 +675,7 @@ internal fun decodeHttpBoardApiNumericEntities(value: String): String {
             when {
                 it in 0x0000..0xFFFF -> {
                     if (it in 0xD800..0xDFFF) {
-                        return@replace match.value
+                        return@replaceEach match.value
                     }
                     it.toChar().toString()
                 }
@@ -753,4 +765,4 @@ private fun extractHttpBoardApiTagAttribute(tag: String, attributeName: String):
 /** Only a real meta refresh is a success redirect; ordinary thread/back links are not. */
 internal fun httpBoardApiSuccessRedirect(body: String): String? =
     Regex("""<meta(?![A-Za-z0-9_])[^>]*http-equiv[${REGEX_SPACE}]*=[${REGEX_SPACE}]*["']?refresh["']?[^>]*>""", RegexOption.IGNORE_CASE)
-        .findAll(body).mapNotNull { tryExtractHttpBoardApiThreadId(it.value) }.firstOrNull()
+        .eachMatch(body).mapNotNull { tryExtractHttpBoardApiThreadId(it.value) }.firstOrNull()

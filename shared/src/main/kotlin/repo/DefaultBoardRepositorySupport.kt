@@ -167,6 +167,11 @@ private fun StoredCookie.matchesDefaultBoardRepositoryScope(url: Url): Boolean {
         requestPath.startsWith("$cookiePath/")
 }
 
+/**
+ * Whether the board still has to be set up. With a [cookieRepository] the cookies held now answer it, never the mark of
+ * an earlier setup: the mark outlived cookies deleted or expired while the app ran, and every vote and del after that went
+ * out without them until the app was started again. The mark answers only where there is no jar to ask.
+ */
 internal suspend fun resolveDefaultBoardRepositoryCookieInitializationState(
     initializedBoards: MutableSet<String>,
     board: String,
@@ -174,25 +179,14 @@ internal suspend fun resolveDefaultBoardRepositoryCookieInitializationState(
     boardInitMutex: Mutex,
     requireSetup: Boolean = false
 ): Boolean {
-    var shouldInitialize = false
     // The cookies are read outside the lock every board's first use waits on: their storage reads its file and may write
-    // it (an expired cookie purged). A board set up meanwhile is found under the lock and left as it is; one whose
-    // cookies went meanwhile is set up again, the safe side.
-    val unset = !requireSetup && boardInitMutex.withLock { board !in initializedBoards }
-    val hasCookies = unset && hasDefaultBoardRepositoryCookies(cookieRepository, board)
-    boardInitMutex.withLock {
-        if (requireSetup) {
-            initializedBoards.remove(board)
-            shouldInitialize = true
-        } else if (!initializedBoards.contains(board)) {
-            if (hasCookies) {
-                initializedBoards.add(board)
-            } else {
-                shouldInitialize = true
-            }
-        }
+    // it (an expired cookie purged). One set up meanwhile is asked again under the board's own lock before any setup.
+    val hasCookies = !requireSetup && cookieRepository != null && hasDefaultBoardRepositoryCookies(cookieRepository, board)
+    return boardInitMutex.withLock {
+        val ready = !requireSetup && if (cookieRepository != null) hasCookies else board in initializedBoards
+        if (ready) initializedBoards.add(board) else initializedBoards.remove(board)
+        !ready
     }
-    return shouldInitialize
 }
 
 internal suspend fun markDefaultBoardRepositoryBoardInitialized(

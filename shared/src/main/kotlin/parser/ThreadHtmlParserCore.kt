@@ -165,7 +165,7 @@ internal object ThreadHtmlParserCore {
         pattern = "<a[${REGEX_SPACE}]+[^>]{0,500}href=['\"]mailto:([^'\"]{0,500})['\"][^>]{0,500}>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
-    private const val ISOLATION_NOTICE_TEXT = "削除依頼によって隔離されました"
+    private val ISOLATION_NOTICE_TEXT = com.valoser.futacha.shared.model.PostDeletionKind.ISOLATED.notice
     // FIX: ReDoS対策 - 非貪欲量指定子を使用
     private val saidaneRegex = Regex(
         pattern = "<a[${REGEX_SPACE}]+[^>]{0,200}?class=['\"]?sod['\"]?[^>]{0,200}?>([^<]{1,500}?)</a>",
@@ -201,7 +201,7 @@ internal object ThreadHtmlParserCore {
         option = RegexOption.IGNORE_CASE
     )
     private val deletedNoticeMarkupRegex = Regex(
-        pattern = "<font[${REGEX_SPACE}]+[^>]{0,200}color[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]?#ff0000['\"]?[^>]{0,200}>[${REGEX_SPACE}]*(?:スレッドを立てた人|書き込みをした人|管理者)によって削除されました[${REGEX_SPACE}]*</font>",
+        pattern = "<font[${REGEX_SPACE}]+[^>]{0,200}color[${REGEX_SPACE}]*=[${REGEX_SPACE}]*['\"]?#ff0000['\"]?[^>]{0,200}>[${REGEX_SPACE}]*(?:${com.valoser.futacha.shared.model.siteRemovalNotices.joinToString("|")})[${REGEX_SPACE}]*</font>",
         options = setOf(RegexOption.IGNORE_CASE)
     )
     private val whitespaceRegex = Regex("[${REGEX_SPACE}]+")
@@ -463,7 +463,7 @@ internal object ThreadHtmlParserCore {
         // the whole reply (including its attachment) into a deleted post.
         // This mirrors the reference app's exact red-notice markup check.
         val isDeleted = hasDeletedMarker ||
-            deletedNoticeMarkupRegex.containsMatchIn(messageHtml)
+            isRemovalNotice(messageHtml)
 
         return Post(
             id = postId,
@@ -506,6 +506,9 @@ internal object ThreadHtmlParserCore {
         val cleaned = decodeHtmlEntities(stripTags(raw)).trim()
         return cleaned.ifBlank { null }
     }
+
+    /** Whether [messageHtml] holds the site's red notice that the post was removed (never the same words typed by someone). */
+    internal fun isRemovalNotice(messageHtml: String): Boolean = deletedNoticeMarkupRegex.containsMatchIn(messageHtml)
 
     private fun cleanMessageHtml(raw: String): String {
         return normalizeLineBreaksIfNeeded(raw).trim()

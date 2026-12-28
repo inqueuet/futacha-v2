@@ -31,8 +31,8 @@ class SettingsHelpTest {
     }
 
     @Test fun nothingIsSaidOfASettingThatIsNotThere() {
-        // The two あいもげ rows are listed only while あいもげ is on, which a unit test is not.
-        val there = rows().flatMap { listOfNotNull(it.second.preferenceKey, it.second.route) }.toSet() + setOf("aimoge", TOSHIAKI_AIMOGE_CALENDAR_KEY)
+        // The あいもげ rows are listed only while あいもげ is on, which a unit test is not.
+        val there = rows().flatMap { listOfNotNull(it.second.preferenceKey, it.second.route) }.toSet() + setOf("aimoge", TOSHIAKI_AIMOGE_CALENDAR_KEY, TOSHIAKI_AIMOGE_ANNOUNCEMENTS_KEY)
         assertEquals(emptySet(), settingsHelpTexts.keys - there)
     }
 

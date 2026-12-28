@@ -18,7 +18,7 @@ internal fun toshiakiReferenceHelpHtml(palette: ToshiakiPalette): String {
         TOSHIAKI_REFERENCE_HELP_HTML.replace("#009688", referenceAccent)
     }
     return html
-        .replace("<label for=\"catalog\"", currentModeHelpHtmlSection() + aimogeHelpHtmlSection() + futaberOperationHelpHtmlSection() + ftutterOpeningHelpHtmlSection() + "<label for=\"catalog\"")
+        .replace("<label for=\"catalog\"", currentModeHelpHtmlSection() + aimogeHelpHtmlSection() + futaboardHelpHtmlSection() + futaberOperationHelpHtmlSection() + ftutterOpeningHelpHtmlSection() + "<label for=\"catalog\"")
         .replace("<label for=\"post\"", postingAndSavingHelpHtmlSection() + speechHelpHtmlSection() + "<label for=\"post\"")
         .replace("<label for=\"post\"", aiHelpHtmlSection() + "<label for=\"post\"")
         .replace("<label for=\"drawer\"", com.valoser.futacha.shared.ui.media.mediaHelpHtmlSection() + "<label for=\"drawer\"")
@@ -320,7 +320,7 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">そうだねを送信します</p>
 
 		<p class="title">クイック</p>
-		<p class="explain">引用記号をつけて送信画面に転送します</p>
+		<p class="explain">引用記号をつけて送信画面に転送します。送っていない書きかけがある時は、「消して引用だけにする」か「続きに引用を足す」を選びます。設定の「コントロール」の「クイックの時の書きかけ」で、毎回同じにできます</p>
 
 		<p class="title">返信</p>
 		<p class="explain">引用する行を選択して送信画面に転送します</p>
@@ -707,7 +707,10 @@ hr { width: 100%; height: 1px; border: none; background-color: #eeeeee; }
 		<p class="explain">選択したスレッド以外を削除します</p>
 
 		<p class="title">落ちたスレを削除する</p>
-		<p class="explain">スレッドが落ちているかを確認して、落ちたスレッドだけ削除します</p>
+		<p class="explain">落ちた印の付いたスレッドだけ削除します。通信はしません</p>
+
+		<p class="title">確認して落ちたスレを削除する</p>
+		<p class="explain">一覧の全てのスレッドが落ちているかをサイトに確認して、落ちていたスレッドを削除します。印の付いていないスレッドも対象です</p>
 
 		<p class="title">全て削除する</p>
 		<p class="explain">一覧のスレッドを全て削除します（お気に入りと保護したスレは残せます。標準では履歴は消えません）</p>

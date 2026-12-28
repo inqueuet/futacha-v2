@@ -354,7 +354,7 @@ internal fun FutaberApp(
     // 通信の軽量化 on (off by default), and the archives fill in posts a long thread's page is missing.
     // The catalog keeps the plain repository, so its layout and size stay as they are.
     val threadRepository = remember(repository, mediaServices?.store, mediaServices?.httpClient) {
-        mediaServices?.let { FutachaSharedBoardRepository(repository, it.store, it.httpClient) } ?: repository
+        mediaServices?.let { FutachaSharedBoardRepository(repository, it.store, it.httpClient, entryRefreshOffered = false) } ?: repository
     }
     // The shared features the borrowed dialogs read (image NG, image search, page save), made once for the catalog and the thread.
     val sharedFeatures = rememberFutaberSharedFeatures(mediaServices, threadRepository)

@@ -72,7 +72,7 @@
 - AI（端末内の要約、OpenAI による荒らし判定。キーの登録と同意が必要）、AI コマンド・ディープリンク
 - Wear OS への履歴・監視の結果・読み上げの同期
 
-使い方はアプリ内の「ヘルプ」で検索でき、各モードの「操作ガイド」で投稿・添付・削除キー・ジェスチャーの代わりの操作を確かめられます。変更履歴はアプリの設定から見られます（[変更履歴データ](shared/src/main/kotlin/ui/compat/CompatibilityReferenceInfoData.kt)）。
+使い方はアプリ内の「ヘルプ」で検索でき、各モードの「操作ガイド」で投稿・添付・削除キー・ジェスチャーの代わりの操作を確かめられます。変更履歴はアプリの設定から見られます（[変更履歴データ](shared/src/main/kotlin/ui/toshiaki/ToshiakiReferenceInfoData.kt)）。
 
 ## プロジェクト構成
 

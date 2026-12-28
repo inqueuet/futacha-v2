@@ -581,6 +581,9 @@ internal fun FutaberMainLayout(
                     phashRules = catalogPhashRules,
                     phashThreshold = catalogPhashThreshold,
                     phashStore = mediaServices?.store,
+                    leftThreads = remember(board, mediaServices, repository) {
+                        com.valoser.futacha.shared.ui.board.catalog.leftThreadsBoardOf(board, mediaServices?.store, repository)
+                    },
                     view = catalogView,
                     search = catalogSearch,
                     tabStrip = tabStrip,

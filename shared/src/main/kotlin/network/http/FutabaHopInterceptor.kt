@@ -15,6 +15,7 @@ import com.valoser.futacha.shared.network.shouldRefuseRedirectHop
 import com.valoser.futacha.shared.network.url.URLBuilder
 import com.valoser.futacha.shared.network.url.resolveUrlReference
 import com.valoser.futacha.shared.network.url.Url
+import com.valoser.futacha.shared.site.FUTABOARD_HOST
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -160,7 +161,8 @@ class FutabaHopInterceptor(
     /** The hop as sent: the caller's request plus this hop's identity and cookies (never carried to the next hop). */
     private fun prepare(request: Request, transaction: Long?): Request {
         val builder = request.newBuilder().removeHeader("Cookie")
-        if (isFutabaHost(request.url.host)) {
+        // ふたボード too: its check of the person is passed in the WebView, and its writes are then sent as that browser.
+        if (isFutabaHost(request.url.host) || request.url.host == FUTABOARD_HOST) {
             userAgent()?.let { agent ->
                 builder.header("User-Agent", agent)
                 if (request.header("Accept-Language") == null) builder.header("Accept-Language", FUTABA_BROWSER_ACCEPT_LANGUAGE)

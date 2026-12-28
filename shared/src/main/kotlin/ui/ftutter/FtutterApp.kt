@@ -351,7 +351,7 @@ private fun FtutterAppContent(
     val mockRepository = remember { com.valoser.futacha.shared.repo.mock.FakeBoardRepository() }
     // スレッドは、ふたちゃ・ふたばー風と同じ共有の層を通す（キャッシュサーバーの設定、長いスレッドの欠けの補完）。
     val threadRepository = remember(repository, mediaServices?.store, mediaServices?.httpClient) {
-        mediaServices?.let { com.valoser.futacha.shared.ui.board.FutachaSharedBoardRepository(repository, it.store, it.httpClient) } ?: repository
+        mediaServices?.let { com.valoser.futacha.shared.ui.board.FutachaSharedBoardRepository(repository, it.store, it.httpClient, entryRefreshOffered = false) } ?: repository
     }
     val httpClient = mediaServices?.httpClient
     // 「板一覧から一括追加」：公式の板一覧（ふたちゃ・ふたばー風と同じ取得）から、未登録の板を足す。
@@ -820,7 +820,8 @@ private fun FtutterAppContent(
     // 次にカタログへ入るとドロワーが開いた状態で出た）。
     val drawerAvailable = screen is FtutterScreen.Catalog || screen is FtutterScreen.Thread
     // 画面の幅が変わる（回転）と作り直す：古い閉じた位置が開いた位置に近くなり、ドロワーが開いた（M22）。
-    val drawerState = rememberFtutterDrawerState(drawerAvailable, androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width)
+    val drawerState = rememberFtutterDrawerState(drawerAvailable, androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width,
+        tabSettings.drawerWidthPercent)
     // ドロワー「無効」では描かれないので、開く側も戻る側もそれを見る（L23：見えないドロワーが開いた扱いになり、次の戻るが空振りした）。
     val drawerUsable = drawerAvailable && tabSettings.drawerSide != FtutterDrawerSide.NONE
     val drawerShowing = drawerUsable && (drawerState.isOpen || drawerState.targetValue == androidx.compose.material3.DrawerValue.Open)
@@ -1094,6 +1095,7 @@ private fun FtutterAppContent(
             preferences = preferences,
             readCounts = readCounts,
             repository = repository,
+            refreshAllTabsFn = rememberCallback { -> refreshAllTabs() },
             restoreClosedFn = rememberCallback { -> restoreClosed() },
             saveNgRules = saveNgRules,
             savePreference = savePreference,

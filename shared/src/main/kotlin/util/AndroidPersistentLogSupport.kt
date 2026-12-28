@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_ANY
 import com.valoser.futacha.shared.text.REGEX_SPACE
 
@@ -35,7 +36,7 @@ private const val QUOTED_INPUT_MARKER = "JSON input:"
 private val quotedInputPattern = Regex("""JSON input:${REGEX_ANY}*?(?=\n[${REGEX_SPACE}]*at |\nCaused by:|\nSuppressed:|\z)""")
 
 internal fun redactLogUrls(text: String): String =
-    text.replace(logUrlPattern) { match ->
+    logUrlPattern.replaceEach(text) { match ->
         val (scheme, host, rest) = match.destructured
         if (rest.isEmpty()) "$scheme://$host" else "$scheme://$host/…"
     }.replace(logQueryPattern, "?…")

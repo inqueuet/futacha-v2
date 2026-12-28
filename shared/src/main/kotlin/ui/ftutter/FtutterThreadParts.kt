@@ -140,7 +140,14 @@ internal fun FtutterThreadLoadEffect(
         try {
             val automatic = nextReloadAutomatic[0].also { nextReloadAutomatic[0] = false }
             val shown = com.valoser.futacha.shared.ui.board.fetchShownThreadPage(
-                repository, board.url, ref.threadId, futaberCompatThreadUrl(board, ref.threadId), automatic
+                repository, board.url, ref.threadId, futaberCompatThreadUrl(board, ref.threadId), automatic,
+                // With nothing on the screen, the posts in hand are read while the archives are asked for the others.
+                onFirstPage = { first ->
+                    if (page == null) {
+                        val linked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { first.ftutterRelinked(checkCancelled = { ensureActive() }) }
+                        if (threadLoad.showFirst(linked)) latestOnPageLoaded(linked.posts)
+                    }
+                }
             )
             val linked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { shown.page.ftutterRelinked(checkCancelled = { ensureActive() }) }
             // あいもげ answers a fallen thread with its posts (ThreadPage.archived): shown, but as fallen (no replies).
@@ -275,6 +282,7 @@ internal fun FtutterThreadBody(
                 }
             }
             if (tabOnTop) tabStrip()
+            com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(board.url)
             if (aiStateStore != null) com.valoser.futacha.shared.ui.futaber.FutaberThreadAiPanel(aiHolder)
             FtutterGestureLayer(
                 settings = gesture,

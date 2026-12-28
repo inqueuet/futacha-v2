@@ -266,7 +266,7 @@ internal fun FtutterRuntimeHost(
         // The privacy display (dim / mesh) the settings page offers. It draws only while the user has turned it on
         // (the flag is off by default), over the whole mode like it does in ふたちゃ.
         if (compatibilityStore != null) {
-            com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(compatibilityStore, stateStore, compatibilityMode = false, content = app)
+            com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(compatibilityStore, stateStore, compatibilityMode = false, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FTUTTER, content = app)
         } else {
             app()
         }

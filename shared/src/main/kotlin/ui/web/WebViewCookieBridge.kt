@@ -99,6 +99,9 @@ internal class AndroidWebViewCookies(
             WebViewCookieBridge.put(url, removals.map(::WebViewSetCookie), store) { done.resumeWith(Result.success(Unit)) }
         }
     }
+
+    override suspend fun requestHeaderFor(url: String): String? =
+        kotlinx.coroutines.withContext(main) { WebViewCookieBridge.requestHeaderFor(url, store) }
 }
 
 /** Android's WebView cookie store for the app's [com.valoser.futacha.shared.repository.CookieRepository]. */

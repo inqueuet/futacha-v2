@@ -52,14 +52,16 @@ internal fun futaberPostSheetActions(
         futaberAsExtras(extras)
 }
 
-/** What the post sheet has after the original's そうだね: NG登録, レスをマーク／一覧 and the post detail extension ([detail]). */
+/** What the post sheet has after the original's そうだね: ファイル名引用 when the post has a picture ([onQuoteFile]), NG登録, レスをマーク／一覧 and the post detail extension ([detail]). */
 internal fun futaberPostSheetExtras(
     onNgRegister: () -> Unit,
     markEnabled: Boolean,
     onMark: () -> Unit,
-    detail: List<FutaberPostAction>
+    detail: List<FutaberPostAction>,
+    onQuoteFile: (() -> Unit)? = null
 ): List<FutaberPostAction> = futaberAsExtras(
-    listOf(
+    listOfNotNull(
+        onQuoteFile?.let { FutaberPostAction(FUTABER_QUOTE_FILE_ID, FUTABER_QUOTE_FILE_LABEL, onClick = it) },
         FutaberPostAction("ng-register", "NG登録", onClick = onNgRegister),
         FutaberPostAction("mark", "レスをマーク／一覧", enabled = markEnabled, onClick = onMark)
     ) + detail
@@ -128,10 +130,17 @@ internal fun futaberImageSheetExtras(
     url: String?,
     servicesAvailable: Boolean,
     onSearch: (String) -> Unit,
-    menu: List<FutaberPostAction>
+    menu: List<FutaberPostAction>,
+    onQuoteFile: (() -> Unit)? = null
 ): List<FutaberPostAction> = futaberAsExtras(
-    listOf(FutaberPostAction("image-search", "画像検索", enabled = url != null && servicesAvailable) { url?.let(onSearch) }) + menu
+    listOfNotNull(
+        onQuoteFile?.let { FutaberPostAction(FUTABER_QUOTE_FILE_ID, FUTABER_QUOTE_FILE_LABEL, onClick = it) },
+        FutaberPostAction("image-search", "画像検索", enabled = url != null && servicesAvailable) { url?.let(onSearch) }
+    ) + menu
 )
+
+internal const val FUTABER_QUOTE_FILE_ID = "quote-file"
+internal const val FUTABER_QUOTE_FILE_LABEL = "ファイル名引用"
 
 /** A search the picture sheet starts at once, without the choice of services (二次元画像詳細検索, GoogleLens検索). */
 internal data class FutaberDirectImageSearch(val imageUrl: String, val target: ToshiakiImageSearchTarget)

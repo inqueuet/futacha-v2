@@ -1519,33 +1519,41 @@ class AndroidCompatibilityStore(
         }
         val previousById = previousItems.associateBy(ClassicCatalogSnapshotItem::id)
         classified.forEach { (droppedItem, classification) ->
-                val dropped = previousById[droppedItem.id]
-                    ?: ClassicCatalogSnapshotItem.from(droppedItem)
-                insertWithOnConflict(
-                    "compat_catalog_dropped",
-                    null,
-                    ContentValues().apply {
-                        put("board_key", snapshot.boardKey)
-                        put("thread_id", dropped.id)
-                        put(
-                            "item_json",
-                            json.encodeToString(catalogItemSerializer, dropped)
-                        )
-                        put("dropped_at", snapshot.fetchedAtEpochMillis)
-                        put("last_seen_at", lastSeenAt)
-                        put("drop_class", classification.name)
-                        put("inserted_at", snapshot.fetchedAtEpochMillis)
-                    },
-                    SQLiteDatabase.CONFLICT_REPLACE
-                )
-            }
+            putDroppedCatalogItem(
+                snapshot.boardKey, previousById[droppedItem.id] ?: ClassicCatalogSnapshotItem.from(droppedItem),
+                droppedAt = snapshot.fetchedAtEpochMillis, lastSeenAt = lastSeenAt, classification = classification
+            )
+        }
+        pruneDroppedCatalogItems(snapshot.boardKey)
+    }
+
+    private fun ClassicSql.putDroppedCatalogItem(
+        boardKey: String, dropped: ClassicCatalogSnapshotItem, droppedAt: Long, lastSeenAt: Long, classification: ClassicCatalogDroppedClass,
+    ) {
+        insertWithOnConflict(
+            "compat_catalog_dropped",
+            null,
+            ContentValues().apply {
+                put("board_key", boardKey)
+                put("thread_id", dropped.id)
+                put("item_json", json.encodeToString(catalogItemSerializer, dropped))
+                put("dropped_at", droppedAt)
+                put("last_seen_at", lastSeenAt)
+                put("drop_class", classification.name)
+                put("inserted_at", droppedAt)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    private fun ClassicSql.pruneDroppedCatalogItems(boardKey: String) {
         execSQL(
             """DELETE FROM compat_catalog_dropped
                 WHERE board_key=? AND thread_id NOT IN (
                     SELECT thread_id FROM compat_catalog_dropped
                     WHERE board_key=? ORDER BY last_seen_at DESC LIMIT ?
                 )""".trimIndent(),
-            arrayOf<Any?>(snapshot.boardKey, snapshot.boardKey, MAX_COMPAT_CATALOG_DROPPED_ITEMS)
+            arrayOf<Any?>(boardKey, boardKey, MAX_COMPAT_CATALOG_DROPPED_ITEMS)
         )
     }
 
@@ -1634,6 +1642,26 @@ class AndroidCompatibilityStore(
             itemStates = storedItems.associate { it.id to it.toState() }
         )
     }
+
+    override suspend fun recordDroppedCatalogItems(
+        boardKey: String, listedThreadIds: Set<String>, dropped: List<ClassicDroppedCatalogItem>
+    ) = mutate(refresh = NO_COMPAT_OBSERVABLE_STATES) { db ->
+        if (db.readBoards().none { it.key == boardKey }) return@mutate
+        // Only the rows there are looked up: a catalog lists thousands of threads, the record has few.
+        db.recordedDroppedThreadIds(boardKey).filter { it in listedThreadIds }.forEach { threadId ->
+            db.delete("compat_catalog_dropped", "board_key=? AND thread_id=?", arrayOf(boardKey, threadId))
+        }
+        val left = dropped.filterNot { it.item.id in listedThreadIds }
+        left.forEach {
+            db.putDroppedCatalogItem(boardKey, ClassicCatalogSnapshotItem.from(it.item), it.droppedAtEpochMillis, it.lastSeenAtEpochMillis, it.classification)
+        }
+        if (left.isNotEmpty()) db.pruneDroppedCatalogItems(boardKey)
+    }
+
+    private fun ClassicSql.recordedDroppedThreadIds(boardKey: String): List<String> =
+        query("compat_catalog_dropped", arrayOf("thread_id"), "board_key=?", arrayOf(boardKey), null, null, null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
 
     override suspend fun loadDroppedCatalogItems(boardKey: String): List<ClassicDroppedCatalogItem> = read { db ->
         db.query(
@@ -2492,6 +2520,18 @@ class AndroidCompatibilityStore(
     override suspend fun replaceNgRule(previousRuleId: String, rule: ClassicNgRule): Boolean = mutate(
         refresh = setOf(ClassicObservableState.NG_RULES)
     ) { db -> writeNgRule(db, rule, previousRuleId) }
+
+    override suspend fun fillTrimmedHashes(ruleId: String, trimmedHashes: List<String>) = mutate(
+        refresh = setOf(ClassicObservableState.NG_RULES)
+    ) { db ->
+        val stored = db.readNgRules().firstOrNull { it.id == ruleId }
+        if (stored != null && stored.trimmedHashes.isEmpty() && trimmedHashes.isNotEmpty()) {
+            val filled = stored.copy(trimmedHashes = trimmedHashes)
+            if (isValidCompatNgRule(filled)) db.execSQL(
+                "UPDATE compat_ng_rule SET payload_json=? WHERE rule_id=?", arrayOf<Any?>(filled.classicPayloadJson(), ruleId)
+            )
+        }
+    }
 
     private fun writeNgRule(db: ClassicSql, rule: ClassicNgRule, previousRuleId: String? = null): Boolean {
         if (!isValidCompatNgRule(rule)) return false

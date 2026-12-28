@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -73,15 +74,22 @@ fun AimogeSettingsDialog(store: ClassicStore, onDismiss: () -> Unit) {
     // The shared store holds the 4 modes' boards (D-B1), so every mode approves with the same board list.
     val boards by store.boards.collectAsStateWithLifecycle(emptyList())
     val slug = aimogeApprovalSlugOf(boards.flatMap { listOf(it.canonicalUrl, it.originalUrl) })
-    AimogeSettingsContent(auth, slug, onDismiss)
+    val preferences by store.preferences.collectAsStateWithLifecycle(emptyMap())
+    AimogeSettingsContent(auth, slug, onDismiss, supportBanner = AimogeBannerSetting(aimogeSupportBannerOn(preferences)) { on ->
+        store.savePreference(AIMOGE_SUPPORT_BANNER_STORAGE_KEY, if (on) "ON" else "OFF")
+    })
 }
+
+/** 「支援バナーを表示する」: off until the person turns it on. [save] throws when it could not be kept. */
+internal class AimogeBannerSetting(val on: Boolean, @com.valoser.futacha.shared.util.OutlivesTheScreen val save: suspend (Boolean) -> Unit)
 
 @Composable
 internal fun AimogeSettingsContent(
     auth: AimogeAuth,
     slug: String?,
     onDismiss: () -> Unit,
-    opener: AimogeApprovalOpener = rememberAimogeApprovalOpener()
+    opener: AimogeApprovalOpener = rememberAimogeApprovalOpener(),
+    supportBanner: AimogeBannerSetting? = null
 ) {
     val status by auth.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -258,6 +266,7 @@ internal fun AimogeSettingsContent(
                     )
                     Text("説明を読み、同意します")
                 }
+                if (supportBanner != null) AimogeBannerSwitch(supportBanner, tell = { messages.tell(it) })
             }
         }
     )
@@ -284,6 +293,28 @@ internal fun AimogeSettingsContent(
         )
         }
     }
+}
+
+@Composable
+private fun AimogeBannerSwitch(setting: AimogeBannerSetting, tell: (String) -> Unit) {
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    val change: (Boolean) -> Unit = { on ->
+        lastingWork.launch {
+            com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { setting.save(on) }.onFailure { tell("設定を保存できませんでした") }
+        }
+    }
+    HorizontalDivider()
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = setting.on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = change).testTag("aimoge-settings-banner"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("支援バナー（広告）を表示する", Modifier.weight(1f))
+        androidx.compose.material3.Switch(checked = setting.on, onCheckedChange = null)
+    }
+    Text(
+        "あいもげの板とスレの上に、あいもげの支援バナーを1つ出します。はじめは無効です。有効にすると、画面を開くたびにあいもげの広告のサーバーから読み込みます。",
+        style = MaterialTheme.typography.bodySmall
+    )
 }
 
 internal const val AIMOGE_KEY_NOT_COPIED_MESSAGE = "削除キーをコピーできませんでした。「表示」で確かめてください"

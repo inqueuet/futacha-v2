@@ -48,7 +48,7 @@ class ReverseImageSearchPrivacyInstrumentedTest {
 
     @Test fun theScreenFilterDarkensTheResultPageAndTheImagesScopeLeavesIt() {
         rule.setContent {
-            PrivacyModeHost(store, state, compatibilityMode = false) {
+            PrivacyModeHost(store, state, compatibilityMode = false, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FUTACHA) {
                 ToshiakiReverseImageSearchScreen(
                     result = ToshiakiImageSearchResult.InlineHtml(
                         "画像検索", "<html><body style=\"margin:0;background:#ffffff\"></body></html>", "https://example.com/"

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.network.aimoge.AimogeNotices
+import com.valoser.futacha.shared.network.aimoge.AimogePages
 import com.valoser.futacha.shared.network.aimoge.AimogePromptRequest
 import com.valoser.futacha.shared.network.aimoge.AimogePrompts
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
@@ -41,13 +42,14 @@ const val AIMOGE_CONSENT_TEXT =
         "後から設定の「あいもげ」で取り消せます。"
 
 /**
- * Shows, in every mode, what an あいもげ write asks at the moment of the tap ([AimogePrompts]): the delete-key consent,
- * the approval (opens the 「あいもげ」 settings) and confirmations; and the short message after a poll answer.
+ * Shows, in every mode, what a write asks at the moment of the tap ([AimogePrompts]): あいもげ's delete-key consent,
+ * approval (opens the 「あいもげ」 settings) and confirmations, ふたボード's check of the person; and the short message after a
+ * poll answer.
  */
 @Composable
 fun AimogeWritePromptHost(store: ClassicStore) {
-    if (!AimogeAvailability.sitesEnabled) return
-    androidx.compose.runtime.LaunchedEffect(store) { AimogeBoardIcons.load(store) }
+    // ふたボード's check is asked here too, whether あいもげ is on or not.
+    if (AimogeAvailability.sitesEnabled) androidx.compose.runtime.LaunchedEffect(store) { AimogeBoardIcons.load(store) }
     DisposableEffect(Unit) {
         AimogePrompts.attachHost()
         onDispose { AimogePrompts.detachHost() }
@@ -58,9 +60,14 @@ fun AimogeWritePromptHost(store: ClassicStore) {
     val current by AimogePrompts.current.collectAsStateWithLifecycle()
     val notices by AimogeNotices.queue.collectAsStateWithLifecycle()
     var settingsOpen by remember { mutableStateOf(false) }
+    val page by AimogePages.open.collectAsStateWithLifecycle()
+    page?.let { AimogePageDialog(it) { AimogePages.close(it) } }
 
     current?.let { (request, answer) ->
         when (request) {
+                is AimogePromptRequest.FutaboardCheck -> androidx.compose.runtime.key(answer) {
+                    com.valoser.futacha.shared.ui.futaboard.FutaboardCheckDialog(request.page) { answer.complete(it) }
+                }
                 AimogePromptRequest.DeleteKeyConsent -> FutachaAppLockAwareWindow { AlertDialog(
                     onDismissRequest = { answer.complete(false) },
                     title = { Text(AIMOGE_CONSENT_TITLE) },

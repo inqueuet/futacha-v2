@@ -153,13 +153,6 @@ private val FTUTTER_FUTABA_THREAD_ADDRESS = Regex("""https://[^${REGEX_SPACE}/]+
 internal fun isFtutterThreadAddress(url: String): Boolean =
     FTUTTER_FUTABA_THREAD_ADDRESS.matches(url) || com.valoser.futacha.shared.site.aimogeThreadShapeOf(url) != null
 
-/** The sorts that list every thread of the board (a count limit aside). Momentum and そうだね are not known to. */
-private val FTUTTER_WHOLE_BOARD_MODES = setOf(
-    com.valoser.futacha.shared.model.CatalogMode.Catalog, com.valoser.futacha.shared.model.CatalogMode.New,
-    com.valoser.futacha.shared.model.CatalogMode.Old, com.valoser.futacha.shared.model.CatalogMode.Many,
-    com.valoser.futacha.shared.model.CatalogMode.Few
-)
-
 /**
  * The hidden records of this board that the loaded catalog does not list: the threads to ask the server about. None when the
  * catalog could not have listed every thread: read in part ([page]'s warning), a sort not known to list the whole board, or
@@ -173,9 +166,8 @@ internal fun ftutterHiddenGoneCandidates(
     requestedCount: Int,
     loaded: List<CatalogItem>
 ): List<String> {
-    val warning = page.parseWarning
-    if (warning.isTruncated || warning.skippedItemCount > 0 || mode !in FTUTTER_WHOLE_BOARD_MODES) return emptyList()
-    if (page.items.size >= com.valoser.futacha.shared.classic.classicCatalogFetchSettings(requestedCount).approximateThreadCount) return emptyList()
+    if (!com.valoser.futacha.shared.ui.board.catalog.catalogListsWholeBoard(
+            page, mode, com.valoser.futacha.shared.classic.classicCatalogFetchSettings(requestedCount).approximateThreadCount)) return emptyList()
     val prefix = ftutterCanonicalThreadUrl(ftutterBoardBaseUrl(boardUrl))
     val listed = (page.items + loaded).mapTo(HashSet()) { ftutterCanonicalThreadUrl(it.threadUrl) }
     return hidden.filter { it.startsWith(prefix) && it !in listed }

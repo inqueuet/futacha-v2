@@ -93,13 +93,17 @@ internal interface FtutterTabWriter {
 }
 
 /** What the screen knows of a thread when its tab is added, before the history has a row for it (audit round 5, N1). */
-internal data class FtutterTabSeed(val title: String, val thumbnailUrl: String, val replyCount: Int)
+internal data class FtutterTabSeed(
+    val title: String, val thumbnailUrl: String, val replyCount: Int,
+    /** Names of the tab that are a reply's words ([ftutterTitlesOfReplies]): [title] takes their place. */
+    val wrongTitles: Set<String> = emptySet()
+)
 
 internal fun ClassicTab.withFtutterSeed(seed: FtutterTabSeed?): ClassicTab {
     if (seed == null) return this
     val replies = if (replyCount > 0) replyCount else seed.replyCount.coerceAtLeast(0)
     return copy(
-        title = if (title == CLASSIC_UNTITLED_TAB_TITLE) seed.title.ifBlank { title } else title,
+        title = if (title == CLASSIC_UNTITLED_TAB_TITLE || title in seed.wrongTitles) seed.title.ifBlank { title } else title,
         thumbnailUrl = thumbnailUrl ?: seed.thumbnailUrl.ifBlank { null },
         replyCount = replies,
         checkedReplyCount = if (replyCount > 0) checkedReplyCount else replies
@@ -107,9 +111,9 @@ internal fun ClassicTab.withFtutterSeed(seed: FtutterTabSeed?): ClassicTab {
 }
 
 /** What a read page says of its thread, for [FtutterTabWriter.pageRead]; null for a page with no posts. [storedTitle] wins, as in the history row. */
-internal fun ftutterTabSeedFromPage(storedTitle: String, posts: List<Post>): FtutterTabSeed? =
+internal fun ftutterTabSeedFromPage(storedTitle: String, posts: List<Post>, wrongTitles: Set<String> = emptySet()): FtutterTabSeed? =
     posts.firstOrNull()?.let { first ->
-        FtutterTabSeed(ftutterThreadTitle(storedTitle, first), first.thumbnailUrl.orEmpty(), (posts.size - 1).coerceAtLeast(0))
+        FtutterTabSeed(ftutterThreadTitle(storedTitle.takeUnless { it in wrongTitles }, first), first.thumbnailUrl.orEmpty(), (posts.size - 1).coerceAtLeast(0), wrongTitles)
     }
 
 /** What bringing a closed tab back came to. */

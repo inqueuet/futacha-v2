@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -122,6 +123,8 @@ internal fun ThreadPostCard(
     bodyTextSize: ThreadBodyTextSize = ThreadBodyTextSize.Standard,
     postImageSize: ThreadPostImageSize = ThreadPostImageSize.Small,
     compactHeader: Boolean = false,
+    /** The post answers one of the person's own (for 「自分の書き込みに左の線を引く」). */
+    quotesSelfPost: Boolean = false,
     /** The card's press interactions; tests pass one to watch the pressed state. */
     pressInteractionSource: androidx.compose.foundation.interaction.MutableInteractionSource? = null
 ) {
@@ -149,13 +152,19 @@ internal fun ThreadPostCard(
     // inside the scrolling list, so a scroll that starts on a post no longer flashes it; the long click gives the
     // haptic and TalkBack's action for the post's menu (THREAD_POST_MENU_ACTION_LABEL). Presses on the body's links
     // stay the links' (ThreadMessageText watches their long press).
+    // 「レスを押した時に色を付ける」（既定ON）：OFFは押しても色を変えない。
+    val pressHighlight = features?.value("thread", com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_THREAD_PRESS_HIGHLIGHT_KEY) != "OFF"
+    val ownPostLine = (isSelfPost || quotesSelfPost) &&
+        features?.value("thread", com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_THREAD_OWN_POST_LINE_KEY) == "ON"
+    // The administrator's own writing is marked, and shown even while removed posts are not.
+    val administratorWriting = remember(post.messageHtml) { com.valoser.futacha.shared.model.isAdministratorWriting(post.messageHtml) }
     val pressColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
     val pressInteractions = pressInteractionSource
         ?: remember(post.id) { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val cardModifier = if (onLongPress != null || onPostTap != null) {
         modifier.combinedClickable(
             interactionSource = pressInteractions,
-            indication = androidx.compose.material3.ripple(color = pressColor),
+            indication = if (pressHighlight) androidx.compose.material3.ripple(color = pressColor) else null,
             onLongClickLabel = if (onLongPress != null) THREAD_POST_MENU_ACTION_LABEL else null,
             onLongClick = if (onLongPress != null) { { latestLongPress.value?.invoke() } } else null,
             onClick = { latestPostTap.value?.invoke() }
@@ -169,6 +178,13 @@ internal fun ThreadPostCard(
         modifier = cardModifier
             .fillMaxWidth()
             .background(backgroundColor)
+            .then(if (!ownPostLine) Modifier else {
+                val lineColor = if (isSelfPost) com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_OWN_POST_LINE_COLOR
+                    else com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_REPLY_TO_OWN_LINE_COLOR
+                Modifier.testTag("futacha-own-post-line").drawBehind {
+                    drawRect(lineColor, size = androidx.compose.ui.geometry.Size(2.dp.toPx(), size.height))
+                }
+            })
             .then(if (LocalJumpHighlightedPostId.current == post.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary) else Modifier)
             .padding(
                 horizontal = if (compactHeader) 8.dp else 12.dp,
@@ -199,7 +215,8 @@ internal fun ThreadPostCard(
         onAiHideAgain?.let { hideAgain ->
             AiHiddenPostRestoreAction(onClick = hideAgain)
         }
-        val shouldCollapseDeletedBody = (post.isDeleted || post.isIsolated) && !showDeletedBody
+        val shouldCollapseDeletedBody = (post.isDeleted || post.isIsolated) && !showDeletedBody && !(administratorWriting && !post.isIsolated)
+        if (administratorWriting) com.valoser.futacha.shared.ui.AdministratorWritingLabel()
         val thumbnailForDisplay = if (shouldCollapseDeletedBody) null else resolvePostDisplayMediaUrl(post)
         thumbnailForDisplay?.let { displayUrl ->
             val imageLoader = LocalFutachaImageLoader.current

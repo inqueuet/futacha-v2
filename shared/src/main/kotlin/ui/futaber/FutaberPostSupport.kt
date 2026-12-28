@@ -130,6 +130,14 @@ internal fun futaberQuoteBody(post: Post): String =
 /** `>No.123`: quotes the post by its number only. */
 internal fun futaberQuoteByNumber(post: Post): String = ">No.${post.id}"
 
+/** `>1792153182260.jpg`: quotes the post by its picture's file name; null when it has none. */
+internal fun futaberQuoteByFileName(post: Post): String? = futaberImageFileName(post)?.let { ">$it" }
+
+/** What the long-press sheet shows of [post], so the person sees which post it is for; empty when it has no text. */
+internal fun futaberSheetPreview(post: Post): String =
+    messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))
+        .map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+
 /** Only the post's last line, quoted. */
 internal fun futaberQuoteLastLine(post: Post): String =
     messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.LEAVES_THE_SCREEN))

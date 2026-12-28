@@ -99,6 +99,8 @@ internal suspend fun loadCompatThreadWithFallback(
     archiveLoader: (suspend (String) -> ThreadPage)? = null,
     /** The site's own archived copy (あいもげ `snapshot.json`), tried first when the live thread is gone; null = none. */
     siteArchiveLoader: (suspend () -> ThreadPage?)? = null,
+    /** Given the page in hand when the archives are to be asked for more of it, so the screen shows it meanwhile. */
+    onFirstPage: suspend (ThreadPage) -> Unit = {},
     loader: suspend (String) -> ThreadPage
 ): Result<ToshiakiThreadFetchResult> {
     suspend fun attempt(url: String): Result<ThreadPage> = try {
@@ -139,6 +141,7 @@ internal suspend fun loadCompatThreadWithFallback(
                 (expectedPostCount != null && cachedPage.posts.size < expectedPostCount)
             )
         if (needsArchiveSupplement) {
+            onFirstPage(cachedPage)
             val archivePages = loadArchivePages(sourceUrl, archiveLoader, cachedPage, expectedReplyCount)
             val merged = withContext(AppDispatchers.parsing) {
                 mergeCompatThreadPages(cachedPage, archivePages)
@@ -175,6 +178,7 @@ internal suspend fun loadCompatThreadWithFallback(
                 (expectedPostCount != null && primaryPage.posts.size < expectedPostCount)
             )
         if (needsArchiveSupplement) {
+            onFirstPage(primaryPage)
             val archivePages = loadArchivePages(sourceUrl, archiveLoader, primaryPage, expectedReplyCount)
             val merged = withContext(AppDispatchers.parsing) {
                 mergeCompatThreadPages(primaryPage, archivePages)

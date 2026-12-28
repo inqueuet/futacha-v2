@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.TakenRanges
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -44,7 +45,7 @@ fun aimogeLineDecorations(
     // Each open tag with its name: a closing tag closes the latest open tag of its own name, so a stray </font> (or
     // </b>) does not close another kind of marker early (audit 2026-11-17 L4).
     val stack = ArrayList<Pair<String, Char?>>()
-    val marked = decorationTagRegex.replace(html) { match ->
+    val marked = decorationTagRegex.replaceEach(html) { match ->
         val closing = match.groupValues[1] == "/"
         val name = match.groupValues[2].lowercase()
         val attributes = match.groupValues[3]

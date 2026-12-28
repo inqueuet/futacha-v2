@@ -67,7 +67,7 @@ class ViewerVideoPrivacyInstrumentedTest {
         val post = ClassicPostSnapshot(0, "59", timestamp = "", messageHtml = "privacy", imageUrl = Uri.fromFile(video).toString())
         rule.setContent {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader) {
-                PrivacyModeHost(store, appState, compatibilityMode = false) {
+                PrivacyModeHost(store, appState, compatibilityMode = false, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FUTACHA) {
                     if (futaber) FutaberTheme(FutaberThemeMode.Light) {
                         FutaberViewerScreen(listOf(post), 0, "may/b", "59", store, emptyMap(), null, null,
                             onShowPost = {}, onOpenGallery = {}, onOpenSettings = { settingsOpened++ },

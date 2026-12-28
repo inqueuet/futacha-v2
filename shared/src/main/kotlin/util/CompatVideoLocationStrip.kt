@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.util
 
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_ANY
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.text.REGEX_WORD
@@ -230,7 +231,7 @@ private val XMP_LOCATION_ELEMENT = Regex("""<($XMP_LOCATION_NAME)$XMP_NAME_END$X
 internal fun blankXmpLocation(packet: String): String {
     var text = packet
     for (pattern in listOf(XMP_LOCATION_EMPTY_ELEMENT, XMP_LOCATION_ELEMENT, XMP_LOCATION_ATTRIBUTE)) {
-        text = pattern.replace(text) { match -> " ".repeat(match.value.length) }
+        text = pattern.replaceEach(text) { match -> " ".repeat(match.value.length) }
     }
     return text
 }

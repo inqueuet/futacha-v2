@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -57,7 +58,8 @@ internal fun normalizeCompatPostMedia(post: ClassicPostSnapshot): ClassicPostSna
     // attachment fields while retaining the original absolute anchor in the
     // body. Recover every supported image/video URL before rendering the row;
     // otherwise only the older JPG-shaped records appear in the viewer.
-    val plainMessage = postBodyHtmlFor(normalizedPost.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainText()
+    // The kept text: the links below are looked for in the same one.
+    val plainMessage = postBodyHtmlFor(normalizedPost.messageHtml, PostTextUse.ON_SCREEN).toCompatPlainTextCached()
     val bodyMediaUrl = classicInlineLinks(normalizedPost.messageHtml)
         .asSequence()
         .filter { link ->
@@ -175,7 +177,7 @@ internal fun classicApuSmallSourceUrlsFromMessage(messageHtml: String): List<Str
     val unquotedMessage = plainMessage.lineSequence()
         .filterNot { it.trimStart().startsWith(">") }
         .joinToString("\n")
-    return classicApuSmallBareFileRegex.findAll(unquotedMessage)
+    return classicApuSmallBareFileRegex.eachMatch(unquotedMessage)
         .mapNotNull { it.groupValues.getOrNull(1) }
         .distinct()
         .map(::classicApuSmallSourceUrl)

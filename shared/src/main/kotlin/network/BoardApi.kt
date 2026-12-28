@@ -30,6 +30,7 @@ private val CURRENT_FUTABA_VIDEO_EXTENSIONS = FUTABA_VIDEO_EXTENSIONS
  */
 fun defaultBoardPostingCapabilities(board: String): BoardPostingCapabilities = when (boardSiteOf(board)) {
     BoardSite.AIMOGE -> AIMOGE_KNOWN_POSTING_CAPABILITIES
+    BoardSite.FUTABOARD -> com.valoser.futacha.shared.network.futaboard.futaboardPostingCapabilities(BoardUrlResolver.resolveBoardSlug(board))
     BoardSite.FUTABA -> defaultFutabaPostingCapabilities(board)
 }
 

@@ -81,7 +81,7 @@ internal fun rememberCompatPostDeleteKey(
     stateStore: AppStateStore?,
     boardUrl: String
 ): String {
-    val shared = if (boardSiteOf(boardUrl) == BoardSite.FUTABA) {
+    val shared = if (boardSiteOf(boardUrl) != BoardSite.AIMOGE) {
         stateStore?.observedLastUsedDeleteKey?.collectAsStateWithLifecycle(initialValue = "")?.value
     } else null
     return shared?.takeIf { it.isNotBlank() } ?: preferences.toshiakiStoredPostDeleteKey()
@@ -93,7 +93,7 @@ internal suspend fun ClassicStore.saveCompatPostDeleteKey(
     boardUrl: String,
     value: String
 ) {
-    if (boardSiteOf(boardUrl) != BoardSite.FUTABA) return
+    if (boardSiteOf(boardUrl) == BoardSite.AIMOGE) return
     // A key longer than the reference app's eight is not remembered (never cut): the remembered key stays.
     val key = toshiakiStorableDeleteKey(value) ?: return
     // Only the remembering failed: the post or the deletion goes on with the key typed. Neither copy's failure is thrown
@@ -136,7 +136,9 @@ internal fun toshiakiPrivacyOverlayAlpha(enabled: Boolean, transparency: Float):
 @androidx.compose.runtime.Composable
 internal fun Modifier.toshiakiPrivacyImageEffect(contentAlpha: Float): Modifier {
     val alpha = com.valoser.futacha.shared.ui.privacy.privacyImageContentAlpha(contentAlpha).coerceIn(0f, 1f)
-    val radius = toshiakiPrivacyBlurRadiusDp(alpha, ToshiakiPrivacyBlurState.mode)
+    // 「入れる」 is for the time the privacy mode is on (the setting's own words), not for every picture.
+    val privacyOff = com.valoser.futacha.shared.ui.privacy.LocalPrivacyMode.current?.enabled == false
+    val radius = if (privacyOff) 0f else toshiakiPrivacyBlurRadiusDp(alpha, ToshiakiPrivacyBlurState.mode)
     if (alpha >= 0.999f && radius == 0f) return this
     val blurred = if (radius > 0f) blur(radius.dp) else this
     return if (alpha >= 0.999f) blurred else blurred.graphicsLayer { this.alpha = alpha }

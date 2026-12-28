@@ -11,6 +11,8 @@ app-android	CLAUDE.md
 app-android	docs/claude-md-rule-checks.md
 app-android	docs/feature-guarantees.md
 app-android	quality/audit-id-comments.txt
+app-android	quality/compat-sql-log/a.tsv
+app-android	quality/compat-sql-log/timing-dependent.tsv
 app-android	quality/device-tests-skipped.tsv
 app-android	quality/functions-only-tests-call.tsv
 app-android	quality/identifiers

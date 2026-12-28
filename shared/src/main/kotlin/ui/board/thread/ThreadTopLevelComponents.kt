@@ -54,6 +54,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.valoser.futacha.shared.ui.board.intValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardOptions
@@ -91,6 +93,10 @@ internal fun ThreadTopBar(
     val chromeColors = LocalFutachaChromeColors.current
     val titleAppearance = LocalPrivacyMode.current?.options?.title ?: PrivateTitle.NORMAL
     val visibleThreadTitle = if (titleAppearance == PrivateTitle.HIDDEN) "スレッド" else threadTitle
+    // 「スレッドのタイトルの文字サイズ」（標準は画面の決まりのまま）。
+    val titleFontSp = com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures.current?.intValue("thread", "threadTitleFontSize", 12..20)
+    fun titleStyle(standard: androidx.compose.ui.text.TextStyle): androidx.compose.ui.text.TextStyle =
+        privateTitleStyle(if (titleFontSp == null) standard else standard.copy(fontSize = titleFontSp.sp), titleAppearance)
     val searchQuery = searchQueryState.value
     val focusRequester = remember { FocusRequester() }
     val searchInputState = rememberSyncedTextInput(
@@ -225,7 +231,7 @@ internal fun ThreadTopBar(
                     ) {
                         Text(
                             text = visibleThreadTitle,
-                            style = privateTitleStyle(MaterialTheme.typography.titleMedium, titleAppearance),
+                            style = titleStyle(MaterialTheme.typography.titleMedium),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(0.6f).alpha(privateTitleAlpha(titleAppearance)).testTag("futacha-thread-title")
@@ -243,7 +249,7 @@ internal fun ThreadTopBar(
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = visibleThreadTitle,
-                            style = privateTitleStyle(MaterialTheme.typography.titleLarge, titleAppearance),
+                            style = titleStyle(MaterialTheme.typography.titleLarge),
                             modifier = Modifier.alpha(privateTitleAlpha(titleAppearance)).testTag("futacha-thread-title"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

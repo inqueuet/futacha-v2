@@ -50,7 +50,9 @@ internal class ReportOutcome(val text: String, val succeeded: Boolean)
 internal suspend fun sendReportAndOptionalNgOutcome(
     alsoNg: Boolean,
     send: suspend () -> Unit,
-    registerNg: suspend () -> Unit
+    registerNg: suspend () -> Unit,
+    /** What the NG hides, in the words of the outcome. */
+    ngOf: String = "このレス"
 ): ReportOutcome {
     suspend fun result(block: suspend () -> Unit): Throwable? = try { block(); null }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -68,15 +70,16 @@ internal suspend fun sendReportAndOptionalNgOutcome(
             // Keep the specific reason (404/410, timeout, offline) like the report-only path does.
             val base = "${sendLabel}を送信できませんでした"
             val reason = sendError.toCompatUserMessage(base)
-            append(if (reason == base) "$base。" else "$base（$reason）。")
+            append(if (reason.startsWith(base)) "$reason。" else "$base（$reason）。")
         }
-        if (alsoNg) append(if (registered) "\nこのレスをNGに登録しました。" else "\nNGの登録に失敗しました。")
+        if (alsoNg) append(if (registered) "\n${ngOf}をNGに登録しました。" else "\nNGの登録に失敗しました。")
     })
 }
 
 /** The DEL confirmation's body. */
-internal fun futachaReportConfirmationBody(postNo: String): String =
-    "No.$postNo をふたば☆ちゃんねるの掲示板管理者へ削除依頼します。"
+internal fun futachaReportConfirmationBody(postNo: String, alsoNgThread: Boolean = false): String =
+    "No.$postNo をふたば☆ちゃんねるの掲示板管理者へ削除依頼します。" +
+        if (alsoNgThread) "\n同時にNGスレッドに登録し、この板のカタログで隠します。" else ""
 
 internal enum class DelAndNgGate { PROCEED, BUSY, ARCHIVE_READ_ONLY }
 

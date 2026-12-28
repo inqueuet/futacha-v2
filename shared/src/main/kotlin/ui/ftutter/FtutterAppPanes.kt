@@ -193,6 +193,7 @@ internal fun FtutterCatalogPane(
     LaunchedEffect(board.id) { lastCatalogBoardId = board.id }
     val pictureNg = rememberFtutterCatalogPictureNg(board, boards, FtutterExtension.IMAGE_MENU in extensions, compatNgRules, mediaServices, repository)
     FtutterCatalogScreen(
+        leftThreads = remember(board, mediaServices, repository) { com.valoser.futacha.shared.ui.board.catalog.leftThreadsBoardOf(board, mediaServices?.store, repository) },
         board = board,
         boards = boards,
         repository = if (board.isMockBoard()) mockRepository else repository,

@@ -10,6 +10,7 @@ import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -23,11 +24,17 @@ import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.classic.ClassicStore
 import com.valoser.futacha.shared.state.AppStateStore
 import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_COMMON_PRIVACY_STORAGE_KEY
+import com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_PRIVACY_BLUR_KEY
+import com.valoser.futacha.shared.ui.toshiaki.ToshiakiPrivacyBlur
+import com.valoser.futacha.shared.ui.toshiaki.toshiakiPrivacyBlurRadiusDp
 import com.valoser.futacha.shared.ui.toshiaki.toshiakiPrivacyEnabled
 import com.valoser.futacha.shared.classic.classicPreferenceValue
 import com.valoser.futacha.shared.ui.toshiaki.parseCompatPercent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.map
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 
 internal const val PRIVACY_FILTER_KEY = "compat.privacy.screenFilter"
 internal const val PRIVACY_STRENGTH_KEY = "compat.privacy.screenStrength"
@@ -69,7 +76,9 @@ internal class PrivacyModeState(
     val save: (String, String) -> Unit,
     val error: String?,
     val settingsWindows: MutableIntState,
-    val inheritedImageStrength: Int = if (compatibilityMode) 80 else 50
+    val inheritedImageStrength: Int = if (compatibilityMode) 80 else 50,
+    /** 「プライバシーのぼかし」 of a mode whose settings show it, as chosen; null (never chosen, or not shown there) adds none. */
+    val mediaBlur: ToshiakiPrivacyBlur? = null
 )
 
 internal val LocalPrivacyMode = compositionLocalOf<PrivacyModeState?> { null }
@@ -80,6 +89,10 @@ internal fun PrivacyModeHost(
     store: ClassicStore,
     stateStore: AppStateStore?,
     compatibilityMode: Boolean,
+    /** Whose NG the windows shared by the modes apply (「板をまとめて見る」). Every root says its own. */
+    ngPolicy: com.valoser.futacha.shared.ui.board.mix.MixModePolicy,
+    /** The mode's settings show 「プライバシーのぼかし」 for [privacyMediaFilter]. としあき(仮) reads it for its own pictures. */
+    mediaBlurOffered: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val preferences = store.preferences.collectAsStateWithLifecycle(emptyMap())
@@ -97,6 +110,12 @@ internal fun PrivacyModeHost(
     val inheritedImageStrength by remember(preferences, compatibilityMode) {
         derivedStateOf(structuralEqualityPolicy()) {
             if (compatibilityMode) ((1f - parseCompatPercent(preferences.value.classicPreferenceValue("thread", "commonPrivacyAlpha"))) * 100f).roundToInt() else 50
+        }
+    }
+    val mediaBlur by remember(preferences, mediaBlurOffered) {
+        derivedStateOf {
+            if (!mediaBlurOffered) null
+            else preferences.value.classicPreferenceValue("thread", TOSHIAKI_PRIVACY_BLUR_KEY, "プライバシーのぼかし")?.let(ToshiakiPrivacyBlur::of)
         }
     }
     val enabled = if (compatibilityMode) compatEnabled else modernEnabled
@@ -120,14 +139,25 @@ internal fun PrivacyModeHost(
     }
     val save: (String, String) -> Unit = remember(store, lastingWork) { { key, value -> persist { store.savePreference(key, value) } } }
     // A new state only when something it holds changes, so a preference unrelated to privacy recomposes no reader (L66).
-    val state = remember(enabled, options, compatibilityMode, error, inheritedImageStrength, setEnabled, save, settingsWindows) {
+    val state = remember(enabled, options, compatibilityMode, error, inheritedImageStrength, mediaBlur, setEnabled, save, settingsWindows) {
         PrivacyModeState(enabled, options, compatibilityMode,
             setEnabled = setEnabled,
             save = save, error = error,
             settingsWindows = settingsWindows,
-            inheritedImageStrength = inheritedImageStrength)
+            inheritedImageStrength = inheritedImageStrength, mediaBlur = mediaBlur)
     }
-    CompositionLocalProvider(LocalPrivacyMode provides state) {
+    val aimogeBoards = remember(store) {
+        flow { emitAll(store.boards.map { all -> com.valoser.futacha.shared.ui.aimoge.aimogeRegisteredBoards(all.map { it.canonicalUrl to it.name }) }) }
+    }
+    val aimogeMixNg = remember(store, stateStore, ngPolicy) { com.valoser.futacha.shared.ui.aimoge.AimogeMixNg(store, stateStore, ngPolicy) }
+    CompositionLocalProvider(
+        LocalPrivacyMode provides state,
+        com.valoser.futacha.shared.ui.aimoge.LocalAimogeMixNg provides aimogeMixNg,
+        // The store is not asked before the window over several あいもげ boards is open.
+        com.valoser.futacha.shared.ui.aimoge.LocalAimogeRegisteredBoards provides aimogeBoards,
+        // あいもげの支援バナー: one setting for every mode, off until the person turns it on.
+        com.valoser.futacha.shared.ui.aimoge.LocalAimogeSupportBannerOn provides com.valoser.futacha.shared.ui.aimoge.rememberAimogeSupportBannerOn(preferences),
+    ) {
         val draw = enabled && options.scope == PrivacyScope.SCREEN && settingsWindows.intValue == 0
         Box(Modifier.fillMaxSize().then(if (draw) Modifier.privacyFilter(options) else Modifier)) {
             content()
@@ -176,10 +206,11 @@ internal fun Modifier.privacyMediaFilter(): Modifier {
     val state = LocalPrivacyMode.current ?: return this
     if (!state.enabled || state.options.scope != PrivacyScope.IMAGES) return this
     val strength = state.options.imageStrength ?: 50
+    val blurDp = state.mediaBlur?.let { toshiakiPrivacyBlurRadiusDp(1f - strength / 100f, it) } ?: 0f
     return drawWithCache { onDrawWithContent {
         drawContent()
         drawRect(Color.Black.copy(alpha = strength / 100f))
-    } }
+    } }.then(if (blurDp > 0f) Modifier.blur(blurDp.dp) else Modifier)
 }
 
 internal fun Modifier.privacyFilter(options: PrivacyOptions): Modifier =

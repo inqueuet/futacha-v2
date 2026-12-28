@@ -264,6 +264,11 @@ private fun ThreadScreenContent(
     val updateLastUsedDeleteKey = persistentBindings.updateLastUsedDeleteKey
     val textSpeaker = runtimeHandles.textSpeaker
     val speechPreferences = androidx.compose.runtime.rememberUpdatedState(LocalFutachaSharedFeatures.current?.preferences.orEmpty())
+    val quoteVoiceSpeaker = remember(textSpeaker) {
+        QuoteVoiceSpeaker(textSpeaker, { com.valoser.futacha.shared.audio.speechSettingsFromPreferences(speechPreferences.value) }) { base ->
+            if (futachaQuoteLowVoice(speechPreferences.value)) quoteVoiceSettings(base) else base
+        }
+    }
     var readAloudJob by readAloudStateRefs.job
     var readAloudStatus by readAloudStateRefs.status
     var sheetOverlayState by readAloudStateRefs.sheetOverlayState
@@ -473,12 +478,8 @@ private fun ThreadScreenContent(
                 lazyListState.animateScrollToItem(displayedPostsLayout.itemsBeforePosts.coerceAtLeast(0) + postIndex)
             }
         },
-        speakText = { text ->
-            val prefs = speechPreferences.value
-            val base = com.valoser.futacha.shared.audio.speechSettingsFromPreferences(prefs)
-            speakWithQuoteVoice(textSpeaker, text, base, if (futachaQuoteLowVoice(prefs)) quoteVoiceSettings(base) else null)
-        },
-        hintNextText = { textSpeaker.hintNext(readAloudHintText(it)) },
+        speakText = quoteVoiceSpeaker::speak,
+        hintNextTexts = quoteVoiceSpeaker::hintNext,
         cancelActiveReadAloud = cancelActiveReadAloud,
         interruptActiveReadAloud = { interruptThreadReadAloud(readAloudStateBindings, textSpeaker::interrupt) }
     )

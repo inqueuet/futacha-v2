@@ -14,7 +14,8 @@ import com.valoser.futacha.shared.network.createFutabaHttpClients
 import com.valoser.futacha.shared.parser.createHtmlParser
 import com.valoser.futacha.shared.repo.BoardRepository
 import com.valoser.futacha.shared.repo.DefaultBoardRepository
-import com.valoser.futacha.shared.repo.withAimogeRouting
+import com.valoser.futacha.shared.repo.futaboard.FutaboardRepository
+import com.valoser.futacha.shared.repo.withSiteRouting
 import com.valoser.futacha.shared.repository.CookieRepository
 import com.valoser.futacha.shared.repository.SavedThreadRepository
 import com.valoser.futacha.shared.service.CatalogWatchAlertRefresher
@@ -177,8 +178,9 @@ class NetworkServices @Inject constructor(
                     )
                     // The screens hold the Futaba port itself (its posting browser is bound by FutabaHttpClients).
                     val screens = futaba.http.also { it.bindOriginalMediaSource(images.originalMediaSession) }
-                    val repository = withAimogeRouting(DefaultBoardRepository(
-                        api = futaba.boardApi(),
+                    val boardApi = futaba.boardApi()
+                    val repository = withSiteRouting(DefaultBoardRepository(
+                        api = boardApi,
                         parser = createHtmlParser(),
                         cookieRepository = cookieRepositoryProvider.get(),
                         diagnosticFileSystem = fileSystem,
@@ -207,7 +209,7 @@ class NetworkServices @Inject constructor(
                                 modernSettings
                             }
                         }
-                    ))
+                    ), FutaboardRepository(boardApi, cookieRepositoryProvider.get()))
                     val history = HistoryRefresher(
                         stateStore = appStateStore,
                         repository = repository,

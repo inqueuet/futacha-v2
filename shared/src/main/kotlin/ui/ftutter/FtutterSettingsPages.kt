@@ -283,6 +283,10 @@ internal fun FtutterTabDrawerSettingsPage(preferences: Map<String, String>, save
         item {
             FtutterChoiceSetting("ドロワーを出す場所", FtutterKeys.DRAWER_SIDE, listOf(0 to "左", 1 to "右", 2 to "両方", 3 to "無効"), 0, preferences, save)
         }
+        item {
+            FtutterChoiceSetting("ドロワーの幅", FtutterKeys.DRAWER_WIDTH, FTUTTER_DRAWER_WIDTHS, FTUTTER_DRAWER_WIDTH_STANDARD, preferences, save,
+                note = "画面の横幅に対する割合")
+        }
         item { FtutterCheckSetting("端を引っ張ってドロワーを開く", FtutterKeys.DRAWER_OPEN_BY_DRAG, true, preferences, save) }
         item {
             FtutterChoiceSetting("タブをスワイプで閉じる方向", FtutterKeys.TAB_DISMISS_DIRECTION,

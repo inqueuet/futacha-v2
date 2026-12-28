@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -242,7 +243,7 @@ private val ftutterHeaderIdentityPattern = Regex("(?:ID|IP):[^${REGEX_SPACE}<]+"
 /** Render the chosen identity separately, preserving other date/header text. */
 internal fun ftutterTimestampWithoutIdentity(post: Post): String {
     val identity = ftutterPosterIdentity(post) ?: return post.timestamp.trim()
-    return ftutterHeaderIdentityPattern.replace(post.timestamp) {
+    return ftutterHeaderIdentityPattern.replaceEach(post.timestamp) {
         if (parseCompatPosterIdentity(it.value) == identity) "" else it.value
     }.trim()
 }

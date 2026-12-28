@@ -64,10 +64,13 @@ class AimogeEventCalendarTest {
     @Test
     fun theToshiakiSettingsDropTheCalendarRowWithoutAnAimogeBoard() {
         val groups = com.valoser.futacha.shared.ui.toshiaki.toshiakiRootSettingsGroups("1.0")
-        val key = com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_AIMOGE_CALENDAR_KEY
-        assertTrue(groups.any { g -> g.second.any { it.preferenceKey == key } })
-        val dropped = com.valoser.futacha.shared.ui.toshiaki.toshiakiWithoutAimogeCalendar(groups)
-        assertTrue(dropped.none { g -> g.second.any { it.preferenceKey == key } })
-        assertEquals(groups.sumOf { it.second.size } - 1, dropped.sumOf { it.second.size })
+        val keys = setOf(
+            com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_AIMOGE_CALENDAR_KEY,
+            com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_AIMOGE_ANNOUNCEMENTS_KEY
+        )
+        assertEquals(keys, groups.flatMap { g -> g.second.map { it.preferenceKey } }.filter { it in keys }.toSet())
+        val dropped = com.valoser.futacha.shared.ui.toshiaki.toshiakiWithoutAimogeBoardRows(groups)
+        assertTrue(dropped.none { g -> g.second.any { it.preferenceKey in keys } })
+        assertEquals(groups.sumOf { it.second.size } - 2, dropped.sumOf { it.second.size })
     }
 }

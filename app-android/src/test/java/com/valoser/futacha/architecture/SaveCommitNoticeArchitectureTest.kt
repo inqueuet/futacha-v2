@@ -100,7 +100,7 @@ class SaveCommitNoticeArchitectureTest {
     }
 
     private val keptByNotice = Regex("""\b(?:whenWritten|whenZipWritten|onCommitted)\s*=\s*\{\s*(?:\w+\s*->\s*)?(\w+)\s*=[^=]""")
-    private val cancelCatch = Regex("""catch\s*\(\s*\w+\s*:\s*(?:kotlinx\.coroutines\.)?CancellationException\s*\)\s*\{""")
+    private val cancelCatch = Regex("""catch\s*\(\s*(?:@\w+(?:\([^)]*\))?\s*)*\w+\s*:\s*(?:kotlinx\.coroutines\.)?CancellationException\s*\)\s*\{""")
 
     /** The values notices keep in [code] that no cancel answered with words reads. */
     private fun unread(code: String): List<String> {

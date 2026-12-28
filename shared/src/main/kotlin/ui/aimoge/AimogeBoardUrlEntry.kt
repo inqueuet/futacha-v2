@@ -16,7 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.classic.ClassicStore
+import com.valoser.futacha.shared.site.BoardSite
+import com.valoser.futacha.shared.site.FUTABOARD_BOARDS
 import com.valoser.futacha.shared.site.aimogeBoardShapeOf
+import com.valoser.futacha.shared.site.canonicalizeBoardUrl
+import com.valoser.futacha.shared.site.canonicalizeThreadUrl
+import com.valoser.futacha.shared.site.futaboardBoardNameOf
+import com.valoser.futacha.shared.site.isFutaboardUrl
 import com.valoser.futacha.shared.repo.aimoge.loadAimogeBoardsShared
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardRepository
@@ -35,15 +41,17 @@ private val aimogeAggregateRegex = Regex("^https?://(www\\.)?nijiurachan\\.net(/
 internal const val AIMOGE_R18_CONFIRM_TEXT =
     "R18のスレを立てられる板です。成人向けの内容が表示されることがあります。追加しますか？"
 
-/** What an entered board URL is, seen from あいもげ. */
+private val futaboardTopRegex = Regex("^https?://board\\.futakuro\\.com/?(index\\.html?)?([?#].*)?$", RegexOption.IGNORE_CASE)
+
+/** What an entered board URL is, seen from the sites that name their own boards: あいもげ and ふたボード. */
 sealed interface AimogeBoardUrlInput {
-    /** Not an あいもげ address: the mode's Futaba checks decide. */
+    /** Not an address of these sites: the mode's Futaba checks decide. */
     data object NotAimoge : AimogeBoardUrlInput
-    /** Top / overall / mix URL: choose individual boards before registering any. */
-    data object SelectBoards : AimogeBoardUrlInput
+    /** Top / overall / mix URL of [site]: choose individual boards before registering any. */
+    data class SelectBoards(val site: BoardSite) : AimogeBoardUrlInput
     /** An あいもげ address that cannot be added while あいもげ is off. */
     data class Refused(val message: String) : AimogeBoardUrlInput
-    /** An あいもげ board, in its canonical form `https://nijiurachan.net/b/{slug}/`. */
+    /** A board in its canonical form: `https://nijiurachan.net/b/{slug}/`, `https://board.futakuro.com/{slug}/`. */
     data class Board(val url: String, val slug: String) : AimogeBoardUrlInput
 }
 
@@ -62,10 +70,19 @@ fun aimogeBoardUrlOfInput(raw: String): String? {
     return aimogeBoardShapeOf(text)
 }
 
-/** The entered [raw] URL as an あいもげ board, the refusal while あいもげ is off, or [AimogeBoardUrlInput.NotAimoge]. */
+/** The ふたボード board of a typed board, thread or page address, or null. */
+private fun futaboardBoardUrlOfInput(raw: String): String? {
+    val url = raw.trim().takeIf(::isFutaboardUrl) ?: return null
+    val board = canonicalizeThreadUrl(url)?.canonicalBoardUrl ?: canonicalizeBoardUrl(url) ?: return null
+    return board.takeIf { futaboardBoardNameOf(it) != null }
+}
+
+/** The entered [raw] URL as a board of ふたボード or あいもげ, the refusal while あいもげ is off, or [AimogeBoardUrlInput.NotAimoge]. */
 fun classifyAimogeBoardUrlInput(raw: String): AimogeBoardUrlInput {
+    if (futaboardTopRegex.matches(raw.trim())) return AimogeBoardUrlInput.SelectBoards(BoardSite.FUTABOARD)
+    futaboardBoardUrlOfInput(raw)?.let { return AimogeBoardUrlInput.Board(it, it.removeSuffix("/").substringAfterLast('/')) }
     val url = aimogeBoardUrlOfInput(raw) ?: return if (aimogeAggregateRegex.matches(raw.trim())) {
-        if (AimogeAvailability.sitesEnabled) AimogeBoardUrlInput.SelectBoards
+        if (AimogeAvailability.sitesEnabled) AimogeBoardUrlInput.SelectBoards(BoardSite.AIMOGE)
         else AimogeBoardUrlInput.Refused(AIMOGE_BOARD_URL_DISABLED_MESSAGE)
     } else AimogeBoardUrlInput.NotAimoge
     if (!AimogeAvailability.sitesEnabled) return AimogeBoardUrlInput.Refused(AIMOGE_BOARD_URL_DISABLED_MESSAGE)
@@ -99,12 +116,14 @@ fun findAimogeBoard(list: List<AimogeBoardInfo>, url: String): AimogeBoardLookup
 /**
  * The name and age rating of the board [url] (canonical) from `/boards`; the slug and [AimogeAgeRating.Unconfirmed]
  * when the list cannot be read or does not hold the board. The icons in the list are kept, as the list dialog did.
+ * A board of ふたボード is named at once, with nothing read: the site has no age rating to ask about.
  */
 suspend fun lookupAimogeBoard(
     url: String,
     loadBoards: (suspend () -> List<AimogeBoardInfo>)? = null,
     store: ClassicStore? = null
 ): AimogeBoardLookup {
+    futaboardBoardNameOf(url)?.let { return AimogeBoardLookup(url, it, AimogeAgeRating.AllAges) }
     val list = try {
         loadBoards?.invoke() ?: loadAimogeBoardsShared()
     } catch (cancelled: CancellationException) {
@@ -117,7 +136,7 @@ suspend fun lookupAimogeBoard(
 }
 
 /**
- * Adds an あいもげ board entered as a URL: reads its name from `/boards` (the slug when that fails), asks once for an
+ * Adds a board of あいもげ or ふたボード entered as a URL: reads its name from `/boards` (the slug when that fails), asks once for an
  * R18 board, then calls `onAdd(name, url)`. [typedName] (ふたちゃ・としあき(仮)'s name field) wins when not blank.
  */
 @Stable
@@ -130,10 +149,11 @@ class AimogeBoardUrlAdder internal constructor(
         private set
     internal var askR18 by mutableStateOf<AimogeBoardLookup?>(null)
     internal var onAdd: (String, String) -> Unit = { _, _ -> }
-    internal var selectingBoards by mutableStateOf(false)
+    /** The site whose board list is open, or null. */
+    internal var selectingBoards by mutableStateOf<BoardSite?>(null)
 
-    fun selectBoards() {
-        if (AimogeAvailability.sitesEnabled && !busy) selectingBoards = true
+    fun selectBoards(site: BoardSite) {
+        if (!busy) selectingBoards = site
     }
 
     fun start(url: String, typedName: String? = null) {
@@ -145,6 +165,11 @@ class AimogeBoardUrlAdder internal constructor(
             if (named.asksFirst) askR18 = named else onAdd(named.name, named.url)
         }
     }
+}
+
+/** ふたボード's boards as the list shows them: its two main boards checked, the support board not. */
+private val futaboardChoices: suspend () -> List<AimogeBoardInfo> = {
+    FUTABOARD_BOARDS.map { AimogeBoardInfo(slug = it.slug, name = it.name, url = it.url, defaultEnabled = it.slug != "sup") }
 }
 
 @Composable
@@ -159,16 +184,17 @@ fun rememberAimogeBoardUrlAdder(
     val latest by rememberUpdatedState(onAdd)
     val adder = remember(loadBoards, store) { AimogeBoardUrlAdder(scope, loadBoards, store) }
     adder.onAdd = { name, url -> latest(name, url) }
-    if (adder.selectingBoards) AimogeAddBoardsDialog(
+    adder.selectingBoards?.let { site -> AimogeAddBoardsDialog(
+        site = site,
         registeredUrls = registeredUrls,
         onAdd = { boards ->
-            adder.selectingBoards = false
+            adder.selectingBoards = null
             if (onAddBoards != null) onAddBoards(boards) else boards.forEach { latest(it.name, it.url) }
         },
-        onDismiss = { adder.selectingBoards = false },
-        loadBoards = loadBoards,
+        onDismiss = { adder.selectingBoards = null },
+        loadBoards = if (site == BoardSite.FUTABOARD) futaboardChoices else loadBoards,
         store = store
-    )
+    ) }
     adder.askR18?.let { board ->
         FutachaAppLockAwareWindow { AlertDialog(
             onDismissRequest = { adder.askR18 = null },

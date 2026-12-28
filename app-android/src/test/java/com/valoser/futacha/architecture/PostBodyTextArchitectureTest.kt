@@ -35,6 +35,8 @@ class PostBodyTextArchitectureTest {
         "FutabaServerSearch.kt" to (2 to "Futaba's own search: no hidden text on Futaba"),
         "CatalogHtmlParserCore.kt" to (1 to "Futaba's catalog: no hidden text on Futaba"),
         "CatalogThreadTitleParser.kt" to (2 to "Futaba's catalog: no hidden text on Futaba"),
+        "FutaboardJson.kt" to (1 to "ふたボード's rows, a post's fields around its body and the catalog's title: the site has no hidden text"),
+        "FutaboardSearch.kt" to (1 to "ふたボード's own search: the site has no hidden text"),
         "ThreadHtmlParserCore.kt" to (2 to "the parts of Futaba's page around the body"),
         "HttpBoardApiSupport.kt" to (2 to "the site's answer to a send, not a post"),
     )

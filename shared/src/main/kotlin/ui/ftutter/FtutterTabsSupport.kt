@@ -266,8 +266,14 @@ internal data class FtutterTabSettings(
     val drawerSide: FtutterDrawerSide = FtutterDrawerSide.LEFT,
     val drawerOpenByDrag: Boolean = true,
     val dismissDirection: FtutterDismissDirection = FtutterDismissDirection.CLOSE_TO_RIGHT,
-    val drawerContent: FtutterDrawerContent = FtutterDrawerContent.HISTORY
+    val drawerContent: FtutterDrawerContent = FtutterDrawerContent.HISTORY,
+    val drawerWidthPercent: Int = FTUTTER_DRAWER_WIDTH_STANDARD
 )
+
+/** The drawer's width as it always was; the other choices of 「ドロワーの幅」 are around it. */
+internal const val FTUTTER_DRAWER_WIDTH_STANDARD = 74
+internal val FTUTTER_DRAWER_WIDTHS: List<Pair<Int, String>> =
+    listOf(50, 60, FTUTTER_DRAWER_WIDTH_STANDARD, 85, 95).map { it to if (it == FTUTTER_DRAWER_WIDTH_STANDARD) "標準（$it%）" else "$it%" }
 
 private val TAB_SIZE_RANGE = 10..200
 
@@ -282,7 +288,9 @@ internal fun parseFtutterTabSettings(p: Map<String, String>) = FtutterTabSetting
     drawerSide = FtutterDrawerSide.fromStored(p[FtutterKeys.DRAWER_SIDE]?.trim()?.toIntOrNull()),
     drawerOpenByDrag = p.ftutterBool(FtutterKeys.DRAWER_OPEN_BY_DRAG, true),
     dismissDirection = FtutterDismissDirection.fromStored(p[FtutterKeys.TAB_DISMISS_DIRECTION]?.trim()?.toIntOrNull()),
-    drawerContent = FtutterDrawerContent.fromStored(p[FtutterKeys.DRAWER_CONTENT]?.trim()?.toIntOrNull())
+    drawerContent = FtutterDrawerContent.fromStored(p[FtutterKeys.DRAWER_CONTENT]?.trim()?.toIntOrNull()),
+    drawerWidthPercent = p[FtutterKeys.DRAWER_WIDTH]?.trim()?.toIntOrNull()
+        ?.takeIf { stored -> FTUTTER_DRAWER_WIDTHS.any { it.first == stored } } ?: FTUTTER_DRAWER_WIDTH_STANDARD
 )
 
 /** 開いているタブを閉じた時に次に見せるタブ：同じ位置（末尾を越えれば1つ前）。無ければ null。 */

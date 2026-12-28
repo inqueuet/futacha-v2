@@ -1,6 +1,8 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.util.ThreadWorkTime
 import com.valoser.futacha.shared.util.cutText
+import com.valoser.futacha.shared.classic.ftutter.ngSearchRegexOrNull
 import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_MATCH_LIMIT
 import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_STEP_LIMIT
 import com.valoser.futacha.shared.classic.ftutter.FtutterDeadlineCharSequence
@@ -14,7 +16,6 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
-import kotlin.time.TimeSource
 
 /**
  * 参考アプリ 18-20's regular-expression NG and watch words for としあき(仮).
@@ -69,23 +70,31 @@ class ClassicNgRegexWord(val pattern: String, val regex: Regex) {
     override fun toString(): String = "CompatNgRegexWord($pattern)"
 
     /** What the pattern says about [text]: found, not there, or undetermined (see [NgRegexVerdict]). */
-    internal fun verdict(text: String): NgRegexVerdict = search(text).first
+    internal fun verdict(text: String): NgRegexVerdict = search(text, searched).first
+
+    /** The same question without a `.*` at the ends, which makes a line be read again from every letter of it. */
+    private val searched: Regex by lazy(LazyThreadSafetyMode.PUBLICATION) { ngSearchRegexOrNull(pattern) ?: regex }
 
     /** Whether a screen takes [text] by this rule: a match only ([NgRegexVerdict.takes]). */
     fun takes(text: String): Boolean = verdict(text).takes()
 
     /** The part of [text] the pattern found, or null when it is not there or undetermined. */
-    fun find(text: String): String? = search(text).second
+    fun find(text: String): String? = if (searched !== regex && !takes(text)) null else search(text, regex).second
 
-    private fun search(text: String): Pair<NgRegexVerdict, String?> {
+    /** Runs the one-time probes now ([classicWarmNgRegexWords]). */
+    internal fun warm() {
+        if (ftutterRegexIsSafe(pattern, searched)) classicRegexIsSafeForLongText(pattern, searched)
+    }
+
+    private fun search(text: String, regex: Regex): Pair<NgRegexVerdict, String?> {
         val undetermined = NgRegexVerdict.Undetermined to null
         if (ftutterIsSlowNgPattern(pattern)) return undetermined
         // Android cannot stop a running match, so every pattern is probed once before use.
-        if (!ftutterRegexIsSafe(pattern, regex)) return undetermined
+        if (!ftutterRegexIsSafe(pattern, searched)) return undetermined
         val cut = text.length > CLASSIC_NG_REGEX_MAX_TEXT_CHARS
         val target = if (cut) text.cutText(CLASSIC_NG_REGEX_MAX_TEXT_CHARS) else text
-        if (target.length > CLASSIC_NG_REGEX_SHORT_PROBE_CHARS && !classicRegexIsSafeForLongText(pattern, regex)) return undetermined
-        val started = TimeSource.Monotonic.markNow()
+        if (target.length > CLASSIC_NG_REGEX_SHORT_PROBE_CHARS && !classicRegexIsSafeForLongText(pattern, searched)) return undetermined
+        val started = ThreadWorkTime.markNow()
         return try {
             val matcher = regex.toPattern().matcher(FtutterDeadlineCharSequence(target, started + FTUTTER_NG_REGEX_MATCH_LIMIT))
             val found = matcher.find()
@@ -160,6 +169,17 @@ fun classicNgRegexWordOrNull(pattern: String): ClassicNgRegexWord? {
     return word
 }
 
+/** What a list of NG rules says under [rule] when it is not used, or null while it works. Off the main thread. */
+fun classicNgRuleProblem(rule: ClassicNgRule): String? {
+    if (!rule.isRegex) return null
+    val word = classicNgRegexWordOrNull(rule.normalizedValue) ?: return CLASSIC_NG_REGEX_UNREADABLE_PROBLEM
+    word.warm()
+    return CLASSIC_NG_REGEX_SLOW_PROBLEM.takeIf { ftutterIsSlowNgPattern(word.pattern) }
+}
+
+const val CLASSIC_NG_REGEX_UNREADABLE_PROBLEM = "正規表現が正しくないため使っていません"
+const val CLASSIC_NG_REGEX_SLOW_PROBLEM = "照合に時間がかかるため使っていません"
+
 /** The regular-expression rules among [rules] that can be read, once per pattern. */
 fun classicNgRegexWords(rules: Sequence<ClassicNgRule>): List<ClassicNgRegexWord> =
     rules.filter(ClassicNgRule::isRegex)
@@ -173,7 +193,5 @@ fun classicNgRegexWords(rules: Sequence<ClassicNgRule>): List<ClassicNgRegexWord
  * screen (a catalog cell asks for its watch words while it is drawn).
  */
 fun classicWarmNgRegexWords(words: List<ClassicNgRegexWord>) {
-    words.forEach { word ->
-        if (ftutterRegexIsSafe(word.pattern, word.regex)) classicRegexIsSafeForLongText(word.pattern, word.regex)
-    }
+    words.forEach(ClassicNgRegexWord::warm)
 }

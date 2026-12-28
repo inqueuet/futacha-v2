@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board.catalog
 
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
@@ -86,18 +87,21 @@ internal fun CatalogScreenScaffold(
             modifier = modifier,
             snackbarHost = { FutachaScreenSnackbarHost(bindings.snackbarHostState) },
             topBar = {
-                CatalogTopBar(
-                    board = bindings.board,
-                    mode = bindings.catalogMode,
-                    searchQueryState = bindings.searchQueryState,
-                    isSearchActive = bindings.isSearchActive,
-                    onSearchQueryChange = bindings.topBarCallbacks.onSearchQueryChange,
-                    onSearchActiveChange = bindings.topBarCallbacks.onSearchActiveChange,
-                    onNavigationClick = bindings.topBarCallbacks.onNavigationClick,
-                    onModeSelected = bindings.topBarCallbacks.onModeSelected,
-                    onMenuAction = bindings.topBarCallbacks.onMenuAction,
-                    compact = bindings.compactBars
-                )
+                Column {
+                    CatalogTopBar(
+                        board = bindings.board,
+                        mode = bindings.catalogMode,
+                        searchQueryState = bindings.searchQueryState,
+                        isSearchActive = bindings.isSearchActive,
+                        onSearchQueryChange = bindings.topBarCallbacks.onSearchQueryChange,
+                        onSearchActiveChange = bindings.topBarCallbacks.onSearchActiveChange,
+                        onNavigationClick = bindings.topBarCallbacks.onNavigationClick,
+                        onModeSelected = bindings.topBarCallbacks.onModeSelected,
+                        onMenuAction = bindings.topBarCallbacks.onMenuAction,
+                        compact = bindings.compactBars
+                    )
+                    com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(bindings.board?.url)
+                }
             },
             bottomBar = {
                 FutachaBottomBar {
@@ -225,32 +229,10 @@ internal fun CatalogScreenOverlayHost(
             },
             title = { Text("モード選択") },
             text = {
-                // Owner 2026-12-09 (standard parts): each row is one radio button for TalkBack, in a group.
-                Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-                    CatalogMode.entries.forEach { mode ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .selectable(
-                                    selected = bindings.catalogMode == mode,
-                                    role = androidx.compose.ui.semantics.Role.RadioButton,
-                                    onClick = { bindings.overlayBindings.modeDialogCallbacks.onModeSelected(mode) }
-                                )
-                                .padding(vertical = 12.dp, horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = bindings.catalogMode == mode,
-                                onClick = null
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                        }
-                    }
-                }
+                CatalogModeChoices(bindings.catalogMode, bindings.overlayBindings.modeDialogCallbacks.onModeSelected,
+                    openIsolated = LocalFutachaOpenIsolated.current?.let { open ->
+                        { bindings.overlayBindings.modeDialogCallbacks.onDismiss(); open() }
+                    })
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -380,5 +362,37 @@ internal fun CatalogScreenOverlayHost(
             onDismiss = bindings.overlayBindings.watchWordsCallbacks.onDismiss,
             notices = bindings.snackbarHostState,
         )
+    }
+}
+
+/** The rows of 「モード選択」: the orders, and the list of the isolated threads where the board has them. */
+@Composable
+internal fun CatalogModeChoices(chosen: CatalogMode, onModeSelected: (CatalogMode) -> Unit, openIsolated: (() -> Unit)?) {
+    // Owner 2026-12-09 (standard parts): each row is one radio button for TalkBack, in a group.
+    Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+        CatalogMode.entries.forEach { mode ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = chosen == mode,
+                        role = androidx.compose.ui.semantics.Role.RadioButton,
+                        onClick = { onModeSelected(mode) }
+                    )
+                    .padding(vertical = 12.dp, horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected = chosen == mode, onClick = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = mode.label, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        if (openIsolated != null) {
+            // Not an order: it opens the list of the isolated threads and leaves the chosen one.
+            TextButton(onClick = openIsolated, modifier = Modifier.fillMaxWidth().testTag("futacha-catalog-mode-isolated")) {
+                Text("${com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_ISOLATED_LIST_LABEL}（隔離されたスレの一覧）",
+                    modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyLarge)
+            }
+        }
     }
 }

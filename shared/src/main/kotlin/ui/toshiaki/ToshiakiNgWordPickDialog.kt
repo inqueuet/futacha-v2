@@ -22,6 +22,10 @@ import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 
 /** カタログの長押しの追加の項目（原作の7項目の後ろ）。 */
 internal const val TOSHIAKI_CATALOG_PICK_NG_WORD = "スレ文から語句を選んでNGワードに登録"
+internal const val TOSHIAKI_CATALOG_PICK_WATCH_WORD = "スレ文から語句を選んで監視ワードに登録"
+
+/** 選んだ語句を入れる一覧。 */
+internal enum class PickedWordList(val label: String) { NG("NGワード"), WATCH("監視ワード") }
 
 /** 選んだ語句（何も選んでいなければスレ文の全部）。前後の空白を除き100字まで。空なら null。 */
 internal fun toshiakiPickedNgWord(text: String, selection: TextRange): String? {
@@ -31,16 +35,16 @@ internal fun toshiakiPickedNgWord(text: String, selection: TextRange): String? {
 
 /**
  * 1447422626：キーボードで打つと予測変換に語が残るので、スレ文を読むだけの欄に出して、
- * 指で選んだ語句をNGワードにする（キーボードは出ない）。
+ * 指で選んだ語句をNGワードか監視ワードにする（キーボードは出ない）。
  */
 @Composable
-internal fun ToshiakiNgWordPickDialog(text: String, onDismiss: () -> Unit, onRegister: (String) -> Unit) {
+internal fun ToshiakiWordPickDialog(text: String, list: PickedWordList, onDismiss: () -> Unit, onRegister: (String) -> Unit) {
     var value by remember(text) { mutableStateOf(TextFieldValue(text)) }
     val picked = toshiakiPickedNgWord(value.text, value.selection)
     FutachaAppLockAwareWindow {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("NGワードに登録") },
+            title = { Text("${list.label}に登録") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("登録する語句を長押しして選んでください。選ばない時はスレ文の全部を登録します。")

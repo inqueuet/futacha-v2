@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.service
 
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.FileType
 import com.valoser.futacha.shared.model.SaveStatus
@@ -49,7 +50,7 @@ internal data class ThreadSaveMediaCounts(
 internal fun convertSavedThreadHtmlPaths(html: String, urlToPathMap: Map<String, String>): String {
     var converted = html
 
-    converted = IMAGE_SRC_REGEX.replace(converted) { matchResult ->
+    converted = IMAGE_SRC_REGEX.replaceEach(converted) { matchResult ->
         val originalUrl = matchResult.groupValues[1]
         val relativePath = urlToPathMap[originalUrl]
         if (relativePath != null) {
@@ -59,7 +60,7 @@ internal fun convertSavedThreadHtmlPaths(html: String, urlToPathMap: Map<String,
         }
     }
 
-    converted = LINK_HREF_REGEX.replace(converted) { matchResult ->
+    converted = LINK_HREF_REGEX.replaceEach(converted) { matchResult ->
         val originalUrl = matchResult.groupValues[1]
         val relativePath = urlToPathMap[originalUrl]
         if (relativePath != null) {
@@ -69,7 +70,7 @@ internal fun convertSavedThreadHtmlPaths(html: String, urlToPathMap: Map<String,
         }
     }
 
-    converted = VIDEO_SRC_REGEX.replace(converted) { matchResult ->
+    converted = VIDEO_SRC_REGEX.replaceEach(converted) { matchResult ->
         val originalUrl = matchResult.groupValues[1]
         val relativePath = urlToPathMap[originalUrl]
         if (relativePath != null) {
@@ -79,7 +80,7 @@ internal fun convertSavedThreadHtmlPaths(html: String, urlToPathMap: Map<String,
         }
     }
 
-    converted = SOURCE_SRC_REGEX.replace(converted) { matchResult ->
+    converted = SOURCE_SRC_REGEX.replaceEach(converted) { matchResult ->
         val originalUrl = matchResult.groupValues[1]
         val relativePath = urlToPathMap[originalUrl]
         if (relativePath != null) {
@@ -249,15 +250,15 @@ private fun insertSavedHtmlContentSecurityPolicy(html: String): String {
 internal fun forceSavedHtmlUtf8Charset(html: String): String {
     var updated = html
     var hasCharsetMeta = false
-    updated = CHARSET_REGEX.replace(updated) { matchResult ->
+    updated = CHARSET_REGEX.replaceEach(updated) { matchResult ->
         hasCharsetMeta = true
         matchResult.value.replace(matchResult.groupValues[1], "UTF-8")
     }
-    updated = CONTENT_TYPE_META_REGEX.replace(updated) { matchResult ->
+    updated = CONTENT_TYPE_META_REGEX.replaceEach(updated) { matchResult ->
         if (CONTENT_TYPE_CHARSET_REGEX.containsMatchIn(matchResult.value)) {
             CONTENT_TYPE_CHARSET_REGEX.replace(matchResult.value, "charset=UTF-8")
         } else {
-            CONTENT_TYPE_CONTENT_ATTR_REGEX.replace(matchResult.value) { contentMatch ->
+            CONTENT_TYPE_CONTENT_ATTR_REGEX.replaceEach(matchResult.value) { contentMatch ->
                 val quote = contentMatch.groupValues[1]
                 val content = contentMatch.groupValues[2].trimEnd()
                 """content=$quote$content; charset=UTF-8$quote"""
@@ -316,7 +317,7 @@ internal fun replaceSavedMediaPaths(
         url.substringBefore('#').substringBefore('?').split('/').takeLast(2).joinToString("/") to path
     }
     srcPatterns.forEach { regex ->
-        updated = regex.replace(updated) { matchResult ->
+        updated = regex.replaceEach(updated) { matchResult ->
             val name = matchResult.groupValues[1]
             savedByName["src/$name"] ?: buildThreadSaveRelativePath(
                 normalizedBoard,
@@ -326,7 +327,7 @@ internal fun replaceSavedMediaPaths(
         }
     }
     thumbPatterns.forEach { regex ->
-        updated = regex.replace(updated) { matchResult ->
+        updated = regex.replaceEach(updated) { matchResult ->
             savedByName["thumb/${matchResult.groupValues[1]}"] ?: "$normalizedBoard/thumb/${matchResult.groupValues[1]}"
         }
     }

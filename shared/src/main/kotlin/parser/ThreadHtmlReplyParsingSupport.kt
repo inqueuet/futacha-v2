@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.parser
 
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.text.ForwardRegexSearch
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.ensureActive
 
@@ -47,6 +48,7 @@ internal suspend fun parseThreadReplyBlocks(
     var searchStart = initialSearchStart
     var iterationCount = 0
     var lastSearchStart = -1
+    val scan = ThreadReplyScan(repliesHtml, config)
 
     while (searchStart < repliesHtml.length &&
         iterationCount < config.maxIterations &&
@@ -63,7 +65,7 @@ internal suspend fun parseThreadReplyBlocks(
         }
         lastSearchStart = searchStart
 
-        when (val scanResult = scanNextThreadReplyBlock(repliesHtml, searchStart, config)) {
+        when (val scanResult = scanNextThreadReplyBlock(repliesHtml, searchStart, config, scan)) {
             ThreadReplyBlockScanResult.End -> break
             is ThreadReplyBlockScanResult.Error -> {
                 isTruncated = true
@@ -116,20 +118,27 @@ internal suspend fun parseThreadReplyBlocks(
     )
 }
 
+/** The tags a reply starts and ends with, each searched over the page once: every reply starts after the one before it. */
+private class ThreadReplyScan(repliesHtml: String, config: ThreadReplyParsingConfig) {
+    val starts = ForwardRegexSearch(config.tableRegex, repliesHtml)
+    val ends = ForwardRegexSearch(config.tableEndRegex, repliesHtml)
+}
+
 private fun scanNextThreadReplyBlock(
     repliesHtml: String,
     searchStart: Int,
-    config: ThreadReplyParsingConfig
+    config: ThreadReplyParsingConfig,
+    scan: ThreadReplyScan
 ): ThreadReplyBlockScanResult {
     val tableStart = try {
-        config.tableRegex.find(repliesHtml, searchStart)
+        scan.starts.firstFrom(searchStart)
     } catch (e: Exception) {
         Logger.e(config.tag, "Regex exception during table start search", e)
         return ThreadReplyBlockScanResult.Error("Parse error: regex exception")
     } ?: return ThreadReplyBlockScanResult.End
 
     val tableEnd = try {
-        config.tableEndRegex.find(repliesHtml, tableStart.range.last)
+        scan.ends.firstFrom(tableStart.range.last)
     } catch (e: Exception) {
         Logger.e(config.tag, "Regex exception during table end search", e)
         return ThreadReplyBlockScanResult.Error("Parse error: regex exception")

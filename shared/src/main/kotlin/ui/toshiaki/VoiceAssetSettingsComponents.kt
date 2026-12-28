@@ -4,6 +4,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -20,7 +21,7 @@ internal fun VoiceAssetSettings(runtime: SpeechRuntime?, settings: SpeechSetting
     // Saves the engine for a deletion; it runs in the runtime, after this screen may be gone (L10).
     commitEngine: suspend (String) -> Unit = { onEngine(it) }) {
     Text("読み上げの音声", style = MaterialTheme.typography.titleMedium)
-    Row {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         RadioButton(settings.engine == SpeechEngineKind.SYSTEM, onClick = { onStop(); onEngine("system") })
         TextButton(onClick = { onStop(); onEngine("system") }) { Text("端末の音声") }
     }
@@ -38,7 +39,7 @@ internal fun VoiceAssetSettings(runtime: SpeechRuntime?, settings: SpeechSetting
     // state does not see.
     val changes by runtime.assets.changes.collectAsStateWithLifecycle()
     LaunchedEffect(runtime, changes) { runtime.assets.refresh() }
-    Row {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         RadioButton(settings.engine == SpeechEngineKind.VOICEVOX_ZUNDAMON,
             enabled = state.ready && !removing, onClick = { onStop(); onEngine("voicevox_zundamon") })
         TextButton(enabled = state.ready && !removing,

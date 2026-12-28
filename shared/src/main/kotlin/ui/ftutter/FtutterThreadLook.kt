@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -28,9 +29,22 @@ internal fun ftutterThreadTitle(storedTitle: String?, firstPost: Post?): String 
     return "無題"
 }
 
+/** [titles] のうち、レス検索から開いた時に残った「見つかったレスの本文」（スレの題名ではない物）。全部のレスを見るので、裏で調べる。 */
+internal suspend fun ftutterTitlesOfReplies(titles: Set<String>, posts: List<Post>): Set<String> {
+    val opening = posts.firstOrNull()?.takeUnless { it.isDeleted || it.isIsolated } ?: return emptySet()
+    fun text(post: Post) = com.valoser.futacha.shared.parser.messageHtmlToPlainText(
+        postBodyHtmlFor(com.valoser.futacha.shared.util.bodyWithoutAddedLines(post.messageHtml), PostTextUse.LEAVES_THE_SCREEN))
+    return kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+        val openingTexts = listOf(text(opening), opening.subject)
+        titles.filterTo(HashSet()) { title ->
+            com.valoser.futacha.shared.parser.isTitleOfAReply(title, openingTexts, posts.asSequence().drop(1).map(::text))
+        }
+    }
+}
+
 /** 本文の行を改行なしでつなげた物（制御文字は除く）。空なら null。 */
 internal fun ftutterJoinedBody(post: Post?): String? {
-    val html = post?.messageHtml ?: return null
+    val html = post?.messageHtml?.let { com.valoser.futacha.shared.util.bodyWithoutAddedLines(it) } ?: return null
     val text = HtmlEntityDecoder.decode(stripHtmlTagsLinear(replaceHtmlBreakTags(postBodyHtmlFor(html, PostTextUse.LEAVES_THE_SCREEN))))
     val joined = text.lineSequence()
         .map { line -> line.filterNot { it.category == CharCategory.CONTROL || it.category == CharCategory.FORMAT }.trim() }
@@ -50,11 +64,13 @@ internal fun ftutterHistoryAfterLoad(
     history: List<ThreadHistoryEntry>,
     boardId: String,
     threadId: String,
-    posts: List<Post>
+    posts: List<Post>,
+    /** [ftutterTitlesOfReplies]: names that are a reply's words, not the thread's. */
+    wrongTitles: Set<String> = emptySet()
 ): List<ThreadHistoryEntry> = com.valoser.futacha.shared.ui.futaber.futaberHistoryAfterLoad(history, boardId, threadId, posts)
     .mapIndexed { index, entry ->
         if (entry.threadId != threadId || entry.boardId != boardId) entry
-        else entry.copy(title = ftutterThreadTitle(history[index].title, posts.firstOrNull()))
+        else entry.copy(title = ftutterThreadTitle(history[index].title.takeUnless { it in wrongTitles }, posts.firstOrNull()))
     }
 
 /** 更新の後の「新着 N 件」（M7。原作は濃い青のカプセルで出す）。 */
@@ -62,7 +78,7 @@ internal fun ftutterIsNewCountNotice(text: String): Boolean = text.startsWith("�
 
 /** 本文の`<a href>`の行き先（M8：原作は`<a>`のある物だけをリンクにする）。 */
 internal fun ftutterAnchorTargets(html: String): Set<String> =
-    FTUTTER_ANCHOR_HREF.findAll(html)
+    FTUTTER_ANCHOR_HREF.eachMatch(html)
         .map { HtmlEntityDecoder.decode(it.groupValues[1]) }.toSet()
 
 /** 本文のURLを全部リンクにするか：`<a>`を持たないあいもげのレス（スレ01a1cd5dの指摘）。 */

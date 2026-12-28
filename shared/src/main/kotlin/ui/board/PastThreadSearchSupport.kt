@@ -119,8 +119,8 @@ internal fun archiveSearchItemToCatalogItem(item: ArchiveSearchItem): CatalogIte
         id = item.threadId,
         threadUrl = item.htmlUrl,
         title = item.title,
-        thumbnailUrl = item.thumbUrl,
-        fullImageUrl = item.thumbUrl,
+        thumbnailUrl = item.threadThumbUrl,
+        fullImageUrl = item.threadThumbUrl,
         replyCount = item.replyCount
     )
 }

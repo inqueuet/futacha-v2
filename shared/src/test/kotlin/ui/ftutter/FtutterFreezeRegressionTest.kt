@@ -345,6 +345,13 @@ class FtutterFreezeRegressionTest {
         )
         matcher.beginPass()
         repeat(20) { matcher.hidesPost(post("$it", body = "ふつうの本文")) }
+        assertEquals(1, matcher.slowRules.size, "the rest of this pass was not looked at, and the rule says so")
+        assertFalse(ftutterIsSlowNgPattern(pattern), "one long thread does not take the rule away from every other")
+        // 何度も続いた時は、以後は使わない。
+        repeat(2) {
+            matcher.beginPass()
+            repeat(20) { matcher.hidesPost(post("$it", body = "ふつうの本文")) }
+        }
         assertTrue(ftutterIsSlowNgPattern(pattern))
     }
 

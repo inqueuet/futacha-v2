@@ -247,7 +247,7 @@ internal fun GlobalSettingsScaffold(
                         title = "あいもげ", icon = Icons.Rounded.History,
                         description = "あいもげの承認・削除キー。ふたばの設定とは別に保存します。"
                     ) {
-                        SharedSettingsLink("aimoge", "あいもげ", "承認・削除キー")
+                        SharedSettingsLink("aimoge", "あいもげ", "承認・削除キー・支援バナー")
                     }
                 }
             }

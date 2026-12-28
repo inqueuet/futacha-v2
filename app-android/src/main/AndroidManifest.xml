@@ -208,6 +208,7 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
                 <data android:host="*.2chan.net" />
+                <data android:host="board.futakuro.com" />
                 <data android:pathPattern="/.*/res/.*\\.htm" />
             </intent-filter>
             <!-- あいもげ thread links. Only the thread shape: the approval page

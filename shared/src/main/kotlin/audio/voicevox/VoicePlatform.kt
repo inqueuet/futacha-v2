@@ -50,8 +50,10 @@ private class AndroidVoicePlatform(context: Context) : VoicePlatform {
     override fun createNative(pack: VoicePack): VoiceNativeSession {
         check(available) { unavailableReason }
         VoicevoxNative.ensureLoaded()
+        // The threads the engine starts take this one's priority: they use every core, and give way to the screen.
+        Process.setThreadPriority(VOICE_THREAD_PRIORITY)
         val handle = VoicevoxNative.open("libvoicevox_core.so", "libvoicevox_onnxruntime.so", pack.dictionary.toString(),
-            pack.model.toString(), if (detectDevicePerformanceProfile(context).isLowRam) 1 else 2)
+            pack.model.toString(), voiceThreads(detectDevicePerformanceProfile(context).isLowRam, Runtime.getRuntime().availableProcessors()))
         check(handle != 0L)
         return object : VoiceNativeSession {
             override fun query(text: String): String {
@@ -64,6 +66,16 @@ private class AndroidVoicePlatform(context: Context) : VoicePlatform {
         }
     }
 }
+
+/** Below the screen's threads, above the background group (which may get only the slowest cores). */
+private const val VOICE_THREAD_PRIORITY = 5
+
+/**
+ * Every core, at most 8. On an 8-core phone (MT6835) two threads took 1.35 times as long as the voice lasts, so the
+ * reading fell silent between sentences; eight took about as long as it lasts. The engine stops once
+ * [VOICEVOX_SENTENCES_AHEAD] sentences are made.
+ */
+internal fun voiceThreads(lowRam: Boolean, cores: Int): Int = if (lowRam) 1 else cores.coerceIn(1, 8)
 
 internal object VoicevoxNative {
     private val library = com.valoser.futacha.shared.util.NativeOnce { System.loadLibrary("futacha_voicevox_bridge") }

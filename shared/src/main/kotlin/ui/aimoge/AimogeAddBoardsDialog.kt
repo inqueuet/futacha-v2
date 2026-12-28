@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.site.AimogeAvailability
+import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.repo.aimoge.loadAimogeBoardsShared
 import com.valoser.futacha.shared.repo.aimoge.AimogeBoardInfo
@@ -43,6 +44,7 @@ import com.valoser.futacha.shared.classic.AimogeBoardIcons
 
 /** The title of the board picker opened from a top / overall / mix URL. */
 const val AIMOGE_ADD_BOARDS_LABEL = "あいもげの板を追加"
+const val FUTABOARD_ADD_BOARDS_LABEL = "ふたボードの板を追加"
 
 private const val AIMOGE_MULTI_R18_CONFIRM_TEXT =
     "R18のスレを立てられる板が含まれます。成人向けの内容が表示されることがあります。追加しますか？"
@@ -50,7 +52,8 @@ private const val AIMOGE_MULTI_R18_CONFIRM_TEXT =
 /**
  * The list of あいもげ boards from `/boards`: the boards shown at first, minus [registeredUrls], with the site's first
  * checks; a board allowing R18 threads is marked and asks once before adding. Nothing is added until the user taps
- * 追加. The list is read on its own cookie-less client, closed off the UI thread after the read.
+ * 追加. The list is read on its own cookie-less client, closed off the UI thread after the read. For ふたボード ([site]) the
+ * list is the app's own ([loadBoards] gives it).
  */
 @Composable
 fun AimogeAddBoardsDialog(
@@ -58,9 +61,10 @@ fun AimogeAddBoardsDialog(
     onAdd: (List<AimogeBoardInfo>) -> Unit,
     onDismiss: () -> Unit,
     loadBoards: (suspend () -> List<AimogeBoardInfo>)? = null,
-    store: com.valoser.futacha.shared.classic.ClassicStore? = null
+    store: com.valoser.futacha.shared.classic.ClassicStore? = null,
+    site: BoardSite = BoardSite.AIMOGE
 ) {
-    if (!AimogeAvailability.sitesEnabled) return
+    if (site == BoardSite.AIMOGE && !AimogeAvailability.sitesEnabled) return
     var choices by remember { mutableStateOf<List<AimogeBoardInfo>?>(null) }
     var checked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -72,7 +76,7 @@ fun AimogeAddBoardsDialog(
         confirmR18 = null
         try {
             val all = loadBoards?.invoke() ?: loadAimogeBoardsShared()
-            AimogeBoardIcons.learnAndSave(store, all)
+            if (site == BoardSite.AIMOGE) AimogeBoardIcons.learnAndSave(store, all)
             val offered = aimogeBoardChoices(all, registeredUrls)
             choices = offered.distinctBy { it.url }
             checked = aimogeInitialChecks(offered)
@@ -100,7 +104,7 @@ fun AimogeAddBoardsDialog(
     }
     FutachaAppLockAwareWindow { AlertDialog(
         onDismissRequest = { confirmR18 = null; onDismiss() },
-        title = { Text(AIMOGE_ADD_BOARDS_LABEL) },
+        title = { Text(if (site == BoardSite.FUTABOARD) FUTABOARD_ADD_BOARDS_LABEL else AIMOGE_ADD_BOARDS_LABEL) },
         text = {
             Box(Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 420.dp).testTag("aimoge-add-boards")) {
                 when {

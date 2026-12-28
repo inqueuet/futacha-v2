@@ -11,7 +11,7 @@ import org.junit.Test
  * sets the refused one apart. あいもげ's sends told a refused post or action as 「結果を確認できませんでした」.
  */
 class NotSentIsNotUnknownArchitectureTest {
-    private val catchAll = Regex("""catch\s*\(\s*\w+\s*:\s*(?:Exception|Throwable|java\.io\.IOException|IOException)\s*\)\s*\{""")
+    private val catchAll = Regex("""catch\s*\(\s*(?:@\w+(?:\([^)]*\))?\s*)*\w+\s*:\s*(?:Exception|Throwable|java\.io\.IOException|IOException)\s*\)\s*\{""")
     private val unknown = Regex("""\bPostResultUnknownException\s*\(|\bunconfirmedHttpBoardApiPostResult\s*\(|\bAimogeNoAnswerException\.Lost\s*\(""")
 
     private fun block(code: String, open: Int): String {
@@ -25,6 +25,7 @@ class NotSentIsNotUnknownArchitectureTest {
     /** Catches that need no word of it, by "File.kt:function", each with why. */
     private val known = mapOf(
         "HttpBoardApi.kt:submitPost" to "reads the body of an answer that came: the request was sent",
+        "FutaboardApi.kt:judgePost" to "reads the body of an answer that came: the request was sent",
     )
 
     private val function = Regex("""\bfun\s+(?:[\w.<>?]+\.)?(\w+)\s*\(""")
@@ -57,6 +58,8 @@ class NotSentIsNotUnknownArchitectureTest {
             }
         """.trimIndent()
         assertEquals(listOf("X:send"), found("X", earlier))
+        // A catch with a word for the checker before its name was not seen, and any wrong one could hide behind it.
+        assertEquals(listOf("X:send"), found("X", earlier.replace("(e: Exception)", "(@Suppress(\"TooGenericExceptionCaught\") e: Exception)")))
         val now = earlier.replace("{\n    throw", "{\n    if (e is RequestNotSentException) throw NotSent()\n    throw")
         assertEquals(emptyList<String>(), found("X", now))
     }

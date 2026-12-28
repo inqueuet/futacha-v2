@@ -81,8 +81,8 @@ private data class AimogeSearchPostDto(
 
 /**
  * The live threads of [slug] that have a post holding the words (`/search?scope=all`, at most 100 posts, no paging),
- * one row per thread in the order of the first hit. The row's title is the OP's first line when the OP itself hit,
- * else the first line of the first post that hit ("No.{seq}：…"), so the screen shows why the thread was found.
+ * one row per thread in the order of the first hit. The row has the thread's title, the OP's first line, when the OP itself
+ * hit; else it shows the first line of the first post that hit ("No.{seq}：…"), so the screen shows why the thread was found.
  */
 internal fun parseAimogePostSearch(body: String, slug: String): List<ArchiveSearchItem> {
     val boardUrl = "https://nijiurachan.net/b/$slug/"
@@ -101,7 +101,8 @@ internal fun parseAimogePostSearch(body: String, slug: String): List<ArchiveSear
             threadId = id,
             server = "aimoge",
             board = slug,
-            title = if (op != null || first.seq == null) line else "No.${first.seq}：$line",
+            title = line.takeIf { op != null },
+            foundPost = if (op != null) null else if (first.seq == null) line else "No.${first.seq}：$line",
             htmlUrl = "${boardUrl}thread/$id",
             thumbUrl = first.previewUrl(slug),
             status = "live"

@@ -49,7 +49,7 @@ class PrivacyModeInstrumentedTest {
         runBlocking { store.initialize() }
         rule.setContent {
             FutachaTheme {
-                PrivacyModeHost(store, appState, compatibilityMode = compat) {
+                PrivacyModeHost(store, appState, compatibilityMode = compat, ngPolicy = if (compat) com.valoser.futacha.shared.ui.board.mix.MixModePolicy.COMPAT else com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FUTACHA) {
                     var settings by remember { mutableStateOf(false) }
                     if (settings) {
                         PrivacySettingsExemption()

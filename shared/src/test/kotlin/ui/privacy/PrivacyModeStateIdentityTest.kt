@@ -71,7 +71,7 @@ class PrivacyModeStateIdentityTest {
     ) { store ->
         val seen = mutableListOf<PrivacyModeState?>()
         Harness {
-            PrivacyModeHost(store, stateStore = null, compatibilityMode = true) { PrivacyProbe { seen += it } }
+            PrivacyModeHost(store, stateStore = null, compatibilityMode = true, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.COMPAT) { PrivacyProbe { seen += it } }
         }.use { scene ->
             scene.settle()
             val initial = assertNotNull(seen.last())
@@ -128,7 +128,7 @@ class PrivacyModeStateIdentityTest {
         val stateStore = AppStateStore(FakePlatformStateStorage())
         val seen = mutableListOf<PrivacyModeState?>()
         Harness {
-            PrivacyModeHost(store, stateStore = stateStore, compatibilityMode = false) { PrivacyProbe { seen += it } }
+            PrivacyModeHost(store, stateStore = stateStore, compatibilityMode = false, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FUTACHA) { PrivacyProbe { seen += it } }
         }.use { scene ->
             scene.settle()
             val initial = assertNotNull(seen.last())

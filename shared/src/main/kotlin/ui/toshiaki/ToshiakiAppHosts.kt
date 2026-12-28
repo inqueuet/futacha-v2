@@ -664,6 +664,9 @@ internal fun ToshiakiThreadHost(
         val openingVisit = remember(tab.key) { threadReturn.openingVisit(tab.key) }
         SideEffect { threadReturn.lastThreadTabKey = tab.key }
         threadStateHolder.SaveableStateProvider(tab.key) {
+            val quickReply = rememberToshiakiQuickReply(tab.key, preferences, store, storeWork, fileSystem, appNavigation.moves) {
+                dispatch(ClassicEvent.OpenHost(ClassicHost.Post(tab.key, host.origin)))
+            }
             ToshiakiThreadScreen(
                 data = ToshiakiThreadScreenData(
                     tab = tab,
@@ -758,6 +761,7 @@ internal fun ToshiakiThreadHost(
                         appNavigation.moves.showIfLatest(move) { dispatch(ClassicEvent.OpenHost(ClassicHost.Post(tab.key, host.origin))) }
                     }
                 },
+                    onQuickReply = quickReply,
                     onOpenGallery = {
                     // 18-20: the toolbar opens the gallery near the post being read.
                     val reading = (latestThreadScrollAnchors[tab.key] ?: tab.scrollAnchor).postNo
@@ -849,7 +853,7 @@ internal fun ToshiakiThreadHost(
                         boardName = board.name,
                         threadNo = parsed.threadNo,
                         title = item.title.orEmpty().ifBlank { "No.${parsed.threadNo}" },
-                        thumbnailUrl = item.thumbUrl,
+                        thumbnailUrl = item.threadThumbUrl,
                         replyCount = item.replyCount,
                         insertedAtEpochMillis = now,
                         contentUpdatedAtEpochMillis = now

@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -102,19 +103,23 @@ class FutachaClosedTabsUndoTest {
             // The record's day is already past for the job, so it runs at once after the close.
             val store = androidCompatibilityStore(JvmFileSystem(directory), nowMillis = { 10L * 24 * 60 * 60 * 1000 })
             try {
+                // The parent of the job: reads asked until the record is gone were as many as the machine was slow.
+                val expiry = kotlinx.coroutines.Job()
                 if (recorded) com.valoser.futacha.shared.classic.CompatSqlLogForTest.withoutTheExpiryJob(store)
-                else store.closedBatchExpiryContextForTest = kotlin.coroutines.EmptyCoroutineContext
+                else store.closedBatchExpiryContextForTest = expiry
                 store.initialize()
                 store.upsertBoard(ClassicBoard(compatBoardKey(boardUrl), "may", boardUrl, boardUrl, 0))
                 listOf(tab("1"), tab("2")).forEach { store.openTab(it, null) }
                 assertNotNull(store.closeTabs(setOf(tab("2").key), now))
                 kotlinx.coroutines.withTimeout(5_000) {
-                    // The job takes itself off the store as it ends, so what it does is waited for, not the job.
                     if (recorded) {
                         while (store.closedBatchExpiryJobForTest == null) kotlinx.coroutines.delay(10)
                         store.closedBatchExpiryJobForTest?.join()
                     } else {
-                        while (store.loadPendingClosedTabs(now) != null) kotlinx.coroutines.delay(10)
+                        // The close started it before it answered: once every child ended, the job has run.
+                        assertTrue(expiry.complete())
+                        expiry.join()
+                        assertNull(store.loadPendingClosedTabs(now))
                     }
                 }
                 assertEquals(recorded, store.loadPendingClosedTabs(now) != null, "recorded=$recorded")

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.network
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
@@ -158,7 +159,7 @@ private suspend fun searchFutabaForest(
 /** The result page is a table of `<a href='b/res/ID.htm'>` cells holding a thumbnail, a short title and the reply count. */
 internal fun parseFutabaForestSearchResponse(html: String, scope: ArchiveSearchScope, limit: Int): List<ArchiveSearchItem> {
     val items = ArrayList<ArchiveSearchItem>()
-    for (match in FOREST_ITEM_REGEX.findAll(html)) {
+    for (match in FOREST_ITEM_REGEX.eachMatch(html)) {
         if (items.size >= limit) break
         val href = match.groupValues[1]
         val threadId = THIRD_PARTY_THREAD_ID_REGEX.find(href)?.groupValues?.getOrNull(1) ?: continue

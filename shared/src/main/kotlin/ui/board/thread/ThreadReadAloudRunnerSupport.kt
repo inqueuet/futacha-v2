@@ -11,10 +11,13 @@ internal data class ThreadReadAloudRunnerCallbacks(
     val onSegmentStart: (ReadAloudSegment, Int) -> Unit = { _, _ -> },
     val scrollToSegment: suspend (ReadAloudSegment) -> Unit = {},
     val speakSegment: suspend (ReadAloudSegment) -> Unit,
-    /** The segment read after the one about to be spoken (null at the end, or while it is not known whether it may be). */
-    val hintNextSegment: (ReadAloudSegment?) -> Unit = {},
+    /** The segments read after the one about to be spoken, as far as it is known that they may be; empty at the end. */
+    val hintNextSegments: (List<ReadAloudSegment>) -> Unit = {},
     val onFailure: suspend (Throwable) -> Unit = {}
 )
+
+/** How many posts after the one spoken are told to the voice. */
+internal const val READ_ALOUD_POSTS_AHEAD = 4
 
 internal data class ThreadReadAloudRunResult(
     val completedNormally: Boolean,
@@ -31,7 +34,7 @@ internal fun buildThreadReadAloudRunnerCallbacks(
     scrollToPostIndex: suspend (Int) -> Unit,
     speakText: suspend (String) -> Unit,
     onFailure: suspend (Throwable) -> Unit,
-    hintNextText: (String?) -> Unit = {}
+    hintNextTexts: (List<String>) -> Unit = {}
 ): ThreadReadAloudRunnerCallbacks {
     return ThreadReadAloudRunnerCallbacks(
         onSegmentStart = onSegmentStart,
@@ -41,7 +44,7 @@ internal fun buildThreadReadAloudRunnerCallbacks(
         speakSegment = { segment ->
             speakText(segment.body)
         },
-        hintNextSegment = { next -> hintNextText(next?.body) },
+        hintNextSegments = { next -> hintNextTexts(next.map { it.body }) },
         onFailure = onFailure
     )
 }
@@ -105,11 +108,15 @@ internal suspend fun runThreadReadAloudSession(
                 if (error is TimeoutCancellationException) throw error
             }
             coroutineScope {
-                // The next text is told ahead only once it may be spoken itself; an answer still awaited comes while this
-                // one is spoken, and holds nothing up.
-                val next = segments.getOrNull(index + 1)
-                val hint = launch(start = CoroutineStart.UNDISPATCHED) { callbacks.hintNextSegment(next?.let { segmentNow(it) }) }
-                if (hint.isActive) callbacks.hintNextSegment(null)
+                // The next texts are told ahead only once they may be spoken themselves; an answer still awaited comes while
+                // this one is spoken, and holds nothing up. Several: a few short posts are over before a long one is made.
+                val next = segments.subList(index + 1, minOf(index + 1 + READ_ALOUD_POSTS_AHEAD, segments.size))
+                val told = ArrayList<ReadAloudSegment>(next.size)
+                val hint = launch(start = CoroutineStart.UNDISPATCHED) {
+                    next.forEach { planned -> segmentNow(planned)?.let { told += it; callbacks.hintNextSegments(told.toList()) } }
+                }
+                // Nothing told yet: what was told for the segment before this one is over.
+                if (told.isEmpty()) callbacks.hintNextSegments(emptyList())
                 // Nothing comes between this and the speaking.
                 segmentNow(planned)?.let { callbacks.speakSegment(it) }
                 hint.cancel()

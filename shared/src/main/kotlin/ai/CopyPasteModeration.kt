@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ai
 
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.model.isSiteNoticeLine
 
 /**
  * Local repetition signals only. Quoted replies are exempt; no topic/intent inference. Only [moderationTargetPosts] are
@@ -14,8 +15,7 @@ internal fun detectCopyPastePosts(posts: List<Post>): List<PostModerationResult>
             // Preserve normal quote-and-reply conversations, including escaped HTML quotes.
             if (text.lineSequence().any { it.trimStart().startsWith('>') || it.trimStart().startsWith('＞') }) continue
             val lines = text.lineSequence().map { it.trim() }
-                .filter { it.isNotEmpty() && it != "スレッドを立てた人によって削除されました" &&
-                    it != "書き込みをした人によって削除されました" }.toList()
+                .filter { it.isNotEmpty() && !isSiteNoticeLine(it) }.toList()
             val normalized = lines.joinToString("").filterNot { it.isWhitespace() }
             if (normalized.length < 30) continue // Short acknowledgments must remain visible.
             val first = firstByBody.getOrPut(normalized) { post.id }

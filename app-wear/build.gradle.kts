@@ -86,9 +86,9 @@ android {
         // 100_000_041: Phase 14 changes the watch's code (stage 4, 11-S2), so its versionCode goes up (design 11-2, 6).
         // 100_000_042: the owner had both bundles rebuilt with the versionCodes one up (2026-12-13).
         // 100_000_043: both bundles one up again (2026-12-18); 100_000_044 on 2026-12-19; 100_000_045 with 15.1;
-        // 100_000_046 with 15.2; 100_000_047 with 15.3; 100_000_048 with 15.4.
-        versionCode = 100_000_048
-        versionName = "15.4"
+        // 100_000_046 with 15.2; 100_000_047 with 15.3; 100_000_048 with 15.4; 100_000_049 with 15.5.
+        versionCode = 100_000_049
+        versionName = "15.5"
     }
 
     signingConfigs {

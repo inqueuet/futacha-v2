@@ -49,6 +49,7 @@ import com.valoser.futacha.shared.ui.board.LocalFutachaSharedFeatures
 import com.valoser.futacha.shared.ui.board.LocalFutachaTabStrip
 import com.valoser.futacha.shared.ui.board.thread.catalogWithViewedThreadFirst
 import com.valoser.futacha.shared.ui.board.futachaReportConfirmationBody
+import com.valoser.futacha.shared.ui.board.sendReportAndOptionalNgOutcome
 import com.valoser.futacha.shared.ui.board.thread.viewedThreadFirstKey
 import com.valoser.futacha.shared.ui.board.intValue
 import com.valoser.futacha.shared.ui.board.sharedCatalogSort
@@ -68,7 +69,13 @@ internal val LocalFutachaCatalogReplyIndicators = compositionLocalOf<Map<String,
 
 internal val LocalFutachaCatalogTools = compositionLocalOf<List<FutachaThreadTool>> { emptyList() }
 
+/** 「モード選択」の「隔離」：隔離されたスレの一覧を開く。null の板（隔離が無い所）では出さない。 */
+internal val LocalFutachaOpenIsolated = compositionLocalOf<(() -> Unit)?> { null }
+
 internal val LocalFutachaCatalogLongPress = compositionLocalOf<((CatalogItem) -> Unit)?> { null }
+
+/** A del waiting for its confirmation, and whether the thread is also hidden from the catalog. */
+private data class FutachaCatalogReport(val item: CatalogItem, val alsoNg: Boolean)
 
 /** The thread's page address for "copy URL" / "open in browser": the board's own resolution, else what the catalog gave. */
 internal enum class FutachaCatalogLongPress { NONE, NG, ADD_TAB, DEL, MENU }
@@ -138,6 +145,8 @@ internal fun FutachaCatalogFeatureHost(
     val boardUrl = board?.url?.let(::futachaCatalogFeatureBoardUrl)
     if (features == null || board == null || boardUrl == null) { content(state); return }
     val futabaBoard = canonicalizeBoardUrl(boardUrl) != null
+    // The past-log search and the isolated threads are Futaba's own: ふたボード, with addresses of the same shape, has none.
+    val twoChanBoard = futabaBoard && !com.valoser.futacha.shared.site.isOfAnotherSiteThanFutaba(boardUrl)
     val cachedImageLoader = com.valoser.futacha.shared.ui.image.LocalFutachaCatalogImageLoader.current
     val boardKey = compatBoardKey(boardUrl)
     val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
@@ -159,9 +168,11 @@ internal fun FutachaCatalogFeatureHost(
     var serverSearchOpen by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var droppedOpen by remember { mutableStateOf(false) }
+    var droppedIsolatedOnly by remember { mutableStateOf(false) }
+    val openIsolated: () -> Unit = remember { { droppedIsolatedOnly = true; droppedOpen = true } }
     var undoOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<CatalogItem?>(null) }
-    var pendingReport by remember(boardKey) { mutableStateOf<CatalogItem?>(null) }
+    var pendingReport by remember(boardKey) { mutableStateOf<FutachaCatalogReport?>(null) }
     var reporting by remember(boardKey) { mutableStateOf(false) }
     var imageNg by remember { mutableStateOf<CatalogItem?>(null) }
     val messages = com.valoser.futacha.shared.ui.rememberScreenMessage()
@@ -265,7 +276,7 @@ internal fun FutachaCatalogFeatureHost(
         addFutachaCatalogTab(features.store, board, boardKey, item)
         selected = null
     } }
-    fun requestDeletion(item: CatalogItem) {
+    fun requestDeletion(item: CatalogItem, alsoNg: Boolean) {
         // Claim the action before launching: two clicks in the same frame must send only once.
         if (!futabaBoard) { selected = null; message = "この板ではDEL依頼を送れません"; return }
         if (reporting) return
@@ -274,8 +285,14 @@ internal fun FutachaCatalogFeatureHost(
         pendingReport = null
         action {
             try {
-                requestFutachaCatalogDeletion(repository, boardUrl, item)
-                features.notify("DEL依頼を送信しました")
+                if (alsoNg) {
+                    val outcome = sendReportAndOptionalNgOutcome(true, { requestFutachaCatalogDeletion(repository, boardUrl, item) },
+                        { registerFutachaCatalogNgThread(features.store, boardKey, item) }, ngOf = "このスレッド")
+                    if (outcome.succeeded) features.notify(outcome.text) else messages.tell(outcome.text)
+                } else {
+                    requestFutachaCatalogDeletion(repository, boardUrl, item)
+                    features.notify("DEL依頼を送信しました")
+                }
             } finally {
                 reporting = false
             }
@@ -289,7 +306,7 @@ internal fun FutachaCatalogFeatureHost(
         },
         FutachaThreadTool(if (stripVisible) "タブバーを隠す" else "タブバーを表示", Icons.Rounded.Tab) { stripVisible = !stripVisible },
         FutachaThreadTool("更新前のカタログ", Icons.Rounded.History, mode.sharedCatalogSort() != null) { undoOpen = true },
-        FutachaThreadTool("消えたスレ・隔離", Icons.Rounded.Inventory2) { droppedOpen = true },
+        FutachaThreadTool("消えたスレ・隔離", Icons.Rounded.Inventory2) { droppedIsolatedOnly = false; droppedOpen = true },
         FutachaThreadTool(if (preference.replyPriorityEnabled) "レス数による優先表示を解除" else "レス数による優先表示", Icons.AutoMirrored.Rounded.Sort) {
             val turnOn = !preference.replyPriorityEnabled
             savePreference { it.copy(replyPriorityEnabled = turnOn) }
@@ -300,7 +317,7 @@ internal fun FutachaCatalogFeatureHost(
         },
         FutachaThreadTool("NGの詳細管理", Icons.Rounded.Block) { ngOpen = true },
     ) + listOfNotNull(
-        if (futabaBoard) FutachaThreadTool("過去スレ検索", Icons.Rounded.Search) { searchOpen = true } else null
+        if (twoChanBoard) FutachaThreadTool("過去スレ検索", Icons.Rounded.Search) { searchOpen = true } else null
     ) + listOf(
         FutachaThreadTool("表示・取得の詳細設定", Icons.Rounded.Settings) { features.openSettings("catalog") }
     ) + listOfNotNull(
@@ -380,11 +397,12 @@ internal fun FutachaCatalogFeatureHost(
                 FutachaCatalogLongPress.NONE -> Unit
                 FutachaCatalogLongPress.NG -> register(item)
                 FutachaCatalogLongPress.ADD_TAB -> addTab(item)
-                FutachaCatalogLongPress.DEL -> requestDeletion(item)
+                FutachaCatalogLongPress.DEL -> requestDeletion(item, alsoNg = false)
                 FutachaCatalogLongPress.MENU -> selected = item
             }
     }
     var titleNgItem by remember(boardKey) { mutableStateOf<CatalogItem?>(null) }
+    var titleWatchItem by remember(boardKey) { mutableStateOf<CatalogItem?>(null) }
     var titleNgText by remember(boardKey) { mutableStateOf("") }
     var titleNgError by remember(boardKey) { mutableStateOf<String?>(null) }
     val currentLongPress = rememberUpdatedState(longPressHandler)
@@ -410,6 +428,7 @@ internal fun FutachaCatalogFeatureHost(
         LocalFutachaCatalogSourceTitleLimit provides titleLimit,
         LocalFutachaTabStrip provides strip,
         LocalFutachaScrollRefreshEnabled provides (features.value("catalog", "catalogPullToRefresh") != "OFF"),
+        LocalFutachaOpenIsolated provides openIsolated.takeIf { twoChanBoard },
         LocalFutachaCatalogLongPress provides stableLongPress) {
         content(when {
             state !is CatalogUiState.Success -> state
@@ -433,7 +452,9 @@ internal fun FutachaCatalogFeatureHost(
         ToshiakiDroppedCatalogScreen(board.name, dropped, { droppedOpen = false }, { droppedOpen = false; onOpenThread(it) }, {
             features.store.deleteDroppedCatalogItems(boardKey, ClassicCatalogDroppedClass.DIE)
             dropped = features.store.loadDroppedCatalogItems(boardKey)
-        })
+        }, isolatedOnly = droppedIsolatedOnly,
+            onEnableTracking = { action { features.store.savePreference(TOSHIAKI_DROPPED_TRACKING_STORAGE_KEY, "ON") }; Unit }
+                .takeIf { futabaBoard && features.value("catalog", "catalogFindThreadDeleted") != "ON" })
     } }
     selected?.let { item -> FutachaAppLockAwareWindow { AlertDialog(onDismissRequest = { selected = null }, title = { Text(item.title.orEmpty()) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -443,9 +464,14 @@ internal fun FutachaCatalogFeatureHost(
             if (features.appStateStore != null) TextButton(modifier = Modifier.testTag("futacha-catalog-title-ng"), onClick = {
                 titleNgItem = item; titleNgText = item.title.orEmpty(); titleNgError = null; selected = null
             }) { Text("題名からNGワードを登録") }
+            if (features.appStateStore != null) TextButton(modifier = Modifier.testTag("futacha-catalog-title-watch"), onClick = {
+                titleWatchItem = item; selected = null
+            }) { Text("題名から監視ワードを登録") }
             if (item.fullImageUrl != null || item.thumbnailUrl != null) TextButton(onClick = { imageNg = item; selected = null }) { Text("NG画像に登録") }
-            if (futabaBoard) TextButton(enabled = !reporting, onClick = { selected = null; pendingReport = item }) {
-                Text("DEL依頼を送信")
+            if (futabaBoard) for (alsoNg in listOf(false, true)) {
+                TextButton(enabled = !reporting, onClick = { selected = null; pendingReport = FutachaCatalogReport(item, alsoNg) }) {
+                    Text(if (alsoNg) "DEL依頼を送信してNGスレッドに登録" else "DEL依頼を送信")
+                }
             }
             TextButton(onClick = {
                 selected = null
@@ -491,12 +517,26 @@ internal fun FutachaCatalogFeatureHost(
             dismissButton = { TextButton(onClick = { titleNgItem = null }) { Text("キャンセル") } }
         )
     } }
-    pendingReport?.let { item -> FutachaAppLockAwareWindow {
+    titleWatchItem?.let { item ->
+        com.valoser.futacha.shared.ui.toshiaki.ToshiakiWordPickDialog(
+            text = item.title.orEmpty(),
+            list = com.valoser.futacha.shared.ui.toshiaki.PickedWordList.WATCH,
+            onDismiss = { titleWatchItem = null },
+            onRegister = { word ->
+                titleWatchItem = null
+                action {
+                    val saved = features.appStateStore?.addWatchWord(word, com.valoser.futacha.shared.state.boardSettingKeys(board))
+                    if (saved != null) features.notify(saved.message("監視ワード「$word」を登録しました"))
+                }
+            }
+        )
+    }
+    pendingReport?.let { (item, alsoNg) -> FutachaAppLockAwareWindow {
         AlertDialog(
             onDismissRequest = { pendingReport = null },
             title = { Text("削除依頼 No.${item.id}") },
-            text = { Text(futachaReportConfirmationBody(item.id)) },
-            confirmButton = { TextButton(onClick = { requestDeletion(item) }, enabled = !reporting) { Text("通報する") } },
+            text = { Text(futachaReportConfirmationBody(item.id, alsoNg)) },
+            confirmButton = { TextButton(onClick = { requestDeletion(item, alsoNg) }, enabled = !reporting) { Text("通報する") } },
             dismissButton = { TextButton(onClick = { pendingReport = null }) { Text("キャンセル") } }
         )
     } }

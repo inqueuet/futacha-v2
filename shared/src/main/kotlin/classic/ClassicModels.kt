@@ -343,8 +343,20 @@ data class ClassicNgRule(
      * reference app 18-20: the word is a regular expression, matched against the raw text
      * (full/half width and upper/lower case are told apart). Only word rules use it.
      */
-    val isRegex: Boolean = false
+    val isRegex: Boolean = false,
+    /**
+     * The hashes of the picture with its edges cut off a little (made as it was registered), so a copy posted trimmed is
+     * found too. Empty for a rule made before, or when the picture could not be read for it: the whole hash alone.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val trimmedHashes: List<String> = emptyList()
 )
+
+/** The trimmed forms still told by the rule once its value is [value]: another picture's hash has none of this one's. */
+fun ClassicNgRule.trimmedHashesFor(value: String): List<String> = if (value == normalizedValue) trimmedHashes else emptyList()
+
+/** 3 depths × 7 ways of cutting, and the smoothed whole. */
+const val MAX_COMPAT_NG_TRIMMED_HASHES = 22
 
 const val MAX_COMPAT_NG_RULES = 10_000
 
@@ -363,7 +375,8 @@ fun isValidCompatNgRule(rule: ClassicNgRule): Boolean =
         rule.scopeKey.length in 1..MAX_COMPAT_NG_SCOPE_KEY_CHARS &&
         rule.normalizedValue.length in 1..MAX_COMPAT_NG_VALUE_CHARS &&
         (rule.imageUrl?.length ?: 0) <= MAX_COMPAT_NG_IMAGE_URL_CHARS &&
-        rule.memo.length <= MAX_COMPAT_NG_MEMO_CHARS
+        rule.memo.length <= MAX_COMPAT_NG_MEMO_CHARS &&
+        rule.trimmedHashes.size <= MAX_COMPAT_NG_TRIMMED_HASHES && rule.trimmedHashes.all(::isValidCompatImagePhash)
 
 fun requireValidCompatNgRule(rule: ClassicNgRule) {
     require(isValidCompatNgRule(rule)) { "Compatibility NG rule is invalid or too large" }

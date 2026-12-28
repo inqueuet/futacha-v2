@@ -23,6 +23,8 @@ class LostAnswerArchitectureTest {
     /** A POST whose repeat changes nothing, with why: a lost answer may be told as a failure. */
     private val safeToRepeat = mapOf(
         "HttpBoardApiActionExecutionSupport.kt" to "del, delete and そうだね: the site counts each once, so a repeat changes nothing",
+        "FutaboardApi.kt" to "ふたボード's delete: a post goes once, and a lost answer is told as not known; its posts go through the shared sender above",
+        "FutaboardSearch.kt" to "ふたボード's post search: its form is a POST, and it changes nothing there",
         "ArchiveReportWorker.kt" to "asks an archive to keep a thread it keeps once",
         "ToshiakiExternalArchiveLinks.kt" to "asks an archive to keep a thread it keeps once",
         "ToshiakiImageSearch.kt" to "a search: only asks",

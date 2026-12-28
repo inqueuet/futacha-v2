@@ -13,16 +13,16 @@ object InAppThreadLinks {
     private val state = MutableStateFlow<String?>(null)
     val pending: StateFlow<String?> = state.asStateFlow()
 
-    /** Null when [raw] is not a Futaba or あいもげ thread address; the trimmed address otherwise. */
+    /** Null when [raw] is not a thread address of Futaba, ふたボード or あいもげ; the trimmed address otherwise. */
     fun normalized(raw: String): String? {
         val text = raw.trim()
         if (text.length > 2048) return null
         val withScheme = if (text.startsWith("http://") || text.startsWith("https://")) text else "https://$text"
-        val futaba = Regex("^https?://[a-z0-9]+\\.2chan\\.net/[^/]+/res/[0-9]+\\.htm/?(#.*)?$", RegexOption.IGNORE_CASE)
+        val futaba = Regex("^https?://$NUMBERED_HOST/[^/]+/res/[0-9]+\\.htm/?(#.*)?$", RegexOption.IGNORE_CASE)
         val aimoge = Regex("^https?://nijiurachan\\.net/b/[^/]+/thread/[0-9a-f-]+/?(#.*)?$", RegexOption.IGNORE_CASE)
         // The board's own `futaba.php?res=N` form opens the same page (its canonical link is /res/N.htm), so it is
         // read as that page (may 1449258130).
-        val form = Regex("^(https?://[a-z0-9]+\\.2chan\\.net/[^/]+/)futaba\\.php\\?res=([0-9]+)(#.*)?$", RegexOption.IGNORE_CASE)
+        val form = Regex("^(https?://$NUMBERED_HOST/[^/]+/)futaba\\.php\\?res=([0-9]+)(#.*)?$", RegexOption.IGNORE_CASE)
         form.matchEntire(withScheme)?.let { match -> return "${match.groupValues[1]}res/${match.groupValues[2]}.htm" }
         return withScheme.takeIf { futaba.matches(it) || aimoge.matches(it) }
     }
@@ -66,7 +66,9 @@ object InAppThreadLinks {
         }
     }
 
-    private val ADDRESS_HOSTS = listOf("2chan.net", "nijiurachan.net")
+    private val ADDRESS_HOSTS = listOf("2chan.net", "nijiurachan.net", com.valoser.futacha.shared.site.FUTABOARD_HOST)
+    /** The hosts whose threads are `/{board}/res/{number}.htm`, for a pattern. */
+    private const val NUMBERED_HOST = "(?:[a-z0-9]+\\.2chan\\.net|board\\.futakuro\\.com)"
     private val ADDRESS_SCHEMES = listOf("https://", "http://")
 
     private fun isLabelChar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '-'

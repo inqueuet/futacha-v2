@@ -563,8 +563,8 @@ internal object ToshiakiPostLayoutState {
 }
 
 internal const val TOSHIAKI_THREAD_OWN_POST_LINE_KEY = "threadOwnPostLine"
-private val TOSHIAKI_OWN_POST_LINE_COLOR = Color(0xFFFF6E40)
-private val TOSHIAKI_REPLY_TO_OWN_LINE_COLOR = Color(0xFF4CAF50)
+internal val TOSHIAKI_OWN_POST_LINE_COLOR = Color(0xFFFF6E40)
+internal val TOSHIAKI_REPLY_TO_OWN_LINE_COLOR = Color(0xFF4CAF50)
 
 internal const val TOSHIAKI_THREAD_PRESS_HIGHLIGHT_KEY = "threadPressHighlight"
 
@@ -882,6 +882,8 @@ internal fun ToshiakiPostRow(
                 )
             }
         }
+        if (remember(post.messageHtml) { com.valoser.futacha.shared.model.isAdministratorWriting(post.messageHtml) })
+            com.valoser.futacha.shared.ui.AdministratorWritingLabel(Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
         val requestedPreviewUrl = resolveCompatPostPreviewUrl(post, upsThumbnailMethod, wifiConnected)
         val originalMediaUrl = resolveCompatViewerMediaUrl(post)
         val isUpsMedia = isCompatApuSmallMediaUrl(post.imageUrl ?: post.thumbnailUrl ?: "")

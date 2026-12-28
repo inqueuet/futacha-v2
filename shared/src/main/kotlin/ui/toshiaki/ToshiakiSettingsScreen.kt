@@ -271,7 +271,7 @@ private fun ToshiakiSettingsScreenBody(
         } else if (path == "root") {
             toshiakiRootSettingsGroups(appVersion, includeAppStateEntries = stateStore != null && !modernPresentation)
         } else toshiakiSettingsGroups(path, modernPresentation, includeAppStateEntries = stateStore != null && !modernPresentation)
-    }.let { if (calendarOffered) it else toshiakiWithoutAimogeCalendar(it) }
+    }.let { if (calendarOffered) it else toshiakiWithoutAimogeBoardRows(it) }
     var modeDialog by remember { mutableStateOf(false) }
     var ascii2dEndpointDialog by settingsDialogs.ascii2dEndpointDialogState
     var editingEntry by settingsDialogs.editingEntryState

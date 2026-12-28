@@ -55,7 +55,7 @@ internal class FutaberThreadPages(
         val ticket = threadLoad.adoption.begin()
         threadLoad.load = threadLoad.load.copy(isLoading = true, errorMessage = null)
         try {
-            val taken = fetch(automatic, handed?.getOrThrow())
+            val taken = fetch(automatic, handed?.getOrThrow()) { first -> showFirst(ticket, first) }
             val _ = putLive(ticket, taken) // an answer a newer page overtook is dropped
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -83,7 +83,7 @@ internal class FutaberThreadPages(
             // archives, by the same code as for a refresh.
             val gone = repository.probeThread(futaberHistoryThreadUrl(board, ref.threadId)) == ThreadPresence.GONE
             if (gone && threadLoad.confirmedGone) return null
-            val _ = putLive(ticket, fetch(automatic = false, handed = null)) // a newer page is on the screen: that one is read
+            val _ = putLive(ticket, fetch(automatic = false, handed = null, onFirstPage = null)) // a newer page is on the screen: that one is read
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -94,9 +94,23 @@ internal class FutaberThreadPages(
 
     // A page the parser cut short, or one with fewer posts than the tabs of the other modes expect, is filled in
     // from the archives (only the shared repository does; others return it as it is).
-    private suspend fun fetch(automatic: Boolean, handed: ThreadPageContent?): ShownThreadPage = fetchShownThreadPage(
-        repository, board.url, ref.threadId, futaberCompatThreadUrl(board, ref.threadId), automatic, handed = handed
+    private suspend fun fetch(
+        automatic: Boolean, handed: ThreadPageContent?, onFirstPage: (suspend (ThreadPage) -> Unit)?
+    ): ShownThreadPage = fetchShownThreadPage(
+        repository, board.url, ref.threadId, futaberCompatThreadUrl(board, ref.threadId), automatic, handed = handed,
+        onFirstPage = onFirstPage
     )
+
+    /** The page [showFirst] put on the screen: the whole one takes its place as if the screen had been empty. */
+    private var firstShown: ThreadPage? = null
+
+    /** With nothing on the screen, the posts the board gave are read while the archives are asked for the missing ones. */
+    private fun showFirst(ticket: PageAdoption.Ticket, first: ThreadPage) {
+        if (threadLoad.load.page != null || first.posts.isEmpty() || threadLoad.adoption.overtaken(ticket)) return
+        firstShown = first
+        threadLoad.load = threadLoad.load.copy(page = first)
+        listeners().onPageLoaded(first.posts)
+    }
 
     private suspend fun putLive(ticket: PageAdoption.Ticket, taken: ShownThreadPage): Boolean {
         val page = taken.content.page
@@ -115,7 +129,8 @@ internal class FutaberThreadPages(
         threadLoad.archiveNotice = if (siteFallen) "スレッドは落ちました" else null
         threadLoad.offlineCopyNotice = null
         // Only a load that changed the posts leaves something to go back to.
-        if (changed) threadLoad.previousPage = before
+        if (changed && before !== firstShown) threadLoad.previousPage = before
+        firstShown = null
         threadLoad.load = threadLoad.load.copy(page = page, errorMessage = null)
         newCount.onLivePage(page.posts.size)
         val told = listeners()

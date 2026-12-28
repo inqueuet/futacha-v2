@@ -17,10 +17,12 @@ sealed interface AimogePromptRequest {
     data object Approval : AimogePromptRequest
     /** Ask before sending (an unconfirmed post under another approval and the like). */
     data class Confirm(val message: String) : AimogePromptRequest
+    /** ふたボード wants its check of the person passed on [page] before a write; yes = the person says it is passed. */
+    data class FutaboardCheck(val page: String) : AimogePromptRequest
 }
 
 /**
- * The questions a write asks while it waits (AM-B10). One host per mode root ([com.valoser.futacha.shared.ui.aimoge.AimogeWritePromptHost])
+ * The questions a write asks while it waits: an あいもげ write's, and ふたボード's check of the person. One host per mode root ([com.valoser.futacha.shared.ui.aimoge.AimogeWritePromptHost])
  * shows [current] and answers it. With no host on screen (tests, the background) every question is answered "no" or
  * cancelled, whatever it asks, so nothing is sent without the person: no question takes a default answer of its own.
  * Before, the first post's close-or-delete choice and the del-or-report choice answered themselves with delete and del
@@ -199,8 +201,9 @@ object AimogeNotices {
     fun closeAll() { waiting.value = emptyList() }
 }
 
-/** Answers an in-app あいもげ link (a poll option); false for every other address, which the launcher opens. */
+/** Answers an in-app あいもげ link (a poll option, a page); false for every other address, which the launcher opens. */
 fun handleAimogeInternalLink(url: String): Boolean {
+    AimogePage.of(url)?.let { AimogePages.show(it); return true }
     val (postId, optionId) = AimogePollLinks.parse(url) ?: return false
     val handler = AimogePollLinks.handler
     if (handler == null) {

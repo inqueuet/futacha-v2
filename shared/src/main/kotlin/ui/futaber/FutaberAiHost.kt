@@ -299,12 +299,8 @@ internal fun FutaberAiCommandHost(
             is FutaberAiEffect.AddNgHeader -> stateStore.updateNgHeaders { it.futaberAppendDistinct(effect.header) }
                 .let { saved -> if (saved != com.valoser.futacha.shared.state.WordListEdit.SAVED) message = saved.message("") }
             is FutaberAiEffect.AddWatchWord -> {
-                val global = stateStore.updateWatchWords { it.futaberAppendDistinct(effect.word) }
-                // A board with its own watch words gets it too, as ふたちゃ's command does.
-                val own = effect.board?.let(::boardSettingKeys)?.let { keys ->
-                    stateStore.updateOwnBoardWatchWords(keys) { it.futaberAppendDistinct(effect.word) }
-                } ?: com.valoser.futacha.shared.state.WordListEdit.SAVED
-                listOf(global, own).firstOrNull { it != com.valoser.futacha.shared.state.WordListEdit.SAVED }?.let { failed -> message = failed.message("") }
+                val saved = stateStore.addWatchWord(effect.word, effect.board?.let(::boardSettingKeys))
+                if (saved != com.valoser.futacha.shared.state.WordListEdit.SAVED) message = saved.message("")
             }
             // A write refused, or saved copies left, is told instead of the command's done message.
             is FutaberAiEffect.DeleteHistory -> when (aiLastingWork.async { a.deleteHistory(effect.entry) }.await()) {

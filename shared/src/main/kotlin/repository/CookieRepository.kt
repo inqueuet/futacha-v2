@@ -25,6 +25,9 @@ interface WebViewCookies {
 
     /** Removes the cookie [name] of [domain] and [path] from the WebView's store, whether it was set for the host only or the domain. */
     suspend fun remove(domain: String, path: String, name: String)
+
+    /** The `name=value` header the WebView itself would send to [url], or null: no attribute can be read. */
+    suspend fun requestHeaderFor(url: String): String?
 }
 
 /**
@@ -68,6 +71,17 @@ class CookieRepository(
                 .toMap()
         }
     }
+
+    /**
+     * What the WebView would send to [url], for requests that carry it themselves
+     * ([com.valoser.futacha.shared.network.RequestCookie]): a site's check passed in a page of the app is a cookie of the
+     * WebView's, whose scope and lifetime cannot be read. It is asked anew for each write and never kept in the jar, so
+     * it lives as long as the WebView keeps it and no longer. Names and values the jar would not send are left out.
+     */
+    suspend fun webViewPairsFor(url: String): List<Pair<String, String>> =
+        com.valoser.futacha.shared.network.cookie.webViewCookiePairs(webViewCookies.requestHeaderFor(url)).filter { (name, value) ->
+            com.valoser.futacha.shared.network.isPersistentCookieNameAllowed(name) && com.valoser.futacha.shared.network.isPersistentCookieValueAllowed(value)
+        }
 
     /**
      * Stores a cookie using the same persistent jar as the board client.  This is

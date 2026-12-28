@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -52,7 +53,7 @@ fun classicPosterIdentities(post: ClassicPostSnapshot): List<ClassicPosterIdenti
 
 /** Header fields only: callers with a live Post need not allocate a compatibility snapshot. */
 internal fun classicPosterIdentities(timestamp: String, posterId: String?): List<ClassicPosterIdentity> {
-    val fromTimestamp = classicHeaderIdentityPattern.findAll(timestamp)
+    val fromTimestamp = classicHeaderIdentityPattern.eachMatch(timestamp)
         .mapNotNull { parseCompatPosterIdentity(it.value) }
         .toList()
     return (fromTimestamp + listOfNotNull(parseCompatPosterIdentity(posterId)))

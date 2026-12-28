@@ -7,6 +7,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
+import com.valoser.futacha.shared.util.ThreadWorkTime
 
 /**
  * 照合する文字列を包み、1,024文字読むごとに期限と取り消しを見る。JVM（java.util.regex）も Kotlin/Native の正規表現も、
@@ -68,6 +69,10 @@ internal val FTUTTER_NG_REGEX_MATCH_LIMIT: Duration = 200.milliseconds
  * 長さを少しずつ伸ばせば、遅くなり始めた所で気づき、次の1回もその何倍かで終わる（`(a|aa)+$`のような指数的なものは
  * 短い長さで見つかる）ので、どの環境でも途中で止める必要が無い。
  * JVM・iOSでは、期限の包みも合わせて使う。
+ *
+ * 時間は、このスレッドが働いた分だけを数える（[ThreadWorkTime]）。端末が忙しくて待たされた時間まで数えると、普通の
+ * パターンまで「遅い」になり、アプリを終えるまで使われなかった。それでも1回だけ遅い事はあるので、[FTUTTER_NG_REGEX_STEP_TRIES]
+ * 回とも遅い時だけ「時間がかかりすぎる」とする。
  */
 internal fun ftutterRegexIsTooSlow(
     regex: Regex,
@@ -78,7 +83,8 @@ internal fun ftutterRegexIsTooSlow(
     /** The probe lengths; としあき(仮) probes long texts further ([classicRegexIsSafeForLongText]). */
     lengths: List<Int> = FTUTTER_NG_REGEX_PROBE_LENGTHS,
     /** The time one probe of this length may take. */
-    stepLimitFor: (Int) -> Duration = { stepLimit }
+    stepLimitFor: (Int) -> Duration = { stepLimit },
+    timeSource: TimeSource = ThreadWorkTime
 ): Boolean {
     // ICU copies the input to native String storage, so neither coroutine cancellation
     // nor DeadlineCharSequence can stop a bad match. Reject this structural family
@@ -93,15 +99,17 @@ internal fun ftutterRegexIsTooSlow(
         lengths.any { length ->
             val probe = unit.repeat((length / unit.length).coerceAtLeast(1)) + "\u0001"
             val limit = stepLimitFor(length)
-            val started = TimeSource.Monotonic.markNow()
-            try {
-                val _ = regex.containsMatchIn(input(probe, started + limit * 4))
-                started.elapsedNow() > limit
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // 時間切れのほか、照合の中の深い再帰（JVM の StackOverflowError など）も使えないパターンとして扱う。
-                true
+            (1..FTUTTER_NG_REGEX_STEP_TRIES).all {
+                val started = timeSource.markNow()
+                try {
+                    val _ = regex.containsMatchIn(input(probe, started + limit * 4))
+                    started.elapsedNow() > limit
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    // 時間切れのほか、照合の中の深い再帰（JVM の StackOverflowError など）も使えないパターンとして扱う。
+                    true
+                }
             }
         }
     }
@@ -109,6 +117,9 @@ internal fun ftutterRegexIsTooSlow(
 
 /** 試しの1回に使える時間。普通の正規表現は数マイクロ秒で終わる。 */
 internal val FTUTTER_NG_REGEX_STEP_LIMIT: Duration = 25.milliseconds
+
+/** 試しの1つの長さを、遅かった時に試す回数。全部遅い時だけ、そのパターンを使わない。 */
+internal const val FTUTTER_NG_REGEX_STEP_TRIES = 3
 
 @OptIn(ExperimentalAtomicApi::class)
 internal fun ftutterRegexIsSafe(pattern: String, regex: Regex): Boolean {
@@ -133,6 +144,28 @@ internal fun ftutterMarkSlowNgPattern(pattern: String) {
         if (slowFtutterNgPatterns.compareAndSet(current, current + pattern)) return
     }
 }
+
+/** まとまりの時間の合計（予算）を使い切った回数。[FTUTTER_NG_REGEX_BUDGET_PASSES]回で、以後は使わない。 */
+@OptIn(ExperimentalAtomicApi::class)
+private val ftutterBudgetPasses = AtomicReference<Map<String, Int>>(emptyMap())
+
+/**
+ * [pattern] used up its time in one pass (one thread, one catalog). One very long thread says little about the rule, so it
+ * is set aside for good only after [FTUTTER_NG_REGEX_BUDGET_PASSES] passes; until then only the rest of the pass is
+ * undetermined.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+internal fun ftutterNgBudgetRanOut(pattern: String) {
+    while (true) {
+        val current = ftutterBudgetPasses.load()
+        val passes = (current[pattern] ?: 0) + 1
+        if (!ftutterBudgetPasses.compareAndSet(current, current + (pattern to passes))) continue
+        if (passes >= FTUTTER_NG_REGEX_BUDGET_PASSES) ftutterMarkSlowNgPattern(pattern)
+        return
+    }
+}
+
+internal const val FTUTTER_NG_REGEX_BUDGET_PASSES = 3
 
 /** NGの正規表現の照合が時間内に終わらなかった（破滅的なバックトラックなど）。 */
 internal class FtutterRegexTimeoutException : RuntimeException("NGの正規表現の照合が時間内に終わりませんでした")

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
@@ -39,8 +40,16 @@ data class ClassicThreadNgRuleIndex(
     /** 18-20: regular-expression words, matched against the body/header text as written. */
     val bodyAndHeaderRegexes: List<ClassicNgRegexWord> = emptyList(),
     val bodyRegexes: List<ClassicNgRegexWord> = emptyList(),
-    val headerRegexes: List<ClassicNgRegexWord> = emptyList()
+    val headerRegexes: List<ClassicNgRegexWord> = emptyList(),
+    /** The picture rules' `trimmedHashes`. */
+    val trimmedImagePhashes: List<String> = emptyList()
 ) {
+    @Volatile private var keptSimilar: Pair<Int, SimilarPictures>? = null
+
+    /** Kept here: asked for every post, and finding it by thousands of hashes each time is work of its own. */
+    internal fun similarPictures(threshold: Int): SimilarPictures = keptSimilar?.takeIf { it.first == threshold }?.second
+        ?: SimilarPictures.of(imagePhashes, threshold, trimmedImagePhashes).also { keptSimilar = threshold to it }
+
     /** A regular expression is probed and matched off the main thread (Android cannot stop a running match). */
     val hasRegex: Boolean
         get() = bodyAndHeaderRegexes.isNotEmpty() || bodyRegexes.isNotEmpty() || headerRegexes.isNotEmpty()
@@ -90,6 +99,7 @@ fun buildCompatThreadNgRuleIndex(
             .map(ClassicNgRule::normalizedValue).toSet(),
         imagePhashes = scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH }
             .map(ClassicNgRule::normalizedValue).toList(),
+        trimmedImagePhashes = scoped.filter { it.kind == ClassicNgKind.THREAD_IMAGE_PHASH }.flatMap { it.trimmedHashes },
         bodyAndHeaderRegexes = classicNgRegexWords(scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_WORD }),
         bodyRegexes = classicNgRegexWords(scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_IGNORE }),
         headerRegexes = classicNgRegexWords(scoped.asSequence().filter { it.kind == ClassicNgKind.THREAD_REFUSE })
@@ -122,7 +132,7 @@ private fun ClassicPostSnapshot.matchesCompatThreadNgWithoutText(
             // The 2nd and 3rd pictures hide their post as the first does.
             attachments.any { it.url in index.imageUrls || it.thumbnailUrl in index.imageUrls })) return true
     return imagePhashes.isNotEmpty() && index.imagePhashes.isNotEmpty() &&
-        SimilarPictures.of(index.imagePhashes, imagePhashThreshold).let { similar -> imagePhashes.any(similar::matches) }
+        index.similarPictures(imagePhashThreshold).let { similar -> imagePhashes.any(similar::matches) }
 }
 
 private fun ClassicThreadNgRuleIndex.hasTextWords(): Boolean =
@@ -301,7 +311,7 @@ fun extractCompatPosts(
         when (kind) {
             ClassicExtractionKind.OWN -> post.postNo in ownPostNos
             ClassicExtractionKind.MANY_SAIDANE ->
-                CLASSIC_EXTRACTION_NUMBER_REGEX.findAll(post.saidaneLabel.orEmpty()).lastOrNull()?.value?.toIntOrNull()?.let {
+                CLASSIC_EXTRACTION_NUMBER_REGEX.eachMatch(post.saidaneLabel.orEmpty()).lastOrNull()?.value?.toIntOrNull()?.let {
                     it >= saidaneThreshold
                 } == true
             ClassicExtractionKind.MANY_REPLIES -> post.referencedCount >= quoteThreshold

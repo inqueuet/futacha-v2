@@ -52,3 +52,36 @@ suspend fun fetchAimogeEvents(from: String, to: String): String =
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         AimogeApi(AimogeSharedClient.http()).events(from, to)
     }
+
+/** What the site tells of a thread's changing parts, without its posts (raw JSON), off the main thread. */
+internal suspend fun fetchAimogeThreadState(slug: String, threadId: String): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        // Past any post's number: only the thread's own fields are wanted.
+        AimogeApi(AimogeSharedClient.http()).threadState(threadId, after = 100_000, slug = slug)
+    }
+
+/** The boards (raw JSON), then a board's rules and its readers, off the main thread. */
+internal suspend fun fetchAimogeBoards(): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { AimogeApi(AimogeSharedClient.http()).boards() }
+internal suspend fun fetchAimogeBoardTerms(slug: String): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { AimogeApi(AimogeSharedClient.http()).boardTerms(slug) }
+internal suspend fun fetchAimogeOnlineUsers(slug: String): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { AimogeApi(AimogeSharedClient.http()).onlineUsers(slug) }
+
+/** How much is written on each board (raw JSON), off the main thread. */
+internal suspend fun fetchAimogeBoardStats(): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { AimogeApi(AimogeSharedClient.http()).boardStats() }
+
+/** How much room the archive of [slug] takes (raw JSON), off the main thread. */
+internal suspend fun fetchAimogeArchiveStorage(slug: String): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { AimogeApi(AimogeSharedClient.http()).archiveStorage(slug) }
+
+/** The writer over the shared port for what belongs to no thread (an event's 「興味あり」); it shares the app's one record. */
+internal fun aimogeSharedWriter(): AimogeWriteRepository =
+    AimogeWriteRepository(AimogeWriteApi(AimogeSharedClient.http()), { AimogeAuthRegistry.auth }, AimogeWriteRegistry.ledger())
+
+/** A page of the あいもげ announcements (raw JSON) over the shared port, off the main thread. */
+suspend fun fetchAimogeAnnouncements(limit: Int, offset: Int): String =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        AimogeApi(AimogeSharedClient.http()).announcements(limit, offset)
+    }

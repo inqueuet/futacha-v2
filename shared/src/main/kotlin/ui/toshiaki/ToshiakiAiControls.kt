@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -46,13 +47,13 @@ internal fun ToshiakiAiSettingsControls(stateStore: AppStateStore?) {
         Text("AI設定はふたちゃモードと共通です。初期状態では要約・荒らし非表示ともにOFFです。",
             color = MaterialTheme.colorScheme.onSurface)
         OpenAiConnectionControls(ngStyleHiding = true)
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("スレ要約（端末AIのみ）", Modifier.weight(1f).padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurface)
             Switch(summary, { enabled -> save { it.setThreadSummaryModeEnabled(enabled) } },
                 enabled = stateStore != null && (summary || availability.supportsThreadSummary),
                 modifier = Modifier.testTag("compat-ai-summary-enabled"))
         }
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("荒らし非表示", Modifier.weight(1f).padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurface)
             Switch(moderation, { enabled -> save { it.setAiPostFilterEnabled(enabled) } },
                 enabled = stateStore != null && (moderation || availability.supportsPostModeration),
@@ -61,7 +62,7 @@ internal fun ToshiakiAiSettingsControls(stateStore: AppStateStore?) {
         Text("判定対象のレスをNGと同じように一覧から非表示にします。NG表示切替で一時的に再表示でき、NG抽出でも確認できます。手動NGには登録しません。",
             color = MaterialTheme.colorScheme.onSurface)
         // The command gate is shared with ふたちゃ; before this row the setting could only be switched from that mode.
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("AIアプリ操作（アルファ版）", Modifier.weight(1f).padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurface)
             Switch(aiCommand && ALPHA_AI_COMMAND_ENABLED, { enabled -> if (ALPHA_AI_COMMAND_ENABLED) save { it.setAiCommandEnabled(enabled) } },
                 enabled = stateStore != null && ALPHA_AI_COMMAND_ENABLED,
@@ -80,7 +81,7 @@ internal fun ToshiakiThreadAiPanel(state: ToshiakiThreadAiState, onRetry: () -> 
     Surface(color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.fillMaxWidth().heightIn(max = 190.dp).verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp).testTag("compat-thread-ai-panel")) {
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { expanded = !expanded }, modifier = Modifier.weight(1f)) {
                     Text(if (expanded) "スレ要約・閉じる" else "スレ要約・開く", color = MaterialTheme.colorScheme.onSurface)
                 }

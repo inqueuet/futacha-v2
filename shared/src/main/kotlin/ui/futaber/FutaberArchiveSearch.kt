@@ -173,7 +173,7 @@ internal fun FutaberArchiveSearchSheet(
                                     )
                                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                         Text(
-                                            item.title?.takeIf { it.isNotBlank() } ?: "No.${item.threadId}", color = colors.body, fontSize = 14.sp,
+                                            item.shownLine.ifBlank { "No.${item.threadId}" }, color = colors.body, fontSize = 14.sp,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis
                                         )
                                         Text(futaberArchiveItemLine(item), color = colors.meta, fontSize = 12.sp)

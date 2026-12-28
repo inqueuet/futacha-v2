@@ -359,9 +359,10 @@ private fun ToshiakiCatalogScreenContent(
     // The order asked for now: only a load for it may show its list (ToshiakiCatalogLoadState.showIfAsked).
     catalogLoad.askedOrder = { ToshiakiCatalogOrder(catalogLoad.preference.sort, catalogExtraMode) }
     var contextItem by remember { mutableStateOf<CatalogItem?>(null) }
-    var ngWordPickItem by remember { mutableStateOf<CatalogItem?>(null) }
+    var wordPick by remember { mutableStateOf<Pair<CatalogItem, PickedWordList>?>(null) }
     var catalogImageNgRegistrationItem by remember { mutableStateOf<CatalogItem?>(null) }
     var droppedDialogItems by catalogDialogs.droppedDialogItemsState
+    var droppedIsolatedOnly by catalogDialogs.droppedIsolatedOnlyState
     var droppedCatalogItems by catalogDialogs.droppedCatalogItemsState
     var droppedCatalogItemsLoaded by catalogDialogs.droppedCatalogItemsLoadedState
     var suppressedDroppedThreadIds by catalogDialogs.suppressedDroppedThreadIdsState
@@ -760,6 +761,7 @@ private fun ToshiakiCatalogScreenContent(
                     val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation {
                         store.saveImagePhashes(mapOf(classicImagePhashCachePreferenceKey(url) to phash))
                     }
+                    val trimmed = fetchTrimmedPictureHashes(client, phash, listOf(url, item.thumbnailUrl), catalogPhashImageLoader)
                     val scopeKey = classicThreadImageNgScopeKey(board.key, localOnly)
                     // Not saved (its board or tab went away meanwhile): thrown, so the screen says it failed instead of 「登録しました」.
                     check(store.upsertNgRule(
@@ -770,7 +772,8 @@ private fun ToshiakiCatalogScreenContent(
                             normalizedValue = phash,
                             imageUrl = item.thumbnailUrl ?: url,
                             memo = memo.cutText(MAX_COMPAT_NG_MEMO_CHARS),
-                            createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
+                            createdAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
+                            trimmedHashes = trimmed
                         )
                     )) { "the NG rule was not saved" }
                     transientMessage = "画像pHash NGに登録しました"
@@ -1055,7 +1058,9 @@ private fun ToshiakiCatalogScreenContent(
         },
         ToshiakiToolbarCommand("dropped", toshiakiToolbarArtwork(ClassicToolbarSurface.CATALOG, "dropped"), "消えたスレ") {
             launchCatalogLoadSafely("dropped catalog load", "消えたスレを読み込めませんでした") {
-                droppedDialogItems = store.loadDroppedCatalogItems(board.key)
+                val loaded = store.loadDroppedCatalogItems(board.key)
+                droppedIsolatedOnly = false
+                droppedDialogItems = loaded
             }
         },
         ToshiakiToolbarCommand(
@@ -1080,6 +1085,9 @@ private fun ToshiakiCatalogScreenContent(
     ).let { rememberSteadyToolbarCommands(it) }
     droppedDialogItems?.let { dropped ->
         BackHandler { droppedDialogItems = null }
+        val enableTracking: () -> Unit = {
+            catalogStoreWork.launchTold("dropped thread tracking") { store.savePreference(TOSHIAKI_DROPPED_TRACKING_STORAGE_KEY, "ON") }
+        }
         ToshiakiDroppedCatalogScreen(
             boardName = board.name,
             entries = dropped,
@@ -1100,7 +1108,9 @@ private fun ToshiakiCatalogScreenContent(
                 val key = canonicalizeSiteThreadUrlAsLegacy(item.threadUrl)?.let { compatTabKey(it.canonicalUrl) }
                 key != null && tabs.any { it.key == key }
             },
-            onSendDel = effectiveRepository?.let { toshiakiCatalogDelSender(it, board.originalUrl) }
+            onSendDel = effectiveRepository?.let { toshiakiCatalogDelSender(it, board.originalUrl) },
+            isolatedOnly = droppedIsolatedOnly,
+            onEnableTracking = enableTracking.takeIf { !catalogDroppedTrackingEnabled }
         )
         return
     }
@@ -1191,6 +1201,14 @@ private fun ToshiakiCatalogScreenContent(
                 }
             },
             extraModes = if (catalogExtraModesEnabled) ToshiakiCatalogExtraMode.entries else emptyList(),
+            onIsolated = {
+                sortDialogOpen = false
+                launchCatalogLoadSafely("isolated catalog load", "隔離されたスレを読み込めませんでした") {
+                    val loaded = store.loadDroppedCatalogItems(board.key)
+                    droppedIsolatedOnly = true
+                    droppedDialogItems = loaded
+                }
+            },
             onExtraSelected = { mode ->
                 sortDialogOpen = false
                 catalogExtraMode = mode
@@ -1303,7 +1321,7 @@ private fun ToshiakiCatalogScreenContent(
     }
     contextItem?.let { item ->
         val mediaAvailable = item.fullImageUrl != null || item.thumbnailUrl != null
-        val choices = toshiakiCatalogContextLabels() + TOSHIAKI_CATALOG_PICK_NG_WORD
+        val choices = toshiakiCatalogContextLabels() + TOSHIAKI_CATALOG_PICK_NG_WORD + TOSHIAKI_CATALOG_PICK_WATCH_WORD
         ToshiakiLegacyChoiceDialog(
             onDismiss = { contextItem = null },
             choices = choices,
@@ -1321,7 +1339,8 @@ private fun ToshiakiCatalogScreenContent(
                     "NGスレッドに登録" -> addNgRules(item, thread = true, word = false, image = false)
                     "NGスレッドとNGワードに登録" -> addNgRules(item, thread = true, word = true, image = false)
                     "NG画像に登録" -> catalogImageNgRegistrationItem = item
-                    TOSHIAKI_CATALOG_PICK_NG_WORD -> ngWordPickItem = item
+                    TOSHIAKI_CATALOG_PICK_NG_WORD -> wordPick = item to PickedWordList.NG
+                    TOSHIAKI_CATALOG_PICK_WATCH_WORD -> wordPick = item to PickedWordList.WATCH
                     "delを送信する" -> pendingDelete = ToshiakiCatalogDeleteRequest(item)
                     "delとNGスレッドに登録" ->
                         pendingDelete = ToshiakiCatalogDeleteRequest(item, addThreadNg = true)
@@ -1334,13 +1353,19 @@ private fun ToshiakiCatalogScreenContent(
             }
         )
     }
-    ngWordPickItem?.let { item ->
-        ToshiakiNgWordPickDialog(
-            text = item.title.orEmpty(),
-            onDismiss = { ngWordPickItem = null },
+    wordPick?.let { (item, list) ->
+        ToshiakiWordPickDialog(
+            // The whole title: the cell's own is cut to the shown length, and the words are matched with the whole.
+            text = catalogFullTitles[item.id] ?: item.title.orEmpty(),
+            list = list,
+            onDismiss = { wordPick = null },
             onRegister = { word ->
-                ngWordPickItem = null
-                addNgWord(word)
+                wordPick = null
+                when (list) {
+                    PickedWordList.NG -> addNgWord(word)
+                    // This board or every board is asked next, as for the other rules of the catalog.
+                    PickedWordList.WATCH -> chooseCatalogRule(item.copy(title = word), ClassicNgKind.CATALOG_EXTRACT)
+                }
             }
         )
     }

@@ -17,6 +17,8 @@ internal class ToshiakiCatalogDialogState {
     var serverSearchOpen by serverSearchOpenState
     val droppedDialogItemsState = mutableStateOf<List<ClassicDroppedCatalogItem>?>(null)
     var droppedDialogItems by droppedDialogItemsState
+    /** The dropped-threads list was opened from 「隔離」 of the orders: only the isolated ones. */
+    val droppedIsolatedOnlyState = mutableStateOf(false)
     val droppedCatalogItemsState = mutableStateOf<List<ClassicDroppedCatalogItem>>(emptyList())
     var droppedCatalogItems by droppedCatalogItemsState
     val droppedCatalogItemsLoadedState = mutableStateOf(false)

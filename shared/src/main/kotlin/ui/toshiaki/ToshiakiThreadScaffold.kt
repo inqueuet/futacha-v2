@@ -301,6 +301,7 @@ internal fun ToshiakiThreadScaffold(
                         TextButton(onClick = { stopReadAloudByUser() }) { Text("停止") }
                     }
                     ToshiakiTitleStrip(tabs, tab)
+                    com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(tab.canonicalUrl)
                     ToshiakiThreadAiPanel(threadAi, onRetry = { aiRetry++ })
                 }
         },

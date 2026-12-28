@@ -407,7 +407,7 @@ internal fun ToshiakiPostContextMenuHost(
     listState: LazyListState,
     ngPostState: MutableState<ClassicPostSnapshot?>,
     onHeaderLongClickFn: (ClassicPostSnapshot) -> Unit,
-    onOpenPostWithText: (String, com.valoser.futacha.shared.classic.ClassicOpeningTextPlacement) -> Unit,
+    onQuickReply: (String) -> Unit,
     outlivingWork: ToshiakiThreadOutlivingWork,
     preferences: Map<String, String>,
     quoteStackState: MutableState<List<ToshiakiQuoteFrame>>,
@@ -434,7 +434,7 @@ internal fun ToshiakiPostContextMenuHost(
             preferences = preferences,
             storedPostDeleteKey = storedPostDeleteKey,
             outlivingWork = outlivingWork,
-            onOpenPostWithText = onOpenPostWithText,
+            onQuickReply = onQuickReply,
             onHeaderLongClick = { onHeaderLongClick(it) },
             snapshotState = snapshotState,
             contextPostState = contextPostState,
@@ -722,6 +722,7 @@ internal fun ToshiakiImageNgRegistrationHost(
                     launchThreadStoreSafely("thread image pHash NG registration", "画像NGの保存に失敗しました") {
                         fetchCompatImagePhash(client, mediaUrl, fallbackImageUrl = post.thumbnailUrl)
                             .onSuccess { phash ->
+                                val trimmed = fetchTrimmedPictureHashes(client, phash, listOf(mediaUrl, post.thumbnailUrl))
                                 // Not saved (its board or tab went away meanwhile): thrown, so the screen says it failed instead of 「登録しました」.
                                 check(store.upsertNgRule(
                                     ClassicNgRule(
@@ -731,7 +732,8 @@ internal fun ToshiakiImageNgRegistrationHost(
                                         normalizedValue = phash,
                                         imageUrl = mediaUrl,
                                         memo = memo,
-                                        createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
+                                        createdAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
+                                        trimmedHashes = trimmed
                                     )
                                 )) { "the NG rule was not saved" }
                                 outlivingWork.report("画像pHash NGに登録しました")

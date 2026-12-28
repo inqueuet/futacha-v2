@@ -124,6 +124,8 @@ class FutachaDraftSendAttemptTest {
             compose.waitForIdle()
             sending = FutachaSendAttempt(sent)
             compose.waitForIdle()
+            // The sent text is stored first: an edit before that write began took its place, and the store saw one write or two.
+            runBlocking { FutachaDraftWriter.answer { } }
             fields = FutachaDraftFields(comment = "送る本文\n追記")
             compose.waitForIdle()
             compose.mainClock.advanceTimeBy(FUTACHA_DRAFT_DEBOUNCE_MILLIS + 500L)

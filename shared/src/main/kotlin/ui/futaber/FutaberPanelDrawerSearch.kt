@@ -171,7 +171,7 @@ internal fun futaberAddBoardAlertReason(input: String, existing: List<BoardSumma
     if (trimmed.isEmpty() || trimmed == "https://" || trimmed == "http://") return "板のアドレスを入力してください"
     when (val aimoge = com.valoser.futacha.shared.ui.aimoge.classifyAimogeBoardUrlInput(trimmed)) {
         com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.NotAimoge -> Unit
-        com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> return null
+        is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> return null
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Refused ->
             return aimoge.message
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Board ->

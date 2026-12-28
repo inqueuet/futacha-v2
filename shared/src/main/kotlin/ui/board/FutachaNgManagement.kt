@@ -14,6 +14,7 @@ import com.valoser.futacha.shared.ui.toshiaki.ToshiakiNgRuleManagementDialog
 import com.valoser.futacha.shared.classic.classicPreferenceStorageKey
 import com.valoser.futacha.shared.ui.toshiaki.ToshiakiImageNgRegistrationDialog
 import com.valoser.futacha.shared.ui.toshiaki.fetchCompatImagePhash
+import com.valoser.futacha.shared.ui.toshiaki.fetchTrimmedPictureHashes
 import com.valoser.futacha.shared.ui.toshiaki.isCompatVideoMediaUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -50,7 +51,10 @@ internal fun FutachaImageNgRegistration(features: FutachaSharedFeatures, boardKe
                             cachedImageLoader = imageLoader,
                             resolveMissingUrl = resolveMissingImageUrl).getOrThrow()
                     },
-                    prepareBoardScope = prepareBoardScope)
+                    prepareBoardScope = prepareBoardScope,
+                    fetchTrimmed = { hash ->
+                        features.httpClient?.let { fetchTrimmedPictureHashes(it, hash, listOf(imageUrl, previewImageUrl), imageLoader) }.orEmpty()
+                    })
                 onDismiss()
             } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
                 // A time-out is a kind of cancellation, but this registration was not cancelled: it is said (re-audit L34:
@@ -81,7 +85,9 @@ internal suspend fun registerFutachaImageNgRule(
     memo: String,
     localOnly: Boolean,
     fetchHash: suspend () -> String,
-    prepareBoardScope: (suspend () -> Unit)? = null
+    prepareBoardScope: (suspend () -> Unit)? = null,
+    /** The hashes of the trimmed forms of the picture whose hash is given (`fetchTrimmedPictureHashes`). */
+    fetchTrimmed: suspend (String) -> List<String> = { emptyList() }
 ) {
     val kind = if (source == ClassicImageNgSource.CATALOG) ClassicNgKind.CATALOG_IMAGE_PHASH else ClassicNgKind.THREAD_IMAGE_PHASH
     val targetScope = if (localOnly) boardKey else "*"
@@ -97,8 +103,9 @@ internal suspend fun registerFutachaImageNgRule(
             store.saveImagePhashes(mapOf(com.valoser.futacha.shared.classic.classicImagePhashCachePreferenceKey(imageUrl) to hash))
         }
     }
+    val trimmed = fetchTrimmed(hash)
     check(store.upsertNgRule(ClassicNgRule(classicNgRuleId(kind, targetScope, hash), kind,
-        targetScope, hash, Clock.System.now().toEpochMilliseconds(), imageUrl, memo.cutText(300)))) {
+        targetScope, hash, Clock.System.now().toEpochMilliseconds(), imageUrl, memo.cutText(300), trimmedHashes = trimmed))) {
         "適用先が削除されたため登録できませんでした"
     }
 }
@@ -184,7 +191,7 @@ internal fun FutachaNgManagementDialog(
                 // Preserve the stable identity while changing value/scope, as the shared store expects.
                 val editedScope = futachaNgRuleEditScope(rule.scopeKey, global, image, boardKey, tabKey, textGlobalOnly)
                 check(features.store.upsertNgRule(rule.copy(scopeKey = editedScope, normalizedValue = value,
-                    memo = memo))) { "対象の板またはスレッドがありません" }
+                    trimmedHashes = rule.trimmedHashesFor(value), memo = memo))) { "対象の板またはスレッドがありません" }
             } },
             onDelete = { rule -> perform { features.store.deleteNgRule(rule.id) } },
             onDeleteAll = { selected -> perform { features.store.deleteNgRules(selected.map { it.id }) } },

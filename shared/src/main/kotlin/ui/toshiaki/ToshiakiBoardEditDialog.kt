@@ -507,18 +507,18 @@ internal fun validateCompatBoardInput(
     )
 }
 
-/** An あいもげ board URL in としあき(仮)'s 「新しい板の追加」: added (the name may be empty) or refused with the reason. */
+/** A board URL of あいもげ or ふたボード in としあき(仮)'s 「新しい板の追加」: added (the name may be empty) or refused with the reason. */
 internal sealed interface ToshiakiAimogeBoardInput {
-    data object SelectBoards : ToshiakiAimogeBoardInput
+    data class SelectBoards(val site: com.valoser.futacha.shared.site.BoardSite) : ToshiakiAimogeBoardInput
     data class Add(val url: String) : ToshiakiAimogeBoardInput
     data class Refused(val message: String) : ToshiakiAimogeBoardInput
 }
 
-/** null for an address that is not あいもげ's (the Futaba checks decide). */
+/** null for an address that is neither あいもげ's nor ふたボード's (the Futaba checks decide). */
 internal fun toshiakiAimogeBoardInput(rawUrl: String, existingBoards: List<ClassicBoard>): ToshiakiAimogeBoardInput? =
     when (val input = com.valoser.futacha.shared.ui.aimoge.classifyAimogeBoardUrlInput(rawUrl.replace(" ", ""))) {
         com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.NotAimoge -> null
-        com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> ToshiakiAimogeBoardInput.SelectBoards
+        is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> ToshiakiAimogeBoardInput.SelectBoards(input.site)
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Refused ->
             ToshiakiAimogeBoardInput.Refused(input.message)
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Board ->
@@ -583,9 +583,9 @@ internal fun ToshiakiBoardEditDialog(
                 if (urlEditable) {
                     when (val aimoge = toshiakiAimogeBoardInput(url, existingBoards)) {
                         null -> Unit
-                        ToshiakiAimogeBoardInput.SelectBoards -> {
+                        is ToshiakiAimogeBoardInput.SelectBoards -> {
                             error = null
-                            aimogeAdder.selectBoards()
+                            aimogeAdder.selectBoards(aimoge.site)
                             return@TextButton
                         }
                         is ToshiakiAimogeBoardInput.Refused -> { error = aimoge.message; return@TextButton }

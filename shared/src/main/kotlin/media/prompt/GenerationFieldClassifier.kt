@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.media.prompt
 
+import com.valoser.futacha.shared.text.eachMatch
 import kotlinx.serialization.json.*
 
 internal data class GenerationTextField(val key: String, val value: String, val source: String)
@@ -46,7 +47,7 @@ internal fun classifyGenerationFields(fields: List<GenerationTextField>): List<G
 }
 
 internal fun parseA1111(value: String, source: String): GenerationCandidate {
-    val settingsMatch = Regex("(?m)^Steps: [0-9]+, [^\\r\\n]*").findAll(value).lastOrNull()
+    val settingsMatch = Regex("(?m)^Steps: [0-9]+, [^\\r\\n]*").eachMatch(value).lastOrNull()
     if (settingsMatch == null || !settingsMatch.value.contains("Sampler:") || !settingsMatch.value.contains("Seed:") ||
         value.substring(settingsMatch.range.last + 1).isNotBlank()) {
         return GenerationCandidate(source, null, raw = value, isAi = false)
@@ -57,7 +58,7 @@ internal fun parseA1111(value: String, source: String): GenerationCandidate {
         else -> end
     }
     val bodyEnd = withoutSeparator(settingsMatch.range.first)
-    val negatives = Regex("(?m)^Negative prompt: ?").findAll(value.substring(0, bodyEnd)).toList()
+    val negatives = Regex("(?m)^Negative prompt: ?").eachMatch(value.substring(0, bodyEnd)).toList()
     if (negatives.size > 1) {
         // A quoted heading or duplicated generation block is ambiguous. Never let
         // an earlier negative section silently become the ordinary positive copy.

@@ -70,6 +70,11 @@ internal class CatalogRuntimeViewModel : ViewModel() {
         shownLoadKey = key
     }
 
+    private var toTopAsked = false
+
+    /** Once per opening from the boards (this lives as long as that): 「板一覧から開いた時だけ更新して先頭へ」 goes to the top then. */
+    fun takeOpening(): Boolean = !toTopAsked.also { toTopAsked = true }
+
     /** The screen left: its scope cancelled any running load, so nothing may look busy or finished on return. */
     fun releaseScreen() {
         val running = catalogLoadJob.value

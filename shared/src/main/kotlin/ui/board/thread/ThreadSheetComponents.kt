@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.model.ThreadMenuEntryConfig
 import com.valoser.futacha.shared.model.ThreadMenuEntryId
@@ -236,17 +237,14 @@ internal fun ReadAloudIndicator(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier
-            .padding(horizontal = 16.dp)
-            .wrapContentHeight(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f)
+        modifier = modifier.fillMaxWidth().testTag("futacha-read-aloud-indicator"),
+        color = MaterialTheme.colorScheme.primaryContainer
     ) {
         Text(
             text = "読み上げ中: No.${segment.postId}",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
         )
     }
 }

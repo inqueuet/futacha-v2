@@ -7,6 +7,16 @@ const val POST_HIDDEN_TEXT_CLASS = "aimoge-spoiler"
 const val POST_HIDDEN_TEXT_MARK = "（隠し文字）"
 
 /**
+ * What marks the start of the lines the app itself adds under a body (あいもげ's poll, the threads before and after). A
+ * thread is named by its poster's own words only: a first post with a picture and no text was named 「アンケート」, and
+ * ふたったー風, which joins all lines, put the time left into the name.
+ */
+internal const val POST_ADDED_LINES_MARK = "<span class=\"aimoge-added\"></span>"
+
+/** [html] without the lines the app added under the body ([POST_ADDED_LINES_MARK]): what names a thread. */
+internal fun bodyWithoutAddedLines(html: String): String = html.substringBefore(POST_ADDED_LINES_MARK)
+
+/**
  * Who reads a post body's text. Every place that turns a body into text says which (a structural test:
  * `PostBodyTextArchitectureTest`), so hidden text never leaves the screen by a conversion that forgot it.
  */

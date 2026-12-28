@@ -981,22 +981,32 @@ internal fun FutaberPostRow(
             ordinal, post, idLabel, ipCount, replyCount, onRepliesTap, onIdTap, onSaidaneTap, onNgTap, onLongPress,
             onIpLongPress = onIpLongPress, onTap = onTap
         )
+        if (remember(post.messageHtml) { com.valoser.futacha.shared.model.isAdministratorWriting(post.messageHtml) })
+            com.valoser.futacha.shared.ui.AdministratorWritingLabel(Modifier.padding(top = 2.dp))
         // あいもげ: dice results in bold, hidden text covered until tapped (null for a Futaba body).
         val decorations = remember(post.messageHtml) { com.valoser.futacha.shared.ui.board.aimogeLineDecorations(post.messageHtml) }
         val firstSpoilers = remember(decorations) { decorations?.let { com.valoser.futacha.shared.ui.board.aimogeFirstSpoilerIndexes(it) } }
         var revealedSpoilers by remember(post.messageHtml) { mutableStateOf(emptySet<Int>()) }
         val diceColor = com.valoser.futacha.shared.ui.board.DiceColorState.color
+        val pollLinks = remember(post.messageHtml) { futaberPollLinks(post.messageHtml, lines) }
         Column(Modifier.padding(top = FUTABER_POST_HEADER_GAP_DP.dp)) {
             lines.forEachIndexed { lineIndex, line ->
-                val links = remember(line) { FutaberBodyLineCache.links(line) }
+                val pollLink = pollLinks[lineIndex]
+                // An option keeps its characters over an address its label may look like: pressing it answers the poll.
+                val links = remember(line, pollLink) { if (pollLink == null) FutaberBodyLineCache.links(line) else emptyList() }
                 val lineDecorations = decorations?.getOrNull(lineIndex).orEmpty()
                 val hasSpoiler = lineDecorations.any { it.kind == com.valoser.futacha.shared.ui.board.AimogeDecorationKind.SPOILER }
-                val annotatedLine = remember(line, links, colors.link, lineDecorations, revealedSpoilers, diceColor) { androidx.compose.ui.text.buildAnnotatedString {
+                val annotatedLine = remember(line, links, pollLink, colors.link, lineDecorations, revealedSpoilers, diceColor) { androidx.compose.ui.text.buildAnnotatedString {
                     append(line)
                     links.forEach { link ->
                         addStringAnnotation("body-url", link.url, link.start, link.endExclusive)
                         addStyle(androidx.compose.ui.text.SpanStyle(color = colors.link,
                             textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), link.start, link.endExclusive)
+                    }
+                    pollLink?.let { (range, url) ->
+                        addStringAnnotation(FUTABER_POLL_TAG, url, range.first, range.last + 1)
+                        addStyle(androidx.compose.ui.text.SpanStyle(color = colors.link,
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), range.first, range.last + 1)
                     }
                 }.withAimogeDecorations(lineDecorations, revealedSpoilers, colors.body, firstSpoilers?.getOrNull(lineIndex) ?: 0, diceColor) }
                 var lineLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
@@ -1026,7 +1036,7 @@ internal fun FutaberPostRow(
                     }
                 }
                 // Only the lines whose touches were the body's own (not a line to quote, not a quote that opens its source).
-                val linked = !(quoteMode && !isQuote && line.isNotBlank() && !post.isDeleted) && !canOpen && (links.isNotEmpty() || hasSpoiler)
+                val linked = !(quoteMode && !isQuote && line.isNotBlank() && !post.isDeleted) && !canOpen && (links.isNotEmpty() || pollLink != null || hasSpoiler)
                 // Read at the tap, not written to a state on every frame of a scroll (re-audit L9).
                 val placed = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                 BodyLinkTouches {
@@ -1052,7 +1062,7 @@ internal fun FutaberPostRow(
                                     }
                                 }
                                 .testTag("futaber-quote-line")
-                        } else if (links.isNotEmpty() || hasSpoiler) Modifier
+                        } else if (links.isNotEmpty() || pollLink != null || hasSpoiler) Modifier
                             .then(onLinkLongPress)
                             .pointerInput(Unit) {
                                 // Off the links a long press is the post's, as before; a tap there opens nothing.
@@ -1201,6 +1211,23 @@ private object FutaberBodyLineCache {
 }
 
 /** The tags made into links on a line of the body (hidden text is taken first by the shared part). */
-private val FUTABER_LINK_TAGS = listOf("body-url")
+private val FUTABER_LINK_TAGS = listOf(FUTABER_POLL_TAG, "body-url")
+
+/** An あいもげ poll's option: a press answers the poll; a long press is the post's own (its address is the app's). */
+private const val FUTABER_POLL_TAG = "body-poll"
+
+/** The poll options among [lines] of the body [html], by line: where the option's label stands in its line, and its link. */
+private fun futaberPollLinks(html: String, lines: List<String>): Map<Int, Pair<IntRange, String>> {
+    val found = com.valoser.futacha.shared.network.aimoge.aimogeInAppLinks(html, lines.joinToString("\n"))
+    if (found.isEmpty()) return emptyMap()
+    val out = HashMap<Int, Pair<IntRange, String>>()
+    var start = 0
+    lines.forEachIndexed { index, line ->
+        found.firstOrNull { it.first.first in start..start + line.length }
+            ?.let { (range, url) -> out[index] = (range.first - start..range.last - start) to url }
+        start += line.length + 1
+    }
+    return out
+}
 
 private val keepEveryFutaberLink: (BodyLink) -> Boolean = { true }

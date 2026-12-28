@@ -26,7 +26,7 @@ internal fun rememberFutachaSharedRepository(repository: BoardRepository): Board
     val features = LocalFutachaSharedFeatures.current
     return remember(repository, features?.store, features?.httpClient) {
         // An opened MHT file is the page itself: no shared cache or supplement in front of it (re-audit M30).
-        if (features == null || repository is FutachaStaticThreadRepository) repository else FutachaSharedBoardRepository(repository, features.store, features.httpClient, features.catalogCache)
+        if (features == null || repository is FutachaStaticThreadRepository) repository else FutachaSharedBoardRepository(repository, features.store, features.httpClient, features.catalogCache, entryRefreshOffered = true)
     }
 }
 
@@ -37,7 +37,9 @@ internal class FutachaSharedBoardRepository(
     private val delegate: BoardRepository,
     private val store: ClassicStore,
     private val httpClient: FutachaHttp?,
-    private val catalogCache: FutachaCatalogMemoryCache = FutachaCatalogMemoryCache()
+    private val catalogCache: FutachaCatalogMemoryCache = FutachaCatalogMemoryCache(),
+    /** Whether the mode shows 「板一覧から開いた時だけ更新して先頭へ」 (ふたちゃ alone): the others never follow a value set there. */
+    private val entryRefreshOffered: Boolean
 ) : BoardRepository by delegate {
     override suspend fun getCatalogFetchSettings(): CatalogFetchSettings =
         classicCatalogFetchSettingsFromPreferences(store.preferences.first()) ?: delegate.getCatalogFetchSettings()
@@ -46,18 +48,21 @@ internal class FutachaSharedBoardRepository(
      * あいもげ boards go straight to [delegate]: no cache server, supplement, Futaba address or cxyl (AM-B4). The
      * Futaba paths below are left exactly as they were.
      */
-    private fun isAimoge(url: String): Boolean = boardSiteOf(url) == BoardSite.AIMOGE
+    /** A site of its own is read from itself alone: no Futaba catalog settings, cache server or archive. */
+    private fun isAnotherSite(url: String): Boolean = boardSiteOf(url) != BoardSite.FUTABA
 
     private val catalogMutex = Mutex()
     private val openedCatalogs = mutableSetOf<String>()
     override suspend fun getThread(board: String, threadId: String): ThreadPage = getThreadContent(board, threadId).page
     override suspend fun getThreadByUrl(threadUrl: String): ThreadPage = getThreadContentByUrl(threadUrl).page
     override suspend fun getCatalogPage(board: String, mode: CatalogMode): CatalogPageContent {
-        if (isAimoge(board)) return delegate.getCatalogPage(board, mode)
+        if (isAnotherSite(board)) return delegate.getCatalogPage(board, mode)
         val preferences = store.preferences.first()
         val cacheKey = "$board|$mode"
         val firstOpen = catalogMutex.withLock { openedCatalogs.add(cacheKey) }
-        val reloadSetting = preferences.classicPreferenceValue("catalog", "catalogOpenWithReload")
+        // 「板一覧から開いた時だけ更新して先頭へ」：coming back from a thread keeps the list without asking here at all.
+        val reloadSetting = if (entryRefreshOffered && preferences.classicPreferenceValue("catalog", TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY) == "ON") "ON"
+            else preferences.classicPreferenceValue("catalog", "catalogOpenWithReload")
         if (firstOpen && reloadSetting != "ON") {
             // Returning within this session reuses the list the user just saw.
             catalogCache.get(cacheKey)?.let { return it }
@@ -85,20 +90,20 @@ internal class FutachaSharedBoardRepository(
     // getCatalog (watcher, update checks) must use the same layout as the
     // catalog screen, or each call switches the board's catalog setup.
     override suspend fun getCatalog(board: String, mode: CatalogMode): List<CatalogItem> {
-        if (isAimoge(board)) return delegate.getCatalog(board, mode)
+        if (isAnotherSite(board)) return delegate.getCatalog(board, mode)
         val settings = classicCatalogFetchSettingsFromPreferences(store.preferences.first())
         if (settings == null || canonicalizeBoardUrl(board) == null) return delegate.getCatalog(board, mode)
         return delegate.getCatalogWithSettings(board, mode, settings)
     }
 
     override suspend fun getThreadContent(board: String, threadId: String): ThreadPageContent {
-        if (isAimoge(board)) return delegate.getThreadContent(board, threadId)
+        if (isAnotherSite(board)) return delegate.getThreadContent(board, threadId)
         val canonicalBoard = canonicalizeBoardUrl(board) ?: return delegate.getThreadContent(board, threadId)
         return load("${canonicalBoard}res/$threadId.htm") { delegate.getThreadContent(board, threadId) }
     }
 
     override suspend fun getThreadContentByUrl(threadUrl: String): ThreadPageContent {
-        if (isAimoge(threadUrl)) return delegate.getThreadContentByUrl(threadUrl)
+        if (isAnotherSite(threadUrl)) return delegate.getThreadContentByUrl(threadUrl)
         if (canonicalizeThreadUrl(threadUrl) == null || !threadUrl.contains(".2chan.net/")) return delegate.getThreadContentByUrl(threadUrl)
         return load(threadUrl) { delegate.getThreadContentByUrl(threadUrl) }
     }
@@ -117,15 +122,22 @@ internal class FutachaSharedBoardRepository(
         return compatCacheOrOrigin(cached, expected, primary)
     }
 
-    suspend fun supplement(source: String, content: ThreadPageContent): ThreadPageContent {
+    /**
+     * [content] filled in from the archives when it lacks replies known to exist. Archives that do not answer take some
+     * seconds: [beforeAsking] runs first, only when they are asked, so a screen can show the page it has meanwhile.
+     */
+    suspend fun supplement(
+        source: String, content: ThreadPageContent, beforeAsking: (suspend () -> Unit)? = null
+    ): ThreadPageContent {
         // A read-only copy (an opened MHT file) is shown as it was saved: it never goes to the network.
         if (delegate is FutachaStaticThreadRepository) return content
-        // あいもげ leaves removed posts out on purpose: never "fill" them from the Futaba archives (AM-B4).
-        if (isAimoge(source)) return content
+        // あいもげ leaves removed posts out on purpose, and no other site's thread is in the Futaba archives: never "fill" it from them (AM-B4).
+        if (isAnotherSite(source)) return content
         val expected = store.tabs.first().firstOrNull { it.key == compatTabKey(source) }?.replyCount
         val needsSupplement = compatThreadPageIsShort(content.page, expected)
         val client = httpClient
         if (!needsSupplement || client == null) return content
+        beforeAsking?.invoke()
         val candidates = buildCompatArchiveThreadCandidates(source)
         val expectedThreadId = SUPPLEMENT_SOURCE_THREAD_ID_REGEX.find(source)?.groupValues?.getOrNull(1)
             ?: content.page.threadId
@@ -156,7 +168,7 @@ internal class FutachaCatalogMemoryCache {
 private suspend fun fetchMixCatalogPageWith(
     repository: BoardRepository, store: ClassicStore, board: String, mode: CatalogMode
 ): CatalogPageContent {
-    if (boardSiteOf(board) == BoardSite.AIMOGE) return repository.getCatalogPage(board, mode)
+    if (boardSiteOf(board) != BoardSite.FUTABA) return repository.getCatalogPage(board, mode)
     val settings = classicCatalogFetchSettingsFromPreferences(store.preferences.first())
     return if (settings == null || canonicalizeBoardUrl(board) == null) repository.getCatalogPage(board, mode)
     else repository.getCatalogPageWithSettings(board, mode, settings)

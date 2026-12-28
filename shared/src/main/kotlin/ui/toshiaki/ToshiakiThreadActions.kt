@@ -328,19 +328,19 @@ internal fun startToshiakiReadAloud(
                 // the latest displayed list before queueing any newly hidden body.
                 if (opening.hiding.speechNow(speechSnapshot) !== currentSpeechSnapshot) continue
                 if (batch.text.isNotBlank()) {
-                    // may 1449255847: the next post, so ずんだもん makes its first sentence while this one is spoken.
-                    speaker.hintNext(
-                        if (batch.nextPostIndex >= currentPosts.size ||
-                            (askEach && !opening.hiding.mayBeReadNow(currentPosts[batch.nextPostIndex].postNo))) null
-                        else withContext(AppDispatchers.textAnnotation) {
-                            buildCompatReadAloudBatch(
-                                posts = if (askEach) currentPosts.subList(0, batch.nextPostIndex + 1) else currentPosts,
-                                startPostIndex = batch.nextPostIndex,
-                                startCharacterOffset = batch.nextCharacterOffset,
-                                visiblePostsByNo = displayedPosts
-                            ).text.takeIf(String::isNotBlank)
-                        }
-                    )
+                    // The next posts, so ずんだもん makes them while this one is spoken: as far as they are known to be shown.
+                    val aheadUntil = if (!askEach) currentPosts.size else batch.nextPostIndex + currentPosts.asSequence()
+                        .drop(batch.nextPostIndex).take(com.valoser.futacha.shared.ui.board.thread.READ_ALOUD_POSTS_AHEAD)
+                        .takeWhile { opening.hiding.mayBeReadNow(it.postNo) }.count()
+                    speaker.hintNextTexts(withContext(AppDispatchers.textAnnotation) {
+                        buildToshiakiReadAloudAhead(
+                            posts = currentPosts.subList(0, aheadUntil.coerceIn(0, currentPosts.size)),
+                            startPostIndex = batch.nextPostIndex,
+                            startCharacterOffset = batch.nextCharacterOffset,
+                            limit = com.valoser.futacha.shared.ui.board.thread.READ_ALOUD_POSTS_AHEAD,
+                            visiblePostsByNo = displayedPosts
+                        )
+                    })
                     // Making the hint suspends too: what the list hid meanwhile is not spoken.
                     if (opening.hiding.speechNow(speechSnapshot) !== currentSpeechSnapshot) continue
                     speaker.speak(batch.text)

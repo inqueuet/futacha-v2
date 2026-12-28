@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.util.bodyWithoutAddedLines
 import com.valoser.futacha.shared.util.withSilenceLimitOrNull
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -54,7 +55,7 @@ import com.valoser.futacha.shared.util.StateRef
 // Whether a tab title is only a placeholder (a catalog count kept as the title, or `No.<id>`) the thread's own title replaces.
 private fun toshiakiIsCatalogTitlePlaceholder(tab: ClassicTab, value: String, posts: List<ClassicPostSnapshot>): Boolean {
     val normalized = value.trim()
-    if (isCompatPlaceholderTabTitle(normalized)) {
+    if (com.valoser.futacha.shared.classic.isClassicPlaceholderTitle(normalized)) {
         return true
     }
     val numeric = normalized.toIntOrNull() ?: return false
@@ -67,16 +68,25 @@ private fun toshiakiIsCatalogTitlePlaceholder(tab: ClassicTab, value: String, po
         numeric == (posts.size - 1).coerceAtLeast(0)
 }
 
+// A tab opened from a search of the replies kept the reply found as its name.
+private fun toshiakiIsTitleOfAReply(title: String, posts: List<ClassicPostSnapshot>): Boolean {
+    val opening = posts.firstOrNull()?.takeUnless { it.isDeleted || it.isIsolated } ?: return false
+    fun text(post: ClassicPostSnapshot) = postBodyHtmlFor(bodyWithoutAddedLines(post.messageHtml), PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText()
+    return com.valoser.futacha.shared.parser.isTitleOfAReply(
+        title, listOf(text(opening), opening.subject), posts.asSequence().drop(1).map(::text)
+    )
+}
+
 private suspend fun toshiakiInferThreadTitle(
     tab: ClassicTab,
     existingTitle: String,
     posts: List<ClassicPostSnapshot>
 ): String = withContext(AppDispatchers.parsing) {
     val catalogTitle = existingTitle.trim()
-        .takeIf { it.isNotEmpty() && !toshiakiIsCatalogTitlePlaceholder(tab, it, posts) }
+        .takeIf { it.isNotEmpty() && !toshiakiIsCatalogTitlePlaceholder(tab, it, posts) && !toshiakiIsTitleOfAReply(it, posts) }
     val opFirstLine = posts.firstOrNull()
         ?.messageHtml
-        ?.let { postBodyHtmlFor(it, PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText() }
+        ?.let { postBodyHtmlFor(bodyWithoutAddedLines(it), PostTextUse.LEAVES_THE_SCREEN).toCompatPlainText() }
         ?.let { extractFirstUsableTitleLine(it, keepJoiners = true) }
     catalogTitle ?: opFirstLine ?: existingTitle
 }
@@ -283,7 +293,17 @@ private suspend fun loadToshiakiThreadLive(
                                archiveLoader = httpClient?.let { client ->
                                    { archiveUrl -> fetchCompatArchiveThreadPage(client, archiveUrl) }
                                },
-                               siteArchiveLoader = classicSiteArchiveLoader(activeRepository, tab.originalUrl)
+                               siteArchiveLoader = classicSiteArchiveLoader(activeRepository, tab.originalUrl),
+                               // With nothing on the screen yet, the posts in hand are read while the archives are
+                               // asked. Only shown: the store, the counts and the notices wait for the whole page.
+                               onFirstPage = { first ->
+                                   if (snapshot?.posts.isNullOrEmpty() && first.posts.isNotEmpty()) {
+                                       val early = withContext(AppDispatchers.parsing) {
+                                           first.toCompatThreadSnapshot(tab.key, Clock.System.now().toEpochMilliseconds())
+                                       }
+                                       if (snapshot?.posts.isNullOrEmpty()) snapshot = early
+                                   }
+                               }
                            )
                        } ?: Result.failure(IllegalStateException("thread load timeout"))
                    } catch (cancelled: CancellationException) {

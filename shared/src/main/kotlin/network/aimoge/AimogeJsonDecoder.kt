@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.network.aimoge
 
 import com.valoser.futacha.shared.util.POST_HIDDEN_TEXT_MARK
 import com.valoser.futacha.shared.site.AIMOGE_NEWS_BOARD_SLUG
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.PostAttachment
@@ -63,8 +64,14 @@ internal data class AimogePostDto(
     val attachments: List<AimogeAttachmentDto> = emptyList(),
     val news: JsonElement? = null,
     val sodaneCount: Int = 0,
+    /** How many people gave a スーパーそうだね (shown only; the app sends none). */
+    val superSoudaneCount: Int = 0,
+    /** The thread's poster asked to be shown as 「スレ主」 and the server confirmed it (never on the first post). */
+    val showThreadOwner: Boolean = false,
     val displayId: String? = null,
     val sage: Boolean = false,
+    /** Only on the first post: its thread draws the chess boards its replies play ([aimogeChessBoards]). */
+    val chessEnabled: Boolean = false,
     val poll: AimogePollDto? = null,
     /** The votes, from `/state` `postStates[].poll` (never in `/thread`); filled by the repository. */
     @kotlinx.serialization.Transient val pollState: AimogePollStateDto? = null
@@ -80,15 +87,56 @@ internal data class AimogePollResultsDto(val totalVotes: Long = 0, val options: 
 internal data class AimogePollStateDto(
     val isClosed: Boolean = false,
     val selectedOptionId: String? = null,
-    val results: AimogePollResultsDto? = null
+    val results: AimogePollResultsDto? = null,
+    /** A quiz's right answers; the server gives them only together with [results]. */
+    val correctOptionIds: List<String>? = null
 )
 
 @Serializable
-internal data class AimogePollOptionDto(val id: String = "", val label: String = "")
+internal data class AimogePollOptionDto(
+    val id: String = "",
+    val label: String = "",
+    /** Only in the archive's copy: this option's votes (null while they are not told) and whether it is a right answer. */
+    val voteCount: Long? = null,
+    val isCorrect: Boolean = false
+)
 
-/** A poll's definition (the votes are only in `/state`). Shown as lines; no answer button (J15). */
+/**
+ * A poll's definition (the votes are only in `/state`; the archive's copy has them here, [archivedState]). Shown as
+ * lines. A quiz ([isQuiz]) has right answers and does not end at [closesAt] but with its thread.
+ */
 @Serializable
-internal data class AimogePollDto(val closesAt: String? = null, val options: List<AimogePollOptionDto> = emptyList())
+internal data class AimogePollDto(
+    val closesAt: String? = null,
+    val options: List<AimogePollOptionDto> = emptyList(),
+    val isQuiz: Boolean = false,
+    val isClosed: Boolean? = null,
+    val totalVotes: Long? = null
+)
+
+/** The votes the archive's copy of a poll carries, in the `/state` shape; null for a poll that carries none. */
+internal fun AimogePollDto.archivedState(): AimogePollStateDto? {
+    if (isClosed == null && totalVotes == null) return null
+    val results = totalVotes?.let { total -> AimogePollResultsDto(total, options.map { AimogePollCountDto(it.id, it.voteCount ?: 0) }) }
+    return AimogePollStateDto(
+        isClosed = isClosed == true,
+        results = results,
+        correctOptionIds = options.filter { it.isCorrect && it.id.isNotBlank() }.map { it.id }.takeIf { isQuiz && results != null }
+    )
+}
+
+/** The threads before and after this one, when its poster let the site carry it on (`threadRelay`). */
+@Serializable
+internal data class AimogeThreadRelayDto(
+    val previousThreadId: String? = null, val nextThreadId: String? = null, val enabled: Boolean = false, val state: String? = null
+) {
+    /** The site may still make the thread after this one. */
+    val goesOn: Boolean get() = enabled && (state == "WAITING" || state == "PENDING")
+}
+
+/** A text the site's AI wrote of a thread (`aiTitle`, `aiSummary`). */
+@Serializable
+internal data class AimogeAiTextDto(val text: String = "")
 
 @Serializable
 internal data class AimogeTagDto(val name: String = "", val source: String? = null)
@@ -106,7 +154,9 @@ internal data class AimogeThreadDto(
     val threadNgWords: List<String> = emptyList(),
     val closedAt: String? = null,
     val tags: List<AimogeTagDto> = emptyList(),
-    val posts: List<AimogePostDto> = emptyList()
+    val posts: List<AimogePostDto> = emptyList(),
+    val threadRelay: AimogeThreadRelayDto? = null,
+    val aiSummary: AimogeAiTextDto? = null
 )
 
 /** Whether the thread carries the R18 tag (set by its poster or a moderator; the AI's genres are not shown). */
@@ -158,7 +208,10 @@ internal data class AimogePostStateDto(
 internal data class AimogeStateDto(
     val archivedAt: String? = null,
     val newPosts: List<AimogePostDto> = emptyList(),
-    val postStates: List<AimogePostStateDto> = emptyList()
+    val postStates: List<AimogePostStateDto> = emptyList(),
+    val threadRelay: AimogeThreadRelayDto? = null,
+    val aiSummary: AimogeAiTextDto? = null,
+    val aiTitle: AimogeAiTextDto? = null
 )
 
 @Serializable
@@ -172,6 +225,35 @@ private const val PUA_OPEN = ''
 private const val PUA_CLOSE = ''
 private const val PUA_HIDDEN = ''
 
+private val aimogeScoreRegex = Regex("[\r\n]*\uE000\uE103([^\uE000-\uF8FF]*)\uE200?([^\uE000-\uF8FF]*)\uE001\uE103")
+private val aimogeScoreWordRegex = Regex("^[ \u3000]*Score[ \u3000]*:[ \u3000]*")
+
+/**
+ * [body] with only the marks the app draws (dice, hidden text). The score line the site puts at the end of a quiz's reply
+ * becomes a line of text, and a mark this version does not know is dropped alone: one such mark made the whole body
+ * 「broken」, and hidden text beside it was shown.
+ */
+private fun aimogeBodyAsWritten(body: String): String {
+    if (body.none { it in '\uE000'..'\uF8FF' }) return body
+    val told = aimogeScoreRegex.replaceEach(body) { match ->
+        val score = match.groupValues[1].replace(aimogeScoreWordRegex, "").trim { it.isWhitespace() || it == '\u3000' }
+        val marks = match.groupValues[2].trim { it.isWhitespace() || it == '\u3000' }
+        (if (match.range.first == 0) "" else "\n") + "クイズの成績：" + listOf(score, marks).filter { it.isNotEmpty() }.joinToString("\u3000")
+    }
+    return buildString(told.length) {
+        var i = 0
+        while (i < told.length) {
+            val c = told[i]
+            if (c == PUA_OPEN || c == PUA_CLOSE) {
+                append(c)
+                // The kind goes with its mark, known or not: the reader takes them in pairs.
+                told.getOrNull(++i)?.let(::append)
+            } else if (c !in '\uE000'..'\uF8FF') append(c)
+            i++
+        }
+    }
+}
+
 /** A body with its markup taken apart: [shown] for the screen, [plain] for search, NG and copy, [spoken] for read-aloud. */
 data class AimogeBodyText(val shown: String, val plain: String, val spoken: String)
 
@@ -180,7 +262,8 @@ data class AimogeBodyText(val shown: String, val plain: String, val spoken: Stri
  * [AimogeBodyText.plain] (NG matches it) and left out of [AimogeBodyText.spoken]. A broken body loses every
  * private-use character and is shown as plain text.
  */
-fun aimogeBodyText(body: String): AimogeBodyText {
+fun aimogeBodyText(source: String): AimogeBodyText {
+    val body = aimogeBodyAsWritten(source)
     if (body.none { it in ''..'' }) return AimogeBodyText(body, body, body)
     val plain = StringBuilder()
     val spoken = StringBuilder()
@@ -260,10 +343,11 @@ internal data class AimogeBodyRun(val text: String, val dice: Boolean, val hidde
  * private-use character, so it is shown undecorated.
  */
 internal fun aimogeBodyRuns(body: String): List<AimogeBodyRun> =
-    aimogeWholeBodyRuns(body) ?: listOf(AimogeBodyRun(body.filterNot { it in '\uE000'..'\uF8FF' }, dice = false, hidden = false))
+    aimogeWholeBodyRuns(body) ?: listOf(AimogeBodyRun(aimogeBodyAsWritten(body).filterNot { it in '\uE000'..'\uF8FF' }, dice = false, hidden = false))
 
 /** The runs of [body], or null when its marks do not close (broken, or an excerpt cut inside a decoration). */
-private fun aimogeWholeBodyRuns(body: String): List<AimogeBodyRun>? {
+private fun aimogeWholeBodyRuns(source: String): List<AimogeBodyRun>? {
+    val body = aimogeBodyAsWritten(source)
     if (body.none { it in '\uE000'..'\uF8FF' }) return listOf(AimogeBodyRun(body, dice = false, hidden = false))
     val runs = mutableListOf<AimogeBodyRun>()
     val kinds = ArrayDeque<Char>()
@@ -310,18 +394,23 @@ const val AIMOGE_POLL_LINK_PREFIX = "https://nijiurachan.net/#futacha-poll/"
  * 「アンケート」, then 「残りN分 · 締切 M/d HH:mm」 (「回答受付は終了しました」 once closed). While it can be answered each
  * option is a link that answers it (the delete key is asked for at the tap). Once answered here or closed it shows
  * 「現在の結果」/「最終結果」: each option with 「N件 / P%」, 「あなたの回答」 on the chosen one, and 「合計 N件」.
+ *
+ * A quiz says so, takes answers until its thread ends ([threadEnded]: closed, archived or expired), whatever its
+ * `closesAt` says, and marks its right answers once the server tells them (it was shown as over, without links, as soon
+ * as `closesAt` passed).
  */
 internal fun aimogePollHtml(
     poll: AimogePollDto,
     postId: String? = null,
     state: AimogePollStateDto? = null,
-    now: Instant = kotlin.time.Clock.System.now()
+    now: Instant = kotlin.time.Clock.System.now(),
+    threadEnded: Boolean = false
 ): String {
     val options = poll.options.filter { it.label.isNotBlank() }
     if (options.isEmpty()) return ""
-    val closesInstant = poll.closesAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    val closesInstant = poll.closesAt?.takeIf { !poll.isQuiz }?.let { runCatching { Instant.parse(it) }.getOrNull() }
     // One deadline decides all: closed, the time left (rounded up, so never 「終了」 while answers are taken) and the links.
-    val closed = state?.isClosed == true || closesInstant?.let { it <= now } == true
+    val closed = state?.isClosed == true || closesInstant?.let { it <= now } == true || (poll.isQuiz && threadEnded)
     val answered = state?.selectedOptionId != null
     val results = state?.results?.sound()
     val showResults = results != null && (closed || answered)
@@ -333,9 +422,16 @@ internal fun aimogePollHtml(
     val status = when {
         closed -> "回答受付は終了しました"
         closesInstant != null -> aimogePollRemaining(closesInstant - now)
+        poll.isQuiz -> "スレッドが終わるまで回答できます"
         else -> null
     }
-    val sb = StringBuilder("<br><br>アンケート")
+    val correct = if (poll.isQuiz) state?.correctOptionIds.orEmpty().toSet() else emptySet()
+    fun marks(option: AimogePollOptionDto): String {
+        if (option.id.isBlank()) return ""
+        val marks = listOfNotNull("正解".takeIf { option.id in correct }, "あなたの回答".takeIf { state?.selectedOptionId == option.id })
+        return if (marks.isEmpty()) "" else marks.joinToString("・", "（", "）")
+    }
+    val sb = StringBuilder("<br><br>アンケート").append(if (poll.isQuiz) "（クイズ）" else "")
     listOfNotNull(status, deadline).takeIf { it.isNotEmpty() }?.let { sb.append("<br>").append(escapeHtml(it.joinToString(" · "))) }
     if (showResults) {
         val total = results.totalVotes
@@ -343,16 +439,14 @@ internal fun aimogePollHtml(
         for (option in options) {
             val n = results.counts[option.id] ?: 0L
             val percent = if (total == 0L) 0L else kotlin.math.round(n.toDouble() / total * 100.0).toLong()
-            val mine = if (state.selectedOptionId == option.id) "（あなたの回答）" else ""
-            sb.append("<br>・").append(escapeHtml(option.label.replace('\n', ' '))).append(mine).append("　${n}件 / ${percent}%")
+            sb.append("<br>・").append(escapeHtml(option.label.replace('\n', ' '))).append(marks(option)).append("　${n}件 / ${percent}%")
         }
         sb.append("<br>合計 ${total}件")
     } else {
         for (option in options) {
             val label = escapeHtml(option.label.replace('\n', ' '))
-            val mine = if (state?.selectedOptionId == option.id) "（あなたの回答）" else ""
             sb.append(if (canVote) "<br><br>・" else "<br>・")
-            if (canVote && option.id.isNotBlank()) sb.append("<a href=\"$AIMOGE_POLL_LINK_PREFIX$postId/${option.id}\">$label</a>") else sb.append(label).append(mine)
+            if (canVote && option.id.isNotBlank()) sb.append("<a href=\"$AIMOGE_POLL_LINK_PREFIX$postId/${option.id}\">$label</a>") else sb.append(label).append(marks(option))
         }
         if (canVote) sb.append("<br>（選択肢を押すと回答できます）")
     }
@@ -420,7 +514,8 @@ internal fun aimogePollRemaining(remaining: kotlin.time.Duration): String {
 internal fun AimogePollState.toDto(): AimogePollStateDto = AimogePollStateDto(
     isClosed = isClosed,
     selectedOptionId = selectedOptionId,
-    results = results?.let { r -> AimogePollResultsDto(r.totalVotes, r.counts.map { AimogePollCountDto(it.key, it.value) }) }
+    results = results?.let { r -> AimogePollResultsDto(r.totalVotes, r.counts.map { AimogePollCountDto(it.key, it.value) }) },
+    correctOptionIds = correctOptionIds
 )
 
 /** The fetched [AimogePollResultsDto] as sound results ([AimogePollResults.of]), or null. */
@@ -433,7 +528,8 @@ internal fun AimogePollResultsDto.sound(): AimogePollResults? = AimogePollResult
 internal fun aimogeMergePollState(fetched: AimogePollStateDto?, mine: AimogePollStateDto): AimogePollStateDto = AimogePollStateDto(
     isClosed = (fetched?.isClosed == true) || mine.isClosed,
     selectedOptionId = fetched?.selectedOptionId ?: mine.selectedOptionId,
-    results = fetched?.results?.takeIf { it.sound() != null } ?: mine.results
+    results = fetched?.results?.takeIf { it.sound() != null } ?: mine.results,
+    correctOptionIds = fetched?.correctOptionIds ?: mine.correctOptionIds
 )
 
 internal fun aimogeMessageHtml(body: String): String {
@@ -513,7 +609,44 @@ private fun AimogeAttachmentDto.toModel(): PostAttachment = PostAttachment(
 /** Post statuses are public | shadowed (spec 2026-11-11); only a `/state` row says "unavailable" (no "deleted"). */
 internal fun AimogePostDto.isRemoved(): Boolean = status == "unavailable"
 
-internal fun AimogePostDto.toPost(order: Int, boardSlug: String = ""): Post {
+/** The name shown on a reply of the thread's poster who asked for it ([AimogePostDto.showThreadOwner]). */
+internal const val AIMOGE_THREAD_OWNER_NAME = "スレ主"
+
+private const val AIMOGE_SUPER_SOUDANE_LABEL = "スーパーそうだねx"
+private val aimogeSuperSoudaneRegex = Regex(" ${AIMOGE_SUPER_SOUDANE_LABEL}[0-9]+")
+
+/**
+ * A post's header time without the スーパーそうだね count [toPost] writes after the date. The count grows on a living post,
+ * so whoever asks whether two copies are of the same post compares this.
+ */
+internal fun timestampWithoutAimogeCount(timestamp: String): String =
+    if (AIMOGE_SUPER_SOUDANE_LABEL !in timestamp) timestamp else timestamp.replace(aimogeSuperSoudaneRegex, "")
+
+private val aimogeRelayUuidRegex = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+/** The threads before and after this one as lines with their addresses, which every mode opens in the app. */
+internal fun aimogeRelayHtml(relay: AimogeThreadRelayDto?, boardSlug: String): String {
+    if (relay == null || boardSlug.isEmpty()) return ""
+    fun line(label: String, id: String?): String? = id?.trim()?.lowercase()?.takeIf(aimogeRelayUuidRegex::matches)
+        ?.let { "$label：https://nijiurachan.net/b/${escapeHtml(boardSlug)}/thread/$it" }
+    val lines = listOfNotNull(line("前のスレ", relay.previousThreadId), line("次のスレ", relay.nextThreadId))
+    return if (lines.isEmpty()) "" else lines.joinToString("<br>", "<br><br>")
+}
+
+/** What the app adds under the body of a post; [threadEnded] as in [aimogePollHtml], [relay] on the first post only. */
+private fun AimogePostDto.addedLines(boardSlug: String, threadEnded: Boolean, relay: AimogeThreadRelayDto?, pages: String): String {
+    val added = (poll?.let { aimogePollHtml(it, id, pollState, threadEnded = threadEnded) } ?: "") + aimogeRelayHtml(relay, boardSlug) + pages
+    return if (added.isEmpty()) "" else com.valoser.futacha.shared.util.POST_ADDED_LINES_MARK + added
+}
+
+internal fun AimogePostDto.toPost(
+    order: Int,
+    boardSlug: String = "",
+    threadEnded: Boolean = false,
+    relay: AimogeThreadRelayDto? = null,
+    /** The lines that open a page of the app ([aimogeInAppLinks]). */
+    pages: String = ""
+): Post {
     val files = allAttachments()
     val first = files.firstOrNull()
     val newsPreview = if (first == null && !isRemoved()) aimogeNewsPreviewUrl(boardSlug, news) else null
@@ -521,11 +654,13 @@ internal fun AimogePostDto.toPost(order: Int, boardSlug: String = ""): Post {
     return Post(
         id = number().toString(),
         order = order,
-        author = null,
+        author = if (showThreadOwner && !isRemoved()) AIMOGE_THREAD_OWNER_NAME else null,
         subject = null,
-        timestamp = aimogeTimestamp(createdAt) + (idText?.let { " $it" } ?: ""),
+        // The count stands before the ID: every mode shows the header time as it is, and cuts it at the ID.
+        timestamp = aimogeTimestamp(createdAt) + (if (superSoudaneCount > 0) " $AIMOGE_SUPER_SOUDANE_LABEL$superSoudaneCount" else "") +
+            (idText?.let { " $it" } ?: ""),
         posterId = idText,
-        messageHtml = aimogeMessageHtml(body) + (poll?.let { aimogePollHtml(it, id, pollState) } ?: ""),
+        messageHtml = aimogeMessageHtml(body) + addedLines(boardSlug, threadEnded, relay, pages),
         imageUrl = first?.originalUrl ?: newsPreview,
         thumbnailUrl = first?.thumbnailUrl ?: newsPreview,
         saidaneLabel = if (sodaneCount > 0) "そうだねx$sodaneCount" else null,
@@ -542,10 +677,22 @@ internal fun AimogePostDto.toPost(order: Int, boardSlug: String = ""): Post {
 }
 
 /** The posts in seq order with references rebuilt; removed posts the server skipped are simply not there. */
-internal fun aimogePosts(posts: List<AimogePostDto>, boardSlug: String = ""): List<Post> {
+internal fun aimogePosts(
+    posts: List<AimogePostDto>,
+    boardSlug: String = "",
+    threadEnded: Boolean = false,
+    relay: AimogeThreadRelayDto? = null,
+    /** The first post's own line about the thread ([aimogeAiSummaryHtml]). */
+    aiSummary: String = ""
+): List<Post> {
     // A row without an id is an unreadable post: treated as a missing seq (no row).
     val sorted = posts.filter { it.id != null }.sortedBy { it.seq }
-    return ThreadHtmlParserCore.rebuildReferences(sorted.mapIndexed { index, dto -> dto.toPost(index, boardSlug) })
+    val boards = aimogeChessBoards(sorted)
+    return ThreadHtmlParserCore.rebuildReferences(sorted.mapIndexed { index, dto ->
+        // Only the thread's first post (seq 0) names its neighbours; when it is gone, no reply stands in for it.
+        dto.toPost(index, boardSlug, threadEnded, relay.takeIf { dto.seq == 0L },
+            pages = aimogeChessHtml(boards[dto.number()]) + (if (dto.seq == 0L) aiSummary else ""))
+    })
 }
 
 internal fun aimogeThreadPage(
@@ -553,7 +700,9 @@ internal fun aimogeThreadPage(
     posts: List<AimogePostDto>,
     nowMillis: Long,
     boardSlug: String,
-    boardTitle: String? = null
+    boardTitle: String? = null,
+    /** The thread is known to be over by more than its own times (its archive's copy, or an `archivedAt`). */
+    fallen: Boolean = false
 ): ThreadPage {
     val expires = aimogeEpochMillis(thread.expiresAt)
     val closed = aimogeEpochMillis(thread.closedAt)
@@ -564,11 +713,12 @@ internal fun aimogeThreadPage(
         // A closed thread says so where every mode shows the end of the thread (no new header row, so no list index moves).
         expiresAtLabel = if (closed != null && !archived) AIMOGE_CLOSED_LABEL else if (thread.isPermanent) null else aimogeExpiryLabel(expires, nowMillis),
         deletedNotice = null,
-        posts = aimogePosts(posts, boardSlug),
+        posts = aimogePosts(posts, boardSlug, threadEnded = fallen || archived || closed != null, relay = thread.threadRelay,
+            aiSummary = aimogeAiSummaryHtml(!thread.aiSummary?.text.isNullOrBlank(), boardSlug, thread.id)),
         expiresAtEpochMillis = expires,
         closedAtEpochMillis = closed,
         isPermanent = thread.isPermanent,
-        archived = archived,
+        archived = archived || fallen,
         allowImageReplies = thread.allowImageReplies,
         threadNgWords = thread.threadNgWords,
         maxSeq = posts.maxOfOrNull { it.seq }

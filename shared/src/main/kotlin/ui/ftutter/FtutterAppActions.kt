@@ -42,9 +42,11 @@ internal fun refreshAllFtutterTabs(
     var refreshingTabs by appNavigation.refreshingTabsState
     var tabRefreshJob by appNavigation.tabRefreshJobState
     var tabRefreshProgress by appNavigation.tabRefreshProgressState
+    var tabRefreshResult by appNavigation.tabRefreshResultState
 
     if (refreshingTabs) return
     refreshingTabs = true
+    tabRefreshResult = null
     val targets = tabState.urls.mapNotNull { url ->
         val threadId = ftutterThreadIdFromUrl(url) ?: return@mapNotNull null
         val board = ftutterBoardForUrl(boards, url) ?: return@mapNotNull null
@@ -54,7 +56,8 @@ internal fun refreshAllFtutterTabs(
     var completed = false
     var count = FtutterTabRefreshCount(0, 0)
     tabRefreshJob = scope.launchAlwaysCleaning(cleanUp = {
-        ftutterTabRefreshNotice(completed, count)?.let { notice = it }
+        tabRefreshResult = ftutterTabRefreshNotice(completed, count)
+        tabRefreshResult?.let { notice = it }
         tabRefreshProgress = null
         refreshingTabs = false
         tabRefreshJob = null

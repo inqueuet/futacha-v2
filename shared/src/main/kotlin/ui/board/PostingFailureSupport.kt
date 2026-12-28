@@ -51,7 +51,8 @@ internal fun shouldOfferCookieManagerForPostingFailure(error: Throwable, boardUr
     if (postFailureOf(error) is PostFailure.Unknown) return false
     // あいもげ has no Futaba cookies: its failures never lead to the cookie screen, whatever words they use (AM-B4).
     if (error.aimogeApiException() != null) return false
-    if (boardUrl != null && boardSiteOf(boardUrl) == BoardSite.AIMOGE) return false
+    // Nor ふたボード's: what it asks for is its own check, shown at the write.
+    if (boardUrl != null && boardSiteOf(boardUrl) != BoardSite.FUTABA) return false
     val detail = error.message
         ?.cutText(POSTING_FAILURE_UI_DETAIL_MAX_CHARS)
         ?.trim()

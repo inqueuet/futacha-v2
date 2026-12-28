@@ -716,7 +716,15 @@ private fun CatalogScreenContent(
             val loadKey = catalogInitialLoadKey(board?.url, catalogMode, loadRepository, navigationStay)
             if (catalogRuntime.hasFinishedLoadFor(loadKey)) return@LaunchedEffect
             catalogRuntime.startedLoadFor(loadKey)
+            val opening = catalogRuntime.takeOpening()
             lifecycleBindings.onInitialLoad()
+            if (opening && feedbackFeatures?.value("catalog", com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY) == "ON") {
+                snapshotFlow { uiState.value }.first { it is CatalogUiState.Success }
+                // After the new list is measured: the place kept from the last visit is put back before it.
+                androidx.compose.runtime.withFrameNanos { }
+                catalogGridState.scrollToItem(0)
+                catalogListState.scrollToItem(0)
+            }
         }
     }
     val overlayBindings = interactionHandles.overlayBindings

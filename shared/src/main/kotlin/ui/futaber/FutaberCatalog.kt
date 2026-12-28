@@ -169,6 +169,8 @@ internal fun FutaberCatalogScreen(
     phashThreshold: Int = ClassicImagePhash.DEFAULT_THRESHOLD,
     /** Where the pictures' hashes are kept between runs (the cache the other modes share); null keeps them in memory only. */
     phashStore: ClassicStore? = null,
+    /** Where the threads that leave the list are recorded, and 「隔離されたスレ」 is read; null on a board without them. */
+    leftThreads: com.valoser.futacha.shared.ui.board.catalog.LeftThreadsBoard? = null,
     /** Kept by the caller so the list, the scroll and the search survive a thread being opened over the catalog. */
     view: FutaberCatalogViewState = remember(board.id, sortMode) { FutaberCatalogViewState() },
     search: FutaberCatalogSearchState = remember(board.id) { FutaberCatalogSearchState() },
@@ -229,6 +231,10 @@ internal fun FutaberCatalogScreen(
 
     // The "監視" order lists the threads matching the watch words, so a change of the words fetches it again (audit L23).
     val fetchWatchWords = if (sortMode == CatalogMode.WatchWords) watchWords else emptyList()
+    val latestLeftThreads by androidx.compose.runtime.rememberUpdatedState(leftThreads)
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    var isolatedOpen by remember(board.id) { mutableStateOf(false) }
+    var isolatedNotice by remember(board.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(board.id, board.url, sortMode, view.refreshTick, refreshSignal, fetchWatchWords, display.catalogThreadCount) {
         val key = FutaberCatalogFetchKey(
             board.url, sortMode, view.refreshTick, refreshSignal, fetchWatchWords, display.catalogThreadCount
@@ -244,6 +250,10 @@ internal fun FutaberCatalogScreen(
         view.load = view.load.copy(isLoading = true, errorMessage = null)
         try {
             val page = futaberFetchCatalogPage(repository, board.url, sortMode, watchWords, display.catalogThreadCount)
+            latestLeftThreads?.let {
+                val asked = futaberCatalogFetchSettings(repository, display.catalogThreadCount).approximateThreadCount
+                com.valoser.futacha.shared.ui.board.catalog.LeftThreadsRecorder.shared.onCatalog(lastingWork, it, com.valoser.futacha.shared.ui.board.catalog.ReadCatalog(sortMode, asked, page))
+            }
             view.history = futaberCatalogHistoryAfterLoad(
                 view.history, view.load.items, page.items,
                 sameQuery = view.fetchedKey == null || view.fetchedKey?.watchWords == key.watchWords
@@ -326,6 +336,7 @@ internal fun FutaberCatalogScreen(
     Column(Modifier.fillMaxSize().background(colors.background)) {
         FutaberCatalogTopBar(board, onOpenDrawer, onCreateThread, onOpenSettings)
         HorizontalDivider(color = colors.navSeparator, thickness = 0.5.dp)
+        com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(board.url)
         // Not while the search bar, a row's sheet or the archive results are open: the swipe would leave them behind.
         val swipeModifier = rememberFutaberSwipeModifier(swipeEnabled && !searchOpen && sheetItem == null && archiveQuery == null) { swipe ->
             when (swipe) {
@@ -414,8 +425,12 @@ internal fun FutaberCatalogScreen(
         refreshSheet, { refreshSheet = it }, droppedSheet, { droppedSheet = it }, view, perGenerationBack, droppedItems,
         viewedFirstEnabled, onViewedFirstChange, refreshActions + listOfNotNull(
             if (canServerSearch) FutaberPostAction("server-search", com.valoser.futacha.shared.network.serverPostSearchTitle(board.url).orEmpty()) { serverSearchOpen = true } else null
-        ), onOpenThread
+        ), onOpenThread, onIsolated = leftThreads?.let { { isolatedOpen = true } }
     )
+    if (isolatedOpen && leftThreads != null) com.valoser.futacha.shared.ui.board.catalog.IsolatedThreadsDialog(
+        leftThreads, futaberMediaPalette(colors), onOpenThread, onNotice = { isolatedNotice = it }
+    ) { isolatedOpen = false }
+    isolatedNotice?.let { text -> FutaberActionSheet(text, emptyList(), onDismiss = { isolatedNotice = null }) }
     sheetItem?.let { item ->
         val actions = longPressActions?.invoke(item).orEmpty()
         FutaberActionSheet(
@@ -440,7 +455,8 @@ private fun FutaberCatalogRefreshSheets(
     viewedFirstEnabled: Boolean,
     onViewedFirstChange: (Boolean) -> Unit,
     refreshActions: List<FutaberPostAction>,
-    onOpenThread: (CatalogItem) -> Unit
+    onOpenThread: (CatalogItem) -> Unit,
+    onIsolated: (() -> Unit)?
 ) {
     val load = view.load
     if (refreshSheet) {
@@ -456,6 +472,10 @@ private fun FutaberCatalogRefreshSheets(
                 FutaberPostAction(
                     "catalog-dropped", "消えたスレ（${droppedItems.size}件）", enabled = droppedItems.isNotEmpty()
                 ) { setRefreshSheet(false); setDroppedSheet(true) }
+            ) + listOfNotNull(
+                onIsolated?.let { open ->
+                    FutaberPostAction("catalog-isolated", com.valoser.futacha.shared.ui.board.catalog.ISOLATED_THREADS_LABEL) { setRefreshSheet(false); open() }
+                }
             ) + listOf(FutaberPostAction("viewed-first", "更新時に閲覧スレを先頭へ：" + if (viewedFirstEnabled) "ON" else "OFF") {
                 setRefreshSheet(false); onViewedFirstChange(!viewedFirstEnabled)
             }) + refreshActions.map { action -> action.copy(onClick = { setRefreshSheet(false); action.onClick() }) },

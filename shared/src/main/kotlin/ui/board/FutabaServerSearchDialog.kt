@@ -4,7 +4,6 @@ import com.valoser.futacha.shared.util.SilenceLimitException
 import com.valoser.futacha.shared.util.withSilenceLimit
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.valoser.futacha.shared.util.cutText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +15,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.network.FutabaServerSearchResult
+import com.valoser.futacha.shared.network.ServerPostSearch
+import com.valoser.futacha.shared.network.futaboard.searchFutaboardPosts
 import com.valoser.futacha.shared.network.searchFutabaPosts
 import com.valoser.futacha.shared.network.aimogePostSearchSlug
 import com.valoser.futacha.shared.network.aimoge.AimogePostSearchRow
@@ -33,6 +34,7 @@ internal var aimogePostSearcher: suspend (slug: String, query: String) -> List<A
 @Composable
 internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onDismiss: () -> Unit, onOpen: (CatalogItem) -> Unit) {
     val jumpState = LocalThreadSearchJumpState.current
+    val searcher = remember(boardUrl) { ServerPostSearch.of(boardUrl) ?: ServerPostSearch.FUTABA }
     val aimogeSlug = remember(boardUrl) { aimogePostSearchSlug(boardUrl) }
     val maxChars = if (aimogeSlug != null) com.valoser.futacha.shared.network.aimoge.AIMOGE_SEARCH_QUERY_MAX_CHARS else 200
     var query by remember(boardUrl) { mutableStateOf("") }
@@ -47,13 +49,12 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
             try {
                 results = aimogeSlug?.let { slug ->
                     withSilenceLimit(20_000) { aimogePostSearcher(slug, query) }.map { row ->
-                        FutabaServerSearchResult(
-                            CatalogItem(id = row.threadId, title = row.text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty().cutText(100),
-                                threadUrl = row.threadUrl, thumbnailUrl = row.thumbnailUrl, fullImageUrl = null, replyCount = 0),
-                            row.seq?.toString().orEmpty(), row.text, ""
+                        FutabaServerSearchResult.of(
+                            threadId = row.threadId, threadUrl = row.threadUrl, postId = row.seq?.toString().orEmpty(),
+                            isOpeningPost = row.seq == 0, text = row.text, date = "", pictureUrl = row.thumbnailUrl
                         )
                     }
-                } ?: searchFutabaPosts(client, boardUrl, query)
+                } ?: if (searcher == ServerPostSearch.FUTABOARD) searchFutaboardPosts(client, boardUrl, query) else searchFutabaPosts(client, boardUrl, query)
             }
             catch (_: SilenceLimitException) { error = "検索が時間内に完了しませんでした" }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -62,9 +63,9 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
         }
     }
     FutachaAppLockAwareWindow {
-        AlertDialog(onDismissRequest = onDismiss, title = { Text(if (aimogeSlug != null) "あいもげのレス検索" else "ふたばのレス検索") }, text = {
+        AlertDialog(onDismissRequest = onDismiss, title = { Text(searcher.title) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (aimogeSlug != null) "この板の今あるスレのレス本文を検索します（最大100件）" else "この板のレス本文を検索します")
+                Text(searcher.about)
                 OutlinedTextField(query, { query = searchWordEdit(it, maxChars) }, label = { Text("検索語") }, singleLine = true,
                     enabled = !loading, modifier = Modifier.fillMaxWidth().testTag("futaba-server-search-query"))
                 TextButton(onClick = { search() }, enabled = query.isNotBlank() && !loading,
@@ -81,7 +82,7 @@ internal fun FutabaServerSearchDialog(client: FutachaHttp, boardUrl: String, onD
                                 jumpState?.select(row.thread.threadUrl, row.postId)
                                 onOpen(row.thread)
                             }.padding(vertical = 10.dp)) {
-                                Text(if (aimogeSlug != null) (if (row.postId.isEmpty()) row.thread.title.orEmpty() else "No.${row.postId}") else "No.${row.postId}（スレ No.${row.thread.id}）", style = MaterialTheme.typography.labelLarge)
+                                Text(if (aimogeSlug != null) (if (row.postId.isEmpty()) "スレ" else "No.${row.postId}") else "No.${row.postId}（スレ No.${row.thread.id}）", style = MaterialTheme.typography.labelLarge)
                                 if (row.date.isNotBlank()) Text(row.date, style = MaterialTheme.typography.labelSmall)
                                 Text(row.text, maxLines = 6)
                                 Text(action, style = MaterialTheme.typography.labelSmall)

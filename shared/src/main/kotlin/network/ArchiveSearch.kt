@@ -39,8 +39,10 @@ data class ArchiveSearchItem(
     val threadId: String,
     val server: String,
     val board: String,
+    /** The thread's own title; null when the search does not tell it ([foundPost] is then what the row shows). */
     val title: String? = null,
     val htmlUrl: String,
+    /** The thread's picture, or the one of [foundPost]: only [threadThumbUrl] goes on to the opened thread. */
     val thumbUrl: String? = null,
     val replyCount: Int = 0,
     val status: String? = null,
@@ -48,8 +50,16 @@ data class ArchiveSearchItem(
     val savedAt: Long? = null,
     val createdAt: Long? = null,
     val finalizedAt: Long? = null,
-    val uploadedAt: Long? = null
-)
+    val uploadedAt: Long? = null,
+    /** The reply the thread was found by, for the list of results only: never the title of the opened thread. */
+    val foundPost: String? = null
+) {
+    /** What a row of the results shows: the thread's title, else the reply it was found by; blank when neither is known. */
+    val shownLine: String get() = title?.takeIf(String::isNotBlank) ?: foundPost.orEmpty()
+
+    /** The picture of the thread itself, null when [thumbUrl] is the found reply's. */
+    val threadThumbUrl: String? get() = thumbUrl.takeIf { foundPost == null }
+}
 
 private const val FUTABA_HOST_SUFFIX = ".2chan.net"
 private const val INQUEUET_HOST_SUFFIX = ".inqueuet.com"
@@ -130,7 +140,7 @@ private data class InqueuetArchiveSearchResult(
 /**
  * The scope of the past-log search screens: [extractArchiveSearchScope], or for an あいもげ board a scope that sends
  * the search to あいもげ's archive (`/archive/{slug}?q=`). The thread fallbacks keep using [extractArchiveSearchScope],
- * which stays null for あいもげ.
+ * which stays null for あいもげ; ふたボード has no past log the app can search, so both are null for it.
  */
 fun extractPastSearchScope(boardUrl: String?): ArchiveSearchScope? {
     if (boardUrl.isNullOrBlank()) return null
@@ -150,8 +160,8 @@ fun extractArchiveSearchScope(board: BoardSummary?): ArchiveSearchScope? {
 
 fun extractArchiveSearchScope(boardUrl: String?): ArchiveSearchScope? {
     if (boardUrl.isNullOrBlank()) return null
-    // あいもげ boards are never sent to the Futaba archive search services.
-    if (com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl) != null) return null
+    // Another site's boards are never sent to the Futaba archive search services.
+    if (com.valoser.futacha.shared.site.isOfAnotherSiteThanFutaba(boardUrl)) return null
     return runCatching {
         if (!boardUrl.contains("://")) return null
         val normalizedUrl = resolveBaseUrlFromThreadUrl(boardUrl) ?: boardUrl

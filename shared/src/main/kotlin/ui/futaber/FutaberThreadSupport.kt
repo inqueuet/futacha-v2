@@ -69,7 +69,7 @@ internal fun buildFutaberOpenHistoryEntry(
         boardId = board.id,
         boardName = board.name,
         boardUrl = futaberHistoryThreadUrl(board, ref.threadId),
-        title = ref.title.ifBlank { existing.title },
+        title = com.valoser.futacha.shared.classic.classicTitleOf(ref.title, existing.title),
         titleImageUrl = thumbnail,
         lastVisitedEpochMillis = nowEpochMillis
     ) ?: ThreadHistoryEntry(

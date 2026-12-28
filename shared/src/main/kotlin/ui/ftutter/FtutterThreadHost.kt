@@ -353,10 +353,14 @@ internal fun FtutterThreadHost(
         },
         onPageLoaded = { posts ->
             launchStore("update history after load") {
-                stateStore.updateHistory { ftutterHistoryAfterLoad(it, board.id, ref.threadId, posts) }
+                val wrong = ftutterTitlesOfReplies(setOfNotNull(ref.title, openedEntry?.title), posts)
+                stateStore.updateHistory { ftutterHistoryAfterLoad(it, board.id, ref.threadId, posts, wrong) }
             }
-            ftutterTabSeedFromPage(ref.title, posts)?.let { page ->
-                launchStore("fill the tab from the page") { onThreadPageRead(ftutterCanonicalThreadUrl(ftutterThreadUrl(board, ref.threadId)), page) }
+            if (posts.isNotEmpty()) launchStore("fill the tab from the page") {
+                val wrong = ftutterTitlesOfReplies(setOfNotNull(ref.title, openedEntry?.title), posts)
+                ftutterTabSeedFromPage(ref.title, posts, wrong)?.let { page ->
+                    onThreadPageRead(ftutterCanonicalThreadUrl(ftutterThreadUrl(board, ref.threadId)), page)
+                }
             }
         },
         onLivePageConfirmed = {

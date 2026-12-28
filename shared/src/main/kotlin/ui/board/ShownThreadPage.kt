@@ -29,6 +29,11 @@ internal suspend fun fetchShownThreadPage(
     automatic: Boolean = false,
     /** A page fetched ahead (the catalog's opener) in place of a fetch. */
     handed: ThreadPageContent? = null,
+    /**
+     * Given the page as the site sent it when the archives are to be asked for more of it: a screen with nothing on it
+     * shows it meanwhile (it waited up to some 8 seconds for archives that did not answer). Null: no screen waits.
+     */
+    onFirstPage: (suspend (ThreadPage) -> Unit)?,
 ): ShownThreadPage {
     val fetched = handed ?: if (automatic) {
         withAimogeAutomaticFetch { repository.getThreadContent(boardUrl, threadId) }
@@ -37,7 +42,7 @@ internal suspend fun fetchShownThreadPage(
     }
     val content = (repository as? FutachaSharedBoardRepository)?.let { shared ->
         // A supplement that fails leaves the page as fetched: the posts the site gave are still shown.
-        runSuspendCatchingPreservingCancellation { shared.supplement(threadUrl, fetched) }.getOrElse { fetched }
+        runSuspendCatchingPreservingCancellation { shared.supplement(threadUrl, fetched) { onFirstPage?.invoke(fetched.page) } }.getOrElse { fetched }
     } ?: fetched
     return ShownThreadPage(content, content.page.isFallenSitePage())
 }

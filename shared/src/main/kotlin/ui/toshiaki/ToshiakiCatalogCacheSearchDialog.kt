@@ -69,6 +69,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlin.coroutines.cancellation.CancellationException
 import com.valoser.futacha.shared.util.searchWordEdit
+import com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem
 
 private const val LEGACY_COMPAT_CATALOG_CACHE_SEARCH_URL =
     "https://futabaapp.xsrv.jp/api/search/"
@@ -143,13 +144,14 @@ internal fun ToshiakiCatalogCacheSearchDialog(
                 val local = loadCompatCacheSearchBodyTermMatches(store, localHistory, boardKey, terms)
                 val localMatches = local.matches
                 val remoteMatches = mutableMapOf<String, MutableSet<Int>>()
+                val foundPosts = mutableMapOf<String, String>()
                 var remoteFailure: Throwable? = null
                 val remoteResult = httpClient?.let {
                     searchCompatCatalogCacheRemote(it, boardUrl, normalized, onRemoteTermMatch = { id, term ->
                         terms.forEachIndexed { index, candidate ->
                             if (candidate.raw == term) remoteMatches.getOrPut(id) { mutableSetOf() }.add(index)
                         }
-                    }, onRemoteFailure = { remoteFailure = it })
+                    }, onRemoteFailure = { remoteFailure = it }, onFoundPost = { id, line -> foundPosts[id] = line })
                 }
                 val allMatches = localMatches.toMutableMap()
                 remoteMatches.forEach { (id, indices) -> allMatches[id] = allMatches[id].orEmpty() + indices }
@@ -169,7 +171,7 @@ internal fun ToshiakiCatalogCacheSearchDialog(
                     remoteMessage = remoteResult?.exceptionOrNull()?.message,
                     noClient = httpClient == null,
                     localUnread = local.unread,
-                ))
+                ), foundPosts)
                 searchHistory = rememberCompatCacheSearchKeyword(searchHistory, normalized)
                 onSearchHistoryChanged(searchHistory)
             } catch (cancelled: CancellationException) {
@@ -276,7 +278,7 @@ internal fun ToshiakiCatalogCacheSearchDialog(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                         ) {
                             Column(Modifier.fillMaxWidth()) {
-                                Text(item.title.orEmpty().ifBlank { "No.${item.id}" }, maxLines = 2)
+                                Text(item.title.orEmpty().ifBlank { rows?.done?.foundPosts?.get(item.id).orEmpty() }.ifBlank { "No.${item.id}" }, maxLines = 2)
                                 Text("No.${item.id} / ${item.replyCount}レス", maxLines = 1)
                             }
                         }
@@ -461,10 +463,14 @@ internal suspend fun searchCompatCatalogCacheRemote(
     },
     totalTimeoutMillis: Long = TOSHIAKI_CACHE_SEARCH_TOTAL_TIMEOUT_MILLIS,
     onRemoteTermMatch: (String, String) -> Unit = { _, _ -> },
-    onRemoteFailure: (Throwable) -> Unit = {}
+    onRemoteFailure: (Throwable) -> Unit = {},
+    /** The line of the post found, for a thread whose own title the search does not tell. */
+    onFoundPost: (String, String) -> Unit = { _, _ -> }
 ): Result<List<CatalogItem>> = com.valoser.futacha.shared.util.resultCatching {
     // The Futaba cache and archive services never see an あいもげ board (AM-B4): its scope sends each term to
     // あいもげ's own archive (`/archive/{slug}?q=`), and the legacy cache server is not asked.
+    // ふたボード has no such service at all: nothing is asked.
+    if (com.valoser.futacha.shared.site.isFutaboardUrl(boardUrl)) return Result.success(emptyList())
     val aimoge = com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl) != null
     val started = TimeSource.Monotonic.markNow()
     fun remaining(): Long = totalTimeoutMillis - started.elapsedNow().inWholeMilliseconds
@@ -484,8 +490,8 @@ internal suspend fun searchCompatCatalogCacheRemote(
         return Result.success(matches.rows.mapNotNull { item ->
             val url = buildCompatArchiveSourceThreadUrl(item) ?: return@mapNotNull null
             matches.termsByThread[item.threadId].orEmpty().forEach { onRemoteTermMatch(item.threadId, it) }
-            CatalogItem(id = item.threadId, threadUrl = url, title = item.title, thumbnailUrl = item.thumbUrl,
-                fullImageUrl = item.thumbUrl, replyCount = item.replyCount)
+            item.foundPost?.let { onFoundPost(item.threadId, it) }
+            archiveSearchItemToCatalogItem(item).copy(threadUrl = url)
         })
     }
     var archiveFailure: Throwable? = null
@@ -505,14 +511,8 @@ internal suspend fun searchCompatCatalogCacheRemote(
         found.getOrNull().orEmpty().forEach { item ->
             val url = buildCompatArchiveSourceThreadUrl(item) ?: return@forEach
             onRemoteTermMatch(item.threadId, term)
-            archived += CatalogItem(
-                id = item.threadId,
-                threadUrl = url,
-                title = item.title,
-                thumbnailUrl = item.thumbUrl,
-                fullImageUrl = item.thumbUrl,
-                replyCount = item.replyCount
-            )
+            item.foundPost?.let { onFoundPost(item.threadId, it) }
+            archived += archiveSearchItemToCatalogItem(item).copy(threadUrl = url)
         }
     }
     if (archived.isNotEmpty()) {
@@ -684,6 +684,8 @@ internal class ToshiakiCacheSearchDone(
     val found: List<CatalogItem>,
     val matches: ToshiakiCacheBodyTermMatches,
     val failure: String?,
+    /** The line of the post found, by thread, where the thread's own title is not told. Shown only, never its title. */
+    val foundPosts: Map<String, String> = emptyMap(),
 ) {
     fun cacheSearchRows(mode: ToshiakiCatalogCacheSearchMode): List<CatalogItem> =
         filterLegacyCompatCatalogCacheByTermMatches(found, terms, mode, matches)

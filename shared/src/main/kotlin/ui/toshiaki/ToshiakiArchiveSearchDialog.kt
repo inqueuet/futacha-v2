@@ -76,7 +76,7 @@ internal fun filterCompatArchiveSearchItems(
     val terms = query.trim().split(toshiakiArchiveWhitespaceRegex).filter { it.isNotBlank() }
     if (terms.isEmpty()) return items
     fun matches(item: ArchiveSearchItem, term: String): Boolean {
-        return item.title.orEmpty().contains(term, ignoreCase = true) ||
+        return item.shownLine.contains(term, ignoreCase = true) ||
             item.threadId.contains(term, ignoreCase = true)
     }
     return items.filter { item ->
@@ -413,7 +413,7 @@ internal fun ToshiakiArchiveSearchDialog(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(item.title.orEmpty().ifBlank { "No.${item.threadId}" })
+                                    Text(item.shownLine.ifBlank { "No.${item.threadId}" })
                                     Text(
                                         "${item.server}/${item.board} No.${item.threadId} (${item.replyCount}レス)",
                                         style = androidx.compose.material3.MaterialTheme.typography.bodySmall

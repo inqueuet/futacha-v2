@@ -151,31 +151,34 @@ internal fun ToshiakiCatalogScaffold(
     Scaffold(
         containerColor = ToshiakiFutabaBackground,
         topBar = {
-            if (searchActive) {
-                ToshiakiCatalogSearchTopBar(
-                    query = searchQuery,
-                    resultCount = displayedCatalogItems.size,
-                    onQueryChanged = { searchQuery = it },
-                    onClose = { searchActive = false; searchQuery = "" }
-                )
-            } else {
-                ToshiakiTopBar(
-                    "${board.name} (${items.size}件)",
-                    buildString {
-                        append(catalogExtraMode?.label ?: preference.sort.displayLabel)
-                        lastUpdatedAtEpochMillis?.let { append(" "); append(formatCompatCatalogTime(it)) }
-                        if (catalogHistoryGeneration > 0) append(" (${catalogHistoryGeneration}つ前)")
-                    },
-                    onBack,
-                    onOpenDrawer = onOpenDrawer,
-                    isDrawerOpen = isDrawerOpen,
-                    onCloseDrawer = onCloseDrawer,
-                    onSearch = { searchActive = true },
-                    onDisplayOptions = onOpenDisplayOptions,
-                    onToolbarEdit = onToolbarEdit,
-                    onSettings = onOpenSettings,
-                    onOpenHelp = onOpenHelp
-                )
+            Column {
+                if (searchActive) {
+                    ToshiakiCatalogSearchTopBar(
+                        query = searchQuery,
+                        resultCount = displayedCatalogItems.size,
+                        onQueryChanged = { searchQuery = it },
+                        onClose = { searchActive = false; searchQuery = "" }
+                    )
+                } else {
+                    ToshiakiTopBar(
+                        "${board.name} (${items.size}件)",
+                        buildString {
+                            append(catalogExtraMode?.label ?: preference.sort.displayLabel)
+                            lastUpdatedAtEpochMillis?.let { append(" "); append(formatCompatCatalogTime(it)) }
+                            if (catalogHistoryGeneration > 0) append(" (${catalogHistoryGeneration}つ前)")
+                        },
+                        onBack,
+                        onOpenDrawer = onOpenDrawer,
+                        isDrawerOpen = isDrawerOpen,
+                        onCloseDrawer = onCloseDrawer,
+                        onSearch = { searchActive = true },
+                        onDisplayOptions = onOpenDisplayOptions,
+                        onToolbarEdit = onToolbarEdit,
+                        onSettings = onOpenSettings,
+                        onOpenHelp = onOpenHelp
+                    )
+                }
+                com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(board.canonicalUrl)
             }
         },
         bottomBar = {
@@ -217,7 +220,9 @@ internal fun ToshiakiCatalogScaffold(
             )?.filter(Char::isDigit)?.toIntOrNull()?.coerceIn(2, 30) ?: 7
             // The reference app derives the list row from the screen's long
             // edge. A fixed 60dp row made this setting appear ineffective.
-            val listRowHeight = (maxHeight / (listLineCount + 4)).coerceIn(40.dp, 180.dp)
+            val listRowHeight = com.valoser.futacha.shared.ui.CatalogListPictureScale.of(
+                preferences.classicPreferenceValue("catalog", com.valoser.futacha.shared.ui.CatalogListPictureScale.KEY)
+            ).sizeOf((maxHeight / (listLineCount + 4)).coerceIn(40.dp, 180.dp), width = maxWidth)
             val listThumbnailSize = (listRowHeight - 4.dp).coerceAtLeast(36.dp)
             val listThumbnailRequestSizePx = toshiakiThumbnailRequestSizePx(
                 displaySizeDp = listThumbnailSize.value,

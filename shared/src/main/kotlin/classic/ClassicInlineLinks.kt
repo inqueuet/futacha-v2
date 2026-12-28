@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
@@ -74,7 +75,7 @@ private val classicBareApuFileRegex = Regex(
 
 /** Bare あぷ / あぷ小 file names in [plainText] (any file type), with the file's URL. */
 fun classicBareApuFileLinks(plainText: String): List<ClassicInlineLink> =
-    classicBareApuFileRegex.findAll(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).mapNotNull { match ->
+    classicBareApuFileRegex.eachMatch(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).mapNotNull { match ->
         val fileName = match.groupValues.getOrNull(1) ?: return@mapNotNull null
         val start = match.range.first + match.value.indexOf(fileName)
         ClassicInlineLink(
@@ -109,12 +110,12 @@ fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
     if (plainText.isBlank()) return emptyList()
 
     val links = mutableListOf<ClassicInlineLink>()
-    classicInlineUrlRegex.findAll(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
+    classicInlineUrlRegex.eachMatch(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
         val url = normalizeCompatInlineUrl(match.value) ?: return@forEach
         val end = match.range.first + url.length
         links += ClassicInlineLink(match.range.first, end, url)
     }
-    classicSchemelessUrlRegex.findAll(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
+    classicSchemelessUrlRegex.eachMatch(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
         val opened = normalizeCompatInlineUrl("h${match.value}") ?: return@forEach
         // `opened` carries one extra leading "h"; the displayed range is the original text.
         val end = match.range.first + opened.length - 1
@@ -123,7 +124,7 @@ fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
 
     // up2 often displays only `fu1234567.jpg` in the post body. Keep that
     // filename tappable even when the cached HTML has no anchor or image tag.
-    classicBareApuSmallFileRegex.findAll(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
+    classicBareApuSmallFileRegex.eachMatch(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
         val fileName = match.groupValues.getOrNull(1) ?: return@forEach
         val start = match.range.first + match.value.indexOf(fileName)
         links += ClassicInlineLink(
@@ -136,7 +137,7 @@ fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
     // Any other file of the uploaders (txt, zip, mp3, pdf…): the media names above already took theirs.
     links += classicBareApuFileLinks(plainText)
 
-    classicBareSioFileRegex.findAll(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
+    classicBareSioFileRegex.eachMatch(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
         val fileName = match.groupValues.getOrNull(1) ?: return@forEach
         val start = match.range.first + match.value.indexOf(fileName)
         links += ClassicInlineLink(
@@ -145,7 +146,7 @@ fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
             url = buildCompatSioUrl(fileName)
         )
     }
-    classicBareVoirodaFileRegex.findAll(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
+    classicBareVoirodaFileRegex.eachMatch(plainText).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
         val fileName = match.groupValues.getOrNull(1) ?: return@forEach
         val start = match.range.first + match.value.indexOf(fileName)
         links += ClassicInlineLink(
@@ -156,10 +157,11 @@ fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
     }
 
     var labelSearchStart = 0
-    classicAnchorRegex.findAll(messageHtml).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
+    classicAnchorRegex.eachMatch(messageHtml).take(CLASSIC_INLINE_LINK_MAX_MATCHES_PER_PATTERN).forEach { match ->
         val url = normalizeCompatInlineUrl(match.groupValues[2]) ?: return@forEach
-        // あいもげ's poll options are found on their own lines below (a same word earlier in the body is not one).
-        if (url.startsWith(com.valoser.futacha.shared.network.aimoge.AIMOGE_POLL_LINK_PREFIX)) return@forEach
+        // あいもげ's poll options and pages are found on their own lines below (a same word earlier in the body is not one).
+        if (url.startsWith(com.valoser.futacha.shared.network.aimoge.AIMOGE_POLL_LINK_PREFIX) ||
+            url.startsWith(com.valoser.futacha.shared.network.aimoge.AIMOGE_PAGE_LINK_PREFIX)) return@forEach
         val label = match.groupValues[3].toCompatPlainText().trim()
         if (label.isBlank()) return@forEach
         // The label is looked for only from where the text before this anchor ends: the same words earlier in the body
@@ -174,7 +176,7 @@ fun classicInlineLinks(messageHtml: String): List<ClassicInlineLink> {
     }
 
     // A poll option keeps its characters over an address its label may look like: pressing it answers the poll.
-    val pollOptions = com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks(messageHtml, plainText)
+    val pollOptions = com.valoser.futacha.shared.network.aimoge.aimogeInAppLinks(messageHtml, plainText)
     val polls = com.valoser.futacha.shared.util.TakenRanges.covering(pollOptions.map { it.first }, Unit)
     links.removeAll { polls.touches(it.start, it.endExclusive) }
     pollOptions.forEach { (range, url) -> links += ClassicInlineLink(range.first, range.last + 1, url) }

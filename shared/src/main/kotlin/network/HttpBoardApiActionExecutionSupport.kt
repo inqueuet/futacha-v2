@@ -145,8 +145,9 @@ internal suspend fun executeHttpBoardApiShortFormRequest(
                         serverBody = raw
                     )
                 } else {
-                    NetworkException(
+                    ActionRefusedException(
                         "${request.responseFailureMessage} (HTTP ${response.status}$suffix)",
+                        reason = detail ?: "HTTP ${response.status}",
                         statusCode = response.status,
                         serverBody = raw
                     )
@@ -165,7 +166,7 @@ internal suspend fun executeHttpBoardApiShortFormRequest(
                 // duplicate request...) with HTTP 200 and the reason as text.
                 answered = body.orEmpty()
                 extractHttpBoardApiShortFormFailure(body)
-                    ?.let { detail -> NetworkException("${request.responseFailureMessage}: $detail", serverBody = body) }
+                    ?.let { detail -> ActionRefusedException("${request.responseFailureMessage}: $detail", reason = detail, serverBody = body) }
             }
         }
     } catch (e: CancellationException) {

@@ -152,7 +152,9 @@ internal fun ToshiakiCatalogSortDialog(
     extraModes: List<ToshiakiCatalogExtraMode> = emptyList(),
     onExtraSelected: (ToshiakiCatalogExtraMode) -> Unit = {},
     viewedFirstEnabled: Boolean = false,
-    onToggleViewedFirst: (() -> Unit)? = null
+    onToggleViewedFirst: (() -> Unit)? = null,
+    /** 「隔離」：隔離されたスレの一覧を開く。null なら出さない。 */
+    onIsolated: (() -> Unit)? = null
 ) {
     val palette = LocalCompatibilityPalette.current
     ToshiakiBottomPopup(
@@ -186,6 +188,12 @@ internal fun ToshiakiCatalogSortDialog(
                     color = toshiakiPopupContent(palette)
                 )
             }
+        }
+        if (onIsolated != null) TextButton(
+            onClick = onIsolated,
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("compat-catalog-sort-isolated")
+        ) {
+            Text(TOSHIAKI_ISOLATED_LIST_LABEL, modifier = Modifier.fillMaxWidth(), color = toshiakiPopupContent(palette))
         }
     }
 }

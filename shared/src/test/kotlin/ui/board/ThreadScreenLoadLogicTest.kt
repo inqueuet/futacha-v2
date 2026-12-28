@@ -134,7 +134,6 @@ import com.valoser.futacha.shared.ui.board.thread.buildReadAloudSegments
 import com.valoser.futacha.shared.ui.board.thread.findFirstVisibleReadAloudSegmentIndex
 import com.valoser.futacha.shared.ui.board.thread.futachaQuoteLowVoice
 import com.valoser.futacha.shared.ui.board.thread.futachaReadsQuotes
-import com.valoser.futacha.shared.ui.board.thread.readAloudHintText
 import com.valoser.futacha.shared.ui.board.thread.ThreadAutoSaveAvailability
 import com.valoser.futacha.shared.ui.board.thread.ThreadAutoSaveCompletionState
 import com.valoser.futacha.shared.ui.board.thread.buildThreadAutoSaveFailureMessage
@@ -746,8 +745,6 @@ class ThreadScreenLoadLogicTest {
         assertEquals(listOf("1", "2"), on.map { it.postId })
         val runs = com.valoser.futacha.shared.ui.futaber.futaberSpeechRuns(on[0].body)
         assertEquals(listOf("前の話" to true, "そうだね" to false), runs.map { it.text to it.quoted })
-        assertEquals("引用のみ", readAloudHintText(on[1].body))
-        assertEquals("そうだね", readAloudHintText("そうだね"))
         assertEquals(false, futachaReadsQuotes(emptyMap()))
         assertEquals(true, futachaReadsQuotes(mapOf(FUTACHA_SPEECH_READ_QUOTES_KEY to "ON")))
         assertEquals(true, futachaQuoteLowVoice(emptyMap()))

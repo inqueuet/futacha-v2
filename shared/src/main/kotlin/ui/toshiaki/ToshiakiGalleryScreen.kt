@@ -543,6 +543,7 @@ internal fun ToshiakiGalleryScreen(
                     launchLastingAction {
                         fetchCompatImagePhash(client, mediaUrl, fallbackImageUrl = post.thumbnailUrl)
                             .onSuccess { phash ->
+                                val trimmed = fetchTrimmedPictureHashes(client, phash, listOf(mediaUrl, post.thumbnailUrl))
                                 val saved = store.upsertNgRule(
                                     ClassicNgRule(
                                         id = classicNgRuleId(ClassicNgKind.THREAD_IMAGE_PHASH, scopeKey, phash),
@@ -551,7 +552,8 @@ internal fun ToshiakiGalleryScreen(
                                         normalizedValue = phash,
                                         imageUrl = mediaUrl,
                                         memo = memo,
-                                        createdAtEpochMillis = Clock.System.now().toEpochMilliseconds()
+                                        createdAtEpochMillis = Clock.System.now().toEpochMilliseconds(),
+                                        trimmedHashes = trimmed
                                     )
                                 )
                                 // Not saved: its board or tab went away meanwhile.

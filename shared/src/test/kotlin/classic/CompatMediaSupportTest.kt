@@ -142,7 +142,7 @@ class CompatMediaSupportTest {
         assertEquals(
             listOf(
                 "お気に入り", "削除する", "下のスレを全て削除する",
-                "他のスレを全て削除する", "落ちたスレを削除する", "全て削除する"
+                "他のスレを全て削除する", "落ちたスレを削除する", "確認して落ちたスレを削除する", "全て削除する"
             ),
             toshiakiDrawerTabContextLabels()
         )

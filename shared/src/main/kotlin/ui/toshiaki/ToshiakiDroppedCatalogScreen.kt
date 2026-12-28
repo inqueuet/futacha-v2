@@ -478,6 +478,13 @@ internal fun formatCompatDroppedLastSeen(epochMillis: Long): String {
     return local.format(DateText.SLASH_DATE_MINUTE)
 }
 
+/** カタログの表示順の並びの最後に出す項目：隔離されたスレの一覧を開く（表示順は変えない）。 */
+internal const val TOSHIAKI_ISOLATED_LIST_LABEL = "隔離"
+
+/** 「スレ落ち・隔離判定を行う」の保存の名前。 */
+internal val TOSHIAKI_DROPPED_TRACKING_STORAGE_KEY: String =
+    com.valoser.futacha.shared.classic.classicPreferenceStorageKey("catalog", "catalogFindThreadDeleted")
+
 @Composable
 fun ToshiakiDroppedCatalogScreen(
     boardName: String,
@@ -489,8 +496,17 @@ fun ToshiakiDroppedCatalogScreen(
     onAddTab: ((item: CatalogItem, onAdded: () -> Unit) -> Unit)? = null,
     isTabOpen: (CatalogItem) -> Boolean = { false },
     /** reference app 18-20 「del」 (reason 110); null leaves it out. Asked for first, like the catalog's del. */
-    @com.valoser.futacha.shared.util.OutlivesTheScreen onSendDel: (suspend (CatalogItem) -> Unit)? = null
+    @com.valoser.futacha.shared.util.OutlivesTheScreen onSendDel: (suspend (CatalogItem) -> Unit)? = null,
+    /** 表示順の「隔離」から開いた時：隔離されたスレだけを並べる。 */
+    isolatedOnly: Boolean = false,
+    /** 「スレ落ち・隔離判定を行う」がOFFの間は何も記録されない。その事と、ONにするボタンを出す。null なら出さない（ONの時）。 */
+    onEnableTracking: (() -> Unit)? = null
 ) {
+    @Suppress("NAME_SHADOWING")
+    val entries = remember(entries, isolatedOnly) {
+        if (isolatedOnly) entries.filter { it.classification == ClassicCatalogDroppedClass.ISOLATED } else entries
+    }
+    val listName = if (isolatedOnly) TOSHIAKI_ISOLATED_LIST_LABEL else "消えたスレ"
     val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
     val palette = LocalCompatibilityPalette.current
     val messageState = remember { com.valoser.futacha.shared.ui.TimedShowState<String>() }
@@ -536,7 +552,7 @@ fun ToshiakiDroppedCatalogScreen(
                 expandedHeight = 56.dp,
                 title = {
                     Text(
-                        if (boardName.isBlank()) "消えたスレ" else "$boardName / 消えたスレ",
+                        if (boardName.isBlank()) listName else "$boardName / $listName",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -561,10 +577,19 @@ fun ToshiakiDroppedCatalogScreen(
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).testTag("compat-dropped-list")
         ) {
+            onEnableTracking?.let { enable ->
+                item("tracking-off") {
+                    Column(Modifier.fillMaxWidth().padding(16.dp).testTag("compat-dropped-tracking-off")) {
+                        Text("「スレ落ち・隔離判定を行う」がOFFなので、消えたスレを調べていません。ONにすると、次のカタログの更新から調べます。",
+                            color = palette.text)
+                        TextButton(onClick = enable, modifier = Modifier.testTag("compat-dropped-tracking-on")) { Text("ONにする") }
+                    }
+                }
+            }
             if (entries.isEmpty()) {
                 item("empty") {
                     Text(
-                        "消えたスレはありません",
+                        if (isolatedOnly) "隔離されたスレはありません" else "消えたスレはありません",
                         color = palette.text,
                         modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("compat-dropped-empty")
                     )
@@ -690,7 +715,7 @@ fun ToshiakiDroppedCatalogScreen(
                                         }
                                     )
                                 }
-                                DropdownMenuItem(
+                                if (!isolatedOnly) DropdownMenuItem(
                                     text = { Text("落ちスレを履歴から削除") },
                                     colors = toshiakiMenuItemColors(),
                                     onClick = {

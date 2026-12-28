@@ -15,6 +15,7 @@ import com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_KEY_CHARS
 import com.valoser.futacha.shared.classic.MAX_COMPAT_PREFERENCE_VALUE_CHARS
 import com.valoser.futacha.shared.classic.MAX_COMPAT_NG_MEMO_CHARS
 import com.valoser.futacha.shared.classic.MAX_COMPAT_NG_RULES
+import com.valoser.futacha.shared.classic.MAX_COMPAT_NG_TRIMMED_HASHES
 import com.valoser.futacha.shared.util.Logger
 import kotlinx.coroutines.flow.first
 
@@ -132,7 +133,10 @@ internal fun ClassicSql.readNgRules(): List<ClassicNgRule> = query(
             val imageUrl = payload?.optString("imageUrl")?.takeIf(String::isNotBlank)
             val memo = payload?.optString("memo").orEmpty().cutText(MAX_COMPAT_NG_MEMO_CHARS)
             val isRegex = payload?.optBoolean("regex", false) == true
-            add(ClassicNgRule(cursor.getString(0), kind, scope, cursor.getString(3), cursor.getLong(4), imageUrl, memo, isRegex))
+            // Anything not exactly a row of hashes is left out: the rule itself still stands.
+            val trimmed = payload?.optString("trimmed").orEmpty().chunked(16)
+                .takeIf { it.size <= MAX_COMPAT_NG_TRIMMED_HASHES && it.all(::isValidCompatImagePhash) }.orEmpty()
+            add(ClassicNgRule(cursor.getString(0), kind, scope, cursor.getString(3), cursor.getLong(4), imageUrl, memo, isRegex, trimmed))
         }
     }
 }

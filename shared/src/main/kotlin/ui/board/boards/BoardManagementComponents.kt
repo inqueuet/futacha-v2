@@ -245,8 +245,8 @@ internal fun AddBoardDialog(
                         }
                         return@TextButton
                     }
-                    if (aimogeInput == com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards) {
-                        aimogeAdder.selectBoards()
+                    if (aimogeInput is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards) {
+                        aimogeAdder.selectBoards(aimogeInput.site)
                         return@TextButton
                     }
                     (aimogeInput as? com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Board)?.let { board ->
@@ -319,6 +319,7 @@ internal fun BoardManagementTopBar(
                 )
             }
             var showOpenThreadUrl by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+            val openAnnouncements = com.valoser.futacha.shared.ui.aimoge.rememberAimogeAnnouncementsOpener()
             if (showOpenThreadUrl) com.valoser.futacha.shared.ui.OpenThreadUrlDialog(onDismiss = { showOpenThreadUrl = false })
             DropdownMenu(
                 expanded = isMenuExpanded,
@@ -337,6 +338,14 @@ internal fun BoardManagementTopBar(
                             onOpenAimogeCalendar()
                         },
                         modifier = Modifier.testTag("futacha-aimoge-calendar")
+                    )
+                    DropdownMenuItem(
+                        text = { Text(com.valoser.futacha.shared.ui.aimoge.AIMOGE_ANNOUNCEMENTS_TITLE) },
+                        onClick = {
+                            topBarCallbacks.onDismissMenu()
+                            openAnnouncements()
+                        },
+                        modifier = Modifier.testTag("futacha-aimoge-announcements")
                     )
                 }
                 DropdownMenuItem(

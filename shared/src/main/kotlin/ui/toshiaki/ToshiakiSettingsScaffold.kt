@@ -138,6 +138,7 @@ internal fun ToshiakiSettingsScaffold(
     var confirmImageCacheClear by settingsDialogs.confirmImageCacheClearState
     var confirmThreadCacheClear by settingsDialogs.confirmThreadCacheClearState
     var cookieReacquireConfirm by settingsDialogs.cookieReacquireConfirmState
+    val openAimogeAnnouncements = com.valoser.futacha.shared.ui.aimoge.rememberAimogeAnnouncementsOpener()
     var customFontDialogOpen by settingsDialogs.customFontDialogOpenState
     var customFontName by customFontNameRef
     var directoryMenuEntry by settingsDialogs.directoryMenuEntryState
@@ -367,6 +368,7 @@ internal fun ToshiakiSettingsScaffold(
                     val isPtmtEditor = path in setOf("root", "backup", "ptmt") && entry.preferenceKey == "ptmtEditor"
                     val isCookieReacquire = entry.preferenceKey == TOSHIAKI_COOKIE_REACQUIRE_KEY
                     val isAimogeCalendar = entry.preferenceKey == TOSHIAKI_AIMOGE_CALENDAR_KEY && onOpenAimogeCalendar != null
+                    val isAimogeAnnouncements = entry.preferenceKey == TOSHIAKI_AIMOGE_ANNOUNCEMENTS_KEY
                     val isCustomFont = path == "design" && entry.preferenceKey == "dummyCustomFont"
                     val dependencyEnabled = !(
                         path == "catalog" && entry.preferenceKey == "catalogAppendDropped" &&
@@ -461,7 +463,7 @@ internal fun ToshiakiSettingsScaffold(
                             isCacheToggle || isCacheEndpoint || isCacheStatus || isCustomImageSearch ||
                             ((isSettingsRestore || isSettingsSave || isNgRestore || isNgSave || isLegacyRestore) && fileSystem != null) ||
                             infoAction ||
-                            ((isPtmtEditor || isCookieReacquire) && cookieRepository != null) || isCustomFont || isAimogeCalendar
+                            ((isPtmtEditor || isCookieReacquire) && cookieRepository != null) || isCustomFont || isAimogeCalendar || isAimogeAnnouncements
                         )
                     ToshiakiPreferenceRow(
                         modifier = Modifier.testTag("compat-setting-${entry.preferenceKey}"),
@@ -570,6 +572,7 @@ internal fun ToshiakiSettingsScaffold(
                             }
                             else if (isCookieReacquire) cookieReacquireConfirm = true
                             else if (isAimogeCalendar) onOpenAimogeCalendar.invoke()
+                            else if (isAimogeAnnouncements) openAimogeAnnouncements()
                             else if (isCustomFont) customFontDialogOpen = true
                             else if (entry.route != null) onNavigate(entry.route)
                             else if (isThreadCacheClear) confirmThreadCacheClear = true

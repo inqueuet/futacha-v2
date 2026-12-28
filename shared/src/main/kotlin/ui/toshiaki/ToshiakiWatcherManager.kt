@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.valoser.futacha.shared.classic.*
@@ -80,13 +81,13 @@ internal fun ToshiakiWatcherManager(
                 onOpenHelp?.let { openHelp -> TextButton(onClick = openHelp) { Text("履歴・巡回のヘルプ") } }
                 TextButton(onClick = { diagnosticsOpen = true }) { Text("監視の確認状況") }
                 Text("1. キーワードと板を選んで追加　2. 今すぐ巡回　3. ${resultsLocation ?: "ドロワーの巡回"}で結果を確認")
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(preferences[CLASSIC_WATCH_ENABLED_KEY] != "OFF", enabled = !busy,
                         onCheckedChange = { runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_ENABLED_KEY, if (it) "ON" else "OFF") }.await() } },
                         modifier = Modifier.toshiakiControlLabel("自動巡回"))
                     Text("自動巡回", Modifier.toshiakiLabelReadByControl())
                 }
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(preferences[CLASSIC_WATCH_WIFI_KEY] == "ON", enabled = !busy,
                         onCheckedChange = { runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_WIFI_KEY, if (it) "ON" else "OFF") }.await() } },
                         modifier = Modifier.toshiakiControlLabel("自動巡回は従量制でない回線のみ"))
@@ -96,7 +97,7 @@ internal fun ToshiakiWatcherManager(
                     Text("回線を判別できない場合は自動巡回しません。", style = MaterialTheme.typography.bodySmall)
                 }
                 TextField(word, { word = fieldEdit(word, it, 100) }, label = { Text("キーワード") }, singleLine = true)
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(preferences[CLASSIC_WATCH_NOTIFY_KEY] != "OFF", enabled = !busy,
                         onCheckedChange = { if (it) requestNotificationPermission() else runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_NOTIFY_KEY, "OFF") }.await() } },
                         modifier = Modifier.toshiakiControlLabel("バックグラウンド巡回の新着を通知"))
@@ -129,7 +130,7 @@ internal fun ToshiakiWatcherManager(
               itemsIndexed(rules) { index, rule ->
                 Column(Modifier.fillMaxWidth()) {
                     HorizontalDivider()
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         val ruleBoard = toshiakiWatchBoardLabel(rule.boardKey, boards)
                         Checkbox(rule.enabled, enabled = !busy, onCheckedChange = { enabled ->
                             runAction { watcher.editShown(rules) { it[index] = rule.copy(enabled = enabled) } }
@@ -163,7 +164,7 @@ internal fun ToshiakiWatcherManager(
                     }
                 }) { Text(if (busy) "処理中…" else "今すぐ巡回（現在の回線を使用）") }
                 if (onOpenExternal != null) {
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(preferences[CLASSIC_WATCH_EXTERNAL_KEY] == "ON", enabled = !busy, onCheckedChange = {
                             runAction { watchLastingWork.async { store.savePreference(CLASSIC_WATCH_EXTERNAL_KEY, if (it) "ON" else "OFF") }.await(); onResultsChanged() }
                         }, modifier = Modifier.toshiakiControlLabel("外部にじろぐの結果を表示"))

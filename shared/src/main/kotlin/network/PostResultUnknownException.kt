@@ -29,6 +29,21 @@ class ActionResultUnknownException(
     serverBody: String? = null,
 ) : NetworkException(message, statusCode, cause, serverBody)
 
+/**
+ * A deletion, a del request or a vote that was refused, with [reason] in words a person can read (the site's own, or why
+ * the app did not send it). Every screen tells [reason]: hidden behind "could not be sent", the person had nothing to go by.
+ */
+class ActionRefusedException(
+    message: String,
+    val reason: String,
+    statusCode: Int? = null,
+    serverBody: String? = null,
+) : NetworkException(message, statusCode, serverBody = serverBody)
+
+/** Why [error], or one of its causes, was refused; null when it is not a refusal, or gave no reason. */
+fun actionRefusalReason(error: Throwable): String? = generateSequence(error) { it.cause }.take(ACTION_CAUSE_DEPTH)
+    .firstNotNullOfOrNull { (it as? ActionRefusedException)?.reason?.trim()?.ifEmpty { null } }
+
 private const val ACTION_CAUSE_DEPTH = 16
 
 /** Whether [error], or one of its causes, is an action whose result is not known. */

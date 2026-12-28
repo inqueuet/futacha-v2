@@ -64,6 +64,7 @@ internal fun futachaDraftPersistEntry(): ToshiakiSettingEntry =
     ToshiakiSettingEntry("下書きを端末に保存", "OFF", preferenceKey = FUTACHA_DRAFT_PERSIST_PREFERENCE_KEY)
 
 internal fun toshiakiParityControlEntries(): List<ToshiakiSettingEntry> = listOf(
+    ToshiakiSettingEntry(TOSHIAKI_QUICK_REPLY_UNSENT_TITLE, QuickReplyUnsent.ASK.label, preferenceKey = TOSHIAKI_QUICK_REPLY_UNSENT_PREFERENCE_KEY),
     ToshiakiSettingEntry("履歴の絞り込み・並べ替え・印", "OFF", preferenceKey = TOSHIAKI_HISTORY_TOOLS_PREFERENCE_KEY),
     ToshiakiSettingEntry("タブを閉じたら履歴も消す", "OFF", preferenceKey = TOSHIAKI_TAB_CLOSE_DELETES_HISTORY_PREFERENCE_KEY),
     ToshiakiSettingEntry("履歴を消したらタブも閉じる", "OFF", preferenceKey = TOSHIAKI_HISTORY_DELETE_CLOSES_TAB_PREFERENCE_KEY),

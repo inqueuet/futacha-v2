@@ -54,24 +54,28 @@ internal interface SpeechBackend {
     fun configure(settings: SpeechSettings)
     suspend fun prepare()
     suspend fun speak(text: String)
-    /** The text that will be spoken after the current one; an engine may make its start ahead. The OS voice ignores it. */
-    fun hintNext(text: String?) {}
+    /** What will be spoken after the current text, in order; an engine may make it ahead. The OS voice ignores it. */
+    fun hintNext(upcoming: List<UpcomingSpeech>) {}
     fun interrupt() { stop() }
     fun stop()
     fun close()
 }
 
+/** A text to come, with the voice settings it will be spoken with. */
+data class UpcomingSpeech(val text: String, val settings: SpeechSettings)
+
 /** Existing one-argument construction remains an OS-only compatibility API. */
 class TextSpeaker internal constructor(
     context: android.content.Context?,
     private val runtime: SpeechRuntime?,
+    voiceEngine: () -> SpeechBackend = { requireNotNull(runtime).createEngine() },
     systemEngine: () -> SpeechBackend = { createSystemSpeechEngine(context) }
 ) {
     /** The application's context: a given Activity is never kept past it. */
     private val context: android.content.Context? = context?.applicationContext
     constructor(platformContext: android.content.Context?) : this(platformContext, null)
     private val system = lazy(systemEngine)
-    private val voice = lazy { requireNotNull(runtime).createEngine() }
+    private val voice = lazy(voiceEngine)
     private val configuration = kotlinx.coroutines.flow.MutableStateFlow(SpeechSettings())
     private val closed = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val fallbackNotified = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -102,6 +106,7 @@ class TextSpeaker internal constructor(
         if (effective !== chosen) effective?.stop()
         effective = chosen
         chosen.configure(settings)
+        chosen.hintNext(upcoming.value)
         chosen.prepare()
     }
     suspend fun speak(text: String) {
@@ -119,16 +124,23 @@ class TextSpeaker internal constructor(
             fallback.speak(text)
         }
     }
-    /** may 1449255847: the next post, so ずんだもん can make its first sentence while this one is spoken. */
-    fun hintNext(text: String?) {
-        if (configuration.value.engine == SpeechEngineKind.VOICEVOX_ZUNDAMON && voice.isInitialized()) voice.value.hintNext(text)
+    // Kept until the engine is there: told before the first [speak] made the engine, the first post's hint was lost.
+    private val upcoming = kotlinx.coroutines.flow.MutableStateFlow<List<UpcomingSpeech>>(emptyList())
+    /** The texts after the current one, so ずんだもん can make them while this one is spoken. */
+    fun hintNext(upcoming: List<UpcomingSpeech>) {
+        this.upcoming.value = upcoming
+        if (voice.isInitialized()) voice.value.hintNext(upcoming)
     }
+    /** [hintNext] for texts spoken with the settings of now. */
+    fun hintNextTexts(texts: List<String>) = hintNext(texts.map { UpcomingSpeech(it, configuration.value) })
     internal fun interrupt() {
+        upcoming.value = emptyList()
         if (system.isInitialized()) system.value.interrupt()
         if (voice.isInitialized()) voice.value.interrupt()
     }
     fun stop() {
         fallbackNotified.value = false
+        upcoming.value = emptyList()
         closeEach({ if (system.isInitialized()) system.value.stop() }, { if (voice.isInitialized()) voice.value.stop() })
     }
     fun close() {

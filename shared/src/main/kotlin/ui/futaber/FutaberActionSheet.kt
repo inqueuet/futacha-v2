@@ -8,6 +8,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -48,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import com.valoser.futacha.shared.ui.privacy.privacyWindowFilter
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -158,7 +160,9 @@ internal fun FutaberActionSheet(
     /** The tag of キャンセル is `futaber-action-<cancelId>` (the sheets kept their own: "cancel", "tab-cancel", "tool-cancel"). */
     cancelId: String = "cancel",
     /** Drawn before the heading's text (a thread's thumbnail, B5). */
-    titleLeading: (@Composable () -> Unit)? = null
+    titleLeading: (@Composable () -> Unit)? = null,
+    /** Text under the heading (what the pressed post says), up to [FUTABER_SHEET_PREVIEW_LINES] lines. */
+    preview: String = ""
 ) {
     val colors = LocalFutaberColors.current
     // F-B2 (features §4.1 / plan 4.1 の1 案A): the extras ([FutaberPostAction.extra]) are one row, 「その他の機能」, after the
@@ -188,7 +192,7 @@ internal fun FutaberActionSheet(
                 .padding(horizontal = FUTABER_SHEET_SIDE_DP.dp, vertical = FUTABER_SHEET_EDGE_DP.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
-            FutaberActionSheetBody(shownTitle, if (showMore) null else titleLeading, shown, cancelId, onDismiss)
+            FutaberActionSheetBody(shownTitle, if (showMore) null else titleLeading, preview, shown, cancelId, onDismiss)
         }
     }
 }
@@ -198,6 +202,7 @@ internal fun FutaberActionSheet(
 private fun FutaberActionSheetBody(
     title: String?,
     titleLeading: (@Composable () -> Unit)?,
+    preview: String,
     actions: List<FutaberPostAction>,
     cancelId: String,
     onDismiss: () -> Unit
@@ -215,7 +220,10 @@ private fun FutaberActionSheetBody(
         content = {
             Box(Modifier.clip(FutaberShapes.sheet).background(colors.sheetGroup))
             Box(Modifier.clip(titleShape).verticalScroll(titleScroll)) {
-                if (title != null) FutaberSheetTitle(title, titleLeading)
+                if (title != null) Column {
+                    FutaberSheetTitle(title, titleLeading)
+                    if (preview.isNotEmpty()) FutaberSheetPreview(preview)
+                }
             }
             Box(Modifier.clip(rowsShape).then(indicator).verticalScroll(rowsScroll).testTag("futaber-sheet-items")) {
                 FutaberSheetRows(actions, separatorOnTop = hasTitle)
@@ -274,6 +282,18 @@ private fun FutaberSheetTitle(title: String, leading: (@Composable () -> Unit)?)
         )
     }
 }
+
+/** What the pressed post says; on a short screen it scrolls with the heading, and the original's items keep their place. */
+@Composable
+private fun FutaberSheetPreview(text: String) {
+    Text(
+        text, color = LocalFutaberColors.current.sheetTitle, fontSize = 13.sp,
+        maxLines = FUTABER_SHEET_PREVIEW_LINES, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().privacyWindowFilter().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).testTag("futaber-sheet-preview")
+    )
+}
+
+private const val FUTABER_SHEET_PREVIEW_LINES = 5
 
 /** The items, one row each, in their order. */
 @Composable

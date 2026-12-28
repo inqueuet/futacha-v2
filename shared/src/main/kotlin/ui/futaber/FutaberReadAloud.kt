@@ -30,8 +30,8 @@ import com.valoser.futacha.shared.util.AppDispatchers
 internal interface FutaberSpeechEngine {
     suspend fun prepare()
     suspend fun speak(text: String)
-    /** The post read after this one (may 1449255847); ずんだもん makes its start ahead. */
-    fun hintNext(text: String?) {}
+    /** The posts read after this one, in order; ずんだもん makes them ahead. */
+    fun hintNext(texts: List<String>) {}
     fun interrupt() { stop() }
     fun stop()
     fun close()
@@ -42,17 +42,13 @@ internal fun TextSpeaker.asFutaberEngine(
     quotePitch: () -> Float? = { null },
     settings: () -> com.valoser.futacha.shared.audio.SpeechSettings = { com.valoser.futacha.shared.audio.SpeechSettings() }
 ): FutaberSpeechEngine = object : FutaberSpeechEngine {
-    override suspend fun prepare() { this@asFutaberEngine.configure(settings()); this@asFutaberEngine.prepare() }
-    override suspend fun speak(text: String) {
-        // The quoted lines are spoken apart, each part with its own pitch (the engine keeps the rest of the settings).
-        for (run in futaberSpeechRuns(text)) {
-            val base = settings()
-            val pitch = if (run.quoted) quotePitch() else null
-            this@asFutaberEngine.configure(if (pitch != null) base.copy(pitch = pitch) else base)
-            this@asFutaberEngine.speak(run.text)
-        }
+    // The quoted lines are spoken apart, each part with its own pitch (the engine keeps the rest of the settings).
+    private val speaker = com.valoser.futacha.shared.ui.board.thread.QuoteVoiceSpeaker(this@asFutaberEngine, settings) { base ->
+        quotePitch()?.let { base.copy(pitch = it) } ?: base
     }
-    override fun hintNext(text: String?) = this@asFutaberEngine.hintNext(text?.let { futaberSpeechRuns(it).firstOrNull()?.text })
+    override suspend fun prepare() { this@asFutaberEngine.configure(settings()); this@asFutaberEngine.prepare() }
+    override suspend fun speak(text: String) = speaker.speak(text)
+    override fun hintNext(texts: List<String>) = speaker.hintNext(texts)
     override fun interrupt() = this@asFutaberEngine.interrupt()
     override fun stop() = this@asFutaberEngine.stop()
     override fun close() = this@asFutaberEngine.close()
@@ -212,7 +208,7 @@ internal class FutaberReadAloud(
                 scrollToSegment = { segment -> val _ = kotlinx.coroutines.withTimeoutOrNull(1_500) { scroll(segment.postId) } },
                 speakSegment = { segment -> speaker.speak(segment.body) },
                 onFailure = { error -> message = error.message ?: JAPANESE_TTS_UNAVAILABLE_MESSAGE },
-                hintNextSegment = { next -> speaker.hintNext(next?.body) }
+                hintNextSegments = { next -> speaker.hintNext(next.map { it.body }) }
             )
         )
         if (!result.completedNormally) return

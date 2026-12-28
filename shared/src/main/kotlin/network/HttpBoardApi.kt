@@ -26,6 +26,10 @@ class HttpBoardApi internal constructor(
 ) : BoardApi, AutoCloseable {
     constructor(client: FutachaHttp, onClose: () -> Unit = {}) : this(client, null, onClose)
 
+    /** ふたボード over the same port: its cookies, and the WebView's User-Agent, with the site's own API and rules. */
+    internal fun futaboard(): com.valoser.futacha.shared.network.futaboard.FutaboardApi =
+        com.valoser.futacha.shared.network.futaboard.FutaboardApi(client)
+
     private data class TextFetch(
         val url: String,
         val referer: String?,
@@ -353,7 +357,8 @@ class HttpBoardApi internal constructor(
                             statusCode = response.status
                         )
                     } else {
-                        NetworkException("そうだね投票に失敗しました (HTTP ${response.status}$suffix)", statusCode = response.status)
+                        ActionRefusedException("そうだね投票に失敗しました (HTTP ${response.status}$suffix)",
+                            reason = detail ?: "HTTP ${response.status}", statusCode = response.status)
                     }
                 }
                 // A 2xx whose body cannot be read may already have counted the vote:
@@ -366,7 +371,8 @@ class HttpBoardApi internal constructor(
                     throw unconfirmedHttpBoardApiActionResult("そうだね", VOTE_MAY_BE_COUNTED_NOTE, e)
                 }
                 if (!isSuccessfulHttpBoardApiSaidaneResponse(result)) {
-                    throw NetworkException("そうだね投票に失敗しました (応答: '${result.cutText(160)}')")
+                    throw ActionRefusedException("そうだね投票に失敗しました (応答: '${result.cutText(160)}')",
+                        reason = httpBoardApiRefusalReason(result))
                 }
                 result
             }

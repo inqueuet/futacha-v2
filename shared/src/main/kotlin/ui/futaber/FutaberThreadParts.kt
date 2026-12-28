@@ -173,6 +173,7 @@ internal fun FutaberThreadMainColumn(
         // No bar at the top, as in the original: the title in one line under the status area (V05). Back is the right
         // swipe and the system's back; a screen reader finds "カタログへ戻る" on the title.
         FutaberThreadTitleRow(titleRow, onBack)
+        com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(board.url)
         (offlineNotice ?: archiveNotice ?: offlineCopyNotice)?.let { notice ->
             Text(
                 text = notice, color = colors.onAccent, fontSize = 12.sp,
@@ -828,10 +829,12 @@ internal fun FutaberThreadOverlays(
                     detail = futaberPostDetailActions(
                         display.extPostDetailOps, postDetailOps, target, posts, close = close, onOpenPost = onOpenPost, openQuote = openQuote,
                         onNotice = { remoteNotice = it },
-                    )
+                    ),
+                    onQuoteFile = futaberQuoteByFileName(target)?.let { quote -> { onOpenPost(quote) } }
                 )
             ).map { action -> action.copy(onClick = { close(); action.onClick() }) },
-            onDismiss = close
+            onDismiss = close,
+            preview = futaberSheetPreview(target)
         )
     }
     // M25・C26: the picture's sheet, titled by its file name. Drawn after the bubbles, so the one opened from a bubble is
@@ -856,7 +859,8 @@ internal fun FutaberThreadOverlays(
                 onLens = { sheets.directSearch = futaberLensSearch(it) },
                 extras = futaberImageSheetExtras(
                     url, mediaServices != null, onSearch = { imageSearchUrl = it },
-                    menu = futaberImageMenuExtraActions(display.extImageMenu, url, imageSaver)
+                    menu = futaberImageMenuExtraActions(display.extImageMenu, url, imageSaver),
+                    onQuoteFile = futaberQuoteByFileName(target)?.let { quote -> { onOpenPost(quote) } }
                 )
             ).map { action -> action.copy(onClick = { close(); action.onClick() }) },
             onDismiss = close

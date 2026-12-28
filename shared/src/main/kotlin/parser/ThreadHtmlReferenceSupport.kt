@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.QuoteReference
 import com.valoser.futacha.shared.util.Logger
@@ -377,7 +378,7 @@ private fun findThreadNoReference(
     noReferenceRegex: Regex,
     knownPostIds: Set<String>
 ): String? {
-    for (match in noReferenceRegex.findAll(content).take(MAX_NO_REFERENCE_CANDIDATES)) {
+    for (match in noReferenceRegex.eachMatch(content).take(MAX_NO_REFERENCE_CANDIDATES)) {
         val number = match.groupValues.getOrNull(1) ?: continue
         if (match.range.first == 0 || number in knownPostIds) return number
     }
@@ -393,7 +394,7 @@ private fun resolveThreadMediaTargets(
 ): Set<String> {
     if (mediaFileIndex.isEmpty()) return emptySet()
     val targets = mutableSetOf<String>()
-    mediaFilenameRegex.findAll(content).take(32).forEach { match ->
+    mediaFilenameRegex.eachMatch(content).take(32).forEach { match ->
         val normalized = match.value.lowercase()
         targets += mediaFileIndex[normalized].orEmpty()
     }

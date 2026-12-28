@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.ui.futaber
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.model.isSiteNoticeLine
 import com.valoser.futacha.shared.ui.board.thread.ReadAloudSegment
 import com.valoser.futacha.shared.ui.board.thread.containsDeletionNotice
 import com.valoser.futacha.shared.parser.messageHtmlToLines
@@ -34,7 +35,7 @@ internal fun futaberReadAloudSegments(posts: List<Post>, skippedPostIds: Set<Str
         if (post.isDeleted || post.id in skippedPostIds) return@forEachIndexed
         val raw = messageHtmlToLines(postBodyHtmlFor(post.messageHtml, PostTextUse.SPOKEN)).map { stripUrlsForReadAloud(it).trim() }.filter { it.isNotBlank() }
         if (raw.isEmpty() || containsDeletionNotice(raw)) return@forEachIndexed
-        val lines = raw.mapNotNull { line ->
+        val lines = raw.filterNot(::isSiteNoticeLine).mapNotNull { line ->
             if (line.startsWith(">") || line.startsWith("＞")) futaberQuoteLineToSpeak(line).takeIf { it.isNotEmpty() }?.let { "$FUTABER_QUOTE_MARK$it" }
             else line
         }

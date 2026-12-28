@@ -431,7 +431,7 @@ private fun PastSearchResultRow(
                     else -> {
                         Image(
                             painter = painter,
-                            contentDescription = item.title,
+                            contentDescription = item.shownLine,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -443,7 +443,7 @@ private fun PastSearchResultRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = item.title.orEmpty().ifBlank { "無題" },
+                    text = item.shownLine.ifBlank { "無題" },
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis

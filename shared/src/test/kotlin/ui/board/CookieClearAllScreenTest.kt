@@ -33,6 +33,7 @@ class CookieClearAllScreenTest {
         val held = java.util.concurrent.CopyOnWriteArraySet(names)
         override suspend fun removeAll() = held.clear()
         override suspend fun remove(domain: String, path: String, name: String) { held.remove(name) }
+        override suspend fun requestHeaderFor(url: String): String? = null
     }
 
     private val shown = androidx.compose.runtime.mutableStateOf<Pair<CookieRepository, CookieClearAll>?>(null)

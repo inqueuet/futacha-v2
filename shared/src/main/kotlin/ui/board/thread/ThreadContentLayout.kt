@@ -227,6 +227,7 @@ internal fun ThreadContent(
                             post = post.copy(referencedCount = referencedByMap[post.id].orEmpty().size),
                             isOp = index == 0,
                             isSelfPost = isSelfPost,
+                            quotesSelfPost = threadPostQuotesSelf(post, selfPostIdentifiers),
                             deletionSummary = deletionSummary.takeIf { post.id == originalPostId },
                             posterIdLabel = posterIdLabels[post.id],
                             posterIdValue = normalizedPosterId,

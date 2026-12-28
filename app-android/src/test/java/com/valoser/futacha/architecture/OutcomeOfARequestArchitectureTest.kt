@@ -78,6 +78,10 @@ class OutcomeOfARequestArchitectureTest {
             "CookieRepository.kt: removeBeforeReplacing" to "a step inside a cookie write",
             "DefaultBoardRepositorySupport.kt: remove" to "a cache's remove",
             "FakeBoardRepository.kt: clearOpImageCache" to "a cache",
+            "FutaboardApi.kt: delete" to "its failure is thrown; what it gives is what the site took, or the check it wants, which the repository reads in a when",
+            "FutaboardApi.kt: post" to "its failure is thrown; what it gives is what the site took, or the check it wants, which the repository reads in a when",
+            "FutaboardRepository.kt: clearOpImageCache" to "a cache",
+            "FutaboardRepository.kt: deleteByUserResponse" to "its failure is thrown; the text it gives is the site's message",
             "FileSystem.kt: delete" to "the plain call clean-ups of the app's own leftovers use; erases a person asks for go through the marked stores",
             "FileSystem.kt: deleteRecursively" to "the plain call clean-ups of the app's own leftovers use; erases a person asks for go through the marked stores",
             "FtutterSharedTabs.kt: migrateFtutterLegacyTabs" to "an old list of tabs read at a start; computes the new list",
@@ -208,11 +212,11 @@ class OutcomeOfARequestArchitectureTest {
             "deleteAllRows" to setOf("SavedThreadIndexImporter.kt"),
             "deleteAllRowsWithoutCompat" to setOf("RoomHistoryStore.kt"),
             "deleteByUserResponse" to setOf(
-                "BoardRepository.kt", "FtutterThread.kt", "HttpBoardApi.kt", "RoutingBoardRepository.kt",
+                "BoardRepository.kt", "FtutterThread.kt", "FutaboardRepository.kt", "HttpBoardApi.kt", "RoutingBoardRepository.kt",
             ),
             "deleteCompatPostAttachment" to setOf(
                 "FutaberStoredState.kt", "FutachaDraftPersistence.kt", "ToshiakiDrawingSave.kt",
-                "ToshiakiPostActions.kt", "ToshiakiPostScreen.kt",
+                "ToshiakiPostActions.kt", "ToshiakiPostScreen.kt", "ToshiakiQuickReply.kt",
             ),
             "deleteFolderIdentities" to setOf("SavedThreadFolderIdentities.kt"),
             "deleteImportFailures" to setOf(

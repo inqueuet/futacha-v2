@@ -134,6 +134,8 @@ internal fun FtutterPostView(
                 Spacer(Modifier.height(settings.paddingTextFile.dp))
             }
             FtutterPostHeader(index, post, context, actions) { rowTop() }
+            if (remember(post.messageHtml) { com.valoser.futacha.shared.model.isAdministratorWriting(post.messageHtml) })
+                com.valoser.futacha.shared.ui.AdministratorWritingLabel(Modifier.padding(top = 2.dp))
             Spacer(Modifier.height(settings.paddingHeaderText.dp))
             val hasImage = hasAnyImage && !opOnTop
             val image: @Composable () -> Unit = { FtutterPostImage(index, post, settings, design, actions) }
@@ -287,7 +289,7 @@ private fun FtutterPostBody(
                     }
                 }
             }
-            com.valoser.futacha.shared.network.aimoge.aimogePollOptionLinks(post.messageHtml, lines.joinToString("\n"))
+            com.valoser.futacha.shared.network.aimoge.aimogeInAppLinks(post.messageHtml, lines.joinToString("\n"))
                 .forEach { (range, url) ->
                     addStringAnnotation("poll", url, range.first, range.last + 1)
                     addStyle(SpanStyle(color = colors.link), range.first, range.last + 1)

@@ -16,6 +16,7 @@ import com.valoser.futacha.shared.ui.board.thread.canonicalThreadSearchText
 import com.valoser.futacha.shared.parser.messageHtmlToPlainText
 import com.valoser.futacha.shared.ui.ftutter.FtutterNgMatcher
 import com.valoser.futacha.shared.ui.ftutter.FtutterNgType
+import com.valoser.futacha.shared.ui.ftutter.ftutterNgRuleProblem
 import com.valoser.futacha.shared.ui.ftutter.parseFtutterNgList
 import com.valoser.futacha.shared.util.cutText
 
@@ -260,6 +261,14 @@ private val FUTABER_DEFAULT_NAMES = setOf("としあき", "無念", "名無し",
 /** One line for an NG thread rule in the settings: the first letters of its title, then its address. */
 internal fun futaberCatalogThreadRuleLabel(rule: com.valoser.futacha.shared.classic.ClassicNgRule): String =
     listOf(rule.memo.trim(), rule.normalizedValue.trim()).filter { it.isNotEmpty() }.joinToString("　")
+
+/** How many of the regular expressions that hide here are not used: they cannot be read, or take too long. Off the main thread. */
+internal fun futaberStoppedNgCount(rules: List<com.valoser.futacha.shared.classic.ClassicNgRule>, sharedNgRaw: String?): Int =
+    rules.count { com.valoser.futacha.shared.classic.classicNgRuleProblem(it) != null } +
+        parseFtutterNgList(sharedNgRaw).count { it.isActive && ftutterNgRuleProblem(it) != null }
+
+internal fun futaberStoppedNgNote(count: Int): String =
+    "正規表現のNGのうち${count}件は、書き方が正しくないか照合に時間がかかるため、使っていません。どれかは、としあき(仮)・ふたったー風のNGの一覧に出ます"
 
 /**
  * The NG ふたったー風 keeps (`compat.ftutter.NGList`: words, ID / IP and regular expressions, for every board or one

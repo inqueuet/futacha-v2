@@ -78,6 +78,7 @@ internal fun FtutterMainFrame(
     pickBackup: () -> Unit,
     preferences: Map<String, String>,
     readCounts: Map<String, Int>,
+    refreshAllTabsFn: () -> Unit,
     repository: BoardRepository,
     restoreClosedFn: () -> String?,
     saveNgRules: ((List<FtutterNgRule>) -> List<FtutterNgRule>, String?) -> Unit,
@@ -155,6 +156,13 @@ internal fun FtutterMainFrame(
                 onContentChange = { drawerContent = it; savePreference(FtutterKeys.DRAWER_CONTENT, it.stored.toString()) },
                 onFilterChange = { drawerFilter = it },
                 onRestoreClosed = rememberCallback { -> restoreClosed() },
+                refreshingTabs = appNavigation.refreshingTabsState.value,
+                refreshProgress = tabRefreshProgress,
+                refreshResult = appNavigation.tabRefreshResultState.value,
+                onRefreshTabs = rememberCallback { ->
+                    if (tabState.urls.isEmpty()) FTUTTER_NO_TABS_TO_REFRESH else { refreshAllTabsFn(); null }
+                },
+                onStopRefresh = rememberCallback { -> tabRefreshJob?.cancel(); Unit },
                 onOpen = { url ->
                     scope.launch { drawerState.close() }
                     openTabUrl(url, startAtTop = drawerContent == FtutterDrawerContent.HISTORY)

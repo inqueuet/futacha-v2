@@ -7,6 +7,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -19,7 +20,7 @@ internal const val REPORT_POST_NG_CHECK_LABEL = "このスレッドのこのレ�
 @Composable
 internal fun ReportPostNgCheckRow(checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 8.dp)
-        .testTag("report-post-ng-option")) {
+        .testTag("report-post-ng-option"), verticalAlignment = Alignment.Top) {
         Checkbox(checked, onCheckedChange = onChange)
         Text(REPORT_POST_NG_CHECK_LABEL, Modifier.weight(1f).padding(top = 12.dp))
     }

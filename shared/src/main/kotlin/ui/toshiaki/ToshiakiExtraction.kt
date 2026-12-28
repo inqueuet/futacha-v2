@@ -9,7 +9,6 @@ package com.valoser.futacha.shared.ui.toshiaki
 
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.ui.lazy.uniqueItems
-import com.valoser.futacha.shared.classic.CLASSIC_UNTITLED_TAB_TITLE
 import com.valoser.futacha.shared.ui.privacy.privacyWindowFilter
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import androidx.compose.foundation.background
@@ -80,13 +79,7 @@ internal fun toshiakiCreatedThreadOf(boardCanonicalUrl: String, raw: String?): P
     val number = toshiakiAppPostNumberRegex.find(text)?.value ?: return null
     return number to "${boardCanonicalUrl.trimEnd('/')}/res/$number.htm"
 }
-private val toshiakiAppDefaultPostLabelRegex = Regex("No\\.\\p{Nd}+", RegexOption.IGNORE_CASE)
 
-/** A title that only stands in for the thread's own (blank, `No.N`, or a tab another mode made before it had one). */
-internal fun isCompatPlaceholderTabTitle(title: String): Boolean {
-    val normalized = title.trim()
-    return normalized.isBlank() || normalized == CLASSIC_UNTITLED_TAB_TITLE || normalized.matches(toshiakiAppDefaultPostLabelRegex)
-}
 internal val toshiakiAppTrailingCountRegex = Regex("(\\p{Nd}+)[${REGEX_SPACE}]*$")
 
 internal data class ToshiakiQuoteFrame(

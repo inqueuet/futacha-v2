@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.repo.aimoge
 import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.network.NetworkException
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_POLL_LINK_PREFIX
+import com.valoser.futacha.shared.network.aimoge.AimogeActionOutcome
 import com.valoser.futacha.shared.network.aimoge.AimogeAuth
 import com.valoser.futacha.shared.network.aimoge.AimogeAuthApi
 import com.valoser.futacha.shared.network.aimoge.AimogeAuthRegistry
@@ -73,6 +74,8 @@ class AimogeWriteFlowTest {
     private var policyJson: String? = null
     private var limitsJson: String? = null
     private var presigns = 0
+    private var interestStatus = 204
+    private var interestJson = "{}"
 
     private val altcha = run {
         val hex = ("salt7".encodeUtf8().sha256().hex())
@@ -89,6 +92,8 @@ class AimogeWriteFlowTest {
             path.startsWith("/thread-limits/") -> limitsJson?.let { respond(it, 200, json) } ?: respond("{}", 404, json)
             path == "/attachments/presign" -> respond("""{"attachmentId":"11111111-1111-4111-8111-11111111111${presigns++}","uploadUrl":null}""", 200, json)
             path.endsWith("/close") -> respond("{}", 200, json)
+            path.endsWith("/relay/stop") -> respond("{}", 200, json)
+            path.endsWith("/interest") -> if (request.method == "GET") respond(interestJson, 200, json) else respond("", interestStatus, json)
             path == "/threads/ai2" && request.method == "POST" -> respond(postBody, postStatus, json)
             path == "/altcha" -> respond(altcha, 200, json)
             path.startsWith("/threads/") && path.endsWith("/state") -> respond(stateJson, 200, json)
@@ -115,10 +120,12 @@ class AimogeWriteFlowTest {
     }
 
     private var ids = 0
+    /** How far the repository's clock runs ahead: past the gap between automatic reads. */
+    private var lateBy = 0L
     private fun repo(storage: Memory, ledgerStorage: AimogeSecretStorage = Memory()): AimogeBoardRepository {
         val http = client().http
         AimogeAuthRegistry.auth = AimogeAuth(storage, AimogeAuthApi(http), persistPending = true)
-        val r = AimogeBoardRepository(http)
+        val r = AimogeBoardRepository(http, nowMillis = { System.currentTimeMillis() + lateBy })
         r.writerOverride = AimogeWriteRepository(
             AimogeWriteApi(http), { AimogeAuthRegistry.auth }, AimogeRequestLedger(ledgerStorage),
             appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -291,7 +298,7 @@ class AimogeWriteFlowTest {
     fun aReplyCarriesTheTokenTheBoardKeyAndNoNameOrScreenKey() = runTest {
         val r = repo(Memory(secrets(consented = true)))
         val number = withContext(Dispatchers.Default) {
-            r.replyToThread(WBOARD, WTHREAD, "名無し", "sage", "題", "  本文  ", "futaba-key", null, textOnly = true)
+            r.replyToThread(WBOARD, WTHREAD, "名無し", "SAGE　someone@example.invalid score", "題", "  本文  ", "futaba-key", null, textOnly = true)
         }
         assertEquals("100493594", number, "the new post's number is read back")
         val i = sent("/posts").single()
@@ -302,10 +309,27 @@ class AimogeWriteFlowTest {
         val body = Json.parseToJsonElement(bodies[i]).jsonObject
         assertEquals("本文", (body["body"] as JsonPrimitive).content)
         assertEquals(KEY, (body["deleteKey"] as JsonPrimitive).content, "the あいもげ key, not the screen's")
-        assertEquals("true", body["sage"].toString())
+        assertEquals("sage score", (body["act"] as JsonPrimitive).content, "the site's own words, and nothing else of the field")
+        assertFalse("sage" in body, "the site ignores it since 2026-12-15")
         assertFalse("name" in body || "subject" in body || "email" in body)
         assertTrue(sent("/altcha").single() < i, "a fresh Altcha right before the post")
         assertEquals(0, r.writerOverride!!.heldKeyLockCount(), "a finished write leaves no lock in the table (audit L2)")
+    }
+
+    /**
+     * The site ignores a field it has dropped, without an error: a reply asked to be a sage rose its thread for twelve days.
+     * So every field a post is sent with is one of the site's own list (its 2026-12-18 description, read 2026-12-27).
+     */
+    @Test
+    fun aPostIsSentOnlyWithFieldsTheSiteStillReads() {
+        val read = setOf("act", "requestId", "body", "altcha", "deleteKey", "attachmentId", "allowImageReplies", "enableThreadRelay",
+            "threadNgWords", "duration", "moderation", "attachmentIds", "attachmentSources", "poll", "showThreadOwner")
+        val source = java.io.File("src/main/kotlin/network/aimoge/AimogeWrite.kt").readText()
+        val writer = source.substring(source.indexOf("suspend fun reply(request: AimogeReplyRequest"))
+        val fields = Regex("""\bput\("(\w+)"""").findAll(writer.substringBefore("sha256")).map { it.groupValues[1] }.toSet()
+        val otherRequests = setOf("fromSeq", "toSeq", "reason", "detail", "optionId", "kind", "occurrenceAt", "enabled")
+        assertTrue(fields.containsAll(setOf("act", "body", "deleteKey", "altcha", "requestId", "attachmentIds")), "the fields were found: $fields")
+        assertEquals(emptySet(), fields - read - otherRequests)
     }
 
     @Test
@@ -476,6 +500,13 @@ class AimogeWriteFlowTest {
         val after = withContext(Dispatchers.Default) { r.getThread(WBOARD, WTHREAD) }.posts.first().messageHtml
         assertTrue("現在の結果" in after && "はい（あなたの回答）　1件 / 100%" in after && "合計 1件" in after, after)
         assertTrue("futacha-poll" !in after, after)
+        // An automatic read brings the same public state: the answer given here stays, and no option is offered again.
+        val refreshed = withContext(Dispatchers.Default) {
+            lateBy = 20_000
+            withAimogeAutomaticFetch { r.getThread(WBOARD, WTHREAD) }
+        }.posts.first().messageHtml
+        assertTrue(requests.last().encodedPath.endsWith("/state"), "the automatic read asks /state")
+        assertEquals(after, refreshed)
     }
 
     @Test
@@ -769,6 +800,72 @@ class AimogeWriteFlowTest {
         assertEquals("/threads/$WTHREAD/close", close.encodedPath)
         assertTrue(requests.none { it.method == "DELETE" }, "closing deletes nothing")
         assertEquals(listOf(AIMOGE_CLOSED_MESSAGE), AimogeNotices.queue.value.map { it.text })
+    }
+
+    /** What the first post's deletion offers, and what [pick] of it sends; the confirmation is answered [agreed]. */
+    private suspend fun offeredFor(relay: String, pick: Int?, agreed: Boolean = true): List<String> {
+        threadJson = AimogeFixtures.THREAD.replace("\"threadRelay\": null", "\"threadRelay\": $relay")
+        check(relay == "null" || threadJson != AimogeFixtures.THREAD)
+        val r = repo(Memory(secrets(consented = true)))
+        withContext(Dispatchers.Default) { r.getThread(WBOARD, WTHREAD) }
+        AimogePrompts.attachHost()
+        try {
+            val answerer = CoroutineScope(Dispatchers.Default).async {
+                val (request, answer) = AimogePrompts.choice.filterNotNull().first()
+                answer.complete(pick)
+                if (pick == 2) AimogePrompts.current.filterNotNull().first().second.complete(agreed)
+                request.options
+            }
+            val _ = runCatching { withContext(Dispatchers.Default) { r.deleteByUser(WBOARD, WTHREAD, "100493594", "", false) } }
+            return answerer.await()
+        } finally {
+            AimogePrompts.detachHost()
+        }
+    }
+
+    @Test
+    fun theAutomaticNextThreadIsStoppedOnlyWhereOneMayStillComeAndOnlyWhenConfirmed() = runTest {
+        val stop = com.valoser.futacha.shared.repo.aimoge.AIMOGE_STOP_RELAY_LABEL
+        for (state in listOf("null", """{"enabled":true,"state":"CREATED"}""", """{"enabled":true,"state":"STOPPED"}""", """{"enabled":false,"state":"WAITING"}""")) {
+            assertEquals(false, stop in offeredFor(state, pick = null), state)
+        }
+        val going = """{"enabled":true,"state":"WAITING"}"""
+        assertEquals(stop, offeredFor(going, pick = 2, agreed = false).last())
+        assertTrue(requests.none { it.encodedPath.endsWith("/relay/stop") }, "not agreed to")
+        offeredFor(going, pick = 2)
+        assertEquals("/threads/$WTHREAD/relay/stop", requests.single { it.encodedPath.endsWith("/relay/stop") }.encodedPath)
+        assertEquals("""{"deleteKey":"$KEY"}""", bodies[requests.indexOfFirst { it.encodedPath.endsWith("/relay/stop") }])
+        assertTrue(requests.none { it.method == "DELETE" || it.encodedPath.endsWith("/close") }, "nothing is closed or deleted")
+        assertEquals(listOf(com.valoser.futacha.shared.repo.aimoge.AIMOGE_RELAY_STOPPED_MESSAGE), AimogeNotices.queue.value.map { it.text })
+    }
+
+    @Test
+    fun anInterestIsSentForOneTimeAndReadOnlyWithTheConsent() = runTest {
+        val at = kotlin.time.Instant.parse("2027-01-05T12:00:00Z")
+        val event = "01a2b652-74c4-71dd-b1b6-8081a784ea6d"
+        fun writer(consented: Boolean): AimogeWriteRepository {
+            val http = client().http
+            val auth = AimogeAuth(Memory(secrets(consented)), AimogeAuthApi(http), persistPending = true)
+            return AimogeWriteRepository(AimogeWriteApi(http), { auth }, AimogeRequestLedger(Memory()), appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        }
+        withContext(Dispatchers.Default) {
+            assertEquals(null, writer(consented = false).interestIn("ai2", event, at))
+            assertEquals(AimogeActionOutcome.NeedsConsent, writer(consented = false).setInterest("ai2", event, at.toString(), true))
+            assertTrue(requests.isEmpty(), "nothing goes out before the person agrees")
+            val w = writer(consented = true)
+            interestJson = """{"series":false,"occurrences":[{"startsAt":"2027-01-04T12:00:00Z","interested":false},{"startsAt":"2027-01-05T12:00:00.000Z","interested":true}]}"""
+            assertEquals(true, w.interestIn("ai2", event, at))
+            interestJson = """{"series":false,"occurrences":[]}"""
+            assertEquals(null, w.interestIn("ai2", event, at), "a time the answer does not name is not known")
+            assertEquals(AimogeActionOutcome.Done(), w.setInterest("ai2", event, at.toString(), true))
+            assertEquals(AimogeActionOutcome.Done(), w.setInterest("ai2", event, at.toString(), false))
+            assertEquals(listOf(true, false).map { """{"kind":"occurrence","occurrenceAt":"2027-01-05T12:00:00Z","enabled":$it}""" },
+                requests.indices.filter { requests[it].method == "PUT" }.map { bodies[it] })
+            for ((status, words) in listOf(404 to "イベントが見つかりませんでした", 409 to "興味ありの受付は終わっています")) {
+                interestStatus = status
+                assertEquals(words, (w.setInterest("ai2", event, at.toString(), true) as AimogeActionOutcome.Failed).message)
+            }
+        }
     }
 
     @Test

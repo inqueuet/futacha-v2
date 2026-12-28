@@ -199,6 +199,7 @@ internal fun mergeCompatCatalogTab(
         return candidate.copy(checkedReplyCount = checkedReplyCount)
     }
     return candidate.copy(
+        title = classicTitleOf(candidate.title, existing.title),
         thumbnailUrl = candidate.thumbnailUrl ?: existing.thumbnailUrl,
         replyCount = maxOf(existing.replyCount, candidate.replyCount),
         checkedReplyCount = checkedReplyCount,
@@ -208,6 +209,18 @@ internal fun mergeCompatCatalogTab(
         snapshotRevision = existing.snapshotRevision
     )
 }
+
+private val placeholderPostNumber = Regex("No\\.\\p{Nd}+", RegexOption.IGNORE_CASE)
+
+/** A title that only stands in for the thread's own (blank, `No.N`, or [CLASSIC_UNTITLED_TAB_TITLE]). */
+fun isClassicPlaceholderTitle(title: String): Boolean {
+    val trimmed = title.trim()
+    return trimmed.isEmpty() || trimmed == CLASSIC_UNTITLED_TAB_TITLE || trimmed.matches(placeholderPostNumber)
+}
+
+/** The title to keep of a thread met again: a stand-in never takes the place of the title it is known by. */
+internal fun classicTitleOf(incoming: String, known: String?): String =
+    if (known != null && isClassicPlaceholderTitle(incoming) && !isClassicPlaceholderTitle(known)) known else incoming
 
 /** The title of a tab made before anything could name its thread (audit round 5, N1): a real title replaces it. */
 const val CLASSIC_UNTITLED_TAB_TITLE = "(無題)"
@@ -220,9 +233,7 @@ const val CLASSIC_UNTITLED_TAB_TITLE = "(無題)"
  */
 fun mergeCompatReopenedTab(existing: ClassicTab?, candidate: ClassicTab): ClassicTab {
     if (existing == null) return candidate
-    val existingTitle = existing.title.trim()
-    val keepExistingTitle = existingTitle.isNotEmpty() &&
-        ((existingTitle != "No.${existing.threadNo}" && existingTitle != CLASSIC_UNTITLED_TAB_TITLE) || candidate.title.isBlank())
+    val keepExistingTitle = !isClassicPlaceholderTitle(existing.title) || candidate.title.isBlank()
     return existing.copy(
         originalUrl = existing.originalUrl.ifBlank { candidate.originalUrl },
         boardName = existing.boardName.ifBlank { candidate.boardName },

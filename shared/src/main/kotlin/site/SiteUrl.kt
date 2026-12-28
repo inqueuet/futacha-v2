@@ -29,7 +29,7 @@ fun aimogeUnverifiedPostingEnabled(): Boolean = AimogeAvailability.sitesEnabled 
 
 fun aimogeUnverifiedDelEnabled(): Boolean = AimogeAvailability.sitesEnabled && AimogeAvailability.unverifiedDelEnabled
 
-enum class BoardSite { FUTABA, AIMOGE }
+enum class BoardSite { FUTABA, AIMOGE, FUTABOARD }
 
 const val AIMOGE_HOST = "nijiurachan.net"
 
@@ -134,7 +134,7 @@ internal fun aimogeThreadShapeOf(url: String): SiteCanonicalThread? {
  * あいもげ rule's thread for a broken address, and the watch-and-NG backup failed whole (ThreadReaderArchitectureTest).
  */
 fun storeCanonicalThreadOf(url: String): SiteCanonicalThread? =
-    canonicalizeThreadUrl(url)?.let { SiteCanonicalThread(BoardSite.FUTABA, it.canonicalUrl, it.canonicalBoardUrl, it.boardPath, it.threadNo) }
+    canonicalizeThreadUrl(url)?.let { SiteCanonicalThread(numberedSiteOf(it.canonicalBoardUrl), it.canonicalUrl, it.canonicalBoardUrl, it.boardPath, it.threadNo) }
         ?: aimogeThreadShapeOf(url)
 
 /**
@@ -143,14 +143,21 @@ fun storeCanonicalThreadOf(url: String): SiteCanonicalThread? =
  */
 fun threadBoardUrlOf(threadUrl: String): String? = storeCanonicalThreadOf(threadUrl)?.canonicalBoardUrl
 
-/** AIMOGE for a nijiurachan.net address while あいもげ is on, else FUTABA (the Futaba checks decide the rest). */
+/** The site of an address with a thread number (what [canonicalizeBoardUrl] and [canonicalizeThreadUrl] read). */
+private fun numberedSiteOf(canonicalUrl: String): BoardSite =
+    if (isFutaboardUrl(canonicalUrl)) BoardSite.FUTABOARD else BoardSite.FUTABA
+
+/**
+ * AIMOGE for a nijiurachan.net address while あいもげ is on, FUTABOARD for one on board.futakuro.com, else FUTABA (the
+ * Futaba checks decide the rest).
+ */
 fun boardSiteOf(url: String): BoardSite =
-    if (AimogeAvailability.sitesEnabled && aimogeBoardShapeOf(url) != null) BoardSite.AIMOGE else BoardSite.FUTABA
+    if (AimogeAvailability.sitesEnabled && aimogeBoardShapeOf(url) != null) BoardSite.AIMOGE else numberedSiteOf(url)
 
 /** The Futaba board as [canonicalizeBoardUrl] gives it, or the あいもげ board while あいもげ is on, or null. */
 fun canonicalizeSiteBoardUrl(url: String): SiteCanonicalBoard? {
     canonicalizeBoardUrl(url)?.let { futaba ->
-        return SiteCanonicalBoard(BoardSite.FUTABA, futaba, futaba.substringAfter("://").substringAfter('/').trim('/'))
+        return SiteCanonicalBoard(numberedSiteOf(futaba), futaba, futaba.substringAfter("://").substringAfter('/').trim('/'))
     }
     if (!AimogeAvailability.sitesEnabled) return null
     val parts = aimogeParts(url) ?: return null
@@ -162,7 +169,7 @@ fun canonicalizeSiteBoardUrl(url: String): SiteCanonicalBoard? {
 fun canonicalizeSiteThreadUrl(url: String): SiteCanonicalThread? {
     canonicalizeThreadUrl(url)?.let { futaba ->
         return SiteCanonicalThread(
-            site = BoardSite.FUTABA,
+            site = numberedSiteOf(futaba.canonicalBoardUrl),
             canonicalUrl = futaba.canonicalUrl,
             canonicalBoardUrl = futaba.canonicalBoardUrl,
             boardPath = futaba.boardPath,

@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.eachMatch
+import com.valoser.futacha.shared.text.replaceEach
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -127,7 +129,7 @@ private val XML_WHITESPACE_REF = Regex("&#(?:0*(9|10|13)|[xX]0*([9aAdD]));")
  * 先に戻すので、`&amp;#10;` は `&#10;` という文字のまま残る。
  */
 private fun decodePreferenceXmlText(raw: String): String = HtmlEntityDecoder.decode(
-    XML_WHITESPACE_REF.replace(raw) { ref ->
+    XML_WHITESPACE_REF.replaceEach(raw) { ref ->
         val code = ref.groupValues[1].ifEmpty { null }?.toInt() ?: ref.groupValues[2].toInt(16)
         code.toChar().toString()
     }
@@ -142,7 +144,7 @@ private fun decodePreferenceXmlText(raw: String): String = HtmlEntityDecoder.dec
 internal fun parseFtutterPreferencesXml(xml: String, ensureActive: () -> Unit = {}): Map<String, FtutterPrefValue> {
     val result = LinkedHashMap<String, FtutterPrefValue>()
     val prefixed = HashSet<String>()
-    PREF_ELEMENT.findAll(xml).forEach { match ->
+    PREF_ELEMENT.eachMatch(xml).forEach { match ->
         ensureActive()
         val (tag, rawName, attrValue, body) = match.destructured
         val fullName = decodePreferenceXmlText(rawName)

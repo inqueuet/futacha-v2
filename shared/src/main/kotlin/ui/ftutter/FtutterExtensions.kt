@@ -112,6 +112,11 @@ internal enum class FtutterExtension(val stored: String, val title: String, val 
         "自分の書き込みへの返信の行に、返信の線と同じ色を淡く敷きます。OFFにすると原作どおり左の線だけです",
         enabledByDefault = true
     ),
+    SLOW_NG_NOTICE(
+        "slowNgNotice", "使っていないNGの知らせ",
+        "照合に時間がかかって使うのをやめたNGの正規表現がある時、1つにつき1回だけ件数を知らせます。OFFにしても、NGの一覧には出ます",
+        enabledByDefault = true
+    ),
     ARCHIVE_SEARCH("archiveSearch", "過去ログ検索", "カタログの検索に語を入れた時、その語で過去ログを探すボタンを出します"),
     APP_LOCK("appLock", "起動ロック・アプリアイコン", "他のモードと共有の起動ロック（パスワード）とアプリアイコンの選択を、この画面から設定できるようにします");
 
@@ -127,7 +132,7 @@ internal fun parseFtutterExtensions(preferences: Map<String, String>): FtutterEx
     FtutterExtensions(FtutterExtension.entries.filterTo(mutableSetOf()) { preferences.ftutterBool(it.key, it.enabledByDefault) })
 
 /** 拡張機能の画面の冒頭の説明。 */
-internal const val FTUTTER_EXTRAS_INTRO = "原作のふたったーに無い機能です。「履歴の選択削除・すべて削除」「共通のNGを使う」「自分へのレスに色を付ける」は最初からONです。他の機能は最初はOFFで、必要なものをONにできます。"
+internal const val FTUTTER_EXTRAS_INTRO = "原作のふたったーに無い機能です。「履歴の選択削除・すべて削除」「共通のNGを使う」「自分へのレスに色を付ける」「使っていないNGの知らせ」は最初からONです。他の機能は最初はOFFで、必要なものをONにできます。"
 
 /**
  * 設定→拡張機能。スイッチの下に、オンの時だけ開ける画面（巡回・起動ロック・AIの設定）の行を出す。
@@ -471,7 +476,7 @@ internal fun FtutterArchiveSearchSheet(
                                     )
                                     Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                         Text(
-                                            item.title?.takeIf { it.isNotBlank() } ?: "No.${item.threadId}", color = colors.text, fontSize = 14.sp,
+                                            item.shownLine.ifBlank { "No.${item.threadId}" }, color = colors.text, fontSize = 14.sp,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis
                                         )
                                         Text(futaberArchiveItemLine(item), color = colors.text, fontSize = 12.sp)

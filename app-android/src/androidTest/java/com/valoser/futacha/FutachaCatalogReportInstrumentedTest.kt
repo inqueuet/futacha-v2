@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -110,6 +111,22 @@ class FutachaCatalogReportInstrumentedTest {
         rule.onNodeWithText("DEL依頼を送信しました").assertIsDisplayed()
         // Owner 2026-12-09 (standard parts): a success is the mode's snackbar, not a dialog.
         rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    /** The thread asked to be hidden with the del is hidden: the NG is written, and the words say both. */
+    @Test fun aDelWithNgSendsOnceAndHidesTheThread() {
+        host()
+        openMenu()
+        rule.onNodeWithText("DEL依頼を送信してNGスレッドに登録").performClick()
+        assertTrue(calls.isEmpty())
+        rule.onNodeWithText("通報する").performClick()
+        awaitCalls(1)
+        release.complete(Unit)
+        rule.waitUntil(10_000) { runBlocking { store.ngRules.first() }.isNotEmpty() }
+        val rule = runBlocking { store.ngRules.first() }.single()
+        assertEquals(com.valoser.futacha.shared.classic.ClassicNgKind.CATALOG_REFUSE, rule.kind)
+        assertEquals(item.threadUrl, rule.normalizedValue)
+        assertEquals(1, calls.size)
     }
 
     @Test fun configuredDirectDelRemainsImmediateButDoesNotSendTwiceWhilePending() {

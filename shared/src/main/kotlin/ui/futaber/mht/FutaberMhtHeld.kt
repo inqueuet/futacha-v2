@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.ui.futaber.mht
 
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.network.aimoge.timestampWithoutAimogeCount
 import com.valoser.futacha.shared.util.FileWriteSink
 import java.security.MessageDigest
 
@@ -194,7 +195,7 @@ internal fun everyMhtPostIsIn(now: List<Post>, earlier: List<Post>): Boolean {
 private fun holdsAllOfPost(new: Post, old: Post): Boolean {
     // A notice put before or after the text leaves the text whole inside it.
     if (!new.messageHtml.contains(old.messageHtml)) return false
-    val facts = listOf<(Post) -> String?>(Post::timestamp, Post::posterId, Post::author, Post::subject, Post::mail)
+    val facts = listOf<(Post) -> String?>({ timestampWithoutAimogeCount(it.timestamp) }, Post::posterId, Post::author, Post::subject, Post::mail)
     if (facts.any { fact -> !fact(old).isNullOrBlank() && fact(new) != fact(old) }) return false
     return fileAddresses(new).containsAll(fileAddresses(old))
 }

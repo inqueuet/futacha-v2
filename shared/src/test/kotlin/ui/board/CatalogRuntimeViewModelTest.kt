@@ -96,8 +96,8 @@ class CatalogRuntimeViewModelTest {
             com.valoser.futacha.shared.classic.ClassicStore::class.java.classLoader,
             arrayOf(com.valoser.futacha.shared.classic.ClassicStore::class.java)
         ) { _, method, _ -> error("Unexpected call: ${method.name}") } as com.valoser.futacha.shared.classic.ClassicStore
-        val firstWrapper = FutachaSharedBoardRepository(repository, store, null)
-        val returnWrapper = FutachaSharedBoardRepository(repository, store, null)
+        val firstWrapper = FutachaSharedBoardRepository(repository, store, null, entryRefreshOffered = true)
+        val returnWrapper = FutachaSharedBoardRepository(repository, store, null, entryRefreshOffered = true)
         kotlin.test.assertNotEquals<Any>(firstWrapper, returnWrapper)
 
         val runtime = CatalogRuntimeViewModel()

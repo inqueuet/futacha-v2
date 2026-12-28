@@ -43,7 +43,7 @@ class FutachaSharedBoardRepositoryRequestsTest {
             store.initialize()
             preferences.forEach { (key, value) -> store.savePreference(key, value) }
             val delegate = createRemoteBoardRepository(com.valoser.futacha.shared.network.HttpBoardApi(recorder.http), CookieRepository(recorder.cookieStorage, com.valoser.futacha.shared.repository.NoWebViewCookies))
-            "ok:" + call(FutachaSharedBoardRepository(delegate, store, recorder.http))?.let { it::class.simpleName }
+            "ok:" + call(FutachaSharedBoardRepository(delegate, store, recorder.http, entryRefreshOffered = true))?.let { it::class.simpleName }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {

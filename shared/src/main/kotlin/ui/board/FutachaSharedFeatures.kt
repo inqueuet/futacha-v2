@@ -370,7 +370,7 @@ internal fun ProvideFutachaSharedFeatures(
         LocalCompatibilityPalette provides palette
     ) {
         MaterialTheme(typography = toshiakiTypography(font, MaterialTheme.typography)) {
-        com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(store, appStateStore, compatibilityMode = false) {
+        com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(store, appStateStore, compatibilityMode = false, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.FUTACHA, mediaBlurOffered = true) {
         CompositionLocalProvider(LocalFutachaSharedSnackbar provides sharedSnackbar, com.valoser.futacha.shared.ui.LocalAppNotice provides sharedSnackbar::tell) {
         Box(Modifier.fillMaxSize()) {
             content()

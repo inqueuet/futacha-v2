@@ -38,8 +38,9 @@ class ImagePhashLookupArchitectureTest {
         val collector = ProductionCode.files.single { it.nameWithExtension == "ToshiakiMediaSupport.kt" }.text
         assertEquals("only the plain form's own hand-over", 1, collector.lines().count { fetch.containsMatchIn(it) && "fun " !in it && !it.trim().startsWith("*") })
         val passes = ProductionCode.files.sumOf { file -> Regex("""(?<!fun )\bfindImagePhashes\(""").findAll(file.text).count() }
-        // futacha, futaber, toshiaki and MIX catalogs, and the one for threads, viewers and galleries (judgeCompatPictures).
-        assertEquals(5, passes)
+        // futacha, futaber, toshiaki and MIX catalogs, the window over several あいもげ boards, and the one for threads, viewers and
+        // galleries (judgeCompatPictures).
+        assertEquals(6, passes)
     }
 
     private val compared = Regex("""\bisSimilar\(""")

@@ -284,14 +284,21 @@ internal fun toshiakiThreadImageContextBaseLabels(): List<String> =
 internal fun toshiakiViewerQuickMenuLabels(): List<String> =
     listOf("保存", "共有", "検索")
 
-internal fun toshiakiDrawerTabContextLabels(): List<String> = listOf(
-    "お気に入り",
-    "削除する",
-    "下のスレを全て削除する",
-    "他のスレを全て削除する",
-    "落ちたスレを削除する",
-    "全て削除する"
-)
+/**
+ * The drawer's menu of a tab. A choice that asks the sites about every tab, and so also closes threads not marked as
+ * fallen, says so in its words: 「落ちたスレを削除する」 did it silently, and closed threads kept to read later.
+ */
+internal enum class ToshiakiDrawerTabChoice(val label: String, val close: ToshiakiDrawerTabCloseAction?, val asksTheSites: Boolean) {
+    FAVORITE("お気に入り", null, false),
+    SELECTED("削除する", ToshiakiDrawerTabCloseAction.SELECTED, false),
+    BELOW("下のスレを全て削除する", ToshiakiDrawerTabCloseAction.BELOW, false),
+    OTHERS("他のスレを全て削除する", ToshiakiDrawerTabCloseAction.OTHERS, false),
+    DEAD("落ちたスレを削除する", ToshiakiDrawerTabCloseAction.DEAD, false),
+    DEAD_ASKED("確認して落ちたスレを削除する", null, true),
+    ALL("全て削除する", ToshiakiDrawerTabCloseAction.ALL, false)
+}
+
+internal fun toshiakiDrawerTabContextLabels(): List<String> = ToshiakiDrawerTabChoice.entries.map { it.label }
 
 internal fun toshiakiCanonicalMediaUrl(value: String): String =
     value.substringBefore('#').substringBefore('?').trimEnd('/')
@@ -1495,6 +1502,14 @@ private suspend fun fetchCompatImagePhashOnceCounted(
                     ?.let { computeCompatImagePhashFromBytes(it) }
             }
             if (cachedHash != null) return@hash cachedHash
+            val bytes = downloadPictureForHash(httpClient, url)
+            requireNotNull(computeCompatImagePhashFromBytes(bytes)) { "画像をデコードできませんでした" }
+        }
+    hashResult.getOrNull()?.let { phash -> rememberCompatPhash(url, phash) } // a failure is returned to the callers
+    return hashResult
+}
+
+private suspend fun downloadPictureForHash(httpClient: FutachaHttp, url: String): ByteArray {
             val bytes = withinTimeFromTheCall(AppDispatchers.io, TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
                 // Streamed so the 16 MB limit applies while receiving.
                 httpClient.get(url) { response ->
@@ -1511,10 +1526,32 @@ private suspend fun fetchCompatImagePhashOnceCounted(
                 }
             } ?: error(TOSHIAKI_MEDIA_INFO_TIMED_OUT)
             require(bytes.size.toLong() <= TOSHIAKI_PHASH_MAX_IMAGE_BYTES) { "画像が大きすぎます" }
-            requireNotNull(computeCompatImagePhashFromBytes(bytes)) { "画像をデコードできませんでした" }
-        }
-    hashResult.getOrNull()?.let { phash -> rememberCompatPhash(url, phash) } // a failure is returned to the callers
-    return hashResult
+            return bytes
+}
+
+/**
+ * The hashes of the trimmed forms of the picture whose hash is [whole], for the rule being registered: read again from
+ * the image cache, or fetched. [urls] are where it may be (the picture, then its thumbnail). Only a picture that is the
+ * one [whole] was made from counts, told by its own hash. Empty when it cannot be read: the rule then has the whole hash
+ * alone, as every rule had before, so a failure here never stops a registration.
+ */
+internal suspend fun fetchTrimmedPictureHashes(
+    httpClient: FutachaHttp,
+    whole: String,
+    urls: List<String?>,
+    cachedImageLoader: coil3.ImageLoader? = null
+): List<String> {
+    val same = com.valoser.futacha.shared.classic.SimilarPictures.of(listOf(whole), com.valoser.futacha.shared.classic.ClassicImagePhash.DEFAULT_THRESHOLD)
+    for (url in urls.filterNotNull().filter { it.isNotBlank() && !isCompatVideoMediaUrl(it) }.distinct()) {
+        val made = runSuspendCatchingPreservingCancellation {
+            val cached = withTimeoutOrNull(TOSHIAKI_MEDIA_INFO_TIMEOUT_MILLIS) {
+                readCompatCachedImageBytes(httpClient, cachedImageLoader, url, TOSHIAKI_PHASH_MAX_IMAGE_BYTES.toInt())
+            }
+            cached?.let { computeRegisteredPictureHashes(it) } ?: computeRegisteredPictureHashes(downloadPictureForHash(httpClient, url))
+        }.getOrNull() ?: continue // no trimmed forms from here: the next address, or none
+        if (same.matches(made.whole)) return made.trimmed
+    }
+    return emptyList()
 }
 
 private class ToshiakiPhashHttpException(val statusCode: Int) : IllegalStateException("HTTP $statusCode")

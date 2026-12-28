@@ -2,6 +2,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.util.cutText
@@ -78,7 +79,7 @@ internal fun parseCompatBoardMenu(
     val priorityBoards = LinkedHashMap<String, String>()
     val regularBoards = LinkedHashMap<String, String>()
     val seenUrls = hashSetOf<String>()
-    for (match in TOSHIAKI_BOARD_ANCHOR_REGEX.findAll(normalizedHtml)) {
+    for (match in TOSHIAKI_BOARD_ANCHOR_REGEX.eachMatch(normalizedHtml)) {
         if (seenUrls.size >= TOSHIAKI_BOARD_MENU_MAX_DISCOVERED_BOARDS) break
         val rawHref = decodeCompatHtmlEntities(match.groupValues[1]).trim()
         if (rawHref.contains("ipv6", ignoreCase = true)) continue

@@ -4,7 +4,7 @@ import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.network.BodyStatuses
 import com.valoser.futacha.shared.network.http.get
 import com.valoser.futacha.shared.network.http.isSuccess
-import com.valoser.futacha.shared.site.aimogeBoardShapeOf
+import com.valoser.futacha.shared.site.isOfAnotherSiteThanFutaba
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.ThreadPage
 import com.valoser.futacha.shared.network.buildInqueuetArchiveThreadUrlFromUrl
@@ -50,8 +50,8 @@ internal fun normalizeCompatArchiveApuViewLabels(page: ThreadPage): ThreadPage =
  * incomplete or unavailable.
  */
 internal fun buildCompatArchiveThreadCandidates(sourceUrl: String): List<String> = buildList {
-    // The external archives are Futaba's: an あいもげ thread is never looked up there (AM-B4).
-    if (aimogeBoardShapeOf(sourceUrl) != null) return@buildList
+    // The external archives are Futaba's: a thread of another site is never looked up there (AM-B4).
+    if (isOfAnotherSiteThanFutaba(sourceUrl)) return@buildList
     buildInqueuetArchiveThreadUrlFromUrl(sourceUrl)?.let(::add)
     add(buildCompatFtbucketUrl(sourceUrl))
     buildCompatForestUrl(sourceUrl)?.let(::add)

@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.ui.board.boards.buildAddBoardValidationState
 import com.valoser.futacha.shared.ui.futaber.futaberDefaultBoardName
+import com.valoser.futacha.shared.site.futaboardBoardNameOf
+import com.valoser.futacha.shared.site.isFutaboardUrl
 import com.valoser.futacha.shared.util.TextEncoding
 import com.valoser.futacha.shared.network.http.FutachaHttp
 import kotlinx.coroutines.CancellationException
@@ -70,7 +72,8 @@ import com.valoser.futacha.shared.classic.ftutter.ftutterBoardBaseUrl
 
 /** 板の追加ダイアログの入力の種類。 */
 internal sealed interface FtutterBoardInput {
-    data object AimogeBoards : FtutterBoardInput
+    /** The top page of a site that names its own boards (あいもげ, ふたボード): its board list. */
+    data class SiteBoards(val site: com.valoser.futacha.shared.site.BoardSite) : FtutterBoardInput
     /** 掲示板全体（`www.2chan.net` のトップ・bbsmenu）：一括追加。 */
     data object AllBoards : FtutterBoardInput
     data class OneBoard(val url: String) : FtutterBoardInput
@@ -87,7 +90,7 @@ internal fun classifyFtutterBoardInput(raw: String, existing: List<BoardSummary>
     // あいもげの板（AM-B5、あいもげが有効な時だけ）：正規の形の板のアドレスで足す。
     when (val aimoge = com.valoser.futacha.shared.ui.aimoge.classifyAimogeBoardUrlInput(input)) {
         com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.NotAimoge -> Unit
-        com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> return FtutterBoardInput.AimogeBoards
+        is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards -> return FtutterBoardInput.SiteBoards(aimoge.site)
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Refused ->
             return FtutterBoardInput.Invalid(aimoge.message)
         is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Board ->
@@ -149,6 +152,7 @@ internal suspend fun fetchFtutterBoardName(
     if (com.valoser.futacha.shared.site.boardSiteOf(boardUrl) == com.valoser.futacha.shared.site.BoardSite.AIMOGE) {
         return fetchFtutterAimogeBoardName(boardUrl, aimogeBoards)
     }
+    futaboardBoardNameOf(boardUrl)?.let { return it }
     val fallback = futaberDefaultBoardName(boardUrl)
     val client = httpClient ?: return fallback
     return try {
@@ -188,13 +192,12 @@ internal suspend fun fetchFtutterAimogeBoardName(
     return list.firstOrNull { it.url == canonical }?.name
 }
 
-/** The section heading of a board in the board list: 「nijiurachan.net」 for an あいもげ board, else 「2chan.net」. */
-internal fun ftutterBoardSection(board: BoardSummary): String =
-    if (com.valoser.futacha.shared.site.boardSiteOf(board.url) == com.valoser.futacha.shared.site.BoardSite.AIMOGE) {
-        FTUTTER_AIMOGE_SECTION
-    } else {
-        FTUTTER_FUTABA_SECTION
-    }
+/** The section heading of a board in the board list: its site's host (「nijiurachan.net」, 「board.futakuro.com」), else 「2chan.net」. */
+internal fun ftutterBoardSection(board: BoardSummary): String = when (com.valoser.futacha.shared.site.boardSiteOf(board.url)) {
+    com.valoser.futacha.shared.site.BoardSite.AIMOGE -> FTUTTER_AIMOGE_SECTION
+    com.valoser.futacha.shared.site.BoardSite.FUTABOARD -> com.valoser.futacha.shared.site.FUTABOARD_HOST
+    com.valoser.futacha.shared.site.BoardSite.FUTABA -> FTUTTER_FUTABA_SECTION
+}
 
 internal const val FTUTTER_FUTABA_SECTION = "2chan.net"
 internal const val FTUTTER_AIMOGE_SECTION = "nijiurachan.net"
@@ -288,6 +291,15 @@ internal fun FtutterBoardListScreen(
                         color = colors.text,
                         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenAimogeCalendar)
                             .padding(horizontal = 16.dp, vertical = 14.dp).testTag("ftutter-aimoge-calendar")
+                    )
+                }
+                item(key = "aimoge-announcements") {
+                    val openAnnouncements = com.valoser.futacha.shared.ui.aimoge.rememberAimogeAnnouncementsOpener()
+                    Text(
+                        com.valoser.futacha.shared.ui.aimoge.AIMOGE_ANNOUNCEMENTS_TITLE,
+                        color = colors.text,
+                        modifier = Modifier.fillMaxWidth().clickable(onClick = openAnnouncements)
+                            .padding(horizontal = 16.dp, vertical = 14.dp).testTag("ftutter-aimoge-announcements")
                     )
                 }
             }
@@ -514,7 +526,7 @@ internal fun FtutterAddBoardDialog(
                         return@TextButton
                     }
                     when (val kind = classifyFtutterBoardInput(input, existing)) {
-                        FtutterBoardInput.AimogeBoards -> aimogeAdder.selectBoards()
+                        is FtutterBoardInput.SiteBoards -> aimogeAdder.selectBoards(kind.site)
                         is FtutterBoardInput.Invalid -> { onNotice(kind.message); onDismiss() }
                         FtutterBoardInput.AllBoards -> {
                             val bulk = onBulkAdd
@@ -531,7 +543,7 @@ internal fun FtutterAddBoardDialog(
                             }
                         }
                         is FtutterBoardInput.OneBoard -> {
-                            if (com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf(kind.url) == kind.url) {
+                            if (isFutaboardUrl(kind.url) || com.valoser.futacha.shared.site.aimogeBoardOnlyShapeOf(kind.url) == kind.url) {
                                 aimogeAdder.start(kind.url)
                                 return@TextButton
                             }

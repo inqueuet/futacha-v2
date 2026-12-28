@@ -139,6 +139,13 @@ internal suspend fun findImagePhashes(
     suspend fun answer(found: Map<String, String>, ended: Boolean) =
         onFound(kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { lookups.foundWith(found, ended) })
     answer(emptyMap(), ended = missing.isEmpty())
+    suspend fun giveOldRulesTheirTrimmedForms(hashByUrl: Map<String, String>, idOf: (String) -> String?) {
+        if (store != null) oldPictureRules.complete(httpClient, store, hashByUrl, fetch.cachedImageLoader) { url -> idOf(url)?.let { fetch.fallbackImageUrl?.invoke(it) } }
+    }
+    if (store != null && lookups.known.isNotEmpty()) {
+        val idOfKnown = candidates.filter { it.first in lookups.known }.associate { (id, url) -> url to id }
+        giveOldRulesTheirTrimmedForms(idOfKnown.mapValues { lookups.known.getValue(it.value) }, idOfKnown::get)
+    }
     if (missing.isEmpty()) return
     // By address from here on: one id may stand for two pictures (a video and its thumbnail under one media address).
     val idByUrl = missing.associate { (id, url) -> url to id }
@@ -173,6 +180,7 @@ internal suspend fun findImagePhashes(
             onPublish = { if (found.size < missing.size) answer(found, ended = false) },
         )
         answer(found, ended = true)
+        giveOldRulesTheirTrimmedForms(found, idByUrl::get)
     } finally {
         com.valoser.futacha.shared.util.cleanUpBestEffort("computed image hashes") {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { save() }

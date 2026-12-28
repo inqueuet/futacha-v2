@@ -6,6 +6,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.*
 import com.valoser.futacha.shared.ui.ValueSlider
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.selection.selectable
@@ -107,7 +108,7 @@ internal fun OpenAiConnectionControls(ngStyleHiding: Boolean = false, connection
         Text("選択カテゴリのスコアのどれかが閾値以上なら候補になります。低いほど候補が増えます。スコアは荒らしである確率ではありません。APIが有害と判定していても、選択カテゴリのスコアが閾値未満なら隠しません。変更は保存後に反映します。",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth().testTag("openai-moderation-auto-hide")
-            .toggleable(autoHide, enabled = !busy, role = Role.Switch, onValueChange = { autoHide = it })) {
+            .toggleable(autoHide, enabled = !busy, role = Role.Switch, onValueChange = { autoHide = it }), verticalAlignment = Alignment.CenterVertically) {
             Text(if (ngStyleHiding) "判定候補をNGと同様に非表示にする" else "判定候補を自動で折りたたむ", Modifier.weight(1f).padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurface)
             Switch(checked = autoHide, onCheckedChange = null, enabled = !busy)
         }
@@ -115,7 +116,7 @@ internal fun OpenAiConnectionControls(ngStyleHiding: Boolean = false, connection
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("荒らし判定に使用するOpenAIのModeration APIは現在無料ですが、利用制限があります。今後有料になる可能性があり、有料化の有無や時期は不明です。判定のために投稿本文を送信します。画像・動画は送信しません。",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.testTag("ai-cloud-consent").toggleable(consent, enabled = !busy, role = Role.Checkbox, onValueChange = { consent = it })) {
+            Row(Modifier.testTag("ai-cloud-consent").toggleable(consent, enabled = !busy, role = Role.Checkbox, onValueChange = { consent = it }), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = consent, onCheckedChange = null, enabled = !busy)
                 Text("荒らし候補の判定のため、投稿本文をOpenAIへ送信することに同意します。",
                     Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
@@ -158,7 +159,7 @@ internal fun OpenAiConnectionControls(ngStyleHiding: Boolean = false, connection
                         Row(Modifier.fillMaxWidth().testTag("openai-category-$id")
                             .toggleable(id in categories, role = Role.Checkbox, onValueChange = {
                                 categories = if (it) categories + id else categories - id
-                            })) {
+                            }), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = id in categories, onCheckedChange = null)
                             Text(label, Modifier.weight(1f).padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurface)
                         }
@@ -177,10 +178,10 @@ private fun AiProviderPicker(task: String, label: String, selected: AiProvider, 
         Column {
             AiProvider.entries.forEach { provider ->
                 Row(Modifier.fillMaxWidth().testTag("ai-$task-${provider.name}")
-                    .selectable(selected == provider, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(provider) })) {
+                    .selectable(selected == provider, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(provider) }), verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = selected == provider, onClick = null, enabled = enabled)
                     Text(when (provider) { AiProvider.DEVICE -> "端末内AI"; AiProvider.OPENAI -> "OpenAI"; AiProvider.BOTH -> "端末内AI ＋ OpenAI（併用）" },
-                        Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.onSurface)
+                        Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

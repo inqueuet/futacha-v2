@@ -414,32 +414,32 @@ internal fun ToshiakiNavigationDrawer(
         var protectFavorites by remember(selected.key) {
             mutableStateOf(TOSHIAKI_REFERENCE_DRAWER_PROTECT_FAVORITES_DEFAULT)
         }
-        fun closeCandidates(action: ToshiakiDrawerTabCloseAction) {
-            if (action == ToshiakiDrawerTabCloseAction.DEAD) {
-                if (checkingDeadTabs) return
-                val protect = protectFavorites
-                contextTab = null
-                checkingDeadTabs = true
-                transientMessage = "スレッドの生存確認中…"
-                deadTabCheckScope.launch {
-                    try {
-                        val keys = onCheckDeadTabs(protect)
-                        if (keys.isNotEmpty()) onTabsClosed(keys)
-                        transientMessage = if (keys.isEmpty()) {
-                            "削除できる落ちスレは確認できませんでした"
-                        } else {
-                            "落ちたスレを${keys.size}件閉じました"
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        transientMessage = failure.toCompatUserMessage("生存確認に失敗しました")
-                    } finally {
-                        checkingDeadTabs = false
+        /** Asks the sites about every tab, and closes those found gone. */
+        fun checkAndCloseDeadTabs() {
+            if (checkingDeadTabs) return
+            val protect = protectFavorites
+            contextTab = null
+            checkingDeadTabs = true
+            transientMessage = "スレッドの生存確認中…"
+            deadTabCheckScope.launch {
+                try {
+                    val keys = onCheckDeadTabs(protect)
+                    if (keys.isNotEmpty()) onTabsClosed(keys)
+                    transientMessage = if (keys.isEmpty()) {
+                        "削除できる落ちスレは確認できませんでした"
+                    } else {
+                        "落ちたスレを${keys.size}件閉じました"
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    transientMessage = failure.toCompatUserMessage("生存確認に失敗しました")
+                } finally {
+                    checkingDeadTabs = false
                 }
-                return
             }
+        }
+        fun closeCandidates(action: ToshiakiDrawerTabCloseAction) {
             val keys = toshiakiDrawerTabCloseKeys(
                 tabs = displayedTabs,
                 selectedKey = selected.key,
@@ -448,6 +448,7 @@ internal fun ToshiakiNavigationDrawer(
             )
             contextTab = null
             if (keys.isNotEmpty()) onTabsClosed(keys)
+            else if (action == ToshiakiDrawerTabCloseAction.DEAD) transientMessage = "落ちた印のあるスレはありませんでした"
         }
         val protected = isTabProtected(selected.key)
         val protectionLabel = if (protected) "スレの保護を解除" else "スレを保護"
@@ -456,14 +457,12 @@ internal fun ToshiakiNavigationDrawer(
             choices = listOf(protectionLabel) + toshiakiDrawerTabContextLabels(),
             testTag = "compat-drawer-tab-context-menu",
             onChoice = { choice ->
-                when (choice) {
-                    protectionLabel -> onTabProtectionChange(selected, !protected)
-                    "お気に入り" -> onTabFavoriteToggle(selected)
-                    "削除する" -> closeCandidates(ToshiakiDrawerTabCloseAction.SELECTED)
-                    "下のスレを全て削除する" -> closeCandidates(ToshiakiDrawerTabCloseAction.BELOW)
-                    "他のスレを全て削除する" -> closeCandidates(ToshiakiDrawerTabCloseAction.OTHERS)
-                    "落ちたスレを削除する" -> closeCandidates(ToshiakiDrawerTabCloseAction.DEAD)
-                    "全て削除する" -> closeCandidates(ToshiakiDrawerTabCloseAction.ALL)
+                val chosen = ToshiakiDrawerTabChoice.entries.firstOrNull { it.label == choice }
+                when {
+                    choice == protectionLabel -> onTabProtectionChange(selected, !protected)
+                    chosen == ToshiakiDrawerTabChoice.FAVORITE -> onTabFavoriteToggle(selected)
+                    chosen?.asksTheSites == true -> checkAndCloseDeadTabs()
+                    else -> chosen?.close?.let { closeCandidates(it) }
                 }
             },
             footer = {

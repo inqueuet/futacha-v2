@@ -505,6 +505,9 @@ internal fun Throwable.toCompatUserMessage(fallback: String): String {
         raw.contains(toshiakiAppHttp404Regex) -> "ページは見つかりません（404）"
         raw.contains(toshiakiAppHttp410Regex) -> "ページは消えています（410）"
         // OkHttp's own texts since Ktor went (10-9): "Read timed out", "Connect timed out", "failed to connect … after Nms".
+        // The site's own reason ("クッキーを有効に…"), as every other mode tells it.
+        com.valoser.futacha.shared.network.actionRefusalReason(this) != null ->
+            "$fallback（${com.valoser.futacha.shared.network.actionRefusalReason(this)}）"
         raw.contains("timeout", ignoreCase = true) || raw.contains("timed out", ignoreCase = true) ||
             this is java.net.SocketTimeoutException -> "通信がタイムアウトしました"
         raw.contains("Unable to resolve host", ignoreCase = true) ||

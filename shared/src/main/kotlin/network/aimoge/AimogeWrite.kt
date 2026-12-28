@@ -54,6 +54,8 @@ const val AIMOGE_UNVERIFIED_DEL_MESSAGE = "あいもげの板では、まだdel�
 
 const val AIMOGE_SITES_OFF_MESSAGE = "あいもげの板は今は使えません"
 
+internal const val AIMOGE_EVENT_NOT_FOUND_MESSAGE = "イベントが見つかりませんでした"
+internal const val AIMOGE_INTEREST_CLOSED_MESSAGE = "興味ありの受付は終わっています"
 const val AIMOGE_APPROVAL_NEEDED_MESSAGE = "あいもげで書き込むには、アプリの承認が要ります"
 
 const val AIMOGE_EMPTY_BODY_MESSAGE = "本文を入力してください"
@@ -142,12 +144,24 @@ fun aimogeAttachmentMime(bytes: ByteArray): String? {
     }
 }
 
+/**
+ * The words the site reads in `act`, its field for what Futaba takes in the mail field. Until 2026-12-15 each had a field of
+ * its own (`sage: true`); those are ignored since, so a reply sent with one was not a sage any more.
+ */
+internal val AIMOGE_REPLY_ACTS = setOf("sage", "age", "r18", "score", "noscore")
+internal val AIMOGE_THREAD_ACTS = setOf("sage", "id", "id表示", "#chess", "score", "noscore")
+
+/** The [known] words written in [mail], as the site reads them; null for none. Nothing else of the field is sent: it may hold an address. */
+internal fun aimogeActOf(mail: String, known: Set<String>): String? =
+    mail.lowercase().split(' ', '\u3000', ',').filter { it in known }.distinct().joinToString(" ").ifEmpty { null }
+
 data class AimogeReplyRequest(
     val boardSlug: String,
     /** The thread's UUID. */
     val threadId: String,
     val body: String,
-    val sage: Boolean = false,
+    /** The site's own words of the mail field ([aimogeActOf]), or null. */
+    val act: String? = null,
     val attachment: AimogeAttachmentInput? = null,
     /** The 2nd and 3rd pictures (`attachmentIds`, up to 3 in all). */
     val extraAttachments: List<AimogeAttachmentInput> = emptyList(),
@@ -161,7 +175,8 @@ data class AimogeThreadRequest(
     val attachment: AimogeAttachmentInput?,
     /** The 2nd and 3rd pictures (`attachmentIds`, up to 3 in all). */
     val extraAttachments: List<AimogeAttachmentInput> = emptyList(),
-    val showId: Boolean = false,
+    /** The site's own words of the mail field ([aimogeActOf]), or null. */
+    val act: String? = null,
     /** The `duration` field (`H:M`); null = the board's current longest. */
     val duration: String? = null,
     /** Thread UUIDs in the catalog read before sending. */
@@ -237,7 +252,9 @@ sealed interface AimogeActionOutcome {
 data class AimogePollState(
     val isClosed: Boolean,
     val selectedOptionId: String?,
-    val results: AimogePollResults?
+    val results: AimogePollResults?,
+    /** A quiz's right answers, told together with the results; null when they were not told. */
+    val correctOptionIds: List<String>? = null
 )
 
 /**
@@ -283,7 +300,8 @@ fun parseAimogePollState(element: JsonElement?): AimogePollState? {
                         (item?.get("voteCount") as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
                 } ?: listOf(null to null)
             )
-        }
+        },
+        correctOptionIds = (obj["correctOptionIds"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     )
 }
 
@@ -380,6 +398,30 @@ class AimogeWriteApi(private val http: FutachaHttp, private val uploadHttp: Futa
             HttpMethodName.POST, "$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/close", boardSlug, token(token),
             buildJsonObject { put("deleteKey", deleteKey) }.toString()
         ))
+
+    internal suspend fun stopRelay(boardSlug: String, threadId: String, token: String, deleteKey: String): AimogeWriteAnswer =
+        send(aimogeRequest(
+            HttpMethodName.POST, "$AIMOGE_API_BASE/threads/${threadId.encodeURLPathPart()}/relay/stop", boardSlug, token(token),
+            buildJsonObject { put("deleteKey", deleteKey) }.toString()
+        ))
+
+    internal suspend fun setInterest(boardSlug: String, eventId: String, occurrenceAt: String, on: Boolean, token: String, deleteKey: String): AimogeWriteAnswer =
+        send(aimogeRequest(
+            HttpMethodName.PUT, "$AIMOGE_API_BASE/events/${eventId.encodeURLPathPart()}/interest", boardSlug,
+            token(token) + deleteKeyHeader(deleteKey),
+            buildJsonObject { put("kind", "occurrence"); put("occurrenceAt", occurrenceAt); put("enabled", on) }.toString()
+        ))
+
+    /** Reads only: which of the event's times between [from] and [to] the key's account is interested in. */
+    internal suspend fun interest(boardSlug: String, eventId: String, from: String, to: String, token: String, deleteKey: String): AimogeWriteAnswer =
+        send(aimogeRequest(
+            HttpMethodName.GET, "$AIMOGE_API_BASE/events/${eventId.encodeURLPathPart()}/interest?from=${from.encodeURLParameter()}&to=${to.encodeURLParameter()}",
+            boardSlug, token(token) + deleteKeyHeader(deleteKey)
+        ))
+
+    /** Reads only: what became, in the last 30 days, of the events the key's account was interested in. */
+    internal suspend fun eventResults(token: String, deleteKey: String): AimogeWriteAnswer =
+        send(aimogeRequest(HttpMethodName.GET, "$AIMOGE_API_BASE/events/results", null, token(token) + deleteKeyHeader(deleteKey)))
 
     private fun token(token: String) = listOf("x-aimg-token" to token)
 
@@ -678,7 +720,7 @@ class AimogeWriteRepository(
             extras = request.extraAttachments,
             unverified = request.attachment != null,
             confirmed = confirmed,
-            extraFields = { if (request.sage) put("sage", true) },
+            extraFields = { request.act?.let { put("act", it) } },
             known = request.knownPostIds,
             knownIsThread = false,
             send = { token, json -> api.reply(request.boardSlug, request.threadId, token, json) }
@@ -695,9 +737,7 @@ class AimogeWriteRepository(
             unverified = true,
             confirmed = confirmed,
             extraFields = {
-                // chessEnabled is never sent as true (plan ch.5).
-                put("chessEnabled", false)
-                if (request.showId) put("showId", true)
+                request.act?.let { put("act", it) }
                 request.duration?.let { put("duration", it) }
                 if (request.r18) put("moderation", aimogeR18Moderation())
             },
@@ -845,7 +885,14 @@ class AimogeWriteRepository(
     }
 
     /** Closes the person's own thread with the stored あいもげ key (or [deleteKey]). */
-    suspend fun closeThread(boardSlug: String, threadId: String, deleteKey: String? = null): AimogeActionOutcome {
+    suspend fun closeThread(boardSlug: String, threadId: String, deleteKey: String? = null): AimogeActionOutcome =
+        onOwnThread("スレを閉じる操作", deleteKey) { token, key -> api.closeThread(boardSlug, threadId, token, key) }
+
+    /** No thread is made after the person's own thread any more (`relay/stop`), with the stored あいもげ key. */
+    suspend fun stopRelay(boardSlug: String, threadId: String): AimogeActionOutcome =
+        onOwnThread("自動の継続を止める操作", deleteKey = null) { token, key -> api.stopRelay(boardSlug, threadId, token, key) }
+
+    private suspend fun onOwnThread(label: String, deleteKey: String?, request: suspend (token: String, key: String) -> AimogeWriteAnswer): AimogeActionOutcome {
         if (!AimogeAvailability.sitesEnabled) return AimogeActionOutcome.Refused(AIMOGE_SITES_OFF_MESSAGE)
         val authNow = auth() ?: return AimogeActionOutcome.NeedsApproval
         val key = deleteKey?.takeIf { it.isNotEmpty() } ?: when (val stored = authNow.deleteKey()) {
@@ -856,9 +903,9 @@ class AimogeWriteRepository(
         val identity = authNow.writeIdentity().orLeave({ return AimogeActionOutcome.NeedsApproval }, { return AimogeActionOutcome.Refused(AIMOGE_UNREADABLE_MESSAGE) })
         return appScope.async {
             val answer = try {
-                api.closeThread(boardSlug, threadId, identity.credential, key)
+                request(identity.credential, key)
             } catch (e: AimogeNoAnswerException) {
-                return@async actionWithNoAnswer("スレを閉じる操作", e)
+                return@async actionWithNoAnswer(label, e)
             }
             when {
                 answer.status in 200..299 -> AimogeActionOutcome.Done()
@@ -866,6 +913,69 @@ class AimogeWriteRepository(
                 else -> actionFailure(answer, identity.credential)
             }
         }.await()
+    }
+
+    /** 「興味あり」 of the event's time [occurrenceAt], put on or taken back. The delete key is required, so consent is asked at the tap. */
+    suspend fun setInterest(boardSlug: String, eventId: String, occurrenceAt: String, on: Boolean): AimogeActionOutcome {
+        val pre = when (val checked = preAction()) {
+            null -> return AimogeActionOutcome.NeedsApproval
+            is PreAction.Refused -> return checked.outcome
+            is PreAction.Ready -> checked
+        }
+        return appScope.async {
+            val answer = try {
+                api.setInterest(boardSlug, eventId, occurrenceAt, on, pre.identity.credential, pre.deleteKey)
+            } catch (e: AimogeNoAnswerException) {
+                return@async actionWithNoAnswer("興味ありの操作", e)
+            }
+            when (answer.status) {
+                in 200..299 -> AimogeActionOutcome.Done()
+                404 -> AimogeActionOutcome.Failed(AIMOGE_EVENT_NOT_FOUND_MESSAGE, parseAimogeErrorBody(answer.body).code, 404)
+                409 -> AimogeActionOutcome.Failed(AIMOGE_INTEREST_CLOSED_MESSAGE, parseAimogeErrorBody(answer.body).code, 409)
+                else -> actionFailure(answer, pre.identity.credential)
+            }
+        }.await()
+    }
+
+    /**
+     * Whether the person is interested in the event's time [occurrenceAt], or null when it is not known: not approved, no
+     * consent to send the key (nothing is asked and nothing is sent then), or no readable answer.
+     */
+    internal suspend fun interestIn(boardSlug: String, eventId: String, occurrenceAt: kotlin.time.Instant): Boolean? {
+        val pre = preAction() as? PreAction.Ready ?: return null
+        val answer = try {
+            api.interest(boardSlug, eventId, occurrenceAt.toString(), (occurrenceAt + kotlin.time.Duration.parse("1m")).toString(), pre.identity.credential, pre.deleteKey)
+        } catch (_: AimogeNoAnswerException) {
+            return null
+        }
+        if (answer.status !in 200..299) return null
+        val json = answer.json ?: return null
+        val times = json["occurrences"] as? JsonArray ?: return null
+        return times.mapNotNull { it as? JsonObject }.firstOrNull { time ->
+            (time["startsAt"] as? JsonPrimitive)?.content?.let { runCatching { kotlin.time.Instant.parse(it) }.getOrNull() } == occurrenceAt
+        }?.let { (it["interested"] as? JsonPrimitive)?.booleanOrNull }
+    }
+
+    /**
+     * What became, in the last 30 days, of the events the person was interested in, handed to [take] (newest judged first).
+     * A read, but the server knows the person by the delete key, so consent is asked at the press as for a write.
+     */
+    internal suspend fun eventResults(take: (List<AimogeEventResult>) -> Unit): AimogeActionOutcome {
+        val pre = when (val checked = preAction()) {
+            null -> return AimogeActionOutcome.NeedsApproval
+            is PreAction.Refused -> return checked.outcome
+            is PreAction.Ready -> checked
+        }
+        val answer = try {
+            api.eventResults(pre.identity.credential, pre.deleteKey)
+        } catch (_: AimogeNoAnswerException) {
+            return AimogeActionOutcome.Failed("あいもげに接続できませんでした", null, null)
+        }
+        if (answer.status !in 200..299) return actionFailure(answer, pre.identity.credential)
+        val rows = answer.json?.get("interested") as? JsonArray
+            ?: return AimogeActionOutcome.Failed("あいもげの応答を読めませんでした", null, answer.status)
+        take(rows.mapNotNull { it as? JsonObject }.mapNotNull(::aimogeEventResultOf).sortedByDescending { it.judgedAt })
+        return AimogeActionOutcome.Done()
     }
 
     /** Ready carries what a write needs, so no caller has to assert it is there (audit 2026-11-12 L4). */

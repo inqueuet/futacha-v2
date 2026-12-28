@@ -50,6 +50,19 @@ import com.valoser.futacha.shared.ui.board.PostActionPreview
 import com.valoser.futacha.shared.ui.board.futachaReportConfirmationBody
 import com.valoser.futacha.shared.ui.board.rememberStableTextInputState
 
+/** 「レスメニューの大きさ」：the rows and their words grow together; the sheet scrolls when they no longer fit. */
+@Composable
+private fun ThreadPostMenuScale(content: @Composable () -> Unit) {
+    val percent = com.valoser.futacha.shared.ui.toshiaki.toshiakiPostMenuScalePercent(LocalFutachaSharedFeatures.current
+        ?.value("thread", com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY))
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides
+            if (percent == 100) density else androidx.compose.ui.unit.Density(density.density * percent / 100f, density.fontScale),
+        content = content
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ThreadPostActionSheet(
@@ -74,7 +87,7 @@ internal fun ThreadPostActionSheet(
             onDismiss()
         },
         sheetState = sheetState
-    ) {
+    ) { ThreadPostMenuScale {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -157,7 +170,7 @@ internal fun ThreadPostActionSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
-    } }
+    } } }
     if (showReportConfirmation) FutachaAppLockAwareWindow {
         AlertDialog(
             onDismissRequest = { showReportConfirmation = false },

@@ -26,7 +26,8 @@ internal fun originalVideoRequest(value: String): OriginalMediaRequest = origina
 private fun isSharedOriginalUrl(value: String, extensions: Set<String>): Boolean {
     val url = runCatching { Url(value) }.getOrNull() ?: return false
     return url.protocol.name in setOf("http", "https") &&
-        (url.host.equals("2chan.net", true) || url.host.endsWith(".2chan.net", true)) &&
+        (url.host.equals("2chan.net", true) || url.host.endsWith(".2chan.net", true) ||
+            url.host.equals(com.valoser.futacha.shared.site.FUTABOARD_HOST, true)) &&
         url.encodedPath.contains("/src/") &&
         url.encodedPath.substringAfterLast('.').lowercase() in extensions
 }

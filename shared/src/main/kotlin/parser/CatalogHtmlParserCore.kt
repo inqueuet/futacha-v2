@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.CatalogPageContent
@@ -227,7 +228,7 @@ internal object CatalogHtmlParserCore {
                 val cell = normalized.substring(cellContentStart, cellEndIndex)
 
                 // Parse cell content
-                val allHrefs = anchorRegex.findAll(cell)
+                val allHrefs = anchorRegex.eachMatch(cell)
                     .mapNotNull { match -> match.groupValues.drop(1).firstOrNull { it.isNotEmpty() } }
                     .take(MAX_ANCHORS_PER_CATALOG_CELL)
                     .toList()

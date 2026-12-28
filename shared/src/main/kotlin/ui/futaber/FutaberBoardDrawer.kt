@@ -270,6 +270,15 @@ private fun FutaberDrawerBoardList(
                         .padding(horizontal = 16.dp, vertical = 14.dp).testTag("futaber-aimoge-calendar")
                 )
             }
+            item(key = "aimoge-announcements") {
+                val openAnnouncements = com.valoser.futacha.shared.ui.aimoge.rememberAimogeAnnouncementsOpener()
+                androidx.compose.material3.Text(
+                    com.valoser.futacha.shared.ui.aimoge.AIMOGE_ANNOUNCEMENTS_TITLE,
+                    color = colors.drawerText,
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = openAnnouncements)
+                        .padding(horizontal = 16.dp, vertical = 14.dp).testTag("futaber-aimoge-announcements")
+                )
+            }
         }
     }
 }
@@ -427,7 +436,7 @@ internal fun FutaberAddBoardAlert(existing: List<BoardSummary>, onAddBoard: (nam
                 val why = futaberAddBoardAlertReason(url, existing)
                 val aimoge = com.valoser.futacha.shared.ui.aimoge.classifyAimogeBoardUrlInput(url)
                 if (why != null) reason = why
-                else if (aimoge == com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards) aimogeAdder.selectBoards()
+                else if (aimoge is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.SelectBoards) aimogeAdder.selectBoards(aimoge.site)
                 else if (aimoge is com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput.Board) aimogeAdder.start(aimoge.url)
                 else {
                     onDismiss()

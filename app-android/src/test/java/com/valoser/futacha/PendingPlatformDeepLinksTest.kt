@@ -49,6 +49,9 @@ class PendingPlatformDeepLinksTest {
     fun deepLinkBoundaryRejectsLookalikeHostsAndOversizedPayloads() {
         assertTrue(isTrustedFutabaDeepLinkHost("may.2chan.net"))
         assertTrue(isTrustedFutabaDeepLinkHost("2chan.net"))
+        assertTrue(isTrustedFutabaDeepLinkHost("board.futakuro.com"))
+        // Only the boards: the archive and other names of the same site are not threads the app opens.
+        for (host in listOf("futakuro.com", "kako.futakuro.com", "www.board.futakuro.com", "board.futakuro.com.example")) assertFalse(isTrustedFutabaDeepLinkHost(host))
         assertFalse(isTrustedFutabaDeepLinkHost("evil2chan.net"))
         assertFalse(isTrustedFutabaDeepLinkHost("2chan.net.example.com"))
 
@@ -111,5 +114,15 @@ class PendingPlatformDeepLinksTest {
             "https://may.2chan.net/b/res/1.htm?mail=a@b",
             "https://may.2chan.net/b/res/1.htm#a@b",
         ).forEach { assertTrue(it, incomingLinkNamesOnlyItsHost(it)) }
+    }
+
+    /** A host the manifest hands to the app and the app then refuses opens the app and shows nothing. */
+    @Test
+    fun everyHostTheManifestHandsOverIsTaken() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        val filter = manifest.split("<intent-filter").single { "android:host=\"*.2chan.net\"" in it }.substringBefore("</intent-filter>")
+        val hosts = Regex("android:host=\"([^\"]+)\"").findAll(filter).map { it.groupValues[1].replace("*.", "may.") }.toList()
+        assertEquals(listOf("may.2chan.net", "board.futakuro.com"), hosts)
+        for (host in hosts) assertTrue(host, isTrustedFutabaDeepLinkHost(host))
     }
 }

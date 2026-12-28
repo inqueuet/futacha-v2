@@ -393,6 +393,12 @@ interface ClassicStore {
         generation: Int = 0
     ): ClassicCatalogSnapshot?
     suspend fun loadDroppedCatalogItems(boardKey: String): List<ClassicDroppedCatalogItem>
+
+    /**
+     * Records [dropped] as threads that left the board's catalog, and takes those of [listedThreadIds] (listed again) off
+     * the record, for a catalog that is not kept as a generation. A board the store does not know keeps no record.
+     */
+    suspend fun recordDroppedCatalogItems(boardKey: String, listedThreadIds: Set<String>, dropped: List<ClassicDroppedCatalogItem>)
     /** The person's delete of the dropped threads of one class; the screen says a failure. */
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     @IgnorableReturnValue // the count is for reports; a failure throws
@@ -580,6 +586,11 @@ interface ClassicStore {
     /** Replaces one existing rule atomically, preserving it on invalid scope, collision or write failure. */
     @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun replaceNgRule(previousRuleId: String, rule: ClassicNgRule): Boolean
+    /**
+     * Gives the picture rule [ruleId] the hashes of its picture's trimmed forms, when it is still there and has none (a rule
+     * registered before they were made). One operation: a rule deleted or edited meanwhile is neither brought back nor undone.
+     */
+    suspend fun fillTrimmedHashes(ruleId: String, trimmedHashes: List<String>)
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     @com.valoser.futacha.shared.util.OutlivesTheScreen
     suspend fun deleteNgRule(ruleId: String)

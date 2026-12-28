@@ -26,7 +26,7 @@ class FutachaSharedBoardRepositoryMixTest {
             }
         }
         val cache = FutachaCatalogMemoryCache()
-        val repo = FutachaSharedBoardRepository(source, store, null, cache)
+        val repo = FutachaSharedBoardRepository(source, store, null, cache, entryRefreshOffered = true)
         val board = "https://example.com/b/"
         val mode = CatalogMode.Catalog
         repo.fetchCatalogPageForMix(board, mode)

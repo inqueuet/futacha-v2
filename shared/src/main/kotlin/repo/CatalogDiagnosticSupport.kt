@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.repo
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.CatalogPageContent
 import com.valoser.futacha.shared.model.PageParseWarning
@@ -24,7 +25,7 @@ private val catalogThreadLinkRegex = Regex(
 fun catalogThreadIdsInTable(html: String): Set<String> {
     val start = catalogTableStartRegex.find(html)?.range?.first ?: return emptySet()
     val end = html.indexOf("</table>", start, ignoreCase = true).takeIf { it != -1 } ?: html.length
-    return catalogThreadLinkRegex.findAll(html.subSequence(start, end)).mapTo(LinkedHashSet()) { it.groupValues[1] }
+    return catalogThreadLinkRegex.eachMatch(html.subSequence(start, end)).mapTo(LinkedHashSet()) { it.groupValues[1] }
 }
 
 fun countCatalogThreadAnchors(html: String): Int = catalogThreadIdsInTable(html).size

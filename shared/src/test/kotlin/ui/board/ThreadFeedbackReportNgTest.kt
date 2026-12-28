@@ -79,6 +79,13 @@ class ThreadFeedbackReportNgTest {
         assertEquals(sendReportAndOptionalNg(true, {}, {}), sendReportAndOptionalNgOutcome(true, {}, {}).text)
     }
 
+    /** From the catalog the whole thread is hidden, so the words say the thread, not the post. */
+    @Test fun aDelFromTheCatalogSaysTheThreadIsHidden() = runBlocking {
+        assertEquals("削除依頼を送信しました。\nこのスレッドをNGに登録しました。", sendReportAndOptionalNgOutcome(true, {}, {}, ngOf = "このスレッド").text)
+        assertTrue("NGスレッドに登録" in futachaReportConfirmationBody("1", alsoNgThread = true))
+        assertFalse("NG" in futachaReportConfirmationBody("1"))
+    }
+
     /** An answer that did not come is neither "sent" nor "could not be sent": the person would send it again. */
     @Test fun aReportWhoseResultIsNotKnownIsToldSo() = runBlocking {
         val outcome = sendReportAndOptionalNgOutcome(true, { throw com.valoser.futacha.shared.network.ActionResultUnknownException("時間切れ") }, {})

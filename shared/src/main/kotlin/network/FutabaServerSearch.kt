@@ -18,7 +18,7 @@ import kotlinx.serialization.json.*
 
 /** The site's own read-only search (the same mode=search endpoint as its search form), not a post. */
 internal fun futabaServerSearchBase(boardUrl: String): String? =
-    if (com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl) != null) null
+    if (com.valoser.futacha.shared.site.isOfAnotherSiteThanFutaba(boardUrl)) null
     else canonicalizeBoardUrl(boardUrl)?.trimEnd('/')
 
 /** The あいもげ board slug whose post search the menu offers, or null (not あいもげ, or あいもげ is off in this build). */
@@ -27,12 +27,25 @@ internal fun aimogePostSearchSlug(boardUrl: String): String? {
     return com.valoser.futacha.shared.site.aimogeBoardShapeOf(boardUrl)?.trimEnd('/')?.substringAfterLast('/')
 }
 
-/** The name of the board's post search in the 4 modes' menus, or null when the board has none. */
-internal fun serverPostSearchTitle(boardUrl: String): String? = when {
-    aimogePostSearchSlug(boardUrl) != null -> "あいもげのレス検索"
-    futabaServerSearchBase(boardUrl) != null -> "ふたばのレス検索"
-    else -> null
+/** The post searches of the sites, each the site's own: what the 4 modes' menus and the search window call them. */
+internal enum class ServerPostSearch(val title: String, val about: String) {
+    FUTABA("ふたばのレス検索", "この板のレス本文を検索します"),
+    AIMOGE("あいもげのレス検索", "この板の今あるスレのレス本文を検索します（最大100件）"),
+    FUTABOARD("ふたボードのレス検索", "この板のレス本文を検索します");
+
+    companion object {
+        /** The one that searches [boardUrl]'s board, or null when the board has none. */
+        fun of(boardUrl: String): ServerPostSearch? = when {
+            aimogePostSearchSlug(boardUrl) != null -> AIMOGE
+            com.valoser.futacha.shared.network.futaboard.futaboardSearchBoard(boardUrl) != null -> FUTABOARD
+            futabaServerSearchBase(boardUrl) != null -> FUTABA
+            else -> null
+        }
+    }
 }
+
+/** The name of the board's post search in the 4 modes' menus, or null when the board has none. */
+internal fun serverPostSearchTitle(boardUrl: String): String? = ServerPostSearch.of(boardUrl)?.title
 
 internal fun futabaServerSearchUrl(boardUrl: String, query: String): String {
     val base = requireNotNull(futabaServerSearchBase(boardUrl)) { "ふたばの板を選んでください" }
@@ -42,7 +55,27 @@ internal fun futabaServerSearchUrl(boardUrl: String, query: String): String {
     return "$base/futaba.php?mode=search&keyword=$encoded"
 }
 
-internal data class FutabaServerSearchResult(val thread: CatalogItem, val postId: String, val text: String, val date: String)
+/**
+ * One post a board's post search found, and the thread to open for it. The post's text names the thread only when it is
+ * the opening post: a reply's text and picture given as the thread's stayed as the name of its tab and history row.
+ */
+@ConsistentCopyVisibility
+internal data class FutabaServerSearchResult private constructor(
+    val thread: CatalogItem, val postId: String, val text: String, val date: String
+) {
+    companion object {
+        fun of(
+            threadId: String, threadUrl: String, postId: String, isOpeningPost: Boolean, text: String, date: String, pictureUrl: String?
+        ) = FutabaServerSearchResult(
+            CatalogItem(
+                id = threadId, threadUrl = threadUrl,
+                title = if (isOpeningPost) text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty)?.cutText(100) else null,
+                thumbnailUrl = pictureUrl.takeIf { isOpeningPost }, fullImageUrl = null, replyCount = 0
+            ),
+            postId, text, date
+        )
+    }
+}
 
 internal suspend fun searchFutabaPosts(client: FutachaHttp, boardUrl: String, query: String): List<FutabaServerSearchResult> = withSilenceLimit(20_000) {
     val url = withContext(AppDispatchers.parsing) { futabaServerSearchUrl(boardUrl, query) }
@@ -89,10 +122,9 @@ internal fun parseFutabaServerSearch(html: String, boardUrl: String): List<Futab
         val row = value as? JsonObject ?: return@mapNotNull null
         val threadId = (row["resto"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }?.toString() ?: no
         val text = messageHtmlToPlainText((row["com"] as? JsonPrimitive)?.contentOrNull.orEmpty()).cutText(4000)
-        FutabaServerSearchResult(
-            CatalogItem(id = threadId, title = text.cutText(100), threadUrl = "$base/res/$threadId.htm", thumbnailUrl = null,
-                fullImageUrl = null, replyCount = 0),
-            no, text, messageHtmlToPlainText((row["now"] as? JsonPrimitive)?.contentOrNull.orEmpty()).cutText(100)
+        FutabaServerSearchResult.of(
+            threadId = threadId, threadUrl = "$base/res/$threadId.htm", postId = no, isOpeningPost = no == threadId, text = text,
+            date = messageHtmlToPlainText((row["now"] as? JsonPrimitive)?.contentOrNull.orEmpty()).cutText(100), pictureUrl = null
         )
     }.toList()
 }

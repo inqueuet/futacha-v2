@@ -817,7 +817,7 @@ class PersistentCookieStorage(
 
     /**
      * P12-17: the reverse image search pours every site's cookies into this jar, so a full jar first lets go of the
-     * oldest cookie that is not the boards' own (2chan.net, nijiurachan.net); theirs go only when nothing else is left.
+     * oldest cookie that is not the boards' own (2chan.net, nijiurachan.net, ふたボード); theirs go only when nothing else is left.
      */
     private fun evictOldestCookieLocked(targetCookies: MutableMap<CookieKey, StoredCookie>) {
         val oldest = (targetCookies.entries.filterNot { isBoardCookieDomain(it.key.domain) }.ifEmpty { targetCookies.entries })
@@ -859,7 +859,7 @@ class PersistentCookieStorage(
         private const val MAX_COOKIES_TOTAL = 256
         private const val MAX_COOKIES_PER_DOMAIN = 64
         private const val MAX_COOKIE_FILE_BYTES = 1_048_576L // 1 MiB
-        private val BOARD_COOKIE_DOMAINS = listOf("2chan.net", "nijiurachan.net")
+        private val BOARD_COOKIE_DOMAINS = listOf("2chan.net", "nijiurachan.net", com.valoser.futacha.shared.site.FUTABOARD_HOST)
     }
 }
 

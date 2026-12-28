@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.classic.aimoge
 
+import com.valoser.futacha.shared.site.BoardSite
 import com.valoser.futacha.shared.site.AimogeAvailability
 import com.valoser.futacha.shared.ui.aimoge.AIMOGE_BOARD_URL_DISABLED_MESSAGE
 import com.valoser.futacha.shared.ui.aimoge.AimogeBoardUrlInput
@@ -28,11 +29,11 @@ class AimogeAggregateBoardUrlTest {
     @Test fun theOverallAndMixPagesOpenTheSelectionInEveryMode() {
         aggregateUrls.forEach {
             val classified = classifyAimogeBoardUrlInput(it)
-            assertEquals(AimogeBoardUrlInput.SelectBoards, classified, it)
+            assertEquals(AimogeBoardUrlInput.SelectBoards(BoardSite.AIMOGE), classified, it)
             assertTrue(buildAddBoardValidationState("", it, emptyList()).withAimoge(classified, emptyList()).canSubmit, it)
-            assertEquals(ToshiakiAimogeBoardInput.SelectBoards, toshiakiAimogeBoardInput(it, emptyList()), it)
+            assertEquals(ToshiakiAimogeBoardInput.SelectBoards(BoardSite.AIMOGE), toshiakiAimogeBoardInput(it, emptyList()), it)
             assertNull(futaberAddBoardAlertReason(it, emptyList()), it)
-            assertEquals(FtutterBoardInput.AimogeBoards, classifyFtutterBoardInput(it, emptyList()), it)
+            assertEquals(FtutterBoardInput.SiteBoards(BoardSite.AIMOGE), classifyFtutterBoardInput(it, emptyList()), it)
         }
         assertEquals(AimogeBoardUrlInput.Board("https://nijiurachan.net/b/aimg/", "aimg"), classifyAimogeBoardUrlInput("https://nijiurachan.net/b/aimg/"))
     }

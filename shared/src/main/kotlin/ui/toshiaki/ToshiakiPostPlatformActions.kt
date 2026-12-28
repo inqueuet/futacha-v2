@@ -497,48 +497,93 @@ internal fun toshiakiPostImageAspectRatio(bytes: ByteArray): Float? {
 /** Decodes the image using the platform decoder, then applies the reference pHash algorithm. */
 internal suspend fun computeCompatImagePhashFromBytes(bytes: ByteArray): String? =
     withContext(Dispatchers.Default) {
-        if (bytes.isEmpty()) return@withContext null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
-        var sampleSize = 1
-        while (
-            (bounds.outWidth.toLong() / sampleSize) *
-                (bounds.outHeight.toLong() / sampleSize) > TOSHIAKI_PHASH_MAX_DECODE_PIXELS
-        ) {
-            sampleSize = (sampleSize * 2).coerceAtMost(1 shl 15)
-            if (sampleSize == 1 shl 15) break
-        }
-        val bitmap = BitmapFactory.decodeByteArray(
-            bytes,
-            0,
-            bytes.size,
-            BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-        ) ?: return@withContext null
+        val bitmap = decodePictureForHash(bytes) ?: return@withContext null
+        try { bitmap.pictureHash(0, 0, bitmap.width, bitmap.height) } finally { bitmap.recycle() }
+    }
+
+/** The hashes made for one picture-NG rule: the whole picture's (as everywhere) and those of its trimmed forms. */
+internal class RegisteredPictureHashes(val whole: String, val trimmed: List<String>)
+
+private const val TRIM_WORK_SIDE = 64
+private val TRIM_PERCENTS = listOf(5, 10, 15)
+
+/**
+ * The picture is made small first (halved, so nothing is skipped over), then its hash is taken with 5, 10 and 15 % cut
+ * off one side, two opposite sides or all four. A copy posted trimmed is near one of these while its hash is far from the
+ * whole picture's. At most `MAX_COMPAT_NG_TRIMMED_HASHES`.
+ */
+internal suspend fun computeRegisteredPictureHashes(bytes: ByteArray): RegisteredPictureHashes? =
+    withContext(Dispatchers.Default) {
+        val bitmap = decodePictureForHash(bytes) ?: return@withContext null
+        var small = bitmap
         try {
-            val scaled = bitmap.scale(ClassicImagePhash.SIZE, ClassicImagePhash.SIZE, filter = true)
-            try {
-                val pixels = IntArray(ClassicImagePhash.SIZE * ClassicImagePhash.SIZE)
-                scaled.getPixels(
-                    pixels,
-                    0,
-                    ClassicImagePhash.SIZE,
-                    0,
-                    0,
-                    ClassicImagePhash.SIZE,
-                    ClassicImagePhash.SIZE
-                )
-                ClassicImagePhash.computeFromArgbPixels(pixels)
-            } finally {
-                if (scaled !== bitmap) scaled.recycle()
+            val whole = bitmap.pictureHash(0, 0, bitmap.width, bitmap.height) ?: return@withContext null
+            while (small.width >= TRIM_WORK_SIDE * 2 && small.height >= TRIM_WORK_SIDE * 2) {
+                val half = small.scale(small.width / 2, small.height / 2, filter = true)
+                if (small !== bitmap) small.recycle()
+                small = half
             }
+            val w = small.width
+            val h = small.height
+            val trimmed = TRIM_PERCENTS.flatMap { percent ->
+                val x = w * percent / 100
+                val y = h * percent / 100
+                listOf(
+                    small.pictureHash(x, 0, w - x, h), small.pictureHash(0, 0, w - x, h),
+                    small.pictureHash(0, y, w, h - y), small.pictureHash(0, 0, w, h - y),
+                    small.pictureHash(x, 0, w - 2 * x, h), small.pictureHash(0, y, w, h - 2 * y),
+                    small.pictureHash(x, y, w - 2 * x, h - 2 * y)
+                )
+            }
+            RegisteredPictureHashes(whole, (trimmed + small.pictureHash(0, 0, w, h)).filterNotNull().distinct() - whole)
         } finally {
+            if (small !== bitmap) small.recycle()
             bitmap.recycle()
         }
     }
+
+/** The hash of the part at ([x], [y]) of [width] × [height]. */
+private fun Bitmap.pictureHash(x: Int, y: Int, width: Int, height: Int): String? {
+    val whole = x == 0 && y == 0 && width == this.width && height == this.height
+    val part = if (whole) this else Bitmap.createBitmap(this, x, y, width, height)
+    try {
+        val scaled = part.scale(ClassicImagePhash.SIZE, ClassicImagePhash.SIZE, filter = true)
+        try {
+            val pixels = IntArray(ClassicImagePhash.SIZE * ClassicImagePhash.SIZE)
+            scaled.getPixels(pixels, 0, ClassicImagePhash.SIZE, 0, 0, ClassicImagePhash.SIZE, ClassicImagePhash.SIZE)
+            return ClassicImagePhash.computeFromArgbPixels(pixels)
+        } finally {
+            if (scaled !== part) scaled.recycle()
+        }
+    } finally {
+        if (part !== this) part.recycle()
+    }
+}
+
+/** Decoded at a size its hash needs (at most 4 million pixels); null when it is no picture. The caller recycles it. */
+private fun decodePictureForHash(bytes: ByteArray): Bitmap? {
+    if (bytes.isEmpty()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sampleSize = 1
+    while (
+        (bounds.outWidth.toLong() / sampleSize) *
+            (bounds.outHeight.toLong() / sampleSize) > TOSHIAKI_PHASH_MAX_DECODE_PIXELS
+    ) {
+        sampleSize = (sampleSize * 2).coerceAtMost(1 shl 15)
+        if (sampleSize == 1 shl 15) break
+    }
+    return BitmapFactory.decodeByteArray(
+        bytes,
+        0,
+        bytes.size,
+        BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+    )
+}
 
 private const val TOSHIAKI_PHASH_MAX_DECODE_PIXELS = 4_000_000L
 

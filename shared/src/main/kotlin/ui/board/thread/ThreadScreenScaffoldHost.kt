@@ -41,6 +41,23 @@ import com.valoser.futacha.shared.ui.board.onHistoryEntrySelected
 
 private val THREAD_DRAWER_GESTURE_EXCLUSION_WIDTH = 48.dp
 
+internal enum class ThreadSwipeResult { HISTORY, BACK, NOTHING }
+
+/** What a sideways swipe over the posts does: from the left edge the history, or back when 「左端からのスワイプで戻る」 is on. */
+internal fun threadSwipeResult(
+    swipe: com.valoser.futacha.shared.ui.futaber.FutaberSwipe,
+    swipeToCatalog: Boolean,
+    edgeSwipeGoesBack: Boolean
+): ThreadSwipeResult = when (swipe) {
+    com.valoser.futacha.shared.ui.futaber.FutaberSwipe.EdgeRight -> when {
+        edgeSwipeGoesBack -> ThreadSwipeResult.BACK
+        swipeToCatalog -> ThreadSwipeResult.HISTORY
+        else -> ThreadSwipeResult.NOTHING // the drawer's own drag opens it
+    }
+    com.valoser.futacha.shared.ui.futaber.FutaberSwipe.Right -> if (swipeToCatalog) ThreadSwipeResult.BACK else ThreadSwipeResult.NOTHING
+    com.valoser.futacha.shared.ui.futaber.FutaberSwipe.Left -> ThreadSwipeResult.NOTHING
+}
+
 internal data class ThreadScreenScaffoldBindings(
     val modifier: Modifier,
     val drawerState: DrawerState,
@@ -50,6 +67,8 @@ internal data class ThreadScreenScaffoldBindings(
     val historyDrawerTextSize: ThreadBodyTextSize,
     val isHistoryRefreshing: Boolean = false,
     val boardName: String,
+    /** The board the thread is of; null only in a test that draws no board of its own. */
+    val boardUrl: String?,
     val resolvedThreadTitle: String,
     val resolvedReplyCount: Int?,
     val statusLabel: String?,
@@ -73,8 +92,11 @@ internal fun ThreadScreenScaffoldHost(
     bindings: ThreadScreenScaffoldBindings,
     content: @Composable BoxScope.() -> Unit
 ) {
+    // 「左端からのスワイプで戻る」（既定OFF）：ドロワーを開かずに前の画面へ戻る。
+    val edgeSwipeGoesBack = LocalFutachaSharedFeatures.current
+        ?.value("control", com.valoser.futacha.shared.ui.toshiaki.TOSHIAKI_THREAD_EDGE_SWIPE_BACK_KEY) == "ON"
     ThreadDrawerBackGestureHandler(
-        enabled = !bindings.isDrawerOpen() && !bindings.isSearchActive,
+        enabled = !edgeSwipeGoesBack && !bindings.isDrawerOpen() && !bindings.isSearchActive,
         onOpenDrawer = bindings.topBarCallbacks.onOpenHistory
     )
     // Thread 01a1cd5d #47: a right swipe from the middle goes back to the catalog,
@@ -84,19 +106,19 @@ internal fun ThreadScreenScaffoldHost(
     // Owner 2026-12-09 (standard components): only the content area watches for it, after its children, so a sideways
     // scroll or a tab drag in the tab strip or the action bar is never taken as going back.
     val swipeModifier = com.valoser.futacha.shared.ui.futaber.rememberFutaberSwipeModifier(
-        enabled = swipeToCatalog && !bindings.isDrawerOpen() && !bindings.isSearchActive,
+        enabled = (swipeToCatalog || edgeSwipeGoesBack) && !bindings.isDrawerOpen() && !bindings.isSearchActive,
         yieldToChildren = true
     ) { swipe ->
-        when (swipe) {
-            com.valoser.futacha.shared.ui.futaber.FutaberSwipe.EdgeRight -> bindings.topBarCallbacks.onOpenHistory()
-            com.valoser.futacha.shared.ui.futaber.FutaberSwipe.Right -> bindings.topBarCallbacks.onBack()
-            com.valoser.futacha.shared.ui.futaber.FutaberSwipe.Left -> Unit
+        when (threadSwipeResult(swipe, swipeToCatalog, edgeSwipeGoesBack)) {
+            ThreadSwipeResult.HISTORY -> bindings.topBarCallbacks.onOpenHistory()
+            ThreadSwipeResult.BACK -> bindings.topBarCallbacks.onBack()
+            ThreadSwipeResult.NOTHING -> Unit
         }
     }
     Box(modifier = Modifier.fillMaxSize()) {
         ModalNavigationDrawer(
             drawerState = bindings.drawerState,
-            gesturesEnabled = if (swipeToCatalog) bindings.isDrawerOpen() else !bindings.isSearchActive || bindings.isDrawerOpen(),
+            gesturesEnabled = if (swipeToCatalog || edgeSwipeGoesBack) bindings.isDrawerOpen() else !bindings.isSearchActive || bindings.isDrawerOpen(),
             drawerContent = {
                 HistoryDrawerContent(
                     history = bindings.history,
@@ -127,26 +149,29 @@ internal fun ThreadScreenScaffoldHost(
                         typography = MaterialTheme.typography,
                         shapes = MaterialTheme.shapes
                     ) {
-                        ThreadTopBar(
-                            boardName = bindings.boardName,
-                            threadTitle = bindings.resolvedThreadTitle,
-                            replyCount = bindings.resolvedReplyCount,
-                            statusLabel = bindings.statusLabel,
-                            isSearchActive = bindings.isSearchActive,
-                            searchQueryState = bindings.searchQueryState,
-                            currentSearchIndex = bindings.currentSearchResultIndex,
-                            totalSearchMatches = bindings.totalSearchMatches,
-                            onSearchQueryChange = bindings.topBarCallbacks.onSearchQueryChange,
-                            onSearchPrev = bindings.topBarCallbacks.onSearchPrev,
-                            onSearchNext = bindings.topBarCallbacks.onSearchNext,
-                            onSearchSubmit = bindings.topBarCallbacks.onSearchSubmit,
-                            onSearchClose = bindings.topBarCallbacks.onSearchClose,
-                            onBack = bindings.topBarCallbacks.onBack,
-                            onOpenHistory = bindings.topBarCallbacks.onOpenHistory,
-                            onSearch = bindings.topBarCallbacks.onSearch,
-                            onMenuSettings = bindings.topBarCallbacks.onMenuSettings,
-                            compactHeader = bindings.compactHeader
-                        )
+                        Column {
+                            ThreadTopBar(
+                                boardName = bindings.boardName,
+                                threadTitle = bindings.resolvedThreadTitle,
+                                replyCount = bindings.resolvedReplyCount,
+                                statusLabel = bindings.statusLabel,
+                                isSearchActive = bindings.isSearchActive,
+                                searchQueryState = bindings.searchQueryState,
+                                currentSearchIndex = bindings.currentSearchResultIndex,
+                                totalSearchMatches = bindings.totalSearchMatches,
+                                onSearchQueryChange = bindings.topBarCallbacks.onSearchQueryChange,
+                                onSearchPrev = bindings.topBarCallbacks.onSearchPrev,
+                                onSearchNext = bindings.topBarCallbacks.onSearchNext,
+                                onSearchSubmit = bindings.topBarCallbacks.onSearchSubmit,
+                                onSearchClose = bindings.topBarCallbacks.onSearchClose,
+                                onBack = bindings.topBarCallbacks.onBack,
+                                onOpenHistory = bindings.topBarCallbacks.onOpenHistory,
+                                onSearch = bindings.topBarCallbacks.onSearch,
+                                onMenuSettings = bindings.topBarCallbacks.onMenuSettings,
+                                compactHeader = bindings.compactHeader
+                            )
+                            com.valoser.futacha.shared.ui.aimoge.AimogeSupportBannerBar(bindings.boardUrl)
+                        }
                     }
                 },
                 bottomBar = {
@@ -160,6 +185,8 @@ internal fun ThreadScreenScaffoldHost(
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
                         ) {
+                            // Beside the posts, not over them: the list brings the post being read to its top.
+                            bindings.readAloudIndicatorSegment()?.let { segment -> ReadAloudIndicator(segment) }
                             FutachaBottomBar {
                             ThreadActionBar(
                                 menuEntries = bindings.threadMenuEntries,
@@ -185,14 +212,6 @@ internal fun ThreadScreenScaffoldHost(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                        )
-                    }
-                    bindings.readAloudIndicatorSegment()?.let { segment ->
-                        ReadAloudIndicator(
-                            segment = segment,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 80.dp)
                         )
                     }
                 }

@@ -9,6 +9,7 @@ fun mergeCompatHistoryEntry(
     current ?: return incoming
     val metadata = if (recordVisit && current.contentUpdatedAtEpochMillis > incoming.contentUpdatedAtEpochMillis) current else incoming
     return metadata.copy(
+        title = classicTitleOf(metadata.title, current.title),
         scrollAnchor = current.scrollAnchor,
         lastVisitedEpochMillis = if (recordVisit) {
             maxOf(current.lastVisitedEpochMillis, incoming.lastVisitedEpochMillis)

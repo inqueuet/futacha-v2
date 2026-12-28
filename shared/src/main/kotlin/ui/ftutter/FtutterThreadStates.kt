@@ -137,6 +137,14 @@ internal class FtutterThreadLoadState(
         return true
     }
 
+    /** The posts the board gave, while the archives are asked for the missing ones; only where nothing else is shown. */
+    fun showFirst(first: ThreadPage): Boolean {
+        if (page != null || first.posts.isEmpty()) return false
+        page = first
+        errorText = null
+        return true
+    }
+
     /** Whether the page of the archives is wanted: the thread has fallen, or there is nothing else to show. */
     fun wantsArchive(): Boolean = fallen || page == null
 

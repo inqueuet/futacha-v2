@@ -2527,7 +2527,8 @@ class ThreadScreenBindingsLogicTest {
         assertEquals(successState.page, derived.currentPage)
         assertEquals(successState.page.posts, derived.currentPosts)
         assertEquals(1, derived.resolvedReplyCount)
-        assertEquals("subject", derived.resolvedThreadTitle)
+        // Named by the first post's text, as its history row is: the subject field of a thread is 「無念」 and the like.
+        assertEquals("body", derived.resolvedThreadTitle)
         assertEquals("1レス / 2026/03/12 12:00", derived.statusLabel)
         assertTrue(derived.shouldPrepareReadAloudSegments)
 

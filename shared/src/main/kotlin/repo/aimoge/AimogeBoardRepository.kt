@@ -79,6 +79,10 @@ const val AIMOGE_CLOSE_CONFIRM_MESSAGE = "このスレを閉じますか？閉�
 
 const val AIMOGE_CLOSED_MESSAGE = "スレを閉じました"
 
+internal const val AIMOGE_STOP_RELAY_LABEL = "自動の継続を止める"
+internal const val AIMOGE_STOP_RELAY_CONFIRM_MESSAGE = "このスレの自動の継続を止めますか？次のスレは立たなくなります。元に戻せません。"
+internal const val AIMOGE_RELAY_STOPPED_MESSAGE = "自動の継続を止めました"
+
 class AimogeUnconfirmedWriteException(message: String) : NetworkException(message)
 
 internal const val AIMOGE_POST_NOT_FOUND_MESSAGE = "レスが見つかりませんでした。スレを読み直してください"
@@ -306,19 +310,23 @@ class AimogeBoardRepository private constructor(
                 bySeq[row.seq] = row
             }
         }
+        val answered = mutex.withLock { answeredPolls.toMap() }
         state.postStates.forEach { s ->
             val post = bySeq[s.seq] ?: return@forEach
             bySeq[s.seq] = post.copy(
                 status = s.status ?: post.status,
                 sodaneCount = s.reactions?.up ?: post.sodaneCount,
-                pollState = s.poll ?: post.pollState
+                superSoudaneCount = s.reactions?.`super` ?: post.superSoudaneCount,
+                pollState = s.poll?.let { shownPollState(it, answered[post.id]) } ?: post.pollState
             )
         }
         val posts = bySeq.values.filterNot { it.isUnavailableNew(held.maxSeq) }.sortedBy { it.seq }
         val archivedAt = aimogeEpochMillis(state.archivedAt) ?: held.archivedAtMillis
-        val base = aimogeThreadPage(held.thread, posts, nowMillis(), held.slug)
-        val page = if (archivedAt != null && archivedAt <= nowMillis()) base.copy(archived = true) else base
-        return@withContext hold(uuid, Held(ticket, held.slug, held.thread, posts, archivedAt, held.fullAtMillis, sentAt, page)).page
+        val thread = held.thread.copy(
+            threadRelay = state.threadRelay ?: held.thread.threadRelay, aiSummary = state.aiSummary ?: held.thread.aiSummary
+        )
+        val page = aimogeThreadPage(thread, posts, nowMillis(), held.slug, fallen = archivedAt != null && archivedAt <= nowMillis())
+        return@withContext hold(uuid, Held(ticket, held.slug, thread, posts, archivedAt, held.fullAtMillis, sentAt, page)).page
     }
 
     /**
@@ -340,12 +348,17 @@ class AimogeBoardRepository private constructor(
         }
         val answered = mutex.withLock { answeredPolls.toMap() }
         return posts.map { p ->
-            val fetched = polls[p.seq]
-            val mine = answered[p.id]
-            val state = if (mine != null) aimogeMergePollState(fetched, mine) else fetched
-            state?.let { p.copy(pollState = it) } ?: p
+            shownPollState(polls[p.seq], answered[p.id])?.let { p.copy(pollState = it) } ?: p
         }
     }
+
+    /**
+     * What a poll shows: the state just [fetched] with the answer given here ([mine]) laid over it. Every read goes
+     * through here: the public state knows no answer, and an automatic read that took it as it came put the options back
+     * as if the poll had not been answered.
+     */
+    private fun shownPollState(fetched: AimogePollStateDto?, mine: AimogePollStateDto?): AimogePollStateDto? =
+        if (mine != null) aimogeMergePollState(fetched, mine) else fetched
 
     /** A new post that is already gone has no row to show (as when `/thread` skips its seq). */
     private fun AimogePostDto.isUnavailableNew(oldMax: Long): Boolean = seq > oldMax && status == "unavailable"
@@ -548,7 +561,9 @@ class AimogeBoardRepository private constructor(
         }
         val snapshot = decode { decodeAimogeSnapshot(body) }
         val thread = snapshot.thread ?: return@withContext null
-        val page = aimogeThreadPage(thread, snapshot.posts, nowMillis(), slug).copy(archived = true)
+        val answered = mutex.withLock { answeredPolls.toMap() }
+        val posts = snapshot.posts.map { p -> shownPollState(p.poll?.archivedState(), answered[p.id])?.let { p.copy(pollState = it) } ?: p }
+        val page = aimogeThreadPage(thread, posts, nowMillis(), slug, fallen = true)
         return@withContext ThreadPageContent(page = page)
     }
 
@@ -625,37 +640,6 @@ class AimogeBoardRepository private constructor(
      * Asks at the tap what a write needs (the delete-key consent, the approval, a confirmation) and sends once more
      * after a "yes". A "no" sends nothing and throws, so the screen keeps the draft.
      */
-    private suspend fun <T> withPrompts(
-        needsConsent: (T) -> Boolean,
-        needsApproval: (T) -> Boolean,
-        confirmMessage: (T) -> String?,
-        call: suspend (confirmed: Boolean) -> T
-    ): T {
-        var confirmed = false
-        repeat(3) {
-            val outcome = call(confirmed)
-            when {
-                needsConsent(outcome) -> {
-                    if (!AimogePrompts.ask(AimogePromptRequest.DeleteKeyConsent)) throw NetworkException(AIMOGE_CONSENT_DECLINED_MESSAGE)
-                    val auth = AimogeAuthRegistry.auth ?: throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
-                    if (!auth.ensureDeleteKey() || !auth.setDeleteKeyConsent(true)) {
-                        throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE)
-                    }
-                }
-                needsApproval(outcome) -> {
-                    AimogePrompts.ask(AimogePromptRequest.Approval)
-                    throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
-                }
-                !confirmed && confirmMessage(outcome) != null -> {
-                    val message = confirmMessage(outcome).orEmpty()
-                    if (!AimogePrompts.ask(AimogePromptRequest.Confirm(message))) throw NetworkException(message)
-                    confirmed = true
-                }
-                else -> return outcome
-            }
-        }
-        throw NetworkException(AIMOGE_CONSENT_DECLINED_MESSAGE)
-    }
 
     private suspend fun write(call: suspend (Boolean) -> AimogeWriteOutcome): AimogeWriteResult {
         val outcome = withPrompts(
@@ -675,41 +659,26 @@ class AimogeBoardRepository private constructor(
         }
     }
 
-    private suspend fun action(call: suspend () -> AimogeActionOutcome): AimogeActionOutcome {
-        val outcome = withPrompts(
-            needsConsent = { it == AimogeActionOutcome.NeedsConsent },
-            needsApproval = { it == AimogeActionOutcome.NeedsApproval },
-            confirmMessage = { null },
-            call = { call() }
-        )
-        return when (outcome) {
-            is AimogeActionOutcome.Done -> outcome
-            is AimogeActionOutcome.Refused -> throw NetworkException(outcome.message)
-            is AimogeActionOutcome.Failed -> throw NetworkException(outcome.message, statusCode = outcome.status)
-            is AimogeActionOutcome.Unconfirmed -> throw com.valoser.futacha.shared.network.ActionResultUnknownException(outcome.message)
-            AimogeActionOutcome.NeedsApproval -> throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
-            AimogeActionOutcome.NeedsConsent -> throw NetworkException(AIMOGE_CONSENT_DECLINED_MESSAGE)
-        }
-    }
+
 
     /** Nothing is read or sent for a write while あいもげ is off or before the app is approved. */
     private suspend fun ensureWritable() {
-        if (!com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled) throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_SITES_OFF_MESSAGE)
+        if (!com.valoser.futacha.shared.site.AimogeAvailability.sitesEnabled) throw actionRefused(com.valoser.futacha.shared.network.aimoge.AIMOGE_SITES_OFF_MESSAGE)
         val auth = AimogeAuthRegistry.auth
         when (auth?.writeIdentity()) {
             is com.valoser.futacha.shared.network.aimoge.AimogeStored.Held -> Unit
             com.valoser.futacha.shared.network.aimoge.AimogeStored.NotRead ->
-                throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_UNREADABLE_MESSAGE)
+                throw actionRefused(com.valoser.futacha.shared.network.aimoge.AIMOGE_UNREADABLE_MESSAGE)
             com.valoser.futacha.shared.network.aimoge.AimogeStored.None, null -> {
                 AimogePrompts.ask(AimogePromptRequest.Approval)
-                throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
+                throw actionRefused(AIMOGE_APPROVAL_NEEDED_MESSAGE)
             }
         }
     }
 
     private suspend fun postUuidOrThrow(board: String, threadId: String, postId: String): String {
         ensureWritable()
-        return postUuidOf(board, threadId, postId) ?: throw NetworkException(AIMOGE_POST_NOT_FOUND_MESSAGE)
+        return postUuidOf(board, threadId, postId) ?: throw actionRefused(AIMOGE_POST_NOT_FOUND_MESSAGE)
     }
 
     private suspend fun knownPostIds(threadId: String): Set<String> =
@@ -717,14 +686,14 @@ class AimogeBoardRepository private constructor(
 
     override suspend fun voteSaidane(board: String, threadId: String, postId: String) {
         val uuid = postUuidOrThrow(board, threadId, postId)
-        action { writer.react(slugOf(board), uuid, AimogeReaction.SOUDANE) }
+        aimogeAction { writer.react(slugOf(board), uuid, AimogeReaction.SOUDANE) }
     }
 
     /** The del button: del (like Futaba) or the site's report of this post, chosen at the tap. */
     override suspend fun requestDeletion(board: String, threadId: String, postId: String, reasonCode: String) {
         val uuid = postUuidOrThrow(board, threadId, postId)
-        when (val choice = AimogePrompts.askDelOrReport() ?: throw NetworkException(AIMOGE_DEL_CANCELLED_MESSAGE)) {
-            AimogeDelChoice.Del -> action { writer.react(slugOf(board), uuid, AimogeReaction.DEL) }
+        when (val choice = AimogePrompts.askDelOrReport() ?: throw actionRefused(AIMOGE_DEL_CANCELLED_MESSAGE)) {
+            AimogeDelChoice.Del -> aimogeAction { writer.react(slugOf(board), uuid, AimogeReaction.DEL) }
             is AimogeDelChoice.Report -> report(board, threadId, postId, postId, choice.reason, choice.detail)
         }
     }
@@ -733,20 +702,26 @@ class AimogeBoardRepository private constructor(
     @com.valoser.futacha.shared.util.OutcomeOfARequest
     override suspend fun deleteByUser(board: String, threadId: String, postId: String, password: String, imageOnly: Boolean) {
         ensureWritable()
-        if (imageOnly) throw NetworkException(AIMOGE_IMAGE_ONLY_DELETE_MESSAGE)
+        if (imageOnly) throw actionRefused(AIMOGE_IMAGE_ONLY_DELETE_MESSAGE)
         val uuid = postUuidOrThrow(board, threadId, postId)
-        val isOp = mutex.withLock { threads[uuidOf(threadId)]?.posts?.firstOrNull()?.id } == uuid
-        if (isOp) {
+        val held = mutex.withLock { threads[uuidOf(threadId)] }
+        if (held?.posts?.firstOrNull()?.id == uuid) {
+            val goesOn = held.thread.threadRelay?.goesOn == true
             // あいもげ can close a thread (no more posts, kept to read): offered where Futaba deletes the thread.
             val choice = AimogePrompts.askChoice(
                 AimogeChoiceRequest(
                     "aimoge-op-delete", "スレの1レス目",
-                    "自分のスレなら「スレを閉じる」で、読めるまま書き込みだけを止められます。",
-                    listOf("スレを閉じる", "1レス目を削除する"), confirmLabel = "実行"
+                    "自分のスレなら「スレを閉じる」で、読めるまま書き込みだけを止められます。" +
+                        if (goesOn) "「$AIMOGE_STOP_RELAY_LABEL」は、このスレが終わっても次のスレを立てないようにします。" else "",
+                    listOfNotNull("スレを閉じる", "1レス目を削除する", AIMOGE_STOP_RELAY_LABEL.takeIf { goesOn }), confirmLabel = "実行"
                 )
-            ) ?: throw NetworkException(AIMOGE_DEL_CANCELLED_MESSAGE)
+            ) ?: throw actionRefused(AIMOGE_DEL_CANCELLED_MESSAGE)
             if (choice == 0) {
                 closeOwnThread(board, threadId)
+                return
+            }
+            if (choice == 2) {
+                stopOwnRelay(board, threadId)
                 return
             }
         }
@@ -754,10 +729,10 @@ class AimogeBoardRepository private constructor(
         val key = when (val stored = AimogeAuthRegistry.auth?.deleteKey()) {
             is com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.Held -> stored.key
             com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.NotRead ->
-                throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_DELETE_KEY_NOT_READ_MESSAGE)
+                throw actionRefused(com.valoser.futacha.shared.network.aimoge.AIMOGE_DELETE_KEY_NOT_READ_MESSAGE)
             com.valoser.futacha.shared.network.aimoge.AimogeStoredDeleteKey.None, null -> password.takeIf { it.isNotEmpty() }
         }
-        action { writer.deleteOwn(slugOf(board), uuid, key) }
+        aimogeAction { writer.deleteOwn(slugOf(board), uuid, key) }
     }
 
     // Overridden explicitly so the default bodies are never relied on.
@@ -770,7 +745,7 @@ class AimogeBoardRepository private constructor(
     }
 
     /**
-     * Name, mail (except 「sage」), subject and the screen's delete key are not sent: あいもげ has no such fields and
+     * Name, mail (except the site's own words, [aimogeActOf]), subject and the screen's delete key are not sent: あいもげ has no such fields and
      * uses its own key. Returns the new post's number (read back once), or null.
      */
     override suspend fun replyToThread(
@@ -784,7 +759,7 @@ class AimogeBoardRepository private constructor(
         val taken = takenExtraPictures(input)
         val extras = attachmentsOf(taken)
         val request = AimogeReplyRequest(
-            boardSlug = slug, threadId = uuid, body = comment, sage = email.trim().equals("sage", ignoreCase = true),
+            boardSlug = slug, threadId = uuid, body = comment, act = aimogeActOf(email, AIMOGE_REPLY_ACTS),
             attachment = input, extraAttachments = extras, knownPostIds = knownPostIds(uuid)
         )
         checkPolicy(board, comment, input, thread = false, threadId = uuid)
@@ -814,7 +789,8 @@ class AimogeBoardRepository private constructor(
         val extras = attachmentsOf(taken)
         extras.forEach { checkPolicy(board, comment, it, thread = true, threadId = null) }
         val duration = askDuration(board)
-        val request = AimogeThreadRequest(boardSlug = slug, body = comment, attachment = input, extraAttachments = extras, duration = duration, r18 = r18)
+        val request = AimogeThreadRequest(boardSlug = slug, body = comment, attachment = input, extraAttachments = extras, duration = duration, r18 = r18,
+            act = aimogeActOf(email, AIMOGE_THREAD_ACTS))
         val threadId = write { confirmed -> writer.createThread(request, confirmed) }.threadId
         if (extras.isNotEmpty()) AimogePendingExtras.clearIfStill(taken)
         mutex.withLock { lastThreadAt[slug] = nowMillis() }
@@ -908,7 +884,7 @@ class AimogeBoardRepository private constructor(
         val seqs = mutex.withLock { threads[uuid] }?.posts?.associate { it.number().toString() to it.seq }.orEmpty()
         val from = seqs[fromNumber] ?: throw NetworkException(AIMOGE_POST_NOT_FOUND_MESSAGE)
         val to = seqs[toNumber] ?: throw NetworkException(AIMOGE_POST_NOT_FOUND_MESSAGE)
-        action { writer.report(slugOf(board), uuid, minOf(from, to), maxOf(from, to), reason, detail) }
+        aimogeAction { writer.report(slugOf(board), uuid, minOf(from, to), maxOf(from, to), reason, detail) }
     }
 
     /** Closes the person's own thread with the stored あいもげ key. */
@@ -916,9 +892,18 @@ class AimogeBoardRepository private constructor(
         ensureWritable()
         val confirmed = AimogePrompts.ask(AimogePromptRequest.Confirm(AIMOGE_CLOSE_CONFIRM_MESSAGE))
         if (!confirmed) throw NetworkException(AIMOGE_DEL_CANCELLED_MESSAGE)
-        action { writer.closeThread(slugOf(board), uuidOf(threadId)) }
+        aimogeAction { writer.closeThread(slugOf(board), uuidOf(threadId)) }
         AimogeNotices.show(AIMOGE_CLOSED_MESSAGE)
         // A re-read that fails leaves the copy as it was: the thread was closed and is answered so.
+        val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { readFull(slugOf(board), uuidOf(threadId)) }
+    }
+
+    /** No thread is made after the person's own one any more; asked first, as it cannot be turned on again. */
+    private suspend fun stopOwnRelay(board: String, threadId: String) {
+        if (!AimogePrompts.ask(AimogePromptRequest.Confirm(AIMOGE_STOP_RELAY_CONFIRM_MESSAGE))) throw actionRefused(AIMOGE_DEL_CANCELLED_MESSAGE)
+        aimogeAction { writer.stopRelay(slugOf(board), uuidOf(threadId)) }
+        AimogeNotices.show(AIMOGE_RELAY_STOPPED_MESSAGE)
+        // A re-read that fails leaves the copy as it was: the relay was stopped and is answered so.
         val _ = com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation { readFull(slugOf(board), uuidOf(threadId)) }
     }
 
@@ -991,4 +976,62 @@ internal fun aimogeSortOf(mode: CatalogMode): String = when (mode) {
     CatalogMode.Many, CatalogMode.Few -> "replies"
     CatalogMode.Momentum -> "momentum"
     CatalogMode.So -> "soudane"
+}
+
+/** An action (そうだね, del, a deletion) あいもげ or the app refused: [message] is the reason every screen tells. */
+private fun actionRefused(message: String, status: Int? = null) =
+    com.valoser.futacha.shared.network.ActionRefusedException(message, reason = message, statusCode = status)
+
+/**
+ * Makes [call] and asks what it needs at the tap: the consent to send the key, the approval, a confirmation. Shared by a
+ * thread's writes and the event calendar's 「興味あり」.
+ */
+private suspend fun <T> withPrompts(
+    needsConsent: (T) -> Boolean,
+    needsApproval: (T) -> Boolean,
+    confirmMessage: (T) -> String?,
+    call: suspend (confirmed: Boolean) -> T
+): T {
+    var confirmed = false
+    repeat(3) {
+        val outcome = call(confirmed)
+        when {
+            needsConsent(outcome) -> {
+                if (!AimogePrompts.ask(AimogePromptRequest.DeleteKeyConsent)) throw NetworkException(AIMOGE_CONSENT_DECLINED_MESSAGE)
+                val auth = AimogeAuthRegistry.auth ?: throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
+                if (!auth.ensureDeleteKey() || !auth.setDeleteKeyConsent(true)) {
+                    throw NetworkException(com.valoser.futacha.shared.network.aimoge.AIMOGE_SAVE_FAILED_MESSAGE)
+                }
+            }
+            needsApproval(outcome) -> {
+                AimogePrompts.ask(AimogePromptRequest.Approval)
+                throw NetworkException(AIMOGE_APPROVAL_NEEDED_MESSAGE)
+            }
+            !confirmed && confirmMessage(outcome) != null -> {
+                val message = confirmMessage(outcome).orEmpty()
+                if (!AimogePrompts.ask(AimogePromptRequest.Confirm(message))) throw NetworkException(message)
+                confirmed = true
+            }
+            else -> return outcome
+        }
+    }
+    throw NetworkException(AIMOGE_CONSENT_DECLINED_MESSAGE)
+}
+
+/** One action with its questions; anything but done is thrown with the reason to tell. */
+internal suspend fun aimogeAction(call: suspend () -> AimogeActionOutcome): AimogeActionOutcome {
+    val outcome = withPrompts(
+        needsConsent = { it == AimogeActionOutcome.NeedsConsent },
+        needsApproval = { it == AimogeActionOutcome.NeedsApproval },
+        confirmMessage = { null },
+        call = { call() }
+    )
+    return when (outcome) {
+        is AimogeActionOutcome.Done -> outcome
+        is AimogeActionOutcome.Refused -> throw actionRefused(outcome.message)
+        is AimogeActionOutcome.Failed -> throw actionRefused(outcome.message, outcome.status)
+        is AimogeActionOutcome.Unconfirmed -> throw com.valoser.futacha.shared.network.ActionResultUnknownException(outcome.message)
+        AimogeActionOutcome.NeedsApproval -> throw actionRefused(AIMOGE_APPROVAL_NEEDED_MESSAGE)
+        AimogeActionOutcome.NeedsConsent -> throw actionRefused(AIMOGE_CONSENT_DECLINED_MESSAGE)
+    }
 }

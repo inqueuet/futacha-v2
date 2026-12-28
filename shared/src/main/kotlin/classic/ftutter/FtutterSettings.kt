@@ -108,6 +108,8 @@ internal object FtutterKeys {
     val TAB_DISMISS_DIRECTION = k("drawerTabDismissDirection")
     val DRAWER_BUTTON_TOP_LEFT = k("drawerButtonOnTopLeft")
     val DRAWER_CONTENT = k("drawerContent")
+    /** ドロワーの幅 (this app's own, not futter's): the part of the screen's width it takes, in percent. */
+    val DRAWER_WIDTH = k("drawerWidthPercent")
     val SHOW_TAB = k("showTab")
     val IS_TREE = k("isTree")
     val IS_PRIVACY = k("isPrivacyMode")

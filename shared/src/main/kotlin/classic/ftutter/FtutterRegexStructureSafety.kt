@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.classic.ftutter
 
+import com.valoser.futacha.shared.text.eachMatch
+
 /**
  * Reject a repeated variable-length unit before timed probing reaches an uninterruptible engine.
  * This is a structural guard, not a proof that arbitrary regex syntax runs in linear time; the
@@ -264,7 +266,7 @@ internal data class AtomicCharacterDomain(val source: String, val flags: String)
                 if (source[start] in '\uD800'..'\uDBFF' && source.getOrNull(at)?.let { it in '\uDC00'..'\uDFFF' } == true) at++
                 add(source.substring(start, at))
             }
-            val escapes = atomicEscapeCandidates.findAll(source).take(256).map { match ->
+            val escapes = atomicEscapeCandidates.eachMatch(source).take(256).map { match ->
                 match to match.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.toIntOrNull(16)
             }.toList()
             escapes.forEachIndexed { index, (match, value) ->

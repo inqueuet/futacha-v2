@@ -163,7 +163,9 @@ internal suspend fun initializeDefaultBoardRepositoryCookies(
             }
 
             val hasCookies = hasDefaultBoardRepositoryCookies(cookieRepository, board)
-            val setupCompleted = hasCookies || (cookieRepository == null && fetchedSetup)
+            // A setup that was asked for and failed is not done because older cookies are there: the layout stayed unset
+            // (a catalog cut at about 300 threads) for as long as the app ran.
+            val setupCompleted = (hasCookies || cookieRepository == null) && (fetchedSetup || (hasCookies && !setupRequired))
             if (setupCompleted) {
                 boardInitMutex.withLock { cookieSetupFailures.remove(board) }
                 markDefaultBoardRepositoryBoardInitialized(
@@ -235,10 +237,10 @@ internal suspend fun <T> runDefaultBoardRepositoryWithInitializedCookies(
     block: suspend () -> T
 ): T {
     ensureCookiesInitialized(board, true)
-    val exec: suspend () -> T = { block() }
-    // Not `?.commitOnSuccess { } ?: exec()`: a block whose result is null would make the elvis run it a second time
-    // (a reply that parses to null sent the request twice; audit 2026-12-08 S18-01).
-    return if (cookieRepository != null) cookieRepository.commitOnSuccess { exec() } else exec()
+    // As a post: the cookies the site hands out with a refusal are the ones the next try needs. Dropped, every try was
+    // refused for the same reason. Not `?.commitEvenOnFailure { } ?: block()`: a block whose result is null would run a
+    // second time.
+    return if (cookieRepository != null) cookieRepository.commitEvenOnFailure { block() } else block()
 }
 
 internal suspend fun <T> runDefaultBoardRepositoryPostingWithInitializedCookies(

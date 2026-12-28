@@ -118,7 +118,7 @@ class ActionRecordTest {
             RecordingCompatSql(inner) { statement -> synchronized(sql) { sql += render(statement) } }
         }
         val delegate = createRemoteBoardRepository(HttpBoardApi(requests.http), CookieRepository(requests.cookieStorage, com.valoser.futacha.shared.repository.NoWebViewCookies))
-        val repository = FutachaSharedBoardRepository(delegate, store, requests.http)
+        val repository = FutachaSharedBoardRepository(delegate, store, requests.http, entryRefreshOffered = true)
         val loader = ScreenFixtures.imageLoader()
         compose.setContent { com.valoser.futacha.shared.ui.WithTestLastingWork {
             CompositionLocalProvider(LocalFutachaImageLoader provides loader, LocalFutachaCatalogImageLoader provides loader) {

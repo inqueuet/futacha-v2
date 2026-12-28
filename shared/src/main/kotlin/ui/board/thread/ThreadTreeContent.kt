@@ -326,6 +326,7 @@ internal fun ThreadTreeContent(
                             post = post.copy(referencedCount = referencedByMap[post.id].orEmpty().size),
                             isOp = post.id == page.posts.firstOrNull()?.id,
                             isSelfPost = isSelfPost,
+                            quotesSelfPost = threadPostQuotesSelf(post, selfPostIdentifiers),
                             deletionSummary = deletionSummary.takeIf { post.id == originalPostId },
                             posterIdLabel = posterIdLabels[post.id],
                             posterIdValue = normalizedPosterId,

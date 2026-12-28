@@ -14,17 +14,22 @@ import com.valoser.futacha.shared.network.HttpConditionalValidators
 import kotlinx.coroutines.Job
 
 /**
- * Sends each call to [futaba] or [aimoge] by the board or thread address ([boardSiteOf]; while あいもげ is off every
- * call goes to [futaba], byte for byte as before). Every method is passed explicitly, so a new default method of
+ * Sends each call to [futaba], [aimoge] or [futaboard] by the board or thread address ([boardSiteOf]; while あいもげ is off
+ * its addresses go to [futaba], byte for byte as before). Every method is passed explicitly, so a new default method of
  * [BoardRepository] is never silently taken from one side only.
  */
 class RoutingBoardRepository(
     private val futaba: BoardRepository,
-    private val aimoge: BoardRepository
+    private val aimoge: BoardRepository,
+    private val futaboard: BoardRepository
 ) : BoardRepository {
-    private fun of(url: String): BoardRepository = if (boardSiteOf(url) == BoardSite.AIMOGE) aimoge else futaba
+    private fun of(url: String): BoardRepository = when (boardSiteOf(url)) {
+        BoardSite.AIMOGE -> aimoge
+        BoardSite.FUTABOARD -> futaboard
+        BoardSite.FUTABA -> futaba
+    }
 
-    /** The Futaba layout: あいもげ has no cxyl. */
+    /** The Futaba layout: あいもげ and ふたボード have no cxyl. */
     override suspend fun getCatalogFetchSettings(): CatalogFetchSettings = futaba.getCatalogFetchSettings()
 
     override suspend fun getPostingCapabilities(board: String, threadId: String?): BoardPostingCapabilities =
@@ -109,12 +114,16 @@ class RoutingBoardRepository(
         try {
             futaba.close()
         } finally {
-            aimoge.close()
+            try {
+                aimoge.close()
+            } finally {
+                futaboard.close()
+            }
         }
     }
 
     override fun closeAsync(): Job {
-        val jobs = listOf(futaba.closeAsync(), aimoge.closeAsync())
+        val jobs = listOf(futaba.closeAsync(), aimoge.closeAsync(), futaboard.closeAsync())
         return com.valoser.futacha.shared.util.allEnded(jobs)
     }
 
@@ -122,6 +131,7 @@ class RoutingBoardRepository(
         if (board == null) {
             futaba.clearOpImageCache(null, threadId)
             aimoge.clearOpImageCache(null, threadId)
+            futaboard.clearOpImageCache(null, threadId)
         } else {
             of(board).clearOpImageCache(board, threadId)
         }

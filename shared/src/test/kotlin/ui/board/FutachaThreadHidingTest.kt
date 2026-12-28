@@ -48,7 +48,7 @@ class FutachaThreadHidingTest {
         val spoken = mutableListOf<String>()
         val dependencies = ThreadScreenReadAloudDependencies(currentSegments = { segments }, mayBeRead = hiding::mayBeRead)
         val _ = dependencies.runSession(0, segments, { true }, { false },
-            ThreadReadAloudRunnerCallbacks(speakSegment = { spoken += it.body }, hintNextSegment = { it?.let { next -> spoken += "next ${next.body}" } }))
+            ThreadReadAloudRunnerCallbacks(speakSegment = { spoken += it.body }, hintNextSegments = { told -> told.forEach { next -> spoken += "next ${next.body}" } }))
         assertEquals(listOf("本文1"), spoken)
     }
 }

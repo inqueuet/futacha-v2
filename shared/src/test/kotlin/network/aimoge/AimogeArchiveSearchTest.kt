@@ -147,7 +147,13 @@ class AimogeArchiveSearchTest {
         assertEquals(listOf("01a1e1d7-acb0-7722-9d00-527ff04b318f", "01a1e000-0000-7000-8000-000000000002"), rows.map { it.threadId })
         assertEquals("ふたちゃスレ", rows[0].title)
         assertEquals("https://storage.nijiurachan.net/aimg/t.webp", rows[0].thumbUrl)
-        assertEquals("No.4：別スレのふたちゃ", rows[1].title)
+        // Found by a reply: the row shows it, and nothing of it is the thread's title or picture.
+        assertNull(rows[1].title)
+        assertEquals("No.4：別スレのふたちゃ", rows[1].shownLine)
+        val opened = com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem(rows[1].copy(thumbUrl = "https://x/reply.webp"))
+        assertNull(opened.title)
+        assertNull(opened.thumbnailUrl)
+        assertEquals(rows[0].thumbUrl, com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem(rows[0]).thumbnailUrl)
         assertEquals("live", rows[1].status)
     }
 

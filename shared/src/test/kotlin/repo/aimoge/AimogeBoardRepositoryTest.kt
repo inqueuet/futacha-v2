@@ -8,6 +8,8 @@ import com.valoser.futacha.shared.network.aimoge.AIMOGE_UPDATE_REQUIRED_MESSAGE
 import com.valoser.futacha.shared.network.aimoge.aimogeApiException
 import com.valoser.futacha.shared.network.aimoge.aimogeBodyText
 import com.valoser.futacha.shared.network.aimoge.aimogeErrorText
+import com.valoser.futacha.shared.network.aimoge.aimogeMessageHtml
+import com.valoser.futacha.shared.network.aimoge.aimogeTextLeavingTheScreen
 import com.valoser.futacha.shared.network.aimoge.aimogeThreadTitle
 import com.valoser.futacha.shared.network.http.testing.FakeHttp
 import com.valoser.futacha.shared.network.http.testing.FakeRequest
@@ -87,7 +89,8 @@ class AimogeBoardRepositoryTest {
         val op = page.posts.first()
         assertEquals("100493594", op.id)
         assertEquals("01a1ab6e-57e8-755a-8c24-61da88f0bd4d", op.siteUuid)
-        assertEquals("museスレ<br>もちもち", op.messageHtml)
+        assertEquals("museスレ<br>もちもち", com.valoser.futacha.shared.util.bodyWithoutAddedLines(op.messageHtml))
+        assertTrue("futacha-page/ai/ai2/" in op.messageHtml, "the fixture has a summary")
         assertEquals("そうだねx12", op.saidaneLabel)
         assertTrue(op.timestamp.startsWith("26/11/05(木)20:18:17"), op.timestamp)
         assertEquals(page.posts.map { it.order }, page.posts.indices.toList())
@@ -149,6 +152,16 @@ class AimogeBoardRepositoryTest {
         assertEquals("混雑中", aimogeErrorText(null, 503, "混雑中"))
     }
 
+    /** The form the site told on 2026-11-25; its mark in the middle made the whole body lose its decorations. */
+    @Test
+    fun aQuizzesScoreIsALineOfItsOwn() {
+        val score = "\uE000\uE103 Score : 1/2　\uE200 ⭕️✖️ \uE001\uE103"
+        assertEquals("こたえ<br>クイズの成績：1/2　⭕️✖️", aimogeMessageHtml("こたえ\n$score"))
+        assertEquals("こたえ<br>クイズの成績：1/2　⭕️✖️", aimogeMessageHtml("こたえ$score"))
+        assertEquals("クイズの成績：1/2　⭕️✖️", aimogeBodyText(score).shown)
+        assertTrue("aimoge-spoiler" in aimogeMessageHtml("\uE000\uE101伏せ\uE001\uE101$score"))
+    }
+
     @Test
     fun privateUseMarkupIsTakenApart() {
         val dice = "a1d6=4b"
@@ -159,6 +172,12 @@ class AimogeBoardRepositoryTest {
         assertEquals("見える字", text.spoken)
         val broken = "壊れ"
         assertEquals("壊れ", aimogeBodyText(broken).shown)
+        // A mark this version does not know goes alone: the hidden text beside it stays hidden (it was shown before).
+        for (unknown in listOf("\uE300", "\uE000\uE1FF印\uE001\uE1FF")) {
+            val html = aimogeMessageHtml("$hidden$unknown")
+            assertTrue("aimoge-spoiler" in html && html.none { it in '\uE000'..'\uF8FF' }, html)
+            assertTrue("伏せ" !in aimogeTextLeavingTheScreen("$hidden$unknown"))
+        }
         assertEquals("最初の行", aimogeThreadTitle("\n 最初の行 \n次"))
     }
 

@@ -17,6 +17,7 @@ class FailureOnlyLoggedArchitectureTest {
             "AndroidVideoPlaybackCache.kt" to 1,
             // The delete key kept last could not be read as the form opens: the one shown is taken, nobody pressed for it.
             "CatalogScreen.kt" to 1,
+            "FileManagerPicker.kt" to 1, // one label of an app: another of its candidates is read next
             "FtutterApp.kt" to 3,
             "FtutterAppActions.kt" to 2, // the refresh of all tabs answers false: it tells how many were not saved
             "FtutterAppPanes.kt" to 1,
@@ -52,6 +53,8 @@ class FailureOnlyLoggedArchitectureTest {
             "ImagePicker.kt" to 1,
             "ImagePickerButton.kt" to 3,
             "KeptAttachment.kt" to 3,
+            "LeftThreads.kt" to 1, // the catalog is shown all the same; its next read compares again
+            "OldPictureRules.kt" to 1, // the rule works as it did, and is tried again at the next start
             "PhotoSaveDestination.kt" to 1,
             "PlainTextClipboard.kt" to 1,
             "ThreadFeedbackEffects.kt" to 2,
@@ -68,6 +71,8 @@ class FailureOnlyLoggedArchitectureTest {
             "ToshiakiPostActions.kt" to 3,
             "ToshiakiPostScreen.kt" to 2,
             "ToshiakiPreferenceKeys.kt" to 2,
+            // The picture file of a writing the person dropped: the reply screen is open, and the file is found as a leftover later.
+            "ToshiakiQuickReply.kt" to 1,
             "ToshiakiSettingsScreen.kt" to 1,
             "ToshiakiStoreWork.kt" to 2,
             "ToshiakiThreadActions.kt" to 1,
@@ -79,7 +84,7 @@ class FailureOnlyLoggedArchitectureTest {
             "ToshiakiViewerScreen.kt" to 1,
             "VideoEditActions.kt" to 4,
         )
-        val HANDLER = Regex("""(?:\.onFailure|catch\s*\([^)]*(?:Exception|Throwable)\)|if\s*\(!\w+\))\s*\{""")
+        val HANDLER = Regex("""(?:\.onFailure|catch\s*\(\s*(?:@\w+(?:\([^)]*\))?\s*)*[^)]*(?:Exception|Throwable)\)|if\s*\(!\w+\))\s*\{""")
         val LOG = Regex("""(?:com\.valoser\.futacha\.shared\.util\.)?Logger\.\w+\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)""")
         val NOTHING = Regex("""\b(false|null|Unit|emptyList\(\)|emptyMap\(\)|return(@\w+)?)\b""")
         val BARE = Regex("""if \(!\w+\)\s*(?:com\.valoser\.futacha\.shared\.util\.)?Logger""")
@@ -144,6 +149,7 @@ class FailureOnlyLoggedArchitectureTest {
         assertEquals(0, loggedAnswersNothing("read().getOrElse { Logger.e(TAG, \"x\", it); unread = true; null }"))
         assertEquals(1, loggedOnly("work().onFailure { Logger.e(TAG, \"x (y)\", it) }"))
         assertEquals(1, loggedOnly("try { a() } catch (error: Throwable) { Logger.e(TAG, \"x\", error)\n false }"))
+        assertEquals(1, loggedOnly("try { a() } catch (@Suppress(\"TooGenericExceptionCaught\") error: Throwable) { Logger.e(TAG, \"x\", error)\n false }"))
         assertEquals(1, loggedOnly("if (!saved) Logger.e(TAG, \"x\")"))
         assertEquals(1, loggedOnly("if (!saved) { Logger.e(TAG, \"x\") }"))
         assertEquals(0, loggedOnly("work().onFailure { Logger.e(TAG, \"x\", it); notify(WORDS) }"))

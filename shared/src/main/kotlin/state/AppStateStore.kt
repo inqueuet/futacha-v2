@@ -894,6 +894,21 @@ class AppStateStore internal constructor(
         }
     }
 
+    /**
+     * Adds [word] where a watch word of the board [keys] names counts: the common list, and the board's own list when it
+     * keeps one (that board does not read the common one). A word already there stays as it is. Answers the first write
+     * that did not go through.
+     */
+    suspend fun addWatchWord(word: String, keys: BoardSettingKeys?): WordListEdit = finishOnceAsked {
+        val trimmed = word.trim()
+        val added: (List<String>) -> List<String> = { words ->
+            if (trimmed.isEmpty() || words.any { it.equals(trimmed, ignoreCase = true) }) words else words + trimmed
+        }
+        val common = updateWatchWords(added)
+        val own = if (keys == null) WordListEdit.SAVED else updateOwnBoardWatchWords(keys, added)
+        if (common != WordListEdit.SAVED) common else own
+    }
+
     /** [updateBoardWatchWords] for [keys]' board: read under either key, written under the shared one (D-B1). */
     suspend fun updateBoardWatchWords(keys: BoardSettingKeys, edit: (List<String>) -> List<String>): WordListEdit = finishOnceAsked {
         wordListEditMutex.withLockOnIo {

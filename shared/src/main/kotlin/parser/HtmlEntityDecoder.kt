@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.text.replaceEach
+
 internal object HtmlEntityDecoder {
     private val namedEntityMap = mapOf(
         // 基本的なHTML
@@ -271,7 +273,7 @@ internal object HtmlEntityDecoder {
 
     fun decode(value: String): String {
         if ('&' !in value) return value
-        return entityRegex.replace(value) { match ->
+        return entityRegex.replaceEach(value) { match ->
             val hexDigits = match.groupValues[1]
             val decimalDigits = match.groupValues[2]
             val entityName = match.groupValues[3]

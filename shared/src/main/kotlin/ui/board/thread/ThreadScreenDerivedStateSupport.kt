@@ -25,9 +25,9 @@ internal fun buildThreadScreenDerivedUiState(
     val currentPage = successState?.page
     val currentPosts = currentPage?.posts.orEmpty()
     val resolvedReplyCount = successState?.page?.posts?.size ?: initialReplyCount
-    val resolvedThreadTitle = successState?.page?.posts?.firstOrNull()?.subject
-        ?.let { threadTitle ?: it }
-        ?: threadTitle
+    // A thread opened without a title (a link, a reply found by a search) is named by its first post, as its history row is.
+    val resolvedThreadTitle = threadTitle?.takeIf(String::isNotBlank)
+        ?: successState?.page?.posts?.firstOrNull()?.let { com.valoser.futacha.shared.parser.resolveThreadTitle(it) }
         ?: "スレッド"
     val fallenLabel = buildThreadFallenStatusLabel(currentState, isOfflineCopy)
     // A fallen thread has no "〜頃消えます" any more: the stale expiry is replaced by 落ち (may 1449174385).

@@ -59,7 +59,7 @@ class CompatDeletedPostPresentationTest {
         )
 
         assertEquals(listOf("1", "2", "3"), presented.map(ClassicPostSnapshot::postNo))
-        assertEquals(TOSHIAKI_ISOLATED_POST_NOTICE, presented[1].messageHtml)
+        assertEquals(com.valoser.futacha.shared.model.PostDeletionKind.ISOLATED.notice, presented[1].messageHtml)
         assertEquals("削除されました", presented[2].messageHtml)
         assertNull(presented[1].imageUrl)
         assertNull(presented[2].thumbnailUrl)
@@ -138,7 +138,7 @@ class CompatDeletedPostPresentationTest {
 
     @Test
     fun visibleDeletedPostKeepsOriginalBodyColourAndLimitsRedToTheNotice() {
-        val notice = TOSHIAKI_ADMIN_DELETED_POST_NOTICE
+        val notice = com.valoser.futacha.shared.model.PostDeletionKind.THREAD_OWNER.notice
         val originalBody = "元の本文"
         val visibleDeleted = post("3", isDeleted = true).copy(
             messageHtml = "$notice\n$originalBody"

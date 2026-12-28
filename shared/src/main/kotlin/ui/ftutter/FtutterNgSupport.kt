@@ -2,17 +2,22 @@ package com.valoser.futacha.shared.ui.ftutter
 
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
-import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.CatalogItem
 import com.valoser.futacha.shared.model.Post
 import com.valoser.futacha.shared.model.normalizeCatalogSearchText
 import com.valoser.futacha.shared.ui.board.thread.canonicalThreadSearchText
 import com.valoser.futacha.shared.parser.messageHtmlToPlainText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
@@ -22,6 +27,11 @@ import com.valoser.futacha.shared.classic.ftutter.FTUTTER_NG_REGEX_MATCH_LIMIT
 import com.valoser.futacha.shared.classic.ftutter.FtutterDeadlineCharSequence
 import com.valoser.futacha.shared.classic.ftutter.ftutterIsSlowNgPattern
 import com.valoser.futacha.shared.classic.ftutter.ftutterMarkSlowNgPattern
+import com.valoser.futacha.shared.classic.ftutter.ftutterNgBudgetRanOut
+import com.valoser.futacha.shared.classic.ftutter.ngSearchRegexOrNull
+import com.valoser.futacha.shared.classic.CLASSIC_NG_REGEX_SLOW_PROBLEM
+import com.valoser.futacha.shared.classic.CLASSIC_NG_REGEX_UNREADABLE_PROBLEM
+import com.valoser.futacha.shared.util.ThreadWorkTime
 import com.valoser.futacha.shared.classic.ftutter.ftutterRegexIsSafe
 import com.valoser.futacha.shared.classic.ftutter.NgRegexVerdict
 import com.valoser.futacha.shared.classic.ftutter.takes
@@ -86,7 +96,7 @@ internal fun readFtutterNgList(raw: String?): com.valoser.futacha.shared.classic
 internal fun encodeFtutterNgList(rules: List<FtutterNgRule>): String = ngJson.encodeToString(ngListSerializer, rules)
 
 /** 正規表現が作れるか。原作は検証せず、不正な`[`で本文やカタログが出なくなった。ここでは保存の前に断る。 */
-internal fun ftutterRegexOrNull(pattern: String): Regex? = runCatching { Regex(pattern) }.getOrNull()
+internal fun ftutterRegexOrNull(pattern: String): Regex? = ngSearchRegexOrNull(pattern)
 
 internal const val FTUTTER_NG_REGEX_INVALID = "正規表現が正しくありません"
 
@@ -124,9 +134,15 @@ internal val FTUTTER_NG_REGEX_RULE_BUDGET: Duration = 2.seconds
 /** NGの一覧に出す、そのルールが使われない理由（正規表現が作れない・照合に時間がかかる）。使われるなら null。 */
 internal fun ftutterNgRuleProblem(rule: FtutterNgRule): String? = when {
     !rule.isReg || rule.type == FtutterNgType.ID.stored -> null
-    ftutterRegexOrNull(rule.text) == null -> "正規表現が正しくないため使っていません"
-    ftutterIsSlowNgPattern(rule.text) -> "照合に時間がかかるため使っていません"
-    else -> null
+    else -> {
+        // Tried here: a rule no post was compared with yet looked fine in the list.
+        val regex = ftutterRegexOrNull(rule.text)
+        when {
+            regex == null -> CLASSIC_NG_REGEX_UNREADABLE_PROBLEM
+            !ftutterRegexIsSafe(rule.text, regex) || ftutterIsSlowNgPattern(rule.text) -> CLASSIC_NG_REGEX_SLOW_PROBLEM
+            else -> null
+        }
+    }
 }
 
 /** 板の範囲を比べる鍵（http・https、`futaba.php`、大文字小文字の違いをそろえる）。 */
@@ -142,8 +158,9 @@ internal fun ftutterNgBoardKey(url: String): String {
  * 文字列の照合は全角半角・かなの種類・大文字小文字を同一視する（ふたったー風の検索と同じ。原作は区別する）。
  * 正規表現とID/IPは正規化しない。
  *
- * 正規表現の照合には時間の制限がある（1回 [matchLimit]、1つのルールの合計 [ruleBudget]）。過ぎたルールは当たらなかった
- * ものとし、以後は使わない（[slowRules]、[ftutterIsSlowNgPattern]）。照合は重くなり得るので、画面はメインスレッドの外で
+ * 正規表現の照合には時間の制限がある（1回 [matchLimit]、1つのルールの合計 [ruleBudget]。待たされた時間は数えない）。1回の制限を
+ * 過ぎたルールは、以後は使わない（[ftutterIsSlowNgPattern]）。合計を使い切ったルールは、そのまとまりの残りだけ判定できない
+ * ものとし、何度も続いた時に使わなくする（[ftutterNgBudgetRanOut]）。どちらも[slowRules]に入る。照合は重くなり得るので、画面はメインスレッドの外で
  * 呼ぶ。[ensureActive]は照合の途中でも取り消しを見るためのもの。
  */
 @OptIn(ExperimentalAtomicApi::class)
@@ -152,11 +169,14 @@ internal class FtutterNgMatcher(
     boardUrl: String?,
     private val matchLimit: Duration = FTUTTER_NG_REGEX_MATCH_LIMIT,
     private val ruleBudget: Duration = FTUTTER_NG_REGEX_RULE_BUDGET,
-    private val timeSource: TimeSource = TimeSource.Monotonic
+    private val timeSource: TimeSource = ThreadWorkTime
 ) {
     private class Compiled(val rule: FtutterNgRule, val regex: Regex?, val normalized: String) {
         /** この照合器でこのルールの照合に使った時間（ナノ秒）。 */
         val spentNanos = AtomicLong(0L)
+
+        /** 今のまとまりで、時間の合計を使い切った。 */
+        val ranOut = AtomicBoolean(false)
     }
 
     private val compiled: List<Compiled> = run {
@@ -188,7 +208,7 @@ internal class FtutterNgMatcher(
         if (!ftutterRegexIsSafe(c.rule.text, regex)) return NgRegexVerdict.Undetermined
         val left = ruleBudget - c.spentNanos.load().nanoseconds
         if (!left.isPositive()) {
-            ftutterMarkSlowNgPattern(c.rule.text)
+            if (!c.ranOut.exchange(true)) ftutterNgBudgetRanOut(c.rule.text)
             return NgRegexVerdict.Undetermined
         }
         val started = timeSource.markNow()
@@ -217,7 +237,7 @@ internal class FtutterNgMatcher(
 
     /** 照合のまとまりを始める：ルールごとの時間の合計を数え直す。 */
     fun beginPass() {
-        compiled.forEach { it.spentNanos.store(0L) }
+        compiled.forEach { it.spentNanos.store(0L); it.ranOut.store(false) }
     }
 
     private fun ofType(type: FtutterNgType) = compiled.filter { it.rule.type == type.stored }
@@ -232,9 +252,9 @@ internal class FtutterNgMatcher(
     /** ピックアップタイトルのルールがある。 */
     val hasPickups: Boolean get() = pickups.isNotEmpty()
 
-    /** 照合に時間がかかりすぎて使わなくなった正規表現のルール。 */
+    /** 照合に時間がかかりすぎて使わなくなった、または今のまとまりで判定しきれなかった正規表現のルール。 */
     val slowRules: List<FtutterNgRule>
-        get() = compiled.filter { it.regex != null && ftutterIsSlowNgPattern(it.rule.text) }.map { it.rule }
+        get() = compiled.filter { it.regex != null && (it.ranOut.load() || ftutterIsSlowNgPattern(it.rule.text)) }.map { it.rule }
 
     /** NGタイトル（カタログの題名だけ）。 */
     fun hidesTitle(title: String, ensureActive: () -> Unit = {}): Boolean {
@@ -268,9 +288,35 @@ internal class FtutterNgMatcher(
  */
 internal fun ftutterNgWordText(post: Post): String = messageHtmlToPlainText(postBodyHtmlFor(post.messageHtml, PostTextUse.ON_SCREEN))
 
-/** 照合の時に時間切れで使わなくなったルールを知らせる文。無ければ null。 */
-internal fun ftutterSlowNgNotice(rules: List<FtutterNgRule>): String? =
-    rules.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "NGの正規表現「", postfix = "」は照合に時間がかかるため使っていません") { it.text.cutText(30) }
+/**
+ * 照合の時に時間切れで使わなくなったルールを知らせる文。無ければ null。隠したくて登録した語なので、語そのものは出さない
+ * （どのルールかは、NGの一覧に出る）。
+ */
+internal fun ftutterSlowNgNotice(rules: List<FtutterNgRule>): String? = rules.size.takeIf { it > 0 }
+    ?.let { "照合に時間がかかるため使っていないNGの正規表現が${it}件あります。設定のNGの一覧で確かめられます" }
+
+/** The patterns the person was told of, until the app ends: a screen opened again does not tell of them again. */
+@OptIn(ExperimentalAtomicApi::class)
+private val ftutterToldSlowPatterns = AtomicReference<Set<String>>(emptySet())
+
+/** Those of [rules] nobody was told of yet; they count as told from here on. */
+@OptIn(ExperimentalAtomicApi::class)
+internal fun ftutterTakeUntoldSlowRules(rules: List<FtutterNgRule>): List<FtutterNgRule> {
+    while (true) {
+        val told = ftutterToldSlowPatterns.load()
+        val fresh = rules.filter { it.text !in told }.distinctBy { it.text }
+        if (fresh.isEmpty() || ftutterToldSlowPatterns.compareAndSet(told, told + fresh.map { it.text })) return fresh
+    }
+}
+
+/** Tells of the NG expressions among [rules] that stopped, once each until the app ends; not at all while [enabled] is off. */
+@Composable
+internal fun FtutterSlowNgNoticeEffect(rules: List<FtutterNgRule>, enabled: Boolean, onNotice: (String) -> Unit) {
+    val tell by rememberUpdatedState(onNotice)
+    LaunchedEffect(rules, enabled) {
+        if (enabled) ftutterSlowNgNotice(ftutterTakeUntoldSlowRules(rules))?.let(tell)
+    }
+}
 
 /** スレッドでNGに当たったレス（連鎖がONなら、それを引用した返信を段ごとに）。 */
 internal fun ftutterNgHiddenPosts(posts: List<Post>, matcher: FtutterNgMatcher, chain: Boolean, ensureActive: () -> Unit = {}): Set<Int> {

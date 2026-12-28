@@ -267,7 +267,8 @@ internal fun FutaberSettingsScreen(
                 FutaberSettingsRoute.Ng -> FutaberSettingsNgPage(
                     ngWords = ngWords, ngHeaders = ngHeaders, catalogNgWords = catalogNgWords,
                     catalogThreadRules = catalogThreadRules, imageNgRules = imageNgRules, catalogWordRules = catalogWordRules,
-                    catalogImageRules = catalogImageRules, threadDetailRules = threadDetailRules, onOpen = openList
+                    catalogImageRules = catalogImageRules, threadDetailRules = threadDetailRules,
+                    sharedNgRaw = boardPlacementPreferences[com.valoser.futacha.shared.classic.ftutter.FtutterKeys.NG_LIST], onOpen = openList
                 )
                 FutaberSettingsRoute.Gesture -> FutaberSettingsGesturePage(settings, onSettingChange)
                 FutaberSettingsRoute.Extras -> FutaberSettingsExtrasPage(
@@ -577,6 +578,8 @@ private fun FutaberSettingsNgPage(
     catalogWordRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
     catalogImageRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
     threadDetailRules: List<com.valoser.futacha.shared.classic.ClassicNgRule>,
+    /** The NG ふたったー風 keeps, which hides here too. */
+    sharedNgRaw: String?,
     onOpen: (FutaberNgListKind) -> Unit
 ) {
     fun count(kind: FutaberNgListKind): Int = when (kind) {
@@ -603,6 +606,12 @@ private fun FutaberSettingsNgPage(
             NavRow(kind.row, kind.rowId, last = index == res.lastIndex, detail = count(kind).toString()) { onOpen(kind) }
         }
     }
+    val stopped by androidx.compose.runtime.produceState(0, catalogWordRules, threadDetailRules, sharedNgRaw) {
+        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
+            futaberStoppedNgCount(catalogWordRules + threadDetailRules, sharedNgRaw)
+        }
+    }
+    if (stopped > 0) FutaberTableNote(futaberStoppedNgNote(stopped), tag = "futaber-settings-ng-stopped")
     FutaberTableNote(FUTABER_NG_PAGE_NOTE, tag = "futaber-settings-ng-note")
 }
 

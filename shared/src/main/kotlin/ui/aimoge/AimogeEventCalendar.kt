@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,10 +40,15 @@ import com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf
 import com.valoser.futacha.shared.site.siteThreadUrlOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.network.aimoge.AIMOGE_API_BASE
+import com.valoser.futacha.shared.network.aimoge.AimogeEventResult
+import com.valoser.futacha.shared.network.aimoge.AimogeNotices
+import com.valoser.futacha.shared.network.aimoge.aimogeSharedWriter
 import com.valoser.futacha.shared.network.aimoge.fetchAimogeEvents
+import com.valoser.futacha.shared.repo.aimoge.aimogeAction
 import com.valoser.futacha.shared.ui.FutachaAppLockAwareWindow
 import com.valoser.futacha.shared.ui.image.LocalFutachaImageLoader
 import com.valoser.futacha.shared.ui.rememberUrlLauncher
+import com.valoser.futacha.shared.util.launchAlwaysCleaning
 import com.valoser.futacha.shared.util.runSuspendCatchingPreservingCancellation
 import com.valoser.futacha.shared.network.url.encodeURLParameter
 import kotlinx.datetime.TimeZone
@@ -157,18 +163,21 @@ fun aimogeCalendarStateLabel(row: AimogeCalendarRow): String = when (row.state) 
     "SCHEDULED" -> "予定"
     "PENDING" -> "まもなく"
     "CREATED" -> "開催スレあり"
-    "FAILED" -> when (row.reason) {
-        "INSUFFICIENT_INTEREST" -> "中止（興味ありが足りません）"
-        "CANCELLED" -> "中止（主催者が取り消し）"
-        "CANCELLED_BY_MODERATOR" -> "中止（管理者が取り消し）"
-        "ORGANIZER_BANNED" -> "中止"
-        "BOARD_CLOSED" -> "中止（板が閉鎖中）"
-        "MODERATION_REJECTED" -> "中止（内容の確認で止まりました）"
-        "ATTACHMENT_UNAVAILABLE" -> "中止（画像を使えません）"
-        "RETRY_EXHAUSTED" -> "中止（スレを立てられませんでした）"
-        else -> "中止"
-    }
+    "FAILED" -> aimogeEventStoppedLabel(row.reason)
     else -> row.state
+}
+
+/** Why a held time did not come about. */
+internal fun aimogeEventStoppedLabel(reason: String?): String = when (reason) {
+    "INSUFFICIENT_INTEREST" -> "中止（興味ありが足りません）"
+    "CANCELLED" -> "中止（主催者が取り消し）"
+    "CANCELLED_BY_MODERATOR" -> "中止（管理者が取り消し）"
+    "ORGANIZER_BANNED" -> "中止"
+    "BOARD_CLOSED" -> "中止（板が閉鎖中）"
+    "MODERATION_REJECTED" -> "中止（内容の確認で止まりました）"
+    "ATTACHMENT_UNAVAILABLE" -> "中止（画像を使えません）"
+    "RETRY_EXHAUSTED" -> "中止（スレを立てられませんでした）"
+    else -> "中止"
 }
 
 /** The window the calendar reads: from 3 days ago (recent held times and their threads) to 60 days ahead. */
@@ -195,7 +204,7 @@ fun aimogeEventCalendarAvailable(boardUrls: List<String>): Boolean =
 /**
  * あいもげのイベントカレンダー：全板の予定を日付ごとに並べる（読むだけ）。開催スレのある回は [onOpenThread] で
  * そのモードのスレの開き方に渡す。「カレンダーに追加」は .ics を開き、端末のカレンダーへ追加する。
- * 興味あり・登録・取り消しは書き込みなので、ここでは扱わない（Web で）。
+ * 「興味あり」は押した時だけ送る（承認と削除キーへの同意が要る）。イベントの登録と取り消しは支援者だけの機能なので扱わない（Web で）。
  */
 @Composable
 fun AimogeEventCalendarDialog(
@@ -242,7 +251,10 @@ fun AimogeEventCalendarDialog(
                 }
             },
             confirmButton = { TextButton(onClick = onDismiss) { Text("閉じる") } },
-            dismissButton = { TextButton(onClick = { rows = null; reload++ }) { Text("更新") } }
+            dismissButton = {
+                AimogeEventResultsButton(rows.orEmpty()) { url -> if (com.valoser.futacha.shared.ui.InAppThreadLinks.open(url)) onDismiss() }
+                TextButton(onClick = { rows = null; reload++ }) { Text("更新") }
+            }
         )
     }
     selected?.let { row ->
@@ -271,11 +283,87 @@ fun AimogeEventCalendarDialog(
                                 onOpenThread(row)
                             }) { Text("開催スレを開く") }
                         }
+                        if (row.state == "SCHEDULED") AimogeInterestButton(row)
                         TextButton(onClick = { openUrl(row.icsUrl) }) { Text("端末のカレンダーに追加") }
-                        TextButton(onClick = { openUrl(row.webUrl) }) { Text("Webで見る（興味ありはこちら）") }
+                        TextButton(onClick = { openUrl(row.webUrl) }) { Text("Webで見る") }
                         TextButton(onClick = { selected = null }) { Text("閉じる") }
                     }
                 }
+            )
+        }
+    }
+}
+
+/** 「興味あり」 of one held time. What the site has is read only when the person already agreed to send the key. */
+@Composable
+private fun AimogeInterestButton(row: AimogeCalendarRow) {
+    val lastingWork = com.valoser.futacha.shared.ui.rememberLastingWork()
+    var interested by remember(row) { mutableStateOf<Boolean?>(null) }
+    var sending by remember(row) { mutableStateOf(false) }
+    LaunchedEffect(row) {
+        val known = withContext(Dispatchers.Default) { aimogeSharedWriter().interestIn(row.slug, row.eventId, row.startsAt) }
+        // An answer that comes after a tap is older than the tap.
+        if (interested == null && !sending) interested = known
+    }
+    val on = interested != true
+    TextButton(
+        enabled = !sending, modifier = Modifier.testTag("aimoge-event-interest"),
+        onClick = {
+            if (sending) return@TextButton
+            sending = true
+            // Sent to the end whatever becomes of the window; the answer is told by the host of every mode.
+            lastingWork.asScope.launchAlwaysCleaning(cleanUp = { sending = false }) {
+                runSuspendCatchingPreservingCancellation { aimogeAction { aimogeSharedWriter().setInterest(row.slug, row.eventId, row.startsAtRaw, on) } }
+                    .onSuccess { interested = on; AimogeNotices.show(if (on) "興味ありにしました" else "興味ありを取り消しました") }
+                    .onFailure { AimogeNotices.show(it.message?.takeIf(String::isNotBlank) ?: "興味ありを送れませんでした") }
+            }
+        }
+    ) { Text(if (on) "興味ありにする" else "興味ありを取り消す") }
+}
+
+/**
+ * 「興味ありの結果」: what became of the events the person was interested in. Read at the press only, because the site knows
+ * the person by the delete key. The answer names no title, so one still in the calendar ([known]) lends its own.
+ */
+@Composable
+private fun AimogeEventResultsButton(known: List<AimogeCalendarRow>, onOpenThread: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var reading by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<AimogeEventResult>?>(null) }
+    TextButton(enabled = !reading, modifier = Modifier.testTag("aimoge-event-results-open"), onClick = {
+        if (reading) return@TextButton
+        reading = true
+        scope.launchAlwaysCleaning(cleanUp = { reading = false }) {
+            var read: List<AimogeEventResult>? = null
+            runSuspendCatchingPreservingCancellation { aimogeAction { aimogeSharedWriter().eventResults { read = it } } }
+                .onSuccess { results = read }
+                .onFailure { AimogeNotices.show(it.message?.takeIf(String::isNotBlank) ?: "結果を読み込めませんでした") }
+        }
+    }) { Text("興味ありの結果") }
+    results?.let { shown ->
+        val titles = remember(known) { known.associate { it.eventId to it.title } }
+        FutachaAppLockAwareWindow {
+            AlertDialog(
+                modifier = Modifier.testTag("aimoge-event-results"),
+                onDismissRequest = { results = null },
+                title = { Text("興味ありの結果（30日）") },
+                text = {
+                    if (shown.isEmpty()) Text("結果はありません") else LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                        items(shown.size) { index ->
+                            val row = shown[index]
+                            Column(
+                                Modifier.fillMaxWidth().then(row.threadUrl?.let { url -> Modifier.clickable { onOpenThread(url) } } ?: Modifier).padding(vertical = 8.dp)
+                                    .testTag("aimoge-event-result-$index")
+                            ) {
+                                val (date, time) = (row.startsAt ?: row.judgedAt).localLabel()
+                                Text("$date $time  /${row.slug}/", style = MaterialTheme.typography.labelMedium)
+                                titles[row.eventId]?.let { Text(it, maxLines = 2) }
+                                Text(if (row.threadUrl != null) "開催スレを開く" else aimogeEventStoppedLabel(row.reason))
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { results = null }) { Text("閉じる") } }
             )
         }
     }

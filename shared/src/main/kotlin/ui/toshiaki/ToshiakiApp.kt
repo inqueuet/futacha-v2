@@ -229,7 +229,7 @@ fun ToshiakiApp(
     val historyImageRepositories = com.valoser.futacha.shared.ui.image.rememberHistoryImageRepositories(
         fileSystem, historyAutoSavedThreadRepository
     )
-    com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(store, stateStore, compatibilityMode = true) {
+    com.valoser.futacha.shared.ui.privacy.PrivacyModeHost(store, stateStore, compatibilityMode = true, ngPolicy = com.valoser.futacha.shared.ui.board.mix.MixModePolicy.COMPAT) {
     CompositionLocalProvider(
         com.valoser.futacha.shared.ui.board.LocalRelatedPostTap provides relatedTap,
         LocalCompatAiPreviewCache provides remember(store, stateStore) { ToshiakiAiPreviewCache() },

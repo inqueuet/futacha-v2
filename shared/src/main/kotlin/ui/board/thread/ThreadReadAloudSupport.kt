@@ -6,6 +6,7 @@ import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.classic.CLASSIC_URL_BODY_CHAR_CLASS
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.model.isSiteNoticeLine
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.yield
 import kotlin.coroutines.coroutineContext
@@ -39,11 +40,6 @@ internal sealed interface ReadAloudStatus {
     data class Paused(val segment: ReadAloudSegment) : ReadAloudStatus
 }
 
-private val READ_ALOUD_SKIPPED_PHRASES = listOf(
-    "スレッドを立てた人によって削除されました",
-    "書き込みをした人によって削除されました",
-    "管理者によって削除されました"
-)
 // ASCII URL characters only, so the Japanese text after "https://x/y.jpg　これ" is still read.
 private val READ_ALOUD_URL_REGEX = Regex(
     "(?iu)(?<![A-Za-z0-9_])(?:https?|ftp)://$CLASSIC_URL_BODY_CHAR_CLASS+|(?<![A-Za-z0-9_])ttps?://$CLASSIC_URL_BODY_CHAR_CLASS+|(?<![A-Za-z0-9_])ttp://$CLASSIC_URL_BODY_CHAR_CLASS+"
@@ -57,7 +53,7 @@ internal suspend fun buildReadAloudSegments(
     skippedPostIds: Set<String> = emptySet(),
     /**
      * may 1449267646: read the quoted lines too, each marked so the speaker can read it in a voice of its own
-     * ([speakWithQuoteVoice]). False skips them as before.
+     * ([QuoteVoiceSpeaker]). False skips them as before.
      */
     includeQuotes: Boolean = false
 ): List<ReadAloudSegment> {
@@ -80,9 +76,11 @@ internal suspend fun buildReadAloudSegments(
                     else -> null
                 }
             }
-        if (lines.isEmpty()) return@forEachIndexed
         if (containsDeletionNotice(lines)) return@forEachIndexed
-        val body = lines.joinToString("\n")
+        // An isolated post is read without the site's sentence on it.
+        val said = lines.filterNot(::isSiteNoticeLine)
+        if (said.isEmpty()) return@forEachIndexed
+        val body = said.joinToString("\n")
         segments += ReadAloudSegment(index, post.id, body)
     }
     return segments
@@ -96,7 +94,7 @@ internal fun stripUrlsForReadAloud(value: String): String {
 internal fun containsDeletionNotice(lines: List<String>): Boolean {
     if (lines.isEmpty()) return false
     return lines.any { line ->
-        READ_ALOUD_SKIPPED_PHRASES.any { phrase ->
+        com.valoser.futacha.shared.model.siteRemovalNotices.any { phrase ->
             line.contains(phrase)
         }
     }
@@ -143,32 +141,51 @@ internal fun quoteVoiceSettings(base: com.valoser.futacha.shared.audio.SpeechSet
     base.copy(pitch = 0.5f, voicevoxPitch = -0.15f)
 
 /**
- * Speaks [text] (a segment's body): the quoted lines apart, in [quoteSettings] when it is not null; the rest in [base].
- * A body without quote marks is one call, as before.
+ * Speaks bodies whose quoted lines are spoken apart, in a voice of their own. Every run of a body, and those of the posts
+ * after it, are told ahead with the voice each is spoken in: told only by its first run and in the voice set at the
+ * moment, what was made ahead was used up by the body's own runs or was in the wrong pitch, and the voice waited.
  */
-internal suspend fun speakWithQuoteVoice(
-    speaker: com.valoser.futacha.shared.audio.TextSpeaker,
-    text: String,
-    base: com.valoser.futacha.shared.audio.SpeechSettings,
-    quoteSettings: com.valoser.futacha.shared.audio.SpeechSettings?
+internal class QuoteVoiceSpeaker(
+    private val speaker: com.valoser.futacha.shared.audio.TextSpeaker,
+    private val base: () -> com.valoser.futacha.shared.audio.SpeechSettings,
+    /** The voice of the quoted lines from the base one; the same one reads them like the rest. */
+    private val quote: (com.valoser.futacha.shared.audio.SpeechSettings) -> com.valoser.futacha.shared.audio.SpeechSettings
 ) {
-    if (!text.contains(com.valoser.futacha.shared.ui.futaber.FUTABER_QUOTE_MARK)) { speaker.speak(text); return }
-    try {
-        for (run in com.valoser.futacha.shared.ui.futaber.futaberSpeechRuns(text)) {
-            val settings = if (run.quoted && quoteSettings != null) quoteSettings else base
-            speaker.configure(settings)
-            speaker.speak(run.text)
+    @Volatile private var following: List<com.valoser.futacha.shared.audio.UpcomingSpeech> = emptyList()
+    @Volatile private var rest: List<com.valoser.futacha.shared.audio.UpcomingSpeech> = emptyList()
+
+    private fun runsOf(text: String): List<com.valoser.futacha.shared.audio.UpcomingSpeech> {
+        val settings = base()
+        // A body without quote marks is one call.
+        if (!text.contains(com.valoser.futacha.shared.ui.futaber.FUTABER_QUOTE_MARK))
+            return listOf(com.valoser.futacha.shared.audio.UpcomingSpeech(text, settings))
+        return com.valoser.futacha.shared.ui.futaber.futaberSpeechRuns(text).map { run ->
+            com.valoser.futacha.shared.audio.UpcomingSpeech(run.text, if (run.quoted) quote(settings) else settings)
         }
-    } finally {
-        // Also when the reading is paused or stopped in a quoted run (from the notification, in the background): the
-        // lower voice stayed for every body after it, with no recomposition there to put [base] back.
-        speaker.configure(base)
+    }
+
+    private fun tell() = speaker.hintNext(rest + following)
+
+    /** The bodies after the one spoken now, in order. */
+    fun hintNext(texts: List<String>) { following = texts.flatMap(::runsOf); tell() }
+
+    suspend fun speak(text: String) {
+        val runs = runsOf(text)
+        try {
+            runs.forEachIndexed { index, run ->
+                rest = runs.subList(index + 1, runs.size)
+                tell()
+                speaker.configure(run.settings)
+                speaker.speak(run.text)
+            }
+        } finally {
+            rest = emptyList()
+            // Also when the reading is paused or stopped in a quoted run (from the notification, in the background): the
+            // lower voice stayed for every body after it, with no recomposition there to put the base one back.
+            speaker.configure(base())
+        }
     }
 }
-
-/** What ずんだもん makes ahead for [text]: its first run, without the marks. */
-internal fun readAloudHintText(text: String?): String? =
-    text?.let { if (it.contains(com.valoser.futacha.shared.ui.futaber.FUTABER_QUOTE_MARK)) com.valoser.futacha.shared.ui.futaber.futaberSpeechRuns(it).firstOrNull()?.text else it }
 
 @Composable
 internal fun ThreadReadAloudWatchEffects(

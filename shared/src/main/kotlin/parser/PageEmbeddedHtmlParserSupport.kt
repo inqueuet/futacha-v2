@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.parser
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.model.EmbeddedHtmlContent
 import com.valoser.futacha.shared.model.EmbeddedHtmlPlacement
@@ -72,7 +73,7 @@ internal object PageEmbeddedHtmlParserSupport {
         val seenKeys = LinkedHashSet<String>()
 
         var candidateIndex = 0
-        for (match in iframeRegex.findAll(normalized)) {
+        for (match in iframeRegex.eachMatch(normalized)) {
             val iframeTag = match.value
             val rawSrc = match.groupValues.getOrNull(1).orEmpty()
             val src = resolveUrl(rawSrc, resolvedBaseUrl)

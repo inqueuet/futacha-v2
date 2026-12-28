@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.text.eachMatch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.toggleableState
@@ -117,9 +118,10 @@ internal data class FtutterThreadRef(
 
 private val FTUTTER_UPLOADER_FILE = Regex("(fu\\p{Nd}{7,}|f\\p{Nd}{6,})\\.(jpg|jpeg|png|webp|gif)")
 
-/** 原作どおり、2chan のスレッドURLならアプリ内で開く。 */
+/** 原作どおり、2chan のスレッドURLならアプリ内で開く。ふたボード・あいもげのスレッドも同じ。 */
 internal fun ftutterIsThreadUrl(url: String): Boolean =
     url.startsWith("http") && url.contains(".2chan.net/") && url.contains("/res/") && url.substringBefore('?').endsWith(".htm") ||
+        com.valoser.futacha.shared.site.isFutaboardUrl(url) && com.valoser.futacha.shared.site.canonicalizeThreadUrl(url) != null ||
         com.valoser.futacha.shared.site.aimogeLinkTargetOf(url) is com.valoser.futacha.shared.site.AimogeLinkTarget.Thread
 
 /**
@@ -130,7 +132,7 @@ internal fun ftutterMailTarget(mail: String): String? {
     val text = mail.trim()
     if (text.startsWith("http")) return text
     if (!text.startsWith("f")) return null
-    val match = FTUTTER_UPLOADER_FILE.findAll(text).lastOrNull() ?: return null
+    val match = FTUTTER_UPLOADER_FILE.eachMatch(text).lastOrNull() ?: return null
     val name = match.value
     val dir = if (name.startsWith("fu")) "up2" else "up"
     return "https://dec.2chan.net/$dir/src/$name"
@@ -480,14 +482,7 @@ internal fun FtutterThreadScreen(
         popupPosts = posts
     }
     // 照合に時間がかかりすぎて使わなかったNGの正規表現は、一度だけ知らせる（設定のNGの一覧にも出る）。
-    var slowNgNoticed by remember(matcher) { mutableStateOf(emptySet<FtutterNgRule>()) }
-    LaunchedEffect(view?.slowNgRules) {
-        val fresh = view?.slowNgRules.orEmpty().filter { it !in slowNgNoticed }
-        if (fresh.isNotEmpty()) {
-            slowNgNoticed = slowNgNoticed + fresh
-            ftutterSlowNgNotice(fresh)?.let(onNotice)
-        }
-    }
+    FtutterSlowNgNoticeEffect(view?.slowNgRules.orEmpty(), FtutterExtension.SLOW_NG_NOTICE in extensions, onNotice)
     // 自分の書き込みと手動のマークは、どちらも原作の marked==1（左の線・「自分のレス」・書込の絞り込み）。
     val markedIds = remember(selfIds, manualMarks) { selfIds + manualMarks }
     // 返信の対応とIDの件数は、レスが変わった時だけ作る（検索語では作り直さない）。

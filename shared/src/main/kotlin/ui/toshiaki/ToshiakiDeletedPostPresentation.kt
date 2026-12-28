@@ -13,9 +13,6 @@ import com.valoser.futacha.shared.model.threadNoticeWithoutDeletionCount
 import com.valoser.futacha.shared.util.AppDispatchers
 import kotlinx.coroutines.withContext
 
-internal const val TOSHIAKI_ISOLATED_POST_NOTICE = "削除依頼によって隔離されました"
-internal const val TOSHIAKI_ADMIN_DELETED_POST_NOTICE = "スレッドを立てた人によって削除されました"
-
 internal data class ToshiakiDeletedNoticeRange(
     val start: Int,
     val endExclusive: Int
@@ -56,7 +53,8 @@ internal fun presentCompatPostsForDeletedVisibility(
     // the list (and Compose skipping) see an unchanged value.
     if (posts.none { it.isDeleted || it.isIsolated }) return posts
     return posts.map { post ->
-        val notice = toshiakiPostDeletionKind(post)?.notice
+        // What the administrator left is no content that was taken away: it stays readable.
+        val notice = if (!post.isIsolated && com.valoser.futacha.shared.model.isAdministratorWriting(post.messageHtml)) null else toshiakiPostDeletionKind(post)?.notice
         if (notice == null) post else post.copy(
             messageHtml = notice,
             imageUrl = null,

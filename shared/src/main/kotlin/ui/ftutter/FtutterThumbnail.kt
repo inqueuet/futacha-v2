@@ -13,11 +13,12 @@ import com.valoser.futacha.shared.classic.ftutter.FtutterKeys
 // Only URL launchers consume this preference. Track those reads without invalidating every reply on any setting write.
 internal val LocalFtutterUseCustomTab = compositionLocalOf { true }
 
-/** Futaba always uses HTTPS, including legacy/imported useHttps=false settings. */
+/** Futaba and ふたボード always use HTTPS, including legacy/imported useHttps=false settings. */
 internal fun ftutterNetworkUrl(url: String): String {
     val parsed = runCatching { com.valoser.futacha.shared.network.url.Url(url) }.getOrNull() ?: return url
     if (parsed.protocol.name !in setOf("http", "https") ||
-        !(parsed.host == "2chan.net" || parsed.host.endsWith(".2chan.net"))) return url
+        !(parsed.host == "2chan.net" || parsed.host.endsWith(".2chan.net") ||
+            parsed.host == com.valoser.futacha.shared.site.FUTABOARD_HOST)) return url
     return "https://" + url.substringAfter("://")
 }
 

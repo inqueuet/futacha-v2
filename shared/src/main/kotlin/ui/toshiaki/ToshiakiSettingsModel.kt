@@ -6,6 +6,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.ui.CatalogListPictureScale
 import com.valoser.futacha.shared.ui.TabStripScale
 import com.valoser.futacha.shared.util.getFileSizeOrUnknown
 import com.valoser.futacha.shared.util.listFilesOrNothing
@@ -326,11 +327,13 @@ internal fun toshiakiRootSettingsGroups(appVersion: String): List<Pair<String, L
     "ふたちゃ拡張" to listOfNotNull(
         ToshiakiSettingEntry("読み上げ", "音声・速さ・試聴", "speech"),
         // AM-B8: only while あいもげ is on and the approval store exists.
-        ToshiakiSettingEntry("あいもげ", "承認・削除キー", "aimoge")
+        ToshiakiSettingEntry("あいもげ", "承認・削除キー・支援バナー", "aimoge")
             .takeIf { com.valoser.futacha.shared.ui.aimoge.aimogeSettingsVisible() },
         ToshiakiSettingEntry("プライバシー表示", "文字・画像の画面フィルター、タイトル表示", "privacy"),
         ToshiakiSettingEntry("クッキーの再取得", "書き込めない時に（ptmtは残す）", preferenceKey = TOSHIAKI_COOKIE_REACQUIRE_KEY),
         ToshiakiSettingEntry("あいもげのイベントカレンダー", "全板の予定・開催スレ", preferenceKey = TOSHIAKI_AIMOGE_CALENDAR_KEY)
+            .takeIf { com.valoser.futacha.shared.ui.aimoge.aimogeEventCalendarAvailable() },
+        ToshiakiSettingEntry(com.valoser.futacha.shared.ui.aimoge.AIMOGE_ANNOUNCEMENTS_TITLE, "運営からのお知らせ", preferenceKey = TOSHIAKI_AIMOGE_ANNOUNCEMENTS_KEY)
             .takeIf { com.valoser.futacha.shared.ui.aimoge.aimogeEventCalendarAvailable() },
         ToshiakiSettingEntry("AI・補助機能", "スレ要約・荒らし非表示", "ai"),
         ToshiakiSettingEntry("モードの切り替え", "現在の表示モード", preferenceKey = "mode"),
@@ -426,8 +429,10 @@ internal fun toshiakiPreferenceOptions(path: String, entry: ToshiakiSettingEntry
         key == TOSHIAKI_VIEWER_VIDEO_END_KEY -> TOSHIAKI_VIEWER_VIDEO_END_OPTIONS
         key == TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_OPTIONS
         key == TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> TabStripScale.LABELS
+        key == CatalogListPictureScale.KEY -> CatalogListPictureScale.LABELS
         key == HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY -> HighQualityThumbnailMode.entries.map { it.label }
         key == PHOTO_SAVE_PLACE_PREFERENCE_KEY -> PhotoSavePlace.entries.map { it.label }
+        key == TOSHIAKI_QUICK_REPLY_UNSENT_PREFERENCE_KEY -> QuickReplyUnsent.entries.map { it.label }
         else -> emptyList()
     }
 }
@@ -636,6 +641,7 @@ internal fun toshiakiPreferenceStoredValue(preferenceKey: String, displayedValue
         }
         TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> toshiakiPostMenuScalePercent(displayedValue).toString()
         TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> TabStripScale.of(displayedValue).stored
+        CatalogListPictureScale.KEY -> CatalogListPictureScale.of(displayedValue).stored
         "backgroundThreadExistCheck", "backgroundThreadUpdateCheck" -> when (displayedValue) {
             "常に確認する" -> "usually"
             "Wi-Fi回線のみ" -> "wifi"
@@ -685,6 +691,7 @@ internal fun toshiakiPreferenceStoredValue(preferenceKey: String, displayedValue
         }
         HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY -> HighQualityThumbnailMode.fromStored(displayedValue).storedValue
         PHOTO_SAVE_PLACE_PREFERENCE_KEY -> PhotoSavePlace.of(displayedValue).stored
+        TOSHIAKI_QUICK_REPLY_UNSENT_PREFERENCE_KEY -> QuickReplyUnsent.of(displayedValue).stored
         else -> displayedValue
     }
 
@@ -695,6 +702,7 @@ internal fun toshiakiPreferenceDisplayValue(preferenceKey: String, storedValue: 
         TOSHIAKI_THREAD_DISPLAY_MODE_KEY -> if (storedValue == "tree") "ツリー表示" else "通常表示"
         TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> toshiakiPostMenuScalePercent(storedValue).let { if (it == 100) "標準" else "$it%" }
         TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> TabStripScale.of(storedValue).label
+        CatalogListPictureScale.KEY -> CatalogListPictureScale.of(storedValue).label
         "designTheme" -> when (storedValue.lowercase()) {
             "default", "デフォルト" -> "デフォルト"
             "mono", "モノクロ" -> "モノクロ"
@@ -799,6 +807,7 @@ internal fun toshiakiPreferenceDisplayValue(preferenceKey: String, storedValue: 
         }
         HIGH_QUALITY_THUMBNAIL_PREFERENCE_KEY -> HighQualityThumbnailMode.fromStored(storedValue).label
         PHOTO_SAVE_PLACE_PREFERENCE_KEY -> PhotoSavePlace.of(storedValue).label
+        TOSHIAKI_QUICK_REPLY_UNSENT_PREFERENCE_KEY -> QuickReplyUnsent.of(storedValue).label
         "delayFewReplies" -> storedValue.filter(Char::isDigit).let {
             if (it == "0") "0（ソートしない）" else it.ifBlank { storedValue }
         }
@@ -827,6 +836,7 @@ internal fun toshiakiPreferenceSummaryValue(preferenceKey: String, storedValue: 
     return when (preferenceKey) {
         TOSHIAKI_THREAD_CONTEXT_MENU_SCALE_KEY -> displayed
         TOSHIAKI_TAB_SELECTOR_SCALE_KEY -> displayed
+        CatalogListPictureScale.KEY -> displayed
         "designTheme" -> when (displayed) {
             "モノクロ" -> "モノクローム"
             "ブルー" -> "アオいいよね"
@@ -1062,6 +1072,7 @@ internal fun String.toshiakiSettingsEntries(): List<ToshiakiSettingEntry> = when
         ToshiakiSettingEntry("タイトルの長さ", "4文字", preferenceKey = "catalogListViewTitleLength"),
         ToshiakiSettingEntry("フォントサイズ", "14sp", preferenceKey = "catalogListViewTitleFontSize"),
         ToshiakiSettingEntry("長辺の列数", "7行", preferenceKey = "catalogListViewLineNum"),
+        ToshiakiSettingEntry("画像の大きさ", "標準", preferenceKey = CatalogListPictureScale.KEY),
         ToshiakiSettingEntry("カタログを開いた時リロードを行う", "OFF", preferenceKey = "catalogOpenWithReload"),
         ToshiakiSettingEntry("板一覧から開いた時だけ更新して先頭へ", "OFF", preferenceKey = TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY),
         ToshiakiSettingEntry("スレッドを開いた時に更新", "ON", preferenceKey = "catalogThreadOpenWithReload"),
@@ -1141,6 +1152,9 @@ internal fun toshiakiSettingsGroups(path: String, modernPresentation: Boolean = 
                 // ふたちゃ's catalog has no such label.
                 (path == "catalog" && it.preferenceKey == TOSHIAKI_CATALOG_IMAGE_NG_PROGRESS_KEY)
             )
+    }.map {
+        // ふたちゃ blurs only once asked to: its privacy mode darkened alone before the setting worked there.
+        if (modernPresentation && it.preferenceKey == TOSHIAKI_PRIVACY_BLUR_KEY) it.copy(summary = ToshiakiPrivacyBlur.OFF.label) else it
     }
     return when (path) {
         "media", "ai", "privacy" -> emptyList()
@@ -1197,7 +1211,7 @@ internal fun toshiakiSettingsGroups(path: String, modernPresentation: Boolean = 
                 "catalogGridViewLandscapeClmNum"
             ),
             "リストビュー" to entries.toshiakiKeys(
-                "catalogListViewTitleLength", "catalogListViewTitleFontSize", "catalogListViewLineNum"
+                "catalogListViewTitleLength", "catalogListViewTitleFontSize", "catalogListViewLineNum", CatalogListPictureScale.KEY
             ),
             "読み込み" to entries.toshiakiKeys(
                 "catalogOpenWithReload", TOSHIAKI_CATALOG_ENTRY_REFRESH_KEY, "catalogThreadOpenWithReload", "catalogReloadScrollTop", "catalogThreadSize",
@@ -1295,8 +1309,12 @@ internal suspend fun toshiakiReacquireFutabaCookies(repository: CookieRepository
 
 internal const val TOSHIAKI_AIMOGE_CALENDAR_KEY = "aimogeEventCalendar"
 
-/** The settings without the calendar row: shown only once an あいもげ board is registered. */
-internal fun toshiakiWithoutAimogeCalendar(
+internal const val TOSHIAKI_AIMOGE_ANNOUNCEMENTS_KEY = "aimogeAnnouncements"
+
+private val toshiakiAimogeBoardRows = setOf(TOSHIAKI_AIMOGE_CALENDAR_KEY, TOSHIAKI_AIMOGE_ANNOUNCEMENTS_KEY)
+
+/** The settings without the rows of あいもげ's own pages: shown only once an あいもげ board is registered. */
+internal fun toshiakiWithoutAimogeBoardRows(
     groups: List<Pair<String, List<ToshiakiSettingEntry>>>
 ): List<Pair<String, List<ToshiakiSettingEntry>>> =
-    groups.map { (title, entries) -> title to entries.filterNot { it.preferenceKey == TOSHIAKI_AIMOGE_CALENDAR_KEY } }
+    groups.map { (title, entries) -> title to entries.filterNot { it.preferenceKey in toshiakiAimogeBoardRows } }

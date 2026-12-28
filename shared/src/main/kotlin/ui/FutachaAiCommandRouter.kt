@@ -320,14 +320,9 @@ internal suspend fun executeFutachaAiCommand(
                 AiNamedBoard.None -> shownAiBoard(inputs)
             }
             // Told as the writes went: it said 追加しました also when a write was refused or failed.
-            val global = inputs.stateStore.updateWatchWords { it.appendDistinct(word) }
-            // A board with its own watch words gets it too.
-            val own = ownBoard?.let(::boardSettingKeys)?.let { boardKeys ->
-                inputs.stateStore.updateOwnBoardWatchWords(boardKeys) { it.appendDistinct(word) }
-            } ?: com.valoser.futacha.shared.state.WordListEdit.SAVED
-            val failed = listOf(global, own).firstOrNull { it != com.valoser.futacha.shared.state.WordListEdit.SAVED }
-            if (failed == null) FutachaAiCommandOutcome.Completed("監視ワードに「$word」を追加しました")
-            else FutachaAiCommandOutcome.Failed(failed.message(""))
+            val saved = inputs.stateStore.addWatchWord(word, ownBoard?.let(::boardSettingKeys))
+            if (saved == com.valoser.futacha.shared.state.WordListEdit.SAVED) FutachaAiCommandOutcome.Completed("監視ワードに「$word」を追加しました")
+            else FutachaAiCommandOutcome.Failed(saved.message(""))
         }
         FutachaAiAction.AddNgWord -> {
             val word = command.wordParameter()
@@ -722,7 +717,7 @@ internal fun aiHistoryThreadUrl(historyBoardUrl: String, threadId: String): Stri
 }
 
 internal const val AI_UNTRUSTED_THREAD_URL_MESSAGE =
-    "ふたば（2chan.net）か登録済みの板のURLだけを開けます"
+    "ふたば（2chan.net）・ふたボードか登録済みの板のURLだけを開けます"
 
 private fun isAiThreadUrlAllowed(command: FutachaAiCommand, inputs: FutachaAiRouterInputs): Boolean {
     val url = command.threadUrlParameter() ?: return true
@@ -731,7 +726,7 @@ private fun isAiThreadUrlAllowed(command: FutachaAiCommand, inputs: FutachaAiRou
 
 /**
  * S-1: a `futacha://ai` link may name any URL. An absolute URL is accepted only
- * on a Futaba host (as for HTTP deep links) or the host of a registered board;
+ * on a Futaba host or ふたボード (as for HTTP deep links) or the host of a registered board;
  * otherwise the thread would be fetched — and later refreshed from history and
  * posted to — on an arbitrary server. A value without a scheme is never used
  * as the fetch URL, so it is not rejected here.
@@ -739,7 +734,7 @@ private fun isAiThreadUrlAllowed(command: FutachaAiCommand, inputs: FutachaAiRou
 internal fun isAiThreadUrlAllowed(url: String, boards: List<BoardSummary>): Boolean {
     if (!url.contains("://")) return true
     val host = aiAbsoluteUrlHost(url) ?: return false
-    if (host == "2chan.net" || host.endsWith(".2chan.net")) return true
+    if (host == "2chan.net" || host.endsWith(".2chan.net") || host == com.valoser.futacha.shared.site.FUTABOARD_HOST) return true
     return boards.any { board -> aiAbsoluteUrlHost(board.url) == host }
 }
 

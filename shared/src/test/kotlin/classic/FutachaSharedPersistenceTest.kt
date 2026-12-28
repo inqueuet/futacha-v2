@@ -76,7 +76,7 @@ class FutachaSharedPersistenceTest {
                 override suspend fun getCatalogPageWithSettings(board: String, mode: CatalogMode, settings: CatalogFetchSettings): CatalogPageContent =
                     CatalogPageContent(getCatalogWithSettings(board, mode, settings))
             }
-            val repository = FutachaSharedBoardRepository(delegate, store, null)
+            val repository = FutachaSharedBoardRepository(delegate, store, null, entryRefreshOffered = true)
             repository.getCatalogPage("https://may.2chan.net/b/", CatalogMode.Many)
             assertEquals(1, ordinaryRequests)
             assertNull(requested)

@@ -17,7 +17,7 @@ internal enum class MixModePolicy(val completeTitles: Boolean) {
 internal suspend fun fetchMixCatalogPageForMode(
     repository: BoardRepository, store: ClassicStore, board: String, mode: CatalogMode, policy: MixModePolicy
 ): CatalogPageContent {
-    if (boardSiteOf(board) == BoardSite.AIMOGE) return repository.getCatalogPage(board, mode)
+    if (boardSiteOf(board) != BoardSite.FUTABA) return repository.getCatalogPage(board, mode)
     return when (policy) {
         MixModePolicy.FUTACHA, MixModePolicy.COMPAT -> fetchMixCatalogPage(repository, store, board, mode)
         MixModePolicy.FUTABER -> futaberFetchCatalogPage(repository, board, mode, emptyList())

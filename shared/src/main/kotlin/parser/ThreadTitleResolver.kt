@@ -3,6 +3,7 @@ package com.valoser.futacha.shared.parser
 import com.valoser.futacha.shared.util.postBodyHtmlFor
 import com.valoser.futacha.shared.util.PostTextUse
 import com.valoser.futacha.shared.model.Post
+import com.valoser.futacha.shared.util.bodyWithoutAddedLines
 import com.valoser.futacha.shared.parser.HtmlEntityDecoder
 import com.valoser.futacha.shared.util.replaceHtmlBreakTags
 import com.valoser.futacha.shared.util.stripHtmlTagsLinear
@@ -42,7 +43,7 @@ private fun Char.isInvisibleTitleMark(): Boolean =
  * 投稿本文から最初の1行を抽出する。タグを除去し、HTMLエンティティもデコードする。
  */
 fun extractFirstLineFromBody(post: Post?): String? {
-    val html = post?.messageHtml ?: return null
+    val html = post?.messageHtml?.let(::bodyWithoutAddedLines) ?: return null
     // A title goes on to the history, the notices and the watch: hidden text is not told in it.
     val normalized = replaceHtmlBreakTags(postBodyHtmlFor(html, PostTextUse.LEAVES_THE_SCREEN))
     val withoutTags = stripHtmlTagsLinear(normalized)

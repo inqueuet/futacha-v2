@@ -54,7 +54,7 @@ class SilenceLimitArchitectureTest {
             "ToshiakiCacheServer" to 1, "VersionChecker" to 1,
         ),
         "small optional answers beside a page (a picture's hash, a preview, an outside picture search), never the page itself" to mapOf(
-            "ArchiveSearch" to 1, "ToshiakiImageSearch" to 4, "ToshiakiMediaSupport" to 7,
+            "ArchiveSearch" to 1, "LeftThreads" to 1, "ToshiakiImageSearch" to 4, "ToshiakiMediaSupport" to 8,
         ),
         "one save of a whole page: a silence limit for each stream, and hours for the whole" to mapOf(
             "ThreadSaveNetworkSupport" to 3, "ThreadScreenSaveExecutionBindingsSupport" to 1,

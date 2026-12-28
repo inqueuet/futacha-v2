@@ -49,6 +49,9 @@ class QueryValueArchitectureTest {
             "WATCHER_PACKAGE" to "a constant package name",
             "{limit.coerceIn(1, AIMOGE_ARCHIVE_SEARCH_MAX_LIMIT)}" to "a number",
             "{limit.coerceIn(1, 300)}" to "a number",
+            "{limit.coerceIn(1, 100)}" to "a number",
+            "{offset.coerceAtLeast(0)}" to "a number",
+            "{page.coerceAtLeast(1)}" to "a number",
         )
 
         private val QUERY_VALUE = Regex("""[?&][A-Za-z_]+=\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_.]*)""")

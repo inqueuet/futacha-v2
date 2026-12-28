@@ -80,19 +80,20 @@ class AttachmentSanitizationArchitectureTest {
         assertTrue(Regex("""fun\s+forTest\s*\(""").containsMatchIn(code.getValue(file("SanitizedAttachment.kt"))))
     }
 
-    // Rule 3: only five files build a request body that carries bytes; toRequestBody stays in the OkHttp adapter; the
+    // Rule 3: only six files build a request body that carries bytes; toRequestBody stays in the OkHttp adapter; the
     // body types are never renamed by an alias.
-    @Test fun onlyFiveFilesBuildABodyWithBytes() {
+    @Test fun onlySixFilesBuildABodyWithBytes() {
         val allowed = setOf(
             "HttpBoardApiPostingSupport.kt",
             "HttpBoardApiPostExecutionSupport.kt",
             "AimogeWrite.kt",
+            "FutaboardApi.kt",
             "ToshiakiUpsUpload.kt",
             "ToshiakiImageSearch.kt", // out of scope (design 1-1): the image search sends what the user chose to search
         )
         val builders = code.filter { (file, text) -> constructions(file, text) > 0 }.keys.map { it.nameWithExtension }.toSet()
         assertTrue("files that build a body with bytes: $builders", (builders - allowed).isEmpty())
-        assertTrue("the five are still found (the patterns still match): $builders", builders == allowed)
+        assertTrue("the six are still found (the patterns still match): $builders", builders == allowed)
 
         val toRequestBody = occurrences(Regex("""\btoRequestBody\s*\(""")).map { it.first }.toSet()
         assertEquals(setOf("OkHttpFutachaHttp.kt"), toRequestBody)

@@ -123,6 +123,7 @@ class OwnerWritesFinishArchitectureTest {
                 "requestCookies" to READ,
                 "getCookiesFor" to READ,
                 "webViewCookiesFor" to READ,
+                "webViewPairsFor" to READ,
                 "hasValidCookieFor" to READ,
                 "commitOnSuccess" to "around the caller's request to a board, which stops with its caller",
                 "commitEvenOnFailure" to "around the caller's request to a board, which stops with its caller",
@@ -149,6 +150,7 @@ class OwnerWritesFinishArchitectureTest {
         val NOT_OWNERS = mapOf(
             "AndroidCompatibilityStore" to "its own rule below: every write on onTheWriter",
             "AimogeBoardRepository" to "reads あいもげ over the network",
+            "FutaboardRepository" to "ふたボード over the network: its sends are marked to outlive the screen, as the other boards'",
             "AimogeWriteRepository" to "sends to あいもげ: a send that must outlive the screen is marked so (Lint's WorkOutlivingTheScreen)",
             "DefaultBoardRepository" to "the boards over the network: its sends are marked to outlive the screen (Lint's WorkOutlivingTheScreen)",
             "FakeBoardRepository" to "the boards over the network, for previews and tests",

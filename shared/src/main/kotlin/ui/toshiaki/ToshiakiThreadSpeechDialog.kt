@@ -7,8 +7,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.valoser.futacha.shared.classic.ClassicPostSnapshot
@@ -42,8 +44,14 @@ internal fun ToshiakiThreadSpeechDialog(
         onDismissRequest = onDismiss,
         title = { Text("読み上げ") },
         text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                Text("${if (postCount == 0) 0 else seekPosition.roundToInt() + 1} / $postCount レス")
+            Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
+                // The controls in as few rows as fit, each as tall as before to press: the rest is for the picture and the body.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onSeek(currentIndex - 1) }, enabled = currentIndex > 0) { Text("前のレス") }
+                    Text("${if (postCount == 0) 0 else seekPosition.roundToInt() + 1} / $postCount レス",
+                        Modifier.weight(1f), textAlign = TextAlign.Center)
+                    TextButton(onClick = { onSeek(currentIndex + 1) }, enabled = currentIndex < lastIndex) { Text("次のレス") }
+                }
                 Slider(
                     value = seekPosition,
                     onValueChange = { seekPosition = it },
@@ -52,20 +60,20 @@ internal fun ToshiakiThreadSpeechDialog(
                     enabled = postCount > 1,
                     modifier = Modifier.testTag("compat-speech-position")
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { onSeek(currentIndex - 1) }, enabled = currentIndex > 0) { Text("前のレス") }
-                    TextButton(onClick = { onSeek(currentIndex + 1) }, enabled = currentIndex < lastIndex) { Text("次のレス") }
+                FlowRow {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(follow, onFollowChange, Modifier.toshiakiControlLabel("読み上げ中のレスへ追従"))
+                        Text("レスへ追従", Modifier.toshiakiLabelReadByControl())
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(showThumbnails, onThumbnailsChange, Modifier.toshiakiControlLabel("サムネイルを表示"))
+                        Text("サムネイル", Modifier.toshiakiLabelReadByControl())
+                    }
                 }
-                Row {
-                    Checkbox(follow, onFollowChange)
-                    Text("読み上げ中のレスへ追従")
+                FlowRow {
+                    TextButton(onClick = onHide) { Text("本文を見ながら続ける") }
+                    TextButton(onClick = onSeekToVisible, enabled = postCount > 0) { Text("表示中のレスから") }
                 }
-                Row {
-                    Checkbox(showThumbnails, onThumbnailsChange)
-                    Text("サムネイルを表示")
-                }
-                TextButton(onClick = onHide) { Text("本文を見ながら続ける") }
-                TextButton(onClick = onSeekToVisible, enabled = postCount > 0) { Text("表示中のレスから") }
                 message?.let { Text(it, modifier = Modifier.testTag("compat-speech-status")) }
                 post?.let {
                     Text(it.toshiakiSpeechHeader(), color = MaterialTheme.colorScheme.onSurfaceVariant,

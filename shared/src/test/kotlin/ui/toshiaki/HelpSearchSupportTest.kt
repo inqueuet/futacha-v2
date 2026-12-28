@@ -26,6 +26,19 @@ class HelpSearchSupportTest {
         assertTrue(searchedHelpHtml(html, "ずんだもん").contains("<input checked type=\"checkbox\" id=\"speech-help\""))
     }
 
+    /** What 15.5 adds is found by the words a person looks for, not only told in the change log. */
+    @Test fun whatVersion155AddsIsInTheHelp() {
+        val sections = helpSearchSections(toshiakiReferenceHelpHtml(toshiakiPaletteFor(null)))
+        listOf(
+            "ふたボードの板を追加する" to "https://board.futakuro.com/", "板をまとめて見る" to "過去ログ", "支援バナー" to "はじめは無効",
+            "隔離されたスレッドを見る" to "ふたばー風", "管理人の書き込み" to "印", "画像の大きさ" to "リストビュー",
+            "DEL依頼を送信してNGスレッドに登録" to "隠します", "監視ワードを登録" to "語句", "使っていないNGの知らせ" to "正規表現",
+            "ファイル名引用" to "本文", "過去ログのサイトの答えを待たず" to "先に表示", "ドロワーの幅" to "引っ張る",
+            "確認して落ちたスレを削除する" to "サイトに確か", "ふたボードのレス検索" to "本文", "クイックの時の書きかけ" to "消して引用だけにする",
+            "板をまとめて見る" to "この一覧にも効きます",
+        ).forEach { (word, told) -> assertTrue(searchHelp(sections, word).any { told in it.body }, "$word: $told") }
+    }
+
     @Test fun helpReview20261111CoversAimogeAndTheReviewFixes() {
         val html = toshiakiReferenceHelpHtml(toshiakiPaletteFor(null))
         val sections = helpSearchSections(html)

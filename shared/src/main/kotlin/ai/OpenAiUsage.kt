@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ai
 
+import com.valoser.futacha.shared.text.eachMatch
 import com.valoser.futacha.shared.network.http.retryAfterMillis
 import com.valoser.futacha.shared.network.http.ResponseHeaders
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -385,7 +386,7 @@ internal fun OpenAiUsageState.rebasedAfterClockRollback(now: Long): OpenAiUsageS
 internal fun openAiResetMillis(value: String?): Long? {
     if (value == null || value.length > 80) return null
     val text = value.trim()
-    val matches = Regex("([0-9]+(?:\\.[0-9]+)?)(ms|s|m|h|d)").findAll(text).toList()
+    val matches = Regex("([0-9]+(?:\\.[0-9]+)?)(ms|s|m|h|d)").eachMatch(text).toList()
     if (matches.isEmpty() || matches.joinToString("") { it.value } != text) return null
     val millis = matches.sumOf {
         it.groupValues[1].toDouble() * when (it.groupValues[2]) {

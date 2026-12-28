@@ -268,3 +268,8 @@ internal fun dropSupersededSaidaneOverrides(
         }
     }
 }
+
+/** The post answers one of the person's own posts: a direct reply, not one that only carries an older quote. */
+internal fun threadPostQuotesSelf(post: com.valoser.futacha.shared.model.Post, selfPostIdentifiers: Set<String>): Boolean =
+    selfPostIdentifiers.isNotEmpty() &&
+        post.quoteReferences.any { reference -> reference.replyTargetPostIds.any { it in selfPostIdentifiers } }

@@ -7,6 +7,7 @@
 
 package com.valoser.futacha.shared.ui.toshiaki
 
+import com.valoser.futacha.shared.classic.trimmedHashesFor
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.classic.replaceNgRuleMerging
 import androidx.compose.foundation.lazy.grid.items
@@ -281,6 +282,7 @@ internal fun ToshiakiCatalogNgManagerHost(
                                 id = classicNgRuleId(rule.kind, scopeKey, normalized, isRegex),
                                 scopeKey = scopeKey,
                                 normalizedValue = normalized,
+                                trimmedHashes = rule.trimmedHashesFor(normalized),
                                 isRegex = isRegex,
                                 memo = when {
                                     isRegex -> ""
@@ -387,14 +389,7 @@ internal fun ToshiakiCatalogArchiveSearchHost(
                     transientMessage = "検索結果URLを解釈できませんでした"
                 } else {
                     onOpenThread(
-                        CatalogItem(
-                            id = item.threadId,
-                            threadUrl = sourceUrl,
-                            title = item.title,
-                            thumbnailUrl = item.thumbUrl,
-                            fullImageUrl = item.thumbUrl,
-                            replyCount = item.replyCount
-                        )
+                        com.valoser.futacha.shared.ui.board.archiveSearchItemToCatalogItem(item).copy(threadUrl = sourceUrl)
                     )
                 }
             }

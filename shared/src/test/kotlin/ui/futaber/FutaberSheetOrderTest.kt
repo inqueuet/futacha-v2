@@ -79,6 +79,23 @@ class FutaberSheetOrderTest {
         assertEquals(7 * 57, futaberSheetOwnRowsHeight(rows, actions.map { it.extra }))
     }
 
+    /** A post with a picture is quoted by its file name from both sheets; one without has no such item. */
+    @Test fun aPictureIsQuotedByItsFileName() {
+        assertEquals(">1792153182260.jpg", futaberQuoteByFileName(post("1", image = "https://may.2chan.net/b/src/1792153182260.jpg?a=1")))
+        assertEquals(null, futaberQuoteByFileName(post("2")))
+        var quoted = 0
+        val inPost = futaberPostSheetExtras({}, false, {}, emptyList(), onQuoteFile = { quoted++ }).first()
+        val inPicture = futaberImageSheetExtras("u", true, {}, emptyList(), onQuoteFile = { quoted++ }).first()
+        listOf(inPost, inPicture).forEach { assertEquals("ファイル名引用", it.label); assertTrue(it.extra); it.onClick() }
+        assertEquals(2, quoted)
+        assertTrue(futaberPostSheetExtras({}, false, {}, emptyList()).none { it.id == FUTABER_QUOTE_FILE_ID })
+    }
+
+    @Test fun theSheetSaysWhatThePressedPostSays() {
+        assertEquals("一行目\n二行目", futaberSheetPreview(post("1", body = "一行目<br><br>二行目")))
+        assertEquals("", futaberSheetPreview(post("2", body = "")))
+    }
+
     /** The extras of every sheet come after the original's last item (where F-B2 puts 「その他の機能」). */
     @Test fun extrasComeOnlyAfterTheOriginalsLastItemInEverySheet() {
         val target = post("1", image = "https://may.2chan.net/b/src/1.jpg")

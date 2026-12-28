@@ -29,7 +29,7 @@ class FutachaArchiveSupplementTest {
         try {
             store.initialize()
             val partial = ThreadHtmlParserCore.parseThread("""<div class="thre">$op</div>""").copy(isTruncated = true)
-            val repository = FutachaSharedBoardRepository(FakeBoardRepository(), store, client.http)
+            val repository = FutachaSharedBoardRepository(FakeBoardRepository(), store, client.http, entryRefreshOffered = true)
             val result = repository.supplement(source, ThreadPageContent(partial))
             assertEquals(listOf("123", "124"), result.page.posts.map { it.id })
             assertFalse(result.page.isTruncated)
