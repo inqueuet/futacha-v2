@@ -71,7 +71,7 @@ class FtutterTabsSupportTest {
         val started = kotlin.time.TimeSource.Monotonic.markNow()
         val rows = ftutterDrawerRows(
             FtutterDrawerContent.TABS_BY_ACCESS, history, tabs, setOf(url(10_001)), entries, emptyMap(), FtutterDrawerFilter(), null
-        )
+        ) {}
         val took = started.elapsedNow()
         assertEquals(20_000, rows.size)
         assertEquals(url(10_001), rows.first().url)
@@ -87,10 +87,10 @@ class FtutterTabsSupportTest {
         val urls = listOf(url(1), url(2), url(3))
         // url(1)：返信10件、既読4件 → 未読6。url(2)：返信2件、既読2件 → 未読なし。
         val read = mapOf(url(1) to 4, url(2) to 2)
-        assertEquals(listOf(url(1)), ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter(unreadOnly = true)))
-        assertEquals(listOf(url(2)), ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter(writtenOnly = true)))
-        assertEquals(listOf(url(2)), ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter(query = "ねこ")))
-        assertEquals(urls, ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter()))
+        assertEquals(listOf(url(1)), ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter(unreadOnly = true), null) {})
+        assertEquals(listOf(url(2)), ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter(writtenOnly = true), null) {})
+        assertEquals(listOf(url(2)), ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter(query = "ねこ"), null) {})
+        assertEquals(urls, ftutterFilterDrawer(urls, entries, read, emptySet(), FtutterDrawerFilter(), null) {})
         assertEquals(FtutterTabNumbers(10, 6), ftutterTabNumbers(entries[url(1)], 4))
         assertEquals(FtutterTabNumbers(10, null), ftutterTabNumbers(entries[url(1)], null))
     }
@@ -185,7 +185,7 @@ class FtutterTabsSupportTest {
         } + ThreadHistoryEntry("100003", "b3", "dup", "", "", "", 0L, 0)
         val expected = LinkedHashMap<String, ThreadHistoryEntry>()
         history.forEach { entry -> ftutterHistoryThreadUrl(entry, boards)?.let { if (it !in expected) expected[it] = entry } }
-        val actual = ftutterHistoryByUrl(history, boards)
+        val actual = ftutterHistoryByUrl(history, boards) {}
         assertEquals(expected.toList(), actual.toList())
     }
 
@@ -199,10 +199,10 @@ class FtutterTabsSupportTest {
             entries[url] = ThreadHistoryEntry("${1000 + i}", "b", titles[i % titles.size], "", "", url, 0L, i % 5)
         }
         val urls = entries.keys.toList() + "https://may.2chan.net/b/res/9999.htm"
-        val keys = ftutterDrawerTitleKeys(entries)
+        val keys = ftutterDrawerTitleKeys(entries) {}
         for (query in listOf("", "ねこ", "neko", "写真", "ABC", "zzz")) {
             val filter = FtutterDrawerFilter(query = query)
-            assertEquals(ftutterFilterDrawer(urls, entries, emptyMap(), emptySet(), filter), ftutterFilterDrawer(urls, entries, emptyMap(), emptySet(), filter, keys), query)
+            assertEquals(ftutterFilterDrawer(urls, entries, emptyMap(), emptySet(), filter, null) {}, ftutterFilterDrawer(urls, entries, emptyMap(), emptySet(), filter, keys) {}, query)
         }
     }
 

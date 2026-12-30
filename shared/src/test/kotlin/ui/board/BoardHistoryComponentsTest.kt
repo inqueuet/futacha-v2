@@ -25,14 +25,14 @@ class BoardHistoryComponentsTest {
         val otherBoard = old.copy(boardUrl = "https://img.2chan.net/b/")
         val otherThread = old.copy(threadId = "1448176703")
         val history = listOf(old, newest, newest, otherBoard, otherThread)
-        val view = buildHistoryDrawerView(history, HistoryViewSettings.Default)
+        val view = buildHistoryDrawerView(history, HistoryViewSettings.Default, null) {}
 
         assertSame(history, view.history)
         assertEquals(setOf(newest, otherBoard, otherThread), view.displayedHistory.toSet())
         val keys = view.displayedHistory.map(::buildHistoryExportSelectionKey)
         assertEquals(3, keys.size)
         assertEquals(keys.size, keys.toSet().size)
-        assertTrue(buildHistoryDrawerView(history, HistoryViewSettings(titleQuery = "old"))
+        assertTrue(buildHistoryDrawerView(history, HistoryViewSettings(titleQuery = "old"), null) {}
             .displayedHistory.none { it.boardUrl == newest.boardUrl && it.threadId == newest.threadId })
     }
 
@@ -82,7 +82,7 @@ class BoardHistoryComponentsTest {
         var builds = 0
         val build = { h: List<com.valoser.futacha.shared.model.ThreadHistoryEntry>, s: HistoryViewSettings ->
             builds += 1
-            buildHistoryDrawerView(h, s)
+            buildHistoryDrawerView(h, s, null) {}
         }
         val cache = HistoryDrawerViewCache()
 
@@ -99,7 +99,7 @@ class BoardHistoryComponentsTest {
         assertEquals(1, builds)
 
         // The background result always wins and needs no build.
-        val produced = buildHistoryDrawerView(history, settings)
+        val produced = buildHistoryDrawerView(history, settings, null) {}
         assertSame(produced, resolveHistoryDrawerView(produced, HistoryDrawerViewCache(), history, settings,
             isVisible = true, build = build))
         assertEquals(1, builds)

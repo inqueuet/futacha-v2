@@ -8,7 +8,9 @@ package com.valoser.futacha.shared.model
  * and a copy under the other board id came back). An unknown board gets no URL and is never taken for another board's
  * thread: such rows match by [historyEntryIdentity] alone.
  */
-fun ThreadHistoryEntry.historyThreadUrl(): String? {
+fun ThreadHistoryEntry.historyThreadUrl(): String? = memo.threadUrl { readHistoryThreadUrl() }
+
+private fun ThreadHistoryEntry.readHistoryThreadUrl(): String? {
     val parsedThreadUrl = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(boardUrl)
         ?: com.valoser.futacha.shared.site.canonicalizeDoubledThreadUrl(boardUrl)
     val board = parsedThreadUrl?.canonicalBoardUrl

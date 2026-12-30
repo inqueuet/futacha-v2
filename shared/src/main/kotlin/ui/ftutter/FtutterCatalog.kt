@@ -382,7 +382,7 @@ internal fun FtutterCatalogScreen(
     val historyIndex = com.valoser.futacha.shared.ui.rememberOffMain(
         holder.historyIndexMemo, listOf(com.valoser.futacha.shared.ui.SameInstance(history), board), emptyMap(),
         usable = { held, wanted -> (held[1] as BoardSummary).id == (wanted[1] as BoardSummary).id }
-    ) { _, _ -> ftutterHistoryIndex(history, board) }
+    ) { _, ensureActive -> ftutterHistoryIndex(history, board, ensureActive) }
     val key = "${board.id}|${order.name}"
 
     BackHandler(enabled = searching) { searching = false; query = "" }

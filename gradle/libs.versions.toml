@@ -16,6 +16,9 @@ composeBom = "2026.12.00"
 # Build-time smart-selection patch: re-verify its two call sites (buildSrc:test) and
 # ComposeSelectionGuardFactory.VERIFIED_FOUNDATION_ANDROID_VERSION before changing this pin.
 composeFoundationGuard = { strictly = "1.13.1" }
+# Build-time fix of a wrong node count, Compose's own of 1.14.0-alpha01 (ComposeNodeCountFixFactory): remove it with this
+# pin once the stable runtime has the fix.
+composeRuntimeGuard = { strictly = "1.13.1" }
 asm = "9.11.1"
 activityCompose = "1.13.1"
 # 1.2.0-alpha01+ ignores late predictive-back events after input removal (b/515890298).
@@ -116,6 +119,7 @@ kotlin-gradle-plugin-api = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin
 detekt-gradle-plugin = { module = "dev.detekt:detekt-gradle-plugin", version.ref = "detekt" }
 licensee-gradle-plugin = { module = "app.cash.licensee:licensee-gradle-plugin", version.ref = "licensee" }
 asm = { module = "org.ow2.asm:asm", version.ref = "asm" }
+androidx-compose-runtime-guarded = { module = "androidx.compose.runtime:runtime-android", version.ref = "composeRuntimeGuard" }
 androidx-compose-foundation-guarded = { module = "androidx.compose.foundation:foundation-android", version.ref = "composeFoundationGuard" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-core-splashscreen = { group = "androidx.core", name = "core-splashscreen", version.ref = "coreSplashscreen" }

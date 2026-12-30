@@ -127,8 +127,8 @@ internal fun FtutterMainFrame(
             val appliedFilter = drawerFilter.copy(query = com.valoser.futacha.shared.ui.futaber.rememberFutaberDebouncedQuery(drawerFilter.query))
             val searchingTitles = appliedFilter.query.isNotBlank()
             val titleKeys by androidx.compose.runtime.produceState<Pair<Map<String, ThreadHistoryEntry>, Map<String, String>>?>(null, com.valoser.futacha.shared.ui.SameInstance(historyByUrl), searchingTitles) {
-                value = if (!searchingTitles) null else historyByUrl to kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                    ftutterDrawerTitleKeys(historyByUrl)
+                value = if (!searchingTitles) null else historyByUrl to com.valoser.futacha.shared.ui.replaceableWork { ensureActive ->
+                    ftutterDrawerTitleKeys(historyByUrl, ensureActive)
                 }
             }
             val keysNow = titleKeys?.takeIf { it.first === historyByUrl }?.second
@@ -141,8 +141,8 @@ internal fun FtutterMainFrame(
                 emptyList<FtutterTabView>(), drawerContent, appliedFilter, historyUrls, tabUrls, protectedUrls, readCounts, drawerEntries, keysNow
             ) {
                 if (searchingTitles && keysNow == null) return@produceState
-                value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) {
-                    ftutterDrawerRows(drawerContent, historyUrls, tabUrls, protectedUrls, drawerEntries, readCounts, appliedFilter, keysNow)
+                value = com.valoser.futacha.shared.ui.replaceableWork { ensureActive ->
+                    ftutterDrawerRows(drawerContent, historyUrls, tabUrls, protectedUrls, drawerEntries, readCounts, appliedFilter, keysNow, ensureActive)
                 }
             }
             FtutterDrawerPanel(

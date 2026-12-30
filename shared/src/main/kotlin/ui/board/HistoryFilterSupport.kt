@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.board
 
+import com.valoser.futacha.shared.ui.checkedRows
 import com.valoser.futacha.shared.util.restoredText
 import com.valoser.futacha.shared.util.cuttableSavedText
 import com.valoser.futacha.shared.util.restoredCuttableText
@@ -118,9 +119,10 @@ internal fun historyBoardFilterKey(entry: ThreadHistoryEntry): String {
 }
 
 internal fun buildHistoryBoardFilterOptions(
-    history: List<ThreadHistoryEntry>
+    history: List<ThreadHistoryEntry>,
+    ensureActive: () -> Unit
 ): List<HistoryBoardFilterOption> {
-    return history
+    return history.checkedRows(ensureActive)
         .map { entry ->
             HistoryBoardFilterOption(
                 key = historyBoardFilterKey(entry),
@@ -130,14 +132,16 @@ internal fun buildHistoryBoardFilterOptions(
         .filter { it.key.isNotBlank() }
         .distinctBy { it.key }
         .sortedBy { it.label.lowercase() }
+        .toList()
 }
 
 internal fun applyHistoryViewSettings(
     history: List<ThreadHistoryEntry>,
-    settings: HistoryViewSettings
+    settings: HistoryViewSettings,
+    ensureActive: () -> Unit
 ): List<ThreadHistoryEntry> {
     val matches = historyViewSettingsMatcher(settings)
-    val filtered = history.filter(matches)
+    val filtered = history.checkedRows(ensureActive).filter(matches).toList()
     if (settings.sortOption == HistorySortOption.Title) {
         // Lowercase each title once instead of twice per comparison: with
         // 20k entries the comparisons dominated the sort.
@@ -177,9 +181,10 @@ private fun directedHistoryOrder(
 /** How many entries [applyHistoryViewSettings] keeps, without sorting them. */
 internal fun countHistoryViewSettingsMatches(
     history: List<ThreadHistoryEntry>,
-    settings: HistoryViewSettings
+    settings: HistoryViewSettings,
+    ensureActive: () -> Unit
 ): Int {
-    return history.count(historyViewSettingsMatcher(settings))
+    return history.checkedRows(ensureActive).count(historyViewSettingsMatcher(settings))
 }
 
 private fun historyViewSettingsMatcher(settings: HistoryViewSettings): (ThreadHistoryEntry) -> Boolean {

@@ -9,6 +9,7 @@ plugins {
     alias(libs.plugins.detekt)
     id("futacha.detekt")
     id("futacha.android.base")
+    id("futacha.compose.node.count.fix")
 }
 
 android {

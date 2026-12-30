@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.board.boards
 
+import com.valoser.futacha.shared.ui.checkedRows
+import com.valoser.futacha.shared.ui.replaceableWork
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.valoser.futacha.shared.ui.lazy.uniqueItems
@@ -343,8 +345,8 @@ internal fun HistoryDrawerContent(
         // to 20,000 entries and the title query changes on every keystroke.
         val filteredCount by produceState<Int?>(null, history, draftViewSettings) {
             delay(HISTORY_FILTER_COUNT_DEBOUNCE_MS)
-            value = withContext(AppDispatchers.parsing) {
-                countHistoryViewSettingsMatches(history, draftViewSettings)
+            value = replaceableWork { ensureActive ->
+                countHistoryViewSettingsMatches(history, draftViewSettings, ensureActive)
             }
         }
         FutachaAppLockAwareWindow { HistoryFilterSheet(
@@ -1173,9 +1175,9 @@ internal class HistoryDrawerView(
  * Keep the most recently visited copy before filtering so stale copies cannot reappear
  * under a different filter. Do not rewrite saved history or its associated files here.
  */
-private fun uniqueHistoryDrawerEntries(history: List<ThreadHistoryEntry>): List<ThreadHistoryEntry> {
+private fun uniqueHistoryDrawerEntries(history: List<ThreadHistoryEntry>, ensureActive: () -> Unit): List<ThreadHistoryEntry> {
     val entries = linkedMapOf<String, ThreadHistoryEntry>()
-    for (entry in history) {
+    for (entry in history.checkedRows(ensureActive)) {
         val key = buildHistoryExportSelectionKey(entry)
         val previous = entries[key]
         if (previous == null || entry.lastVisitedEpochMillis > previous.lastVisitedEpochMillis) {
@@ -1188,13 +1190,14 @@ private fun uniqueHistoryDrawerEntries(history: List<ThreadHistoryEntry>): List<
 internal fun buildHistoryDrawerView(
     history: List<ThreadHistoryEntry>,
     settings: HistoryViewSettings,
-    previous: HistoryDrawerView? = null
+    previous: HistoryDrawerView?,
+    ensureActive: () -> Unit
 ): HistoryDrawerView = HistoryDrawerView(
     history = history,
     settings = settings,
     boardFilterOptions = previous?.takeIf { it.history === history }?.boardFilterOptions
-        ?: buildHistoryBoardFilterOptions(history),
-    displayedHistory = applyHistoryViewSettings(uniqueHistoryDrawerEntries(history), settings)
+        ?: buildHistoryBoardFilterOptions(history, ensureActive),
+    displayedHistory = applyHistoryViewSettings(uniqueHistoryDrawerEntries(history, ensureActive), settings, ensureActive)
 )
 
 /**
@@ -1217,7 +1220,7 @@ private fun rememberHistoryDrawerView(
         value = if (current != null && current.history === history && current.settings == settings) {
             current
         } else {
-            withContext(AppDispatchers.parsing) { buildHistoryDrawerView(history, settings, current) }
+            replaceableWork { ensureActive -> buildHistoryDrawerView(history, settings, current, ensureActive) }
         }
         cache.view = null
     }
@@ -1240,7 +1243,7 @@ internal fun resolveHistoryDrawerView(
     history: List<ThreadHistoryEntry>,
     settings: HistoryViewSettings,
     isVisible: Boolean,
-    build: (List<ThreadHistoryEntry>, HistoryViewSettings) -> HistoryDrawerView = { h, s -> buildHistoryDrawerView(h, s) }
+    build: (List<ThreadHistoryEntry>, HistoryViewSettings) -> HistoryDrawerView = { h, s -> buildHistoryDrawerView(h, s, null) {} }
 ): HistoryDrawerView {
     produced?.let { return it }
     cache.view?.let { return it }

@@ -18,7 +18,7 @@ class HistoryFilterSupportTest {
 
         assertEquals(
             listOf("2", "3", "1"),
-            applyHistoryViewSettings(history, HistoryViewSettings.Default).map { it.threadId }
+            applyHistoryViewSettings(history, HistoryViewSettings.Default) {}.map { it.threadId }
         )
     }
 
@@ -36,7 +36,7 @@ class HistoryFilterSupportTest {
                 sortOption = HistorySortOption.Title,
                 sortDirection = HistorySortDirection.Ascending
             )
-        )
+        ) {}
 
         assertEquals(listOf("2", "3", "1"), result.map { it.threadId })
     }
@@ -67,15 +67,15 @@ class HistoryFilterSupportTest {
                 boardKey = "img",
                 titleQuery = "猫"
             )
-        )
+        ) {}
 
         assertEquals(listOf(target), result)
         val countSettings = HistoryViewSettings(boardKey = "img", titleQuery = "猫")
         assertEquals(
-            applyHistoryViewSettings(history, countSettings).size,
-            countHistoryViewSettingsMatches(history, countSettings)
+            applyHistoryViewSettings(history, countSettings) {}.size,
+            countHistoryViewSettingsMatches(history, countSettings) {}
         )
-        assertEquals(3, countHistoryViewSettingsMatches(history, countSettings))
+        assertEquals(3, countHistoryViewSettingsMatches(history, countSettings) {})
     }
 
     @Test
@@ -87,14 +87,14 @@ class HistoryFilterSupportTest {
         val descending = applyHistoryViewSettings(
             listOf(unknown, olderAlive, newerAlive),
             HistoryViewSettings(sortOption = HistorySortOption.LastConfirmedAlive)
-        )
+        ) {}
         val ascending = applyHistoryViewSettings(
             listOf(unknown, olderAlive, newerAlive),
             HistoryViewSettings(
                 sortOption = HistorySortOption.LastConfirmedAlive,
                 sortDirection = HistorySortDirection.Ascending
             )
-        )
+        ) {}
 
         assertEquals(listOf("new", "old", "unknown"), descending.map { it.threadId })
         assertEquals(listOf("old", "new", "unknown"), ascending.map { it.threadId })
@@ -131,7 +131,7 @@ class HistoryFilterSupportTest {
         val result = applyHistoryViewSettings(
             history,
             HistoryViewSettings(sortOption = HistorySortOption.Title)
-        )
+        ) {}
 
         assertEquals(listOf("3", "2", "1"), result.map { it.threadId })
     }
@@ -142,12 +142,12 @@ class HistoryFilterSupportTest {
             entry("1", title = "ねこ", visitedAt = 100, boardId = "img"),
             entry("2", title = "いぬ", visitedAt = 200, boardId = "may")
         )
-        val first = buildHistoryDrawerView(history, HistoryViewSettings.Default)
-        val filtered = buildHistoryDrawerView(history, HistoryViewSettings(titleQuery = "ねこ"), first)
+        val first = buildHistoryDrawerView(history, HistoryViewSettings.Default, null) {}
+        val filtered = buildHistoryDrawerView(history, HistoryViewSettings(titleQuery = "ねこ"), first) {}
 
         assertTrue(first.boardFilterOptions === filtered.boardFilterOptions)
         assertEquals(listOf("1"), filtered.displayedHistory.map { it.threadId })
-        val refreshed = buildHistoryDrawerView(history.take(1), filtered.settings, filtered)
+        val refreshed = buildHistoryDrawerView(history.take(1), filtered.settings, filtered) {}
         assertEquals(listOf("img"), refreshed.boardFilterOptions.map { it.key })
     }
 

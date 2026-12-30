@@ -216,10 +216,10 @@ class FutaberExtrasTest {
         }
         val settings = com.valoser.futacha.shared.ui.board.HistoryViewSettings(titleQuery = "ねこ")
         assertEquals(
-            futaberDistinctHistoryRows(com.valoser.futacha.shared.ui.board.applyHistoryViewSettings(history, settings)),
-            futaberManageHistoryRows(history, settings, bandOn = true)
+            futaberDistinctHistoryRows(com.valoser.futacha.shared.ui.board.applyHistoryViewSettings(history, settings) {}) {},
+            futaberManageHistoryRows(history, settings, bandOn = true) {}
         )
-        assertEquals(futaberDistinctHistoryRows(history), futaberManageHistoryRows(history, settings, bandOn = false))
+        assertEquals(futaberDistinctHistoryRows(history) {}, futaberManageHistoryRows(history, settings, bandOn = false) {})
     }
 
     /** 監査L25：タブ・お気に入りに要る行だけを引いても、以前（履歴全件の表、同じスレは後の行）と同じ。 */

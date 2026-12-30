@@ -148,7 +148,7 @@ internal fun buildCompatHistoryToolRows(
     appStateHistory: List<ThreadHistoryEntry>,
     ownPostTabKeys: Set<String>,
     /** Checked every few hundred rows, so a build whose inputs changed gives way (re-audit L13). */
-    ensureActive: () -> Unit = {}
+    ensureActive: () -> Unit
 ): List<ToshiakiHistoryToolRow> {
     val sharedByUrl = HashMap<String, ThreadHistoryEntry>(appStateHistory.size)
     appStateHistory.forEach { entry ->
@@ -184,12 +184,13 @@ internal fun buildCompatHistoryToolRows(
 /** The rows the settings keep, in their order. The default settings keep the drawer's own order untouched. */
 internal fun applyCompatHistoryTools(
     rows: List<ToshiakiHistoryToolRow>,
-    settings: HistoryViewSettings
+    settings: HistoryViewSettings,
+    ensureActive: () -> Unit
 ): List<ToshiakiHistoryToolRow> {
     val supported = settings.toshiakiSupported()
     if (supported.isDefault) return rows
     val byView = rows.associateBy { it.view }
-    return applyHistoryViewSettings(rows.map { it.view }, supported).mapNotNull { byView[it] }
+    return applyHistoryViewSettings(rows.map { it.view }, supported, ensureActive).mapNotNull { byView[it] }
 }
 
 /** What the drawer shows with the tools on. */
@@ -457,17 +458,17 @@ internal fun buildCompatHistoryToolsView(
     appStateHistory: List<ThreadHistoryEntry>,
     ownPostTabKeys: Set<String>,
     settings: HistoryViewSettings,
-    ensureActive: () -> Unit = {}
+    ensureActive: () -> Unit
 ): ToshiakiHistoryToolsView {
     val rows = buildCompatHistoryToolRows(histories, appStateHistory, ownPostTabKeys, ensureActive)
     ensureActive()
-    val shown = applyCompatHistoryTools(rows, settings)
+    val shown = applyCompatHistoryTools(rows, settings, ensureActive)
     return ToshiakiHistoryToolsView(
         entries = shown.map { it.entry },
         marks = rows.associate { it.entry.canonicalUrl to futaberHistoryMarks(it.view) }.filterValues(String::isNotEmpty),
         totalCount = rows.size,
         settings = settings.toshiakiSupported(),
-        labels = buildHistoryViewSummaryLabels(settings.toshiakiSupported(), buildHistoryBoardFilterOptions(rows.map { it.view }))
+        labels = buildHistoryViewSummaryLabels(settings.toshiakiSupported(), buildHistoryBoardFilterOptions(rows.map { it.view }, ensureActive))
     )
 }
 
@@ -496,13 +497,13 @@ internal fun ToshiakiHistoryToolsHost(
             var draft by remember { mutableStateOf(tools.settings) }
             val filteredCount by produceState<Int?>(null, rows, draft) {
                 delay(TOSHIAKI_HISTORY_FILTER_COUNT_DEBOUNCE_MS)
-                value = withContext(AppDispatchers.parsing) { countHistoryViewSettingsMatches(rows, draft.toshiakiSupported()) }
+                value = com.valoser.futacha.shared.ui.replaceableWork { ensureActive -> countHistoryViewSettingsMatches(rows, draft.toshiakiSupported(), ensureActive) }
             }
             HistoryFilterSheet(
                 totalCount = rows.size,
                 filteredCount = filteredCount,
                 settings = draft,
-                boardOptions = remember(rows) { buildHistoryBoardFilterOptions(rows) },
+                boardOptions = remember(rows) { buildHistoryBoardFilterOptions(rows) {} },
                 onSettingsChanged = { draft = it },
                 onReset = { draft = HistoryViewSettings.Default },
                 onApply = {

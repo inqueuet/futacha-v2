@@ -86,7 +86,10 @@ data class ClassicHistoryEntry(
     val scrollAnchor: ScrollAnchor = ScrollAnchor(),
     /** Legacy records retain their previous order until the next actual visit. */
     val lastVisitedEpochMillis: Long = contentUpdatedAtEpochMillis
-)
+) {
+    /** What was worked out from this row's address; no part of the row itself. */
+    @kotlinx.serialization.Transient internal val memo = com.valoser.futacha.shared.model.HistoryRowMemo()
+}
 
 @Serializable
 data class ClassicReplyDraft(

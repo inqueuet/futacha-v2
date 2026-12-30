@@ -49,12 +49,15 @@ internal class RowsOfBoard(private val boardId: String, boardUrl: String?) {
     private val address = boardUrl?.let(::boardAddressKey)
     private val path = address?.substringAfter('/', "")
 
-    fun has(entry: ThreadHistoryEntry): Boolean = has(entry.boardId, entry.boardUrl)
+    fun has(entry: ThreadHistoryEntry): Boolean =
+        has(entry.boardId, entry.boardUrl) { entry.memo.boardKey { boardAddressKey(entry.boardUrl) } }
 
-    fun has(rowBoardId: String, rowUrl: String): Boolean {
+    fun has(rowBoardId: String, rowUrl: String): Boolean = has(rowBoardId, rowUrl) { boardAddressKey(rowUrl) }
+
+    private inline fun has(rowBoardId: String, rowUrl: String, rowAddress: () -> String?): Boolean {
         if (address == null || rowUrl.isBlank()) return rowBoardId.isNotBlank() && rowBoardId == boardId
         // Parsed only when the address can be this board's (a list asks this for every row); an archive has another host.
-        return rowUrl.contains(path.orEmpty(), ignoreCase = true) && boardAddressKey(rowUrl) == address
+        return rowUrl.contains(path.orEmpty(), ignoreCase = true) && rowAddress() == address
     }
 }
 

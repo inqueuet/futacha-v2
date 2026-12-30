@@ -2,6 +2,7 @@ package com.valoser.futacha.shared.classic
 
 import com.valoser.futacha.shared.model.historyThreadUrl
 import com.valoser.futacha.shared.model.BoardSummary
+import com.valoser.futacha.shared.model.HistoryRowMemo
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
 import com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy
 import com.valoser.futacha.shared.site.isSiteThreadId
@@ -57,17 +58,18 @@ fun ClassicHistoryEntry.toModernThreadHistoryEntry(): ThreadHistoryEntry? {
 fun ThreadHistoryEntry.toCompatHistoryEntry(): ClassicHistoryEntry? {
     // The one thread identity both stores' deletions match by (historyThreadUrl).
     val canonicalUrl = historyThreadUrl() ?: return null
-    val parsedThreadUrl = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(boardUrl)
-    val normalizedBoardUrl = parsedThreadUrl?.canonicalBoardUrl
-        ?: com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(boardUrl)
-        ?: return null
-    val normalizedThreadId = parsedThreadUrl?.threadNo ?: threadId
+    val place = memo.classicPlace {
+        val parsedThreadUrl = com.valoser.futacha.shared.site.canonicalizeSiteThreadUrlAsLegacy(boardUrl)
+        val normalizedBoardUrl = parsedThreadUrl?.canonicalBoardUrl
+            ?: com.valoser.futacha.shared.site.siteCanonicalBoardUrlOf(boardUrl)
+        normalizedBoardUrl?.let { HistoryRowMemo.ClassicPlace(compatBoardKey(it), parsedThreadUrl?.threadNo ?: threadId) }
+    } ?: return null
     return ClassicHistoryEntry(
         canonicalUrl = canonicalUrl,
         originalUrl = canonicalUrl,
-        boardKey = compatBoardKey(normalizedBoardUrl),
+        boardKey = place.boardKey,
         boardName = boardName,
-        threadNo = normalizedThreadId,
+        threadNo = place.threadNo,
         title = title,
         thumbnailUrl = titleImageUrl.takeIf { it.isNotBlank() },
         replyCount = (replyCount - 1).coerceAtLeast(0),

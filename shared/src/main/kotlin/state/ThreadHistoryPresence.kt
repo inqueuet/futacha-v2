@@ -83,9 +83,9 @@ fun threadHistoryKey(threadUrl: String): String? = canonicalizeSiteThreadUrl(thr
  * board field as a board only, so such rows were in no history here and their deletion was never seen.
  */
 internal fun appStateHistoryThreadUrls(entries: List<ThreadHistoryEntry>): Set<String> =
-    entries.mapNotNullTo(HashSet()) { entry -> entry.historyThreadUrl()?.let(::threadHistoryKey) }
+    entries.mapNotNullTo(HashSet()) { entry -> entry.memo.threadKey { entry.historyThreadUrl()?.let(::threadHistoryKey) } }
 
 internal fun compatHistoryThreadUrls(entries: List<ClassicHistoryEntry>): Set<String> =
     entries.mapNotNullTo(HashSet()) { entry ->
-        threadHistoryKey(entry.canonicalUrl) ?: threadHistoryKey(entry.originalUrl)
+        entry.memo.threadKey { threadHistoryKey(entry.canonicalUrl) ?: threadHistoryKey(entry.originalUrl) }
     }

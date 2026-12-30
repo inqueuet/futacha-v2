@@ -50,7 +50,7 @@ class CompatHistoryToolsTest {
         val histories = listOf(compat("100", "alpha", 30), compat("200", "beta", 20), compat("300", "gamma", 10))
         val appState = listOf(shared("100", dead = true), shared("200", saved = true, alive = 5L))
         val own = setOf(compatTabKey("${boardUrl}res/300.htm"))
-        val rows = buildCompatHistoryToolRows(histories, appState, own)
+        val rows = buildCompatHistoryToolRows(histories, appState, own) {}
 
         assertEquals(histories, rows.map { it.entry })
         assertEquals(listOf("alpha", "beta", "gamma"), rows.map { it.view.title })
@@ -71,7 +71,7 @@ class CompatHistoryToolsTest {
         )
         val keys = toshiakiOwnPostTabKeys(preferences)
         assertEquals(setOf(compatTabKey(url)), keys)
-        val row = buildCompatHistoryToolRows(listOf(compat("400", "own", 1)), emptyList(), keys).single()
+        val row = buildCompatHistoryToolRows(listOf(compat("400", "own", 1)), emptyList(), keys) {}.single()
         assertTrue(row.view.hasSelfPost)
     }
 
@@ -81,7 +81,7 @@ class CompatHistoryToolsTest {
             listOf(compat("100", "a", 1), compat("200", "b", 1)),
             listOf(shared("100", dead = true, saved = true)),
             setOf(compatTabKey("${boardUrl}res/100.htm"))
-        )
+        ) {}
         assertEquals("落ちた・書き込み済み・保存済み", com.valoser.futacha.shared.ui.futaber.futaberHistoryMarks(rows[0].view))
         assertEquals("", com.valoser.futacha.shared.ui.futaber.futaberHistoryMarks(rows[1].view))
     }
@@ -89,18 +89,18 @@ class CompatHistoryToolsTest {
     @Test
     fun theDefaultSettingsKeepTheDrawerOrderAndFiltersApplyBeforeTheDisplayLimit() {
         val histories = (1..200).map { compat("${1000 + it}", if (it % 2 == 0) "even $it" else "odd $it", it.toLong()) }
-        val rows = buildCompatHistoryToolRows(histories, emptyList(), emptySet())
-        assertEquals(histories, applyCompatHistoryTools(rows, HistoryViewSettings.Default).map { it.entry })
+        val rows = buildCompatHistoryToolRows(histories, emptyList(), emptySet()) {}
+        assertEquals(histories, applyCompatHistoryTools(rows, HistoryViewSettings.Default) {}.map { it.entry })
 
         // The query finds rows past the first hundred (the drawer shows 100 of the filtered list).
-        val filtered = applyCompatHistoryTools(rows, HistoryViewSettings(titleQuery = "odd 19"))
+        val filtered = applyCompatHistoryTools(rows, HistoryViewSettings(titleQuery = "odd 19")) {}
         assertTrue(filtered.any { it.entry.title == "odd 199" })
         assertTrue(filtered.all { it.entry.title.startsWith("odd 19") })
 
         val byTitle = applyCompatHistoryTools(
-            buildCompatHistoryToolRows(listOf(compat("1", "b", 1), compat("2", "a", 2), compat("3", "c", 3)), emptyList(), emptySet()),
+            buildCompatHistoryToolRows(listOf(compat("1", "b", 1), compat("2", "a", 2), compat("3", "c", 3)), emptyList(), emptySet()) {},
             HistoryViewSettings(sortOption = HistorySortOption.Title, sortDirection = HistorySortDirection.Ascending)
-        )
+        ) {}
         assertEquals(listOf("a", "b", "c"), byTitle.map { it.entry.title })
     }
 
@@ -110,9 +110,9 @@ class CompatHistoryToolsTest {
             listOf(compat("100", "a", 1), compat("200", "b", 1)),
             listOf(shared("100", dead = true)),
             emptySet()
-        )
-        assertEquals(listOf("a"), applyCompatHistoryTools(rows, HistoryViewSettings(lifeFilter = HistoryLifeFilter.Expired)).map { it.entry.title })
-        assertEquals(listOf("b"), applyCompatHistoryTools(rows, HistoryViewSettings(lifeFilter = HistoryLifeFilter.Unknown)).map { it.entry.title })
+        ) {}
+        assertEquals(listOf("a"), applyCompatHistoryTools(rows, HistoryViewSettings(lifeFilter = HistoryLifeFilter.Expired)) {}.map { it.entry.title })
+        assertEquals(listOf("b"), applyCompatHistoryTools(rows, HistoryViewSettings(lifeFilter = HistoryLifeFilter.Unknown)) {}.map { it.entry.title })
     }
 
     @Test
@@ -199,9 +199,9 @@ class CompatHistoryToolsTest {
         val histories = (1..300).map { compat("${1000 + it}", if (it % 3 == 0) "ねこ$it" else "犬$it", visited = it.toLong(), replies = it) }
         val shared = (1..300 step 2).map { shared("${1000 + it}", dead = it % 4 == 1, saved = it % 5 == 0) }
         val settings = com.valoser.futacha.shared.ui.board.HistoryViewSettings(titleQuery = "ねこ")
-        val view = buildCompatHistoryToolsView(histories, shared, emptySet(), settings)
-        val rows = buildCompatHistoryToolRows(histories, shared, emptySet())
-        assertEquals(applyCompatHistoryTools(rows, settings).map { it.entry }, view.entries)
+        val view = buildCompatHistoryToolsView(histories, shared, emptySet(), settings) {}
+        val rows = buildCompatHistoryToolRows(histories, shared, emptySet()) {}
+        assertEquals(applyCompatHistoryTools(rows, settings) {}.map { it.entry }, view.entries)
         assertEquals(300, view.totalCount)
         assertEquals(
             rows.associate { it.entry.canonicalUrl to com.valoser.futacha.shared.ui.futaber.futaberHistoryMarks(it.view) }.filterValues(String::isNotEmpty),

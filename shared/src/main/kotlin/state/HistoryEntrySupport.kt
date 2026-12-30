@@ -119,21 +119,22 @@ internal fun mergeAppStateHistoryMetadataEntry(
 )
 
 internal fun historyEntryIdentity(entry: ThreadHistoryEntry): String {
-    return historyEntryIdentity(
-        threadId = entry.threadId,
-        boardId = entry.boardId,
-        boardUrl = entry.boardUrl
-    )
+    return historyEntryIdentity(entry.threadId, entry.boardId) { entry.identityBoardUrl() }
 }
 
-internal fun historyEntryIdentity(threadId: String, boardId: String, boardUrl: String): String {
+internal fun historyEntryIdentity(threadId: String, boardId: String, boardUrl: String): String =
+    historyEntryIdentity(threadId, boardId) { normalizeHistoryBoardUrlForIdentity(boardUrl) }
+
+private fun ThreadHistoryEntry.identityBoardUrl(): String = memo.identityBoard { normalizeHistoryBoardUrlForIdentity(boardUrl) }
+
+private inline fun historyEntryIdentity(threadId: String, boardId: String, boardUrlOfRow: () -> String): String {
     val normalizedThreadId = threadId.trim()
     if (normalizedThreadId.isBlank()) return ""
     val normalizedBoardId = boardId.trim()
     if (normalizedBoardId.isNotBlank()) {
         return "$normalizedBoardId$HISTORY_ENTRY_DELIMITER$normalizedThreadId"
     }
-    val normalizedBoardUrl = normalizeHistoryBoardUrlForIdentity(boardUrl)
+    val normalizedBoardUrl = boardUrlOfRow()
     if (normalizedBoardUrl.isNotBlank()) {
         return "$normalizedBoardUrl$HISTORY_ENTRY_DELIMITER$normalizedThreadId"
     }
@@ -153,7 +154,7 @@ internal fun matchesHistoryEntryIdentity(
         return entryBoardId == normalizedBoardId
     }
     val normalizedBoardUrl = normalizeHistoryBoardUrlForIdentity(boardUrl)
-    val entryBoardUrl = normalizeHistoryBoardUrlForIdentity(entry.boardUrl)
+    val entryBoardUrl = entry.identityBoardUrl()
     if (normalizedBoardUrl.isNotBlank() && entryBoardUrl.isNotBlank()) {
         return entryBoardUrl == normalizedBoardUrl
     }

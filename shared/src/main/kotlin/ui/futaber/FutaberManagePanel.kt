@@ -557,7 +557,7 @@ private fun FutaberHistoryBody(
         val appliedSettings = viewSettings.copy(titleQuery = rememberFutaberDebouncedQuery(viewSettings.titleQuery))
         val made = com.valoser.futacha.shared.ui.rememberOffMain(
             historyRowsMemo, listOf(com.valoser.futacha.shared.ui.SameInstance(history), appliedSettings, bandOn), null
-        ) { _, _ -> futaberManageHistoryRows(history, appliedSettings, bandOn) }
+        ) { _, ensureActive -> futaberManageHistoryRows(history, appliedSettings, bandOn, ensureActive) }
         val shown = made.orEmpty()
         // The band filters the list, so it stays above it (the features batch decides where it folds, look doc §2.10).
         if (bandOn || historyTools.onOpenArchive != null) {
@@ -764,6 +764,7 @@ private fun MhtSectionTitle(text: String, modifier: Modifier = Modifier) {
 internal fun futaberManageHistoryRows(
     history: List<com.valoser.futacha.shared.model.ThreadHistoryEntry>,
     settings: HistoryViewSettings,
-    bandOn: Boolean
+    bandOn: Boolean,
+    ensureActive: () -> Unit
 ): List<com.valoser.futacha.shared.model.ThreadHistoryEntry> =
-    futaberDistinctHistoryRows(if (bandOn) applyHistoryViewSettings(history, settings) else history)
+    futaberDistinctHistoryRows(if (bandOn) applyHistoryViewSettings(history, settings, ensureActive) else history, ensureActive)

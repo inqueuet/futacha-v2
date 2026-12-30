@@ -50,6 +50,16 @@ class HelpSearchSupportTest {
         for (word in listOf("ふたボードのカタログ", "引き伸ばされる", "あいもげのスレッドでも", "年から", "まとめカタログ", "長押しで拡大", "ふたばフォレスト")) assertTrue(word in told, word)
     }
 
+    /** What 15.7 changes is found by the words a person looks for, and names the setting as its screen does. */
+    @Test fun whatVersion157ChangesIsInTheHelpAndTheChangeLog() {
+        val sections = helpSearchSections(toshiakiReferenceHelpHtml(toshiakiPaletteFor(null)))
+        listOf(
+            "画像を送ると落ちる時" to "「プロンプト・AIラベルを表示」", "履歴が多い時" to "メモリ", "生成情報" to "どのモードでも",
+        ).forEach { (word, told) -> assertTrue(searchHelp(sections, word).any { told in it.body }, "$word: $told") }
+        val told = FUTACHA_CHANGE_LOG_HTML.substringAfter("<h2>15.7</h2>").substringBefore("<h2>15.6</h2>")
+        for (word in listOf("「プロンプト・AIラベルを表示」", "メモリ", "生成情報")) assertTrue(word in told, word)
+    }
+
     @Test fun helpReview20261111CoversAimogeAndTheReviewFixes() {
         val html = toshiakiReferenceHelpHtml(toshiakiPaletteFor(null))
         val sections = helpSearchSections(html)

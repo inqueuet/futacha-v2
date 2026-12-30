@@ -26,7 +26,17 @@ val guardedFoundationAar: Configuration = configurations.create("guardedFoundati
     isTransitive = false
     isCanBeConsumed = false
 }
+// The same for the runtime the node count fix is put into.
+val guardedRuntimeAar: Configuration = configurations.create("guardedRuntimeAar") {
+    isTransitive = false
+    isCanBeConsumed = false
+}
 dependencies {
+    add(
+        guardedRuntimeAar.name,
+        "androidx.compose.runtime:runtime-android:" +
+            libs.androidx.compose.runtime.guarded.get().versionConstraint.strictVersion + "@aar"
+    )
     add(
         guardedFoundationAar.name,
         "androidx.compose.foundation:foundation-android:" +
@@ -35,7 +45,8 @@ dependencies {
 }
 tasks.test {
     val aar: FileCollection = guardedFoundationAar
-    inputs.files(aar)
+    val runtimeAar: FileCollection = guardedRuntimeAar
+    inputs.files(aar, runtimeAar)
     // Phase 14 11-B4: the quality tasks' tests read the repository's inventories and the evidence they name: the lines of
     // build-logic in gradle/test-reads.tsv (the modules' own are declared by quality.TestReads, which this build only makes).
     val repository = rootProject.layout.projectDirectory.dir("..")
@@ -49,7 +60,8 @@ tasks.test {
         .forEach { inputs.dir(it).withPathSensitivity(PathSensitivity.RELATIVE) }
     val repositoryPath = repository.asFile.canonicalPath
     jvmArgumentProviders.add(CommandLineArgumentProvider {
-        listOf("-Dfutacha.guardedFoundationAar=" + aar.singleFile.absolutePath, "-Dfutacha.repositoryRoot=$repositoryPath")
+        listOf("-Dfutacha.guardedFoundationAar=" + aar.singleFile.absolutePath,
+            "-Dfutacha.guardedRuntimeAar=" + runtimeAar.singleFile.absolutePath, "-Dfutacha.repositoryRoot=$repositoryPath")
     })
 }
 
@@ -66,6 +78,10 @@ gradlePlugin {
         register("composeSelectionGuard") {
             id = "futacha.compose.selection.guard"
             implementationClass = "ComposeSelectionGuardConventionPlugin"
+        }
+        register("composeNodeCountFix") {
+            id = "futacha.compose.node.count.fix"
+            implementationClass = "ComposeNodeCountFixConventionPlugin"
         }
         register("quality") {
             id = "futacha.quality"

@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.futaber
 
+import com.valoser.futacha.shared.ui.checkedRows
 import com.valoser.futacha.shared.network.registeredBoardOf
 import com.valoser.futacha.shared.model.BoardSummary
 import com.valoser.futacha.shared.model.ThreadHistoryEntry
@@ -103,5 +104,5 @@ internal fun futaberHistoryRowKey(entry: ThreadHistoryEntry): String =
     "${entry.boardId}\n${entry.boardUrl}\n${entry.threadId}"
 
 /** [rows] without a second row of the same key (a lazy list refuses two items with one key). */
-internal fun futaberDistinctHistoryRows(rows: List<ThreadHistoryEntry>): List<ThreadHistoryEntry> =
-    rows.distinctBy(::futaberHistoryRowKey)
+internal fun futaberDistinctHistoryRows(rows: List<ThreadHistoryEntry>, ensureActive: () -> Unit): List<ThreadHistoryEntry> =
+    rows.checkedRows(ensureActive).distinctBy(::futaberHistoryRowKey).toList()

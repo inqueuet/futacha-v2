@@ -1,6 +1,7 @@
 package com.valoser.futacha.shared.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /** The board address used to play a saved thread whose board is no longer registered; it can never be fetched. */
 const val SAVED_THREAD_PLACEHOLDER_HOST = "saved.invalid"
@@ -46,7 +47,10 @@ data class ThreadHistoryEntry(
     val threadStatus: ThreadStatus? = null,
     /** A foreground read, independent of counts refreshed by background/catalog requests. */
     val lastViewedSnapshot: ThreadViewedSnapshot? = null
-)
+) {
+    /** What was worked out from this row's address; no part of the row itself. */
+    @Transient internal val memo = HistoryRowMemo()
+}
 
 @Serializable
 data class ThreadViewedSnapshot(

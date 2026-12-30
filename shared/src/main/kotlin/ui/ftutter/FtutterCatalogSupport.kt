@@ -1,5 +1,6 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.checkedRows
 import com.valoser.futacha.shared.text.REGEX_SPACE
 import com.valoser.futacha.shared.util.cutText
 import com.valoser.futacha.shared.model.BoardSummary
@@ -305,8 +306,10 @@ internal fun ftutterCatalogNumbers(item: CatalogItem, history: ThreadHistoryEntr
 }
 
 /** 履歴をスレの番号と板で引けるようにする。 */
-internal fun ftutterHistoryIndex(history: List<ThreadHistoryEntry>, board: BoardSummary): Map<String, ThreadHistoryEntry> {
-    return history.filter(com.valoser.futacha.shared.network.RowsOfBoard(board)::has).associateBy { it.threadId }
+internal fun ftutterHistoryIndex(
+    history: List<ThreadHistoryEntry>, board: BoardSummary, ensureActive: () -> Unit
+): Map<String, ThreadHistoryEntry> {
+    return history.checkedRows(ensureActive).filter(com.valoser.futacha.shared.network.RowsOfBoard(board)::has).associateBy { it.threadId }
 }
 
 /**

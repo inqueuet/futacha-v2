@@ -53,8 +53,9 @@ class WatchFingerprintFieldSweepTest {
         assertNotEquals(listOf(entry.copy(hasAutoSave = true)).watchSnapshotFingerprint(), listOf(entry).watchSnapshotFingerprint())
     }
 
+    /** The fields a value is made of. A row's memo is not one: it only keeps what was read from the others. */
     private fun fieldsOf(type: Class<*>): List<Field> =
-        type.declaredFields.filter { !Modifier.isStatic(it.modifiers) }.onEach { it.isAccessible = true }
+        type.declaredFields.filter { !Modifier.isStatic(it.modifiers) && it.type.simpleName != "HistoryRowMemo" }.onEach { it.isAccessible = true }
 
     /** [value] made again with [field] set to [newValue] (its primary constructor, every other field as it was). */
     private fun rebuilt(value: Any, field: Field, newValue: Any?): Any {

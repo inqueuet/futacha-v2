@@ -6,6 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.produceState
 import com.valoser.futacha.shared.util.AppDispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -40,10 +42,7 @@ internal fun <K, T> rememberOffMain(
     val state = produceState(held, key) {
         if (value?.first == key) return@produceState
         memo.entry?.takeIf { it.first == key }?.let { value = it; return@produceState }
-        val made = withContext(AppDispatchers.parsing) {
-            val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-            latestCompute(key) { job?.let { if (!it.isActive) throw kotlinx.coroutines.CancellationException("inputs changed") } }
-        }
+        val made = replaceableWork { ensureActive -> latestCompute(key, ensureActive) }
         val entry = key to made
         memo.entry = entry
         value = entry
@@ -52,6 +51,23 @@ internal fun <K, T> rememberOffMain(
     val shown = state.value?.takeIf { it.first == key || usable(it.first, key) }
     return shown?.second ?: empty
 }
+
+/**
+ * Work a screen asks for again whenever its inputs change, on the parsing dispatcher. A cancel alone does not stop a loop
+ * that never looks, so the replaced work ran on beside the new one, each holding its own table and its own copy of the
+ * history (two at once were seen when the memory ran out). [compute] gets the check that throws once it was replaced and
+ * passes it to whatever goes over the rows ([checkedRows]).
+ */
+internal suspend fun <T> replaceableWork(compute: (ensureActive: () -> Unit) -> T): T = withContext(AppDispatchers.parsing) {
+    val context = currentCoroutineContext()
+    compute { context.ensureActive() }
+}
+
+/** These rows, asking [ensureActive] before the first and then once every [ROWS_BETWEEN_CHECKS]. */
+internal fun <T> Iterable<T>.checkedRows(ensureActive: () -> Unit): Sequence<T> =
+    asSequence().onEachIndexed { index, _ -> if (index % ROWS_BETWEEN_CHECKS == 0) ensureActive() }
+
+internal const val ROWS_BETWEEN_CHECKS = 256
 
 /** 材料の比べ方：大きい表（履歴など）は同じものかどうかだけで比べる（中身を全部比べない）。 */
 internal class SameInstance<T>(val value: T) {

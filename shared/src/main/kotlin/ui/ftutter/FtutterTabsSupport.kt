@@ -1,5 +1,7 @@
 package com.valoser.futacha.shared.ui.ftutter
 
+import com.valoser.futacha.shared.ui.checkedRows
+import com.valoser.futacha.shared.ui.replaceableWork
 import com.valoser.futacha.shared.network.BoardsOfRows
 import com.valoser.futacha.shared.network.futabaAddressOfArchive
 import com.valoser.futacha.shared.ui.TabStripScale
@@ -91,7 +93,7 @@ internal fun ftutterFitTabs(
 
 /** 履歴の行のスレッドURL（ふたちゃ・ふたばー風は`boardUrl`にスレッド自身のURLを入れる）。 */
 internal fun ftutterHistoryThreadUrl(entry: ThreadHistoryEntry, boards: List<BoardSummary>): String? =
-    ftutterHistoryThreadUrl(entry, BoardsOfRows(boards))
+    entry.memo.registeredUrl(boards) { ftutterHistoryThreadUrl(entry, BoardsOfRows(boards)) }
 
 private fun ftutterHistoryThreadUrl(entry: ThreadHistoryEntry, boards: BoardsOfRows): String? {
     if (entry.boardUrl.contains("/res/")) return ftutterCanonicalThreadUrl(futabaAddressOfArchive(entry.boardUrl))
@@ -103,10 +105,13 @@ private fun ftutterHistoryThreadUrl(entry: ThreadHistoryEntry, boards: BoardsOfR
  * スレッドのURL→履歴の行（新しい順、同じスレは先の行）。履歴は他モードと共有で最大2万件あるので、板は表で引く（監査M9：
  * 以前は行ごとに板の一覧を頭から探していた）。画面では最初の1回の後はメインスレッドの外で作る（[rememberFtutterHistoryByUrl]）。
  */
-internal fun ftutterHistoryByUrl(history: List<ThreadHistoryEntry>, boards: List<BoardSummary>): Map<String, ThreadHistoryEntry> {
+internal fun ftutterHistoryByUrl(
+    history: List<ThreadHistoryEntry>, boards: List<BoardSummary>, ensureActive: () -> Unit
+): Map<String, ThreadHistoryEntry> {
     val boardsOfRows = BoardsOfRows(boards)
     val map = LinkedHashMap<String, ThreadHistoryEntry>()
-    history.forEach { entry -> ftutterHistoryThreadUrl(entry, boardsOfRows)?.let { url -> if (url !in map) map[url] = entry } }
+    history.checkedRows(ensureActive).forEach { entry ->
+        entry.memo.registeredUrl(boards) { ftutterHistoryThreadUrl(entry, boardsOfRows) }?.let { url -> if (url !in map) map[url] = entry } }
     return map
 }
 
@@ -124,13 +129,13 @@ internal fun rememberFtutterHistoryByUrl(history: List<ThreadHistoryEntry>, boar
  * （できるまでは前の値）。履歴（最大2万件）のように大きい入力から作る表に使う（監査M9）。
  */
 @androidx.compose.runtime.Composable
-internal fun <A, B, T> rememberFtutterOffMain(a: A, b: B, compute: (A, B) -> T): T {
-    val first = androidx.compose.runtime.remember { Triple(compute(a, b), a, b) }
+internal fun <A, B, T> rememberFtutterOffMain(a: A, b: B, compute: (A, B, ensureActive: () -> Unit) -> T): T {
+    val first = androidx.compose.runtime.remember { Triple(compute(a, b) {}, a, b) }
     // Run on another thread after the start: the newest composition's step.
     val latestCompute = androidx.compose.runtime.rememberUpdatedState(compute)
     val state = androidx.compose.runtime.produceState(first.first, a, b) {
         if (first.second === a && first.third === b) return@produceState
-        value = kotlinx.coroutines.withContext(com.valoser.futacha.shared.util.AppDispatchers.parsing) { latestCompute.value(a, b) }
+        value = replaceableWork { ensureActive -> latestCompute.value(a, b, ensureActive) }
     }
     return state.value
 }
@@ -178,13 +183,14 @@ internal fun ftutterDrawerRows(
     entries: Map<String, ThreadHistoryEntry>,
     readCounts: Map<String, Int>,
     filter: FtutterDrawerFilter,
-    titleKeys: Map<String, String>?
+    titleKeys: Map<String, String>?,
+    ensureActive: () -> Unit
 ): List<FtutterTabView> {
     val tabSet = tabs.toHashSet()
-    return ftutterFilterDrawer(ftutterDrawerUrls(content, historyUrls, tabs), entries, readCounts, emptySet(), filter, titleKeys).map { url ->
+    return ftutterFilterDrawer(ftutterDrawerUrls(content, historyUrls, tabs), entries, readCounts, emptySet(), filter, titleKeys, ensureActive).checkedRows(ensureActive).map { url ->
         val entry = entries[url]
         FtutterTabView(url, entry, ftutterTabNumbers(entry, readCounts[url]), url in protected, url in tabSet)
-    }
+    }.toList()
 }
 
 /** ドロワー・タブの数字：返信の数（OPを除く）と未読（0以下なら出さない）。 */
@@ -209,10 +215,11 @@ internal fun ftutterFilterDrawer(
     writtenUrls: Set<String>,
     filter: FtutterDrawerFilter,
     /** 題名の正規化を先に作った表（[ftutterDrawerTitleKeys]）。無ければその場で正規化する。 */
-    titleKeys: Map<String, String>? = null
+    titleKeys: Map<String, String>?,
+    ensureActive: () -> Unit
 ): List<String> {
     val wanted = canonicalThreadSearchText(filter.query.trim().lowercase())
-    return urls.filter { url ->
+    return urls.checkedRows(ensureActive).filter { url ->
         val entry = entries[url]
         if (filter.unreadOnly) {
             if (entry == null || ftutterTabNumbers(entry, readCounts[url]).unread == null) return@filter false
@@ -224,15 +231,15 @@ internal fun ftutterFilterDrawer(
             if (!key.contains(wanted)) return@filter false
         }
         true
-    }
+    }.toList()
 }
 
 /**
  * ドロワーの題名の検索に使う、正規化した題名（URL→題名）。履歴は最大2万件あるので、履歴が変わった時に1回だけ、解析用のスレッドで
  * 作る（監査M11：以前は1文字打つたびに全件を正規化し直していた）。
  */
-internal fun ftutterDrawerTitleKeys(entries: Map<String, ThreadHistoryEntry>): Map<String, String> =
-    entries.mapValues { (_, entry) -> canonicalThreadSearchText(entry.title.lowercase()) }
+internal fun ftutterDrawerTitleKeys(entries: Map<String, ThreadHistoryEntry>, ensureActive: () -> Unit): Map<String, String> =
+    entries.entries.checkedRows(ensureActive).associate { (url, entry) -> url to canonicalThreadSearchText(entry.title.lowercase()) }
 
 /** 行スワイプの向き（原作の表示「左：閉じる　右：保護」は背景の位置。既定は右へ動かすと閉じる）。 */
 internal enum class FtutterDismissDirection(val stored: Int, val label: String) {

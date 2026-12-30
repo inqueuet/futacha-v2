@@ -65,6 +65,7 @@ plugins {
     alias(libs.plugins.detekt)
     id("futacha.detekt")
     id("futacha.android.base")
+    id("futacha.compose.node.count.fix")
     // Phase 14 11-B5: every packaged library's licence is an allowed one (the list: futacha.licenses).
     alias(libs.plugins.licensee)
     id("futacha.licenses")
@@ -87,9 +88,9 @@ android {
         // 100_000_042: the owner had both bundles rebuilt with the versionCodes one up (2026-12-13).
         // 100_000_043: both bundles one up again (2026-12-18); 100_000_044 on 2026-12-19; 100_000_045 with 15.1;
         // 100_000_046 with 15.2; 100_000_047 with 15.3; 100_000_048 with 15.4; 100_000_049 with 15.5;
-        // 100_000_050 with 15.6.
-        versionCode = 100_000_050
-        versionName = "15.6"
+        // 100_000_050 with 15.6; 100_000_051 with 15.7.
+        versionCode = 100_000_051
+        versionName = "15.7"
     }
 
     signingConfigs {
@@ -142,6 +143,11 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.runtime)
+    constraints {
+        implementation(libs.androidx.compose.runtime.guarded) {
+            because("ComposeNodeCountFixFactory puts a fix into the verified 1.13.1 runtime; review before upgrading")
+        }
+    }
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.text)

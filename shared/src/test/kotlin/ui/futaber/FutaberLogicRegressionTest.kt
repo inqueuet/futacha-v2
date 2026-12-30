@@ -44,7 +44,7 @@ class FutaberLogicRegressionTest {
         val b = entry("", "100", url = "https://img.2chan.net/b/res/100.htm")
         assertTrue(futaberHistoryRowKey(a) != futaberHistoryRowKey(b))
         // A true duplicate is shown once, so a lazy list never sees the same key twice.
-        assertEquals(listOf(a, b), futaberDistinctHistoryRows(listOf(a, b, a)))
+        assertEquals(listOf(a, b), futaberDistinctHistoryRows(listOf(a, b, a)) {})
     }
 
     // ---- safe cutting ----

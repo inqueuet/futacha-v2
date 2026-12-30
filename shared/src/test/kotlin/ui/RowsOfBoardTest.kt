@@ -104,8 +104,8 @@ class RowsOfBoardTest {
 
     @Test fun aHiddenThreadsTitleAndATabsRowAreOfTheRowsOwnBoard() {
         val mays = row("b", "https://may.2chan.net/b/futaba.php")
-        assertEquals("https://may.2chan.net/b/res/100.htm", ftutterHistoryByUrl(listOf(mays), listOf(img, may)).keys.single())
-        assertEquals(emptySet(), ftutterHistoryByUrl(listOf(mays), listOf(img)).keys)
+        assertEquals("https://may.2chan.net/b/res/100.htm", ftutterHistoryByUrl(listOf(mays), listOf(img, may)) {}.keys.single())
+        assertEquals(emptySet(), ftutterHistoryByUrl(listOf(mays), listOf(img)) {}.keys)
         // The key is a hash of the thread's address: the one a row of may's own board has, and not the one of img's.
         fun scopes(row: ThreadHistoryEntry, vararg boards: BoardSummary) = futaberThreadNgScopeTitles(listOf(row), boards.toList()).filterValues { it == "t" }.keys
         assertEquals(scopes(mays.copy(boardId = "b2"), may).single(), scopes(mays, img, may).single())
@@ -180,11 +180,11 @@ class RowsOfBoardTest {
         val history = listOf(mays)
         assertEquals(null, findFutaberHistoryEntry(history, img, "100"))
         assertEquals(emptySet(), futaberReadThreadIds(history, img))
-        assertEquals(emptySet(), ftutterHistoryIndex(history, img).keys)
+        assertEquals(emptySet(), ftutterHistoryIndex(history, img) {}.keys)
         assertEquals("b2", futaberRefForHistory(mays, listOf(img, may))?.boardId)
         assertEquals(null, futaberRefForHistory(mays, listOf(img)), "its board is not registered any more")
         assertEquals(setOf("100"), futaberReadThreadIds(history, may))
-        assertEquals(setOf("100"), ftutterHistoryIndex(history, may).keys)
+        assertEquals(setOf("100"), ftutterHistoryIndex(history, may) {}.keys)
     }
 
     @Test fun aSaveOpensOnTheBoardOfItsOwnAddress() {

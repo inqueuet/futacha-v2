@@ -72,6 +72,7 @@ plugins {
     id("futacha.android.base")
     // Phase 14 11-B3: the Compose Foundation selection guard (was registered here from buildSrc).
     id("futacha.compose.selection.guard")
+    id("futacha.compose.node.count.fix")
     // Phase 14 11-B5: every packaged library's licence is an allowed one (the list: futacha.licenses).
     alias(libs.plugins.licensee)
     id("futacha.licenses")
@@ -151,8 +152,8 @@ android {
         applicationId = "com.valoser.futacha"
         minSdk = 26
         targetSdk = 37
-        versionCode = 284
-        versionName = "15.6"
+        versionCode = 285
+        versionName = "15.7"
 
         // H-5: the @HiltAndroidTest tests need HiltTestApplication, the others the real
         // FutachaApplication, and the runner fixes the Application for the whole run. So
@@ -453,6 +454,9 @@ dependencies {
     constraints {
         implementation(libs.androidx.compose.foundation.guarded) {
             because("ComposeSelectionGuardFactory patches two verified 1.13.1 call sites; review before upgrading")
+        }
+        implementation(libs.androidx.compose.runtime.guarded) {
+            because("ComposeNodeCountFixFactory puts a fix into the verified 1.13.1 runtime; review before upgrading")
         }
     }
 
